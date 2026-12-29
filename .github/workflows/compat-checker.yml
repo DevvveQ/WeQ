@@ -1,0 +1,154 @@
+name: Compat checker controlled release
+
+# 独立受控构建：固定 compat checker 由各平台 runner 从 main 构建，再由独立签名步骤
+# 只对审核过的成品生成 weq-compat.sig；日常 watch 只下载这里发布的已签成品。
+# 构建步骤不接触签名私钥，签名步骤不执行待签产物或 QQ 客户端。
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: compat-checker-controlled-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build fixed compat checker (${{ matrix.target }})
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: win32-x64
+            runner: windows-latest
+            architecture: x64
+          - target: linux-x64
+            runner: ubuntu-latest
+            architecture: x64
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+            architecture: arm64
+          - target: darwin-x64
+            runner: macos-15-intel
+            architecture: x64
+          - target: darwin-arm64
+            runner: macos-15
+            architecture: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          persist-credentials: false
+          submodules: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '26.13.1'
+          architecture: ${{ matrix.architecture }}
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build fixed checker
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          OUT_DIR: ${{ runner.temp }}/compat-checker
+        run: node scripts/build-compat-checker.mjs --target "$TARGET" --out "$OUT_DIR"
+
+      - name: Upload unsigned build
+        uses: actions/upload-artifact@v6
+        with:
+          name: compat-checker-build-${{ matrix.target }}
+          path: ${{ runner.temp }}/compat-checker
+          retention-days: 7
+
+  sign:
+    name: Sign reviewed compat checker (${{ matrix.target }})
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [win32-x64, linux-x64, linux-arm64, darwin-x64, darwin-arm64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          persist-credentials: false
+          submodules: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Download reviewed build artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: compat-checker-build-${{ matrix.target }}
+          path: ${{ runner.temp }}/compat-checker
+
+      # 只读成品字节并写入同目录 proof；不启动、不 require checker，也不接触 QQ 客户端。
+      - name: Sign final artifact
+        shell: bash
+        env:
+          WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
+          TARGET: ${{ matrix.target }}
+          CHECKER_DIR: ${{ runner.temp }}/compat-checker
+        run: node scripts/sign-compat-checker.mjs --target "$TARGET" --input "$CHECKER_DIR"
+
+      - name: Upload signed artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: compat-checker-signed-${{ matrix.target }}
+          path: ${{ runner.temp }}/compat-checker
+          retention-days: 7
+
+  publish:
+    name: Publish signed compat checker release
+    needs: sign
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          persist-credentials: false
+          submodules: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Download signed artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: compat-checker-signed-*
+          path: signed
+
+      - name: Publish versioned release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/publish-compat-checker.mjs --input signed

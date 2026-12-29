@@ -8,8 +8,9 @@ name: QQ version watch
 # 两条独立的工作：
 #   1. `refresh`：所有版本都要跑 —— 抓清单、写 `versions/latest.json` 与
 #      `versions/supported.json` 的 pending 列表。
-#   2. `compat`：新版本、同版本换包或上次未通过时才跑 —— 下载安装包、取出 wrapper.node、用 pinned
-#      nt_helper 产物跑 `checkSigner()`。失败就让 job 红，不自动修。
+#   2. `compat`：新版本、同版本换包或上次未通过时才跑 —— 下载安装包、取出 wrapper.node，
+#      只下载受控签名的 compat checker 与 pinned nt_helper 固定组件，核对目标、来源证明、
+#      摘要与版本后在隔离目录里跑固定自检 `self-check`。失败就让 job 红，不自动修。
 #
 # 为什么 compat 失败「只红不修」：RVA 定位失败意味着 QQ 换了签名器结构，
 # 那必须人来看（VM 入口可能要重新逆）。自动改代码只会把问题藏起来。
@@ -24,22 +25,18 @@ on:
         type: boolean
         default: false
 
-permissions:
-  contents: write
-  actions: read
+permissions: {}
 
 concurrency:
   group: qq-version-watch
   cancel-in-progress: false
 
-env:
-  # 版本清单与 CI 产物放在一起，避免各 job 重复抓。
-  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
 jobs:
   refresh:
     name: Refresh version catalog
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
       changed: ${{ steps.refresh.outputs.changed }}
       changes: ${{ steps.refresh.outputs.changes }}
@@ -132,11 +129,11 @@ jobs:
           node --input-type=module -e '
             import fs from "node:fs";
             const PLATFORMS = [
-              { platform: "windows-x64", runner: "windows-latest", native: "nt_helper-win32-x64.node" },
-              { platform: "linux-x64", runner: "ubuntu-latest", native: "nt_helper-linux-x64.node" },
-              { platform: "linux-arm64", runner: "ubuntu-24.04-arm", native: "nt_helper-linux-arm64.node" },
-              { platform: "macos-x64", runner: "macos-15-intel", native: "nt_helper-darwin-x64.node" },
-              { platform: "macos-arm64", runner: "macos-15", native: "nt_helper-darwin-arm64.node" },
+              { platform: "windows-x64", target: "win32-x64", runner: "windows-latest", native: "nt_helper-win32-x64.node" },
+              { platform: "linux-x64", target: "linux-x64", runner: "ubuntu-latest", native: "nt_helper-linux-x64.node" },
+              { platform: "linux-arm64", target: "linux-arm64", runner: "ubuntu-24.04-arm", native: "nt_helper-linux-arm64.node" },
+              { platform: "macos-x64", target: "darwin-x64", runner: "macos-15-intel", native: "nt_helper-darwin-x64.node" },
+              { platform: "macos-arm64", target: "darwin-arm64", runner: "macos-15", native: "nt_helper-darwin-arm64.node" },
             ];
             const latest = JSON.parse(fs.readFileSync("versions/latest.json", "utf8"));
             const supported = JSON.parse(fs.readFileSync("versions/supported.json", "utf8"));
@@ -172,6 +169,8 @@ jobs:
     name: Check signing on ${{ matrix.platform }}
     needs: refresh
     if: needs.refresh.outputs.compat_matrix != '[]'
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -182,6 +181,9 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: main
+          # compat 执行第三方安装包与 wrapper，不能把仓库写权限或凭据带进去。
+          persist-credentials: false
+          submodules: false
 
       - uses: actions/setup-node@v5
         with:
@@ -214,29 +216,94 @@ jobs:
             console.log(lines.join("\n"));
           '
 
-      - name: Fetch pinned nt_helper
+      - name: Resolve native pin
+        id: pin
         shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          tag=$(node -e 'console.log(require("./native/pinned.json").tag)')
-          echo "pinned=$tag"
-          mkdir -p "$RUNNER_TEMP/native"
-          gh release download "$tag" --repo "${{ github.repository_owner }}/nt_helper_release" \
-            --pattern '${{ matrix.native }}' --dir "$RUNNER_TEMP/native"
-          ls -lh "$RUNNER_TEMP/native"
-
-          # 产物必须带 checkSigner：它是这个 workflow 唯一依赖的接口。老构建
-          # 没有的话直接停在这里，比跑到一半报「不是函数」清楚。
           node --input-type=module -e '
-            import { createRequire } from "node:module";
-            const require = createRequire(process.cwd() + "/");
-            const nt = require(process.env.RUNNER_TEMP + "/native/${{ matrix.native }}");
-            if (typeof nt.checkSigner !== "function") {
-              console.error("pinned nt_helper 产物缺少 checkSigner；先发布一份新构建再升级 native/pinned.json");
+            import fs from "node:fs";
+            const pin = JSON.parse(fs.readFileSync("native/pinned.json", "utf8"));
+            const target = process.env.TARGET;
+            const meta = pin.platforms?.[target];
+            if (!pin.tag || !/^[a-f0-9]{64}$/i.test(meta?.sha256 ?? "")) {
+              console.error("native/pinned.json 缺少目标 " + target + " 的固定版本锚");
               process.exit(1);
             }
-            console.log("checkSigner ok; build:", JSON.stringify(nt.getBuildInfo?.() ?? null));
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "tag=" + pin.tag + "\n");
+            console.log("pinned native tag:", pin.tag);
           '
+
+      # 只下载 native/pinned.json 锚定的固定组件及签名清单，不在普通 Node 里 require。
+      - name: Fetch pinned nt_helper artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${{ steps.pin.outputs.tag }}"
+          dir="$RUNNER_TEMP/compat-inputs/native"
+          mkdir -p "$dir"
+          gh release download "$tag" --repo "${{ github.repository_owner }}/nt_helper_release" \
+            --pattern manifest.json --pattern manifest.json.sig \
+            --pattern "${{ matrix.native }}" --dir "$dir"
+          ls -lh "$dir"
+
+      - name: Resolve compat checker anchor
+        id: checker
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const anchor = JSON.parse(fs.readFileSync("compat/checker.json", "utf8"));
+            const target = process.env.TARGET;
+            const spec = anchor.release?.targets?.[target];
+            const sha = spec?.sha256 ?? "";
+            const proofSha = spec?.proofSha256 ?? "";
+            const configured = Boolean(
+              anchor.checkerVersion &&
+              anchor.release?.repository &&
+              anchor.release?.tag &&
+              spec?.asset &&
+              spec?.proofAsset &&
+              /^[a-f0-9]{64}$/i.test(sha) &&
+              /^[a-f0-9]{64}$/i.test(proofSha),
+            );
+            fs.appendFileSync(
+              process.env.GITHUB_OUTPUT,
+              [
+                "configured=" + configured,
+                "version=" + (anchor.checkerVersion ?? ""),
+                "repository=" + (anchor.release?.repository ?? ""),
+                "tag=" + (anchor.release?.tag ?? ""),
+                "asset=" + (spec?.asset ?? ""),
+                "proof_asset=" + (spec?.proofAsset ?? ""),
+              ].join("\n") + "\n",
+            );
+            console.log("compat checker anchor configured:", configured);
+          '
+
+      - name: Fetch signed compat checker
+        if: steps.checker.outputs.configured == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          dir="$RUNNER_TEMP/compat-inputs/checker"
+          mkdir -p "$dir"
+          if ! gh release download "${{ steps.checker.outputs.tag }}" \
+            --repo "${{ steps.checker.outputs.repository }}" \
+            --pattern "${{ steps.checker.outputs.asset }}" \
+            --pattern "${{ steps.checker.outputs.proof_asset }}" --dir "$dir"; then
+            echo "::warning::受控 compat checker 下载失败，将按缺产物处理"
+          fi
+          ls -lh "$dir" || true
 
       - name: Download QQ installer
         id: download
@@ -304,6 +371,7 @@ jobs:
           PKG: ${{ steps.download.outputs.path }}
         run: |
           $ErrorActionPreference = 'Stop'
+          Set-Location $env:RUNNER_TEMP
           $target = Join-Path $env:RUNNER_TEMP 'unpack\windows-x64\installed'
           New-Item -ItemType Directory -Force -Path $target | Out-Null
           Write-Host "[$(Get-Date -Format o)] 开始安装到 $target"
@@ -344,99 +412,73 @@ jobs:
         id: extract
         if: steps.download.outputs.available == 'true' && matrix.platform != 'windows-x64'
         shell: bash
+        working-directory: ${{ runner.temp }}
         env:
           PKG: ${{ steps.download.outputs.path }}
           PLATFORM: ${{ matrix.platform }}
+          WORKSPACE: ${{ github.workspace }}
         run: |
           set -euo pipefail
-          wrapper=$(node scripts/extract-qq-wrapper.mjs "$PKG" "$RUNNER_TEMP/unpack/$PLATFORM")
+          wrapper=$(node "$WORKSPACE/scripts/extract-qq-wrapper.mjs" "$PKG" "$RUNNER_TEMP/unpack/$PLATFORM")
           ls -lh "$wrapper"
           echo "wrapper=$wrapper" >> "$GITHUB_OUTPUT"
 
-      - name: Run checkSigner
+      # 固定 checker 在隔离目录运行；工作区与凭据都不传入子进程。
+      - name: Run isolated compat self-check
         id: check
         if: steps.extract.outputs.wrapper != '' || steps.extract_win.outputs.wrapper != ''
         shell: bash
         env:
-          INSTALLER_URL: ${{ steps.target.outputs.url }}
           PLATFORM: ${{ matrix.platform }}
-          WRAPPER: ${{ steps.extract.outputs.wrapper || steps.extract_win.outputs.wrapper }}
-          NATIVE_MODULE: ${{ runner.temp }}/native/${{ matrix.native }}
+          TARGET: ${{ matrix.target }}
           VERSION: ${{ steps.target.outputs.version }}
+          URL: ${{ steps.target.outputs.url }}
+          INSTALLER_PATH: ${{ steps.download.outputs.path }}
+          WRAPPER_PATH: ${{ steps.extract.outputs.wrapper || steps.extract_win.outputs.wrapper }}
+          NATIVE_DIR: ${{ runner.temp }}/compat-inputs/native
+          CHECKER_DIR: ${{ runner.temp }}/compat-inputs/checker
+          OUTPUT_PATH: ${{ runner.temp }}/qq/result.json
+          WORK_ROOT: ${{ runner.temp }}/compat-run
+          TIMEOUT_MS: '300000'
+        run: node scripts/run-compat-check.mjs
+
+      - name: Append compat summary
+        if: always()
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          VERSION: ${{ steps.target.outputs.version }}
+          OUTPUT_PATH: ${{ runner.temp }}/qq/result.json
         run: |
-          set -uo pipefail
-          code=0
           node --input-type=module -e '
-            import { execFileSync } from "node:child_process";
             import fs from "node:fs";
-            import { createRequire } from "node:module";
-            const require = createRequire(process.cwd() + "/");
-            const nt = require(process.env.NATIVE_MODULE);
-            const result = { platform: process.env.PLATFORM, wrapper: process.env.WRAPPER,
-                             version: process.env.VERSION, url: process.env.INSTALLER_URL };
+            const file = process.env.OUTPUT_PATH;
+            const summary = process.env.GITHUB_STEP_SUMMARY;
+            if (!fs.existsSync(file) || !summary) process.exit(0);
             try {
-              result.report = nt.checkSigner(process.env.WRAPPER, 3);
-            } catch (error) {
-              result.error = String((error && error.message) || error);
-            }
-            try {
-              const raw = execFileSync(
-                process.execPath,
-                [
-                  "scripts/extract-qq-desktop-build.mjs",
-                  process.env.WRAPPER,
-                  "--platform",
-                  process.env.PLATFORM,
-                  "--version",
-                  process.env.VERSION,
-                  "--url",
-                  process.env.INSTALLER_URL,
-                ],
-                { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+              const text = fs.readFileSync(file, "utf8");
+              JSON.parse(text);
+              fs.appendFileSync(
+                summary,
+                `\n### ${process.env.PLATFORM} ${process.env.VERSION}\n\n\`\`\`json\n${text}\n\`\`\`\n`,
               );
-              result.desktopBuild = JSON.parse(raw.trim());
-            } catch (error) {
-              console.warn("提取桌面端 subAppId 跳过：", error && error.message ? error.message : error);
-            }
-            const r = result.report;
-            // 「兼容」= sign_core 定位到了，并且三次签名都成功。
-            result.ok = Boolean(r && r.signCoreRva !== undefined && r.failures === 0 &&
-                             r.signLengths.length === 3);
-            // VM 单独标记：VM 定位失败时会退回完整签名函数，功能仍然可用，
-            // 所以不参与 ok，但必须在报告里明确写出来。
-            result.vmDirect = Boolean(r && r.vmRva !== undefined && r.pathUsed === "vm");
-            // 只把 JSON 写进文件：native 的 checkSigner 会往 stdout 打签名 hex，
-            // 一起 tee 进 result.json 会让下游 JSON.parse 直接炸（踩过一次）。
-            fs.writeFileSync(
-              process.env.RUNNER_TEMP + "/qq/result.json",
-              JSON.stringify(result, null, 2),
-            );
-            console.log(JSON.stringify(result, null, 2));
-            process.exit(result.ok ? 0 : 1);
+            } catch {}
           '
-          code=$?
-          {
-            echo "### ${{ matrix.platform }} $VERSION"
-            echo '```json'
-            cat "$RUNNER_TEMP/qq/result.json"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$code" -ne 0 ]; then
-            echo "::error::${{ matrix.platform }} $VERSION 的签名兼容性验证失败"
-          fi
-          exit "$code"
 
       # 没产生报告（CDN 还没放开）时也要留个可追踪的标记：否则 artifact 里
       # 什么都没有，record job 又按空目录处理，看起来像「跑完了没问题」。
       - name: Mark skipped
         if: steps.download.outputs.available != 'true'
-        # Windows runner 的默认 shell 是 pwsh：这里显式用 bash，别让 heredoc 落到 pwsh。
         shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ steps.target.outputs.version }}
+          URL: ${{ steps.target.outputs.url }}
+          OUTPUT_PATH: ${{ runner.temp }}/qq/result.json
+          COMPAT_SKIP_CDN: '1'
         run: |
-          mkdir -p "$RUNNER_TEMP/qq"
-          cat > "$RUNNER_TEMP/qq/result.json" <<EOF
-          {"platform":"${{ matrix.platform }}","version":"${{ steps.target.outputs.version }}","ok":false,"skipped":"cdn-not-ready"}
-          EOF
+          node scripts/run-compat-check.mjs
           echo "::warning::${{ matrix.platform }} ${{ steps.target.outputs.version }} 未验证：CDN 尚未放出该版本"
 
       - name: Upload report
@@ -455,6 +497,9 @@ jobs:
     # 全部被跳过（CDN 还没放开）时也跳过，省一次空 commit。
     if: success() && (needs.refresh.outputs.unverified != '[]' || inputs.force_compat)
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v5
         with:
@@ -480,6 +525,8 @@ jobs:
       - name: Merge into supported.json
         id: merge
         shell: bash
+        env:
+          EXPECTED_MATRIX: ${{ needs.refresh.outputs.compat_matrix }}
         # 逻辑放在脚本里而不是内联 `node -e '...'`：内联脚本里既有中文又有
         # 反引号模板字符串，很容易和 shell 的单引号打架（踩过一次）。
         run: node scripts/merge-version-reports.mjs
@@ -514,10 +561,14 @@ jobs:
     needs: [refresh, compat, record]
     if: ${{ !cancelled() && needs.refresh.outputs.has_upgrade == 'true' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v5
         with:
           ref: main
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@v5
