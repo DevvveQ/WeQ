@@ -129,6 +129,16 @@ pnpm dev
 
 用 `pnpm dev --fresh` 创建临时开发环境时，首次启用 QQ 代理若默认端口已被占用，WeQ 会使用空闲端口并在「连接本机 QQ」显示实际地址。手动指定的端口不会被自动替换。
 
+## 项目进展
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/DevvveQ/WeQ/stats/repo-stats-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/DevvveQ/WeQ/stats/repo-stats-light.svg">
+    <img src="https://raw.githubusercontent.com/DevvveQ/WeQ/stats/repo-stats-light.svg" alt="WeQ 代码量与 GitHub Stars 趋势图" width="920">
+  </picture>
+</p>
+
 ## 社区与致谢
 
 - **项目链接**：[问题反馈](https://github.com/DevvveQ/WeQ/issues)、[QQ 交流群](https://qm.qq.com/q/ysMZoAcC1a)、[更新日志](./CHANGELOG.md)、[免责声明与使用说明](https://devvveq.github.io/WeqDocs/guide/disclaimer)、[许可协议](./LICENSE)
