@@ -55,6 +55,8 @@ extraResources:
     to: out/main/clientMetadataWorker.mjs
   - from: out/main/dbDecryptWorker.mjs
     to: out/main/dbDecryptWorker.mjs
+  - from: out/main/maintenancePrecheckWorker.mjs
+    to: out/main/maintenancePrecheckWorker.mjs
   - from: out/main/dbCheckupWorker.mjs
     to: out/main/dbCheckupWorker.mjs
   - from: out/main/dbMaintenanceWorker.mjs

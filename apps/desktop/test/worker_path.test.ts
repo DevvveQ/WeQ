@@ -78,6 +78,7 @@ test('fixed native workers are copied outside app.asar and emitted as mjs', () =
     'dbMaintenanceLockWorker.mjs',
     'dbMaintenanceWorker.mjs',
     'keyScanWorker.mjs',
+    'maintenancePrecheckWorker.mjs',
     'sourceSearchRetirementWorker.mjs',
     'sourceSearchWorker.mjs',
   ]) {
