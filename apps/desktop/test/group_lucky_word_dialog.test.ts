@@ -130,7 +130,9 @@ describe('GroupLuckyWordDialog 权限与标准控件交互（拍板 3A）', () =
       expect(equipBtn.className).toContain('weq-set-btn-primary');
       expect(disableBtn.disabled).toBe(true);
       expect(disableBtn.className).toContain('weq-set-btn');
-      expect(view.host.textContent).toContain('仅群主或管理员可修改');
+      const hints = view.host.querySelectorAll('.weq-lucky-word-perm-hint');
+      expect(hints).toHaveLength(1);
+      expect(hints[0]?.textContent).toBe('仅群主或管理员可修改');
     } finally {
       view.close();
     }

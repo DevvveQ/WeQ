@@ -417,14 +417,14 @@
   white-space: nowrap;
 }
 
-.weq-lucky-word-equip,
+.weq-lucky-word-manage-bar,
 .weq-lucky-word-manage-action,
-.weq-lucky-word-setting-row {
+.weq-lucky-word-manage-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 8px 10px;
 }
 
 .weq-lucky-word-perm-hint {

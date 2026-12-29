@@ -490,34 +490,30 @@ export function GroupLuckyWordDialog({
                   }
                 />
 
-                {selectedEntry && !showingEquipped ? (
-                  <div className="weq-lucky-word-equip">
-                    <button
-                      type="button"
-                      className="weq-set-btn weq-set-btn-primary"
-                      disabled={busy !== null || !canManage}
-                      title={canManage ? '设为群默认幸运字符' : '仅群主或管理员可修改'}
-                      onClick={() => void runEquip()}
-                    >
-                      {busy === 'equip' ? '正在切换…' : '设为群默认幸运字符'}
-                    </button>
-                    {!canManage ? (
-                      <span className="weq-lucky-word-perm-hint">仅群主或管理员可修改</span>
-                    ) : null}
-                  </div>
-                ) : null}
-
                 {snapshot ? (
-                  <div className="weq-lucky-word-setting-row">
-                    <button
-                      type="button"
-                      className="weq-set-btn"
-                      disabled={busy !== null || !canManage}
-                      title={canManage ? '关闭群幸运字符' : '仅群主或管理员可修改'}
-                      onClick={() => void runDisable()}
-                    >
-                      {busy === 'enable' ? '正在关闭…' : '关闭群幸运字符'}
-                    </button>
+                  <div className="weq-lucky-word-manage-bar">
+                    <div className="weq-lucky-word-manage-actions">
+                      {selectedEntry && !showingEquipped ? (
+                        <button
+                          type="button"
+                          className="weq-set-btn weq-set-btn-primary"
+                          disabled={busy !== null || !canManage}
+                          title={canManage ? '设为群默认幸运字符' : '仅群主或管理员可修改'}
+                          onClick={() => void runEquip()}
+                        >
+                          {busy === 'equip' ? '正在切换…' : '设为群默认幸运字符'}
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="weq-set-btn"
+                        disabled={busy !== null || !canManage}
+                        title={canManage ? '关闭群幸运字符' : '仅群主或管理员可修改'}
+                        onClick={() => void runDisable()}
+                      >
+                        {busy === 'enable' ? '正在关闭…' : '关闭群幸运字符'}
+                      </button>
+                    </div>
                     {!canManage ? (
                       <span className="weq-lucky-word-perm-hint">仅群主或管理员可修改</span>
                     ) : null}
