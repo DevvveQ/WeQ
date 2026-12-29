@@ -1,5 +1,6 @@
 // @ts-nocheck
-import { describeGroupBotDecision, groupBotDecision } from '@weq/codec';
+import { resolveGroupBotPresentation } from '@weq/codec';
+import { formatGroupBotTooltip } from '../../lib/groupTitleDisplay';
 import { memberDetailTooltip } from '../../lib/groupMemberDetails';
 import { useGroupMemberNotices } from '../../hooks/useGroupMemberNotices';
 import type { GroupMemberNotice } from '@weq/service/notification-settings';
@@ -132,16 +133,17 @@ const GroupMemberRow = memo(function GroupMemberRow({
     : null;
   const visibleDetail = detail && !(nameDiffText && detail.text === nameDiffText) ? detail : null;
   const hasSubmeta = Boolean(nameDiffText);
-  const bot = groupBotDecision({
+  const bot = resolveGroupBotPresentation({
     profileType: member.botProfileType,
     titleDisplay: member.titleDisplay,
     uin: member.uin,
+    markedBot: member.kind === 'bot',
   });
   const botLabel =
     member.kind === 'bot' && !bot.source && !bot.conflict
       ? '机器人 · 资料标记'
       : bot.evidence.length
-        ? describeGroupBotDecision(bot)
+        ? formatGroupBotTooltip(bot)
         : '';
   const metadata = [memberDetailTooltip(member), botLabel].filter(Boolean).join('\n');
   const description = [roleTitle, nameDiffText, visibleDetail?.text, metadata]
@@ -225,9 +227,7 @@ const GroupMemberRow = memo(function GroupMemberRow({
                 {notice === 'focus' ? '特别关注' : '已屏蔽'}
               </span>
             ) : null}
-            {member.titleDisplay !== 310 &&
-            !bot.conflict &&
-            (bot.source || member.kind === 'bot') ? (
+            {!bot.isOfficialBotTitle && bot.isBot ? (
               <small className="bot-badge" aria-label={botLabel} title={botLabel}>
                 <Bot size={12} strokeWidth={2.4} />
               </small>
@@ -254,6 +254,7 @@ const GroupMemberRow = memo(function GroupMemberRow({
                 titleDisplay: member.titleDisplay,
                 botProfileType: member.botProfileType,
               }}
+              botPresentation={bot}
             />
           </span>
         </span>

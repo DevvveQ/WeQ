@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { Crosshair, Minus, Plus } from 'lucide-react';
-import { locationPoint } from '../../lib/locationArk';
+import { locationPoint } from '@weq/service/location-ark';
 import { cn } from './classNames';
 import {
   MAX_LAT,

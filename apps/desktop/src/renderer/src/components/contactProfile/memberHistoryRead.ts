@@ -1,5 +1,6 @@
 import type { MessageReadWindow } from '../../../../shared/message_read';
 import type { QQWriteBinding } from '../../hooks/useQQWriteSession';
+import { newRequestId } from '../../lib/requestId';
 import { client } from '../../trpc/client';
 
 // 只复用已经完成的读取窗口。并行资料卡互不打断，连续查看大量成员也不耗尽主进程的窗口上限。
@@ -13,7 +14,7 @@ export async function readMemberHistory<T>(
   signal?.throwIfAborted();
   const previous = idle.pop();
   const readWindow = {
-    owner: previous?.owner ?? crypto.randomUUID(),
+    owner: previous?.owner ?? newRequestId(),
     generation: (previous?.generation ?? 0) + 1,
   };
   const cancel = () => {

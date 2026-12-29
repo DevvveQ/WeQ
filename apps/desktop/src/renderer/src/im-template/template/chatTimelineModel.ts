@@ -1,3 +1,4 @@
+import { isOfficialBotTitleDisplay, resolveGroupBotPresentation } from '@weq/codec';
 import { calendarParts, timeDate } from '@weq/time';
 import type { Message, UnreadDock } from './types';
 import { grayTipOf, isAntiRecallInterceptTip } from './messageRow.shared';
@@ -366,8 +367,15 @@ export function messageGroups(
           senderSnapshotId:
             sender && /^[1-9]\d*$/.test(sender.identityValue) ? sender.identityValue : undefined,
           senderBotBadge:
-            sender && (sender.kind === 'bot' || sender.titleDisplay === 310)
-              ? `${sender.titleDisplay === 310 ? '310' : 'bot'}:${sender.botProfileType ?? ''}`
+            sender &&
+            (sender.kind === 'bot' ||
+              sender.botProfileType !== undefined ||
+              isOfficialBotTitleDisplay(sender.titleDisplay))
+              ? resolveGroupBotPresentation({
+                  profileType: sender.botProfileType,
+                  titleDisplay: sender.titleDisplay,
+                  markedBot: sender.kind === 'bot',
+                }).cacheKey || undefined
               : undefined,
           // 称呼未读回时先按身份分组，确认缺失后再使用当前称呼。
           historicalSenderName:

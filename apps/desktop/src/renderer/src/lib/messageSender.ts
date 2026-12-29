@@ -1,4 +1,4 @@
-import { groupBotDecision } from '@weq/codec';
+import { isOfficialBotTitleDisplay, resolveGroupBotPresentation } from '@weq/codec';
 import type { Conversation, GroupMember, User } from '../im-template/template/types';
 import { avatarFromUin } from './avatarResolver';
 import { isMineMessage } from './messageDirection';
@@ -142,9 +142,8 @@ function groupBotIdentity(
   const profileType = type ?? member?.botProfileType;
   const stale =
     type !== undefined && member?.botProfileType !== undefined && type !== member.botProfileType;
-  // 全局名录包含其他群的身份和弱线索，不能据此给本群历史消息挂角标。
-  const marked = profileType === 1 || profileType === 2;
-  if (!marked && titleDisplay !== 310) return { titleDisplay, bot: false };
+  const officialBotTitle = isOfficialBotTitleDisplay(titleDisplay);
+  if (profileType === undefined && !officialBotTitle) return { titleDisplay, bot: false };
   // 当前群身份与资料不证明上次入群的发言。当时的称谓由消息自己的历史姓名选项决定。
   const sent = Number(message.sendTime);
   const joined = member?.joinedAt ? Date.parse(member.joinedAt) / 1000 : 0;
@@ -158,16 +157,23 @@ function groupBotIdentity(
     sent <= 0 ||
     (joined > 1 && sent < joined)
   ) {
-    return { titleDisplay: titleDisplay === 310 ? undefined : titleDisplay, bot: false };
+    return { titleDisplay: officialBotTitle ? undefined : titleDisplay, bot: false };
   }
   const resolvedUin =
     message.senderUin && message.senderUin !== '0' ? message.senderUin : member?.uin;
-  const result = groupBotDecision({
+  const presentation = resolveGroupBotPresentation({
     profileType,
     titleDisplay,
     ...(resolvedUin ? { uin: resolvedUin } : {}),
   });
-  return { titleDisplay, botProfileType: profileType, bot: Boolean(marked && !result.conflict) };
+  // 全局名录包含其他群的身份和弱线索，不能据此给本群历史消息挂角标。
+  const marked = presentation.evidence.includes('profile');
+  if (!marked && !officialBotTitle) return { titleDisplay, bot: false };
+  return {
+    titleDisplay,
+    botProfileType: profileType,
+    bot: Boolean(marked && !presentation.conflict),
+  };
 }
 
 /** 名片携带的云端名称不能覆盖会话中的本地名称。 */
@@ -202,7 +208,10 @@ export function messageSender(
     );
     const { member, remark, nick, name, isMine } = identity;
     const { titleDisplay, botProfileType, bot } = groupBotIdentity(message, identity);
-    const badges = member?.titleDisplay === 310 && titleDisplay === undefined ? undefined : member;
+    const badges =
+      isOfficialBotTitleDisplay(member?.titleDisplay) && titleDisplay === undefined
+        ? undefined
+        : member;
     return {
       id: isMine ? user.id : message.senderUid || `sender:${message.senderUin}`,
       uin: isMine

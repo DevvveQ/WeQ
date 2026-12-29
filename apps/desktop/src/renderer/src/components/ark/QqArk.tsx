@@ -53,7 +53,6 @@ import type { User } from '../../im-template/template/types';
 import { GrayTipNamesContext } from '../../lib/grayTipProfile';
 import { selfIdentityValues } from '../../lib/selfIdentity';
 import { cachedAvatarUrl } from '../../lib/avatarCache';
-import { readLocationArk } from '../../lib/locationArk';
 import { CardPreviewImage } from '../CardPreviewImage';
 import { CardImagePreviewContext } from '../CardPreviewImage.shared';
 import {
@@ -61,9 +60,10 @@ import {
   resolveGiftArk,
   parseArkData,
   decodeBase64Utf8,
+  readLocationArk,
   type ArkValues,
   type ArkData,
-} from './arkCards';
+} from '@weq/service/ark-cards';
 import { ConversationDirectoryContext } from '../../lib/conversationDirectory';
 import { GroupProfileDialog } from '../lazyMainPanels';
 import {

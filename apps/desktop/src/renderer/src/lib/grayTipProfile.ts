@@ -1,29 +1,12 @@
 import { createContext } from 'react';
 import type { Conversation, Message, User } from '../im-template/template/types';
-import { extractGrayTipJsonUrl, extractGrayTipPersonUinFromUrl } from './grayTipLink';
 import { profileTargetUser, type ProfileTarget } from './profileNavigation';
 import { selfIdentityValues } from './selfIdentity';
 
+export { createGrayTipPersonKey, grayTipJsonPersonParam } from '@weq/service/gray-tip-link';
+
 /** 复用会话已批量读取的本地昵称与备注。 */
 export const GrayTipNamesContext = createContext<ReadonlyMap<string, string> | null>(null);
-
-/**
- * 从 tipJson 节点提取人物身份：
- * - 群头衔通知实测用 `url` + `jp="5"`，把 QQ 号装在 `param[0]`；
- * - 互动标识与名片灰条用 `url` + `mqqapi://card/show_pslcard?...&uin=...`（位于 `param.url` 或 `jp`）。
- */
-export function grayTipJsonPersonParam(item: { type?: string; jp?: string; param?: unknown }) {
-  const identity = Array.isArray(item.param) ? item.param[0] : undefined;
-  if (typeof identity === 'string') {
-    if (item.type === 'qq') return identity;
-    if (item.type === 'url') {
-      if (identity.startsWith('u_') || (item.jp === '5' && /^[1-9]\d{4,19}$/.test(identity)))
-        return identity;
-    }
-  }
-  if (item.type !== 'url') return '';
-  return extractGrayTipPersonUinFromUrl(extractGrayTipJsonUrl(item));
-}
 
 /** 人名按全部身份别名精确匹配；UID、QQ 号占位不能挡住后面的可读昵称。 */
 export function createGrayTipNameResolver(
@@ -66,17 +49,6 @@ export function createGrayTipNameResolver(
       identities.find(Boolean) ||
       ''
     );
-  };
-}
-
-/** 同一人可在同条灰条里重复出现，按身份内的出现次数区分，不依赖全局数组位置。 */
-export function createGrayTipPersonKey() {
-  const occurrences = new Map<string, number>();
-  return (identities: readonly unknown[], name: string) => {
-    const base = JSON.stringify(identities.some(Boolean) ? identities : [name]);
-    const occurrence = occurrences.get(base) ?? 0;
-    occurrences.set(base, occurrence + 1);
-    return `${base}:${occurrence}`;
   };
 }
 

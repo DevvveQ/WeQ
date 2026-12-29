@@ -1,6 +1,7 @@
 import '../styles/group-message-badge.css';
-import { describeGroupBotDecision, groupBotDecision } from '@weq/codec';
+import { resolveGroupBotPresentation, type GroupBotPresentation } from '@weq/codec';
 import {
+  formatGroupBotTooltip,
   pickGroupTitle,
   resolveGroupBadgeTone,
   resolveTitleDisplayPolicy,
@@ -24,10 +25,13 @@ export interface GroupBadgeMember {
 
 export function GroupMessageBadge({
   member,
+  botPresentation,
   showLevel = true,
   showTitle = true,
 }: {
   member: GroupBadgeMember;
+  /** 调用方已计算的机器人展示判定，传入后跳过重复计算。 */
+  botPresentation?: GroupBotPresentation;
   showLevel?: boolean;
   showTitle?: boolean;
 }) {
@@ -41,30 +45,25 @@ export function GroupMessageBadge({
     showTitle,
     showLevel,
   });
+  const bot =
+    policy.source === 'bot' && showTitle
+      ? (botPresentation ??
+        resolveGroupBotPresentation({
+          profileType: member.botProfileType,
+          titleDisplay: member.titleDisplay,
+          ...(member.uin != null ? { uin: String(member.uin) } : {}),
+        }))
+      : undefined;
   // 等级文字与头衔两路独立：等级开关关掉时不画数字，官方机器人（64022=310）无真实群等级不画 Lv0。
   const level =
     showLevel &&
-    policy.source !== 'bot' &&
+    !(bot?.suppressGroupLevel ?? policy.source === 'bot') &&
     member.memberLevel !== undefined &&
     Number.isSafeInteger(member.memberLevel) &&
     member.memberLevel >= 0
       ? `Lv${member.memberLevel}`
       : '';
-  const bot =
-    policy.source === 'bot' && showTitle
-      ? groupBotDecision({
-          profileType: member.botProfileType,
-          titleDisplay: member.titleDisplay,
-          ...(member.uin != null ? { uin: String(member.uin) } : {}),
-        })
-      : undefined;
-  const title = bot?.conflict
-    ? '来源未确认'
-    : bot?.source === 'xiaoq'
-      ? '小Q'
-      : bot?.source === 'ai-agent'
-        ? 'AI 智能体'
-        : (picked?.text ?? '');
+  const title = bot?.badgeLabel ?? picked?.text ?? '';
   if (!title && !level) return null;
   // 配色只取决于身份与专属头衔，与最终选出的文字（含仅数字等级）无关。
   const tone =
@@ -82,7 +81,7 @@ export function GroupMessageBadge({
     bot && !bot.conflict && (member.botSourceLabel || member.botReason)
       ? [member.botSourceLabel || text, member.botReason].filter(Boolean).join(' · ')
       : bot
-        ? describeGroupBotDecision(bot)
+        ? formatGroupBotTooltip(bot)
         : text;
   return (
     <small

@@ -15,7 +15,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Locate, MapPin, Search, X } from 'lucide-react';
-import { locationPoint } from '../../lib/locationArk';
+import { locationPoint } from '@weq/service/location-ark';
 import { cn } from './classNames';
 import { composeLocationAddress, type ArkLocationProvider } from './arkCards';
 import { DEFAULT_CENTER } from './locationPicker.shared';

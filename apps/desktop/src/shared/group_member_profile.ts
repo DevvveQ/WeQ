@@ -88,6 +88,27 @@ export function formatSpecialTitleExpireHint(
   };
 }
 
+const UID_LIKE_RE = /^u_[A-Za-z0-9_-]+$/;
+
+/**
+ * 清洗 `group_member3.64029`（`autoRemark`）候选值：
+ * 剔除空白、UID 占位及与给定已知名称等价（NFKC）的回落快照。
+ */
+function sanitizeAutoRemarkCandidate(
+  autoRemark: string | null | undefined,
+  excluded: ReadonlyArray<string | null | undefined>,
+): string | null {
+  const candidate = autoRemark?.trim();
+  if (!candidate) return null;
+  const normalized = candidate.normalize('NFKC');
+  if (!normalized || UID_LIKE_RE.test(normalized)) return null;
+  for (const raw of excluded) {
+    const trimmed = raw?.trim();
+    if (trimmed && trimmed.normalize('NFKC') === normalized) return null;
+  }
+  return candidate;
+}
+
 export interface FriendRemarkResolution {
   remark: string | null;
   source: 'friend' | 'autoRemark' | 'none';
@@ -122,16 +143,29 @@ export function resolveDistinctFriendRemark(input: {
   const knownNicks = [input.nick?.trim(), input.profileNick?.trim()].filter((v): v is string =>
     Boolean(v),
   );
-  const normalized = candidate.normalize('NFKC');
-  if (
-    input.isFriend !== true ||
-    !knownNicks.length ||
-    /^u_[A-Za-z0-9_-]+$/.test(normalized) ||
-    knownNicks.some((known) => known.normalize('NFKC') === normalized)
-  ) {
+  const cleaned =
+    input.isFriend === true && knownNicks.length > 0
+      ? sanitizeAutoRemarkCandidate(candidate, knownNicks)
+      : null;
+  if (!cleaned) {
     return { remark: null, source: 'none', autoRemarkFallbackToNick: true };
   }
-  return { remark: candidate, source: 'autoRemark', autoRemarkFallbackToNick: false };
+  return { remark: cleaned, source: 'autoRemark', autoRemarkFallbackToNick: false };
+}
+
+export interface MemberRemarkSnapshotInput {
+  autoRemark?: string | null;
+  nick?: string | null;
+  remark?: string | null;
+  card?: string | null;
+  uin?: string | null;
+}
+
+/** 64029 缺少好友备注时会回落到当时昵称。无法确认的值只作快照，不替换展示名。 */
+export function memberRemarkSnapshot(member: MemberRemarkSnapshotInput): string {
+  const nick = member.nick?.trim();
+  if (!nick || member.remark?.trim()) return '';
+  return sanitizeAutoRemarkCandidate(member.autoRemark, [nick, member.card, member.uin]) ?? '';
 }
 
 export interface CardRemarkDifference {

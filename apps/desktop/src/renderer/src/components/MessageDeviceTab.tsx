@@ -1,5 +1,6 @@
 import { useContext, useState, type ReactNode } from 'react';
-import { describeGroupBotDecision, groupBotDecision } from '@weq/codec';
+import { resolveGroupBotPresentation } from '@weq/codec';
+import { formatGroupBotTooltip } from '../lib/groupTitleDisplay';
 import { CircleAlert, LoaderCircle } from 'lucide-react';
 import {
   deviceHeadline,
@@ -301,7 +302,7 @@ export function MessageDeviceTab({
   const senderUin =
     message.sender?.uin ??
     (message.sender?.identityLabel === 'QQ' ? message.sender.identityValue : undefined);
-  const bot = groupBotDecision({
+  const bot = resolveGroupBotPresentation({
     messageType: offline?.botType,
     fromAppId: live?.fromAppId,
     ...(senderUin ? { uin: senderUin } : {}),
@@ -500,7 +501,7 @@ export function MessageDeviceTab({
             </div>
           </dl>
           {bot.evidence.length > 0 ? (
-            <p className="weq-message-device-note">{describeGroupBotDecision(bot)}</p>
+            <p className="weq-message-device-note">{formatGroupBotTooltip(bot)}</p>
           ) : null}
           {imageRisk ? (
             <p className="weq-message-device-note">

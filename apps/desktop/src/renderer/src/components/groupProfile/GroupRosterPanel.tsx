@@ -1,3 +1,4 @@
+import { resolveGroupBotPresentation } from '@weq/codec';
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
 import type { inferRouterInputs } from '@trpc/server';
 import type { AppRouter } from '../../../../shared/router';
@@ -238,7 +239,11 @@ function ScopedGroupRosterPanel({
               relationship === 'friend'
                 ? remark?.trim() || nick?.trim() || ''
                 : displayGroupMemberName(row.card, remark, nick, ''),
-            kind: botProfileType === 1 || botProfileType === 2 ? 'bot' : member.kind,
+            kind:
+              botProfileType !== undefined &&
+              resolveGroupBotPresentation({ profileType: botProfileType }).isBot
+                ? 'bot'
+                : member.kind,
             botProfileType: botProfileType ?? member.botProfileType,
             role: owner === row.uid ? 'owner' : member.role,
             levelName: row.memberLevel ? member.levelName : firstLevelName,

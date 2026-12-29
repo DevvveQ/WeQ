@@ -63,8 +63,7 @@ import {
 import { ForwardMultiMsgPreview } from './ForwardWindow';
 import { isArkMultiMsg } from './ForwardWindow.shared';
 import { QqArk } from './ark/QqArk';
-import { parseArkData, resolveGiftArk } from './ark/arkCards';
-import { readLocationArk } from '../lib/locationArk';
+import { parseArkData, readLocationArk, resolveGiftArk } from '@weq/service/ark-cards';
 import { QqFlashTransfer, QqFlashTransferLink } from './QqFlashTransfer';
 import { QqWallet } from './QqWallet';
 import { QqGroupReceipt } from './QqGroupReceipt';

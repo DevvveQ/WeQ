@@ -1,3 +1,4 @@
+import { isOfficialBotTitleDisplay } from '@weq/codec';
 import { AnimatedDetails } from '../AnimatedDetails';
 import { formatDateTime, timeDate } from '@weq/time';
 import {
@@ -1185,7 +1186,7 @@ export function ContactGroupContent({
           uin: action.member?.uin ?? person.identityValue,
         })
       : '';
-  const isOfficialBotTitle = member.titleDisplay === 310;
+  const isOfficialBotTitle = isOfficialBotTitleDisplay(member.titleDisplay);
   const groupLevel =
     member.memberLevel && !isOfficialBotTitle ? (
       <>

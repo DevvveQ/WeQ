@@ -20,6 +20,13 @@
  *    把不可用的类别滤掉，再按本策略挑一个。
  */
 
+import {
+  BOT_SOURCE_META,
+  isOfficialBotTitleDisplay,
+  type GroupBotEvidenceKind,
+  type GroupBotPresentation,
+} from '@weq/codec';
+
 export type TitleDisplayPolicy =
   | { source: 'auto' }
   | { source: 'role'; role: 'owner' | 'admin' }
@@ -44,7 +51,7 @@ export function resolveTitleDisplayPolicy(raw?: number | null): TitleDisplayPoli
   if (raw < IDENTITY_MIN || raw > IDENTITY_MAX) return { source: 'auto' };
   if (raw === 300) return { source: 'role', role: 'owner' };
   if (raw === 301) return { source: 'role', role: 'admin' };
-  if (raw === 310) return { source: 'bot' };
+  if (isOfficialBotTitleDisplay(raw)) return { source: 'bot' };
   const label = IDENTITY_LABELS[raw];
   return label ? { source: 'identity', label } : { source: 'level' };
 }
@@ -132,4 +139,25 @@ export function pickGroupTitle(input: GroupTitleInput): GroupTitleResult | null 
       }
       return levelName ? { text: levelName, tone } : null;
   }
+}
+
+const BOT_EVIDENCE_LABELS: Record<GroupBotEvidenceKind, string> = {
+  profile: '资料中的机器人类型',
+  group: '本群的官方机器人身份',
+  message: '本条消息的机器人标记',
+  range: '号码落在候选号段',
+  app: '实时来源标识 3091',
+  untyped: '资料中的机器人类型缺失或未知',
+};
+
+/** 将结构化机器人展示判定格式化为渲染层悬停说明。 */
+export function formatGroupBotTooltip(
+  result: Pick<GroupBotPresentation, 'source' | 'conflict' | 'evidence' | 'shortLabel'>,
+): string {
+  const basis = result.evidence.map((source) => BOT_EVIDENCE_LABELS[source]);
+  if (result.conflict) basis.push('证据有冲突，保留消息');
+  else if (!result.source) basis.push('依据不足，保留消息');
+  const head =
+    result.shortLabel ?? (result.source ? BOT_SOURCE_META[result.source].shortLabel : '来源未确认');
+  return [head, ...basis].join(' · ');
 }

@@ -1,11 +1,14 @@
 import {
   formatGlobalGroupLevel,
   formatGlobalGroupPoint,
+  memberRemarkSnapshot,
   resolveGroupHonors,
   resolveFiniteSpecialTitleExpireTime,
 } from '../../../shared/group_member_profile';
 import { formatDateTime } from '@weq/time';
 import type { GroupMember } from '../im-template/template/types';
+
+export { memberRemarkSnapshot };
 
 export type MemberMetadata = Pick<
   GroupMember,
@@ -39,25 +42,6 @@ type MemberIdentity = MemberMetadata &
     nick?: string | null;
     remark?: string | null;
   };
-
-/** 64029 缺少好友备注时会回落到当时昵称。无法确认的值只作快照，不替换展示名。 */
-export function memberRemarkSnapshot(member: MemberIdentity) {
-  const snapshot = member.autoRemark?.trim();
-  const nick = member.nick?.trim();
-  const value = snapshot?.normalize('NFKC');
-  if (
-    !snapshot ||
-    !value ||
-    !nick ||
-    member.remark?.trim() ||
-    /^u_[A-Za-z0-9_-]+$/.test(value) ||
-    value === member.uin ||
-    value === nick.normalize('NFKC') ||
-    value === member.card?.trim().normalize('NFKC')
-  )
-    return '';
-  return snapshot;
-}
 
 export function memberDetailTooltip(member: MemberIdentity) {
   const honor = resolveGroupHonors(member.honorIds)

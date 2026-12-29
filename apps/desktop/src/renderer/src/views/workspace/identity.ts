@@ -8,7 +8,7 @@ import { isDataline, deviceAvatarDataUri } from '../../lib/deviceAvatar';
 import { aiAssistantAvatarDataUri } from '../../lib/aiAssistantAvatar';
 import { previewNodes, previewNodesToText } from '../../lib/conversationPreview';
 import { selfIdentityValues } from '../../lib/selfIdentity';
-import { classifyChatType, isGroupTempChatType } from '@weq/codec';
+import { classifyChatType, isGroupTempChatType, resolveGroupBotPresentation } from '@weq/codec';
 import { contactSenderName, contactTitle } from '../../lib/contactTitle';
 import { displayGroupName, displayGroupMemberName } from '../../im-template/template/user';
 import type { GroupPreviewNameIndex } from '../../lib/visibleConversationProfiles';
@@ -427,7 +427,11 @@ export function groupMemberWireToMember(
       m.uin || m.uid || 'Member',
     ),
     avatarUrl: senderAvatarSrc(m.uin),
-    kind: profile?.extInfo?.botType === 1 || profile?.extInfo?.botType === 2 ? 'bot' : 'human',
+    kind:
+      profile?.extInfo?.botType !== undefined &&
+      resolveGroupBotPresentation({ profileType: profile.extInfo.botType }).isBot
+        ? 'bot'
+        : 'human',
     botProfileType: profile?.extInfo?.botType,
     role: m.uid === ctx.ownerUid ? 'owner' : m.adminFlag > 0 ? 'admin' : 'member',
     joinedAt: toIsoTime(m.joinTime.toString()),

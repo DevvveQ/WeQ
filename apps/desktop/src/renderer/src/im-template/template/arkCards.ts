@@ -1,5 +1,5 @@
 import * as timeFormat from '@weq/time';
-import { locationCoordinate, readLocationArk } from '../../lib/locationArk';
+import { locationCoordinate, readLocationArk } from '@weq/service/location-ark';
 /**
  * Ark 卡片面板的**纯逻辑**：草稿 → ark JSON、载荷类型、默认模板。
  *
