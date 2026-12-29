@@ -168,10 +168,19 @@ export class ProfileExtrasService {
       throw error;
     }
   }
-  details(uin: string) {
-    return this.query(`details:${uin}`, (pid) =>
-      (this.read.getProfileDetails ?? getProfileDetails)(this.nt, pid, uin),
-    );
+  async details(uin: string, priority = 0) {
+    try {
+      const result = await this.query(
+        `details:${uin}`,
+        (pid) => (this.read.getProfileDetails ?? getProfileDetails)(this.nt, pid, uin),
+        priority,
+      );
+      await this.contactMetrics?.project(`friend:${uin}`, { profileDetails: 1 });
+      return result;
+    } catch (error) {
+      await this.contactMetrics?.failed(`friend:${uin}`, 'profileDetails', error);
+      throw error;
+    }
   }
   region(uin: string) {
     return this.query(`region:${uin}`, (pid) => {

@@ -182,7 +182,7 @@ export function contactHistoryWorker(
   const CHUNK_SIZE = 64;
   const SMALL_OBJECT_MAX_BYTES = 4096;
   const ROSTER_KEYFRAME_INTERVAL = 16;
-  const FIELD_INDEX_FORMAT = 6;
+  const FIELD_INDEX_FORMAT = 7;
 
   mkdirSync(dirname(dbPath), { recursive: true });
 

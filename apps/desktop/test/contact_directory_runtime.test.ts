@@ -1249,3 +1249,59 @@ it('群列表增删只在本地标过期，不对全量好友发起后台在线�
   expect(services.accountWrite.commonRelationships).not.toHaveBeenCalled();
   await runtime.dispose();
 });
+
+it('全量刷新接入完整云端资料、详细资料、QQ 秀与云端群列表，且机器人跳过 QQ 秀', async () => {
+  const { runtime, services, buddies, profiles } = await setup();
+  buddies.push({ uid: 'u_bot', uin: 2854196310n });
+  profiles.push(
+    { uid: 'u_friend', uin: 12345n, isBot: false },
+    { uid: 'u_bot', uin: 2854196310n, isBot: true },
+  );
+  const getCloudProfile = vi.fn(async (uin: string) => {
+    await runtime.cache.project(`friend:${uin}`, { level: 50 });
+    return { uid: null, uin, level: 50 };
+  });
+  const getQqShow = vi.fn(async (uin: string) => {
+    await runtime.cache.project(`friend:${uin}`, { qqShow: 1 });
+    return {
+      uin: Number(uin),
+      hasShow: true,
+      url: 'https://example.invalid/show',
+      displayStatus: 1,
+      chatDisplayStatus: 1,
+    };
+  });
+  const details = vi.fn(async (uin: string) => {
+    await runtime.cache.project(`friend:${uin}`, { profileDetails: 1 });
+    return {
+      targetUin: uin,
+      company: '合成公司',
+      personalDescription: null,
+      email: null,
+      errors: {},
+    };
+  });
+  const fetchOnlineGroupList = vi.fn(async () => {
+    await runtime.cache.project('group:10001', { groupList: 4 });
+    return [{ groupId: 10001, groupName: '合成群', messagePolicy: 4 }];
+  });
+  Object.assign(services.peerStats, { getCloudProfile, getQqShow });
+  Object.assign(services.profileExtras, { details });
+  Object.assign(services.groupInfo, { fetchOnlineGroupList });
+
+  await waitFor(() => expect(services.groupInfo.contactMembershipSnapshot).toHaveBeenCalled());
+  await runtime.cache.record('friend:2854196310', { qqShow: 1 });
+
+  await runtime.rebuild(false, undefined, 'all');
+  await waitFor(() => expect(runtime.cache.progress.status).toBe('completed'));
+
+  expect(getCloudProfile.mock.calls.map((c) => c[0]).sort()).toEqual(['12345', '2854196310']);
+  expect(services.peerStats.getQqLevel).not.toHaveBeenCalled();
+  expect(details.mock.calls.map((c) => c[0]).sort()).toEqual(['12345', '2854196310']);
+  expect(getQqShow.mock.calls.map((c) => c[0])).toEqual(['12345']);
+  expect(fetchOnlineGroupList).toHaveBeenCalledWith(true);
+  expect((await runtime.cache.row('friend:2854196310')).qqShow).toBeUndefined();
+  expect((await runtime.cache.row('friend:12345')).qqShow?.value).toBe(1);
+  expect((await runtime.cache.row('friend:12345')).profileDetails?.value).toBe(1);
+  expect((await runtime.cache.row('group:10001')).groupList?.value).toBe(4);
+});

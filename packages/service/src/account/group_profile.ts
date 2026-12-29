@@ -215,9 +215,10 @@ export class GroupProfileReader {
       let error: string | null = historySaveFailed ? '资料已读取，历史保存失败' : null;
       if (!this.history && this.root)
         try {
+          const { unmapped: _unmapped, ...legacyProfile } = snapshot.profile;
           await writeFileAtomic(
             join(this.root, `${groupId}.json`),
-            JSON.stringify({ version: 1, ...snapshot }),
+            JSON.stringify({ version: 1, ...snapshot, profile: legacyProfile }),
           );
         } catch {
           error = '资料已读取，缓存保存失败';

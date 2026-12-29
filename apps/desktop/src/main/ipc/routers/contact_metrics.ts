@@ -31,7 +31,7 @@ export function createContactMetricsRouter(
               .string()
               .regex(/^u_[\w-]+$/)
               .optional(),
-            field: z.string().regex(/^[A-Za-z][A-Za-z0-9]{0,63}$/),
+            field: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/),
             before: z.number().int().positive().safe().optional(),
             limit: z.number().int().min(1).max(100).default(30),
           }),
@@ -201,6 +201,9 @@ export function createContactMetricsRouter(
                 'joinedAt',
                 'grade',
                 'freezeState',
+                'profileDetails',
+                'qqShow',
+                'groupList',
               ]),
             )
             .optional(),

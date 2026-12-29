@@ -21,7 +21,10 @@ export type ContactMetric =
   | 'schools'
   | 'joinedAt'
   | 'grade'
-  | 'freezeState';
+  | 'freezeState'
+  | 'profileDetails'
+  | 'qqShow'
+  | 'groupList';
 export type MetricValue = number | string | string[] | Array<{ groupCode: string; name: string }>;
 export interface MetricCell {
   value?: MetricValue;
@@ -748,6 +751,9 @@ const CONTACT_METRICS: ContactMetric[] = [
   'joinedAt',
   'grade',
   'freezeState',
+  'profileDetails',
+  'qqShow',
+  'groupList',
 ];
 function validMetricValue(metric: ContactMetric, value: unknown): value is MetricValue {
   if (metric === 'schools')

@@ -81,7 +81,7 @@ export const CONTACT_HISTORY_CAPTURE: readonly Capture[] = [
   },
   {
     service: 'peerStats',
-    methods: ['getQqLevel', 'getLikeCount', 'getQqShow', 'getPeerStats'],
+    methods: ['getQqLevel', 'getCloudProfile', 'getLikeCount', 'getQqShow', 'getPeerStats'],
     kind: 'friend',
     source: 'online',
   },
@@ -224,6 +224,14 @@ export const CONTACT_HISTORY_CAPTURE: readonly Capture[] = [
     ],
     kind: 'account',
     source: 'local',
+    collection: true,
+    page: true,
+  },
+  {
+    service: 'groupInfo',
+    methods: ['fetchOnlineGroupList'],
+    kind: 'account',
+    source: 'online',
     collection: true,
     page: true,
   },
@@ -378,12 +386,14 @@ const HISTORY_CATEGORY_MAP: Readonly<Record<string, string>> = {
   'groupInfo.listAllGroups': 'groupDetail',
   getGroupExt: 'groupExt',
   'groupInfo.listAllGroupsExt': 'groupExt',
+  'groupInfo.fetchOnlineGroupList': 'onlineGroupList',
   getJoinInfo: 'joinProfile',
 };
 const HISTORY_CATEGORY_FALLBACKS: Readonly<Record<string, readonly string[]>> = {
   profile: ['profile', 'getProfile', 'profile.profilesByUids', 'profile.listProfiles'],
   groupDetail: ['groupDetail', 'groupInfo.listAllGroups', 'getGroupDetail'],
   groupExt: ['groupExt', 'groupInfo.listAllGroupsExt', 'getGroupExt'],
+  onlineGroupList: ['onlineGroupList', 'groupInfo.fetchOnlineGroupList'],
   joinProfile: ['joinProfile', 'getJoinInfo'],
 };
 export function normalizeHistoryCategory(name: string): string {
@@ -509,7 +519,7 @@ export function installContactHistoryCapture(
                 allFannedOut = false;
                 continue;
               }
-              const group = scalar(item.groupCode ?? item.code);
+              const group = scalar(item.groupCode ?? item.groupId ?? item.code);
               const uid = scalar(item.uid),
                 uin = scalar(item.uin);
               if (uid && uin) links.push({ uid, uin });
@@ -537,6 +547,37 @@ export function installContactHistoryCapture(
                   value: [...new Set(fannedTargets)].sort(),
                   at: now,
                 });
+            }
+          } else if (method === 'friendRoster' && row && Array.isArray(row.friends)) {
+            let allFannedOut = true;
+            for (const entry of row.friends) {
+              const item = rowOf(entry);
+              const uid = scalar(item?.uid);
+              const uin = scalar(item?.uin);
+              if (uid && uin) links.push({ uid, uin });
+              const target = uid || uin ? `friend:${uid || uin}` : '';
+              if (!item || !target) {
+                allFannedOut = false;
+                continue;
+              }
+              fannedTargets.push(target);
+              fanned.push({
+                entity: target,
+                category: 'friendRosterItem',
+                source: spec.source,
+                value: entry,
+                at: now,
+              });
+            }
+            if (allFannedOut && fannedTargets.length > 0) {
+              wrapperLatestOnly = true;
+              fanned.push({
+                ...key,
+                category: `${category}.members`,
+                completeness: wrapperCompleteness,
+                value: [...new Set(fannedTargets)].sort(),
+                at: now,
+              });
             }
           } else if (
             (method === 'getMembersByUids' || method === 'getMembersByUins') &&

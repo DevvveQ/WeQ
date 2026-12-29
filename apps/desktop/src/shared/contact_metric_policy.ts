@@ -3,7 +3,8 @@ export function isPersonalContactMetric(metric: string) {
     metric === 'commonFriends' ||
     metric === 'commonGroups' ||
     metric === 'energy' ||
-    metric === 'likeCount'
+    metric === 'likeCount' ||
+    metric === 'qqShow'
   );
 }
 

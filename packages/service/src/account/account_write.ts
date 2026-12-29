@@ -314,6 +314,9 @@ export class AccountWriteService {
       friendError: friends.status === 'rejected' ? '共同好友读取失败' : null,
       groupError:
         attributes.status === 'rejected' || data?.groups === null ? '共同群读取失败' : null,
+      ...(data?.recentGroup ? { recentGroup: data.recentGroup } : {}),
+      ...(data?.dnaItems ? { dnaItems: data.dnaItems } : {}),
+      ...(data?.unmapped ? { unmapped: data.unmapped } : {}),
     };
   }
 
@@ -574,7 +577,7 @@ export class AccountWriteService {
     includeDirectory = true,
     includeRemark = false,
     allowPartial = false,
-    options?: { includeMetrics?: boolean },
+    options?: { includeMetrics?: boolean; includeProfile?: boolean },
   ) {
     const pid = this.resolvePid();
     const cookies = new Set<string>();
@@ -590,6 +593,7 @@ export class AccountWriteService {
         includeDirectory,
         includeRemark,
         ...(options?.includeMetrics ? { includeMetrics: true } : {}),
+        ...(options?.includeProfile ? { includeProfile: true } : {}),
       });
       this.assertCurrentPid(pid);
       if (result.selfUin !== undefined && result.selfUin !== this.identity.uin)
@@ -623,7 +627,15 @@ export class AccountWriteService {
           continue;
         const key = row.id === null ? `missing:${row.name}:${row.sortOrder}` : String(row.id);
         const previous = categories.get(key);
-        if (previous && JSON.stringify(previous) !== JSON.stringify(row)) {
+        const safeJson = (val: unknown) =>
+          JSON.stringify(val, (_k, v: unknown) =>
+            typeof v === 'bigint'
+              ? `${v}n`
+              : v instanceof Uint8Array
+                ? Buffer.from(v).toString('base64')
+                : v,
+          );
+        if (previous && safeJson(previous) !== safeJson(row)) {
           if (!allowPartial) throw new Error('好友分组目录分页不一致');
           partial = true;
           continue;
@@ -690,29 +702,31 @@ export class AccountWriteService {
   }
 
   /**
-   * 通过单次分页 `0xfd4_1`（`type=6/8`）批量刷新好友密友值（`20070`）与亲密度（`20083`）。
+   * 通过单次分页 `0xfd4_1`（`type=1/4/6/8` + `snsKeys`）批量刷新好友密友值（`20070`）、亲密度（`20083`）、
+   * 完整公开资料、互动标识、置顶/免打扰/特别关心及未具名扩展字段。
    * 遵循官方解码语义：`type=8` 未返回 `tag 3` 时不覆写或清零本地已有缓存。
    */
   async friendMetrics(fields?: readonly ('intimacy' | 'intimacyScore')[]) {
     const pid = this.resolvePid();
     const wantIntimacy = !fields || fields.includes('intimacy');
     const wantScore = !fields || fields.includes('intimacyScore');
-    const roster = await this.friendRoster(false, false, false, { includeMetrics: true });
+    const roster = await this.friendRoster(false, true, false, {
+      includeMetrics: true,
+      includeProfile: true,
+    });
     this.assertCurrentPid(pid);
     const now = Date.now();
     let intimacyUpdated = 0;
     let intimacyScoreUpdated = 0;
     for (const friend of roster.friends) {
       this.assertCurrentPid(pid);
-      const metrics = friend.metrics;
-      if (!metrics) continue;
       const patch: { intimacy?: number; intimacyScore?: number } = {};
-      if (wantIntimacy && metrics.friendScore !== undefined) {
-        patch.intimacy = metrics.friendScore;
+      if (wantIntimacy && friend.metrics?.friendScore !== undefined) {
+        patch.intimacy = friend.metrics.friendScore;
         intimacyUpdated++;
       }
-      if (wantScore && metrics.intimacyScore !== undefined) {
-        patch.intimacyScore = metrics.intimacyScore;
+      if (wantScore && friend.metrics?.intimacyScore !== undefined) {
+        patch.intimacyScore = friend.metrics.intimacyScore;
         intimacyScoreUpdated++;
       }
       if (this.contactMetrics && Object.keys(patch).length > 0) {

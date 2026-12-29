@@ -46,6 +46,9 @@ const METRIC_NAMES: Record<ContactMetric, string> = {
   joinedAt: '我的入群时间',
   grade: '群等级',
   freezeState: '冻结状态',
+  profileDetails: '详细资料',
+  qqShow: 'QQ 秀',
+  groupList: '群云端资料',
 };
 /** 单次后台增量校准允许自动在线补查共同关系的好友数上限；超出则仅标过期、按需或手动刷新。 */
 const MAX_AUTO_COMMON_REFRESH = 5;
@@ -83,7 +86,12 @@ const MAX_SEQ_RECHECK_INTERVAL_MS = 9_000;
 const PROFILE_RECONCILE_BATCH_SIZE = 300;
 const GROUP_PROFILE_METRICS = ['grade', 'freezeState', 'joinedAt'] as const;
 const GROUP_LOCAL_METRICS = ['friendCount', 'activityScore'] as const;
-const GROUP_METRICS = new Set<ContactMetric>([...GROUP_PROFILE_METRICS, ...GROUP_LOCAL_METRICS]);
+const BATCH_GROUP_METRICS = new Set<ContactMetric>(['groupList']);
+const GROUP_METRICS = new Set<ContactMetric>([
+  ...GROUP_PROFILE_METRICS,
+  ...GROUP_LOCAL_METRICS,
+  ...BATCH_GROUP_METRICS,
+]);
 const BATCH_FRIEND_METRICS = new Set<ContactMetric>(['intimacy', 'intimacyScore']);
 const FRIEND_CLUE_METRICS = new Set<ContactMetric>([
   'addedAt',
@@ -795,7 +803,7 @@ export class ContactDirectoryRuntime {
     const excluded = profiles.filter(isNonPersonalContact);
     await this.cache.removeMetrics(
       excluded.flatMap((profile) => [`friend:${profile.uid}`, `friend:${profile.uin}`]),
-      ['likeCount'],
+      ['likeCount', 'qqShow'],
     );
     this.assertCurrent();
     return new Set(excluded.map((profile) => profile.uid));
@@ -823,7 +831,7 @@ export class ContactDirectoryRuntime {
     for (const friend of buddies) byUid.set(friend.uid, friend);
     let friends = [...byUid.values()];
     const profiles =
-      batch || candidates.length || !fields || fields.includes('likeCount')
+      batch || candidates.length || !fields || fields.some(isPersonalContactMetric)
         ? await this.services.profile.profilesByUids(friends.map((friend) => friend.uid))
         : [];
     this.assertCurrent();
@@ -863,7 +871,13 @@ export class ContactDirectoryRuntime {
       const needs = (metric: ContactMetric) =>
         (!fields || fields.includes(metric)) && needsMetricRefresh(row?.[metric], force, maxAgeMs);
       if (friend.uin > 0n && needs('level'))
-        jobs.push({ key: `${key}:level`, run: () => this.services.peerStats.getQqLevel(uin, 1) });
+        jobs.push({
+          key: `${key}:level`,
+          run: () =>
+            typeof this.services.peerStats.getCloudProfile === 'function'
+              ? this.services.peerStats.getCloudProfile(uin, 1)
+              : this.services.peerStats.getQqLevel(uin, 1),
+        });
       if (personal && friend.uin > 0n && needs('energy'))
         jobs.push({ key: `${key}:energy`, run: () => this.services.profileExtras.energy(uin, 1) });
       if (friend.uin > 0n && needs('schools'))
@@ -871,17 +885,50 @@ export class ContactDirectoryRuntime {
           key: `${key}:schools`,
           run: () => this.services.profileExtras.educationHistory(uin, 1),
         });
+      if (
+        friend.uin > 0n &&
+        needs('profileDetails') &&
+        typeof this.services.profileExtras?.details === 'function'
+      )
+        jobs.push({
+          key: `${key}:details`,
+          run: () => this.services.profileExtras.details(uin, 1),
+        });
+      if (
+        personal &&
+        friend.uin > 0n &&
+        needs('qqShow') &&
+        typeof this.services.peerStats.getQqShow === 'function'
+      )
+        jobs.push({
+          key: `${key}:qqShow`,
+          run: () => this.services.peerStats.getQqShow(uin, 1),
+        });
       const missingIdentity = (
-        ['level', 'commonFriends', 'commonGroups', 'energy', 'schools'] as const
+        [
+          'level',
+          'commonFriends',
+          'commonGroups',
+          'energy',
+          'schools',
+          'profileDetails',
+          'qqShow',
+        ] as const
       ).filter(
         (metric) =>
-          friend.uin <= 0n && (personal || !isPersonalContactMetric(metric)) && needs(metric),
+          friend.uin <= 0n &&
+          (metric !== 'profileDetails' ||
+            typeof this.services.profileExtras?.details === 'function') &&
+          (metric !== 'qqShow' || typeof this.services.peerStats.getQqShow === 'function') &&
+          (personal || !isPersonalContactMetric(metric)) &&
+          needs(metric),
       );
       const planned = plan?.[key];
       if (plan && planned && !personal && !this.completed.has(key)) {
         const remaining = planned.filter((unit) => {
           const field = unit.slice(key.length + 1);
-          if (field === 'common' || field === 'energy' || field === 'likes') return false;
+          if (field === 'common' || field === 'energy' || field === 'likes' || field === 'qqShow')
+            return false;
           return field !== 'identity' || missingIdentity.length > 0;
         });
         if (remaining.length) plan[key] = remaining;
@@ -1400,13 +1447,13 @@ export class ContactDirectoryRuntime {
             jobs.push({
               key: batchKey,
               units: [batchKey],
-              label: '好友密友值与亲密度（批量）',
+              label: '好友名册、密友值与亲密度（批量）',
               run: async () => {
                 this.assertCurrent();
                 const summary = await this.services.accountWrite.friendMetrics(selected);
                 this.assertCurrent();
                 this.appendLog(
-                  `好友密友值与亲密度已刷新：共 ${summary.total} 位，更新密友值 ${summary.intimacyUpdated} 条、亲密度 ${summary.intimacyScoreUpdated} 条`,
+                  `好友名册、密友值与亲密度已刷新：共 ${summary.total} 位，更新密友值 ${summary.intimacyUpdated} 条、亲密度 ${summary.intimacyScoreUpdated} 条`,
                   'friends',
                 );
               },
@@ -1442,6 +1489,45 @@ export class ContactDirectoryRuntime {
               },
             });
         } else {
+          const includeBatchGroupMetrics =
+            groups.length > 0 &&
+            typeof this.services.groupInfo.fetchOnlineGroupList === 'function' &&
+            (!fields || fields.some((field) => BATCH_GROUP_METRICS.has(field)));
+          if (includeBatchGroupMetrics) {
+            const batchGroupKey = 'group:fe5-list';
+            let shouldRunGroupList = Boolean(
+              plan
+                ? Object.hasOwn(plan, batchGroupKey) && !this.completed.has(batchGroupKey)
+                : force,
+            );
+            if (!shouldRunGroupList && !plan) {
+              const snapshot = await this.cache.snapshot();
+              this.assertCurrent();
+              shouldRunGroupList = groups.some((group) =>
+                needsMetricRefresh(
+                  snapshot.rows[`group:${group.groupCode}`]?.groupList,
+                  false,
+                  maxAgeMs,
+                ),
+              );
+            }
+            if (shouldRunGroupList) {
+              jobs.push({
+                key: batchGroupKey,
+                units: [batchGroupKey],
+                label: '群云端基础资料与消息策略（批量）',
+                run: async () => {
+                  this.assertCurrent();
+                  const list = await this.services.groupInfo.fetchOnlineGroupList(true);
+                  this.assertCurrent();
+                  this.appendLog(
+                    `群云端基础资料与消息策略已刷新：共 ${list.length} 个群`,
+                    'groups',
+                  );
+                },
+              });
+            }
+          }
           jobs.push(...(await this.groupMetricJobs(groups, fields, force, maxAgeMs, plan)));
         }
         this.assertCurrent();
@@ -1711,8 +1797,11 @@ export class ContactDirectoryRuntime {
         const cachedLikeUids = (await this.cache.keysForMetric('likeCount'))
           .filter((key) => key.startsWith('friend:u_'))
           .map((key) => key.slice('friend:'.length));
+        const cachedQqShowUids = (await this.cache.keysForMetric('qqShow'))
+          .filter((key) => key.startsWith('friend:u_'))
+          .map((key) => key.slice('friend:'.length));
         this.assertCurrent();
-        const uids = [...new Set([...next.keys(), ...cachedLikeUids])];
+        const uids = [...new Set([...next.keys(), ...cachedLikeUids, ...cachedQqShowUids])];
         const profiles: Awaited<ReturnType<AccountServices['profile']['profilesByUids']>> = [];
         // 每批完成后才投递下一批，避免后台资料读取长期占用同库连接。
         for (let offset = 0; offset < uids.length; offset += PROFILE_RECONCILE_BATCH_SIZE) {

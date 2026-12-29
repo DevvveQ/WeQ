@@ -163,7 +163,7 @@ export function decodeContactValue(value: unknown): unknown {
   const row = value as Record<string, unknown>;
   if (row.$type === 'bigint') return BigInt(String(row.value));
   if (row.$type === 'undefined') return undefined;
-  if (row.$type === 'bytes') return Buffer.from(String(row.value), 'base64');
+  if (row.$type === 'bytes') return new Uint8Array(Buffer.from(String(row.value), 'base64'));
   if (row.$type === 'date') return new Date(String(row.value));
   if (row.$type === 'number') return Number(row.value);
   if (row.$type === 'map')

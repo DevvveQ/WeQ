@@ -527,3 +527,167 @@ it('升级群字段索引后读取已有历史，原始观察及个人和成员�
   ).toEqual(['B', 'A']);
   expect((await entry.history.list('group:12345')).rows).toHaveLength(2);
 });
+
+it('未具名字段按临时键无损入库，并在登记迁移规则后自动并入正式字段时间线', async () => {
+  const h = await open();
+  const entity = 'group:24680';
+  await h.observe({
+    entity,
+    category: 'joinProfile',
+    source: 'online',
+    value: {
+      groupId: 24680,
+      extensions: {
+        grade: 3,
+        unmapped: { tag_92: { wire: 0, value: 10n } },
+      },
+    },
+    at: 100,
+  });
+  await h.observe({
+    entity,
+    category: 'joinProfile',
+    source: 'online',
+    value: {
+      groupId: 24680,
+      extensions: {
+        grade: 3,
+        unmapped: { tag_92: { wire: 0, value: 20n } },
+      },
+    },
+    at: 200,
+  });
+  expect((await h.fieldSummary(entity)).fields).toContain('raw_g88d_tag_92');
+  expect((await h.fieldVersions(entity, 'raw_g88d_tag_92')).rows.map((row) => row.value)).toEqual([
+    { wire: 0, value: { $type: 'bigint', value: '20' } },
+    { wire: 0, value: { $type: 'bigint', value: '10' } },
+  ]);
+
+  // 模拟未来查明 tag_92 语义后登记迁移规则，旧历史对象无需重拉即可投影为新正式字段。
+  const migrated = projectContactHistoryFields(
+    'joinProfile',
+    {
+      groupId: 24680,
+      extensions: {
+        grade: 3,
+        unmapped: { tag_92: { wire: 0, value: 20n } },
+      },
+    },
+    '',
+    '24680',
+    {
+      'g88d.tag_92': {
+        field: 'msgLimitFrequency',
+        transform: (raw) => Number((raw as { value: bigint }).value),
+      },
+    },
+  );
+  expect(migrated).toEqual([
+    ['grade', 3],
+    ['msgLimitFrequency', 20],
+  ]);
+});
+
+it('全量缓存新增类别（好友名册扇出、云端公开资料、群云端列表、完整群成员）零丢弃投影', () => {
+  const rosterFields = new Map(
+    projectContactHistoryFields('friendRosterItem', {
+      uid: 'u_peer',
+      uin: '10002',
+      nickname: '好友甲',
+      remark: '备注甲',
+      qid: 'qid_alpha',
+      categoryId: 2,
+      disturb: true,
+      disturbPresent: true,
+      pin: true,
+      pinTime: 1700000000,
+      pinPresent: true,
+      specialCare: {
+        enabled: true,
+        zone: false,
+        ring: true,
+        enabledPresent: true,
+        zonePresent: true,
+        ringPresent: true,
+      },
+      profile: { sign: '签名', level: 60, vipFlag: true, vipLevel: 5 },
+      metrics: {
+        friendScore: 500,
+        intimacyScore: 300,
+        isIntimate: true,
+        intimateMarkIds: [26],
+        mutualMarks: [{ id: 26, level: 2, days: 99, typeName: 'fire', flag: 88, isIntimate: true }],
+      },
+      unmapped: { type4_num_100: 7 },
+    }),
+  );
+  expect(rosterFields.get('nick')).toBe('好友甲');
+  expect(rosterFields.get('level')).toBe(60);
+  expect(rosterFields.get('pin')).toEqual({ enabled: true, time: 1700000000 });
+  expect(rosterFields.get('intimacy')).toBe(500);
+  expect(rosterFields.get('intimacyScore')).toBe(300);
+  expect(rosterFields.get('raw_fd4_type4_num_100')).toBe(7);
+
+  const cloudFields = new Map(
+    projectContactHistoryFields('getCloudProfile', {
+      nickname: '云昵称',
+      level: 77,
+      college: '某大学',
+      region: ['1', '11', '0'],
+      regionText: '中国 北京',
+      unmapped: { num_50001: 9 },
+    }),
+  );
+  expect(cloudFields.get('college')).toBe('某大学');
+  expect(cloudFields.get('regionCode')).toEqual({ path: ['1', '11', '0'], text: '中国 北京' });
+  expect(cloudFields.get('raw_fe1_num_50001')).toBe(9);
+
+  // 纯刷新哨兵指标不污染字段历史（避免与 QQ 秀 URL / 群策略混在同字段下）
+  expect(projectContactHistoryFields('metric.qqShow', { value: 1 })).toEqual([]);
+  expect(projectContactHistoryFields('metric.profileDetails', { value: 1 })).toEqual([]);
+  expect(projectContactHistoryFields('metric.groupList', { value: 1 })).toEqual([]);
+
+  const groupListFields = new Map(
+    projectContactHistoryFields('onlineGroupList', {
+      groupId: 10001,
+      groupName: '云群名',
+      remark: '云备注',
+      memberCount: 50,
+      memberMax: 500,
+      role: 2,
+      messagePolicy: 4,
+      topTime: 1700000123,
+      unmapped: { info_tag_31: { wire: 0, value: 55n } },
+    }),
+  );
+  expect(groupListFields.get('groupName')).toBe('云群名');
+  expect(groupListFields.get('messagePolicy')).toBe(4);
+  expect(groupListFields.get('selfRole')).toBe(2);
+  expect(groupListFields.get('raw_fe5_info_tag_31')).toEqual({ wire: 0, value: 55n });
+
+  const memberFields = new Map(
+    projectContactHistoryFields(
+      'members',
+      [
+        {
+          uid: 'u_peer',
+          uin: '10002',
+          card: '名片',
+          globalGroupLevel: 8,
+          globalGroupPoint: 3000,
+          honorIds: [1, 3],
+          userShowFlag: 2,
+          creditLevel: 5,
+          unmapped: { tag_299: { wire: 0, value: 1n } },
+        },
+      ],
+      'u_peer',
+      '10001',
+    ),
+  );
+  expect(memberFields.get('globalGroupLevel')).toBe(8);
+  expect(memberFields.get('honorIds')).toEqual([1, 3]);
+  expect(memberFields.get('userShowFlag')).toBe(2);
+  expect(memberFields.get('creditLevel')).toBe(5);
+  expect(memberFields.get('raw_fe7_tag_299')).toEqual({ wire: 0, value: 1n });
+});

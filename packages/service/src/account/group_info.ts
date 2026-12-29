@@ -895,6 +895,13 @@ export class GroupInfoService {
     this.groupListInflight = { pid, at: Date.now(), task };
     const rows = await task;
     if (resolvePid() !== pid) throw new Error('QQ 运行时已切换，请重新读取群列表');
+    if (this.contactMetrics) {
+      const now = Date.now();
+      for (const row of rows) {
+        if (resolvePid() !== pid) break;
+        await this.contactMetrics.project(`group:${row.groupId}`, { groupList: 1 }, now);
+      }
+    }
     return rows;
   }
 
@@ -1036,6 +1043,46 @@ export class GroupInfoService {
         nick: member.nickname,
         card: member.card,
         memberLevel: member.level,
+        permission: member.permission,
+        ...(member.specialTitle ? { specialTitle: member.specialTitle } : {}),
+        ...(member.specialTitleExpireTime !== undefined
+          ? { specialTitleExpireTime: member.specialTitleExpireTime }
+          : {}),
+        ...(member.joinTime ? { joinTime: member.joinTime } : {}),
+        ...(member.lastSentTime ? { lastSentTime: member.lastSentTime } : {}),
+        ...(member.shutUpTime ? { shutUpTime: member.shutUpTime } : {}),
+        ...(member.honorIds ? { honorIds: member.honorIds } : {}),
+        ...(member.realLevel !== undefined ? { realLevel: member.realLevel } : {}),
+        ...(member.globalGroupLevel !== undefined
+          ? { globalGroupLevel: member.globalGroupLevel }
+          : {}),
+        ...(member.globalGroupPoint !== undefined
+          ? { globalGroupPoint: member.globalGroupPoint }
+          : {}),
+        ...(member.titleId !== undefined ? { titleId: member.titleId } : {}),
+        ...(member.autoRemark !== undefined ? { autoRemark: member.autoRemark } : {}),
+        ...(member.specialConcerned !== undefined
+          ? { specialConcerned: member.specialConcerned }
+          : {}),
+        ...(member.specialShield !== undefined ? { specialShield: member.specialShield } : {}),
+        ...(member.memberShowFlag !== undefined ? { memberShowFlag: member.memberShowFlag } : {}),
+        ...(member.memberShowNewFlag !== undefined
+          ? { memberShowNewFlag: member.memberShowNewFlag }
+          : {}),
+        ...(member.userShowFlag !== undefined ? { userShowFlag: member.userShowFlag } : {}),
+        ...(member.userShowFlagNew !== undefined
+          ? { userShowFlagNew: member.userShowFlagNew }
+          : {}),
+        ...(member.mssVipType !== undefined ? { mssVipType: member.mssVipType } : {}),
+        ...(member.bigClubFlag !== undefined ? { bigClubFlag: member.bigClubFlag } : {}),
+        ...(member.creditLevel !== undefined ? { creditLevel: member.creditLevel } : {}),
+        ...(member.memberFlag !== undefined ? { memberFlag: member.memberFlag } : {}),
+        ...(member.memberFlagEx !== undefined ? { memberFlagEx: member.memberFlagEx } : {}),
+        ...(member.memberMobileFlag !== undefined
+          ? { memberMobileFlag: member.memberMobileFlag }
+          : {}),
+        ...(member.memberFlagEx2 !== undefined ? { memberFlagEx2: member.memberFlagEx2 } : {}),
+        ...(member.unmapped ? { unmapped: member.unmapped } : {}),
       })),
     );
     this.relationGraphCache = null;
