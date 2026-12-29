@@ -29,6 +29,7 @@ import {
   type Restriction,
 } from '../lib/restrictedMode';
 import { IS_MAC, IS_WEB } from '../lib/target.shared';
+import { isRemoteClient } from '../lib/remoteClient';
 import { isWebTransportError } from '../lib/webTransportError';
 import { QqDataAccessNotice } from '../views/bootstrap/QqDataAccessNotice';
 import { useRestrictedMode, type AuthorizationRequest } from '../state/restrictedMode';
@@ -51,13 +52,16 @@ function nextOnlineStep(
 ) {
   const dataAccess = reasons.find((reason) => reason.code === 'data-access');
   if (dataAccess) return dataAccess;
-  if (!showOnline) return awaitingAuthorization ? 'authorization' : undefined;
+  // 正在等待用户输入密码/确认的活跃授权请求必须优先于离线/关闭/多开等前置原因，避免死锁。
+  if (awaitingAuthorization) return 'authorization';
+  const safeMode = reasons.find((reason) => reason.code === 'safe-mode');
+  if (safeMode) return safeMode;
+  if (!showOnline) return undefined;
   const prerequisite =
     reasons.find((reason) => reason.code === 'disabled') ??
     reasons.find((reason) => reason.code === 'multi-instance') ??
     reasons.find((reason) => reason.code === 'offline');
   if (prerequisite) return prerequisite;
-  if (awaitingAuthorization) return 'authorization';
   if (entering) return 'entering';
   return reasons[0];
 }
@@ -86,7 +90,7 @@ function useAuthorizationBridge() {
           token,
           title: '读取 QQ 内存',
           message:
-            'Linux 的 ptrace 保护阻止读取 QQ 内存。可输入管理员密码临时提权，或调整系统保护后重试。临时提权不会永久关闭保护。',
+            'Linux 的 ptrace 保护（kernel.yama.ptrace_scope）阻止读取 QQ 内存。可输入管理员密码临时提权，或调整系统参数 kernel.yama.ptrace_scope 后重试。临时提权不会永久关闭保护。',
         });
       }),
       ...(['password', 'ptrace'] as const).map((kind) =>
@@ -106,29 +110,41 @@ function useAuthorizationBridge() {
 }
 
 export function RestrictedModeIndicator({ persistent = false }: { persistent?: boolean }) {
-  const settings = trpc.bootstrap.getSettings.useQuery();
+  const settings = trpc.bootstrap?.getSettings?.useQuery?.();
   const reasons = useRestrictedMode((s) => s.reasons);
   const requests = useRestrictedMode((s) => s.requests);
   const open = useRestrictedMode((s) => s.open);
   const authorizationIssue = reasons.some((reason) => reason.code === 'authorization');
+  const hostAuthIssue = reasons.some((reason) => reason.code === 'host-authorization');
   const restartIssue = reasons.some((reason) => reason.code === 'qq-restart');
   const multiInstanceIssue = reasons.some((reason) => reason.code === 'multi-instance');
   const entering =
     useRestrictedMode((s) => s.enteringSince !== null && s.requests.length === 0) &&
     !authorizationIssue &&
+    !hostAuthIssue &&
     !restartIssue &&
     !multiInstanceIssue;
   const awaitingAuthorization = requests.length > 0;
-  const access = trpc.account.getGroupAlbumAccessState.useQuery(undefined, { enabled: false });
-  const proxy = useQqProxyStatus(false, access);
-  const onlineEnabled = settings.data?.autoAttachQq === true;
+  const access = trpc.account?.getGroupAlbumAccessState?.useQuery?.(undefined, {
+    enabled: false,
+  }) ?? {
+    data: undefined,
+    isError: false,
+  };
+  const systemInfo = trpc.bootstrap?.systemInfo?.useQuery?.(undefined, {
+    enabled: IS_WEB,
+    staleTime: Infinity,
+  });
+  const hasDesktopHost = systemInfo?.data?.hasDesktopHost !== false;
+  const proxyExpected = settings?.data?.qqCapabilityMode === 'complete';
+  const proxy = useQqProxyStatus(false, access, proxyExpected);
+  const onlineEnabled = settings?.data?.autoAttachQq === true;
   const onlineStep = nextOnlineStep(reasons, awaitingAuthorization, entering, onlineEnabled);
   const onlineAttention = Boolean(onlineStep);
   const proxyAttention = onlineEnabled && proxy.needsAttention;
   const proxyConnecting = proxyAttention && !proxy.isError && proxy.current?.connecting;
   const proxyWaiting = proxyAttention && proxy.waiting;
-  const inProgress =
-    onlineStep === 'entering' || (!onlineAttention && Boolean(proxyWaiting || proxyConnecting));
+  const inProgress = onlineStep === 'entering' || (!onlineAttention && Boolean(proxyConnecting));
   const title =
     onlineStep === 'authorization'
       ? '待提权'
@@ -137,7 +153,13 @@ export function RestrictedModeIndicator({ persistent = false }: { persistent?: b
         : onlineAttention
           ? onlineStep?.code === 'data-access'
             ? onlineStep.title
-            : '在线能力受限'
+            : onlineStep?.code === 'safe-mode'
+              ? '安全模式已暂停在线能力'
+              : onlineStep?.code === 'host-authorization'
+                ? hasDesktopHost
+                  ? '电脑端待提权'
+                  : '宿主机待提权'
+                : '在线能力受限'
           : proxy.isError
             ? 'QQ 代理状态待确认'
             : proxyConnecting
@@ -145,8 +167,13 @@ export function RestrictedModeIndicator({ persistent = false }: { persistent?: b
               : proxyWaiting
                 ? QQ_PROXY_WAITING
                 : 'QQ 代理未连接';
+  // 活跃提权请求和 macOS 磁盘权限阻断不可被「隐藏状态提示」吞掉，防止页面死锁无入口。
+  const criticalBlocking =
+    onlineStep === 'authorization' ||
+    (typeof onlineStep === 'object' && onlineStep.code === 'data-access');
   const visible =
-    settings.data?.qqStatusIndicatorEnabled !== false && (onlineAttention || proxyAttention);
+    criticalBlocking ||
+    (settings?.data?.qqStatusIndicatorEnabled !== false && (onlineAttention || proxyAttention));
   if (!visible && !persistent) return null;
   return (
     <button
@@ -178,14 +205,35 @@ export function RestrictedModeIndicator({ persistent = false }: { persistent?: b
   );
 }
 
+export function cancelAuthorizationRequest(request: AuthorizationRequest): void {
+  if (
+    !useRestrictedMode
+      .getState()
+      .requests.some((item) => item.kind === request.kind && item.token === request.token)
+  ) {
+    return;
+  }
+  if (request.kind === 'password')
+    ipc()?.send('elev:respond-password', { token: request.token, password: null });
+  else
+    ipc()?.send('attach:respond-hint', {
+      token: request.token,
+      choice: 'cancel',
+      password: '',
+    });
+  useRestrictedMode.getState().remove(request.kind, request.token);
+}
+
 export function AuthorizationForm({
   request,
   onOpenLongTermAuthorization,
   showLongTermAuthorization = true,
+  titleId,
 }: {
   request: AuthorizationRequest;
   onOpenLongTermAuthorization?: () => void;
   showLongTermAuthorization?: boolean;
+  titleId?: string;
 }) {
   const [password, setPassword] = useState('');
   const id = useId();
@@ -199,7 +247,11 @@ export function AuthorizationForm({
       return;
     }
     const view = useViewState.getState();
-    if (!cancel && view.view === 'main' && view.openedUin)
+    const isOnlineAttachPrompt =
+      !request.title.includes('长期授权') &&
+      !request.title.includes('抓包') &&
+      !request.title.includes('密钥');
+    if (!cancel && isOnlineAttachPrompt && view.view === 'main' && view.openedUin)
       useRestrictedMode.getState().beginEntering();
     if (request.kind === 'password')
       ipc()?.send('elev:respond-password', {
@@ -223,7 +275,7 @@ export function AuthorizationForm({
         if (password) respond();
       }}
     >
-      <h3>待提权：{request.title}</h3>
+      <h3 id={titleId}>待提权：{request.title}</h3>
       <p>{request.message}</p>
       <label htmlFor={id}>管理员密码</label>
       <input
@@ -237,6 +289,9 @@ export function AuthorizationForm({
         <button type="submit" className="weq-set-btn weq-set-btn-primary" disabled={!password}>
           <KeyRound size={14} />
           提权
+        </button>
+        <button type="button" className="weq-set-btn" onClick={() => respond(true)}>
+          暂不提权
         </button>
         {request.kind === 'ptrace' && (
           <button type="button" className="weq-set-btn" onClick={() => respond(false, true)}>
@@ -273,12 +328,14 @@ export function RestrictedModeHost() {
   const enteringManually = useRestrictedMode((s) => s.enteringManually);
   const awaitingAuthorization = requests.length > 0;
   const authorizationIssue = reasons.some((reason) => reason.code === 'authorization');
+  const hostAuthIssue = reasons.some((reason) => reason.code === 'host-authorization');
   const restartIssue = reasons.some((reason) => reason.code === 'qq-restart');
   const multiInstanceIssue = reasons.some((reason) => reason.code === 'multi-instance');
   const entering =
     enteringSince !== null &&
     !awaitingAuthorization &&
     !authorizationIssue &&
+    !hostAuthIssue &&
     !restartIssue &&
     !multiInstanceIssue;
   const previousUin = useRef(uin);
@@ -364,15 +421,31 @@ export function RestrictedModeHost() {
   const signerWarned = useRef(false);
   const accessSource = access.data?.source;
   const accessMatches = !accessSource || accessSource.expectedAccountUin === uin;
+  const systemInfo = trpc.bootstrap.systemInfo?.useQuery?.(undefined, {
+    staleTime: Infinity,
+  });
+  const hostPlatform = systemInfo?.data?.platformKind;
+  const hasDesktopHost = systemInfo?.data?.hasDesktopHost ?? !IS_WEB;
+  const hostSafeMode = systemInfo?.data?.safeMode === true;
+  const macHost = IS_MAC || (IS_WEB && hostPlatform === 'darwin');
+  const remoteClient = isRemoteClient();
+  const proxyExpected = globalSettings.data?.qqCapabilityMode === 'complete';
   const proxyStatus = useQqProxyStatus(
     active && (open || (onlineEnabled && globalSettings.data?.qqStatusIndicatorEnabled !== false)),
     access,
+    proxyExpected,
   );
   const proxy = active && accessMatches ? proxyStatus.current : undefined;
-  const proxyAttention = Boolean(proxy && proxyStatus.needsAttention);
+  const proxyAttention = Boolean((proxy || proxyStatus.isError) && proxyStatus.needsAttention);
   const proxyConnecting = proxyAttention && !proxyStatus.isError && proxy?.connecting === true;
   const canConfigureProxy =
     proxyAttention && !proxyStatus.isError && proxy?.running === true && !proxyConnecting;
+  useEffect(() => {
+    useRestrictedMode.getState().setContextMeta({
+      accountIsStatic: active && accessMatches && access.data?.accountIsStatic === true,
+      capabilityMode: globalSettings.data?.qqCapabilityMode,
+    });
+  }, [active, accessMatches, access.data?.accountIsStatic, globalSettings.data?.qqCapabilityMode]);
   const sourceKey = JSON.stringify([
     active,
     uin,
@@ -425,18 +498,28 @@ export function RestrictedModeHost() {
   const sipLimited = reason?.code === 'sip';
   const currentAccountPid =
     accessMatches && !access.isError && access.data?.qqOnline ? access.data.qqPid : null;
-  // 副本入口负责后台刷新，此处只订阅同一份进程快照来合并代理与在线能力的操作。
-  const debugCopy = trpc.bootstrap.qqDebugCopyStatus.useQuery(undefined, { enabled: false });
+  // 副本入口负责后台刷新；点击打开副本后即便关闭详情也要继续轮询，避免登录后自动刷新停滞。
+  const waitingCopyLogin = showDebugCopy && loginRequested === sourceKey;
+  const debugCopy = trpc.bootstrap.qqDebugCopyStatus.useQuery(undefined, {
+    enabled: waitingCopyLogin,
+    refetchInterval: waitingCopyLogin ? 2000 : false,
+    refetchIntervalInBackground: waitingCopyLogin,
+  });
   const signedInToCopy =
     currentAccountPid != null && debugCopy.data?.runningPids.includes(currentAccountPid);
   const needsDebugQq = offline || (sipLimited && !signedInToCopy);
-  const checkQqProcess = open && offline && !showDebugCopy && !canConfigureProxy;
+  const checkQqProcess = !IS_WEB && open && offline && !showDebugCopy && !canConfigureProxy;
   const qqProcess = trpc.bootstrap.getQqProcessState.useQuery(undefined, {
     enabled: checkQqProcess,
     staleTime: 0,
     refetchInterval: checkQqProcess ? 3000 : false,
     retry: false,
   });
+  const install = trpc.bootstrap.describeInstall?.useQuery?.(undefined, {
+    enabled: !IS_WEB && open && offline && !showDebugCopy,
+    retry: false,
+  });
+  const missingQqInstall = !IS_WEB && install?.data?.hasQqExe === false;
   const qqRunning = !qqProcess.isError && qqProcess.data?.running === true;
   useEffect(() => {
     if (
@@ -462,13 +545,14 @@ export function RestrictedModeHost() {
     busy,
     requests.length,
   ]);
+  // 所有桌面托管 Remote 工作区均被 accountScoped 限制访问 bootstrap.probeOnline，避免首页 403 轮询误报。
   const online = trpc.bootstrap.probeOnline.useQuery(undefined, {
-    enabled: !active,
+    enabled: !active && !remoteClient,
     refetchInterval: checkInterval,
     refetchIntervalInBackground: open,
   });
   const dataAccess = trpc.bootstrap.qqDataAccess.useQuery(undefined, {
-    enabled: IS_MAC,
+    enabled: macHost,
     retry: false,
     refetchOnWindowFocus: false,
     staleTime: 5000,
@@ -500,13 +584,20 @@ export function RestrictedModeHost() {
           access: accessMatches ? access.data : undefined,
           sipEnabled: sip.data,
           failed: accessFailed || !accessMatches,
+          isWeb: IS_WEB,
+          hasDesktopHost,
         })
-      : startupRestrictionReasons({
-          probe: online.data,
-          sipEnabled: sip.data,
-          dataStatus: dataAccess.data?.status,
-          failed: onlineFailed,
-        });
+      : remoteClient
+        ? dataAccessRestriction(dataAccess.data?.status)
+        : startupRestrictionReasons({
+            probe: online.data,
+            sipEnabled: sip.data,
+            dataStatus: dataAccess.data?.status,
+            failed: onlineFailed,
+            safeMode: hostSafeMode,
+            isWeb: IS_WEB,
+            hasDesktopHost,
+          });
     if (active) {
       const disk = dataAccessRestriction(dataAccess.data?.status);
       if (disk.length) {
@@ -530,6 +621,9 @@ export function RestrictedModeHost() {
     dataAccess.data,
     dataAccessFailed,
     sourceKey,
+    hasDesktopHost,
+    hostSafeMode,
+    remoteClient,
   ]);
   const fullModeConfirmed = active
     ? Boolean(
@@ -550,9 +644,12 @@ export function RestrictedModeHost() {
       !access.data.attachEnabled ||
       access.isError ||
       dataAccessRestriction(dataAccess.data?.status).length > 0 ||
-      restrictionReasons({ access: access.data, sipEnabled: sip.data }).some(
-        (reason) => reason.code === 'sip',
-      );
+      restrictionReasons({
+        access: access.data,
+        sipEnabled: sip.data,
+        isWeb: IS_WEB,
+        hasDesktopHost,
+      }).some((reason) => reason.code === 'sip' || reason.code === 'host-authorization');
     if (access.data?.credentialsPending && !fullModeConfirmed && !blocked) {
       if (enteringSince === null && !requests.length)
         useRestrictedMode.getState().beginEntering(false);
@@ -572,6 +669,7 @@ export function RestrictedModeHost() {
     access.errorUpdatedAt,
     dataAccess.data,
     sip.data,
+    hasDesktopHost,
     fullModeConfirmed,
     enteringSince,
     busy,
@@ -585,20 +683,41 @@ export function RestrictedModeHost() {
     ...(requests.length ? ['authorization'] : []),
     ...(entering ? ['entering'] : []),
   ].join(',');
+  const blockingOnlineStep =
+    onlineStep === 'authorization' ||
+    (typeof onlineStep === 'object' && onlineStep.code === 'data-access');
   const showProxy =
-    !onlineStep && ((onlineEnabled && proxyAttention) || settingsSection === 'proxy');
-  const showOnline = Boolean(onlineStep) || (!showProxy && settingsSection === 'online');
+    !blockingOnlineStep &&
+    (!onlineStep || settingsSection === 'proxy') &&
+    ((onlineEnabled && proxyAttention) || settingsSection === 'proxy');
+  const showOnline =
+    blockingOnlineStep ||
+    (Boolean(onlineStep) && settingsSection !== 'proxy') ||
+    (!showProxy && settingsSection === 'online');
   const showDetails = open && (showOnline || showProxy);
   useEffect(() => {
     if (open && !showOnline && !showProxy) useRestrictedMode.getState().setOpen(false);
   }, [open, showOnline, showProxy]);
+  // 切换受限原因时清理上一状态的旧报错，避免残留红字误导。
+  const currentReasonCode = reason?.code ?? null;
+  useEffect(() => {
+    setError('');
+  }, [currentReasonCode]);
+  // 在设置弹窗遮挡标题栏或登录前独立设置窗中收到待提权请求时，主动展开面板避免密码框不可见死锁。
+  useEffect(() => {
+    if (!awaitingAuthorization || open) return;
+    if (document.querySelector('.weq-set-dialog, .weq-bootstrap-settings')) {
+      useRestrictedMode.getState().setOpen(true);
+    }
+  }, [awaitingAuthorization, open]);
   const { layer, scope } = useOverlayLayerScope(showDetails, { elementRef: panel });
   useEffect(() => {
     if (reasonSource !== sourceKey) return;
-    // 能力查询可能早于共享设置刷新。主动启用则会在凭据查询追上前先进入流程。
+    // 能力查询可能早于共享设置刷新；活跃提权请求（如只读/本地模式下管理长期授权）绝不能被屏蔽。
     if (
-      onlineDisabled ||
-      (!enteringManually && reasons.some((reason) => reason.code === 'disabled'))
+      !awaitingAuthorization &&
+      (onlineDisabled ||
+        (!enteringManually && reasons.some((reason) => reason.code === 'disabled')))
     ) {
       previous.current = '';
       fullModeSeen.current = false;
@@ -607,11 +726,14 @@ export function RestrictedModeHost() {
       return;
     }
     const manualNotice = enteringManually || recoveryPending.current;
-    const activeNotice = manualNotice && (entering || awaitingAuthorization);
+    const activeNotice = awaitingAuthorization || (manualNotice && entering);
     if (!activeNotice && !passiveNotice) notificationToast.resolve(NOTICE_KEY);
     if (enteringManually) recoveryPending.current = true;
-    // 启动自动尝试只更新标题栏；确认正常运行后才提醒降级，手动启用单独回执。
-    const notify = manualNotice || (onlineEnabled && fullModeSeen.current && passiveNotice);
+    // 启动自动尝试只更新标题栏；确认正常运行后才提醒降级，手动启用与活跃提权单独回执。
+    const notify =
+      manualNotice ||
+      (awaitingAuthorization && onlineDisabled) ||
+      (onlineEnabled && fullModeSeen.current && passiveNotice);
     const noticeSignature = `${signature}:${enteringManually}`;
     if (signature && noticeSignature !== previous.current && notify) {
       const toast = notificationToast;
@@ -625,7 +747,9 @@ export function RestrictedModeHost() {
             ? '正在启用 QQ 在线能力'
             : 'QQ 在线能力受限',
         summary: awaitingAuthorization
-          ? '请完成管理员授权后继续启用'
+          ? requests[0]?.title
+            ? `请完成授权：${requests[0].title}`
+            : '请完成管理员授权以继续当前操作'
           : entering
             ? undefined
             : reasons.map((reason) => reason.title).join('、'),
@@ -696,8 +820,11 @@ export function RestrictedModeHost() {
   ]);
   useEffect(() => {
     if (previousUin.current !== uin) {
+      const hadPreviousAccount = previousUin.current !== null;
       previousUin.current = uin;
       useRestrictedMode.getState().endEntering();
+      // 仅在真正退出或切换已打开账号时清理本地授权请求，避免首次拉取 access.data 误杀活跃提权。
+      if (hadPreviousAccount) useRestrictedMode.getState().clearRequests();
     }
     setError('');
     useRestrictedMode.getState().setOpen(false);
@@ -776,7 +903,7 @@ export function RestrictedModeHost() {
     if (active && (!enable || access.data?.qqOnline) && reason?.code !== 'data-access')
       useRestrictedMode.getState().beginEntering();
     try {
-      const disk = IS_MAC ? await dataAccess.refetch() : null;
+      const disk = macHost ? await dataAccess.refetch() : null;
       if (!current()) return;
       if (disk?.error) throw disk.error;
       if (showDebugCopy) await utils.bootstrap.qqDebugCopyStatus.invalidate();
@@ -797,6 +924,7 @@ export function RestrictedModeHost() {
         if (onlineDisabled) await globalSettings.refetch();
       }
       if (!current()) return;
+      let refreshFailed = false;
       if (
         active &&
         !dataBlocked &&
@@ -806,9 +934,30 @@ export function RestrictedModeHost() {
       ) {
         const refreshed = await client.account.refreshRkeys.mutate(source);
         if (!current()) return;
-        if (!refreshed) setError('尚未恢复 QQ 在线能力，请检查 QQ 登录状态及授权请求后重试。');
+        refreshFailed = !refreshed;
       }
-      await Promise.all([active ? access.refetch() : online.refetch(), sip.refetch()]);
+      const [latestAccess, latestSip] = await Promise.all([
+        active ? access.refetch() : remoteClient ? Promise.resolve(undefined) : online.refetch(),
+        sip.refetch(),
+      ]);
+      if (!current()) return;
+      if (refreshFailed && active) {
+        const latest = latestAccess?.data as typeof access.data;
+        const alreadyReady =
+          latest &&
+          restrictionReasons({
+            access: latest,
+            sipEnabled: latestSip?.data ?? sip.data,
+            isWeb: IS_WEB,
+            hasDesktopHost,
+          }).length === 0;
+        const hasDetailedReason = Boolean(
+          latest?.credentialsError || latest?.credentialsIssue || latest?.credentialsCancelled,
+        );
+        if (!alreadyReady && !hasDetailedReason) {
+          setError('尚未恢复 QQ 在线能力，请检查 QQ 登录状态及授权状态后重试。');
+        }
+      }
     } catch (e) {
       if (!current()) return;
       setError(e instanceof Error ? e.message : String(e));
@@ -839,26 +988,37 @@ export function RestrictedModeHost() {
 
   function refreshProxyAndOnline() {
     void proxyStatus.refetch();
-    if (offline) void (active ? access.refetch() : online.refetch());
+    if (offline) {
+      if (active) void access.refetch();
+      else if (!remoteClient) void online.refetch();
+    }
   }
 
-  const onlineSettings = settingsSection !== 'online' && active && (
-    <button
-      type="button"
-      className="weq-set-btn"
-      disabled={busy || launching || entering}
-      onClick={() => {
-        closeDetails();
-        requestOpenSettings('qqOnlineCapability');
-      }}
-    >
-      <Settings size={14} aria-hidden />
-      QQ 能力档位
-    </button>
-  );
+  const onlineSettings = settingsSection !== 'online' &&
+    active &&
+    reason?.code !== 'data-access' &&
+    reason?.code !== 'safe-mode' && (
+      <button
+        type="button"
+        className="weq-set-btn"
+        disabled={busy || launching || entering}
+        onClick={() => {
+          closeDetails();
+          requestOpenSettings('qqOnlineCapability');
+        }}
+      >
+        <Settings size={14} aria-hidden />
+        QQ 能力档位
+      </button>
+    );
   const proxySettings = settingsSection !== 'proxy' && (
     <QqProxySettingsLink beforeNavigate={closeDetails}>代理设置</QqProxySettingsLink>
   );
+  const canRecheck =
+    reason?.code === 'multi-instance' ||
+    reason?.code === 'checking' ||
+    reason?.code === 'host-authorization' ||
+    (IS_WEB && reason?.code === 'sip');
   const actions = showDebugCopy ? (
     <RestrictedQqAction
       key={sourceKey}
@@ -880,15 +1040,35 @@ export function RestrictedModeHost() {
     <QqProxyRecovery key={sourceKey} onLaunch={refreshProxyAndOnline} needsCurrentLogin>
       {onlineSettings}
     </QqProxyRecovery>
-  ) : (
+  ) : reason?.code === 'data-access' || reason?.code === 'safe-mode' ? null : (
     <div className="weq-restricted-actions">
-      {reason?.code === 'authorization' && (
-        <LongTermAuthorizationLink beforeNavigate={closeDetails} />
-      )}
+      {reason?.code === 'authorization' &&
+        (IS_WEB ? (
+          <>
+            <p className="weq-set-note" role="status">
+              {hasDesktopHost
+                ? '请在电脑端 WeQ 桌面端「设置 → 长期授权」中修复后重试。'
+                : '请在宿主机检查并修复权限配置后重试。'}
+            </p>
+            <button
+              type="button"
+              className="weq-set-btn"
+              disabled={busy || launching}
+              onClick={() => void refresh()}
+            >
+              <RefreshCw size={14} />
+              {busy ? '正在获取凭据' : '重试获取在线凭据'}
+            </button>
+          </>
+        ) : (
+          <LongTermAuthorizationLink beforeNavigate={closeDetails} />
+        ))}
       {reason?.code === 'qq-restart' &&
         (IS_WEB ? (
           <p className="weq-set-note" role="status">
-            请在电脑端重启 QQ 后重试。
+            {hasDesktopHost
+              ? '请在电脑端重启 QQ 后重试。'
+              : '请在运行 WeQ 服务的宿主机上重启 QQ 后重试。'}
           </p>
         ) : (
           <button
@@ -907,8 +1087,28 @@ export function RestrictedModeHost() {
       {offline &&
         (IS_WEB ? (
           <p className="weq-set-note" role="status">
-            请在电脑端打开并登录 QQ。
+            {hasDesktopHost
+              ? '请在电脑端打开并登录 QQ。'
+              : '请在运行 WeQ 服务的宿主机上打开并登录 QQ。'}
           </p>
+        ) : missingQqInstall ? (
+          <>
+            <p className="weq-set-note" role="status">
+              尚未检测到本机 QQ 安装，请先安装 QQ 后重新检查。
+            </p>
+            <button
+              type="button"
+              className="weq-set-btn"
+              disabled={busy || launching}
+              onClick={() => {
+                void install?.refetch?.();
+                void refresh();
+              }}
+            >
+              <RefreshCw size={14} />
+              重新检查
+            </button>
+          </>
         ) : (
           <button
             type="button"
@@ -940,6 +1140,17 @@ export function RestrictedModeHost() {
         >
           <RefreshCw size={14} />
           {busy ? '正在获取凭据' : '重试获取在线凭据'}
+        </button>
+      )}
+      {canRecheck && (
+        <button
+          type="button"
+          className="weq-set-btn"
+          disabled={busy || launching}
+          onClick={() => void refresh()}
+        >
+          <RefreshCw size={14} />
+          {busy ? '正在检查' : '重新检查'}
         </button>
       )}
       {reason?.code === 'disabled' && (
@@ -1020,7 +1231,7 @@ export function RestrictedModeHost() {
                 {reason && (
                   <>
                     {reason.code === 'data-access' ? (
-                      <QqDataAccessNotice showRetry={false} checked={dataRetried} />
+                      <QqDataAccessNotice showRetry checked={dataRetried} />
                     ) : (
                       <div className="weq-restricted-reason">
                         <h4>{reason.title}</h4>
@@ -1046,11 +1257,7 @@ export function RestrictedModeHost() {
                   <Network size={15} aria-hidden /> QQ 代理连接
                 </h3>
                 <p role="status">
-                  {proxyConnecting || proxyStatus.waiting ? (
-                    <LoadingIndicator>{proxyLabel}</LoadingIndicator>
-                  ) : (
-                    proxyLabel
-                  )}
+                  {proxyConnecting ? <LoadingIndicator>{proxyLabel}</LoadingIndicator> : proxyLabel}
                 </p>
                 {proxyAttention && proxyImpact && <p>暂时无法使用{proxyImpact}。</p>}
                 {proxyStatus.isError ? (

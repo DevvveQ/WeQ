@@ -64,13 +64,17 @@ export function HoverTooltip() {
       if (
         element.matches(':disabled, [aria-disabled="true"]') &&
         element.closest('[data-qq-action]') &&
-        (restriction.reasons.length || restriction.requests.length)
+        (restriction.reasons.length || restriction.requests.length || restriction.accountIsStatic)
       ) {
         const label = element.getAttribute('aria-label') || element.textContent?.trim() || '此项';
         const editing = element.matches(
           'input, textarea, select, [role="switch"], [role="checkbox"]',
         );
-        return restrictedActionTitle(title || (editing ? `修改${label}` : label));
+        return restrictedActionTitle(title || (editing ? `修改${label}` : label), {
+          reasons: restriction.reasons,
+          mode: restriction.capabilityMode,
+          isStatic: restriction.accountIsStatic,
+        });
       }
       const inherited = element.closest('fieldset:disabled')?.getAttribute('data-disabled-reason');
       if (inherited && title) return `${title}：${inherited}`;

@@ -19,6 +19,7 @@ import type { ShellNavigation } from '../im-template/template/shellController';
 import { displayUserName } from '../im-template/template/user';
 import { TitleBarSearch } from './TitleBarSearch';
 import { DataSaverMenu } from './DataSaverMenu';
+import { RestrictedModeIndicator } from './RestrictedMode';
 import { RemoteShellMenuButton } from './RemoteShellMenus';
 import { LocalAccountSwitcher } from './LocalAccountSwitcher';
 import { RemoteAccountSwitcher } from './RemoteAccountSwitcher';
@@ -269,6 +270,7 @@ export function MobileWebNavigation({
         />
         <DataSaverMenu />
         {statusIndicators}
+        <RestrictedModeIndicator />
         <RemoteShellMenuButton />
       </header>
       {moreHost ? createPortal(moreContent, moreHost) : mobile || moreOpen ? moreContent : null}

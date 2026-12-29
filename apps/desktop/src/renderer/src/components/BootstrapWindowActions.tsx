@@ -46,17 +46,19 @@ export function StartupLogButton({ iconOnly = false }: { iconOnly?: boolean }) {
 /** 账号页与启动状态页共用窗口操作，关闭行为交给主进程统一处理。 */
 export function BootstrapWindowActions({
   showAnnouncements = false,
+  showRestrictedIndicator = true,
   onOpenSettings,
   settingsDisabled = false,
 }: {
   showAnnouncements?: boolean;
+  showRestrictedIndicator?: boolean;
   onOpenSettings?: () => void;
   settingsDisabled?: boolean;
 }) {
   return (
     <div className="weq-shell-actions">
       {showAnnouncements && <AnnouncementEntry placement="startup" />}
-      <RestrictedModeIndicator />
+      {showRestrictedIndicator && <RestrictedModeIndicator />}
       <DesktopOnly>
         {onOpenSettings ? (
           <button

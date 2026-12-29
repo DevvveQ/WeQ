@@ -1,7 +1,7 @@
 import type { OnlineAccess } from '../lib/restrictedMode';
 
 export const QQ_PROXY_CONNECTING = '正在确认 QQ 代理连接';
-export const QQ_PROXY_WAITING = '正在等待 QQ 代理连接';
+export const QQ_PROXY_WAITING = '等待 QQ 通过代理连接';
 
 export function isQqProxyWaiting(
   proxy:

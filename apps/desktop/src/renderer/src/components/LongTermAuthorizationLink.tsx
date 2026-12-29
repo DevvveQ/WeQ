@@ -1,5 +1,7 @@
+import { useContext } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { requestOpenSettings } from '../lib/callSettingsBridge';
+import { SettingsNavigateContext } from './settings/controls.shared';
 
 export function LongTermAuthorizationLink({
   beforeNavigate,
@@ -8,6 +10,7 @@ export function LongTermAuthorizationLink({
   beforeNavigate?: () => void;
   className?: string;
 }) {
+  const navigate = useContext(SettingsNavigateContext);
   if (!window.weq?.authorization) return null;
   return (
     <button
@@ -15,7 +18,8 @@ export function LongTermAuthorizationLink({
       className={className}
       onClick={() => {
         beforeNavigate?.();
-        requestOpenSettings('longTermAuthorization');
+        if (navigate) navigate('long-term-authorization', 'long-term-authorization');
+        else requestOpenSettings('longTermAuthorization');
       }}
     >
       <ShieldCheck size={14} />

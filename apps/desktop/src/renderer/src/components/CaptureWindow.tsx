@@ -12,11 +12,13 @@ import {
   type CaptureWindowRequest as WindowRequest,
 } from '../state/captureWindow';
 import { useAppLock } from '../state/lock';
+import { useRestrictedMode } from '../state/restrictedMode';
 import { client } from '../trpc/client';
 import { lazyPanel } from '../lib/lazyPanel';
 import { TabActivity } from './RetainedTabs';
 import { Modal } from './Dialog';
 import { PageShell } from './PageShell';
+import { AuthorizationForm, cancelAuthorizationRequest } from './RestrictedMode';
 import { notificationContent, notificationSource } from '../lib/notificationNavigation.shared';
 import { HoverTooltip } from './HoverTooltip';
 import { QueryError } from './settings/controls';
@@ -192,6 +194,7 @@ function dismissRequest(request: WindowRequest) {
 export function CaptureWindowHost() {
   const request = useCaptureWindow((state) => state.request);
   const locked = useAppLock((state) => state.locked);
+  const authRequest = useRestrictedMode((state) => state.requests[0]);
   const tool = useToolWindow({
     name: 'weq-capture',
     title: 'WeQ - QQNT 抓包',
@@ -263,6 +266,24 @@ export function CaptureWindowHost() {
                 source={request.source}
                 onClose={IS_WEB ? dismiss : undefined}
               />
+              {!locked && authRequest ? (
+                <Modal
+                  width={420}
+                  centered
+                  dismissOnOutside={false}
+                  onClose={() => cancelAuthorizationRequest(authRequest)}
+                  labelledBy="weq-capture-auth-title"
+                >
+                  <div style={{ padding: 16 }}>
+                    <AuthorizationForm
+                      key={`${authRequest.kind}:${authRequest.token}`}
+                      request={authRequest}
+                      titleId="weq-capture-auth-title"
+                      showLongTermAuthorization={false}
+                    />
+                  </div>
+                </Modal>
+              ) : null}
               {!locked ? <HoverTooltip /> : null}
             </div>
           </TabActivity>

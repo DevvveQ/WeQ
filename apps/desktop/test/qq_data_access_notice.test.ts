@@ -14,8 +14,8 @@ const api = vi.hoisted(() => ({
   invalidate: vi.fn(),
   settings: vi.fn(),
 }));
-vi.mock('../src/renderer/src/lib/target', () => ({ IS_MAC: true }));
-vi.mock('../src/renderer/src/lib/target.shared', () => ({ IS_MAC: true }));
+vi.mock('../src/renderer/src/lib/target', () => ({ IS_MAC: true, IS_WEB: false }));
+vi.mock('../src/renderer/src/lib/target.shared', () => ({ IS_MAC: true, IS_WEB: false }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
     bootstrap: {
