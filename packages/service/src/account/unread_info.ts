@@ -69,7 +69,11 @@ export interface ReadReportOptions {
   /** 只返回已存在的在线会话，不读内存、不提权，不为自动上报启动登录。 */
   resolvePid(): number | null;
   onAcknowledged?(target: ReadReportParams): void;
+  /** 离线积压已读补报的包间最小间隔（毫秒）；默认 250ms，避免上线瞬间齐射。 */
+  deferredReportPacingMs?: number;
 }
+
+const DEFAULT_DEFERRED_REPORT_PACING_MS = 250;
 
 interface PendingReport {
   target: ReadReportTarget;
@@ -159,6 +163,9 @@ export class UnreadInfoService {
     { chatType: number; uid: string; sequence: string }
   >();
   private flushingDeferred = false;
+  private activeFlushGeneration: number | null = null;
+  private deferredFlushTimer?: ReturnType<typeof setTimeout>;
+  private deferredFlushCancel?: () => void;
   private readonly confirmed = new Map<
     string,
     { pid: number; owner: object | undefined; watermark: number }
@@ -568,8 +575,39 @@ export class UnreadInfoService {
     this.generation++;
     this.confirmed.clear();
     this.pending.clear();
+    if (this.deferredFlushTimer) {
+      clearTimeout(this.deferredFlushTimer);
+      this.deferredFlushTimer = undefined;
+    }
+    const cancel = this.deferredFlushCancel;
+    this.deferredFlushCancel = undefined;
+    cancel?.();
     if (clearDeferred) this.deferredReports.clear();
     this.lastReport = { state: 'disabled' };
+  }
+
+  private waitDeferredPacing(delayMs: number, generation: number): Promise<boolean> {
+    if (delayMs <= 0) return Promise.resolve(!this.disposed && this.generation === generation);
+    return new Promise<boolean>((resolve) => {
+      if (this.disposed || this.generation !== generation) {
+        resolve(false);
+        return;
+      }
+      const finish = (ok: boolean) => {
+        if (this.deferredFlushTimer) {
+          clearTimeout(this.deferredFlushTimer);
+          this.deferredFlushTimer = undefined;
+        }
+        if (this.deferredFlushCancel === onCancel) this.deferredFlushCancel = undefined;
+        resolve(ok);
+      };
+      const onCancel = () => finish(false);
+      this.deferredFlushCancel = onCancel;
+      this.deferredFlushTimer = setTimeout(() => {
+        finish(!this.disposed && this.generation === generation);
+      }, delayMs);
+      this.deferredFlushTimer.unref?.();
+    });
   }
 
   private queueDeferredReport(chatType: number, uid: string, sequence: string): void {
@@ -594,7 +632,7 @@ export class UnreadInfoService {
   flushDeferredReports(): void {
     if (
       this.disposed ||
-      this.flushingDeferred ||
+      (this.flushingDeferred && this.activeFlushGeneration === this.generation) ||
       !this.deferredReports.size ||
       !this.report ||
       this.localOptions?.readOnly ||
@@ -602,40 +640,71 @@ export class UnreadInfoService {
     )
       return;
     const generation = this.generation;
-    const entries = [...this.deferredReports.values()];
-    this.deferredReports.clear();
+    const pacingMs = Math.max(
+      0,
+      this.report.deferredReportPacingMs ?? DEFAULT_DEFERRED_REPORT_PACING_MS,
+    );
     this.flushingDeferred = true;
+    this.activeFlushGeneration = generation;
     void (async () => {
-      for (let index = 0; index < entries.length; index++) {
-        const entry = entries[index]!;
-        if (this.disposed || this.generation !== generation) break;
-        if (this.report?.resolvePid() === null) {
-          for (let rest = index; rest < entries.length; rest++) {
-            const pending = entries[rest]!;
+      let sentCount = 0;
+      const failedThisPass = new Map<string, { chatType: number; uid: string; sequence: string }>();
+      try {
+        while (this.deferredReports.size > 0) {
+          if (this.disposed || this.generation !== generation) break;
+          if (this.report?.resolvePid() === null) break;
+          const next = this.deferredReports.entries().next();
+          if (next.done) break;
+          const [key, entry] = next.value;
+          try {
+            const [snapshot] = await this.getUnreadInfos([
+              { chatType: entry.chatType, uid: entry.uid },
+            ]);
+            if (this.disposed || this.generation !== generation) break;
+            const current = this.deferredReports.get(key);
+            if (!current) continue;
+            if (
+              !snapshot ||
+              snapshot.readError ||
+              snapshot.markUnread ||
+              BigInt(snapshot.readSeq ?? '0') < BigInt(current.sequence)
+            ) {
+              if (this.deferredReports.get(key) === current) this.deferredReports.delete(key);
+              continue;
+            }
+            if (sentCount > 0 && pacingMs > 0) {
+              const ok = await this.waitDeferredPacing(pacingMs, generation);
+              if (!ok) break;
+              if (this.report?.resolvePid() === null) break;
+            }
+            const latest = this.deferredReports.get(key);
+            if (!latest) continue;
+            this.deferredReports.delete(key);
+            sentCount++;
+            await this.markReadAndReport(latest.chatType, latest.uid, latest.sequence, {
+              write: false,
+            });
+          } catch {
+            if (this.disposed || this.generation !== generation) break;
+            const current = this.deferredReports.get(key);
+            if (current) {
+              this.deferredReports.delete(key);
+              failedThisPass.set(key, current);
+            }
+          }
+        }
+      } finally {
+        if (!this.disposed && this.generation === generation) {
+          for (const pending of failedThisPass.values()) {
             this.queueDeferredReport(pending.chatType, pending.uid, pending.sequence);
           }
-          break;
-        }
-        try {
-          const [snapshot] = await this.getUnreadInfos([
-            { chatType: entry.chatType, uid: entry.uid },
-          ]);
-          if (this.disposed || this.generation !== generation) break;
-          if (
-            !snapshot ||
-            snapshot.readError ||
-            snapshot.markUnread ||
-            BigInt(snapshot.readSeq ?? '0') < BigInt(entry.sequence)
-          )
-            continue;
-          await this.markReadAndReport(entry.chatType, entry.uid, entry.sequence, { write: false });
-        } catch {
-          if (this.disposed || this.generation !== generation) break;
-          this.queueDeferredReport(entry.chatType, entry.uid, entry.sequence);
         }
       }
     })().finally(() => {
-      this.flushingDeferred = false;
+      if (this.activeFlushGeneration === generation) {
+        this.flushingDeferred = false;
+        this.activeFlushGeneration = null;
+      }
     });
   }
 

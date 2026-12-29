@@ -66,6 +66,8 @@ const HARVEST_STARTUP_RETRY_ATTEMPTS = 2;
 const SESSION_INSTANCE_NOT_READY_MESSAGE = '未在堆中找到目标会话实例';
 const GROUP_JOIN_EFFECTS_TTL_MS = 24 * 60 * 60 * 1000;
 const GROUP_JOIN_EFFECTS_RETRY_MS = 5 * 60 * 1000;
+const WEB_SKEY_BASE_RETRY_MS = 60_000;
+const WEB_SKEY_MAX_AUTO_FAILURES = 5;
 /**
  * 身份暂缺时仅退避重查配置及离线设备身份，不读内存、不请求密码。
  * 与用户明确取消授权区分，避免身份稍晚就绪后永远无法自动恢复。
@@ -581,20 +583,35 @@ export class AccountMonitorService {
       return;
     const previous = this.webSkeyAttempt;
     if (previous?.pid === pid && (previous.complete || Date.now() < previous.retryAt)) return;
-    this.webSkeyAttempt = { pid, retryAt: Date.now() + 60_000, complete: false };
+    const priorFailures = previous?.pid === pid ? (previous.failures ?? 0) : 0;
+    // 请求在途期间阻塞同 PID 并发重入，并保留已有失败计数避免超长耗时后计数归零。
+    this.webSkeyAttempt = {
+      pid,
+      retryAt: Number.POSITIVE_INFINITY,
+      complete: false,
+      failures: priorFailures,
+    };
     try {
       await this.onWebSkeyReady(pid, clientKey);
       if (!this.isCurrent(generation, pid)) return;
       this.webSkeyAttempt = { pid, retryAt: Number.POSITIVE_INFINITY, complete: true };
     } catch (error) {
       if (!this.isCurrent(generation, pid)) return;
-      const failures = (previous?.pid === pid ? (previous.failures ?? 0) : 0) + 1;
-      this.webSkeyAttempt = { pid, retryAt: Date.now() + 60_000, complete: false, failures };
-      // 后台预热失败由业务侧按需拉取兜底；持续失败（约 5 分钟）才升级为告警。
-      this.logger[failures >= 5 ? 'warn' : 'debug']('failed to preload Web skey', {
+      const failures = priorFailures + 1;
+      const exhausted = failures >= WEB_SKEY_MAX_AUTO_FAILURES;
+      const backoffMs = WEB_SKEY_BASE_RETRY_MS * 2 ** Math.max(0, failures - 1);
+      this.webSkeyAttempt = {
+        pid,
+        retryAt: exhausted ? Number.POSITIVE_INFINITY : Date.now() + backoffMs,
+        complete: false,
+        failures,
+      };
+      // 后台预热失败按指数退避，连续失败达上限后停止同进程自动重试，由业务侧按需 waitForSkey() 兜底。
+      this.logger[exhausted ? 'warn' : 'debug']('failed to preload Web skey', {
         event: 'preload-web-skey-failed',
         pid,
         failures,
+        nextRetryMs: exhausted ? null : backoffMs,
         ...logErrorContext(error),
       });
     }

@@ -193,6 +193,65 @@ it('QZone full-cookie operation uses the QZone jar and replaces only its domain 
   expect(nt.ptFetchWebSkey).toHaveBeenCalledOnce();
 });
 
+it('online QZone requireFullCookie reuses cached p_skey without re-calling 0x102a_0', async () => {
+  const nt = native();
+  const provider = new WebCredentialProvider(nt, '10001', () => 42, undefined, {
+    resolveClientKey: () => ({
+      clientKey: 'cached-ck',
+      keyIndex: '4',
+      ttlSeconds: 1800,
+      fetchedAt: Date.now(),
+    }),
+  });
+  await provider.primeSkey(42);
+  const first = await provider.forDomain('qzone.qq.com', { requireFullCookie: true });
+  const second = await provider.forDomain('qzone.qq.com', { requireFullCookie: true });
+  const third = await provider.forDomain('qzone.qq.com', { requireFullCookie: true });
+  expect(first).toEqual(second);
+  expect(second).toEqual(third);
+  expect(nt.ptFetchOidbPskey).toHaveBeenCalledTimes(1);
+  expect(nt.ptFetchWebSkey).toHaveBeenCalledTimes(1);
+});
+
+it('low capability QZone requireFullCookie caches CookieJar and avoids redundant pt_login', async () => {
+  const nt = native();
+  const provider = new WebCredentialProvider(nt, '10001', () => 42, undefined, {
+    getCapabilityMode: () => 'local',
+    isPtLoginEnabled: () => true,
+  });
+  provider.seedPskey({ 'qzone.qq.com': 'seeded-p' });
+  const first = await provider.forDomain('qzone.qq.com', { requireFullCookie: true });
+  const second = await provider.forDomain('qzone.qq.com', { requireFullCookie: true });
+  expect(first.cookie).toContain('RK=pt-rk');
+  expect(second).toEqual(first);
+  expect(nt.ptFetchPskey).toHaveBeenCalledTimes(1);
+});
+
+it('online QZone invalidate after seeded p_skey recovers both fresh p_skey and full CookieJar', async () => {
+  const nt = native();
+  const provider = new WebCredentialProvider(nt, '10001', () => 42, undefined, {
+    resolveClientKey: () => ({
+      clientKey: 'cached-ck',
+      keyIndex: '4',
+      ttlSeconds: 1800,
+      fetchedAt: Date.now(),
+    }),
+  });
+  provider.seedPskey({ 'qzone.qq.com': 'stale-seed' });
+  await provider.primeSkey(42);
+  const seeded = await provider.forDomain('qzone.qq.com', { requireFullCookie: true });
+  expect(seeded.pskey).toBe('stale-seed');
+  expect(nt.ptFetchOidbPskey).not.toHaveBeenCalled();
+
+  // 遇到空间鉴权失败后 invalidate 清掉旧 pskey 与 cookieByDomain，重试时必须能强制补回完整 CookieJar。
+  provider.invalidate('qzone.qq.com');
+  const recovered = await provider.forDomain('qzone.qq.com', { requireFullCookie: true });
+  expect(recovered.pskey).toBe('oidb-p');
+  expect(recovered.cookie).toContain('RK=qzone-rk');
+  expect(nt.ptFetchOidbPskey).toHaveBeenCalledTimes(1);
+  expect(nt.ptFetchWebSkey).toHaveBeenCalledTimes(2);
+});
+
 it('online yundong.qq.com uses direct pt_login without trying OIDB', async () => {
   const nt = native();
   const provider = new WebCredentialProvider(nt, '10001', () => 42);

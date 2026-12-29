@@ -1208,16 +1208,34 @@ describe('account monitor closed-session isolation', () => {
       warn.mock.calls.filter(([, context]) => context?.event === 'preload-web-skey-failed');
 
     try {
+      const expectedBackoffs = [60_000, 120_000, 240_000, 480_000];
       for (let attempt = 1; attempt <= 4; attempt += 1) {
         await driver.preloadWebSkey(42, driver.generation);
         expect(preloadEvents()).toHaveLength(attempt);
         expect(warnEvents()).toHaveLength(0);
-        vi.setSystemTime(Date.now() + 61_000);
+        const backoff = expectedBackoffs[attempt - 1]!;
+        // 退避未到期时不会重复尝试。
+        vi.setSystemTime(Date.now() + backoff - 1_000);
+        await driver.preloadWebSkey(42, driver.generation);
+        expect(preloadEvents()).toHaveLength(attempt);
+        vi.setSystemTime(Date.now() + 1_000);
       }
       await driver.preloadWebSkey(42, driver.generation);
       expect(preloadEvents()).toHaveLength(5);
       expect(warnEvents()).toHaveLength(1);
-      expect(warn.mock.calls.at(-1)?.[1]).toMatchObject({ failures: 5 });
+      expect(warn.mock.calls.at(-1)?.[1]).toMatchObject({ failures: 5, nextRetryMs: null });
+
+      // 连续失败 5 次后同进程停止后台自动重试，避免 60s 无限循环。
+      vi.setSystemTime(Date.now() + 60 * 60_000);
+      await driver.preloadWebSkey(42, driver.generation);
+      expect(preloadEvents()).toHaveLength(5);
+
+      // QQ 切换新 PID 后重新允许自动预热，不沿用旧 PID 的停止状态。
+      f.setPid(43);
+      f.record.qqPid = 43;
+      await f.monitor.harvestRkeysNow();
+      await driver.preloadWebSkey(43, driver.generation);
+      expect(preloadEvents()).toHaveLength(6);
     } finally {
       f.monitor.stop();
     }

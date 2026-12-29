@@ -169,7 +169,11 @@ export class WebCredentialProvider {
   }
 
   /** Preload the account-wide skey once after the current QQ session is ready. */
-  primeSkey(pid = this.resolvePid(), clientKey?: WebClientKey): Promise<void> {
+  primeSkey(
+    pid = this.resolvePid(),
+    clientKey?: WebClientKey,
+    options?: { force?: boolean },
+  ): Promise<void> {
     if (pid <= 0)
       return Promise.reject(new OperationError('QQ 未在线，无法预取 skey。', 'unavailable'));
     this.trackPid(pid);
@@ -178,7 +182,8 @@ export class WebCredentialProvider {
     if (!online && !this.options.isPtLoginEnabled?.())
       return Promise.reject(new OperationError('低档位 pt_login 凭据选项未开启。', 'unavailable'));
     const source = online ? 'oidb-jump' : 'pt-login';
-    if (this.skeyPid === pid && this.skey && this.skeySource === source) return Promise.resolve();
+    if (!options?.force && this.skeyPid === pid && this.skey && this.skeySource === source)
+      return Promise.resolve();
     if (this.skeyTask?.pid === pid) return this.skeyTask.task;
 
     const task = this.readSkey(pid, clientKey);
@@ -343,7 +348,8 @@ export class WebCredentialProvider {
       throw new OperationError('该域没有可用的完整 CookieJar。', 'unavailable');
     let cookie = this.cookieByDomain.get(domain);
     if (!cookie) {
-      await this.primeSkey(pid).catch(() => undefined);
+      // QZone 域凭据失效后 cookieByDomain 会被清空但全局 skey 仍在内存，必须强制重走一次跳转补回完整 CookieJar。
+      await this.primeSkey(pid, undefined, { force: true }).catch(() => undefined);
       cookie = this.cookieByDomain.get(domain);
     }
     if (!cookie)
@@ -371,7 +377,12 @@ export class WebCredentialProvider {
 
     try {
       let pskey = this.pskeyByDomain.get(domain);
-      if (!pskey || requireFullCookie) {
+      // 在线档位下 readPskey 走 OIDB 0x102a_0（不返回 CookieJar），完整 Cookie 由下方
+      // fullCookieIfRequired 单独保证；已有 pskey 时不应因 requireFullCookie 穿透重打 0x102a_0。
+      // 低档位 pt_login 模式下 readPskey 同时返回该域 CookieJar，仅当本地尚无 CookieJar 时补拉一次。
+      const needsCookieFromPskeyRead =
+        requireFullCookie && !qqCapabilityAllowsOnline(mode) && !this.cookieByDomain.has(domain);
+      if (!pskey || needsCookieFromPskeyRead) {
         if (pid <= 0)
           throw new OperationError('QQ 未在线，且没有可用的登录 p_skey。', 'unavailable');
         const result = await this.readPskey(pid, domain);
