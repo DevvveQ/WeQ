@@ -606,6 +606,48 @@ it('好友在线状态总览在联系人右侧区与通知互斥，不再登记�
   expect(p.state().contactOnlineStatus).toBe(false);
 });
 
+it('再次点击联系人目录的通知或好友在线状态按钮可切换关闭', () => {
+  const p = mount();
+  act(() => p.state().switchView('contacts'));
+
+  // 通知：打开 -> 页内切到好友通知 -> 再次点按钮关闭。
+  act(() => p.state().toggleContactNotice('all'));
+  expect(p.state().contactNotice).toBe('all');
+  act(() => p.state().openContactNotice('friend'));
+  expect(p.state().contactNotice).toBe('friend');
+  act(() => p.state().toggleContactNotice('all'));
+  expect(p.state().view).toBe('contacts');
+  expect(p.state().contactNotice).toBeNull();
+  expect(p.state().mainOpen).toBe(false);
+
+  // 好友在线状态：打开 -> 再次点按钮关闭。
+  act(() => p.state().toggleContactOnlineStatus());
+  expect(p.state().contactOnlineStatus).toBe(true);
+  act(() => p.state().toggleContactOnlineStatus());
+  expect(p.state().view).toBe('contacts');
+  expect(p.state().contactOnlineStatus).toBe(false);
+  expect(p.state().mainOpen).toBe(false);
+
+  // 互斥切换：通知开着时点在线状态直接切换，再点在线状态关闭。
+  act(() => p.state().toggleContactNotice('all'));
+  expect(p.state().contactNotice).toBe('all');
+  act(() => p.state().toggleContactOnlineStatus());
+  expect(p.state().contactNotice).toBeNull();
+  expect(p.state().contactOnlineStatus).toBe(true);
+  act(() => p.state().toggleContactOnlineStatus());
+  expect(p.state().contactOnlineStatus).toBe(false);
+
+  // 从私聊进入在线状态后，再次点击目录按钮关闭并回原会话。
+  act(() => p.state().selectConversation('fixture-conversation'));
+  act(() => p.state().openContactOnlineStatus());
+  expect(p.state().view).toBe('contacts');
+  expect(p.state().contactOnlineStatus).toBe(true);
+  act(() => p.state().toggleContactOnlineStatus());
+  expect(p.state().view).toBe('messages');
+  expect(p.state().activeConversationId).toBe('fixture-conversation');
+  expect(p.state().contactOnlineStatus).toBe(false);
+});
+
 it('宽屏与单栏从私聊切入好友在线状态总览后，返回可直达原会话', () => {
   const desktop = mount();
   act(() => desktop.state().selectConversation('fixture-conversation'));

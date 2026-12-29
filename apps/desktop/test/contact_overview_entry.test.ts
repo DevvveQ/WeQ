@@ -93,6 +93,7 @@ it.each(['friends', 'groups'] as const)(
       expect(host.querySelector('.contact-tab-switch')).toBeNull();
       const noticeButton = host.querySelector<HTMLButtonElement>('[aria-label="通知"]');
       expect(noticeButton).not.toBeNull();
+      expect(noticeButton?.title).toBe('关闭通知');
       expect(noticeButton?.getAttribute('aria-current')).toBe('page');
       expect(noticeButton?.querySelector('.weq-directory-notice-dot')).not.toBeNull();
       act(() => noticeButton!.click());
@@ -101,6 +102,7 @@ it.each(['friends', 'groups'] as const)(
         '[aria-label="好友在线状态"]',
       );
       expect(onlineStatusButton).not.toBeNull();
+      expect(onlineStatusButton?.title).toBe('好友在线状态');
       expect(onlineStatusButton?.getAttribute('aria-pressed')).toBe('false');
       expect(onlineStatusButton?.getAttribute('aria-current')).toBeNull();
       act(() => onlineStatusButton!.click());
@@ -136,7 +138,9 @@ it.each(['friends', 'groups'] as const)(
           ),
         ),
       );
+      expect(noticeButton?.title).toBe('通知');
       expect(noticeButton?.getAttribute('aria-pressed')).toBe('false');
+      expect(onlineStatusButton?.title).toBe('关闭好友在线状态');
       expect(onlineStatusButton?.getAttribute('aria-pressed')).toBe('true');
       expect(onlineStatusButton?.getAttribute('aria-current')).toBe('page');
 

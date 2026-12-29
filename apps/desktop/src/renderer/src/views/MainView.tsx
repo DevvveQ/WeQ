@@ -14381,7 +14381,9 @@ function MainWorkspace(): ReactElement {
                 groupResourceSearchPanel
               )
             }
-            onOpenNotices={() => settingsNavigation.navigate(() => shell.openContactNotice('all'))}
+            onOpenNotices={() =>
+              settingsNavigation.navigate(() => shell.toggleContactNotice('all'))
+            }
             onOpenFriendNotices={() =>
               settingsNavigation.navigate(() => shell.openContactNotice('friend'))
             }
@@ -14389,7 +14391,7 @@ function MainWorkspace(): ReactElement {
               settingsNavigation.navigate(() => shell.openContactNotice('group'))
             }
             onOpenOnlineOverview={() =>
-              settingsNavigation.navigate(() => shell.openContactOnlineStatus())
+              settingsNavigation.navigate(() => shell.toggleContactOnlineStatus())
             }
             onContactTabChange={shell.changeContactTab}
             onRefreshContacts={() => {

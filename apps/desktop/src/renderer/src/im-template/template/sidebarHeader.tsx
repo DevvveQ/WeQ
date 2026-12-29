@@ -273,7 +273,7 @@ export function SidebarHeader({
               <button
                 type="button"
                 className="weq-directory-notice"
-                title="通知"
+                title={activeNotice ? '关闭通知' : '通知'}
                 aria-label="通知"
                 aria-current={activeNotice ? 'page' : undefined}
                 aria-pressed={Boolean(activeNotice)}
@@ -293,7 +293,7 @@ export function SidebarHeader({
             {onOpenOnlineOverview ? (
               <button
                 type="button"
-                title="好友在线状态"
+                title={activeOnlineStatus ? '关闭好友在线状态' : '好友在线状态'}
                 aria-label="好友在线状态"
                 aria-current={activeOnlineStatus ? 'page' : undefined}
                 aria-pressed={Boolean(activeOnlineStatus)}

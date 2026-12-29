@@ -741,6 +741,7 @@ export function useChatShellController({
 
   const backContactNotice = useCallback(() => {
     if (mobileBack()) return;
+    backStateRef.current = { ...backStateRef.current, contactNotice: null };
     setContactNotice(null);
     history.replaceShell();
   }, [history, setContactNotice]);
@@ -758,6 +759,25 @@ export function useChatShellController({
     restore?.();
     history.replaceShell();
   }, [history, setContactOnlineStatus]);
+
+  const toggleContactNotice = useCallback(
+    (kind: ContactNoticeView = 'all') => {
+      if (backStateRef.current.view === 'contacts' && backStateRef.current.contactNotice !== null) {
+        backContactNotice();
+        return;
+      }
+      openContactNotice(kind);
+    },
+    [backContactNotice, openContactNotice],
+  );
+
+  const toggleContactOnlineStatus = useCallback(() => {
+    if (backStateRef.current.view === 'contacts' && backStateRef.current.contactOnlineStatus) {
+      backContactOnlineStatus();
+      return;
+    }
+    openContactOnlineStatus();
+  }, [backContactOnlineStatus, openContactOnlineStatus]);
 
   const backConversation = useCallback(() => {
     if (mobileBack()) return;
@@ -806,6 +826,8 @@ export function useChatShellController({
     setQuery,
     sidebarWidth,
     switchView,
+    toggleContactNotice,
+    toggleContactOnlineStatus,
     updateSidebarWidth,
     view,
   };
