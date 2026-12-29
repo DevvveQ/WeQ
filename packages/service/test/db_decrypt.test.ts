@@ -35,6 +35,16 @@ let dir: string;
 let dbPath: string;
 let service: DbDecryptService;
 
+const originalResources = Object.getOwnPropertyDescriptor(process, 'resourcesPath');
+const originalDefaultApp = Object.getOwnPropertyDescriptor(process, 'defaultApp');
+function setRuntime(resourcesPath: string | undefined, defaultApp?: boolean): void {
+  if (resourcesPath === undefined) Reflect.deleteProperty(process, 'resourcesPath');
+  else
+    Object.defineProperty(process, 'resourcesPath', { configurable: true, value: resourcesPath });
+  if (defaultApp === undefined) Reflect.deleteProperty(process, 'defaultApp');
+  else Object.defineProperty(process, 'defaultApp', { configurable: true, value: defaultApp });
+}
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'weq-decrypt-'));
   dbPath = join(dir, 'group_msg_fts.db');
@@ -51,6 +61,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  if (originalResources) Object.defineProperty(process, 'resourcesPath', originalResources);
+  else Reflect.deleteProperty(process, 'resourcesPath');
+  if (originalDefaultApp) Object.defineProperty(process, 'defaultApp', originalDefaultApp);
+  else Reflect.deleteProperty(process, 'defaultApp');
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -182,5 +196,64 @@ describe('database export allocation guard', () => {
 
   it('fails before native fast decryption if the file cannot be sized', () => {
     expect(() => selectDatabaseDecryptMethod(join(dir, 'missing.db'))).toThrow();
+  });
+});
+
+describe('Electron 固定导出 worker 选择', () => {
+  it('未打包开发版 Electron 含 resourcesPath 时普通复制仍走原开发子进程', async () => {
+    const source = join(dir, 'bc_09.db');
+    const bytes = Buffer.from('plain sqlite copy in dev electron');
+    writeFileSync(source, bytes);
+    setRuntime(dir, true);
+    const [result] = await service.decryptDatabases({
+      items: [{ dbPath: source }],
+      outputDir: join(dir, 'dev-electron-copy'),
+      mode: 'safe',
+    });
+    expect(result?.ok, result?.error).toBe(true);
+    expect(readFileSync(result!.outPath)).toEqual(bytes);
+  });
+
+  it('正式桌面存在固定入口时由 out/main worker 执行普通复制', async () => {
+    const source = join(dir, 'bc_09.db');
+    const bytes = Buffer.from('plain sqlite copy in packaged desktop');
+    writeFileSync(source, bytes);
+    const resources = join(dir, 'packaged-resources');
+    mkdirSync(join(resources, 'out/main'), { recursive: true });
+    writeFileSync(join(resources, 'app.asar'), 'fixture');
+    writeFileSync(
+      join(resources, 'out/main/dbDecryptWorker.mjs'),
+      `import { readFileSync, writeFileSync } from 'node:fs';
+let raw = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => (raw += chunk));
+process.stdin.on('end', () => {
+  const request = JSON.parse(raw);
+  writeFileSync(request.outPath, readFileSync(request.dbPath));
+});
+`,
+    );
+    setRuntime(resources, false);
+    const [result] = await service.decryptDatabases({
+      items: [{ dbPath: source }],
+      outputDir: join(dir, 'desktop-copy'),
+      mode: 'safe',
+    });
+    expect(result?.ok, result?.error).toBe(true);
+    expect(readFileSync(result!.outPath)).toEqual(bytes);
+  });
+
+  it('正式桌面缺固定导出 worker 时明确失败且不回落内联脚本', async () => {
+    const resources = join(dir, 'missing-worker-resources');
+    mkdirSync(resources, { recursive: true });
+    writeFileSync(join(resources, 'app.asar'), 'fixture');
+    setRuntime(resources, false);
+    const [result] = await service.decryptDatabases({
+      items: [{ dbPath }],
+      outputDir: join(dir, 'missing-worker-out'),
+      mode: 'safe',
+    });
+    expect(result?.ok).toBe(false);
+    expect(result?.error).toContain('桌面固定 worker 缺失：dbDecryptWorker.mjs');
   });
 });

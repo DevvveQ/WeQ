@@ -1,4 +1,12 @@
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync, renameSync } from 'node:fs';
+import {
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  existsSync,
+  rmSync,
+  renameSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -6,9 +14,22 @@ import { createClientMetadataReader } from '../src/client_metadata';
 import { InitStatus, type NtHelperBinding } from '../src/types';
 
 const roots: string[] = [];
+const originalResources = Object.getOwnPropertyDescriptor(process, 'resourcesPath');
+const originalDefaultApp = Object.getOwnPropertyDescriptor(process, 'defaultApp');
 afterEach(() => {
+  if (originalResources) Object.defineProperty(process, 'resourcesPath', originalResources);
+  else Reflect.deleteProperty(process, 'resourcesPath');
+  if (originalDefaultApp) Object.defineProperty(process, 'defaultApp', originalDefaultApp);
+  else Reflect.deleteProperty(process, 'defaultApp');
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
+function setRuntime(resourcesPath: string | undefined, defaultApp?: boolean): void {
+  if (resourcesPath === undefined) Reflect.deleteProperty(process, 'resourcesPath');
+  else
+    Object.defineProperty(process, 'resourcesPath', { configurable: true, value: resourcesPath });
+  if (defaultApp === undefined) Reflect.deleteProperty(process, 'defaultApp');
+  else Object.defineProperty(process, 'defaultApp', { configurable: true, value: defaultApp });
+}
 const metadata = { appid: '123', version: '7.0.2', build: '200' };
 
 function fixture(source?: string) {
@@ -124,4 +145,43 @@ it('inline fallback performs the host handshake when the binding exposes it', as
   await expect(rejectedReader(rejected.nt, rejected.major)).rejects.toThrow(
     /host authentication failed/,
   );
+});
+
+it('未打包开发版 Electron 即使带 resourcesPath 仍走开发内联子进程', async () => {
+  const f = fixture(),
+    read = createClientMetadataReader(
+      () => f.addon,
+      () => f.root,
+    );
+  // 模拟实际 Electron 开发模式：defaultApp=true、resourcesPath 有值且无 app.asar。
+  setRuntime(f.root, true);
+  await expect(read(f.nt, f.major)).resolves.toMatchObject(metadata);
+  expect(f.sync).not.toHaveBeenCalled();
+});
+
+it('正式桌面存在固定入口时选择 out/main worker，缺件时明确拒绝不回落内联', async () => {
+  const f = fixture(),
+    read = createClientMetadataReader(
+      () => f.addon,
+      () => f.root,
+    );
+  writeFileSync(join(f.root, 'app.asar'), 'fixture');
+  mkdirSync(join(f.root, 'out/main'), { recursive: true });
+  writeFileSync(
+    join(f.root, 'out/main/clientMetadataWorker.mjs'),
+    "process.stdout.write(JSON.stringify({appid:'999',version:'9.0.0',build:'1'}));\n",
+  );
+  setRuntime(f.root, false);
+  await expect(read(f.nt, f.major)).resolves.toEqual({
+    appid: '999',
+    version: '9.0.0',
+    build: '1',
+  });
+  expect(f.sync).not.toHaveBeenCalled();
+
+  rmSync(join(f.root, 'out/main/clientMetadataWorker.mjs'));
+  await expect(read(f.nt, f.major)).rejects.toThrow(
+    /桌面固定 worker 缺失：clientMetadataWorker\.mjs/,
+  );
+  expect(f.sync).not.toHaveBeenCalled();
 });
