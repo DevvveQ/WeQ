@@ -430,10 +430,17 @@
   color: #333;
   white-space: pre-wrap;
   word-break: break-word;
+}
+.weq-col-card .weq-col-text {
   display: -webkit-box;
   -webkit-line-clamp: 6;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+.weq-col-detail .weq-col-text {
+  font-size: 14px;
+  line-height: 1.8;
+  user-select: text;
 }
 .weq-col-text.is-muted {
   color: #aaa;
@@ -445,6 +452,11 @@
   font-weight: 600;
   color: #1c1c1c;
   word-break: break-word;
+}
+.weq-col-detail .weq-col-rich-title,
+.weq-col-detail .weq-col-media-meta,
+.weq-col-detail .weq-col-loc-meta {
+  user-select: text;
 }
 
 /* ---- pic grid ---- */
@@ -522,6 +534,9 @@
   font-size: 13px;
   font-weight: 600;
   color: #1c1c1c;
+  word-break: break-word;
+}
+.weq-col-card .weq-col-link-title {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -530,6 +545,10 @@
 .weq-col-link-brief {
   font-size: 12px;
   color: #777;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.weq-col-card .weq-col-link-brief {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -576,6 +595,9 @@
   font-size: 13px;
   font-weight: 600;
   color: #222;
+  word-break: break-word;
+}
+.weq-col-card .weq-col-media-title {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -583,11 +605,14 @@
 .weq-col-media-sub {
   font-size: 11.5px;
   color: #888;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.weq-col-card .weq-col-media-sub {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  word-break: break-word;
 }
 
 /* ---- video ---- */

@@ -348,4 +348,70 @@ describe('收藏全局搜索定位', () => {
       f.close();
     }
   });
+
+  it('收藏详情复用卡片展示时不沿用列表卡片的文本截断样式', async () => {
+    const richItem = {
+      ...item,
+      cid: 'cid-rich-multiline',
+      kind: 'richMedia',
+      type: 8,
+      text: '',
+      fullContent: '',
+      fullContentFormat: 'binary',
+      richMedia: {
+        title: '',
+        subTitle: '',
+        brief: '首行内容\n\n\n\n\n\n\n尾部正文完整展示',
+        originalUri: '',
+        pics: [],
+      },
+    };
+    rpc.item.mockResolvedValue(richItem);
+    rpc.detail.mockResolvedValue(null);
+    const css = readFileSync(resolve('src/renderer/src/styles/collection-dialog.css'), 'utf8');
+    const sheet = document.createElement('style');
+    sheet.textContent = css;
+    document.head.append(sheet);
+    const f = mount();
+    try {
+      await act(async () =>
+        f.root.render(
+          createElement(CollectionDialog, {
+            open: true,
+            embedded: true,
+            onClose: vi.fn(),
+            searchTarget: { cid: richItem.cid, revision: 10 },
+          }),
+        ),
+      );
+      const detailText = f.host.querySelector<HTMLElement>('.weq-col-detail .weq-col-text')!;
+      expect(detailText.textContent).toContain('尾部正文完整展示');
+      const detailStyle = getComputedStyle(detailText);
+      expect(detailStyle.overflow).not.toBe('hidden');
+      expect(detailStyle.userSelect).toBe('text');
+      // 卡片多行截断必须限定在列表卡片（.weq-col-card）内，不能作用于详情页的共享类名。
+      expect(css).toMatch(/\.weq-col-card\s+\.weq-col-text\s*\{[^}]*-webkit-line-clamp:\s*6/);
+      expect(css).not.toMatch(/(?<!\.weq-col-card\s)\.weq-col-text\s*\{[^}]*-webkit-line-clamp/);
+
+      const cardProbe = document.createElement('article');
+      cardProbe.className = 'weq-col-card';
+      cardProbe.innerHTML =
+        '<p class="weq-col-text">列表卡片</p><span class="weq-col-link-brief">链接摘要</span><span class="weq-col-media-sub">转写文本</span>';
+      document.body.append(cardProbe);
+      try {
+        expect(getComputedStyle(cardProbe.querySelector('.weq-col-text')!).overflow).toBe('hidden');
+        expect(getComputedStyle(cardProbe.querySelector('.weq-col-link-brief')!).textOverflow).toBe(
+          'ellipsis',
+        );
+        expect(getComputedStyle(cardProbe.querySelector('.weq-col-media-sub')!).overflow).toBe(
+          'hidden',
+        );
+      } finally {
+        cardProbe.remove();
+      }
+    } finally {
+      f.close();
+      sheet.remove();
+    }
+  });
 });
