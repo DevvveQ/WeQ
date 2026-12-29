@@ -789,8 +789,14 @@ function ChatTimelineContent({
       if (index === displayRows.length - 1) return 0;
       const row = displayRows[index];
       const next = displayRows[index + 1];
-      if (row?.kind === 'fold-header') return 8;
+      if (row?.kind === 'fold-header') return row.group.kind === 'shielded-member' ? 10 : 8;
       if (row?.kind === 'message' && row.foldGroupId) {
+        if (row.foldKind === 'shielded-member') {
+          if (next?.kind === 'fold-footer' && next.group.id === row.foldGroupId) {
+            return 10;
+          }
+          return messageTimelineSpacing(groupPositions?.[row.messageIndex], false);
+        }
         if (next?.kind === 'fold-footer' && next.group.id === row.foldGroupId) {
           return 8;
         }
@@ -809,7 +815,7 @@ function ChatTimelineContent({
       displayRows
         ? displayRows.map((row, index) =>
             row.kind === 'message'
-              ? (row.foldGroupId
+              ? (row.foldGroupId && row.foldKind !== 'shielded-member'
                   ? row.message.emptyKind === 'syncPlaceholder'
                     ? 26
                     : 30

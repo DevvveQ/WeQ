@@ -61,12 +61,29 @@ export function GrayTipFoldContextMenu({
   }, [active, state.x, state.y, menuRef]);
 
   if (!active) return null;
+  const isShielded = state.group.kind === 'shielded-member';
   const allSelected = selectionState === 'all';
   const effectiveCount = state.group.effectiveCount ?? state.group.members.length;
   const syncPlaceholderCount = state.group.syncPlaceholderCount ?? 0;
   const isPureSyncPlaceholder =
-    syncPlaceholderCount > 0 && syncPlaceholderCount === state.group.members.length;
-  const countUnit = isPureSyncPlaceholder ? '条同步水位占位' : '条提示';
+    !isShielded && syncPlaceholderCount > 0 && syncPlaceholderCount === state.group.members.length;
+  const countUnit = isShielded ? '条屏蔽消息' : isPureSyncPlaceholder ? '条同步水位占位' : '条提示';
+  const expandText =
+    isShielded && effectiveCount === 1
+      ? '查看这条屏蔽消息'
+      : `展开这 ${effectiveCount} ${countUnit}`;
+  const collapseText =
+    isShielded && effectiveCount === 1
+      ? '收起这条屏蔽消息'
+      : `收起这 ${effectiveCount} ${countUnit}`;
+  const selectText =
+    isShielded && effectiveCount === 1
+      ? allSelected
+        ? '取消选中'
+        : '选中这条消息'
+      : allSelected
+        ? '取消选中整组'
+        : '选中整组';
   return createPortal(
     <div
       ref={menuRef}
@@ -91,9 +108,7 @@ export function GrayTipFoldContextMenu({
           }}
         >
           <ChevronUp size={17} />
-          <span>
-            收起这 {effectiveCount} {countUnit}
-          </span>
+          <span>{collapseText}</span>
         </button>
       ) : (
         <button
@@ -105,9 +120,7 @@ export function GrayTipFoldContextMenu({
           }}
         >
           <ChevronDown size={17} />
-          <span>
-            展开这 {effectiveCount} {countUnit}
-          </span>
+          <span>{expandText}</span>
         </button>
       )}
       <button
@@ -119,20 +132,24 @@ export function GrayTipFoldContextMenu({
         }}
       >
         {allSelected ? <Square size={17} /> : <CheckSquare size={17} />}
-        <span>{allSelected ? '取消选中整组' : '选中整组'}</span>
+        <span>{selectText}</span>
       </button>
-      <div className="message-context-menu-separator" />
-      <button
-        type="button"
-        role="menuitem"
-        onClick={() => {
-          onClose();
-          onDisableFolding();
-        }}
-      >
-        <X size={17} />
-        <span>关闭自动折叠</span>
-      </button>
+      {!isShielded ? (
+        <>
+          <div className="message-context-menu-separator" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onClose();
+              onDisableFolding();
+            }}
+          >
+            <X size={17} />
+            <span>关闭自动折叠</span>
+          </button>
+        </>
+      ) : null}
     </div>,
     doc.body,
   );

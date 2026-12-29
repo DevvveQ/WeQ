@@ -88,6 +88,24 @@ html[data-theme='dark'] .weq-graytip-fold-pill {
   padding-inline: 14px;
 }
 
+/* 已屏蔽成员折叠条：复用同一套轻衬胶囊形态，但用低对比中性灰进一步退后降噪。 */
+.weq-graytip-fold-pill.is-shielded {
+  gap: 5px 8px;
+  border-color: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
+  background: color-mix(in srgb, var(--weq-fg-primary) 2.5%, transparent);
+  color: var(--weq-fg-time, var(--weq-fg-muted));
+}
+
+html[data-theme='dark'] .weq-graytip-fold-pill.is-shielded {
+  border-color: color-mix(in srgb, var(--weq-fg-primary) 8.5%, transparent);
+  background: color-mix(in srgb, var(--weq-fg-primary) 3.8%, transparent);
+}
+
+.weq-graytip-fold-shield-icon {
+  flex: 0 0 auto;
+  opacity: 0.72;
+}
+
 @media (hover: hover) {
   .weq-graytip-fold-row[data-weq-fold-role='collapsed']:not(.selection-mode):hover
     .weq-graytip-fold-pill:not(.is-static) {
@@ -100,6 +118,19 @@ html[data-theme='dark'] .weq-graytip-fold-pill {
     .weq-graytip-fold-pill:not(.is-static) {
     border-color: color-mix(in srgb, var(--weq-accent-effective) 32%, transparent);
     background: color-mix(in srgb, var(--weq-accent-effective) 11%, transparent);
+  }
+
+  .weq-graytip-fold-row.is-shielded[data-weq-fold-role='collapsed']:not(.selection-mode):hover
+    .weq-graytip-fold-pill.is-shielded:not(.is-static) {
+    border-color: color-mix(in srgb, var(--weq-fg-primary) 15%, transparent);
+    background: color-mix(in srgb, var(--weq-fg-primary) 5%, transparent);
+  }
+
+  html[data-theme='dark']
+    .weq-graytip-fold-row.is-shielded[data-weq-fold-role='collapsed']:not(.selection-mode):hover
+    .weq-graytip-fold-pill.is-shielded:not(.is-static) {
+    border-color: color-mix(in srgb, var(--weq-fg-primary) 18%, transparent);
+    background: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
   }
 }
 
@@ -199,6 +230,15 @@ html[data-theme='dark'] .weq-graytip-fold-action {
   background: color-mix(in srgb, var(--weq-accent-effective) 15%, transparent);
 }
 
+.weq-graytip-fold-row.is-shielded .weq-graytip-fold-action {
+  background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+  color: var(--weq-fg-secondary);
+}
+
+html[data-theme='dark'] .weq-graytip-fold-row.is-shielded .weq-graytip-fold-action {
+  background: color-mix(in srgb, var(--weq-fg-primary) 8%, transparent);
+}
+
 @media (hover: hover) {
   .weq-graytip-fold-action:hover,
   .weq-graytip-fold-row[data-weq-fold-role='collapsed']:not(.selection-mode):hover
@@ -211,6 +251,21 @@ html[data-theme='dark'] .weq-graytip-fold-action {
     .weq-graytip-fold-row[data-weq-fold-role='collapsed']:not(.selection-mode):hover
     .weq-graytip-fold-action.is-expand {
     background: color-mix(in srgb, var(--weq-accent-effective) 24%, transparent);
+  }
+
+  .weq-graytip-fold-row.is-shielded .weq-graytip-fold-action:hover,
+  .weq-graytip-fold-row.is-shielded[data-weq-fold-role='collapsed']:not(.selection-mode):hover
+    .weq-graytip-fold-action.is-expand {
+    background: color-mix(in srgb, var(--weq-fg-primary) 11%, transparent);
+    color: var(--weq-fg-primary);
+  }
+
+  html[data-theme='dark'] .weq-graytip-fold-row.is-shielded .weq-graytip-fold-action:hover,
+  html[data-theme='dark']
+    .weq-graytip-fold-row.is-shielded[data-weq-fold-role='collapsed']:not(.selection-mode):hover
+    .weq-graytip-fold-action.is-expand {
+    background: color-mix(in srgb, var(--weq-fg-primary) 14%, transparent);
+    color: var(--weq-fg-primary);
   }
 }
 
@@ -282,18 +337,24 @@ html[data-theme='dark'] .weq-graytip-fold-action {
   user-select: none;
 }
 
-/* 展开组内部紧凑排版：所有成员行高与纵向节奏统一、弱化同步水位占位、为无底栏短组补对称收口线。 */
-.weq-virtual-timeline-row[data-weq-fold-member] {
+/* 展开组内部紧凑排版：仅灰条成员收紧行高与纵向节奏；已屏蔽成员展开后保留正常气泡排版。 */
+.weq-virtual-timeline-row[data-weq-fold-member]:not([data-weq-fold-member='shielded-member']) {
   --weq-timeline-row-gap: 8px;
 }
 
-.weq-virtual-timeline-row[data-weq-fold-member] > .message-time-divider {
+.weq-virtual-timeline-row[data-weq-fold-member]:not([data-weq-fold-member='shielded-member'])
+  > .message-time-divider {
   margin-block: 6px 0;
 }
 
-.weq-virtual-timeline-row[data-weq-fold-member] .weq-graytip {
+.weq-virtual-timeline-row[data-weq-fold-member]:not([data-weq-fold-member='shielded-member'])
+  .weq-graytip {
   padding-block: 2px;
   line-height: 18px;
+}
+
+.weq-virtual-timeline-row[data-weq-fold-member='shielded-member'][data-weq-fold-tail]::after {
+  margin-top: 8px;
 }
 
 .weq-virtual-timeline-row[data-weq-fold-member][data-weq-sync-placeholder] .weq-system-message-row {

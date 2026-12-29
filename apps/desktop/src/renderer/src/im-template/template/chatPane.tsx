@@ -2190,16 +2190,23 @@ function ChatPaneContent({
     showUnreadDivider && unreadDividerDismissed && unreadDividerPresent
       ? dismissedUnreadDivider.messageId
       : visibleUnreadBoundaryId;
-  const groupPositions = useMemo(() => {
-    if (!groupConsecutiveMessages) return undefined;
-    return messageGroups(visibleMessages, {
-      standalone: (message) => deletedKeys.has(deletionIdentity(message.id)),
-      breakBefore: (_previous, message) =>
-        message.id === unreadBoundaryId || timelineGaps.has(message.id),
-    });
-  }, [groupConsecutiveMessages, visibleMessages, deletedKeys, timelineGaps, unreadBoundaryId]);
+  const shieldedMemberUids = useMemo(() => {
+    if (conversation?.type !== 'group' || conversation.generated || memberNotices.size === 0) {
+      return undefined;
+    }
+    const next = new Set<string>();
+    for (const [uid, mode] of memberNotices) {
+      if (mode === 'shield') next.add(uid);
+    }
+    return next.size > 0 ? next : undefined;
+  }, [conversation, memberNotices]);
   const [foldMenu, setFoldMenu] = useState<GrayTipFoldContextMenuState | null>(null);
-  const foldScope = JSON.stringify([user.id, conversation?.type, conversation?.id]);
+  const foldScope = JSON.stringify([
+    messageDetailsScope,
+    user.id,
+    conversation?.type,
+    conversation?.id,
+  ]);
   const [expandedFoldState, setExpandedFoldState] = useState<{
     scope: string;
     groups: ReadonlyMap<string, readonly string[]>;
@@ -2226,6 +2233,7 @@ function ChatPaneContent({
   const foldEnabled =
     collapseConsecutiveGrayTips &&
     (conversation?.type === 'direct' || conversation?.type === 'group');
+  const projectionActive = foldEnabled || Boolean(shieldedMemberUids);
   const foldThreshold = clampCollapseGrayTipsThreshold(collapseGrayTipsThreshold);
   const foldProjection = useMemo(
     () =>
@@ -2236,6 +2244,7 @@ function ChatPaneContent({
         conversation: conversation ?? undefined,
         user,
         fallbackNames: grayTipFallbackNames,
+        shieldedMemberUids,
         breakBefore: (previous, message) =>
           timelineGaps.has(message.id) ||
           message.id === unreadBoundaryId ||
@@ -2249,12 +2258,31 @@ function ChatPaneContent({
       conversation,
       user,
       grayTipFallbackNames,
+      shieldedMemberUids,
       timelineGaps,
       unreadBoundaryId,
     ],
   );
   foldGroupsRef.current = foldProjection.groups;
   messageToFoldGroupRef.current = foldProjection.messageToGroupId;
+  const groupPositions = useMemo(() => {
+    if (!groupConsecutiveMessages) return undefined;
+    return messageGroups(visibleMessages, {
+      standalone: (message) => deletedKeys.has(deletionIdentity(message.id)),
+      breakBefore: (previous, message) =>
+        message.id === unreadBoundaryId ||
+        timelineGaps.has(message.id) ||
+        foldProjection.messageToGroupId.get(previous.id) !==
+          foldProjection.messageToGroupId.get(message.id),
+    });
+  }, [
+    groupConsecutiveMessages,
+    visibleMessages,
+    deletedKeys,
+    timelineGaps,
+    unreadBoundaryId,
+    foldProjection.messageToGroupId,
+  ]);
   const expandFoldGroup = useCallback(
     (groupId: string) => {
       const group = foldGroupsRef.current.get(groupId);
@@ -7872,8 +7900,8 @@ function ChatPaneContent({
     return (
       <ChatTimeline
         messages={visibleMessages}
-        displayRows={foldEnabled ? foldProjection.rows : undefined}
-        onMissingScrollTarget={foldEnabled ? onMissingScrollTarget : undefined}
+        displayRows={projectionActive ? foldProjection.rows : undefined}
+        onMissingScrollTarget={projectionActive ? onMissingScrollTarget : undefined}
         gaps={timelineGaps}
         groupPositions={groupPositions}
         orderedIds={displaySelectableOrder}
@@ -8028,7 +8056,9 @@ function ChatPaneContent({
                     out.push(cached.node);
                     return;
                   }
-                  const displayRow = foldEnabled ? foldProjection.rows[rowPosition] : undefined;
+                  const displayRow = projectionActive
+                    ? foldProjection.rows[rowPosition]
+                    : undefined;
                   if (displayRow && displayRow.kind !== 'message') {
                     const selectionInfo =
                       displayRow.kind === 'fold-collapsed'
@@ -8101,10 +8131,6 @@ function ChatPaneContent({
                         : null}
                       <MessageRow
                         {...timelineMessageAppearance(message, groupPositions?.[index])}
-                        memberShieldScope={messageDetailsScope}
-                        memberShielded={Boolean(
-                          message.senderUid && memberNotices.get(message.senderUid) === 'shield',
-                        )}
                         surface="timeline"
                         active={activeContextMessageId === message.id}
                         onRestore={rowRestore}
@@ -8208,14 +8234,16 @@ function ChatPaneContent({
                         role="listitem"
                         aria-posinset={rowPosition + 1}
                         aria-setsize={
-                          foldEnabled ? foldProjection.rows.length : visibleMessages.length
+                          projectionActive ? foldProjection.rows.length : visibleMessages.length
                         }
                         key={virtualRow.key}
                         data-index={rowPosition}
                         data-weq-motion-key={virtualRow.key}
                         data-weq-motion-state={layoutState}
                         data-weq-fold-id={displayRow?.foldGroupId}
-                        data-weq-fold-member={displayRow?.foldGroupId ? '' : undefined}
+                        data-weq-fold-member={
+                          displayRow?.foldGroupId ? (displayRow.foldKind ?? 'gray-tip') : undefined
+                        }
                         data-weq-fold-tail={displayRow?.isTailInFoldWithoutFooter ? '' : undefined}
                         data-weq-sync-placeholder={
                           message.emptyKind === 'syncPlaceholder' ? '' : undefined
@@ -8238,7 +8266,7 @@ function ChatPaneContent({
                     role="list"
                     aria-label="聊天消息"
                     data-total-items={
-                      foldEnabled ? foldProjection.rows.length : visibleMessages.length
+                      projectionActive ? foldProjection.rows.length : visibleMessages.length
                     }
                     data-prewarm-enabled={timeline.prewarmEnabled || undefined}
                   >
@@ -8283,7 +8311,7 @@ function ChatPaneContent({
     emptyTimeline,
     endRef,
     expandFoldGroup,
-    foldEnabled,
+    projectionActive,
     foldProjection,
     getAvatarShortcut,
     groupPositions,
@@ -8291,8 +8319,6 @@ function ChatPaneContent({
     hasOpenGroupMember,
     hasRepeatMessage,
     isTimelineMessageHidden,
-    memberNotices,
-    messageDetailsScope,
     jumpMissing,
     jumpRequestMessageId,
     jumpRequestRevision,

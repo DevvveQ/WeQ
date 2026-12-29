@@ -3,6 +3,7 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GrayTipFoldRow } from '../src/renderer/src/components/GrayTipFoldRow';
+import { GrayTipFoldContextMenu } from '../src/renderer/src/components/GrayTipFoldContextMenu';
 import { SystemMessageContent } from '../src/renderer/src/components/MessageProvenance';
 import { ReplyJumpContext } from '../src/renderer/src/state/messageContext';
 import {
@@ -361,5 +362,94 @@ describe('GrayTipFoldRow 与 syncPlaceholder 设备图标 DOM 契约', () => {
     expect(singlePill.classList.contains('is-multiline')).toBe(false);
     expect(singlePill.querySelectorAll('.weq-graytip-fold-segment')).toHaveLength(0);
     expect(singlePill.children).toHaveLength(2);
+  });
+
+  it('已屏蔽成员折叠行复用胶囊结构但应用低调 is-shielded 修饰，右键菜单不展示关闭自动折叠', () => {
+    const onExpand = vi.fn();
+    const onCollapse = vi.fn();
+    const base = makeGroup(false);
+    const shieldedSingle: GrayTipFoldGroup = {
+      ...base,
+      id: 'fold:shield:m1',
+      kind: 'shielded-member',
+      members: [base.members[0]!],
+      memberIds: ['m1'],
+      effectiveCount: 1,
+      syncPlaceholderCount: 0,
+      summary: {
+        parts: [{ kind: 'text', text: '已屏蔽成员的消息' }],
+        segments: [[{ kind: 'text', text: '已屏蔽成员的消息' }]],
+        text: '已屏蔽成员的消息',
+        count: 1,
+        effectiveCount: 1,
+        syncPlaceholderCount: 0,
+      },
+    };
+    act(() => {
+      root.render(
+        createElement(GrayTipFoldRow, { mode: 'collapsed', group: shieldedSingle, onExpand }),
+      );
+    });
+    const row = host.querySelector<HTMLElement>('.weq-graytip-fold-row')!;
+    expect(row.classList.contains('is-shielded')).toBe(true);
+    expect(row.dataset.weqFoldKind).toBe('shielded-member');
+    expect(host.querySelector('.weq-graytip-fold-pill.is-shielded')).not.toBeNull();
+    expect(host.querySelector('.weq-graytip-fold-shield-icon')).not.toBeNull();
+    const btn = host.querySelector<HTMLButtonElement>('[data-weq-fold-toggle]')!;
+    expect(btn.textContent).toContain('查看');
+
+    const shieldedMulti: GrayTipFoldGroup = {
+      ...shieldedSingle,
+      members: base.members.slice(0, 3),
+      memberIds: ['m1', 'm2', 'm3'],
+      effectiveCount: 3,
+      summary: {
+        parts: [{ kind: 'text', text: '已屏蔽成员的 3 条消息' }],
+        segments: [[{ kind: 'text', text: '已屏蔽成员的 3 条消息' }]],
+        text: '已屏蔽成员的 3 条消息',
+        count: 3,
+        effectiveCount: 3,
+        syncPlaceholderCount: 0,
+      },
+    };
+    act(() => {
+      root.render(
+        createElement(GrayTipFoldRow, { mode: 'collapsed', group: shieldedMulti, onExpand }),
+      );
+    });
+    expect(host.textContent).toContain('已屏蔽成员的 3 条消息');
+    expect(host.querySelector<HTMLButtonElement>('[data-weq-fold-toggle]')!.textContent).toContain(
+      '展开 3 条',
+    );
+
+    act(() => {
+      root.render(
+        createElement(GrayTipFoldRow, {
+          mode: 'header',
+          group: { ...shieldedMulti, expanded: true },
+          onCollapse,
+        }),
+      );
+    });
+    expect(host.textContent).toContain('已展开 3 条屏蔽消息');
+    expect(host.querySelector('.weq-graytip-fold-row.is-shielded')).not.toBeNull();
+
+    // 右键菜单：屏蔽组隐藏「关闭自动折叠」项
+    act(() => {
+      root.render(
+        createElement(GrayTipFoldContextMenu, {
+          state: { group: shieldedMulti, x: 20, y: 20, anchor: null },
+          selectionState: 'none',
+          onClose: vi.fn(),
+          onExpand,
+          onCollapse,
+          onToggleSelectGroup: vi.fn(),
+          onDisableFolding: vi.fn(),
+        }),
+      );
+    });
+    const menu = document.body.querySelector<HTMLElement>('.message-context-menu')!;
+    expect(menu.textContent).toContain('展开这 3 条屏蔽消息');
+    expect(menu.textContent).not.toContain('关闭自动折叠');
   });
 });

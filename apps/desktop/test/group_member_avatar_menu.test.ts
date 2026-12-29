@@ -307,7 +307,7 @@ describe('群成员头像菜单', () => {
       });
       expect(useToast.getState().toasts.at(-1)?.title).toContain('已特别关注');
 
-      // 再打开显示「取消特别关注」，点「屏蔽 Ta 的消息」直接切为屏蔽并折叠消息
+      // 再打开显示「取消特别关注」，点「屏蔽 Ta 的消息」直接切为屏蔽并折叠消息（且隐藏左侧吸顶头像）
       f.open(source);
       expect(f.button('取消特别关注')).toBeDefined();
       await act(async () => f.button('屏蔽 Ta 的消息')!.click());
@@ -315,13 +315,23 @@ describe('群成员头像菜单', () => {
         [`member:${groupCode}:u_peer`]: 'shield',
       });
       expect(f.host.textContent).toContain('已屏蔽成员的消息');
+      expect(
+        f.host.querySelector(
+          '[data-weq-fold-kind="shielded-member"][data-weq-fold-role="collapsed"]',
+        ),
+      ).not.toBeNull();
+      expect(f.host.querySelector('.weq-sticky-avatar-item')).toBeNull();
 
       // 从侧栏右键取消屏蔽，消息恢复展示
       f.open('sidebar');
       expect(f.button('取消屏蔽')).toBeDefined();
       await act(async () => f.button('取消屏蔽')!.click());
       expect(sharedAccountRecords('notifications')).toEqual({});
-      expect(f.host.textContent).not.toContain('已屏蔽成员的消息');
+      expect(
+        f.host.querySelector(
+          '[data-weq-fold-kind="shielded-member"][data-weq-fold-role="collapsed"]',
+        ),
+      ).toBeNull();
     },
   );
 

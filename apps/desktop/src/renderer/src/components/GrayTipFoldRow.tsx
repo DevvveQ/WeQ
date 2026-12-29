@@ -2,7 +2,7 @@
  * 连续灰条折叠／展开控制行 —— 方案 A：折叠态轻衬交互条 + 展开态渐隐细线收束。
  */
 
-import { ChevronDown, ChevronUp } from 'lucide-react';
+import { ChevronDown, ChevronUp, EyeOff } from 'lucide-react';
 import { type MouseEvent as ReactMouseEvent, useContext } from 'react';
 import { MessageSelectionMark } from './MessageSelectionMark';
 import { FaceEmoji } from './FaceEmoji';
@@ -164,18 +164,31 @@ export function GrayTipFoldRow({
   onContextMenu?: (event: ReactMouseEvent, group: GrayTipFoldGroup) => void;
 }) {
   const jumpToMessage = useContext(ReplyJumpContext);
+  const isShielded = group.kind === 'shielded-member';
+  const foldKind = isShielded ? 'shielded-member' : 'gray-tip';
   const effectiveCount = group.effectiveCount ?? group.members.length;
   const syncPlaceholderCount = group.syncPlaceholderCount ?? 0;
   const isPurePlaceholder =
-    syncPlaceholderCount > 0 && syncPlaceholderCount === group.members.length;
-  const isMixedPlaceholder = syncPlaceholderCount > 0 && !isPurePlaceholder;
+    !isShielded && syncPlaceholderCount > 0 && syncPlaceholderCount === group.members.length;
+  const isMixedPlaceholder = !isShielded && syncPlaceholderCount > 0 && !isPurePlaceholder;
 
   if (mode === 'collapsed') {
     const selected = selectionMode && selectionState === 'all';
     const indeterminate = selectionMode && selectionState === 'partial';
     const interactiveInner = !forImage && !selectionMode;
     const rowId = group.id;
-    const expandLabel = isPurePlaceholder ? '展开' : `展开 ${effectiveCount} 条`;
+    const expandLabel = isShielded
+      ? effectiveCount > 1
+        ? `展开 ${effectiveCount} 条`
+        : '查看'
+      : isPurePlaceholder
+        ? '展开'
+        : `展开 ${effectiveCount} 条`;
+    const expandAriaLabel = isShielded
+      ? effectiveCount > 1
+        ? `展开已屏蔽成员的 ${effectiveCount} 条消息`
+        : '查看已屏蔽成员的消息'
+      : `展开 ${effectiveCount} 条${isPurePlaceholder ? '同步水位占位' : '系统提示'}`;
     const summarySegments =
       group.summary.segments && group.summary.segments.length > 0
         ? group.summary.segments
@@ -199,6 +212,7 @@ export function GrayTipFoldRow({
         className={[
           'weq-system-message-row',
           'weq-graytip-fold-row',
+          isShielded ? 'is-shielded' : '',
           !forImage ? 'weq-message-selectable' : '',
           !forImage && selectionMode ? 'selection-mode' : '',
           !forImage && selected ? 'is-selected' : '',
@@ -208,6 +222,7 @@ export function GrayTipFoldRow({
           .join(' ')}
         data-message-id={forImage ? undefined : rowId}
         data-weq-fold-id={rowId}
+        data-weq-fold-kind={foldKind}
         data-weq-fold-role="collapsed"
         data-weq-select-id={!forImage && selectionMode ? rowId : undefined}
         data-weq-selection-id={!forImage && selectionMode ? rowId : undefined}
@@ -253,12 +268,21 @@ export function GrayTipFoldRow({
             'text-xs',
             'weq-graytip-fold-line',
             'weq-graytip-fold-pill',
+            isShielded ? 'is-shielded' : '',
             isMultiline ? 'is-multiline' : '',
             forImage ? 'is-static' : '',
           ]
             .filter(Boolean)
             .join(' ')}
         >
+          {isShielded ? (
+            <EyeOff
+              className="weq-graytip-fold-shield-icon"
+              size={12}
+              strokeWidth={1.85}
+              aria-hidden
+            />
+          ) : null}
           <span
             className={['weq-graytip-fold-summary', isMultiline ? 'is-multiline' : '']
               .filter(Boolean)
@@ -294,7 +318,7 @@ export function GrayTipFoldRow({
               data-weq-fold-toggle=""
               data-weq-fold-inner-action=""
               aria-expanded={false}
-              aria-label={`展开 ${effectiveCount} 条${isPurePlaceholder ? '同步水位占位' : '系统提示'}`}
+              aria-label={expandAriaLabel}
               onClick={(event) => {
                 event.stopPropagation();
                 onExpand(group.id);
@@ -315,23 +339,44 @@ export function GrayTipFoldRow({
   }
 
   const rowId = `${group.id}:${mode}`;
+  const headerLabel = isShielded
+    ? effectiveCount > 1
+      ? `已展开 ${effectiveCount} 条屏蔽消息`
+      : '已展开已屏蔽成员的消息'
+    : `已展开 ${effectiveCount} 条提示`;
+  const collapseAriaLabel = isShielded
+    ? effectiveCount > 1
+      ? `收起 ${effectiveCount} 条屏蔽消息`
+      : '收起已屏蔽成员的消息'
+    : `收起 ${effectiveCount} 条${isPurePlaceholder ? '同步水位占位' : '系统提示'}`;
   return (
     <div
-      className="weq-system-message-row weq-graytip-fold-row"
+      className={['weq-system-message-row', 'weq-graytip-fold-row', isShielded ? 'is-shielded' : '']
+        .filter(Boolean)
+        .join(' ')}
       data-message-id={rowId}
       data-weq-fold-id={group.id}
+      data-weq-fold-kind={foldKind}
       data-weq-fold-role={mode}
       tabIndex={-1}
       onContextMenu={onContextMenu ? (event) => onContextMenu(event, group) : undefined}
     >
       <div
-        className="weq-graytip text-xs weq-graytip-fold-line weq-graytip-fold-divider"
+        className={[
+          'weq-graytip',
+          'text-xs',
+          'weq-graytip-fold-line',
+          'weq-graytip-fold-divider',
+          isShielded ? 'is-shielded' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
         data-weq-fold-divider={mode}
       >
         <div className="weq-graytip-fold-divider-inner">
           {mode === 'header' ? (
             <span className="weq-graytip-fold-divider-label">
-              已展开 {effectiveCount} 条提示
+              {headerLabel}
               {isMixedPlaceholder ? (
                 <span className="weq-graytip-fold-meta">（含 {syncPlaceholderCount} 条占位）</span>
               ) : null}
@@ -344,7 +389,7 @@ export function GrayTipFoldRow({
               data-weq-fold-toggle=""
               data-weq-fold-inner-action=""
               aria-expanded={true}
-              aria-label={`收起 ${effectiveCount} 条${isPurePlaceholder ? '同步水位占位' : '系统提示'}`}
+              aria-label={collapseAriaLabel}
               onClick={(event) => {
                 event.stopPropagation();
                 onCollapse(group.id);
