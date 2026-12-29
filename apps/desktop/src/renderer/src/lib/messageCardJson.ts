@@ -13,7 +13,7 @@ export function messageCardJson(elements: NonNullable<Message['qqElements']>): s
   }
   return JSON.stringify(
     ark && typeof ark === 'object' ? ark : elements.length === 1 ? element : elements,
-    null,
+    (_key, value: unknown) => (typeof value === 'bigint' ? value.toString() : value),
     2,
   );
 }

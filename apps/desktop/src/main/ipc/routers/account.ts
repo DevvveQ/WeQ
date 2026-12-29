@@ -341,6 +341,7 @@ import {
   c2cMsgToWire,
   collectionDetailToWire,
   collectionItemToWire,
+  fetchedForwardRecordToWire,
   forwardRecordToWire,
   replyMediaToWire,
   groupBulletinToWire,
@@ -6623,7 +6624,7 @@ export const accountRouter = router({
           requireServices(),
           null,
           undefined,
-          await service.fetchRemote(input.resId),
+          (await service.fetchRemote(input.resId)).map(fetchedForwardRecordToWire),
         );
       }
       const forwardScope = input.kind === 'group' ? 'group' : 'c2c';

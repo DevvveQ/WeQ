@@ -7039,8 +7039,12 @@ function ChatPaneContent({
       };
     });
     try {
-      if (!(await copyTextToClipboard(JSON.stringify(payload, null, 2))))
-        throw new Error('未能写入剪贴板，请重新复制。');
+      const json = JSON.stringify(
+        payload,
+        (_key, value: unknown) => (typeof value === 'bigint' ? String(value) : value),
+        2,
+      );
+      if (!(await copyTextToClipboard(json))) throw new Error('未能写入剪贴板，请重新复制。');
       pushToast({ tone: 'success', title: `已复制 ${picked.length} 条消息（JSON）` });
     } catch (error) {
       pushToast({

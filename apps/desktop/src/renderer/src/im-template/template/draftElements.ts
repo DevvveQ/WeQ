@@ -32,8 +32,9 @@ function isU8Box(v: unknown): v is U8Box {
   );
 }
 
-/** 深度把 Uint8Array 换成可 JSON 化的盒子（其余原样）。 */
+/** 深度把 Uint8Array 换成可 JSON 化的盒子，bigint 转为十进制字符串（其余原样）。 */
 function boxBytes(value: unknown): unknown {
+  if (typeof value === 'bigint') return value.toString();
   if (value instanceof Uint8Array) return { __u8: Array.from(value) } satisfies U8Box;
   if (Array.isArray(value)) return value.map(boxBytes);
   if (value && typeof value === 'object') {
@@ -241,6 +242,7 @@ export function toIpcElements(elements: readonly unknown[]): unknown[] {
 }
 
 function boxForIpc(value: unknown): unknown {
+  if (typeof value === 'bigint') return value.toString();
   if (value instanceof Uint8Array) return { type: 'Buffer', data: Array.from(value) };
   if (Array.isArray(value)) return value.map(boxForIpc);
   if (value && typeof value === 'object') {

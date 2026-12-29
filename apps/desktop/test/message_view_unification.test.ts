@@ -3,7 +3,8 @@ import { join, resolve } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { forwardRecordToWire } from '../src/main/ipc/serde';
+import { fetchedForwardRecordToWire, forwardRecordToWire } from '../src/main/ipc/serde';
+import { roamingMsgToWire } from '../src/main/ipc/roaming_message_wire';
 import { forwardMessage } from '../src/renderer/src/lib/forwardRecordActions';
 import { MessageRow } from '../src/renderer/src/im-template/template/messageRow';
 import {
@@ -154,6 +155,97 @@ describe('统一消息视图与元信息契约', () => {
     expect(projected.offlineDeviceCluster).toBe('bot');
     expect(projected.sendType).toBe('0');
     expect(projected.sender?.kind).toBe('bot');
+  });
+
+  it('forwardRecordToWire、fetchedForwardRecordToWire 与 roamingMsgToWire 在 IPC 边界清洗 elements 中的 bigint', () => {
+    const localForward = forwardRecordToWire(
+      {
+        msgId: 123n,
+        msgSeq: 45,
+        chatType: 2,
+        msgType: 2,
+        sendTime: 1700000000,
+        senderUid: 'u_peer',
+        senderUin: 10002n,
+        elements: [
+          {
+            elementType: 7,
+            elementId: 9007199254740993n,
+            origMsgSeq: 12,
+            origMsgId: 76543210987654321n,
+            origSenderUid: 'u_orig',
+            origSenderUin: 10001,
+            origMsgTime: 1699999999,
+            origElements: [{ elementType: 1, elementId: 9007199254740994n, textContent: '原话' }],
+          },
+          { elementType: 1, elementId: 9007199254740995n, textContent: '回复正文' },
+        ],
+      } as never,
+      'group',
+    ) as { elements: Array<{ type: string; data: Record<string, unknown> }> };
+    expect(() => JSON.stringify(localForward)).not.toThrow();
+    expect(localForward.elements[0]?.data.elementId).toBe('9007199254740993');
+    expect(localForward.elements[0]?.data.origMsgId).toBe('76543210987654321');
+    const origElements = localForward.elements[0]?.data.origElements as
+      | Array<{ data: Record<string, unknown> }>
+      | undefined;
+    expect(origElements?.[0]?.data.elementId).toBe('9007199254740994');
+    expect(localForward.elements[1]?.data.elementId).toBe('9007199254740995');
+
+    const remoteForward = fetchedForwardRecordToWire({
+      msgId: '456',
+      elements: [
+        {
+          type: 'reply',
+          data: {
+            elementId: 111n,
+            origMsgId: 222n,
+            replyOrigMsgIdRef: 333n,
+            origSenderUid: 'u_orig',
+            origMsgSeq: 1,
+            origSenderUin: 10001,
+            origMsgTime: 1700000000,
+            origMsgIndex: 1,
+            origElements: [{ type: 'text', data: { elementId: 444n, textContent: '引用' } }],
+          },
+        },
+      ],
+    });
+    expect(() => JSON.stringify(remoteForward)).not.toThrow();
+    expect(remoteForward.elements[0]).toMatchObject({
+      type: 'reply',
+      data: { elementId: '111', origMsgId: '222', replyOrigMsgIdRef: '333' },
+    });
+
+    const roaming = roamingMsgToWire({
+      kind: 'group',
+      conv: '20001',
+      msgId: '789',
+      msgSeq: '99',
+      senderUid: 'u_peer',
+      senderUin: '10002',
+      sendTime: '1700000000',
+      elements: [
+        {
+          type: 'reply',
+          data: {
+            elementId: 555n,
+            origMsgId: 666n,
+            origSenderUid: 'u_orig',
+            origMsgSeq: 2,
+            origSenderUin: 10001,
+            origMsgTime: 1699999990,
+            origMsgIndex: 2,
+            origElements: [],
+          },
+        },
+      ],
+    } as never);
+    expect(() => JSON.stringify(roaming)).not.toThrow();
+    expect((roaming.elements[0] as { data: Record<string, unknown> }).data).toMatchObject({
+      elementId: '555',
+      origMsgId: '666',
+    });
   });
 
   it('MessageRow 支持 align="start" 保留我方装扮标记、plain 变体与续条元信息', () => {

@@ -1018,8 +1018,10 @@ export function forwardRecordToWire(
 ): unknown {
   const scope = record.chatType === 2 ? 'group' : record.chatType === 1 ? 'c2c' : fallbackScope;
   const elements = Array.isArray(record.elements)
-    ? toRenderElements(
-        withFlashPhotoFlag(record.elements, record.msgType, record.msgSubType).map(decodeElement),
+    ? sanitize(
+        toRenderElements(
+          withFlashPhotoFlag(record.elements, record.msgType, record.msgSubType).map(decodeElement),
+        ),
       )
     : [];
   const subMsgs = Array.isArray((record as { subMsgs?: unknown }).subMsgs)
@@ -1072,6 +1074,10 @@ export function forwardRecordToWire(
       ? { offlineDeviceCluster: clusterHint.kind, offlineDeviceHint: clusterHint }
       : {}),
   };
+}
+
+export function fetchedForwardRecordToWire<T extends { elements: unknown[] }>(record: T): T {
+  return sanitize(record);
 }
 
 /**
@@ -1151,6 +1157,10 @@ export function replyMediaToWire<T extends { msgId: string; elements: unknown[] 
  * 非 plain object（Date/Map/类实例…）不享受按引用透传：维持旧行为，仍按可枚举键
  * 重建成 plain object（例如 Date 旧行为就是落成 {}，不能因透传给 superjson 而变）。
  */
+export function sanitizeWireValue<T>(v: T): T {
+  return sanitize(v);
+}
+
 function sanitize<T>(v: T): T {
   if (v === null || v === undefined) return v;
   if (typeof v === 'bigint') return v.toString() as T;

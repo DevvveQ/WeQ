@@ -31,7 +31,13 @@ export function MsgElementEditor({
 }: Props) {
   const notificationToast = useToastApi();
   const titleId = useId();
-  const [elements, setElements] = useState<any[]>(JSON.parse(JSON.stringify(initialElements)));
+  const [elements, setElements] = useState<any[]>(
+    JSON.parse(
+      JSON.stringify(initialElements, (_k, v: unknown) =>
+        typeof v === 'bigint' ? v.toString() : v,
+      ),
+    ),
+  );
   const [activeIndex, setActiveIndex] = useState(0);
   const [saving, setSending] = useState(false);
 
@@ -61,6 +67,7 @@ export function MsgElementEditor({
 
   const copyJson = async () => {
     const replacer = (_k: string, v: unknown) => {
+      if (typeof v === 'bigint') return v.toString();
       if (
         v &&
         typeof v === 'object' &&
