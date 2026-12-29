@@ -35,6 +35,7 @@ export function GroupMemberActionsMenu({
         ownerUid={conversation.members.find((member) => member.role === 'owner')?.id}
         kind={list}
         includedUids={list === 'addedFriends' && data ? new Set(data.addedUids) : undefined}
+        notice={list === 'addedFriends' ? sources.partialNotice : undefined}
         onClose={onClose}
         onOpenMember={onOpenMember}
       />

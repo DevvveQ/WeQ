@@ -336,7 +336,7 @@ function GroupCardFriendRows({
     typeof nonFriendCount === 'number'
       ? `${nonFriendCount}${sources.data?.rosterComplete ? '' : '+'} 人`
       : null;
-  const value = sources.settled ? `${sources.text} 人` : sources.text;
+  const value = /^\d+\+?$/.test(sources.text) ? `${sources.text} 人` : sources.text;
   return (
     <>
       <ContactRow label="群内好友数">
@@ -392,6 +392,7 @@ function GroupCardFriendRows({
             ownerUid={ownerUid}
             kind="addedFriends"
             includedUids={new Set(sources.data.addedUids)}
+            notice={sources.partialNotice}
             anchor={anchor}
             onClose={() => setAnchor(null)}
             onOpenMember={onOpenMember}

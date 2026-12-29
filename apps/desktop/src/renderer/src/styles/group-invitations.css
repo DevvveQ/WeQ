@@ -72,14 +72,22 @@ html[data-theme='dark'] .weq-group-honor-tag {
 /* ---------- 群成员列表紧凑附注（不挤占主徽标与聊天流） ---------- */
 
 .group-info-member-row.has-submeta {
+  height: auto;
   min-height: 44px;
   padding-top: 4px;
   padding-bottom: 4px;
 }
 
+.group-info-member-row.has-submeta.has-sort-detail {
+  min-height: 60px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
 .weq-member-honor-badge {
   display: inline-block;
-  flex: 0 0 auto;
+  flex: 0 2 auto;
+  min-inline-size: 0;
   padding: 1px 5px;
   border-radius: 4px;
   background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
@@ -88,6 +96,8 @@ html[data-theme='dark'] .weq-group-honor-tag {
   font-weight: 500;
   line-height: 1.4;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 html[data-theme='dark'] .weq-member-honor-badge {

@@ -122,12 +122,13 @@ const GroupMemberRow = memo(function GroupMemberRow({
       ? `群名片：${cardRemarkDiff.card}`
       : `好友备注：${cardRemarkDiff.remark}`
     : null;
+  const visibleDetail = detail && !(nameDiffText && detail.text === nameDiffText) ? detail : null;
   const hasSubmeta = Boolean(nameDiffText);
   const description = [
     roleTitle,
     honors.length ? `群荣誉：${honors.map((h) => h.name).join('、')}` : '',
     nameDiffText,
-    detail?.text,
+    visibleDetail?.text,
   ]
     .filter(Boolean)
     .join('，');
@@ -135,7 +136,7 @@ const GroupMemberRow = memo(function GroupMemberRow({
     <div
       className={cn(
         'group-info-member-row',
-        detail && 'has-sort-detail',
+        visibleDetail && 'has-sort-detail',
         hasSubmeta && 'has-submeta',
         events.open && 'is-clickable',
         member.role === 'owner' && 'is-owner',
@@ -208,31 +209,33 @@ const GroupMemberRow = memo(function GroupMemberRow({
               <Bot size={12} strokeWidth={2.4} />
             </small>
           ) : null}
-          {visibleHonors.map((honor) => (
-            <small
-              key={honor.id}
-              className="weq-member-honor-badge"
-              title={`群荣誉：${honors.map((h) => h.name).join('、')}`}
-            >
-              {honor.name}
-            </small>
-          ))}
-          {hiddenHonorCount > 0 ? (
-            <small
-              className="weq-member-honor-badge"
-              title={`群荣誉：${honors.map((h) => h.name).join('、')}`}
-            >
-              +{hiddenHonorCount}
-            </small>
-          ) : null}
-          <GroupMessageBadge
-            member={{
-              role: member.role,
-              customTitle: member.customTitle,
-              levelName: member.levelName,
-              titleDisplay: member.titleDisplay,
-            }}
-          />
+          <span className="weq-member-row-badges">
+            {visibleHonors.map((honor) => (
+              <small
+                key={honor.id}
+                className="weq-member-honor-badge"
+                title={`群荣誉：${honors.map((h) => h.name).join('、')}`}
+              >
+                {honor.name}
+              </small>
+            ))}
+            {hiddenHonorCount > 0 ? (
+              <small
+                className="weq-member-honor-badge"
+                title={`群荣誉：${honors.map((h) => h.name).join('、')}`}
+              >
+                +{hiddenHonorCount}
+              </small>
+            ) : null}
+            <GroupMessageBadge
+              member={{
+                role: member.role,
+                customTitle: member.customTitle,
+                levelName: member.levelName,
+                titleDisplay: member.titleDisplay,
+              }}
+            />
+          </span>
         </span>
         {hasSubmeta ? (
           <span className="weq-member-submeta">
@@ -243,12 +246,15 @@ const GroupMemberRow = memo(function GroupMemberRow({
             ) : null}
           </span>
         ) : null}
-        {detail ? (
-          <span className="weq-directory-sort-detail" title={detail.title || detail.text}>
-            {detail.qqLevel === undefined ? (
-              detail.text
+        {visibleDetail ? (
+          <span
+            className="weq-directory-sort-detail"
+            title={visibleDetail.title || visibleDetail.text}
+          >
+            {visibleDetail.qqLevel === undefined ? (
+              visibleDetail.text
             ) : (
-              <QQLevel level={detail.qqLevel} tooltipDetail={detail.title} />
+              <QQLevel level={visibleDetail.qqLevel} tooltipDetail={visibleDetail.title} />
             )}
           </span>
         ) : null}

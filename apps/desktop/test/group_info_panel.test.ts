@@ -460,7 +460,7 @@ describe('群资料面板', () => {
         .find((button) => button.textContent === '拼音 Z–A')!
         .click(),
     );
-    expect(values()).toEqual(['Bob', 'Alice']);
+    expect(values()).toEqual(['昵称：Bob', '昵称：Alice']);
 
     open('clone-2');
     showSort();
@@ -469,7 +469,66 @@ describe('群资料面板', () => {
     open('clone-1');
     showSort();
     expect(selectedSort()).toBe('昵称');
-    expect(values()).toEqual(['Bob', 'Alice']);
+    expect(values()).toEqual(['昵称：Bob', '昵称：Alice']);
+  });
+  it('按备注排序时合并与名片差异重复的副行，按其他字段排序保留双副行并归组右侧徽标', () => {
+    const members = [
+      {
+        ...CONVERSATION.members[0],
+        id: 'uid-diff',
+        displayName: '孤影残歌_',
+        card: '孤影残歌_',
+        remark: '影歌（04.3.14）',
+        nick: '孤影残歌_',
+        role: 'admin',
+        levelName: '夏日',
+        honorIds: [2],
+      },
+    ];
+    mountPanel(undefined, undefined, {
+      conversation: { ...CONVERSATION, members },
+      memberOrder: {
+        options: GROUP_MEMBER_SORTS,
+        sort: 'remark',
+        descending: false,
+        details: new Map([['uid-diff', { text: '好友备注：影歌（04.3.14）' }]]),
+        onSort: vi.fn(),
+        onDirection: vi.fn(),
+      },
+    });
+    const remarkRow = document.querySelector('.group-info-member-row')!;
+    expect(remarkRow.classList.contains('has-submeta')).toBe(true);
+    expect(remarkRow.classList.contains('has-sort-detail')).toBe(false);
+    expect(remarkRow.querySelector('.weq-member-name-diff')?.textContent).toBe(
+      '好友备注：影歌（04.3.14）',
+    );
+    expect(remarkRow.querySelector('.weq-directory-sort-detail')).toBeNull();
+    const badgeGroup = remarkRow.querySelector('.weq-member-row-badges')!;
+    expect([...badgeGroup.querySelectorAll('small')].map((el) => el.textContent)).toEqual([
+      '群聊之火',
+      '管理员',
+    ]);
+
+    mountPanel(undefined, undefined, {
+      conversation: { ...CONVERSATION, members },
+      memberOrder: {
+        options: GROUP_MEMBER_SORTS,
+        sort: 'joinedAt',
+        descending: true,
+        details: new Map([['uid-diff', { text: '2024-03-14 10:00' }]]),
+        onSort: vi.fn(),
+        onDirection: vi.fn(),
+      },
+    });
+    const joinedRow = [...document.querySelectorAll('.group-info-member-row')].at(-1)!;
+    expect(joinedRow.classList.contains('has-submeta')).toBe(true);
+    expect(joinedRow.classList.contains('has-sort-detail')).toBe(true);
+    expect(joinedRow.querySelector('.weq-member-name-diff')?.textContent).toBe(
+      '好友备注：影歌（04.3.14）',
+    );
+    expect(joinedRow.querySelector('.weq-directory-sort-detail')?.textContent).toBe(
+      '2024-03-14 10:00',
+    );
   });
   it('合成群不提供真实群的等级查询入口', () => {
     mountPanel(undefined, undefined, { conversation: { ...CONVERSATION, generated: true } });

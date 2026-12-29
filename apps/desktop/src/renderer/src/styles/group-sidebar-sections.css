@@ -230,17 +230,25 @@ html[data-theme='dark'] .weq-group-weq-card-status.is-warn {
 }
 
 .weq-group-sections .group-info-member-row {
-  height: 34px;
+  height: auto;
   min-height: 34px;
   color: var(--weq-fg-primary);
   content-visibility: auto;
-  contain-intrinsic-block-size: 34px;
+  contain-intrinsic-block-size: auto 34px;
 }
 
-.weq-group-sections .group-info-member-row.has-sort-detail {
-  height: 44px;
+.weq-group-sections .group-info-member-row.has-sort-detail,
+.weq-group-sections .group-info-member-row.has-submeta {
+  height: auto;
   min-height: 44px;
-  contain-intrinsic-block-size: 44px;
+  padding-block: 5px;
+  contain-intrinsic-block-size: auto 46px;
+}
+
+.weq-group-sections .group-info-member-row.has-submeta.has-sort-detail {
+  min-height: 60px;
+  padding-block: 6px;
+  contain-intrinsic-block-size: auto 62px;
 }
 
 .weq-group-sections .group-info-member-row .member-name-text {

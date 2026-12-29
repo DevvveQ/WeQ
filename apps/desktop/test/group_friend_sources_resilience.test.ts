@@ -233,4 +233,91 @@ describe('contactMetrics 群号校验与好友来源容错', () => {
     act(() => latest.activate(openList));
     expect(openList).toHaveBeenCalledOnce();
   });
+
+  it('useGroupFriendSources 离线缺线索时不显示「点击统计」，已有命中可直接查看名单，零命中保持禁用', async () => {
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    cleanups.push(() => act(() => root.unmount()));
+
+    let latest!: ReturnType<typeof useGroupFriendSources>;
+    function Probe() {
+      latest = useGroupFriendSources('123456789');
+      return null;
+    }
+    const render = () => act(() => root.render(h(Probe)));
+
+    // 1. 离线但本地已有 2 位命中：文案仅显示 2+，允许点击查看已统计名单
+    hookState.available = false;
+    hookState.summary.data = {
+      friendUids: ['u_1', 'u_2', 'u_3'],
+      nonFriendCount: 1,
+      rosterComplete: true,
+      addedUids: ['u_1', 'u_2'],
+      pendingUids: ['u_3'],
+      unknown: 0,
+    };
+    render();
+    expect(latest.text).toBe('2+');
+    expect(latest.disabled).toBe(false);
+    expect(latest.settled).toBe(false);
+    expect(latest.reason).toContain('点击查看已统计名单');
+    expect(latest.partialNotice).toContain('QQ 在线后可补齐其余好友线索');
+
+    const openList = vi.fn();
+    act(() => latest.activate(openList));
+    expect(openList).toHaveBeenCalledOnce();
+
+    // 2. 离线且本地 0 命中：文案显示 0+（不写「点击统计」），保持禁用
+    hookState.summary.data = {
+      friendUids: ['u_3'],
+      nonFriendCount: 1,
+      rosterComplete: true,
+      addedUids: [],
+      pendingUids: ['u_3'],
+      unknown: 0,
+    };
+    render();
+    expect(latest.text).toBe('0+');
+    expect(latest.disabled).toBe(true);
+    expect(latest.reason).toBe('QQ 在线后可补齐好友线索');
+
+    // 3. 在线缺线索：保留「点击统计」并触发补齐而非直接打开列表
+    hookState.available = true;
+    hookState.summary.data = {
+      friendUids: ['u_1', 'u_3'],
+      nonFriendCount: 1,
+      rosterComplete: true,
+      addedUids: ['u_1'],
+      pendingUids: ['u_3'],
+      unknown: 0,
+    };
+    render();
+    expect(latest.text).toBe('1+，点击统计');
+    expect(latest.disabled).toBe(false);
+    expect(latest.partialNotice).toBeUndefined();
+    const openOnline = vi.fn();
+    await act(async () => {
+      latest.activate(openOnline);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(openOnline).not.toHaveBeenCalled();
+
+    // 4. 名单不完整但无待补齐线索：无论在线或离线均不卡在「点击统计」，可直接查看已识别名单
+    hookState.summary.data = {
+      friendUids: ['u_1'],
+      nonFriendCount: 1,
+      rosterComplete: false,
+      addedUids: ['u_1'],
+      pendingUids: [],
+      unknown: 0,
+    };
+    render();
+    expect(latest.text).toBe('1+');
+    expect(latest.disabled).toBe(false);
+    expect(latest.partialNotice).toBe('本地群成员名单尚未完整，仅显示已识别记录。');
+    const openRosterPartial = vi.fn();
+    act(() => latest.activate(openRosterPartial));
+    expect(openRosterPartial).toHaveBeenCalledOnce();
+  });
 });
