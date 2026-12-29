@@ -46,6 +46,7 @@ const EXCLUDE_FROM_EXTERNAL = [
   '@weq/service/conversation-calendar-sources',
   '@weq/service/storage-cleanup',
   '@weq/service/db-checkup',
+  '@weq/service/db-checkup-core',
   '@weq/service/db-layout',
   '@weq/service/bad-pages',
   '@weq/service/owned-child',

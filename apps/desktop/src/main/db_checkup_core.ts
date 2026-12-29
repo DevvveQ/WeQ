@@ -1,1 +1,1 @@
-export { inspectDatabase } from '@weq/service';
+export { inspectDatabase } from '@weq/service/db-checkup-core';
