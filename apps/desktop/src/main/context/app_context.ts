@@ -2449,6 +2449,1779 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
     });
   };
 
+  interface CreateAccountServicesDeps {
+    ctx: AppContext;
+    session: AccountSession;
+    exportConfigId: string;
+    accountTaskScope: { uin: string; configId: string };
+    accountConfig: AccountConfigService;
+    resourcePlatform: Platform;
+    accountDir: string | undefined;
+    isAndroidBackup: boolean;
+    openedAt: number;
+    dataSource: 'local-qq' | 'mobile-backup' | 'desktop-backup';
+    logFields: Record<string, unknown>;
+    saveConfig: () => void;
+    onUnreadReady?: (unreadInfo: UnreadInfoService) => void;
+  }
+
+  /**
+   * 统一账号会话卸载流程：供切号（setAccount / setStaticAccount）与退出账号（clearAccount）共用。
+   */
+  const teardownAccountSession = async (
+    target: AppContext,
+    options: {
+      mode: 'switch' | 'clear';
+      waitForPending?: boolean;
+      beforeTeardown?: () => void;
+    },
+  ): Promise<number> => {
+    const isClear = options.mode === 'clear';
+    const waitForPending = options.waitForPending ?? false;
+    const closedAt = performance.now();
+    const closingUin = target.account?.context.uin;
+    const previousClosures = isClear ? [...state.pendingAccountClosures] : [];
+    if (isClear) {
+      accountEventBus.emit('closing', target.account);
+      emitAccountClosing(target.account);
+      retireFullModeSource(target);
+    }
+    cancelAnnualReportWarmup();
+    invalidateAccountTools(target.account);
+    cancelAssistantRuns();
+    target.services?.assistant.cancelPendingTitles();
+    target.scheduler?.stop();
+    target.scheduler = null;
+    options.beforeTeardown?.();
+    state.dbHealthCheckSeq += 1;
+    const seq = state.dbHealthCheckSeq;
+    state.startupScheduler?.cancelAll();
+    state.startupScheduler = null;
+    state.messageReader.guard = undefined;
+    state.messageReader.path = undefined;
+    state.messageReader.hookOptions = undefined;
+    state.accountMonitor?.stop();
+    state.accountMonitor = null;
+    stopVipBadge();
+    stopAccountMessageWatches();
+    const oneBotClosed = shutdownAccountOneBot(target);
+    const mcpClosed = stopMcpServer();
+    setWeqStats(null); // drop the 群数据周报 snapshot so it can't leak across accounts
+    clearClosedAccountMutualMarkCache(closingUin);
+    const externalMcpClosed = disposeExternalMcp();
+    target.services?.inputStatus.dispose();
+    target.services?.reactionEvents.dispose();
+    target.services?.deviceSources.dispose();
+    target.services?.interactionBadges.dispose();
+    let roamingClosed: Promise<void> | undefined;
+    if (isClear) roamingClosed = target.services?.roamingBackfill.close();
+    else target.services?.roamingBackfill.dispose();
+    const favoriteImportClosed = target.services?.favoriteEmojiImport.dispose();
+    target.services?.mail.dispose();
+    target.services?.annualReport.dispose();
+    target.services?.unifiedSearch.dispose();
+    target.services?.mediaResource?.dispose();
+    target.services?.mediaPredownload?.dispose();
+    const agentLabClosed = target.services?.agentLab.close();
+    const unreadClosed = target.services?.unreadInfo.dispose();
+    if (!isClear) {
+      await oneBotClosed;
+      void mcpClosed;
+      void externalMcpClosed;
+      void favoriteImportClosed;
+      await agentLabClosed;
+      await unreadClosed;
+    }
+    await target.services?.qqClientSync?.dispose();
+    await target.services?.sentVoiceTranscripts?.dispose();
+    await target.services?.antiRecall.dispose();
+    if (!isClear) await waitForUnreadWrites();
+    target.services?.groupInfo.closeInvitationIndexStore?.();
+    const contactsClosed = target.services?.contactDirectory?.dispose();
+    if (!isClear) await contactsClosed;
+    target.services?.contentSearch.close();
+    target.services?.guildDirect.cancelSearch();
+    const closingAccount = target.account;
+    target.account = null;
+    if (isClear) {
+      target.services = null;
+      target.resourcePlatform = null;
+      target.accountIsStatic = false;
+      target.accountIsAndroidBackup = false;
+      updateRuntimeDiagnostics('dataSource', 'none');
+      target.dbTolerance = null;
+      accountCacheRoots.delete(target);
+      if (waitForPending) state.uidRegistry.clear();
+    } else {
+      closingAccount?.dispose();
+    }
+    releaseClosedAccountAndroidIdentity(closingUin);
+    autoOcrController.dispose();
+    if (isClear) {
+      const closing = Promise.allSettled([
+        waitForCalendarWrites(),
+        oneBotClosed,
+        contactsClosed,
+        mcpClosed,
+        externalMcpClosed,
+        roamingClosed,
+        favoriteImportClosed,
+        agentLabClosed,
+        unreadClosed,
+        ...previousClosures,
+      ]);
+      state.pendingAccountClosures.add(closing);
+      void closing.then(() => state.pendingAccountClosures.delete(closing));
+      if (!waitForPending) closingAccount?.dispose();
+      const closed = await closing;
+      if (waitForPending) closingAccount?.dispose();
+      const failed = closed.find((result) => result.status === 'rejected');
+      if (failed?.status === 'rejected') {
+        if (waitForPending) throw failed.reason;
+        logger.warn('账号后台收尾失败', { error: String(failed.reason) });
+      }
+      logger.info('账号会话已关闭', {
+        event: 'account-closed',
+        accountUin: closingUin,
+        durationMs: Math.round(performance.now() - closedAt),
+        outcome: failed ? 'degraded' : 'ok',
+      });
+    }
+    return seq;
+  };
+
+  /**
+   * 统一账号服务与后台监视器装配工厂：合并在线（live）与静态备份（static）两条路径的镜像装配。
+   */
+  const createAccountServices = async (
+    mode: 'live' | 'static',
+    deps: CreateAccountServicesDeps,
+  ): Promise<void> => {
+    const isLive = mode === 'live';
+    const {
+      ctx: target,
+      session,
+      exportConfigId,
+      accountTaskScope,
+      accountConfig,
+      resourcePlatform,
+    } = deps;
+    // Per-account export cache: tasks + outputs must NOT leak across accounts.
+    // Keyed by the same (uin, dataDir) id the account record uses.
+    const resolveOnlinePid = isLive
+      ? (): number => {
+          if (isStartupSafeMode())
+            throw new Error('安全模式下暂停 QQ 在线能力，请正常重启后重试。');
+          if (!fullModeAllowed(target, session))
+            throw new Error(
+              '当前未启用 QQ 在线能力，请在「设置 → QQ → 能力档位」切换为在线模式或完整模式后重试。',
+            );
+          const record = accountConfig.getRecord();
+          if (!record?.qqOnline || !record.qqPid) {
+            throw new Error('当前账号未登录本机 QQ，无法获取在线资源。');
+          }
+          return record.qqPid;
+        }
+      : (): number => {
+          if (!fullModeAllowed(target, session)) throw new Error('本次运行尚未启用 QQ 在线能力。');
+          const pid = accountConfig.getRecord()?.qqPid;
+          if (!pid) {
+            throw new Error('QQ 未在线（静态账号需登录同一账号的 QQ 客户端后才能使用在线功能）。');
+          }
+          return pid;
+        };
+    const autoOnlineDir = userConfig.cacheDir('auto-online');
+    const autoOnlineCooldown = new AutoOnlineCooldownStore({
+      filePath: join(autoOnlineDir, `${exportConfigId}-cooldown.json`),
+      uin: session.context.uin,
+    });
+    const autoOnlineBreaker = new AutoOnlineCircuitBreaker({
+      filePath: join(autoOnlineDir, `${exportConfigId}-breaker.json`),
+      uin: session.context.uin,
+    });
+    const startupScheduler = new StabilityWindowScheduler();
+    state.startupScheduler = startupScheduler;
+    const guardedNt = wrapNativeWithAutoCircuitBreaker(
+      platform.native.ntHelper,
+      autoOnlineBreaker,
+      () => accountConfig.getRecord()?.qqPid ?? null,
+    );
+    const guardedPlatform: Platform = {
+      ...platform,
+      native: { ...platform.native, ntHelper: guardedNt },
+    };
+    // Shared media download service — also injected into the export manager so
+    // 媒体补全 reuses the same rkey-backed CDN download + on-disk cache.
+    const mediaDownload = new MediaDownloadService(
+      accountConfig,
+      // Honour the custom 缓存路径 override (设置 → 账号信息). Applied at
+      // account-open time; changing it takes effect on the next 进入.
+      userConfig.cacheDir('media'),
+      // 本机 rkey 不可用（无在线 QQ / 已过期）时回退到外部 rkey 服务器。
+      bootstrap.externalRkey,
+      () => fullModeAllowed(target, session),
+    );
+    // 识别结果缓存（内容寻址，`<缓存根>/ocr/`）：灯箱 / MCP / 导出共用同一份实例。
+    // 刻意不进「清理缓存」白名单 —— 过期图片的结果清掉就再也拿不回来了（见
+    // `docs/develop/ocr-cache-plan-20261016.md`）。
+    const ocrCache = ocrCacheFor(userConfig.cacheDir('ocr'));
+    // OIDB-backed video / file download URL resolver (needs the online QQ pid);
+    // injected into the export manager for 视频 / 文件 媒体补全.
+    const mediaUrl = new MediaUrlService(guardedNt, session, resolveOnlinePid);
+    // 导出阶段的在线图片识字：同一个 0xe07_0 链路（服务端自己去取图），只是要
+    // 批量复用一条 rkey，所以单独包一层（见 main/ocr/online.ts）。
+    const onlineOcr = isLive
+      ? new OnlineImageOcr(new ChatImageOcrService(guardedNt, session, resolveOnlinePid))
+      : undefined;
+    // QQ 空间 Web 查询（说说 / 相册）—— 也注入进导出管理器，供「好友空间导出」
+    // 翻页拉说说。需在线 QQ 凭证；离线时 fetchMsgList 会抛错（前端已先拦截）。
+    // 登录时顺带收的 Web 票据（vip / qzone）直接 seed：第一次 cgi 不用等 hook；
+    // cgi 判它失效时顺手把落盘那份删掉。
+    const webQuery = new WebQueryService(
+      guardedNt,
+      session,
+      resolveOnlinePid,
+      accountConfig.getRecord()?.loginPskey,
+      (domain) => accountConfig.clearLoginPskey(domain),
+      {
+        onlineGeneration: () => accountConfig.onlineGeneration,
+        getCapabilityMode: () => userConfig.getSetting('qqCapabilityMode'),
+        isPtLoginEnabled: () => userConfig.getSetting('ptLoginCredentialsEnabled'),
+        resolveClientKey: () => accountConfig.getRecord()?.clientKey,
+        resolvePid: () => {
+          const record = accountConfig.getRecord();
+          return record?.qqOnline ? (record.qqPid ?? 0) : 0;
+        },
+        circuitBreaker: autoOnlineBreaker,
+      },
+    );
+    // Shared instances also fed to the export manager's ChatLab deps (name /
+    // role / profile resolution), so they're built before the services object.
+    const groupInfo = isLive
+      ? new GroupInfoService(session, { nt: guardedNt, resolvePid: resolveOnlinePid })
+      : new GroupInfoService(session);
+    groupInfo.setInvitationIndexStore(
+      new GroupInvitationIndexStore(
+        resolveGroupInvitationIndexPath({
+          uin: session.context.uin,
+          configId: exportConfigId,
+          msgDbPath: session.msgDbPath,
+          groupNotifyDbPath: session.groupMembers.dbPath,
+          cacheRoot: userConfig.cacheBaseDir(),
+        }),
+      ),
+    );
+    const confirmedOverlay = isLive
+      ? new ConfirmedFieldOverlay({
+          filePath: join(userConfig.cacheDir('confirmed-overlays'), `${exportConfigId}.json`),
+          legacyRemarkPath: join(userConfig.cacheDir('remark-overrides'), `${exportConfigId}.json`),
+        })
+      : undefined;
+    if (confirmedOverlay) groupInfo.setConfirmedOverlay(confirmedOverlay);
+    groupInfo.setWebQueryService(webQuery);
+    groupInfo.setOperationGuard(() => {
+      if (target.account !== session) throw new Error('账号或数据源已切换，请重新操作');
+    });
+    if (isLive) {
+      groupInfo.onMemberRolesChanged = (groupId) => {
+        if (target.account === session)
+          dbEventBus.emit('group-info-changed', { at: Date.now(), groupCode: String(groupId) });
+      };
+    }
+    const profile = isLive
+      ? new ProfileService(
+          session,
+          { nt: guardedNt, resolvePid: resolveOnlinePid },
+          { confirmedOverlay },
+        )
+      : new ProfileService(session);
+    // 收藏服务：网络优先(微云 collector)、拿不到 p_skey 回退 collection.db。
+    // 既进 services，又喂给导出管理器的收藏拉取 dep（拍平投影）。
+    const collectionSvc = new CollectionService(
+      guardedNt,
+      session,
+      resolveOnlinePid,
+      userConfig.cacheDir(join('collection-history', exportConfigId)),
+      webQuery.credentialProvider,
+    );
+    // 红包领取明细：查详情要在线注入（hook 发包），p_skey 按域缓存在服务里。
+    const redbagSvc = new RedBagService(
+      guardedNt,
+      session,
+      resolveOnlinePid,
+      webQuery.credentialProvider,
+    );
+    // 个性装扮：新架构（cache/config 分离）。
+    // 1. 迁移旧数据（如果存在旧 manifest.json）。
+    const legacyDressDir = userConfig.cacheDir(join('dress', exportConfigId));
+    const dressConfigDir = userConfig.sharedAppearanceDir();
+    const sharedDressCache = userConfig.cacheDir('dress_shared');
+    migrateDressData(
+      legacyDressDir,
+      sharedDressCache,
+      new DressConfigService(join(platform.appDataRoot(), 'config', 'accounts', exportConfigId)),
+    );
+    userConfig.migrateSharedAccountPreferences(exportConfigId);
+    // 2. 创建新的装扮服务。
+    const dressInstall = createDressService(
+      guardedNt,
+      guardedNt,
+      dressConfigDir,
+      sharedDressCache,
+      resolveOnlinePid,
+      sharedPreferencePersistence(userConfig, 'dress'),
+    );
+    // 3. 升级后的自愈：缓存里的字体产物若是旧转换链产出的（彩色表 / 炫彩帧都是新
+    //    加的），后台就地重新派生一遍（走本地已缓存的原始 zip，完全离线）。
+    //    不 await —— 旧产物照样能渲染，重做完了推一次清单前端自己换。
+    void dressInstall.refreshDerived().then((refreshed) => {
+      if (refreshed > 0) emitDressChanged();
+      // 4. 全量字体体检：「已装」清单之外的那些产物（别的账号 / 逐条消息 / 导出留下的）
+      //    同样会被渲染，所以把 `fonts/` 目录整体按当前转换链对一遍版本，落后的就地
+      //    重解（离线优先）。每次发版后第一次开账号跑一遍，完成后写 `fonts/.sweep.json`
+      //    去重；同样不 await —— 旧产物照样能渲染。
+      return dressInstall.sweepFontCache().then((repaired) => {
+        if (repaired > 0) emitDressChanged();
+      });
+    });
+    // Built before the services literal so AgentLab can reuse the same media
+    // pipeline (媒体寻址 + rkey 补全) for 表情包/语音.
+    const fileSearch = new FileSearchService(session, resourcePlatform);
+    // 克隆和助手共用宿主 API 账本，对话仍按账号保存。
+    const agentlabRoot = userConfig.cacheDir(join('agentlab', exportConfigId));
+    const tokenUsage = bootstrap.apiUsage;
+    const conversations = new ConversationStore(join(agentlabRoot, 'conversations.json'));
+    const resolveAgentEndpoint = (
+      ref: import('@weq/agentlab').AgentLabModelSelection,
+      capability?: import('@weq/agentlab').AgentLabModelCapability,
+    ) => ({
+      ...bootstrap.agentLabConfig.resolveEndpoint(ref, capability),
+      onUsage: (u: import('@weq/agentlab').AgentLabUsage) =>
+        tokenUsage.record({
+          ...u,
+          ts: u.startedAt ?? Date.now(),
+          scope: u.feature ?? 'other',
+        }),
+    });
+    // 删除记录：哪些消息是 WeQ 删的 + 原始 40011/40012（恢复用），按账号落盘。
+    const deletedMsgs = new DeletedMsgStore(
+      join(userConfig.cacheDir(join('deleted', exportConfigId)), 'deleted.json'),
+    );
+    // 防撤回 service：既装 trigger，又是「读 weq_recall_log」的入口。先建好，
+    // 供 MsgService 给消息打「撤回」标（明文直显 + 撤回者），同时进 services。
+    const antiRecall: AntiRecallService = new AntiRecallService(
+      session,
+      resourcePlatform,
+      join(userConfig.cacheDir(join('anti_recall', exportConfigId)), 'config.json'),
+      {
+        ...(isLive
+          ? {
+              archivePath: join(
+                userConfig.cacheDir(join('anti_recall', exportConfigId)),
+                'retained.db',
+              ),
+              onStorageOptimization: storageOptimizationTasks.observer({
+                label: '防撤回留存',
+                scope: accountTaskScope,
+                archiveRoot: platform.appDataRoot(),
+              }),
+              messageWatch: state.liveMessageObservers.consumer(
+                session,
+                () => antiRecall.protection().enabled,
+              ),
+              hookOptions: state.messageReader.hookOptions,
+              onArchiveChanged: (message) => {
+                if (getAppContext().account !== session) return;
+                target.services?.unreadInfo.invalidateRecall(message.kind, message.conv);
+                dbEventBus.emit('roaming', {
+                  session,
+                  kind: message.kind,
+                  conv: message.conv,
+                  messages: [message],
+                  ...(target.services?.qqClientSync?.isLiveEnabled() ? { recallPatch: true } : {}),
+                } satisfies RoamingCacheChange);
+              },
+            }
+          : {
+              readOnly: !deps.isAndroidBackup,
+              offline: true,
+            }),
+        onRecall: (event) => notifyRecall(session, event),
+        onObservedRecall: (event) => observeInteractionRecall(session, event),
+        notificationsEnabled: () => recallNotificationsEnabled(userConfig),
+        hasNotificationTargets: (config) =>
+          hasRecallNotificationCandidates(
+            recallNotificationRecords(exportConfigId),
+            config.notifyTargets,
+          ),
+        shouldNotify: (event, config) =>
+          shouldNotifyRecall(session, exportConfigId, event, config.notifyTargets),
+        preferences: sharedPreferencePersistence(
+          userConfig,
+          'antiRecall',
+          join(userConfig.cacheDir(join('anti_recall', exportConfigId)), 'config.json'),
+          ['enabled', 'method', 'mode', 'targets', 'notifyTargets'],
+        ),
+      },
+    );
+    if (isLive) {
+      // 打开账号就挂上撤回记录监听（拦到新撤回时按会话开关弹系统通知）。
+      state.activeAntiRecall = antiRecall;
+      antiRecall.startMonitor();
+    }
+    // 商城表情：一个实例同时供 `emoji` 服务字段与 exportManager 的 marketpack
+    // 解密下载依赖复用（避免两处各建一个、密钥/详情缓存不共享）。
+    const emojiService = new EmojiService(
+      session,
+      resourcePlatform,
+      isLive ? { nt: guardedNt, resolvePid: resolveOnlinePid } : undefined,
+      userConfig.cacheDir(join('favorite-emoji', exportConfigId)),
+      userConfig.cacheDir('sysemoji'),
+    );
+    const favoriteImportFiles = new FileResourceService(
+      session,
+      resourcePlatform,
+      join(platform.appDataRoot(), 'config', 'accounts', exportConfigId, 'sent_files.json'),
+    );
+    // 内置表情补全：QQ 的 EmojiSystermResource 目录缺失时按需下 CDN 资源包。
+    // 表情全账号通用，所以缓存不按账号分目录；资源浏览器与 weq-asset 协议
+    // 都把它当作 QQ 目录之后的第二个查找根。
+    const sysEmojiDownload = new SysEmojiDownloadService(
+      session,
+      resourcePlatform,
+      userConfig.cacheDir('sysemoji'),
+      isLive
+        ? async (faceId) => {
+            if (!fullModeAllowed(target, session)) return undefined;
+            const item = await emojiService.onlineSystemFace(faceId);
+            if (!item) return null;
+            return { id: item.qSid, staticUrl: item.url ?? '', apngUrl: item.advUrl ?? '' };
+          }
+        : undefined,
+      emojiService,
+    );
+    // 漫游消息缓存：聊天页「缺失消息」与导出「消息补全」共用同一实例 / 同一库，
+    // 先建好再喂给 exportManager 的 messageBackfill dep（缓存命中 / 拉取复用）。
+    const forwardMsgs = new ForwardMsgService(session, guardedNt, resolveOnlinePid);
+    const gapHistory = new GapHistoryService(
+      guardedNt,
+      session,
+      () => {
+        if (!fullModeAllowed(target, session))
+          throw new Error('当前未启用 QQ 在线能力，已停止漫游请求。');
+        return resolveOnlinePid();
+      },
+      join(userConfig.cacheDir('roam-msg'), `${session.context.uin}.v2.db`),
+      deletedMsgs,
+      isLive ? antiRecall.archive : undefined,
+      storageOptimizationTasks.observer({
+        label: '漫游消息缓存',
+        scope: accountTaskScope,
+        archiveRoot: platform.appDataRoot(),
+      }),
+    );
+    groupInfo.setAnalysisCache(gapHistory);
+    const guildDirect = new GuildDirectService(session);
+    const msgs = new MsgService(
+      session,
+      deletedMsgs,
+      antiRecall,
+      undefined,
+      undefined,
+      undefined,
+      (conv) => gapHistory.cachedTimeline('c2c', conv, 0, 0, 200, true),
+    );
+    const [roamingBackfill] = await Promise.all([
+      createRoamingBackfill(userConfig, session, accountConfig, exportConfigId, msgs, gapHistory),
+      dressInstall.prepareMessageRendering(),
+    ]);
+    // 只捕获本账号的服务，不在查询时读取可能已切号的 target.services。
+    const contentSearch = new ContentSearchStore(
+      join(userConfig.cacheDir(join('content-search', exportConfigId)), 'observed.json'),
+    );
+    let generatedSources: GeneratedSearchSources | undefined;
+    const proxyReactions = isLive
+      ? new GroupReactionWatch(
+          (group, seqs) => session.groupMsgs.listReactionStates(group, seqs),
+          () => target.account === session,
+        )
+      : undefined;
+    const pendingWeqSends = isLive ? new PendingWeqSendTracker() : undefined;
+    const qqClientSync = isLive
+      ? new AccountQqSync({
+          antiRecall,
+          root: qqSyncRoot,
+          path: join(
+            platform.appDataRoot(),
+            'config',
+            'accounts',
+            exportConfigId,
+            'qq-client-sync.json',
+          ),
+          session,
+          nt: platform.native.ntHelper,
+          proxyEnabled: () => {
+            const override = userConfig.getSessionCapabilityModeOverride();
+            if (override !== null && override !== 'complete') return false;
+            return isQqSyncProxyEnabled(qqSyncRoot);
+          },
+          enabled: () =>
+            target.account === session && userConfig.getSetting('qqCapabilityMode') === 'complete',
+          liveEnabled: () =>
+            target.account === session && userConfig.getSetting('qqCapabilityMode') === 'complete',
+          allowLiveMessage: (row) => !deletedMsgs.isHiddenCached(row),
+          onLiveDeviceSources: (sources) => {
+            if (target.account !== session) return;
+            target.services?.deviceSources.recordBatch(pendingWeqSends!.enrich(sources));
+          },
+          onLiveMessages: (messages) => {
+            if (target.account !== session) return;
+            const nowMs = Date.now();
+            const deviceStore = target.services?.deviceSources;
+            for (const row of messages) {
+              if (row.senderUid !== session.selfUid) continue;
+              const pendingMeta = pendingWeqSends!.match(row.kind, row.conv, row.msgRandom, nowMs);
+              if (pendingMeta) {
+                const merged = mergeDeviceSourceWire(row.deviceSource, pendingMeta);
+                if (merged) row.deviceSource = merged;
+                row.sentFromWeq = true;
+                continue;
+              }
+              if (!row.sentFromWeq && deviceStore && row.msgSeq && row.msgSeq !== '0') {
+                const stored = deviceStore.getForMessage(row.kind, row.conv, row.msgSeq);
+                if (stored) {
+                  const merged = mergeDeviceSourceWire(
+                    row.deviceSource,
+                    toDeviceSourceWire(stored),
+                  );
+                  if (merged) row.deviceSource = merged;
+                  if (stored.sentFromWeq) row.sentFromWeq = true;
+                }
+              }
+            }
+            const incoming = messages.filter((row) => row.senderUid !== session.selfUid);
+            const statistics = overviewStatistics();
+            if (statistics) {
+              const self = { uid: session.selfUid, uin: session.context.uin };
+              const at = Date.now();
+              for (const row of incoming) statistics.receive(exportConfigId, self, row, at);
+            }
+            state.groupKeyword?.observeLiveText(incoming);
+            const byConversation = new Map<string, LiveMessage[]>();
+            for (const row of messages) {
+              const key = `${row.kind}:${row.conv}`;
+              const rows = byConversation.get(key);
+              if (rows) rows.push(row);
+              else byConversation.set(key, [row]);
+            }
+            const liveMessageAt = Date.now();
+            for (const rows of byConversation.values()) {
+              const { kind, conv, livePeer } = rows[rows.length - 1]!;
+              const incomingRows = rows.filter((row) => row.senderUid !== session.selfUid);
+              if (kind === 'c2c' && incomingRows.length) {
+                for (const row of incomingRows) {
+                  const sendTimeSec = Number(row.sendTime);
+                  target.services?.inputStatus.observeIncomingMessage(conv, liveMessageAt, {
+                    sendTimeMs:
+                      Number.isFinite(sendTimeSec) && sendTimeSec > 0
+                        ? sendTimeSec >= 1e12
+                          ? Math.floor(sendTimeSec)
+                          : Math.floor(sendTimeSec * 1000)
+                        : undefined,
+                    msgRandom: row.msgRandom,
+                  });
+                }
+                tryGetHost()?.dismissSystemNotification?.(
+                  inputNotificationKey(exportConfigId, conv),
+                );
+              }
+              target.services?.unreadInfo.observeLiveUnread(
+                { chatType: kind === 'group' ? 2 : 1, uid: conv },
+                incomingRows.map((row) => row.msgSeq),
+              );
+              dbEventBus.emit('roaming', {
+                session,
+                kind,
+                conv,
+                messages: rows.map(({ livePeer: _livePeer, ...row }) => row),
+                live: true,
+                livePeer,
+              } satisfies RoamingCacheChange);
+            }
+            if (incoming.length && dbEventBus.listenerCount('live-message-notice')) {
+              dbEventBus.emit('live-message-notice', {
+                session,
+                observedAt: Date.now(),
+                messages: incoming.map((row) => ({
+                  row,
+                  groupKeyword: state.groupKeyword?.matchObservedLiveText(row),
+                })),
+              } satisfies LiveMessageNoticeBatch);
+            }
+          },
+          onLiveUpdates: ({ reads, groups, joins, reactions, interactions, business }) => {
+            if (target.account !== session) return;
+            if (joins?.length) groupInfo.observeJoins(joins);
+            target.services?.unreadInfo.observeProxyReads(reads);
+            if (reads.length) {
+              tryGetHost()?.dismissReadSystemNotifications?.(
+                {
+                  expectedAccountUin: String(session.context.uin),
+                  expectedAccountConfigId: exportConfigId,
+                },
+                reads.map(({ chatType, uid, sequence }) => ({
+                  chatType,
+                  uid,
+                  readSeq: sequence,
+                })),
+              );
+            }
+            target.services?.interactionBadges.observeProxyConversations(interactions);
+            for (const reaction of reactions) {
+              proxyReactions!.observe(reaction.groupCode, reaction.sequence);
+              if (!reaction.code) continue;
+              void recordLiveReaction(session, target.services, reaction);
+            }
+            const at = Date.now();
+            for (const { groupCode, directory } of groups) {
+              groupInfo.invalidateOperationState(groupCode);
+              dbEventBus.emit('group-info-changed', { at, groupCode, directory });
+            }
+            const clientPrefs = userConfig.getSharedPreference('client');
+            const showTypingBadge =
+              clientPrefs.showTypingBadge ?? preferenceDefaults.showTypingBadge;
+            const showInputStatusEvents =
+              clientPrefs.showInputStatusEvents ?? preferenceDefaults.showInputStatusEvents;
+            const recordBadge =
+              showTypingBadge &&
+              (showInputStatusEvents === 'unsent' || showInputStatusEvents === 'all');
+            invalidateDoubtFriendCacheForLiveBusiness(target.services, business);
+            for (const event of business) {
+              if (event.kind === 'group-mute') {
+                groupInfo.invalidateOperationState(event.groupCode);
+                continue;
+              }
+              if (event.kind !== 'input-status') continue;
+              try {
+                target.services?.inputStatus.observe(event, at, recordBadge);
+              } catch (error) {
+                console.warn('[input-status] 无法处理输入状态', error);
+              }
+            }
+            if (business.length)
+              dbEventBus.emit('qq-live-business', session, {
+                events: business,
+              } satisfies QqLiveBusinessBatch);
+          },
+          onLiveConnected: () => {
+            if (target.account === session) target.services?.unreadInfo.flushDeferredReports();
+          },
+          onLiveClosed: () => {
+            proxyReactions!.clearPending();
+            if (target.account === session) {
+              target.services?.unreadInfo.clearProxyReads();
+              target.services?.interactionBadges.clearProxyConversations();
+              state.groupKeyword?.clearProxyMatches();
+              dbEventBus.emit('qq-live-business', session, {
+                disconnected: true,
+              } satisfies QqLiveBusinessBatch);
+            }
+          },
+          current: () => {
+            const record = accountConfig.getRecord();
+            return target.account === session &&
+              !target.accountIsStatic &&
+              fullModeAllowed(target, session) &&
+              record?.qqOnline &&
+              record.qqPid &&
+              record.session?.pid === record.qqPid &&
+              record.session.d2Key
+              ? { pid: record.qqPid, key: record.session.d2Key }
+              : null;
+          },
+        })
+      : undefined;
+    const unifiedSearch = new UnifiedSearchService(session, {
+      searchMessageStates: (kind, conv, rows) => msgs.searchMessageStates(kind, conv, rows),
+      searchContent: (category, keyword, limit, offset) =>
+        searchAccountContent(
+          contentSearch,
+          guildDirect,
+          category,
+          keyword,
+          limit,
+          offset,
+          String(session.context.uin),
+        ),
+      searchCollections: (keyword, limit, offset) =>
+        collectionSvc.searchLocal(keyword, limit, offset),
+      generatedSources: () => generatedSources,
+      // 只读复用 QQ 搜索库；校验与交互查询在独立 worker 中运行。
+      dataDir: userConfig.cacheDir(join('search-index', exportConfigId)),
+      nt: platform.native.ntHelper,
+      sourceSearchQuery: createSourceSearchQuery(),
+      retireSearchIndex: createSearchIndexRetirement(
+        userConfig.cacheDir(join('search-index', exportConfigId)),
+      ),
+    });
+    target.services = {
+      ...(qqClientSync ? { qqClientSync } : {}),
+      ...(proxyReactions ? { proxyReactions } : {}),
+      msgs,
+      ...(isLive
+        ? {
+            sentVoiceTranscripts: new SentVoiceTranscripts(
+              join(
+                platform.appDataRoot(),
+                'config',
+                'accounts',
+                exportConfigId,
+                'sent-voice-transcripts.json',
+              ),
+              msgs,
+              session.selfUid ?? '',
+              () => target.account === session,
+            ),
+          }
+        : {}),
+      roamingBackfill,
+      inputStatus: new InputStatusStore(
+        join(platform.appDataRoot(), 'config', 'accounts', exportConfigId, 'input-status.sqlite'),
+      ),
+      reactionEvents: new ReactionEventStore(
+        join(
+          platform.appDataRoot(),
+          'config',
+          'accounts',
+          exportConfigId,
+          'reaction-events.sqlite',
+        ),
+        {
+          onStorageOptimization: storageOptimizationTasks.observer({
+            label: '表态事件',
+            scope: accountTaskScope,
+            archiveRoot: platform.appDataRoot(),
+          }),
+        },
+      ),
+      deviceSources: (() => {
+        const store = new MessageDeviceSourceStore(
+          join(
+            platform.appDataRoot(),
+            'config',
+            'accounts',
+            exportConfigId,
+            'message-device-sources.sqlite',
+          ),
+          {
+            onStorageOptimization: storageOptimizationTasks.observer({
+              label: '消息设备来源',
+              scope: accountTaskScope,
+              archiveRoot: platform.appDataRoot(),
+            }),
+          },
+        );
+        profile.setBotMessageEvidenceProvider(createBotMessageEvidenceProvider(store));
+        groupInfo.setBotFilterContextProvider(() => profile.botFilterContext());
+        msgs.setBotFilterContextProvider(() => profile.botFilterContext());
+        return store;
+      })(),
+      interactionBadges: new ConversationInteractionBadges(
+        session,
+        join(
+          platform.appDataRoot(),
+          'config',
+          'accounts',
+          exportConfigId,
+          'interaction-badges.json',
+        ),
+        () =>
+          target.account === session &&
+          (userConfig.getSharedPreference('client').showInteractionBadge ??
+            preferenceDefaults.showInteractionBadge) === true,
+        () => target.services?.unreadInfo,
+      ),
+      recentContacts: new RecentContactService(session, () => gapHistory.latestSent()),
+      guildDirect,
+      contentSearch,
+      hiddenSessions: new HiddenSessionService(session),
+      drafts: new DraftService(session),
+      deletedSessions: new DeletedSessionService(session),
+      officialAccount: new OfficialAccountService(session),
+      serviceAccount: new ServiceAccountService(session),
+      aiAssistant: new AiAssistantService(session),
+      unreadInfo: isLive
+        ? new UnreadInfoService(
+            session,
+            {
+              nt: guardedNt,
+              onAcknowledged: (readTarget) => qqClientSync!.read(readTarget),
+              resolvePid: () => {
+                if (
+                  target.account !== session ||
+                  target.accountIsStatic ||
+                  !fullModeAllowed(target, session)
+                )
+                  return null;
+                const record = accountConfig.getRecord();
+                if (
+                  !record?.qqOnline ||
+                  !record.qqPid ||
+                  record.session?.pid !== record.qqPid ||
+                  !record.session.a2 ||
+                  !record.session.d2 ||
+                  !record.session.d2Key ||
+                  !record.guid
+                )
+                  return null;
+                return record.qqPid;
+              },
+            },
+            {
+              statePath: join(
+                platform.appDataRoot(),
+                'config',
+                'accounts',
+                exportConfigId,
+                'unread.json',
+              ),
+              unreadSentSequences: (ranges) => gapHistory.unreadSentSequences(ranges),
+              recallArchive: antiRecall.archive,
+            },
+            createQqUnreadCountSource(platform.native.ntHelper, session.msgDbPath, () => {
+              if (target.account !== session || target.accountIsStatic) return null;
+              const record = accountConfig.getRecord();
+              return record?.qqOnline ? (record.qqPid ?? null) : null;
+            }),
+          )
+        : new UnreadInfoService(session, undefined, {
+            statePath: join(
+              platform.appDataRoot(),
+              'config',
+              'accounts',
+              exportConfigId,
+              'unread.json',
+            ),
+            readOnly: !deps.isAndroidBackup,
+            unreadSentSequences: (ranges) => gapHistory.unreadSentSequences(ranges),
+          }),
+      accountConfig,
+      annualReport: new AnnualReportService(session, {
+        pageCacheDirectory: join(userConfig.cacheDir('annual-report'), exportConfigId),
+        preferences: userConfig.getSharedPreference('annualReport'),
+        workerPath: resolveAnnualReportWorkerPath(),
+        resolveDressNames: createDressNameResolver(dressInstall),
+        summarizeLiveDevices: async (startSec, endSec) => {
+          const store = target.services?.deviceSources;
+          if (!store) return null;
+          const appDataRoot = platform.appDataRoot();
+          return summarizeLiveDevicesForReport(
+            store,
+            getQqClientBuildCatalogCached(appDataRoot, false),
+            getClientBuildOverrideStore(appDataRoot).listOverrides(),
+            startSec,
+            endSec,
+          );
+        },
+        qzone: createReportQzoneCapability(
+          webQuery,
+          session.context.uin,
+          () => {
+            const record = accountConfig.getRecord();
+            return fullModeAllowed(target, session) && Boolean(record?.qqOnline && record.qqPid);
+          },
+          {
+            cacheFilePath: join(
+              userConfig.cacheDir('annual-report'),
+              exportConfigId,
+              'qzone-cache.json',
+            ),
+          },
+        ),
+        resolveEmojiNames: async (ids) => {
+          const entries = await emojiService.listSystemFaces();
+          const byId = new Map(entries.map((entry) => [entry.id, entry.desc]));
+          const out: Record<number, string> = {};
+          for (const id of ids) {
+            const desc = byId.get(id) ?? bundledSystemFaceText(id);
+            if (desc) out[id] = desc;
+          }
+          return out;
+        },
+      }),
+      forwardMsgs,
+      groupInfo,
+      buddyAnalytics: new BuddyAnalyticsService(session, gapHistory),
+      groupNotify: new GroupNotifyService(session, {
+        nt: guardedNt,
+        resolvePid: resolveOnlinePid,
+      }),
+      profile,
+      msgSearch: new MsgSearchService(session, unifiedSearch),
+      unifiedSearch,
+      onlineStatus: new OnlineStatusService(
+        session,
+        { nt: guardedNt, resolvePid: resolveOnlinePid },
+        {
+          uid: session.selfUid,
+          uin: session.context.uin,
+          generation: () => accountConfig.onlineGeneration,
+          isOnline: () => {
+            const record = accountConfig.getRecord();
+            return Boolean(record?.qqOnline && record.qqPid);
+          },
+        },
+        resourcePlatform,
+        {
+          cacheFilePath: join(autoOnlineDir, `${exportConfigId}-online-status.json`),
+          cooldownStore: autoOnlineCooldown,
+        },
+      ),
+      collection: collectionSvc,
+      redbag: redbagSvc,
+      dressInstall,
+      dressConversations: new DressConversationStore(
+        join(platform.appDataRoot(), 'config', 'accounts', exportConfigId),
+      ),
+      msgDecoration: new MsgDecorationCacheService(dressInstall),
+      fileSearch,
+      mediaDownload,
+      mediaPredownload: new ChatImagePredownloadScheduler({
+        mediaDownload,
+        fileSearch,
+        resolveExternalChatpic: (md5) => {
+          const cfg = userConfig.getSettings().externalChatpic;
+          return cfg?.enabled && cfg.dir ? resolveChatpicFile(cfg.dir, md5) : null;
+        },
+        isDataSaverRestricted: ({ clientRestricted, clientId }) =>
+          hostDataSaver(Boolean(clientRestricted), clientId),
+      }),
+      mediaUrl,
+      fileAssistant: new FileAssistantService(session),
+      emoji: emojiService,
+      favoriteEmojiImport: new FavoriteEmojiImportSession(emojiService, favoriteImportFiles),
+      agentLab: new AgentLabService(
+        session,
+        agentlabRoot,
+        resolveAgentEndpoint,
+        // Thing 1: 注入媒体/语音能力，蒸馏期补全表情包 + 转录语音。
+        agentLabMedia(fileSearch, mediaDownload, session),
+        tokenUsage,
+        conversations,
+        // 语音合成（克隆体发语音 / 语音克隆）：provider 从全局语音配置取。
+        {
+          service: bootstrap.tts,
+          getProvider: (id: string) =>
+            userConfig.getSetting('voiceTranscribe').ttsProviders.find((p) => p.id === id) ?? null,
+        },
+      ),
+      assistant: new AssistantService(
+        agentlabRoot,
+        resolveAgentEndpoint,
+        tokenUsage,
+        conversations,
+        {
+          // 内置工具 + 用户接入的外部 MCP 工具合并；外部列举是惰性异步的。
+          specs: assistantToolSpecs,
+          isReadOnly: isAssistantToolReadOnly,
+          withConfig: (config, run) =>
+            withExternalMcpConfiguration(config.mcpServers, () => withImageTaskConfiguration(run)),
+          images: createAccountImagePort(session),
+          // 内置 / 外部工具的路由统一在 runAssistantTool 里（run_js 沙箱的 callTool 也走它）。
+          run: bindAccountTools(session, () => target.account, runAssistantTool),
+          // 配置变更/启动时把外部 MCP 配置同步给 Hub（连接惰性建立）。
+          syncExternalMcp: configureExternalMcp,
+          // 写报告时随机抽一批「一言」候选，供模型挑一句做主题大字（多元化）。
+          sampleHitokoto,
+        },
+        sharedPreferencePersistence(userConfig, 'assistant'),
+      ),
+      exportManager: new (await import('@weq/service')).ExportTaskManager(
+        // 导出是唯一会用到损坏宽容的读取链路：分页真的报出损坏、且该账号已授权
+        // 级别 ≥ 2 时，会从当前游标切到容错续读（见 `export/message_source`）。
+        // 静态（导入目录）账号没有宽容服务，这里就是 `undefined` = 严格。
+        new MsgService(session, undefined, undefined, exportSalvageSource(target.dbTolerance)),
+        userConfig.cacheDir(join('export', exportConfigId)),
+        {
+          resumeResource: (request, context) => {
+            const services = target.services;
+            const current = () => {
+              if (
+                !services ||
+                target.account !== session ||
+                target.services !== services ||
+                services.accountConfig.getRecord()?.configId !== exportConfigId
+              )
+                throw new Error('导出所属账号或数据源已关闭。');
+            };
+            current();
+            return runResumableExport(services!, request, context, current);
+          },
+          generatedResource: (ref) => {
+            const services = target.services;
+            if (
+              target.account !== session ||
+              !services ||
+              services.accountConfig.getRecord()?.configId !== exportConfigId
+            )
+              throw new Error('生成资源所属账号已关闭。');
+            return resolveGeneratedResource(ref, services);
+          },
+          exportSavePolicy: () => ({
+            mode: userConfig.getSetting('exportSaveMode'),
+            directory:
+              userConfig.getSetting('exportSaveMode') === 'preset'
+                ? (userConfig.getSetting('defaultExportDir') ?? getHost().exportRoot)
+                : undefined,
+          }),
+          resolveSaveDirectory: (directory) => {
+            const root = getHost().exportRoot;
+            return root ? resolveExportSaveDirectory(root, directory) : directory;
+          },
+          // Cache-first avatar resolution for the 导出头像 option.
+          guildDirect,
+          botFilterContext: () => profile.botFilterContext(),
+          phoneBackup: createPhoneBackupExportDeps(() => ({
+            nt: resourcePlatform.native.ntHelper,
+            cacheRoot: join(userConfig.cacheDir('phone-backup'), exportConfigId),
+          })),
+          avatarCache: bootstrap.avatarCache,
+          avatarLocal: (uin, variant) =>
+            new AvatarResourceService(session, resourcePlatform).resolveByUinFile(
+              'user',
+              uin,
+              variant,
+            ),
+          // rkey-backed CDN image completion (媒体补全).
+          mediaDownload,
+          // OIDB video / file download URL resolver (媒体补全 视频/文件).
+          mediaUrl,
+          // Account user-data dir for locating on-disk media to copy.
+          accountDir: deps.accountDir,
+          // Built-in system-emoji resource dir — HTML export copies the 小黄脸
+          // face images used by the conversation into the bundle so they render.
+          emojiDir: resourcePlatform.emojiResourceDir(session.context.uin),
+          emojiCacheDir: sysEmojiDownload.root(),
+          emojiBundledDir: resolveResource('emoji', 'classic'),
+          // Platform-resolved nt_data (correct per-OS; linux has no `nt_qq`
+          // middle segment). Preferred over deriving it from accountDir.
+          ...(resourcePlatform.ntDataDir(session.context.uin)
+            ? { ntDataDir: resourcePlatform.ntDataDir(session.context.uin)! }
+            : {}),
+          // SILK → WAV decode lives in the app (silk-wasm); load it lazily to
+          // avoid a static import cycle with this module.
+          decodeSilk: (silk: string, dest: string) =>
+            import('../voice').then((m) => m.decodeSilkToFile(silk, dest)),
+          // Voice → text transcription (shared closure; see transcribeSilk above).
+          transcribe: transcribeSilk,
+          ...(isLive
+            ? {
+                voiceModelReady: voiceReady,
+                // 在线转写（QQ 服务端 ASR）：导出前由 IPC arm 抓包会话，导出时优先走它，
+                // 漏包 / 过期的语音由上面的本地模型补全。
+                onlineTranscribe: onlineTranscriber.transcribeFor(String(session.context.uin)),
+              }
+            : {}),
+          // 图片文字识别（导出时自动 OCR）：本地 PP-OCR + 筛图；在线 0xe07_0 仅活账号注入。
+          ocrLocal: runLocalOcrFile,
+          ocrFilter: runLocalOcrFilterFile,
+          ocrPrefilterEnabled: () => userConfig.getSetting('ocr').prefilterEnabled,
+          ...(onlineOcr ? { onlineOcr: onlineOcr.recognize } : {}),
+          // 识别结果缓存：与灯箱 / MCP 共用同一份（内容寻址，`<缓存根>/ocr/`）。
+          // 灯箱里识别过的图，导出直接命中；过期图（CDN 失效 + 本机没本体）也只有它还能出文字。
+          ocrCache,
+          ocrFilterModelId: () => resolveLocalOcrFilterModel()?.modelId ?? null,
+          // 导出装扮：复用聊天页同一套 本地 bundle → nt_helper → protocol 链路。
+          dressInstall,
+          // ChatLab name / role / profile resolvers. The service export package
+          // is account-agnostic, so the live account services are injected here.
+          chatlab: {
+            resolveGroupMembers: async (groupCode, uids) => {
+              const members = await groupInfo.getMembersByUids(BigInt(groupCode), uids);
+              const profiles = new Map(
+                (await profile.profilesByUids(uids).catch(() => [])).map((p) => [p.uid, p]),
+              );
+              return members.map((m) => ({
+                uid: m.uid,
+                uin: m.uin.toString(),
+                card: m.card,
+                nick: m.nick,
+                remark: profiles.get(m.uid)?.remark,
+                adminFlag: m.adminFlag,
+              }));
+            },
+            groupMeta: async (groupCode) => {
+              const detail = await groupInfo.getGroupDetail(BigInt(groupCode));
+              return detail
+                ? { name: detail.groupName, remark: detail.remark, ownerUid: detail.ownerUid }
+                : null;
+            },
+            resolveProfile: async (uid) => {
+              const p = await profile.getProfile(uid);
+              return p ? { uin: p.uin.toString(), nick: p.nick, remark: p.remark } : null;
+            },
+            self: async () => {
+              const p = await profile.getSelfProfile();
+              if (p) return { uid: p.uid, uin: p.uin.toString(), nick: p.nick };
+              // No cached self profile — fall back to the session uin (uid
+              // unknown; the c2c export uses uin as the platformId anyway).
+              const uin = String(session.context.uin ?? '');
+              return uin ? { uid: '', uin, nick: '' } : null;
+            },
+          },
+          // 好友 QQ 空间说说导出：翻页拉取 + 评论/点赞补全能力（需在线 QQ）。
+          qzone: {
+            fetchAlbumPage: (uin, offset, signal) =>
+              webQuery.getQzoneAlbumPage(uin, offset, signal),
+            fetchAlbumPhotos: (uin, id, start, count) =>
+              webQuery.getQzoneAlbumPhotos(uin, id, start, count),
+            fetchAlbumVideo: (uin, id, key) => webQuery.getQzoneAlbumVideoUrl(uin, id, key),
+            fetchPostDetail: (uin, tid, signal, captureRaw) =>
+              webQuery.getQzonePostDetail(uin, tid, signal, captureRaw),
+            fetchPostImages: (uin, tid, signal, captureRaw) =>
+              webQuery.getQzonePostImages(uin, tid, signal, captureRaw),
+            fetchMsgList: (uin, pos, num, signal, captureRaw) =>
+              webQuery.getQzoneMsgList(uin, pos, num, captureRaw, signal),
+            fetchInteractions: (uin, targets, signal, captureRaw) =>
+              webQuery.getQzoneInteractions(uin, targets, signal, captureRaw),
+            // 点赞权威源：动态页 HTML 偶发不渲染 user-list，空赞的帖子用
+            // r.qzone qz_opcnt2 补一轮名单（导出时自动触发，失败则保留 HTML 结果）。
+            fetchLikes: (uin, tid, signal) => webQuery.getQzoneLikes(uin, tid, signal),
+            fetchLikesResult: (uin, tid, signal, captureRaw) =>
+              webQuery.getQzoneLikesResult(uin, tid, signal, captureRaw),
+          },
+          // 联系人导出（好友 / 群成员）：本地资料库拉取，bigint 归一化为字符串。
+          contacts: createContactsExportDeps(profile, groupInfo),
+          // 收藏导出：翻页拉本地收藏并拍平为可序列化行（复用 IPC 的 wire 投影）。
+          collection: {
+            listCollections: async (limit, offset) => {
+              const page = !fullModeAllowed(target, session)
+                ? await collectionSvc.listCollectionsFromDb(limit, offset)
+                : await collectionSvc.listCollections(limit, offset);
+              return page.items.map(collectionItemToWire);
+            },
+            syncHistory: (signal) =>
+              !fullModeAllowed(target, session)
+                ? Promise.reject(new Error('当前未启用 QQ 在线能力，不同步云端收藏历史。'))
+                : collectionSvc.syncNetworkHistory(signal),
+            canFetchDetails: () =>
+              fullModeAllowed(target, session) && accountConfig.getRecord()?.qqOnline === true,
+            fetchDetails: async (cids, signal) => {
+              if (!fullModeAllowed(target, session))
+                throw new Error('当前未启用 QQ 在线能力，不请求云端收藏详情。');
+              const details = await collectionSvc.fetchDetails(cids, { signal });
+              return details.map((detail) => collectionDetailToWire(detail.cid, detail.content));
+            },
+            historySummary: () => collectionSvc.collectionHistorySummary(),
+            writeHistorySnapshot: (path) => collectionSvc.writeCollectionHistorySnapshot(path),
+            writeDetailSnapshot: (path) => collectionSvc.writeCollectionDetailSnapshot(path),
+            downloadOriginalFiles: (cid, signal) => {
+              if (!fullModeAllowed(target, session) || accountConfig.getRecord()?.qqOnline !== true)
+                throw new Error('离线时不请求收藏附件。');
+              return collectionSvc.downloadExportMedia(cid, signal);
+            },
+            exportCachedMedia: (cid, directory, signal) =>
+              collectionSvc.exportCachedMedia(cid, directory, signal),
+          },
+          ...(isLive
+            ? {
+                // 商城表情批量下载：桥接 EmojiService 的解密链（详情 / 密钥 / 解密图片路径）。
+                marketpack: {
+                  getPackDetail: (id: string) => {
+                    requireDevelopmentDressTools();
+                    return emojiService.getMarketPackDetail(id);
+                  },
+                  getPackKey: (id: string) => {
+                    requireDevelopmentDressTools();
+                    return emojiService.getMarketPackKey(id);
+                  },
+                  getPackImagePath: (id: string, hash: string, key: string) => {
+                    requireDevelopmentDressTools();
+                    return emojiService.getMarketPackImage(id, hash, key);
+                  },
+                },
+              }
+            : {}),
+          // 导出表情包：桥接 EmojiService（收藏表）+ 平台表情目录（本地扫描）+
+          // 通用流式下载（CDN 补全缺失的原图）。两条来源策略在 service 层区分。
+          emojipack: {
+            listOwnItems: async () => {
+              const rows = await emojiService.listFavEmojiRows();
+              return collectOwnItems(rows, resourcePlatform.personalEmojiDir(session.context.uin));
+            },
+            listReceivedItems: () =>
+              collectReceivedItems(resourcePlatform.emojiRecvDir(session.context.uin)),
+            downloadImage: async (url, dest, signal) => {
+              const r = await downloadUrlToFile(url, dest, {
+                signal,
+                expectedKind: 'image',
+              });
+              return r.ok;
+            },
+          },
+          // 商城表情单张贴图解析：HTML 导出把会话用到的商城表情归类进「QQ系统表情」
+          // 资源、复制进 bundle 时用它取本地解密路径（weq 缓存 → QQ 本地 → CDN）。
+          marketFace: (pack, hash, localOnly) => emojiService.getMarketFace(pack, hash, localOnly),
+          marketFaceVariants: (pack, hash) => emojiService.localMarketFaceVariants(pack, hash),
+          // 消息补全：与聊天页共用漫游缓存与拉取能力（在线 QQ + 非完全离线模式）。
+          messageBackfill: gapHistory,
+          exportAccountUin: session.context.uin,
+          fetchForward: (resId) => forwardMsgs.fetchForExport(resId),
+          // 漫游缓存元素回退：补全消息不在本地 msg 表，导出下载按 msgId 定位媒体元素。
+          gapHistory,
+        },
+      ),
+      dbDecrypt: new DbDecryptService(session, resourcePlatform),
+      dbExplorer: new DbExplorerService(session, resourcePlatform),
+      antiRecall,
+      // 意图感知：api 引擎复用 agentlab provider 端点解析；本地 Laya 引擎的
+      // 端口由 intent_sense/bridge.ts 提供（worker 启动后 ready 才为 true）。
+      intentSense: new IntentSenseService(
+        session,
+        userConfig.cacheDir(join('intent_sense', exportConfigId)),
+        {
+          preferences: sharedPreferencePersistence(
+            userConfig,
+            'intent',
+            join(userConfig.cacheDir(join('intent_sense', exportConfigId)), 'config.json'),
+          ),
+          resolveEndpoint: resolveAgentEndpoint,
+          images: createAccountImagePort(session),
+          localEngine: getActiveIntentSenseLocalEngine(),
+          legacyLocalModelId: userConfig.getLocalModelId('intent'),
+          gapHistory,
+          msgs,
+          deletedMsgs,
+          getAiPrivacy: () => userConfig.getSettings().aiPrivacy,
+        },
+      ),
+      groupEvents: new GroupEventsService(
+        session,
+        userConfig.cacheDir(join('group_events', exportConfigId)),
+        {
+          preferences: sharedPreferencePersistence(
+            userConfig,
+            'groupEvents',
+            join(userConfig.cacheDir(join('group_events', exportConfigId)), 'config.json'),
+            ['groupOverrides'],
+          ),
+          resolveEndpoint: resolveAgentEndpoint,
+          gapHistory,
+          getAiPrivacy: () => userConfig.getSettings().aiPrivacy,
+        },
+      ),
+      avatarResource: new AvatarResourceService(session, resourcePlatform),
+      sysEmoji: new SysEmojiResourceService(session, resourcePlatform, () =>
+        sysEmojiDownload.root(),
+      ),
+      sysEmojiDownload,
+      marketEmoji: new MarketEmojiResourceService(session, resourcePlatform),
+      customEmoji: new CustomEmojiResourceService(session, resourcePlatform),
+      relatedEmoji: new RelatedEmojiResourceService(session, resourcePlatform),
+      memeSuggest: new MemeSuggestService(guardedNt, resolveOnlinePid),
+      fileResource: favoriteImportFiles,
+      mediaResource: new MediaResourceService(session, resourcePlatform),
+      composeImage: new ComposeImageService(session, resourcePlatform),
+      resourceCleanup: new ResourceCleanupService(session, resourcePlatform),
+      webQuery,
+      mail: new QQMailService(
+        guardedNt,
+        String(session.context.uin),
+        () => {
+          const record = accountConfig.getRecord();
+          return fullModeAllowed(target, session) && record?.qqOnline
+            ? (record.qqPid ?? null)
+            : null;
+        },
+        {
+          notificationsEnabled:
+            userConfig.getSetting('notificationEvents').mail.banner ||
+            userConfig.getSetting('notificationEvents').mail.system,
+          allowOnline: () => fullModeAllowed(target, session),
+          cooldownStore: autoOnlineCooldown,
+          circuitBreaker: autoOnlineBreaker,
+          deviceCookieStore: {
+            load: () => accountConfig.getMailDeviceCookies(),
+            save: (cookies) => accountConfig.setMailDeviceCookies(cookies),
+          },
+          stabilityWindowMs: DEFAULT_STARTUP_STABILITY_WINDOW_MS,
+          onNotice: (notice) => notifyMail(session, notice),
+          onRead: (mailIds) => webNotice(session, { kind: 'mail-read', mailIds }),
+          onAllRead: async (confirm) => {
+            const { markMailReminderRead } = await import('../mail_read_state');
+            await markMailReminderRead(session, confirm);
+          },
+        },
+      ),
+      groupAlbumMedia: new GroupAlbumMediaService(guardedNt, session, resolveOnlinePid),
+      gapHistory,
+      groupFile: new GroupFileService(
+        guardedNt,
+        session,
+        resolveOnlinePid,
+        (groupId) => groupInfo.operationContext(groupId),
+        join(
+          platform.appDataRoot(),
+          'config',
+          'accounts',
+          exportConfigId,
+          'group-file-transfers.json',
+        ),
+      ),
+      peerStats: new PeerStatsService(guardedNt, session, resolveOnlinePid),
+      peerDress: new PeerDressService(
+        guardedNt,
+        resolveOnlinePid,
+        () => accountConfig.onlineGeneration,
+        String(session.context.uin),
+      ),
+      profileExtras: new ProfileExtrasService(
+        guardedNt,
+        session.context.uin,
+        () => {
+          if (target.account !== session) throw new Error('账号已切换，请重新读取资料');
+          return resolveOnlinePid();
+        },
+        undefined,
+        webQuery,
+      ),
+      qqShow: new ChatQqShowService({
+        accountUin: String(session.context.uin),
+        generation: () => accountConfig.onlineGeneration,
+        chatEnabled: () => userConfig.getSetting('showChatQqShow'),
+        storePath: join(
+          platform.appDataRoot(),
+          'config',
+          'accounts',
+          exportConfigId,
+          'qqshow.json',
+        ),
+        ttlMinutes: () => userConfig.getSetting('qqShowCacheMinutes'),
+        isOnline: () => {
+          const record = accountConfig.getRecord();
+          return fullModeAllowed(target, session) && Boolean(record?.qqOnline && record.qqPid);
+        },
+        fetchShow: (uin) =>
+          new PeerStatsService(guardedNt, session, resolveOnlinePid).getQqShow(uin),
+      }),
+      showEmojiCatalog: createShowEmojiCatalog(),
+      customEmojiRecent: new CustomEmojiRecentService({
+        storePath: join(
+          platform.appDataRoot(),
+          'config',
+          'accounts',
+          exportConfigId,
+          'custom_emoji_recent.json',
+        ),
+      }),
+      chatImageOcr: new ChatImageOcrService(guardedNt, session, resolveOnlinePid),
+      flashTransfer: new FlashTransferService(guardedNt, session, resolveOnlinePid),
+      messageSend: new MessageSendService(
+        guardedNt,
+        session,
+        () => {
+          if (getAppContext().account !== session) throw new Error('账号已切换，请重新发送。');
+          return resolveOnlinePid();
+        },
+        // 商城表情包的密钥解析：发 mface 时把空 encryptKey 补上（同 getMarketPackKey）。
+        (packId) => emojiService.getMarketPackKey(packId).then((key) => key?.key ?? null),
+        async (message) => {
+          await gapHistory.retainForBatch([message]);
+          if (getAppContext().account !== session) return;
+          try {
+            if (
+              message.localSent &&
+              message.msgSeq &&
+              message.msgSeq !== '0' &&
+              message.conv &&
+              (message.kind === 'group' || message.ntSeqVerified === true)
+            ) {
+              const sendTimeSec = Number(message.sendTime);
+              const hostPlatform = nodeHostPlatform();
+              const sendOrigin = currentSendOrigin();
+              target.services?.deviceSources.recordBatch([
+                {
+                  kind: message.kind,
+                  conv: message.conv,
+                  msgSeq: message.msgSeq,
+                  msgRandom: message.msgRandom,
+                  isSelf: true,
+                  sentFromWeq: true,
+                  ...(hostPlatform ? { hostPlatform } : {}),
+                  ...(sendOrigin ? { sendOrigin } : {}),
+                  capturedAt:
+                    Number.isFinite(sendTimeSec) && sendTimeSec > 0
+                      ? sendTimeSec * 1000
+                      : Date.now(),
+                },
+              ]);
+            }
+          } catch {
+            // 来源索引为辅助元数据，写入失败不影响发消息主流程。
+          }
+          target.services?.unreadInfo.invalidateSent(message.kind, message.conv);
+          target.services?.qqClientSync?.sent(message);
+          dbEventBus.emit('roaming', {
+            session,
+            kind: message.kind,
+            conv: message.conv,
+            messages: [message],
+          } satisfies RoamingCacheChange);
+        },
+        () => accountConfig.getRecord()?.homeDress?.fontId,
+        () => userConfig.getSetting('defaultMessageFont') === 'account',
+        () => accountConfig.getRecord()?.homeDress?.bubbleId,
+        mediaDownload,
+        (groupId, uploadFile) => groupInfo.assertCanSend(groupId, uploadFile),
+        () => {
+          const { choice } = userConfig.getSetting('composerFont');
+          const dress = userConfig.getSharedPreference('dress');
+          const itemId = typeof choice === 'number' ? choice : dress.activeFont;
+          return itemId !== undefined && dress.installedFonts?.includes(itemId)
+            ? itemId
+            : undefined;
+        },
+        () => {
+          return (
+            developmentDressToolsEnabled() &&
+            userConfig.getSetting('composerFont').choice !== 'default'
+          );
+        },
+        () => emojiService.listSystemFaces(),
+        isLive ? (identity) => overviewStatistics()?.send(exportConfigId, identity) : undefined,
+        () =>
+          developmentDressToolsEnabled() && userConfig.getSetting('composerFont').size === 'mixed'
+            ? 'mixed'
+            : 'none',
+        (token, name, size, path) => favoriteImportFiles.rememberSentFile(token, name, size, path),
+        (entry) => gapHistory.retainSentFile(entry),
+        (input) => extractHostVideoCover(input),
+      ),
+      interaction: new InteractionService(guardedNt, session, resolveOnlinePid),
+      groupModeration: new GroupModerationService(
+        guardedNt,
+        resolveOnlinePid,
+        (action, groupId, uid, sequence, random) =>
+          groupInfo.assertOperation(action, groupId, uid, sequence, random),
+      ),
+      groupGift: new GroupGiftService(guardedNt, resolveOnlinePid),
+      locationShare: new LocationShareService(guardedNt, resolveOnlinePid),
+      accountWrite: new AccountWriteService(
+        guardedNt,
+        {
+          uin: session.context.uin,
+          selfUid: session.selfUid,
+          getBuddy: (uid) => session.buddies.getBuddy(uid),
+          listCategories: () => session.categories.listCategories(),
+          resolveRemarkGroupId: (uid) => resolveNonFriendRemarkGroupId(session, groupInfo, uid),
+          clientVersion: async () => {
+            const client = await resolveSsoClientSnapshot(guardedNt, platform, resolveOnlinePid(), {
+              uin: session.context.uin,
+              uid: session.selfUid,
+              guid: accountConfig.getRecord()?.guid ?? '',
+            });
+            if (!client.qqVersion) throw new Error('当前 QQ 版本信息不完整');
+            return client.qqVersion;
+          },
+        },
+        () => {
+          if (target.account !== session) throw new Error('账号已切换，请重新打开操作');
+          return resolveOnlinePid();
+        },
+      ),
+      flashTransferFiles: new FlashTransferFilesService(userConfig.cacheDir('flash')),
+      lbs: new LbsService(),
+    };
+    registerContactSpecialCareCachePath(target.services, {
+      uin: session.context.uin,
+      cacheFilePath: join(autoOnlineDir, `${exportConfigId}-special-care.json`),
+    });
+    registerDoubtFriendCachePath(target.services, {
+      uin: session.context.uin,
+      cacheFilePath: join(autoOnlineDir, `${exportConfigId}-doubt-friend.json`),
+    });
+    if (pendingWeqSends) {
+      target.services.messageSend.setSendAttemptObserver(({ kind, conv, random }) => {
+        const hostPlatform = nodeHostPlatform();
+        const sendOrigin = currentSendOrigin();
+        const attempt = pendingWeqSends.begin(kind, conv, random, { hostPlatform, sendOrigin });
+        return {
+          refresh: () => attempt.refresh(),
+          complete: (confirmed) => {
+            attempt.finish(confirmed?.random);
+            if (!confirmed || target.account !== session) return;
+            try {
+              target.services?.deviceSources.recordBatch([
+                {
+                  kind,
+                  conv,
+                  msgSeq: String(confirmed.seq),
+                  msgRandom: String(confirmed.random),
+                  isSelf: true,
+                  sentFromWeq: true,
+                  ...(hostPlatform ? { hostPlatform } : {}),
+                  ...(sendOrigin ? { sendOrigin } : {}),
+                  capturedAt: confirmed.timestamp > 0 ? confirmed.timestamp * 1000 : Date.now(),
+                },
+              ]);
+            } catch {
+              // 来源索引为辅助元数据，写入失败不影响发消息主流程。
+            }
+          },
+        };
+      });
+    }
+    target.services.contactDirectory = new ContactDirectoryRuntime(
+      target.services,
+      session,
+      userConfig.cacheDir(join('contacts', exportConfigId, session.context.uin)),
+      state.dbWatch,
+      () => fullModeAllowed(target, session) && Boolean(accountConfig.getRecord()?.qqOnline),
+      () => target.account === session,
+      exportConfigId,
+      undefined,
+      undefined,
+      platform.appDataRoot(),
+    );
+    target.services.contactDirectory.history.setAvatarReader(
+      async (url) => (await bootstrap.avatarCache.getLocal(url, 'avatar'))?.data ?? null,
+    );
+    deps.onUnreadReady?.(target.services.unreadInfo);
+    generatedSources = { agentLab: target.services.agentLab, assistant: target.services.assistant };
+    if (isLive) {
+      // Scheduled export manager — fires saved templates through the export
+      // manager on a single setTimeout wake. Per-account cache mirrors the
+      // export manager's isolation (see exportConfigId above).
+      const exportManager = target.services.exportManager;
+      target.scheduler = new (await import('@weq/service')).ExportScheduler(
+        userConfig.cacheDir(join('export', exportConfigId)),
+        {
+          taskManager: exportManager,
+          onCompletedBatch: (taskIds) =>
+            archiveScheduledExportBatch(
+              platform.appDataRoot(),
+              exportConfigId,
+              exportManager,
+              taskIds,
+            ),
+          isOnline: () => {
+            const r = accountConfig.getRecord();
+            return fullModeAllowed(target, session) && Boolean(r?.qqOnline && r?.qqPid);
+          },
+        },
+      );
+    }
+    // Persist credentials + metadata, keyed by data directory. Must run
+    // before the monitor starts so its patches land on an existing record.
+    deps.saveConfig();
+    void accountConfig.refreshDisplayName();
+    const mail = target.services.mail;
+    mail.startBackground({
+      notifications:
+        userConfig.getSetting('notificationEvents').mail.banner ||
+        userConfig.getSetting('notificationEvents').mail.system,
+      showUnread: accountConfig.getRecord()?.mailShowUnread ?? true,
+      pollIntervalMinutes: accountConfig.getRecord()?.mailPollIntervalMinutes,
+    });
+
+    // 后台登录/pid 监视器实时检查本来源有效运行态，包含自动策略和显式手动请求；
+    // 凭据采集在下次轮询生效，不用重新打开账号，也不能复用已失活的会话。
+    let lastOnlinePid: number | null = null;
+    state.accountMonitor = new AccountMonitorService(
+      session,
+      guardedPlatform,
+      accountConfig,
+      () => fullModeAllowed(target, session),
+      bootstrap.attachHook,
+      // 首次抓到快照时准备 QQ 同款装扮资源（仅在线账号，避免覆写静态备份的装扮选择）。
+      isLive
+        ? async (dress) => {
+            await dressInstall.syncFromQq(dress);
+            // 同步可能晚于换号，不能让旧来源通知新窗口刷新。
+            if (target.account === session) emitDressChanged();
+          }
+        : undefined,
+      () => {
+        if (isLive) {
+          if (target.account !== session) return;
+          if (platform.kind === 'darwin') {
+            state.signerWarmup = warmupSelectedSigner(
+              platform,
+              session.context.uin,
+              () => target.account === session && fullModeAllowed(target, session),
+            );
+          }
+        }
+        startupScheduler.schedule(
+          'online-status-prime',
+          DEFAULT_STARTUP_STABILITY_WINDOW_MS,
+          async () => {
+            if (target.account !== session || !fullModeAllowed(target, session)) return;
+            try {
+              await target.services?.onlineStatus.primeOnlineStatusList();
+            } catch (error) {
+              logger.warn('批量在线状态预查询失败', {
+                event: 'online-status-list-prime-failed',
+                ...logErrorContext(error),
+              });
+            }
+          },
+        );
+        accountEventBus.emit('onlineCredentialsReady', { at: Date.now() });
+        mail.credentialsAvailable();
+        if (isLive) {
+          if (target.account === session) target.services?.unreadInfo.flushDeferredReports();
+          startAccountOneBot(target, session);
+        }
+      },
+      () => accountEventBus.emit('groupJoinEffectsChanged'),
+      (pid, clientKey) =>
+        runWithOnlineRequestOrigin('auto', () => webQuery.primeSkey(pid, clientKey)).then(() => {
+          if (target.account === session) state.vipBadge?.webCredentialsReady();
+        }),
+      () => {
+        const mode = userConfig.getSetting('qqCapabilityMode');
+        return (
+          (mode === 'read-only' || mode === 'local') &&
+          userConfig.getSetting('ptLoginCredentialsEnabled')
+        );
+      },
+      (pid) =>
+        runWithOnlineRequestOrigin('auto', () => webQuery.primeSkey(pid)).then(() => {
+          if (target.account === session) state.vipBadge?.webCredentialsReady();
+        }),
+      webQuery.credentialProvider,
+      {
+        ...(isLive
+          ? {
+              autoHomeDress: () => backgroundProfileReadAllowed(target, session),
+              onHomeDressUpdated: () => {
+                if (target.account === session) {
+                  accountEventBus.emit('homeDressChanged', { at: Date.now() });
+                  emitDressChanged();
+                }
+              },
+            }
+          : {}),
+        cooldownStore: autoOnlineCooldown,
+        stabilityWindowMs: DEFAULT_STARTUP_STABILITY_WINDOW_MS,
+        circuitBreaker: autoOnlineBreaker,
+        onOnlineChanged: (online, pid) => {
+          if (!online || (lastOnlinePid !== null && pid !== lastOnlinePid)) {
+            startupScheduler.cancelAll();
+          }
+          lastOnlinePid = online ? pid : null;
+        },
+      },
+    );
+    state.accountMonitor.start();
+
+    // 顶栏会员优先复用最近的结论，过期后才按当前账号的在线设置刷新。
+    state.vipBadge = new VipBadgeService(
+      String(session.context.uin),
+      guardedNt,
+      accountConfig,
+      () => {
+        const readyPid = state.accountMonitor?.credentialsReadyPid;
+        if (readyPid) return readyPid;
+        const record = accountConfig.getRecord();
+        const mode = userConfig.getSetting('qqCapabilityMode');
+        return (mode === 'read-only' || mode === 'local') &&
+          userConfig.getSetting('ptLoginCredentialsEnabled') &&
+          record?.qqOnline
+          ? (record.qqPid ?? null)
+          : null;
+      },
+      (handler) => {
+        accountEventBus.on('onlineCredentialsReady', handler);
+        return () => accountEventBus.off('onlineCredentialsReady', handler);
+      },
+      () => accountEventBus.emit('vipChanged', { at: Date.now() }),
+      () => profileOnlineReadAllowed(target, session),
+      webQuery.credentialProvider,
+      {
+        autoRefresh: () => backgroundProfileReadAllowed(target, session),
+        cooldownStore: autoOnlineCooldown,
+        stabilityWindowMs: DEFAULT_STARTUP_STABILITY_WINDOW_MS,
+      },
+    );
+    state.vipBadge.start();
+
+    logger.info(isLive ? 'opened account session' : 'opened static account session', {
+      event: isLive ? 'open-account-success' : 'open-static-account-success',
+      dataSource: deps.dataSource,
+      durationMs: Math.round(performance.now() - deps.openedAt),
+      accountUin: session.context.uin,
+      ...deps.logFields,
+    });
+    if (isLive) overviewStatistics()?.startSource(exportConfigId);
+
+    // Watch this account's nt_msg.db only when 实时消息 is enabled. Toggling
+    // it later is handled live by `applyRealtime` (no re-open needed).
+    if (userConfig.getSetting('realtimeEnabled')) {
+      mountDbWatch(session);
+    }
+    if (target.services && target.bootstrap) {
+      autoOcrController.start(session, target.services, target.bootstrap, resourcePlatform);
+    }
+    // SSE 推送监听同一份 nt_msg.db，随账号打开按配置启动/停用。
+    void target.applySsePush(userConfig.getSetting('ssePush'));
+    // 群关键词提醒同样监听 nt_msg.db，但与 SSE 无关 —— 只要账号打开就挂上，
+    // SSE 未开启也要提醒（产品要求）。
+    void target.applyGroupKeyword(accountConfig.getGroupKeywordRules());
+
+    if (isLive) {
+      // Warm the local search index in the background (never blocks the UI):
+      // messages that arrived while WeQ was closed are caught up here, so the
+      // index is already fresh when the user runs their first search.
+      const searchService = target.services?.unifiedSearch;
+      if (searchService) {
+        void searchService.ensureIndexes().catch((error) => {
+          logger.error('failed to warm search index on account open', {
+            event: 'search-index-warm-failed',
+            ...logErrorContext(error),
+          });
+        });
+      }
+    }
+
+    // 年度报告的可用年份在打开账号时扫好（在线与静态账号同口径、同缓存）。
+    const annualReport = target.services?.annualReport;
+    if (annualReport) {
+      void annualReport.getAvailableYears().catch((error) => {
+        logger.error('failed to warm annual report years on account open', {
+          event: 'annual-report-years-warm-failed',
+          ...logErrorContext(error),
+        });
+      });
+    }
+
+    if (isLive) {
+      // 年度报告第一页派生索引仅给活账号建，不向静态备份目录写入 DDL。
+      warmAnnualReportIndex(target, session, platform);
+    }
+
+    // MCP server is account-bound (live and static accounts alike).
+    startConfiguredMcp();
+
+    if (isLive) {
+      startAccountOneBot(target, session);
+
+      // WeQ 助手 is account-bound too: ensure the fabricated conversation exists
+      // + start the loopback server when enabled. Live toggling → applyWeqAssistant.
+      const weq = userConfig.getSetting('weqAssistant');
+      if (weq.enabled) {
+        void target.applyWeqAssistant(weq).catch((error) => {
+          logger.error('failed to start weq assistant on account open', {
+            event: 'weq-start-failed',
+            port: weq.port,
+            ...logErrorContext(error),
+          });
+        });
+      }
+    }
+  };
+
   const ctx: AppContext = {
     platform,
     bootstrap,
@@ -2471,57 +4244,16 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       if (!base) throw new Error('原生组件尚未就绪');
       const platform = base;
       if (qqDatabaseReadOnly()) applyNativeQqReadOnly(platform, userConfig, true, metadata.dataDir);
-      cancelAnnualReportWarmup();
-      invalidateAccountTools(this.account);
-      cancelAssistantRuns();
-      this.services?.assistant.cancelPendingTitles();
-      this.scheduler?.stop();
-      this.scheduler = null;
-      logger.info('opening account session', {
-        event: 'open-account-start',
-        accountUin: accountCtx.uin,
-        dataDir: metadata.dataDir ?? null,
+      const readerSeq = await teardownAccountSession(this, {
+        mode: 'switch',
+        beforeTeardown: () => {
+          logger.info('opening account session', {
+            event: 'open-account-start',
+            accountUin: accountCtx.uin,
+            dataDir: metadata.dataDir ?? null,
+          });
+        },
       });
-      state.dbHealthCheckSeq += 1;
-      state.startupScheduler?.cancelAll();
-      state.startupScheduler = null;
-      const readerSeq = state.dbHealthCheckSeq;
-      state.messageReader.guard = undefined;
-      state.messageReader.path = undefined;
-      state.messageReader.hookOptions = undefined;
-      state.accountMonitor?.stop();
-      state.accountMonitor = null;
-      stopVipBadge();
-      stopAccountMessageWatches();
-      await shutdownAccountOneBot(this);
-      const previousUin = this.account?.context.uin;
-      void stopMcpServer();
-      setWeqStats(null); // drop the 群数据周报 snapshot so it can't leak across accounts
-      clearClosedAccountMutualMarkCache(previousUin);
-      void disposeExternalMcp();
-      this.services?.roamingBackfill.dispose();
-      void this.services?.favoriteEmojiImport.dispose();
-      this.services?.mail.dispose();
-      this.services?.annualReport.dispose();
-      this.services?.unifiedSearch.dispose();
-      this.services?.mediaResource?.dispose();
-      this.services?.mediaPredownload?.dispose();
-      await this.services?.agentLab.close();
-      await this.services?.unreadInfo.dispose();
-      await this.services?.qqClientSync?.dispose();
-      await this.services?.sentVoiceTranscripts?.dispose();
-      await this.services?.antiRecall.dispose();
-      this.services?.inputStatus.dispose();
-      this.services?.reactionEvents.dispose();
-      this.services?.deviceSources.dispose();
-      this.services?.interactionBadges.dispose();
-      await waitForUnreadWrites();
-      this.services?.groupInfo.closeInvitationIndexStore?.();
-      await this.services?.contactDirectory?.dispose();
-      this.account?.dispose();
-      this.account = null;
-      releaseClosedAccountAndroidIdentity(previousUin);
-      autoOcrController.dispose();
       // 日常查询出现疑似损坏时才复查该库，忽略打开期间和已结束会话的回调。
       // 日常读取自动尝试无损访问路径；跳过区间与表只由导出任务按次询问。
       const dbTolerance = new DbToleranceService();
@@ -2625,1562 +4357,23 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       updateRuntimeDiagnostics('dataSource', 'local-qq');
       this.accountIsAndroidBackup = false;
       const accountConfig = new AccountConfigService(session, platform.appDataRoot(), userConfig);
-      // Per-account export cache: tasks + outputs must NOT leak across accounts.
-      // Keyed by the same (uin, dataDir) id the account record uses.
-      const resolveOnlinePid = (): number => {
-        if (isStartupSafeMode()) throw new Error('安全模式下暂停 QQ 在线能力，请正常重启后重试。');
-        if (!fullModeAllowed(this, session))
-          throw new Error(
-            '当前未启用 QQ 在线能力，请在「设置 → QQ → 能力档位」切换为在线模式或完整模式后重试。',
-          );
-        const record = accountConfig.getRecord();
-        if (!record?.qqOnline || !record.qqPid) {
-          throw new Error('当前账号未登录本机 QQ，无法获取在线资源。');
-        }
-        return record.qqPid;
-      };
-      const autoOnlineDir = userConfig.cacheDir('auto-online');
-      const autoOnlineCooldown = new AutoOnlineCooldownStore({
-        filePath: join(autoOnlineDir, `${exportConfigId}-cooldown.json`),
-        uin: session.context.uin,
-      });
-      const autoOnlineBreaker = new AutoOnlineCircuitBreaker({
-        filePath: join(autoOnlineDir, `${exportConfigId}-breaker.json`),
-        uin: session.context.uin,
-      });
-      const startupScheduler = new StabilityWindowScheduler();
-      state.startupScheduler = startupScheduler;
-      const guardedNt = wrapNativeWithAutoCircuitBreaker(
-        platform.native.ntHelper,
-        autoOnlineBreaker,
-        () => accountConfig.getRecord()?.qqPid ?? null,
-      );
-      const guardedPlatform: Platform = {
-        ...platform,
-        native: { ...platform.native, ntHelper: guardedNt },
-      };
-      // Shared media download service — also injected into the export manager so
-      // 媒体补全 reuses the same rkey-backed CDN download + on-disk cache.
-      const mediaDownload = new MediaDownloadService(
-        accountConfig,
-        // Honour the custom 缓存路径 override (设置 → 账号信息). Applied at
-        // account-open time; changing it takes effect on the next 进入.
-        userConfig.cacheDir('media'),
-        // 本机 rkey 不可用（无在线 QQ / 已过期）时回退到外部 rkey 服务器。
-        bootstrap.externalRkey,
-        () => fullModeAllowed(this, session),
-      );
-      // 识别结果缓存（内容寻址，`<缓存根>/ocr/`）：灯箱 / MCP / 导出共用同一份实例。
-      // 刻意不进「清理缓存」白名单 —— 过期图片的结果清掉就再也拿不回来了（见
-      // `docs/develop/ocr-cache-plan-20261016.md`）。
-      const ocrCache = ocrCacheFor(userConfig.cacheDir('ocr'));
-      // OIDB-backed video / file download URL resolver (needs the online QQ pid);
-      // injected into the export manager for 视频 / 文件 媒体补全.
-      const mediaUrl = new MediaUrlService(guardedNt, session, resolveOnlinePid);
-      // 导出阶段的在线图片识字：同一个 0xe07_0 链路（服务端自己去取图），只是要
-      // 批量复用一条 rkey，所以单独包一层（见 main/ocr/online.ts）。
-      const onlineOcr = new OnlineImageOcr(
-        new ChatImageOcrService(guardedNt, session, resolveOnlinePid),
-      );
-      // QQ 空间 Web 查询（说说 / 相册）—— 也注入进导出管理器，供「好友空间导出」
-      // 翻页拉说说。需在线 QQ 凭证；离线时 fetchMsgList 会抛错（前端已先拦截）。
-      // 登录时顺带收的 Web 票据（vip / qzone）直接 seed：第一次 cgi 不用等 hook；
-      // cgi 判它失效时顺手把落盘那份删掉。
-      const webQuery = new WebQueryService(
-        guardedNt,
+      await createAccountServices('live', {
+        ctx: this,
         session,
-        resolveOnlinePid,
-        accountConfig.getRecord()?.loginPskey,
-        (domain) => accountConfig.clearLoginPskey(domain),
-        {
-          onlineGeneration: () => accountConfig.onlineGeneration,
-          getCapabilityMode: () => userConfig.getSetting('qqCapabilityMode'),
-          isPtLoginEnabled: () => userConfig.getSetting('ptLoginCredentialsEnabled'),
-          resolveClientKey: () => accountConfig.getRecord()?.clientKey,
-          resolvePid: () => {
-            const record = accountConfig.getRecord();
-            return record?.qqOnline ? (record.qqPid ?? 0) : 0;
-          },
-          circuitBreaker: autoOnlineBreaker,
-        },
-      );
-      // Shared instances also fed to the export manager's ChatLab deps (name /
-      // role / profile resolution), so they're built before the services object.
-      const groupInfo = new GroupInfoService(session, {
-        nt: guardedNt,
-        resolvePid: resolveOnlinePid,
-      });
-      groupInfo.setInvitationIndexStore(
-        new GroupInvitationIndexStore(
-          resolveGroupInvitationIndexPath({
-            uin: session.context.uin,
-            configId: exportConfigId,
-            msgDbPath: session.msgDbPath,
-            groupNotifyDbPath: session.groupMembers.dbPath,
-            cacheRoot: userConfig.cacheBaseDir(),
-          }),
-        ),
-      );
-      const confirmedOverlay = new ConfirmedFieldOverlay({
-        filePath: join(userConfig.cacheDir('confirmed-overlays'), `${exportConfigId}.json`),
-        legacyRemarkPath: join(userConfig.cacheDir('remark-overrides'), `${exportConfigId}.json`),
-      });
-      groupInfo.setConfirmedOverlay(confirmedOverlay);
-      groupInfo.setWebQueryService(webQuery);
-      groupInfo.setOperationGuard(() => {
-        if (this.account !== session) throw new Error('账号或数据源已切换，请重新操作');
-      });
-      groupInfo.onMemberRolesChanged = (groupId) => {
-        if (this.account === session)
-          dbEventBus.emit('group-info-changed', { at: Date.now(), groupCode: String(groupId) });
-      };
-      const profile = new ProfileService(
-        session,
-        {
-          nt: guardedNt,
-          resolvePid: resolveOnlinePid,
-        },
-        { confirmedOverlay },
-      );
-      // 收藏服务：网络优先(微云 collector)、拿不到 p_skey 回退 collection.db。
-      // 既进 services，又喂给导出管理器的收藏拉取 dep（拍平投影）。
-      const collectionSvc = new CollectionService(
-        guardedNt,
-        session,
-        resolveOnlinePid,
-        userConfig.cacheDir(join('collection-history', exportConfigId)),
-        webQuery.credentialProvider,
-      );
-      // 红包领取明细：查详情要在线注入（hook 发包），p_skey 按域缓存在服务里。
-      const redbagSvc = new RedBagService(
-        guardedNt,
-        session,
-        resolveOnlinePid,
-        webQuery.credentialProvider,
-      );
-      // 个性装扮：新架构（cache/config 分离）。
-      // 1. 迁移旧数据（如果存在旧 manifest.json）。
-      const legacyDressDir = userConfig.cacheDir(join('dress', exportConfigId));
-      const dressConfigDir = userConfig.sharedAppearanceDir();
-      const sharedDressCache = userConfig.cacheDir('dress_shared');
-      migrateDressData(
-        legacyDressDir,
-        sharedDressCache,
-        new DressConfigService(join(platform.appDataRoot(), 'config', 'accounts', exportConfigId)),
-      );
-      userConfig.migrateSharedAccountPreferences(exportConfigId);
-      // 2. 创建新的装扮服务。
-      const dressInstall = createDressService(
-        guardedNt,
-        guardedNt,
-        dressConfigDir,
-        sharedDressCache,
-        resolveOnlinePid,
-        sharedPreferencePersistence(userConfig, 'dress'),
-      );
-      // 3. 升级后的自愈：缓存里的字体产物若是旧转换链产出的（彩色表 / 炫彩帧都是新
-      //    加的），后台就地重新派生一遍（走本地已缓存的原始 zip，完全离线）。
-      //    不 await —— 旧产物照样能渲染，重做完了推一次清单前端自己换。
-      void dressInstall.refreshDerived().then((refreshed) => {
-        if (refreshed > 0) emitDressChanged();
-        // 4. 全量字体体检：「已装」清单之外的那些产物（别的账号 / 逐条消息 / 导出留下的）
-        //    同样会被渲染，所以把 `fonts/` 目录整体按当前转换链对一遍版本，落后的就地
-        //    重解（离线优先）。每次发版后第一次开账号跑一遍，完成后写 `fonts/.sweep.json`
-        //    去重；同样不 await —— 旧产物照样能渲染。
-        return dressInstall.sweepFontCache().then((repaired) => {
-          if (repaired > 0) emitDressChanged();
-        });
-      });
-      // Built before the services literal so AgentLab can reuse the same media
-      // pipeline (媒体寻址 + rkey 补全) for 表情包/语音.
-      const fileSearch = new FileSearchService(session, platform);
-      // 克隆和助手共用宿主 API 账本，对话仍按账号保存。
-      const agentlabRoot = userConfig.cacheDir(join('agentlab', exportConfigId));
-      const tokenUsage = bootstrap.apiUsage;
-      const conversations = new ConversationStore(join(agentlabRoot, 'conversations.json'));
-      const resolveAgentEndpoint = (
-        ref: import('@weq/agentlab').AgentLabModelSelection,
-        capability?: import('@weq/agentlab').AgentLabModelCapability,
-      ) => ({
-        ...bootstrap.agentLabConfig.resolveEndpoint(ref, capability),
-        onUsage: (u: import('@weq/agentlab').AgentLabUsage) =>
-          tokenUsage.record({
-            ...u,
-            ts: u.startedAt ?? Date.now(),
-            scope: u.feature ?? 'other',
-          }),
-      });
-      // 删除记录：哪些消息是 WeQ 删的 + 原始 40011/40012（恢复用），按账号落盘。
-      const deletedMsgs = new DeletedMsgStore(
-        join(userConfig.cacheDir(join('deleted', exportConfigId)), 'deleted.json'),
-      );
-      // 防撤回 service：既装 trigger，又是「读 weq_recall_log」的入口。先建好，
-      // 供 MsgService 给消息打「撤回」标（明文直显 + 撤回者），同时进 services。
-      const antiRecall: AntiRecallService = new AntiRecallService(
-        session,
-        platform,
-        join(userConfig.cacheDir(join('anti_recall', exportConfigId)), 'config.json'),
-        {
-          archivePath: join(
-            userConfig.cacheDir(join('anti_recall', exportConfigId)),
-            'retained.db',
-          ),
-          onStorageOptimization: storageOptimizationTasks.observer({
-            label: '防撤回留存',
-            scope: accountTaskScope,
-            archiveRoot: platform.appDataRoot(),
-          }),
-          messageWatch: state.liveMessageObservers.consumer(
-            session,
-            () => antiRecall.protection().enabled,
-          ),
-          hookOptions: state.messageReader.hookOptions,
-          onArchiveChanged: (message) => {
-            if (getAppContext().account !== session) return;
-            this.services?.unreadInfo.invalidateRecall(message.kind, message.conv);
-            dbEventBus.emit('roaming', {
-              session,
-              kind: message.kind,
-              conv: message.conv,
-              messages: [message],
-              ...(this.services?.qqClientSync?.isLiveEnabled() ? { recallPatch: true } : {}),
-            } satisfies RoamingCacheChange);
-          },
-          onRecall: (event) => notifyRecall(session, event),
-          onObservedRecall: (event) => observeInteractionRecall(session, event),
-          notificationsEnabled: () => recallNotificationsEnabled(userConfig),
-          hasNotificationTargets: (config) =>
-            hasRecallNotificationCandidates(
-              recallNotificationRecords(exportConfigId),
-              config.notifyTargets,
-            ),
-          shouldNotify: (event, config) =>
-            shouldNotifyRecall(session, exportConfigId, event, config.notifyTargets),
-          preferences: sharedPreferencePersistence(
-            userConfig,
-            'antiRecall',
-            join(userConfig.cacheDir(join('anti_recall', exportConfigId)), 'config.json'),
-            ['enabled', 'method', 'mode', 'targets', 'notifyTargets'],
-          ),
-        },
-      );
-      // 打开账号就挂上撤回记录监听（拦到新撤回时按会话开关弹系统通知）。
-      state.activeAntiRecall = antiRecall;
-      antiRecall.startMonitor();
-      // 商城表情：一个实例同时供 `emoji` 服务字段与 exportManager 的 marketpack
-      // 解密下载依赖复用（避免两处各建一个、密钥/详情缓存不共享）。
-      const emojiService = new EmojiService(
-        session,
-        platform,
-        {
-          nt: guardedNt,
-          resolvePid: resolveOnlinePid,
-        },
-        userConfig.cacheDir(join('favorite-emoji', exportConfigId)),
-        userConfig.cacheDir('sysemoji'),
-      );
-      const favoriteImportFiles = new FileResourceService(
-        session,
-        platform,
-        join(platform.appDataRoot(), 'config', 'accounts', exportConfigId, 'sent_files.json'),
-      );
-      // 内置表情补全：QQ 的 EmojiSystermResource 目录缺失时按需下 CDN 资源包。
-      // 表情全账号通用，所以缓存不按账号分目录；资源浏览器与 weq-asset 协议
-      // 都把它当作 QQ 目录之后的第二个查找根。
-      const sysEmojiDownload = new SysEmojiDownloadService(
-        session,
-        platform,
-        userConfig.cacheDir('sysemoji'),
-        async (faceId) => {
-          if (!fullModeAllowed(this, session)) return undefined;
-          const item = await emojiService.onlineSystemFace(faceId);
-          if (!item) return null;
-          return { id: item.qSid, staticUrl: item.url ?? '', apngUrl: item.advUrl ?? '' };
-        },
-        emojiService,
-      );
-      // 漫游消息缓存：聊天页「缺失消息」与导出「消息补全」共用同一实例 / 同一库，
-      // 先建好再喂给 exportManager 的 messageBackfill dep（缓存命中 / 拉取复用）。
-      const forwardMsgs = new ForwardMsgService(session, guardedNt, resolveOnlinePid);
-      const gapHistory = new GapHistoryService(
-        guardedNt,
-        session,
-        () => {
-          if (!fullModeAllowed(this, session))
-            throw new Error('当前未启用 QQ 在线能力，已停止漫游请求。');
-          return resolveOnlinePid();
-        },
-        join(userConfig.cacheDir('roam-msg'), `${session.context.uin}.v2.db`),
-        deletedMsgs,
-        antiRecall.archive,
-        storageOptimizationTasks.observer({
-          label: '漫游消息缓存',
-          scope: accountTaskScope,
-          archiveRoot: platform.appDataRoot(),
-        }),
-      );
-      groupInfo.setAnalysisCache(gapHistory);
-      const guildDirect = new GuildDirectService(session);
-      const msgs = new MsgService(
-        session,
-        deletedMsgs,
-        antiRecall,
-        undefined,
-        undefined,
-        undefined,
-        (conv) => gapHistory.cachedTimeline('c2c', conv, 0, 0, 200, true),
-      );
-      const [roamingBackfill] = await Promise.all([
-        createRoamingBackfill(userConfig, session, accountConfig, exportConfigId, msgs, gapHistory),
-        dressInstall.prepareMessageRendering(),
-      ]);
-      // 只捕获本账号的服务，不在查询时读取可能已切号的 this.services。
-      const contentSearch = new ContentSearchStore(
-        join(userConfig.cacheDir(join('content-search', exportConfigId)), 'observed.json'),
-      );
-      let generatedSources: GeneratedSearchSources | undefined;
-      const proxyReactions = new GroupReactionWatch(
-        (group, seqs) => session.groupMsgs.listReactionStates(group, seqs),
-        () => this.account === session,
-      );
-      const pendingWeqSends = new PendingWeqSendTracker();
-      const qqClientSync = new AccountQqSync({
-        antiRecall,
-        root: qqSyncRoot,
-        path: join(
-          platform.appDataRoot(),
-          'config',
-          'accounts',
-          exportConfigId,
-          'qq-client-sync.json',
-        ),
-        session,
-        nt: platform.native.ntHelper,
-        proxyEnabled: () => {
-          const override = userConfig.getSessionCapabilityModeOverride();
-          if (override !== null && override !== 'complete') return false;
-          return isQqSyncProxyEnabled(qqSyncRoot);
-        },
-        enabled: () =>
-          this.account === session && userConfig.getSetting('qqCapabilityMode') === 'complete',
-        liveEnabled: () =>
-          this.account === session && userConfig.getSetting('qqCapabilityMode') === 'complete',
-        allowLiveMessage: (row) => !deletedMsgs.isHiddenCached(row),
-        onLiveDeviceSources: (sources) => {
-          if (this.account !== session) return;
-          this.services?.deviceSources.recordBatch(pendingWeqSends.enrich(sources));
-        },
-        onLiveMessages: (messages) => {
-          if (this.account !== session) return;
-          const nowMs = Date.now();
-          const deviceStore = this.services?.deviceSources;
-          for (const row of messages) {
-            if (row.senderUid !== session.selfUid) continue;
-            const pendingMeta = pendingWeqSends.match(row.kind, row.conv, row.msgRandom, nowMs);
-            if (pendingMeta) {
-              const merged = mergeDeviceSourceWire(row.deviceSource, pendingMeta);
-              if (merged) row.deviceSource = merged;
-              row.sentFromWeq = true;
-              continue;
-            }
-            if (!row.sentFromWeq && deviceStore && row.msgSeq && row.msgSeq !== '0') {
-              const stored = deviceStore.getForMessage(row.kind, row.conv, row.msgSeq);
-              if (stored) {
-                const merged = mergeDeviceSourceWire(row.deviceSource, toDeviceSourceWire(stored));
-                if (merged) row.deviceSource = merged;
-                if (stored.sentFromWeq) row.sentFromWeq = true;
-              }
-            }
-          }
-          const incoming = messages.filter((row) => row.senderUid !== session.selfUid);
-          const statistics = overviewStatistics();
-          if (statistics) {
-            const self = { uid: session.selfUid, uin: session.context.uin };
-            const at = Date.now();
-            for (const row of incoming) statistics.receive(exportConfigId, self, row, at);
-          }
-          state.groupKeyword?.observeLiveText(incoming);
-          const byConversation = new Map<string, LiveMessage[]>();
-          for (const row of messages) {
-            const key = `${row.kind}:${row.conv}`;
-            const rows = byConversation.get(key);
-            if (rows) rows.push(row);
-            else byConversation.set(key, [row]);
-          }
-          const liveMessageAt = Date.now();
-          for (const rows of byConversation.values()) {
-            const { kind, conv, livePeer } = rows[rows.length - 1]!;
-            const incomingRows = rows.filter((row) => row.senderUid !== session.selfUid);
-            if (kind === 'c2c' && incomingRows.length) {
-              for (const row of incomingRows) {
-                const sendTimeSec = Number(row.sendTime);
-                this.services?.inputStatus.observeIncomingMessage(conv, liveMessageAt, {
-                  sendTimeMs:
-                    Number.isFinite(sendTimeSec) && sendTimeSec > 0
-                      ? sendTimeSec >= 1e12
-                        ? Math.floor(sendTimeSec)
-                        : Math.floor(sendTimeSec * 1000)
-                      : undefined,
-                  msgRandom: row.msgRandom,
-                });
-              }
-              tryGetHost()?.dismissSystemNotification?.(inputNotificationKey(exportConfigId, conv));
-            }
-            this.services?.unreadInfo.observeLiveUnread(
-              { chatType: kind === 'group' ? 2 : 1, uid: conv },
-              incomingRows.map((row) => row.msgSeq),
-            );
-            dbEventBus.emit('roaming', {
-              session,
-              kind,
-              conv,
-              messages: rows.map(({ livePeer: _livePeer, ...row }) => row),
-              live: true,
-              livePeer,
-            } satisfies RoamingCacheChange);
-          }
-          if (incoming.length && dbEventBus.listenerCount('live-message-notice')) {
-            dbEventBus.emit('live-message-notice', {
-              session,
-              observedAt: Date.now(),
-              messages: incoming.map((row) => ({
-                row,
-                groupKeyword: state.groupKeyword?.matchObservedLiveText(row),
-              })),
-            } satisfies LiveMessageNoticeBatch);
-          }
-        },
-        onLiveUpdates: ({ reads, groups, joins, reactions, interactions, business }) => {
-          if (this.account !== session) return;
-          if (joins?.length) groupInfo.observeJoins(joins);
-          this.services?.unreadInfo.observeProxyReads(reads);
-          if (reads.length) {
-            tryGetHost()?.dismissReadSystemNotifications?.(
-              {
-                expectedAccountUin: String(session.context.uin),
-                expectedAccountConfigId: exportConfigId,
-              },
-              reads.map(({ chatType, uid, sequence }) => ({
-                chatType,
-                uid,
-                readSeq: sequence,
-              })),
-            );
-          }
-          this.services?.interactionBadges.observeProxyConversations(interactions);
-          for (const reaction of reactions) {
-            proxyReactions.observe(reaction.groupCode, reaction.sequence);
-            if (!reaction.code) continue;
-            void recordLiveReaction(session, this.services, reaction);
-          }
-          const at = Date.now();
-          for (const { groupCode, directory } of groups) {
-            groupInfo.invalidateOperationState(groupCode);
-            dbEventBus.emit('group-info-changed', { at, groupCode, directory });
-          }
-          const clientPrefs = userConfig.getSharedPreference('client');
-          const showTypingBadge = clientPrefs.showTypingBadge ?? preferenceDefaults.showTypingBadge;
-          const showInputStatusEvents =
-            clientPrefs.showInputStatusEvents ?? preferenceDefaults.showInputStatusEvents;
-          const recordBadge =
-            showTypingBadge &&
-            (showInputStatusEvents === 'unsent' || showInputStatusEvents === 'all');
-          invalidateDoubtFriendCacheForLiveBusiness(this.services, business);
-          for (const event of business) {
-            if (event.kind === 'group-mute') {
-              groupInfo.invalidateOperationState(event.groupCode);
-              continue;
-            }
-            if (event.kind !== 'input-status') continue;
-            try {
-              this.services?.inputStatus.observe(event, at, recordBadge);
-            } catch (error) {
-              console.warn('[input-status] 无法处理输入状态', error);
-            }
-          }
-          if (business.length)
-            dbEventBus.emit('qq-live-business', session, {
-              events: business,
-            } satisfies QqLiveBusinessBatch);
-        },
-        onLiveConnected: () => {
-          if (this.account === session) this.services?.unreadInfo.flushDeferredReports();
-        },
-        onLiveClosed: () => {
-          proxyReactions.clearPending();
-          if (this.account === session) {
-            this.services?.unreadInfo.clearProxyReads();
-            this.services?.interactionBadges.clearProxyConversations();
-            state.groupKeyword?.clearProxyMatches();
-            dbEventBus.emit('qq-live-business', session, {
-              disconnected: true,
-            } satisfies QqLiveBusinessBatch);
-          }
-        },
-        current: () => {
-          const record = accountConfig.getRecord();
-          return this.account === session &&
-            !this.accountIsStatic &&
-            fullModeAllowed(this, session) &&
-            record?.qqOnline &&
-            record.qqPid &&
-            record.session?.pid === record.qqPid &&
-            record.session.d2Key
-            ? { pid: record.qqPid, key: record.session.d2Key }
-            : null;
-        },
-      });
-      const unifiedSearch = new UnifiedSearchService(session, {
-        searchMessageStates: (kind, conv, rows) => msgs.searchMessageStates(kind, conv, rows),
-        searchContent: (category, keyword, limit, offset) =>
-          searchAccountContent(
-            contentSearch,
-            guildDirect,
-            category,
-            keyword,
-            limit,
-            offset,
-            String(session.context.uin),
-          ),
-        searchCollections: (keyword, limit, offset) =>
-          collectionSvc.searchLocal(keyword, limit, offset),
-        generatedSources: () => generatedSources,
-        // 只读复用 QQ 搜索库；校验与交互查询在独立 worker 中运行。
-        dataDir: userConfig.cacheDir(join('search-index', exportConfigId)),
-        nt: platform.native.ntHelper,
-        sourceSearchQuery: createSourceSearchQuery(),
-        retireSearchIndex: createSearchIndexRetirement(
-          userConfig.cacheDir(join('search-index', exportConfigId)),
-        ),
-      });
-      this.services = {
-        qqClientSync,
-        proxyReactions,
-        msgs,
-        sentVoiceTranscripts: new SentVoiceTranscripts(
-          join(
-            platform.appDataRoot(),
-            'config',
-            'accounts',
-            exportConfigId,
-            'sent-voice-transcripts.json',
-          ),
-          msgs,
-          session.selfUid ?? '',
-          () => this.account === session,
-        ),
-        roamingBackfill,
-        inputStatus: new InputStatusStore(
-          join(platform.appDataRoot(), 'config', 'accounts', exportConfigId, 'input-status.sqlite'),
-        ),
-        reactionEvents: new ReactionEventStore(
-          join(
-            platform.appDataRoot(),
-            'config',
-            'accounts',
-            exportConfigId,
-            'reaction-events.sqlite',
-          ),
-          {
-            onStorageOptimization: storageOptimizationTasks.observer({
-              label: '表态事件',
-              scope: accountTaskScope,
-              archiveRoot: platform.appDataRoot(),
-            }),
-          },
-        ),
-        deviceSources: (() => {
-          const store = new MessageDeviceSourceStore(
-            join(
-              platform.appDataRoot(),
-              'config',
-              'accounts',
-              exportConfigId,
-              'message-device-sources.sqlite',
-            ),
-            {
-              onStorageOptimization: storageOptimizationTasks.observer({
-                label: '消息设备来源',
-                scope: accountTaskScope,
-                archiveRoot: platform.appDataRoot(),
-              }),
-            },
-          );
-          profile.setBotMessageEvidenceProvider(createBotMessageEvidenceProvider(store));
-          groupInfo.setBotFilterContextProvider(() => profile.botFilterContext());
-          msgs.setBotFilterContextProvider(() => profile.botFilterContext());
-          return store;
-        })(),
-        interactionBadges: new ConversationInteractionBadges(
-          session,
-          join(
-            platform.appDataRoot(),
-            'config',
-            'accounts',
-            exportConfigId,
-            'interaction-badges.json',
-          ),
-          () =>
-            this.account === session &&
-            (userConfig.getSharedPreference('client').showInteractionBadge ??
-              preferenceDefaults.showInteractionBadge) === true,
-          () => this.services?.unreadInfo,
-        ),
-        recentContacts: new RecentContactService(session, () => gapHistory.latestSent()),
-        guildDirect,
-        contentSearch,
-        hiddenSessions: new HiddenSessionService(session),
-        drafts: new DraftService(session),
-        deletedSessions: new DeletedSessionService(session),
-        officialAccount: new OfficialAccountService(session),
-        serviceAccount: new ServiceAccountService(session),
-        aiAssistant: new AiAssistantService(session),
-        unreadInfo: new UnreadInfoService(
-          session,
-          {
-            nt: guardedNt,
-            onAcknowledged: (target) => qqClientSync.read(target),
-            resolvePid: () => {
-              if (
-                this.account !== session ||
-                this.accountIsStatic ||
-                !fullModeAllowed(this, session)
-              )
-                return null;
-              const record = accountConfig.getRecord();
-              if (
-                !record?.qqOnline ||
-                !record.qqPid ||
-                record.session?.pid !== record.qqPid ||
-                !record.session.a2 ||
-                !record.session.d2 ||
-                !record.session.d2Key ||
-                !record.guid
-              )
-                return null;
-              return record.qqPid;
-            },
-          },
-          {
-            statePath: join(
-              platform.appDataRoot(),
-              'config',
-              'accounts',
-              exportConfigId,
-              'unread.json',
-            ),
-            unreadSentSequences: (ranges) => gapHistory.unreadSentSequences(ranges),
-            recallArchive: antiRecall.archive,
-          },
-          createQqUnreadCountSource(platform.native.ntHelper, session.msgDbPath, () => {
-            if (this.account !== session || this.accountIsStatic) return null;
-            const record = accountConfig.getRecord();
-            return record?.qqOnline ? (record.qqPid ?? null) : null;
-          }),
-        ),
-        accountConfig,
-        annualReport: new AnnualReportService(session, {
-          pageCacheDirectory: join(userConfig.cacheDir('annual-report'), exportConfigId),
-          preferences: userConfig.getSharedPreference('annualReport'),
-          workerPath: resolveAnnualReportWorkerPath(),
-          resolveDressNames: createDressNameResolver(dressInstall),
-          summarizeLiveDevices: async (startSec, endSec) => {
-            const store = this.services?.deviceSources;
-            if (!store) return null;
-            const appDataRoot = platform.appDataRoot();
-            return summarizeLiveDevicesForReport(
-              store,
-              getQqClientBuildCatalogCached(appDataRoot, false),
-              getClientBuildOverrideStore(appDataRoot).listOverrides(),
-              startSec,
-              endSec,
-            );
-          },
-          qzone: createReportQzoneCapability(
-            webQuery,
-            session.context.uin,
-            () => {
-              const record = accountConfig.getRecord();
-              return fullModeAllowed(this, session) && Boolean(record?.qqOnline && record.qqPid);
-            },
-            {
-              cacheFilePath: join(
-                userConfig.cacheDir('annual-report'),
-                exportConfigId,
-                'qzone-cache.json',
-              ),
-            },
-          ),
-          resolveEmojiNames: async (ids) => {
-            const entries = await emojiService.listSystemFaces();
-            const byId = new Map(entries.map((entry) => [entry.id, entry.desc]));
-            const out: Record<number, string> = {};
-            for (const id of ids) {
-              const desc = byId.get(id) ?? bundledSystemFaceText(id);
-              if (desc) out[id] = desc;
-            }
-            return out;
-          },
-        }),
-        forwardMsgs,
-        groupInfo,
-        buddyAnalytics: new BuddyAnalyticsService(session, gapHistory),
-        groupNotify: new GroupNotifyService(session, {
-          nt: guardedNt,
-          resolvePid: resolveOnlinePid,
-        }),
-        profile,
-        msgSearch: new MsgSearchService(session, unifiedSearch),
-        unifiedSearch,
-        onlineStatus: new OnlineStatusService(
-          session,
-          { nt: guardedNt, resolvePid: resolveOnlinePid },
-          {
-            uid: session.selfUid,
-            uin: session.context.uin,
-            generation: () => accountConfig.onlineGeneration,
-            isOnline: () => {
-              const record = accountConfig.getRecord();
-              return Boolean(record?.qqOnline && record.qqPid);
-            },
-          },
-          platform,
-          {
-            cacheFilePath: join(autoOnlineDir, `${exportConfigId}-online-status.json`),
-            cooldownStore: autoOnlineCooldown,
-          },
-        ),
-        collection: collectionSvc,
-        redbag: redbagSvc,
-        dressInstall,
-        dressConversations: new DressConversationStore(
-          join(platform.appDataRoot(), 'config', 'accounts', exportConfigId),
-        ),
-        msgDecoration: new MsgDecorationCacheService(dressInstall),
-        fileSearch,
-        mediaDownload,
-        mediaPredownload: new ChatImagePredownloadScheduler({
-          mediaDownload,
-          fileSearch,
-          resolveExternalChatpic: (md5) => {
-            const cfg = userConfig.getSettings().externalChatpic;
-            return cfg?.enabled && cfg.dir ? resolveChatpicFile(cfg.dir, md5) : null;
-          },
-          isDataSaverRestricted: ({ clientRestricted, clientId }) =>
-            hostDataSaver(Boolean(clientRestricted), clientId),
-        }),
-        mediaUrl,
-        fileAssistant: new FileAssistantService(session),
-        emoji: emojiService,
-        favoriteEmojiImport: new FavoriteEmojiImportSession(emojiService, favoriteImportFiles),
-        agentLab: new AgentLabService(
-          session,
-          agentlabRoot,
-          resolveAgentEndpoint,
-          // Thing 1: 注入媒体/语音能力，蒸馏期补全表情包 + 转录语音。
-          agentLabMedia(fileSearch, mediaDownload, session),
-          tokenUsage,
-          conversations,
-          // 语音合成（克隆体发语音 / 语音克隆）：provider 从全局语音配置取。
-          {
-            service: bootstrap.tts,
-            getProvider: (id: string) =>
-              userConfig.getSetting('voiceTranscribe').ttsProviders.find((p) => p.id === id) ??
-              null,
-          },
-        ),
-        assistant: new AssistantService(
-          agentlabRoot,
-          resolveAgentEndpoint,
-          tokenUsage,
-          conversations,
-          {
-            // 内置工具 + 用户接入的外部 MCP 工具合并；外部列举是惰性异步的。
-            specs: assistantToolSpecs,
-            isReadOnly: isAssistantToolReadOnly,
-            withConfig: (config, run) =>
-              withExternalMcpConfiguration(config.mcpServers, () =>
-                withImageTaskConfiguration(run),
-              ),
-            images: createAccountImagePort(session),
-            // 内置 / 外部工具的路由统一在 runAssistantTool 里（run_js 沙箱的 callTool 也走它）。
-            run: bindAccountTools(session, () => this.account, runAssistantTool),
-            // 配置变更/启动时把外部 MCP 配置同步给 Hub（连接惰性建立）。
-            syncExternalMcp: configureExternalMcp,
-            // 写报告时随机抽一批「一言」候选，供模型挑一句做主题大字（多元化）。
-            sampleHitokoto,
-          },
-          sharedPreferencePersistence(userConfig, 'assistant'),
-        ),
-        exportManager: new (await import('@weq/service')).ExportTaskManager(
-          // 导出是唯一会用到损坏宽容的读取链路：分页真的报出损坏、且该账号已授权
-          // 级别 ≥ 2 时，会从当前游标切到容错续读（见 `export/message_source`）。
-          // 静态（导入目录）账号没有宽容服务，这里就是 `undefined` = 严格。
-          new MsgService(session, undefined, undefined, exportSalvageSource(this.dbTolerance)),
-          userConfig.cacheDir(join('export', exportConfigId)),
-          {
-            resumeResource: (request, context) => {
-              const services = this.services;
-              const current = () => {
-                if (
-                  !services ||
-                  this.account !== session ||
-                  this.services !== services ||
-                  services.accountConfig.getRecord()?.configId !== exportConfigId
-                )
-                  throw new Error('导出所属账号或数据源已关闭。');
-              };
-              current();
-              return runResumableExport(services!, request, context, current);
-            },
-            generatedResource: (ref) => {
-              const services = this.services;
-              if (
-                this.account !== session ||
-                !services ||
-                services.accountConfig.getRecord()?.configId !== exportConfigId
-              )
-                throw new Error('生成资源所属账号已关闭。');
-              return resolveGeneratedResource(ref, services);
-            },
-            exportSavePolicy: () => ({
-              mode: userConfig.getSetting('exportSaveMode'),
-              directory:
-                userConfig.getSetting('exportSaveMode') === 'preset'
-                  ? (userConfig.getSetting('defaultExportDir') ?? getHost().exportRoot)
-                  : undefined,
-            }),
-            resolveSaveDirectory: (directory) => {
-              const root = getHost().exportRoot;
-              return root ? resolveExportSaveDirectory(root, directory) : directory;
-            },
-            // Cache-first avatar resolution for the 导出头像 option.
-            guildDirect,
-            botFilterContext: () => profile.botFilterContext(),
-            phoneBackup: createPhoneBackupExportDeps(() => ({
-              nt: platform.native.ntHelper,
-              cacheRoot: join(userConfig.cacheDir('phone-backup'), exportConfigId),
-            })),
-            avatarCache: bootstrap.avatarCache,
-            avatarLocal: (uin, variant) =>
-              new AvatarResourceService(session, platform).resolveByUinFile('user', uin, variant),
-            // rkey-backed CDN image completion (媒体补全).
-            mediaDownload,
-            // OIDB video / file download URL resolver (媒体补全 视频/文件).
-            mediaUrl,
-            // Account user-data dir for locating on-disk media to copy.
-            accountDir: metadata.dataDir ?? accountConfig.getRecord()?.dataDir,
-            // Built-in system-emoji resource dir — HTML export copies the 小黄脸
-            // face images used by the conversation into the bundle so they render.
-            emojiDir: platform.emojiResourceDir(session.context.uin),
-            emojiCacheDir: sysEmojiDownload.root(),
-            emojiBundledDir: resolveResource('emoji', 'classic'),
-            // Platform-resolved nt_data (correct per-OS; linux has no `nt_qq`
-            // middle segment). Preferred over deriving it from accountDir.
-            ...(platform.ntDataDir(session.context.uin)
-              ? { ntDataDir: platform.ntDataDir(session.context.uin)! }
-              : {}),
-            // SILK → WAV decode lives in the app (silk-wasm); load it lazily to
-            // avoid a static import cycle with this module.
-            decodeSilk: (silk: string, dest: string) =>
-              import('../voice').then((m) => m.decodeSilkToFile(silk, dest)),
-            // Voice → text transcription (shared closure; see transcribeSilk above).
-            transcribe: transcribeSilk,
-            voiceModelReady: voiceReady,
-            // 在线转写（QQ 服务端 ASR）：导出前由 IPC arm 抓包会话，导出时优先走它，
-            // 漏包 / 过期的语音由上面的本地模型补全。
-            onlineTranscribe: onlineTranscriber.transcribeFor(String(session.context.uin)),
-            // 图片文字识别（导出时自动 OCR）：本地 PP-OCR（onnxruntime 原生，住在
-            // app 侧）+ 筛图 + 在线的 0xe07_0。三条都按需注入 —— 本地模型没下好时
-            // 闭包会自己返回失败，导出阶段据此回退 / 记失败。
-            ocrLocal: runLocalOcrFile,
-            ocrFilter: runLocalOcrFilterFile,
-            ocrPrefilterEnabled: () => userConfig.getSetting('ocr').prefilterEnabled,
-            onlineOcr: onlineOcr.recognize,
-            // 识别结果缓存：与灯箱 / MCP 共用同一份（内容寻址，`<缓存根>/ocr/`）。
-            // 灯箱里识别过的图，导出直接命中；过期图（CDN 失效 + 本机没本体）也只有它还能出文字。
-            ocrCache,
-            ocrFilterModelId: () => resolveLocalOcrFilterModel()?.modelId ?? null,
-            // 导出装扮：复用聊天页同一套 本地 bundle → nt_helper → protocol 链路。
-            dressInstall,
-            // ChatLab name / role / profile resolvers. The service export package
-            // is account-agnostic, so the live account services are injected here.
-            chatlab: {
-              resolveGroupMembers: async (groupCode, uids) => {
-                const members = await groupInfo.getMembersByUids(BigInt(groupCode), uids);
-                const profiles = new Map(
-                  (await profile.profilesByUids(uids).catch(() => [])).map((p) => [p.uid, p]),
-                );
-                return members.map((m) => ({
-                  uid: m.uid,
-                  uin: m.uin.toString(),
-                  card: m.card,
-                  nick: m.nick,
-                  remark: profiles.get(m.uid)?.remark,
-                  adminFlag: m.adminFlag,
-                }));
-              },
-              groupMeta: async (groupCode) => {
-                const detail = await groupInfo.getGroupDetail(BigInt(groupCode));
-                return detail
-                  ? { name: detail.groupName, remark: detail.remark, ownerUid: detail.ownerUid }
-                  : null;
-              },
-              resolveProfile: async (uid) => {
-                const p = await profile.getProfile(uid);
-                return p ? { uin: p.uin.toString(), nick: p.nick, remark: p.remark } : null;
-              },
-              self: async () => {
-                const p = await profile.getSelfProfile();
-                if (p) return { uid: p.uid, uin: p.uin.toString(), nick: p.nick };
-                // No cached self profile — fall back to the session uin (uid
-                // unknown; the c2c export uses uin as the platformId anyway).
-                const uin = String(session.context.uin ?? '');
-                return uin ? { uid: '', uin, nick: '' } : null;
-              },
-            },
-            // 好友 QQ 空间说说导出：翻页拉取 + 评论/点赞补全能力（需在线 QQ）。
-            qzone: {
-              fetchAlbumPage: (uin, offset, signal) =>
-                webQuery.getQzoneAlbumPage(uin, offset, signal),
-              fetchAlbumPhotos: (uin, id, start, count) =>
-                webQuery.getQzoneAlbumPhotos(uin, id, start, count),
-              fetchAlbumVideo: (uin, id, key) => webQuery.getQzoneAlbumVideoUrl(uin, id, key),
-              fetchPostDetail: (uin, tid, signal, captureRaw) =>
-                webQuery.getQzonePostDetail(uin, tid, signal, captureRaw),
-              fetchPostImages: (uin, tid, signal, captureRaw) =>
-                webQuery.getQzonePostImages(uin, tid, signal, captureRaw),
-              fetchMsgList: (uin, pos, num, signal, captureRaw) =>
-                webQuery.getQzoneMsgList(uin, pos, num, captureRaw, signal),
-              fetchInteractions: (uin, targets, signal, captureRaw) =>
-                webQuery.getQzoneInteractions(uin, targets, signal, captureRaw),
-              // 点赞权威源：动态页 HTML 偶发不渲染 user-list，空赞的帖子用
-              // r.qzone qz_opcnt2 补一轮名单（导出时自动触发，失败则保留 HTML 结果）。
-              fetchLikes: (uin, tid, signal) => webQuery.getQzoneLikes(uin, tid, signal),
-              fetchLikesResult: (uin, tid, signal, captureRaw) =>
-                webQuery.getQzoneLikesResult(uin, tid, signal, captureRaw),
-            },
-            // 联系人导出（好友 / 群成员）：本地资料库拉取，bigint 归一化为字符串。
-            contacts: createContactsExportDeps(profile, groupInfo),
-            // 收藏导出：翻页拉本地收藏并拍平为可序列化行（复用 IPC 的 wire 投影）。
-            collection: {
-              listCollections: async (limit, offset) => {
-                const page = !fullModeAllowed(this, session)
-                  ? await collectionSvc.listCollectionsFromDb(limit, offset)
-                  : await collectionSvc.listCollections(limit, offset);
-                return page.items.map(collectionItemToWire);
-              },
-              syncHistory: (signal) =>
-                !fullModeAllowed(this, session)
-                  ? Promise.reject(new Error('当前未启用 QQ 在线能力，不同步云端收藏历史。'))
-                  : collectionSvc.syncNetworkHistory(signal),
-              canFetchDetails: () =>
-                fullModeAllowed(this, session) && accountConfig.getRecord()?.qqOnline === true,
-              fetchDetails: async (cids, signal) => {
-                if (!fullModeAllowed(this, session))
-                  throw new Error('当前未启用 QQ 在线能力，不请求云端收藏详情。');
-                const details = await collectionSvc.fetchDetails(cids, { signal });
-                return details.map((detail) => collectionDetailToWire(detail.cid, detail.content));
-              },
-              historySummary: () => collectionSvc.collectionHistorySummary(),
-              writeHistorySnapshot: (path) => collectionSvc.writeCollectionHistorySnapshot(path),
-              writeDetailSnapshot: (path) => collectionSvc.writeCollectionDetailSnapshot(path),
-              downloadOriginalFiles: (cid, signal) => {
-                if (!fullModeAllowed(this, session) || accountConfig.getRecord()?.qqOnline !== true)
-                  throw new Error('离线时不请求收藏附件。');
-                return collectionSvc.downloadExportMedia(cid, signal);
-              },
-              exportCachedMedia: (cid, directory, signal) =>
-                collectionSvc.exportCachedMedia(cid, directory, signal),
-            },
-            // 商城表情批量下载：桥接 EmojiService 的解密链（详情 / 密钥 / 解密图片路径）。
-            marketpack: {
-              getPackDetail: (id) => {
-                requireDevelopmentDressTools();
-                return emojiService.getMarketPackDetail(id);
-              },
-              getPackKey: (id) => {
-                requireDevelopmentDressTools();
-                return emojiService.getMarketPackKey(id);
-              },
-              getPackImagePath: (id, hash, key) => {
-                requireDevelopmentDressTools();
-                return emojiService.getMarketPackImage(id, hash, key);
-              },
-            },
-            // 导出表情包：桥接 EmojiService（收藏表）+ 平台表情目录（本地扫描）+
-            // 通用流式下载（CDN 补全缺失的原图）。两条来源策略在 service 层区分。
-            emojipack: {
-              listOwnItems: async () => {
-                const rows = await emojiService.listFavEmojiRows();
-                return collectOwnItems(rows, platform.personalEmojiDir(session.context.uin));
-              },
-              listReceivedItems: () =>
-                collectReceivedItems(platform.emojiRecvDir(session.context.uin)),
-              downloadImage: async (url, dest, signal) => {
-                const r = await downloadUrlToFile(url, dest, {
-                  signal,
-                  expectedKind: 'image',
-                });
-                return r.ok;
-              },
-            },
-            // 商城表情单张贴图解析：HTML 导出把会话用到的商城表情归类进「QQ系统表情」
-            // 资源、复制进 bundle 时用它取本地解密路径（weq 缓存 → QQ 本地 → CDN）。
-            marketFace: (pack, hash, localOnly) =>
-              emojiService.getMarketFace(pack, hash, localOnly),
-            marketFaceVariants: (pack, hash) => emojiService.localMarketFaceVariants(pack, hash),
-            // 消息补全：与聊天页共用漫游缓存与拉取能力（在线 QQ + 非完全离线模式）。
-            messageBackfill: gapHistory,
-            exportAccountUin: session.context.uin,
-            fetchForward: (resId) => forwardMsgs.fetchForExport(resId),
-            // 漫游缓存元素回退：补全消息不在本地 msg 表，导出下载按 msgId 定位媒体元素。
-            gapHistory,
-          },
-        ),
-        dbDecrypt: new DbDecryptService(session, platform),
-        dbExplorer: new DbExplorerService(session, platform),
-        antiRecall,
-        // 意图感知：api 引擎复用 agentlab provider 端点解析；本地 Laya 引擎的
-        // 端口由 intent_sense/bridge.ts 提供（worker 启动后 ready 才为 true）。
-        intentSense: new IntentSenseService(
-          session,
-          userConfig.cacheDir(join('intent_sense', exportConfigId)),
-          {
-            preferences: sharedPreferencePersistence(
-              userConfig,
-              'intent',
-              join(userConfig.cacheDir(join('intent_sense', exportConfigId)), 'config.json'),
-            ),
-            resolveEndpoint: resolveAgentEndpoint,
-            images: createAccountImagePort(session),
-            localEngine: getActiveIntentSenseLocalEngine(),
-            legacyLocalModelId: userConfig.getLocalModelId('intent'),
-            gapHistory,
-            msgs,
-            deletedMsgs,
-            getAiPrivacy: () => userConfig.getSettings().aiPrivacy,
-          },
-        ),
-        groupEvents: new GroupEventsService(
-          session,
-          userConfig.cacheDir(join('group_events', exportConfigId)),
-          {
-            preferences: sharedPreferencePersistence(
-              userConfig,
-              'groupEvents',
-              join(userConfig.cacheDir(join('group_events', exportConfigId)), 'config.json'),
-              ['groupOverrides'],
-            ),
-            resolveEndpoint: resolveAgentEndpoint,
-            gapHistory,
-            getAiPrivacy: () => userConfig.getSettings().aiPrivacy,
-          },
-        ),
-        avatarResource: new AvatarResourceService(session, platform),
-        sysEmoji: new SysEmojiResourceService(session, platform, () => sysEmojiDownload.root()),
-        sysEmojiDownload,
-        marketEmoji: new MarketEmojiResourceService(session, platform),
-        customEmoji: new CustomEmojiResourceService(session, platform),
-        relatedEmoji: new RelatedEmojiResourceService(session, platform),
-        memeSuggest: new MemeSuggestService(guardedNt, resolveOnlinePid),
-        fileResource: favoriteImportFiles,
-        mediaResource: new MediaResourceService(session, platform),
-        composeImage: new ComposeImageService(session, platform),
-        resourceCleanup: new ResourceCleanupService(session, platform),
-        webQuery,
-        mail: new QQMailService(
-          guardedNt,
-          String(session.context.uin),
-          () => {
-            const record = accountConfig.getRecord();
-            return fullModeAllowed(this, session) && record?.qqOnline
-              ? (record.qqPid ?? null)
-              : null;
-          },
-          {
-            notificationsEnabled:
-              userConfig.getSetting('notificationEvents').mail.banner ||
-              userConfig.getSetting('notificationEvents').mail.system,
-            allowOnline: () => fullModeAllowed(this, session),
-            cooldownStore: autoOnlineCooldown,
-            circuitBreaker: autoOnlineBreaker,
-            deviceCookieStore: {
-              load: () => accountConfig.getMailDeviceCookies(),
-              save: (cookies) => accountConfig.setMailDeviceCookies(cookies),
-            },
-            stabilityWindowMs: DEFAULT_STARTUP_STABILITY_WINDOW_MS,
-            onNotice: (notice) => notifyMail(session, notice),
-            onRead: (mailIds) => webNotice(session, { kind: 'mail-read', mailIds }),
-            onAllRead: async (confirm) => {
-              const { markMailReminderRead } = await import('../mail_read_state');
-              await markMailReminderRead(session, confirm);
-            },
-          },
-        ),
-        groupAlbumMedia: new GroupAlbumMediaService(guardedNt, session, resolveOnlinePid),
-        gapHistory,
-        groupFile: new GroupFileService(
-          guardedNt,
-          session,
-          resolveOnlinePid,
-          (groupId) => groupInfo.operationContext(groupId),
-          join(
-            platform.appDataRoot(),
-            'config',
-            'accounts',
-            exportConfigId,
-            'group-file-transfers.json',
-          ),
-        ),
-        peerStats: new PeerStatsService(guardedNt, session, resolveOnlinePid),
-        peerDress: new PeerDressService(
-          guardedNt,
-          resolveOnlinePid,
-          () => accountConfig.onlineGeneration,
-          String(session.context.uin),
-        ),
-        profileExtras: new ProfileExtrasService(
-          guardedNt,
-          session.context.uin,
-          () => {
-            if (this.account !== session) throw new Error('账号已切换，请重新读取资料');
-            return resolveOnlinePid();
-          },
-          undefined,
-          webQuery,
-        ),
-        qqShow: new ChatQqShowService({
-          accountUin: String(session.context.uin),
-          generation: () => accountConfig.onlineGeneration,
-          chatEnabled: () => userConfig.getSetting('showChatQqShow'),
-          storePath: join(
-            platform.appDataRoot(),
-            'config',
-            'accounts',
-            exportConfigId,
-            'qqshow.json',
-          ),
-          ttlMinutes: () => userConfig.getSetting('qqShowCacheMinutes'),
-          isOnline: () => {
-            const record = accountConfig.getRecord();
-            return fullModeAllowed(this, session) && Boolean(record?.qqOnline && record.qqPid);
-          },
-          fetchShow: (uin) =>
-            new PeerStatsService(guardedNt, session, resolveOnlinePid).getQqShow(uin),
-        }),
-        showEmojiCatalog: createShowEmojiCatalog(),
-        customEmojiRecent: new CustomEmojiRecentService({
-          storePath: join(
-            platform.appDataRoot(),
-            'config',
-            'accounts',
-            exportConfigId,
-            'custom_emoji_recent.json',
-          ),
-        }),
-        chatImageOcr: new ChatImageOcrService(guardedNt, session, resolveOnlinePid),
-        flashTransfer: new FlashTransferService(guardedNt, session, resolveOnlinePid),
-        messageSend: new MessageSendService(
-          guardedNt,
-          session,
-          () => {
-            if (getAppContext().account !== session) throw new Error('账号已切换，请重新发送。');
-            return resolveOnlinePid();
-          },
-          // 商城表情包的密钥解析：发 mface 时把空 encryptKey 补上（同 getMarketPackKey）。
-          (packId) => emojiService.getMarketPackKey(packId).then((key) => key?.key ?? null),
-          async (message) => {
-            await gapHistory.retainForBatch([message]);
-            if (getAppContext().account !== session) return;
-            try {
-              if (
-                message.localSent &&
-                message.msgSeq &&
-                message.msgSeq !== '0' &&
-                message.conv &&
-                (message.kind === 'group' || message.ntSeqVerified === true)
-              ) {
-                const sendTimeSec = Number(message.sendTime);
-                const hostPlatform = nodeHostPlatform();
-                const sendOrigin = currentSendOrigin();
-                this.services?.deviceSources.recordBatch([
-                  {
-                    kind: message.kind,
-                    conv: message.conv,
-                    msgSeq: message.msgSeq,
-                    msgRandom: message.msgRandom,
-                    isSelf: true,
-                    sentFromWeq: true,
-                    ...(hostPlatform ? { hostPlatform } : {}),
-                    ...(sendOrigin ? { sendOrigin } : {}),
-                    capturedAt:
-                      Number.isFinite(sendTimeSec) && sendTimeSec > 0
-                        ? sendTimeSec * 1000
-                        : Date.now(),
-                  },
-                ]);
-              }
-            } catch {
-              // 来源索引为辅助元数据，写入失败不影响发消息主流程。
-            }
-            this.services?.unreadInfo.invalidateSent(message.kind, message.conv);
-            this.services?.qqClientSync?.sent(message);
-            dbEventBus.emit('roaming', {
-              session,
-              kind: message.kind,
-              conv: message.conv,
-              messages: [message],
-            } satisfies RoamingCacheChange);
-          },
-          () => accountConfig.getRecord()?.homeDress?.fontId,
-          () => userConfig.getSetting('defaultMessageFont') === 'account',
-          () => accountConfig.getRecord()?.homeDress?.bubbleId,
-          mediaDownload,
-          (groupId, uploadFile) => groupInfo.assertCanSend(groupId, uploadFile),
-          () => {
-            const { choice } = userConfig.getSetting('composerFont');
-            const dress = userConfig.getSharedPreference('dress');
-            const itemId = typeof choice === 'number' ? choice : dress.activeFont;
-            return itemId !== undefined && dress.installedFonts?.includes(itemId)
-              ? itemId
-              : undefined;
-          },
-          () => {
-            return (
-              developmentDressToolsEnabled() &&
-              userConfig.getSetting('composerFont').choice !== 'default'
-            );
-          },
-          () => emojiService.listSystemFaces(),
-          (identity) => overviewStatistics()?.send(exportConfigId, identity),
-          () =>
-            developmentDressToolsEnabled() && userConfig.getSetting('composerFont').size === 'mixed'
-              ? 'mixed'
-              : 'none',
-          (token, name, size, path) =>
-            favoriteImportFiles.rememberSentFile(token, name, size, path),
-          (entry) => gapHistory.retainSentFile(entry),
-          (input) => extractHostVideoCover(input),
-        ),
-        interaction: new InteractionService(guardedNt, session, resolveOnlinePid),
-        groupModeration: new GroupModerationService(
-          guardedNt,
-          resolveOnlinePid,
-          (action, groupId, uid, sequence, random) =>
-            groupInfo.assertOperation(action, groupId, uid, sequence, random),
-        ),
-        groupGift: new GroupGiftService(guardedNt, resolveOnlinePid),
-        locationShare: new LocationShareService(guardedNt, resolveOnlinePid),
-        accountWrite: new AccountWriteService(
-          guardedNt,
-          {
-            uin: session.context.uin,
-            selfUid: session.selfUid,
-            getBuddy: (uid) => session.buddies.getBuddy(uid),
-            listCategories: () => session.categories.listCategories(),
-            resolveRemarkGroupId: (uid) => resolveNonFriendRemarkGroupId(session, groupInfo, uid),
-            clientVersion: async () => {
-              const client = await resolveSsoClientSnapshot(
-                guardedNt,
-                platform,
-                resolveOnlinePid(),
-                {
-                  uin: session.context.uin,
-                  uid: session.selfUid,
-                  guid: accountConfig.getRecord()?.guid ?? '',
-                },
-              );
-              if (!client.qqVersion) throw new Error('当前 QQ 版本信息不完整');
-              return client.qqVersion;
-            },
-          },
-          () => {
-            if (this.account !== session) throw new Error('账号已切换，请重新打开操作');
-            return resolveOnlinePid();
-          },
-        ),
-        flashTransferFiles: new FlashTransferFilesService(userConfig.cacheDir('flash')),
-        lbs: new LbsService(),
-      };
-      registerContactSpecialCareCachePath(this.services, {
-        uin: session.context.uin,
-        cacheFilePath: join(autoOnlineDir, `${exportConfigId}-special-care.json`),
-      });
-      registerDoubtFriendCachePath(this.services, {
-        uin: session.context.uin,
-        cacheFilePath: join(autoOnlineDir, `${exportConfigId}-doubt-friend.json`),
-      });
-      this.services.messageSend.setSendAttemptObserver(({ kind, conv, random }) => {
-        const hostPlatform = nodeHostPlatform();
-        const sendOrigin = currentSendOrigin();
-        const attempt = pendingWeqSends.begin(kind, conv, random, { hostPlatform, sendOrigin });
-        return {
-          refresh: () => attempt.refresh(),
-          complete: (confirmed) => {
-            attempt.finish(confirmed?.random);
-            if (!confirmed || this.account !== session) return;
-            try {
-              this.services?.deviceSources.recordBatch([
-                {
-                  kind,
-                  conv,
-                  msgSeq: String(confirmed.seq),
-                  msgRandom: String(confirmed.random),
-                  isSelf: true,
-                  sentFromWeq: true,
-                  ...(hostPlatform ? { hostPlatform } : {}),
-                  ...(sendOrigin ? { sendOrigin } : {}),
-                  capturedAt: confirmed.timestamp > 0 ? confirmed.timestamp * 1000 : Date.now(),
-                },
-              ]);
-            } catch {
-              // 来源索引为辅助元数据，写入失败不影响发消息主流程。
-            }
-          },
-        };
-      });
-      this.services.contactDirectory = new ContactDirectoryRuntime(
-        this.services,
-        session,
-        userConfig.cacheDir(join('contacts', exportConfigId, session.context.uin)),
-        state.dbWatch,
-        () => fullModeAllowed(this, session) && Boolean(accountConfig.getRecord()?.qqOnline),
-        () => this.account === session,
         exportConfigId,
-        undefined,
-        undefined,
-        platform.appDataRoot(),
-      );
-      this.services.contactDirectory.history.setAvatarReader(
-        async (url) => (await bootstrap.avatarCache.getLocal(url, 'avatar'))?.data ?? null,
-      );
-      readerUnreadInfo = this.services.unreadInfo;
-      generatedSources = { agentLab: this.services.agentLab, assistant: this.services.assistant };
-      // Scheduled export manager — fires saved templates through the export
-      // manager on a single setTimeout wake. Per-account cache mirrors the
-      // export manager's isolation (see exportConfigId above). The online
-      // check reads the live record at fire-time only. Held on `ctx` (not on
-      // `services`) so the services object literal can stay simple and the
-      // scheduler's lifecycle is independent.
-      const exportManager = this.services.exportManager;
-      this.scheduler = new (await import('@weq/service')).ExportScheduler(
-        userConfig.cacheDir(join('export', exportConfigId)),
-        {
-          taskManager: exportManager,
-          onCompletedBatch: (taskIds) =>
-            archiveScheduledExportBatch(
-              platform.appDataRoot(),
-              exportConfigId,
-              exportManager,
-              taskIds,
-            ),
-          isOnline: () => {
-            const r = accountConfig.getRecord();
-            return fullModeAllowed(this, session) && Boolean(r?.qqOnline && r?.qqPid);
-          },
-        },
-      );
-      // Persist credentials + metadata, keyed by data directory. Must run
-      // before the monitor starts so its patches land on an existing record.
-      accountConfig.save(metadata);
-      void accountConfig.refreshDisplayName();
-      const mail = this.services.mail;
-      mail.startBackground({
-        notifications:
-          userConfig.getSetting('notificationEvents').mail.banner ||
-          userConfig.getSetting('notificationEvents').mail.system,
-        showUnread: accountConfig.getRecord()?.mailShowUnread ?? true,
-        pollIntervalMinutes: accountConfig.getRecord()?.mailPollIntervalMinutes,
-      });
-
-      // 后台登录/pid 监视器实时检查本来源有效运行态，包含自动策略和显式手动请求；
-      // 凭据采集在下次轮询生效，不用重新打开账号，也不能复用已失活的会话。
-      let lastOnlinePid: number | null = null;
-      state.accountMonitor = new AccountMonitorService(
-        session,
-        guardedPlatform,
+        accountTaskScope,
         accountConfig,
-        () => fullModeAllowed(this, session),
-        bootstrap.attachHook,
-        // 首次抓到快照时准备 QQ 同款装扮资源，只加入已装，不自动使用。
-        async (dress) => {
-          await dressInstall.syncFromQq(dress);
-          // 同步可能晚于换号，不能让旧来源通知新窗口刷新。
-          if (this.account === session) emitDressChanged();
-        },
-        () => {
-          if (this.account !== session) return;
-          if (platform.kind === 'darwin') {
-            state.signerWarmup = warmupSelectedSigner(
-              platform,
-              session.context.uin,
-              () => this.account === session && fullModeAllowed(this, session),
-            );
-          }
-          startupScheduler.schedule(
-            'online-status-prime',
-            DEFAULT_STARTUP_STABILITY_WINDOW_MS,
-            async () => {
-              if (this.account !== session || !fullModeAllowed(this, session)) return;
-              try {
-                await this.services?.onlineStatus.primeOnlineStatusList();
-              } catch (error) {
-                logger.warn('批量在线状态预查询失败', {
-                  event: 'online-status-list-prime-failed',
-                  ...logErrorContext(error),
-                });
-              }
-            },
-          );
-          accountEventBus.emit('onlineCredentialsReady', { at: Date.now() });
-          mail.credentialsAvailable();
-          if (this.account === session) this.services?.unreadInfo.flushDeferredReports();
-          startAccountOneBot(this, session);
-        },
-        () => accountEventBus.emit('groupJoinEffectsChanged'),
-        (pid, clientKey) =>
-          runWithOnlineRequestOrigin('auto', () => webQuery.primeSkey(pid, clientKey)).then(() => {
-            if (this.account === session) state.vipBadge?.webCredentialsReady();
-          }),
-        () => {
-          const mode = userConfig.getSetting('qqCapabilityMode');
-          return (
-            (mode === 'read-only' || mode === 'local') &&
-            userConfig.getSetting('ptLoginCredentialsEnabled')
-          );
-        },
-        (pid) =>
-          runWithOnlineRequestOrigin('auto', () => webQuery.primeSkey(pid)).then(() => {
-            if (this.account === session) state.vipBadge?.webCredentialsReady();
-          }),
-        webQuery.credentialProvider,
-        {
-          autoHomeDress: () => backgroundProfileReadAllowed(this, session),
-          onHomeDressUpdated: () => {
-            if (this.account === session) {
-              accountEventBus.emit('homeDressChanged', { at: Date.now() });
-              emitDressChanged();
-            }
-          },
-          cooldownStore: autoOnlineCooldown,
-          stabilityWindowMs: DEFAULT_STARTUP_STABILITY_WINDOW_MS,
-          circuitBreaker: autoOnlineBreaker,
-          onOnlineChanged: (online, pid) => {
-            if (!online || (lastOnlinePid !== null && pid !== lastOnlinePid)) {
-              startupScheduler.cancelAll();
-            }
-            lastOnlinePid = online ? pid : null;
-          },
-        },
-      );
-      state.accountMonitor.start();
-
-      // 顶栏会员优先复用最近的结论，过期后才按当前账号的在线设置刷新。
-      state.vipBadge = new VipBadgeService(
-        String(session.context.uin),
-        guardedNt,
-        accountConfig,
-        () => {
-          const readyPid = state.accountMonitor?.credentialsReadyPid;
-          if (readyPid) return readyPid;
-          const record = accountConfig.getRecord();
-          const mode = userConfig.getSetting('qqCapabilityMode');
-          return (mode === 'read-only' || mode === 'local') &&
-            userConfig.getSetting('ptLoginCredentialsEnabled') &&
-            record?.qqOnline
-            ? (record.qqPid ?? null)
-            : null;
-        },
-        (handler) => {
-          accountEventBus.on('onlineCredentialsReady', handler);
-          return () => accountEventBus.off('onlineCredentialsReady', handler);
-        },
-        () => accountEventBus.emit('vipChanged', { at: Date.now() }),
-        () => profileOnlineReadAllowed(this, session),
-        webQuery.credentialProvider,
-        {
-          autoRefresh: () => backgroundProfileReadAllowed(this, session),
-          cooldownStore: autoOnlineCooldown,
-          stabilityWindowMs: DEFAULT_STARTUP_STABILITY_WINDOW_MS,
-        },
-      );
-      state.vipBadge.start();
-
-      logger.info('opened account session', {
-        event: 'open-account-success',
+        resourcePlatform: platform,
+        accountDir: metadata.dataDir ?? accountConfig.getRecord()?.dataDir,
+        isAndroidBackup: false,
+        openedAt,
         dataSource: 'local-qq',
-        durationMs: Math.round(performance.now() - openedAt),
-        accountUin: session.context.uin,
-        dataDir: metadata.dataDir ?? null,
+        logFields: { dataDir: metadata.dataDir ?? null },
+        saveConfig: () => accountConfig.save(metadata),
+        onUnreadReady: (unreadInfo) => {
+          readerUnreadInfo = unreadInfo;
+        },
       });
-      overviewStatistics()?.startSource(exportConfigId);
-
-      // Watch this account's nt_msg.db only when 实时消息 is enabled. Toggling
-      // it later is handled live by `applyRealtime` (no re-open needed).
-      if (userConfig.getSetting('realtimeEnabled')) {
-        mountDbWatch(session);
-      }
-      if (this.services && this.bootstrap) {
-        autoOcrController.start(session, this.services, this.bootstrap, platform);
-      }
-      // SSE 推送监听同一份 nt_msg.db，随账号打开按配置启动/停用。
-      void this.applySsePush(userConfig.getSetting('ssePush'));
-      // 群关键词提醒同样监听 nt_msg.db，但与 SSE 无关 —— 只要账号打开就挂上，
-      // SSE 未开启也要提醒（产品要求）。
-      void this.applyGroupKeyword(accountConfig.getGroupKeywordRules());
-
-      // Warm the local search index in the background (never blocks the UI):
-      // messages that arrived while WeQ was closed are caught up here, so the
-      // index is already fresh when the user runs their first search.
-      const searchService = this.services?.unifiedSearch;
-      if (searchService) {
-        void searchService.ensureIndexes().catch((error) => {
-          logger.error('failed to warm search index on account open', {
-            event: 'search-index-warm-failed',
-            ...logErrorContext(error),
-          });
-        });
-      }
-
-      // 年度报告的可用年份也在打开账号时扫好：两条 DISTINCT 日期列的轻查询，
-      // 提前算完让报告目录「打开即出」。结果缓存在 service 里（按 dataRevision），
-      // 失败只记日志 —— 打开报告时会自然重试，不该连累进入账号。
-      const annualReport = this.services?.annualReport;
-      if (annualReport) {
-        void annualReport.getAvailableYears().catch((error) => {
-          logger.error('failed to warm annual report years on account open', {
-            event: 'annual-report-years-warm-failed',
-            ...logErrorContext(error),
-          });
-        });
-      }
-
-      // 年度报告第一页要用的两个派生索引也在这里后台补齐。延迟一点再动手，
-      // 细节与取舍见 warmAnnualReportIndex 的注释。
-      warmAnnualReportIndex(this, session, platform);
-
-      // MCP server is account-bound: only listen while an account is open.
-      // Start it now if enabled; live toggling is handled by `applyMcp`.
-      startConfiguredMcp();
-
-      startAccountOneBot(this, session);
-
-      // WeQ 助手 is account-bound too: ensure the fabricated conversation exists
-      // + start the loopback server when enabled. Live toggling → applyWeqAssistant.
-      const weq = userConfig.getSetting('weqAssistant');
-      if (weq.enabled) {
-        void this.applyWeqAssistant(weq).catch((error) => {
-          logger.error('failed to start weq assistant on account open', {
-            event: 'weq-start-failed',
-            port: weq.port,
-            ...logErrorContext(error),
-          });
-        });
-      }
-      // No health check at open — it now runs lazily, only if a real query
-      // later fails in a way that looks like corruption (see the openAccount
-      // callback above).
     },
     async setStaticAccount(
       dirPath: string,
@@ -4198,56 +4391,16 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       const openedAt = performance.now();
       retireFullModeSource(this);
       dirPath = backup.dbDir;
-      cancelAnnualReportWarmup();
-      invalidateAccountTools(this.account);
-      cancelAssistantRuns();
-      this.services?.assistant.cancelPendingTitles();
-      logger.info('opening static account session', {
-        event: 'open-static-account-start',
-        accountUin: selfPreview.uin,
-        dirPath,
+      await teardownAccountSession(this, {
+        mode: 'switch',
+        beforeTeardown: () => {
+          logger.info('opening static account session', {
+            event: 'open-static-account-start',
+            accountUin: selfPreview.uin,
+            dirPath,
+          });
+        },
       });
-      state.dbHealthCheckSeq += 1;
-      state.startupScheduler?.cancelAll();
-      state.startupScheduler = null;
-      state.messageReader.guard = undefined;
-      state.messageReader.path = undefined;
-      state.messageReader.hookOptions = undefined;
-      state.accountMonitor?.stop();
-      state.accountMonitor = null;
-      stopVipBadge();
-      stopAccountMessageWatches();
-      await shutdownAccountOneBot(this);
-      const previousUin = this.account?.context.uin;
-      void stopMcpServer();
-      setWeqStats(null); // drop the 群数据周报 snapshot so it can't leak across accounts
-      clearClosedAccountMutualMarkCache(previousUin);
-      void disposeExternalMcp();
-      this.services?.roamingBackfill.dispose();
-      void this.services?.favoriteEmojiImport.dispose();
-      this.services?.mail.dispose();
-      this.services?.annualReport.dispose();
-      this.services?.unifiedSearch.dispose();
-      this.services?.mediaResource?.dispose();
-      this.services?.mediaPredownload?.dispose();
-      await this.services?.agentLab.close();
-      await this.services?.unreadInfo.dispose();
-      await this.services?.qqClientSync?.dispose();
-      await this.services?.sentVoiceTranscripts?.dispose();
-      await this.services?.antiRecall.dispose();
-      this.services?.inputStatus.dispose();
-      this.services?.reactionEvents.dispose();
-      this.services?.deviceSources.dispose();
-      this.services?.interactionBadges.dispose();
-      await waitForUnreadWrites();
-      this.services?.groupInfo.closeInvitationIndexStore?.();
-      await this.services?.contactDirectory?.dispose();
-      this.account?.dispose();
-      this.account = null;
-      releaseClosedAccountAndroidIdentity(previousUin);
-      autoOcrController.dispose();
-      this.scheduler?.stop();
-      this.scheduler = null;
 
       // Seed uin→uid BEFORE anything resolves a path: on linux the account
       // directory is `nt_qq_<md5(md5(uid)+"nt_kernel")>`, so without this
@@ -4295,1221 +4448,50 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           archiveRoot: platform.appDataRoot(),
         }),
       );
-
       const staticPlatform = withResourceRoots(platform, () => backupResourceRoots(backup));
       this.resourcePlatform = staticPlatform;
       this.accountIsStatic = true;
       this.accountIsAndroidBackup = options.mobile ?? false;
       const dataSource = this.accountIsAndroidBackup ? 'mobile-backup' : 'desktop-backup';
       updateRuntimeDiagnostics('dataSource', dataSource);
-
-      // A same-account QQ may be running even though our databases came from
-      // elsewhere. The monitor (started at the end) records its pid, so this
-      // resolves lazily per call — going online mid-session needs no reopen.
-      const livePid = (): number => {
-        if (!fullModeAllowed(this, session)) throw new Error('本次运行尚未启用 QQ 在线能力。');
-        const pid = accountConfig.getRecord()?.qqPid;
-        if (!pid) {
-          throw new Error('QQ 未在线（静态账号需登录同一账号的 QQ 客户端后才能使用在线功能）。');
-        }
-        return pid;
-      };
-      const autoOnlineDir = userConfig.cacheDir('auto-online');
-      const autoOnlineCooldown = new AutoOnlineCooldownStore({
-        filePath: join(autoOnlineDir, `${exportConfigId}-cooldown.json`),
-        uin: session.context.uin,
-      });
-      const autoOnlineBreaker = new AutoOnlineCircuitBreaker({
-        filePath: join(autoOnlineDir, `${exportConfigId}-breaker.json`),
-        uin: session.context.uin,
-      });
-      const startupScheduler = new StabilityWindowScheduler();
-      state.startupScheduler = startupScheduler;
-      const guardedNt = wrapNativeWithAutoCircuitBreaker(
-        platform.native.ntHelper,
-        autoOnlineBreaker,
-        () => accountConfig.getRecord()?.qqPid ?? null,
-      );
-      const guardedPlatform: Platform = {
-        ...platform,
-        native: { ...platform.native, ntHelper: guardedNt },
-      };
-
-      const mediaDownload = new MediaDownloadService(
-        accountConfig,
-        userConfig.cacheDir('media'),
-        bootstrap.externalRkey,
-        () => fullModeAllowed(this, session),
-      );
-      /** 识别结果缓存（同上：与灯箱 / MCP 共用一份，见 `common/ocr_cache.ts`）。 */
-      const ocrCache = ocrCacheFor(userConfig.cacheDir('ocr'));
-      const mediaUrl = new MediaUrlService(guardedNt, session, livePid);
-      // 同账号 QQ 在线时「好友空间导出」可用；离线则 livePid 抛错，优雅失败。
-      // 登录票据同 seed 流程（见上面的 WebQueryService 注释）。
-      const webQuery = new WebQueryService(
-        guardedNt,
+      await createAccountServices('static', {
+        ctx: this,
         session,
-        livePid,
-        accountConfig.getRecord()?.loginPskey,
-        (domain) => accountConfig.clearLoginPskey(domain),
-        {
-          onlineGeneration: () => accountConfig.onlineGeneration,
-          getCapabilityMode: () => userConfig.getSetting('qqCapabilityMode'),
-          isPtLoginEnabled: () => userConfig.getSetting('ptLoginCredentialsEnabled'),
-          resolveClientKey: () => accountConfig.getRecord()?.clientKey,
-          resolvePid: () => {
-            const record = accountConfig.getRecord();
-            return record?.qqOnline ? (record.qqPid ?? 0) : 0;
-          },
-          circuitBreaker: autoOnlineBreaker,
-        },
-      );
-      // 静态账号默认离线：在线写操作会通过 `livePid` 抛错，读路径回退本地库。
-      const groupInfo = new GroupInfoService(session);
-      groupInfo.setInvitationIndexStore(
-        new GroupInvitationIndexStore(
-          resolveGroupInvitationIndexPath({
-            uin: session.context.uin,
-            configId: exportConfigId,
-            msgDbPath: session.msgDbPath,
-            groupNotifyDbPath: session.groupMembers.dbPath,
-            cacheRoot: userConfig.cacheBaseDir(),
-          }),
-        ),
-      );
-      // 静态备份账号不挂接或写入云端覆盖层，始终保持本地快照。
-      groupInfo.setWebQueryService(webQuery);
-      groupInfo.setOperationGuard(() => {
-        if (this.account !== session) throw new Error('账号或数据源已切换，请重新操作');
-      });
-      const profile = new ProfileService(session);
-      // 收藏服务：离线时拿不到 p_skey → 自动回退 collection.db。
-      const collectionSvc = new CollectionService(
-        guardedNt,
-        session,
-        livePid,
-        userConfig.cacheDir(join('collection-history', exportConfigId)),
-        webQuery.credentialProvider,
-      );
-      // 红包领取明细：静态账号下 onlinePid 会抛错，前端会先拦（需要在线注入）。
-      const redbagSvc = new RedBagService(guardedNt, session, livePid, webQuery.credentialProvider);
-      // 个性装扮：新架构（cache/config 分离），静态账号也走全局共享缓存。
-      // 迁移旧数据（如果存在旧 manifest.json）。
-      const legacyDressDir = userConfig.cacheDir(join('dress', exportConfigId));
-      const dressConfigDir = userConfig.sharedAppearanceDir();
-      const sharedDressCache = userConfig.cacheDir('dress_shared');
-      migrateDressData(
-        legacyDressDir,
-        sharedDressCache,
-        new DressConfigService(join(platform.appDataRoot(), 'config', 'accounts', exportConfigId)),
-      );
-      userConfig.migrateSharedAccountPreferences(exportConfigId);
-      // 创建新的装扮服务。
-      const dressInstall = createDressService(
-        guardedNt,
-        guardedNt,
-        dressConfigDir,
-        sharedDressCache,
-        livePid,
-        sharedPreferencePersistence(userConfig, 'dress'),
-      );
-      // 升级后的自愈：与在线路径同一套（静态账号也该看到新产物）。
-      void dressInstall.refreshDerived().then((refreshed) => {
-        if (refreshed > 0) emitDressChanged();
-        // 全量字体体检：与在线路径同一套（静态账号也该看到洗干净后的产物）。
-        return dressInstall.sweepFontCache().then((repaired) => {
-          if (repaired > 0) emitDressChanged();
-        });
-      });
-      const fileSearch = new FileSearchService(session, staticPlatform);
-      const agentlabRoot = userConfig.cacheDir(join('agentlab', exportConfigId));
-      const tokenUsage = bootstrap.apiUsage;
-      const conversations = new ConversationStore(join(agentlabRoot, 'conversations.json'));
-      const resolveAgentEndpoint = (
-        ref: import('@weq/agentlab').AgentLabModelSelection,
-        capability?: import('@weq/agentlab').AgentLabModelCapability,
-      ) => ({
-        ...bootstrap.agentLabConfig.resolveEndpoint(ref, capability),
-        onUsage: (u: import('@weq/agentlab').AgentLabUsage) =>
-          tokenUsage.record({
-            ...u,
-            ts: u.startedAt ?? Date.now(),
-            scope: u.feature ?? 'other',
-          }),
-      });
-      // 删除记录：与在线会话同一份存储（按 exportConfigId 落盘），静态账号也可删/恢复。
-      const deletedMsgs = new DeletedMsgStore(
-        join(userConfig.cacheDir(join('deleted', exportConfigId)), 'deleted.json'),
-      );
-      // 防撤回 service：PC 快照是死库，trigger 拦不到任何东西，路由层会拒绝开启。
-      // 手机备份（mobile=true）的备份目录可写，trigger 有意义，路由层放行。
-      const antiRecall = new AntiRecallService(
-        session,
-        staticPlatform,
-        join(userConfig.cacheDir(join('anti_recall', exportConfigId)), 'config.json'),
-        {
-          readOnly: !this.accountIsAndroidBackup,
-          offline: true,
-          onRecall: (event) => notifyRecall(session, event),
-          onObservedRecall: (event) => observeInteractionRecall(session, event),
-          notificationsEnabled: () => recallNotificationsEnabled(userConfig),
-          hasNotificationTargets: (config) =>
-            hasRecallNotificationCandidates(
-              recallNotificationRecords(exportConfigId),
-              config.notifyTargets,
-            ),
-          shouldNotify: (event, config) =>
-            shouldNotifyRecall(session, exportConfigId, event, config.notifyTargets),
-          preferences: sharedPreferencePersistence(
-            userConfig,
-            'antiRecall',
-            join(userConfig.cacheDir(join('anti_recall', exportConfigId)), 'config.json'),
-            ['enabled', 'method', 'mode', 'targets', 'notifyTargets'],
-          ),
-        },
-      );
-
-      // 商城表情：一个实例同时供 `emoji` 服务字段与 exportManager 的 marketpack
-      // 解密下载依赖复用（避免两处各建一个、密钥/详情缓存不共享）。
-      const emojiService = new EmojiService(
-        session,
-        staticPlatform,
-        undefined,
-        userConfig.cacheDir(join('favorite-emoji', exportConfigId)),
-        userConfig.cacheDir('sysemoji'),
-      );
-      const favoriteImportFiles = new FileResourceService(
-        session,
-        staticPlatform,
-        join(platform.appDataRoot(), 'config', 'accounts', exportConfigId, 'sent_files.json'),
-      );
-      // 内置表情补全：QQ 的 EmojiSystermResource 目录缺失时按需下 CDN 资源包。
-      // 表情全账号通用，所以缓存不按账号分目录；资源浏览器与 weq-asset 协议
-      // 都把它当作 QQ 目录之后的第二个查找根。
-      const sysEmojiDownload = new SysEmojiDownloadService(
-        session,
-        staticPlatform,
-        userConfig.cacheDir('sysemoji'),
-        undefined,
-        emojiService,
-      );
-      // 漫游消息缓存：聊天页「缺失消息」与导出「消息补全」共用同一实例 / 同一库
-      // （静态账号需要同一账号的 QQ 在线时才能拉取，与聊天页一致）。
-      const forwardMsgs = new ForwardMsgService(session, guardedNt, livePid);
-      const gapHistory = new GapHistoryService(
-        guardedNt,
-        session,
-        () => {
-          if (!fullModeAllowed(this, session))
-            throw new Error('当前未启用 QQ 在线能力，已停止漫游请求。');
-          return livePid();
-        },
-        join(userConfig.cacheDir('roam-msg'), `${session.context.uin}.v2.db`),
-        deletedMsgs,
-        undefined,
-        storageOptimizationTasks.observer({
-          label: '漫游消息缓存',
-          scope: accountTaskScope,
-          archiveRoot: platform.appDataRoot(),
-        }),
-      );
-      groupInfo.setAnalysisCache(gapHistory);
-      const guildDirect = new GuildDirectService(session);
-      const msgs = new MsgService(
-        session,
-        deletedMsgs,
-        antiRecall,
-        undefined,
-        undefined,
-        undefined,
-        (conv) => gapHistory.cachedTimeline('c2c', conv, 0, 0, 200, true),
-      );
-      const [roamingBackfill] = await Promise.all([
-        createRoamingBackfill(userConfig, session, accountConfig, exportConfigId, msgs, gapHistory),
-        dressInstall.prepareMessageRendering(),
-      ]);
-      const contentSearch = new ContentSearchStore(
-        join(userConfig.cacheDir(join('content-search', exportConfigId)), 'observed.json'),
-      );
-      let generatedSources: GeneratedSearchSources | undefined;
-      const unifiedSearch = new UnifiedSearchService(session, {
-        searchMessageStates: (kind, conv, rows) => msgs.searchMessageStates(kind, conv, rows),
-        searchContent: (category, keyword, limit, offset) =>
-          searchAccountContent(
-            contentSearch,
-            guildDirect,
-            category,
-            keyword,
-            limit,
-            offset,
-            String(session.context.uin),
-          ),
-        searchCollections: (keyword, limit, offset) =>
-          collectionSvc.searchLocal(keyword, limit, offset),
-        generatedSources: () => generatedSources,
-        // 只读复用 QQ 搜索库；校验与交互查询在独立 worker 中运行。
-        dataDir: userConfig.cacheDir(join('search-index', exportConfigId)),
-        nt: platform.native.ntHelper,
-        sourceSearchQuery: createSourceSearchQuery(),
-        retireSearchIndex: createSearchIndexRetirement(
-          userConfig.cacheDir(join('search-index', exportConfigId)),
-        ),
-      });
-      this.services = {
-        msgs,
-        roamingBackfill,
-        inputStatus: new InputStatusStore(
-          join(platform.appDataRoot(), 'config', 'accounts', exportConfigId, 'input-status.sqlite'),
-        ),
-        reactionEvents: new ReactionEventStore(
-          join(
-            platform.appDataRoot(),
-            'config',
-            'accounts',
-            exportConfigId,
-            'reaction-events.sqlite',
-          ),
-          {
-            onStorageOptimization: storageOptimizationTasks.observer({
-              label: '表态事件',
-              scope: accountTaskScope,
-              archiveRoot: platform.appDataRoot(),
-            }),
-          },
-        ),
-        deviceSources: (() => {
-          const store = new MessageDeviceSourceStore(
-            join(
-              platform.appDataRoot(),
-              'config',
-              'accounts',
-              exportConfigId,
-              'message-device-sources.sqlite',
-            ),
-            {
-              onStorageOptimization: storageOptimizationTasks.observer({
-                label: '消息设备来源',
-                scope: accountTaskScope,
-                archiveRoot: platform.appDataRoot(),
-              }),
-            },
-          );
-          profile.setBotMessageEvidenceProvider(createBotMessageEvidenceProvider(store));
-          groupInfo.setBotFilterContextProvider(() => profile.botFilterContext());
-          msgs.setBotFilterContextProvider(() => profile.botFilterContext());
-          return store;
-        })(),
-        interactionBadges: new ConversationInteractionBadges(
-          session,
-          join(
-            platform.appDataRoot(),
-            'config',
-            'accounts',
-            exportConfigId,
-            'interaction-badges.json',
-          ),
-          () =>
-            this.account === session &&
-            (userConfig.getSharedPreference('client').showInteractionBadge ??
-              preferenceDefaults.showInteractionBadge) === true,
-          () => this.services?.unreadInfo,
-        ),
-        recentContacts: new RecentContactService(session, () => gapHistory.latestSent()),
-        guildDirect,
-        contentSearch,
-        hiddenSessions: new HiddenSessionService(session),
-        drafts: new DraftService(session),
-        deletedSessions: new DeletedSessionService(session),
-        officialAccount: new OfficialAccountService(session),
-        serviceAccount: new ServiceAccountService(session),
-        aiAssistant: new AiAssistantService(session),
-        unreadInfo: new UnreadInfoService(session, undefined, {
-          statePath: join(
-            platform.appDataRoot(),
-            'config',
-            'accounts',
-            exportConfigId,
-            'unread.json',
-          ),
-          readOnly: !this.accountIsAndroidBackup,
-          unreadSentSequences: (ranges) => gapHistory.unreadSentSequences(ranges),
-        }),
-        accountConfig,
-        annualReport: new AnnualReportService(session, {
-          pageCacheDirectory: join(userConfig.cacheDir('annual-report'), exportConfigId),
-          preferences: userConfig.getSharedPreference('annualReport'),
-          workerPath: resolveAnnualReportWorkerPath(),
-          resolveDressNames: createDressNameResolver(dressInstall),
-          summarizeLiveDevices: async (startSec, endSec) => {
-            const store = this.services?.deviceSources;
-            if (!store) return null;
-            const appDataRoot = platform.appDataRoot();
-            return summarizeLiveDevicesForReport(
-              store,
-              getQqClientBuildCatalogCached(appDataRoot, false),
-              getClientBuildOverrideStore(appDataRoot).listOverrides(),
-              startSec,
-              endSec,
-            );
-          },
-          qzone: createReportQzoneCapability(
-            webQuery,
-            session.context.uin,
-            () => {
-              const record = accountConfig.getRecord();
-              return fullModeAllowed(this, session) && Boolean(record?.qqOnline && record.qqPid);
-            },
-            {
-              cacheFilePath: join(
-                userConfig.cacheDir('annual-report'),
-                exportConfigId,
-                'qzone-cache.json',
-              ),
-            },
-          ),
-          resolveEmojiNames: async (ids) => {
-            const entries = await emojiService.listSystemFaces();
-            const byId = new Map(entries.map((entry) => [entry.id, entry.desc]));
-            const out: Record<number, string> = {};
-            for (const id of ids) {
-              const desc = byId.get(id) ?? bundledSystemFaceText(id);
-              if (desc) out[id] = desc;
-            }
-            return out;
-          },
-        }),
-        forwardMsgs,
-        groupInfo,
-        buddyAnalytics: new BuddyAnalyticsService(session, gapHistory),
-        groupNotify: new GroupNotifyService(session, {
-          nt: guardedNt,
-          resolvePid: livePid,
-        }),
-        profile,
-        msgSearch: new MsgSearchService(session, unifiedSearch),
-        unifiedSearch,
-        onlineStatus: new OnlineStatusService(
-          session,
-          { nt: guardedNt, resolvePid: livePid },
-          {
-            uid: session.selfUid,
-            uin: session.context.uin,
-            generation: () => accountConfig.onlineGeneration,
-            isOnline: () => {
-              const record = accountConfig.getRecord();
-              return Boolean(record?.qqOnline && record.qqPid);
-            },
-          },
-          staticPlatform,
-          {
-            cacheFilePath: join(autoOnlineDir, `${exportConfigId}-online-status.json`),
-            cooldownStore: autoOnlineCooldown,
-          },
-        ),
-        collection: collectionSvc,
-        redbag: redbagSvc,
-        dressInstall,
-        dressConversations: new DressConversationStore(
-          join(platform.appDataRoot(), 'config', 'accounts', exportConfigId),
-        ),
-        msgDecoration: new MsgDecorationCacheService(dressInstall),
-        fileSearch,
-        mediaDownload,
-        mediaPredownload: new ChatImagePredownloadScheduler({
-          mediaDownload,
-          fileSearch,
-          resolveExternalChatpic: (md5) => {
-            const cfg = userConfig.getSettings().externalChatpic;
-            return cfg?.enabled && cfg.dir ? resolveChatpicFile(cfg.dir, md5) : null;
-          },
-          isDataSaverRestricted: ({ clientRestricted, clientId }) =>
-            hostDataSaver(Boolean(clientRestricted), clientId),
-        }),
-        mediaUrl,
-        fileAssistant: new FileAssistantService(session),
-        emoji: emojiService,
-        favoriteEmojiImport: new FavoriteEmojiImportSession(emojiService, favoriteImportFiles),
-        agentLab: new AgentLabService(
-          session,
-          agentlabRoot,
-          resolveAgentEndpoint,
-          // 静态账号也注入：媒体寻址可能命中不到（无 nt_data），会优雅降级。
-          agentLabMedia(fileSearch, mediaDownload, session),
-          tokenUsage,
-          conversations,
-          {
-            service: bootstrap.tts,
-            getProvider: (id: string) =>
-              userConfig.getSetting('voiceTranscribe').ttsProviders.find((p) => p.id === id) ??
-              null,
-          },
-        ),
-        assistant: new AssistantService(
-          agentlabRoot,
-          resolveAgentEndpoint,
-          tokenUsage,
-          conversations,
-          {
-            // 内置工具 + 用户接入的外部 MCP 工具合并；外部列举是惰性异步的。
-            specs: assistantToolSpecs,
-            isReadOnly: isAssistantToolReadOnly,
-            withConfig: (config, run) =>
-              withExternalMcpConfiguration(config.mcpServers, () =>
-                withImageTaskConfiguration(run),
-              ),
-            images: createAccountImagePort(session),
-            // 内置 / 外部工具的路由统一在 runAssistantTool 里（run_js 沙箱的 callTool 也走它）。
-            run: bindAccountTools(session, () => this.account, runAssistantTool),
-            // 配置变更/启动时把外部 MCP 配置同步给 Hub（连接惰性建立）。
-            syncExternalMcp: configureExternalMcp,
-            // 写报告时随机抽一批「一言」候选，供模型挑一句做主题大字（多元化）。
-            sampleHitokoto,
-          },
-          sharedPreferencePersistence(userConfig, 'assistant'),
-        ),
-        exportManager: new (await import('@weq/service')).ExportTaskManager(
-          // 导出是唯一会用到损坏宽容的读取链路：分页真的报出损坏、且该账号已授权
-          // 级别 ≥ 2 时，会从当前游标切到容错续读（见 `export/message_source`）。
-          // 静态（导入目录）账号没有宽容服务，这里就是 `undefined` = 严格。
-          new MsgService(session, undefined, undefined, exportSalvageSource(this.dbTolerance)),
-          userConfig.cacheDir(join('export', exportConfigId)),
-          {
-            guildDirect,
-            botFilterContext: () => profile.botFilterContext(),
-            phoneBackup: createPhoneBackupExportDeps(() => ({
-              nt: staticPlatform.native.ntHelper,
-              cacheRoot: join(userConfig.cacheDir('phone-backup'), exportConfigId),
-            })),
-            contacts: createContactsExportDeps(profile, groupInfo),
-            avatarLocal: (uin, variant) =>
-              new AvatarResourceService(session, staticPlatform).resolveByUinFile(
-                'user',
-                uin,
-                variant,
-              ),
-            marketFace: (pack, hash, localOnly) =>
-              emojiService.getMarketFace(pack, hash, localOnly),
-            marketFaceVariants: (pack, hash) => emojiService.localMarketFaceVariants(pack, hash),
-            resumeResource: (request, context) => {
-              const services = this.services;
-              const current = () => {
-                if (
-                  !services ||
-                  this.account !== session ||
-                  this.services !== services ||
-                  services.accountConfig.getRecord()?.configId !== exportConfigId
-                )
-                  throw new Error('导出所属账号或数据源已关闭。');
-              };
-              current();
-              return runResumableExport(services!, request, context, current);
-            },
-            generatedResource: (ref) => {
-              const services = this.services;
-              if (
-                this.account !== session ||
-                !services ||
-                services.accountConfig.getRecord()?.configId !== exportConfigId
-              )
-                throw new Error('生成资源所属账号已关闭。');
-              return resolveGeneratedResource(ref, services);
-            },
-            exportSavePolicy: () => ({
-              mode: userConfig.getSetting('exportSaveMode'),
-              directory:
-                userConfig.getSetting('exportSaveMode') === 'preset'
-                  ? (userConfig.getSetting('defaultExportDir') ?? getHost().exportRoot)
-                  : undefined,
-            }),
-            resolveSaveDirectory: (directory) => {
-              const root = getHost().exportRoot;
-              return root ? resolveExportSaveDirectory(root, directory) : directory;
-            },
-            avatarCache: bootstrap.avatarCache,
-            mediaDownload,
-            mediaUrl,
-            // The imported folder holds only databases, so `accountDir` alone
-            // yields no media. When the account is bound to a local native
-            // directory we hand over the resolved nt_data and media-copy works
-            // as it does online; unbound, both miss and export falls back to
-            // CDN completion (which needs a same-account QQ running).
-            accountDir: dirPath,
-            ...(staticPlatform.ntDataDir(session.context.uin)
-              ? { ntDataDir: staticPlatform.ntDataDir(session.context.uin)! }
-              : {}),
-            // Built-in system-emoji resource dir (may be absent for a static
-            // account — HTML export then skips face images gracefully).
-            emojiDir: staticPlatform.emojiResourceDir(session.context.uin),
-            emojiCacheDir: sysEmojiDownload.root(),
-            emojiBundledDir: resolveResource('emoji', 'classic'),
-            decodeSilk: (silk: string, dest: string) =>
-              import('../voice').then((m) => m.decodeSilkToFile(silk, dest)),
-            transcribe: transcribeSilk,
-            // 静态（导入目录）账号也能做图片文字识别：本地模型只看本机文件，不需要
-            // 在线 QQ；在线那条腿不注入（导入目录账号的 rkey 链路未必可用）。
-            ocrLocal: runLocalOcrFile,
-            ocrFilter: runLocalOcrFilterFile,
-            ocrPrefilterEnabled: () => userConfig.getSetting('ocr').prefilterEnabled,
-            // 识别结果缓存（同上：与灯箱 / MCP 共用一份）。
-            ocrCache,
-            ocrFilterModelId: () => resolveLocalOcrFilterModel()?.modelId ?? null,
-            // 导出装扮：复用聊天页同一套 本地 bundle → nt_helper → protocol 链路。
-            dressInstall,
-            chatlab: {
-              resolveGroupMembers: async (groupCode, uids) => {
-                const members = await groupInfo.getMembersByUids(BigInt(groupCode), uids);
-                const profiles = new Map(
-                  (await profile.profilesByUids(uids).catch(() => [])).map((p) => [p.uid, p]),
-                );
-                return members.map((m) => ({
-                  uid: m.uid,
-                  uin: m.uin.toString(),
-                  card: m.card,
-                  nick: m.nick,
-                  remark: profiles.get(m.uid)?.remark,
-                  adminFlag: m.adminFlag,
-                }));
-              },
-              groupMeta: async (groupCode) => {
-                const detail = await groupInfo.getGroupDetail(BigInt(groupCode));
-                return detail
-                  ? { name: detail.groupName, remark: detail.remark, ownerUid: detail.ownerUid }
-                  : null;
-              },
-              resolveProfile: async (uid) => {
-                const p = await profile.getProfile(uid);
-                return p ? { uin: p.uin.toString(), nick: p.nick, remark: p.remark } : null;
-              },
-              self: async () => {
-                const p = await profile.getSelfProfile();
-                if (p) return { uid: p.uid, uin: p.uin.toString(), nick: p.nick };
-                const uin = String(session.context.uin ?? '');
-                return uin ? { uid: '', uin, nick: '' } : null;
-              },
-            },
-            qzone: {
-              fetchAlbumPage: (uin, offset, signal) =>
-                webQuery.getQzoneAlbumPage(uin, offset, signal),
-              fetchAlbumPhotos: (uin, id, start, count) =>
-                webQuery.getQzoneAlbumPhotos(uin, id, start, count),
-              fetchAlbumVideo: (uin, id, key) => webQuery.getQzoneAlbumVideoUrl(uin, id, key),
-              fetchPostDetail: (uin, tid, signal, captureRaw) =>
-                webQuery.getQzonePostDetail(uin, tid, signal, captureRaw),
-              fetchPostImages: (uin, tid, signal, captureRaw) =>
-                webQuery.getQzonePostImages(uin, tid, signal, captureRaw),
-              fetchMsgList: (uin, pos, num, signal, captureRaw) =>
-                webQuery.getQzoneMsgList(uin, pos, num, captureRaw, signal),
-              fetchInteractions: (uin, targets, signal, captureRaw) =>
-                webQuery.getQzoneInteractions(uin, targets, signal, captureRaw),
-              // 点赞权威源：动态页 HTML 偶发不渲染 user-list，空赞的帖子用
-              // r.qzone qz_opcnt2 补一轮名单（导出时自动触发，失败则保留 HTML 结果）。
-              fetchLikes: (uin, tid, signal) => webQuery.getQzoneLikes(uin, tid, signal),
-              fetchLikesResult: (uin, tid, signal, captureRaw) =>
-                webQuery.getQzoneLikesResult(uin, tid, signal, captureRaw),
-            },
-            // 收藏导出：静态账号同样有本地收藏库，可离线导出。
-            collection: {
-              listCollections: async (limit, offset) => {
-                const page = !fullModeAllowed(this, session)
-                  ? await collectionSvc.listCollectionsFromDb(limit, offset)
-                  : await collectionSvc.listCollections(limit, offset);
-                return page.items.map(collectionItemToWire);
-              },
-              syncHistory: (signal) =>
-                !fullModeAllowed(this, session)
-                  ? Promise.reject(new Error('当前未启用 QQ 在线能力，不同步云端收藏历史。'))
-                  : collectionSvc.syncNetworkHistory(signal),
-              canFetchDetails: () =>
-                fullModeAllowed(this, session) && accountConfig.getRecord()?.qqOnline === true,
-              fetchDetails: async (cids, signal) => {
-                if (!fullModeAllowed(this, session))
-                  throw new Error('当前未启用 QQ 在线能力，不请求云端收藏详情。');
-                const details = await collectionSvc.fetchDetails(cids, { signal });
-                return details.map((detail) => collectionDetailToWire(detail.cid, detail.content));
-              },
-              historySummary: () => collectionSvc.collectionHistorySummary(),
-              writeHistorySnapshot: (path) => collectionSvc.writeCollectionHistorySnapshot(path),
-              writeDetailSnapshot: (path) => collectionSvc.writeCollectionDetailSnapshot(path),
-              downloadOriginalFiles: (cid, signal) => {
-                if (!fullModeAllowed(this, session) || accountConfig.getRecord()?.qqOnline !== true)
-                  throw new Error('离线时不请求收藏附件。');
-                return collectionSvc.downloadExportMedia(cid, signal);
-              },
-              exportCachedMedia: (cid, directory, signal) =>
-                collectionSvc.exportCachedMedia(cid, directory, signal),
-            },
-            // 导出表情包：桥接 EmojiService（收藏表）+ 平台表情目录（本地扫描）+
-            // 通用流式下载（CDN 补全缺失的原图）。两条来源策略在 service 层区分。
-            emojipack: {
-              listOwnItems: async () =>
-                collectOwnItems(
-                  await emojiService.listFavEmojiRows(),
-                  staticPlatform.personalEmojiDir(session.context.uin),
-                ),
-              listReceivedItems: () =>
-                collectReceivedItems(staticPlatform.emojiRecvDir(session.context.uin)),
-              downloadImage: async (url, dest, signal) => {
-                const r = await downloadUrlToFile(url, dest, { signal, expectedKind: 'image' });
-                return r.ok;
-              },
-            },
-            // 消息补全：与聊天页共用漫游缓存与拉取能力（在线 QQ + 非完全离线模式）。
-            messageBackfill: gapHistory,
-            exportAccountUin: session.context.uin,
-            fetchForward: (resId) => forwardMsgs.fetchForExport(resId),
-            // 漫游缓存元素回退：补全消息不在本地 msg 表，导出下载按 msgId 定位媒体元素。
-            gapHistory,
-          },
-        ),
-        dbDecrypt: new DbDecryptService(session, staticPlatform),
-        dbExplorer: new DbExplorerService(session, staticPlatform),
-        antiRecall,
-        // 静态账号同样给意图感知（只读分析，不发消息）。
-        intentSense: new IntentSenseService(
-          session,
-          userConfig.cacheDir(join('intent_sense', exportConfigId)),
-          {
-            preferences: sharedPreferencePersistence(
-              userConfig,
-              'intent',
-              join(userConfig.cacheDir(join('intent_sense', exportConfigId)), 'config.json'),
-            ),
-            resolveEndpoint: resolveAgentEndpoint,
-            images: createAccountImagePort(session),
-            localEngine: getActiveIntentSenseLocalEngine(),
-            legacyLocalModelId: userConfig.getLocalModelId('intent'),
-            gapHistory,
-            msgs,
-            deletedMsgs,
-            getAiPrivacy: () => userConfig.getSettings().aiPrivacy,
-          },
-        ),
-        groupEvents: new GroupEventsService(
-          session,
-          userConfig.cacheDir(join('group_events', exportConfigId)),
-          {
-            preferences: sharedPreferencePersistence(
-              userConfig,
-              'groupEvents',
-              join(userConfig.cacheDir(join('group_events', exportConfigId)), 'config.json'),
-              ['groupOverrides'],
-            ),
-            resolveEndpoint: resolveAgentEndpoint,
-            gapHistory,
-            getAiPrivacy: () => userConfig.getSettings().aiPrivacy,
-          },
-        ),
-        avatarResource: new AvatarResourceService(session, staticPlatform),
-        sysEmoji: new SysEmojiResourceService(session, staticPlatform, () =>
-          sysEmojiDownload.root(),
-        ),
-        sysEmojiDownload,
-        marketEmoji: new MarketEmojiResourceService(session, staticPlatform),
-        customEmoji: new CustomEmojiResourceService(session, staticPlatform),
-        relatedEmoji: new RelatedEmojiResourceService(session, staticPlatform),
-        memeSuggest: new MemeSuggestService(guardedNt, livePid),
-        fileResource: favoriteImportFiles,
-        mediaResource: new MediaResourceService(session, staticPlatform),
-        composeImage: new ComposeImageService(session, staticPlatform),
-        resourceCleanup: new ResourceCleanupService(session, staticPlatform),
-        webQuery,
-        mail: new QQMailService(
-          guardedNt,
-          String(session.context.uin),
-          () => {
-            const record = accountConfig.getRecord();
-            return fullModeAllowed(this, session) && record?.qqOnline
-              ? (record.qqPid ?? null)
-              : null;
-          },
-          {
-            notificationsEnabled:
-              userConfig.getSetting('notificationEvents').mail.banner ||
-              userConfig.getSetting('notificationEvents').mail.system,
-            allowOnline: () => fullModeAllowed(this, session),
-            cooldownStore: autoOnlineCooldown,
-            circuitBreaker: autoOnlineBreaker,
-            deviceCookieStore: {
-              load: () => accountConfig.getMailDeviceCookies(),
-              save: (cookies) => accountConfig.setMailDeviceCookies(cookies),
-            },
-            stabilityWindowMs: DEFAULT_STARTUP_STABILITY_WINDOW_MS,
-            onNotice: (notice) => notifyMail(session, notice),
-            onRead: (mailIds) => webNotice(session, { kind: 'mail-read', mailIds }),
-            onAllRead: async (confirm) => {
-              const { markMailReminderRead } = await import('../mail_read_state');
-              await markMailReminderRead(session, confirm);
-            },
-          },
-        ),
-        groupAlbumMedia: new GroupAlbumMediaService(guardedNt, session, livePid),
-        gapHistory,
-        groupFile: new GroupFileService(
-          guardedNt,
-          session,
-          livePid,
-          (groupId) => groupInfo.operationContext(groupId),
-          join(
-            platform.appDataRoot(),
-            'config',
-            'accounts',
-            exportConfigId,
-            'group-file-transfers.json',
-          ),
-        ),
-        peerStats: new PeerStatsService(guardedNt, session, livePid),
-        peerDress: new PeerDressService(
-          guardedNt,
-          livePid,
-          () => accountConfig.onlineGeneration,
-          String(session.context.uin),
-        ),
-        profileExtras: new ProfileExtrasService(
-          guardedNt,
-          session.context.uin,
-          () => {
-            if (this.account !== session) throw new Error('账号已切换，请重新读取资料');
-            return livePid();
-          },
-          undefined,
-          webQuery,
-        ),
-        qqShow: new ChatQqShowService({
-          accountUin: String(session.context.uin),
-          generation: () => accountConfig.onlineGeneration,
-          chatEnabled: () => userConfig.getSetting('showChatQqShow'),
-          storePath: join(
-            platform.appDataRoot(),
-            'config',
-            'accounts',
-            exportConfigId,
-            'qqshow.json',
-          ),
-          ttlMinutes: () => userConfig.getSetting('qqShowCacheMinutes'),
-          isOnline: () => {
-            const record = accountConfig.getRecord();
-            return fullModeAllowed(this, session) && Boolean(record?.qqOnline && record.qqPid);
-          },
-          fetchShow: (uin) => new PeerStatsService(guardedNt, session, livePid).getQqShow(uin),
-        }),
-        showEmojiCatalog: createShowEmojiCatalog(),
-        customEmojiRecent: new CustomEmojiRecentService({
-          storePath: join(
-            platform.appDataRoot(),
-            'config',
-            'accounts',
-            exportConfigId,
-            'custom_emoji_recent.json',
-          ),
-        }),
-        chatImageOcr: new ChatImageOcrService(guardedNt, session, livePid),
-        flashTransfer: new FlashTransferService(guardedNt, session, livePid),
-        messageSend: new MessageSendService(
-          guardedNt,
-          session,
-          () => {
-            if (getAppContext().account !== session) throw new Error('账号已切换，请重新发送。');
-            return livePid();
-          },
-          (packId) => emojiService.getMarketPackKey(packId).then((key) => key?.key ?? null),
-          async (message) => {
-            await gapHistory.retainForBatch([message]);
-            if (getAppContext().account !== session) return;
-            try {
-              if (
-                message.localSent &&
-                message.msgSeq &&
-                message.msgSeq !== '0' &&
-                message.conv &&
-                (message.kind === 'group' || message.ntSeqVerified === true)
-              ) {
-                const sendTimeSec = Number(message.sendTime);
-                const hostPlatform = nodeHostPlatform();
-                const sendOrigin = currentSendOrigin();
-                this.services?.deviceSources.recordBatch([
-                  {
-                    kind: message.kind,
-                    conv: message.conv,
-                    msgSeq: message.msgSeq,
-                    msgRandom: message.msgRandom,
-                    isSelf: true,
-                    sentFromWeq: true,
-                    ...(hostPlatform ? { hostPlatform } : {}),
-                    ...(sendOrigin ? { sendOrigin } : {}),
-                    capturedAt:
-                      Number.isFinite(sendTimeSec) && sendTimeSec > 0
-                        ? sendTimeSec * 1000
-                        : Date.now(),
-                  },
-                ]);
-              }
-            } catch {
-              // 来源索引为辅助元数据，写入失败不影响发消息主流程。
-            }
-            this.services?.unreadInfo.invalidateSent(message.kind, message.conv);
-            this.services?.qqClientSync?.sent(message);
-            dbEventBus.emit('roaming', {
-              session,
-              kind: message.kind,
-              conv: message.conv,
-              messages: [message],
-            } satisfies RoamingCacheChange);
-          },
-          () => accountConfig.getRecord()?.homeDress?.fontId,
-          () => userConfig.getSetting('defaultMessageFont') === 'account',
-          () => accountConfig.getRecord()?.homeDress?.bubbleId,
-          mediaDownload,
-          (groupId, uploadFile) => groupInfo.assertCanSend(groupId, uploadFile),
-          () => {
-            const { choice } = userConfig.getSetting('composerFont');
-            const dress = userConfig.getSharedPreference('dress');
-            const itemId = typeof choice === 'number' ? choice : dress.activeFont;
-            return itemId !== undefined && dress.installedFonts?.includes(itemId)
-              ? itemId
-              : undefined;
-          },
-          () => {
-            return (
-              developmentDressToolsEnabled() &&
-              userConfig.getSetting('composerFont').choice !== 'default'
-            );
-          },
-          () => emojiService.listSystemFaces(),
-          undefined,
-          () =>
-            developmentDressToolsEnabled() && userConfig.getSetting('composerFont').size === 'mixed'
-              ? 'mixed'
-              : 'none',
-          (token, name, size, path) =>
-            favoriteImportFiles.rememberSentFile(token, name, size, path),
-          (entry) => gapHistory.retainSentFile(entry),
-          (input) => extractHostVideoCover(input),
-        ),
-        interaction: new InteractionService(guardedNt, session, livePid),
-        groupModeration: new GroupModerationService(
-          guardedNt,
-          livePid,
-          (action, groupId, uid, sequence, random) =>
-            groupInfo.assertOperation(action, groupId, uid, sequence, random),
-        ),
-        groupGift: new GroupGiftService(guardedNt, livePid),
-        locationShare: new LocationShareService(guardedNt, livePid),
-        accountWrite: new AccountWriteService(
-          guardedNt,
-          {
-            uin: session.context.uin,
-            selfUid: session.selfUid,
-            getBuddy: (uid) => session.buddies.getBuddy(uid),
-            listCategories: () => session.categories.listCategories(),
-            resolveRemarkGroupId: (uid) => resolveNonFriendRemarkGroupId(session, groupInfo, uid),
-            clientVersion: async () => {
-              const client = await resolveSsoClientSnapshot(guardedNt, platform, livePid(), {
-                uin: session.context.uin,
-                uid: session.selfUid,
-                guid: accountConfig.getRecord()?.guid ?? '',
-              });
-              if (!client.qqVersion) throw new Error('当前 QQ 版本信息不完整');
-              return client.qqVersion;
-            },
-          },
-          () => {
-            if (this.account !== session) throw new Error('账号已切换，请重新打开操作');
-            return livePid();
-          },
-        ),
-        flashTransferFiles: new FlashTransferFilesService(userConfig.cacheDir('flash')),
-        lbs: new LbsService(),
-      };
-      registerContactSpecialCareCachePath(this.services, {
-        uin: session.context.uin,
-        cacheFilePath: join(autoOnlineDir, `${exportConfigId}-special-care.json`),
-      });
-      registerDoubtFriendCachePath(this.services, {
-        uin: session.context.uin,
-        cacheFilePath: join(autoOnlineDir, `${exportConfigId}-doubt-friend.json`),
-      });
-      this.services.contactDirectory = new ContactDirectoryRuntime(
-        this.services,
-        session,
-        userConfig.cacheDir(join('contacts', exportConfigId, session.context.uin)),
-        state.dbWatch,
-        () => fullModeAllowed(this, session) && Boolean(accountConfig.getRecord()?.qqOnline),
-        () => this.account === session,
         exportConfigId,
-        undefined,
-        undefined,
-        platform.appDataRoot(),
-      );
-      this.services.contactDirectory.history.setAvatarReader(
-        async (url) => (await bootstrap.avatarCache.getLocal(url, 'avatar'))?.data ?? null,
-      );
-      generatedSources = { agentLab: this.services.agentLab, assistant: this.services.assistant };
-
-      // Persist metadata keyed by the decrypted-db directory, so re-opening
-      // works without re-selecting the folder. `static: true` is the marker
-      // the account-list badge + re-open path look for.
-      accountConfig.save({
-        dataDir: dirPath,
-        static: true,
-        backupAccountDir: backup.accountDir,
-        ...(options.mobile ? { mobile: true } : {}),
-        ...(selfUid ? { uid: selfUid } : {}),
-        ...(selfPreview.displayName ? { displayName: selfPreview.displayName } : {}),
-        ...(selfPreview.avatarUrl ? { avatarUrl: selfPreview.avatarUrl } : {}),
-      });
-      void accountConfig.refreshDisplayName();
-      const mail = this.services.mail;
-      mail.startBackground({
-        notifications:
-          userConfig.getSetting('notificationEvents').mail.banner ||
-          userConfig.getSetting('notificationEvents').mail.system,
-        showUnread: accountConfig.getRecord()?.mailShowUnread ?? true,
-        pollIntervalMinutes: accountConfig.getRecord()?.mailPollIntervalMinutes,
-      });
-      logger.info('opened static account session', {
-        event: 'open-static-account-success',
+        accountTaskScope,
+        accountConfig,
+        resourcePlatform: staticPlatform,
+        accountDir: dirPath,
+        isAndroidBackup: this.accountIsAndroidBackup,
+        openedAt,
         dataSource,
-        durationMs: Math.round(performance.now() - openedAt),
-        accountUin: session.context.uin,
-        dirPath,
-        backupMediaDir: backup.mediaDir,
-      });
-
-      // A same-account QQ may still be running on this machine even though our
-      // databases came from elsewhere. The monitor only keys off the uin (and,
-      // on linux, the uid we seeded above), so it works regardless of where the
-      // session's databases live — it records the pid and harvests rkeys, which
-      // is what makes CDN media completion and the OIDB/web paths usable.
-      //
-      // The ORIGINAL platform is passed on purpose: `isQqLoggedIn` must probe
-      // the real machine, not the wrapper's redirected roots.
-      //
-      // `onHomeDress` is deliberately omitted — syncing 装扮 from the live QQ
-      // would overwrite what the user picked for this imported account.
-      let lastOnlinePid: number | null = null;
-      state.accountMonitor = new AccountMonitorService(
-        session,
-        guardedPlatform,
-        accountConfig,
-        () => fullModeAllowed(this, session),
-        bootstrap.attachHook,
-        undefined,
-        () => {
-          startupScheduler.schedule(
-            'online-status-prime',
-            DEFAULT_STARTUP_STABILITY_WINDOW_MS,
-            async () => {
-              if (this.account !== session || !fullModeAllowed(this, session)) return;
-              try {
-                await this.services?.onlineStatus.primeOnlineStatusList();
-              } catch (error) {
-                logger.warn('批量在线状态预查询失败', {
-                  event: 'online-status-list-prime-failed',
-                  ...logErrorContext(error),
-                });
-              }
-            },
-          );
-          accountEventBus.emit('onlineCredentialsReady', { at: Date.now() });
-          mail.credentialsAvailable();
-        },
-        () => accountEventBus.emit('groupJoinEffectsChanged'),
-        (pid, clientKey) =>
-          runWithOnlineRequestOrigin('auto', () => webQuery.primeSkey(pid, clientKey)).then(() => {
-            if (this.account === session) state.vipBadge?.webCredentialsReady();
-          }),
-        () => {
-          const mode = userConfig.getSetting('qqCapabilityMode');
-          return (
-            (mode === 'read-only' || mode === 'local') &&
-            userConfig.getSetting('ptLoginCredentialsEnabled')
-          );
-        },
-        (pid) =>
-          runWithOnlineRequestOrigin('auto', () => webQuery.primeSkey(pid)).then(() => {
-            if (this.account === session) state.vipBadge?.webCredentialsReady();
-          }),
-        webQuery.credentialProvider,
-        {
-          cooldownStore: autoOnlineCooldown,
-          stabilityWindowMs: DEFAULT_STARTUP_STABILITY_WINDOW_MS,
-          circuitBreaker: autoOnlineBreaker,
-          onOnlineChanged: (online, pid) => {
-            if (!online || (lastOnlinePid !== null && pid !== lastOnlinePid)) {
-              startupScheduler.cancelAll();
-            }
-            lastOnlinePid = online ? pid : null;
-          },
-        },
-      );
-      state.accountMonitor.start();
-
-      // 会员徽标与在线账号同一套：同号 QQ 在线时走活 hook，离线时只读缓存。
-      // 静态账号不写 homeDress，但会员身份属于账号本身，照常刷新。
-      state.vipBadge = new VipBadgeService(
-        String(session.context.uin),
-        guardedNt,
-        accountConfig,
-        () => {
-          const readyPid = state.accountMonitor?.credentialsReadyPid;
-          if (readyPid) return readyPid;
-          const record = accountConfig.getRecord();
-          const mode = userConfig.getSetting('qqCapabilityMode');
-          return (mode === 'read-only' || mode === 'local') &&
-            userConfig.getSetting('ptLoginCredentialsEnabled') &&
-            record?.qqOnline
-            ? (record.qqPid ?? null)
-            : null;
-        },
-        (handler) => {
-          accountEventBus.on('onlineCredentialsReady', handler);
-          return () => accountEventBus.off('onlineCredentialsReady', handler);
-        },
-        () => accountEventBus.emit('vipChanged', { at: Date.now() }),
-        () => profileOnlineReadAllowed(this, session),
-        webQuery.credentialProvider,
-        {
-          autoRefresh: () => backgroundProfileReadAllowed(this, session),
-          cooldownStore: autoOnlineCooldown,
-          stabilityWindowMs: DEFAULT_STARTUP_STABILITY_WINDOW_MS,
-        },
-      );
-      state.vipBadge.start();
-
-      // 监听走和在线账号完全相同的一套：导入目录里的库照样会变（同步工具落盘、
-      // 手动覆盖、WeQ 自己写入），没理由区别对待。
-      if (userConfig.getSetting('realtimeEnabled')) {
-        mountDbWatch(session);
-      }
-      if (this.services && this.bootstrap) {
-        autoOcrController.start(session, this.services, this.bootstrap, staticPlatform);
-      }
-      // SSE 推送监听同一份 nt_msg.db，随账号打开按配置启动/停用。
-      void this.applySsePush(userConfig.getSetting('ssePush'));
-      // 群关键词提醒同样监听 nt_msg.db，但与 SSE 无关 —— 只要账号打开就挂上，
-      // SSE 未开启也要提醒（产品要求）。
-      void this.applyGroupKeyword(accountConfig.getGroupKeywordRules());
-
-      // 静态账号同样在打开时预热年度报告的可用年份（与在线账号同口径、同缓存）。
-      const annualReport = this.services?.annualReport;
-      if (annualReport) {
-        void annualReport.getAvailableYears().catch((error) => {
-          logger.error('failed to warm annual report years on account open', {
-            event: 'annual-report-years-warm-failed',
-            ...logErrorContext(error),
+        logFields: { dirPath, backupMediaDir: backup.mediaDir },
+        saveConfig: () => {
+          // Persist metadata keyed by the decrypted-db directory, so re-opening
+          // works without re-selecting the folder. `static: true` is the marker
+          // the account-list badge + re-open path look for.
+          accountConfig.save({
+            dataDir: dirPath,
+            static: true,
+            backupAccountDir: backup.accountDir,
+            ...(options.mobile ? { mobile: true } : {}),
+            ...(selfUid ? { uid: selfUid } : {}),
+            ...(selfPreview.displayName ? { displayName: selfPreview.displayName } : {}),
+            ...(selfPreview.avatarUrl ? { avatarUrl: selfPreview.avatarUrl } : {}),
           });
-        });
-      }
-
-      // 刻意**不**给静态账号建年度报告索引：导入目录是用户自己带过来的备份
-      // （PC 快照 / 手机备份），WeQ 不该在里面留下任何 DDL。代价只是这类账号打开
-      // 报告时慢一点 —— 与「备份保持原样」相比，这个代价可以接受。
-      // （实时账号的预热见上面在线路径里的 warmAnnualReportIndex 调用。）
-
-      // MCP 与账号绑定，不区分在线 / 静态：备份账号的库同样能被只读查询，
-      // 上面开头统一停过服，这里按配置重新起来（手机备份也是这条路径）。
-      startConfiguredMcp();
-
-      // Still no anti-recall triggers, no health check and no scheduler.
+        },
+      });
     },
     async clearAccount(waitForPending = false): Promise<void> {
-      accountEventBus.emit('closing', this.account);
-      emitAccountClosing(this.account);
-      const closedAt = performance.now();
-      const closingUin = this.account?.context.uin;
-      const previousClosures = [...state.pendingAccountClosures];
-      retireFullModeSource(this);
-      invalidateAccountTools(this.account);
-      cancelAssistantRuns();
-      this.services?.assistant.cancelPendingTitles();
-      logger.info('clearing account session', {
-        event: 'clear-account',
-        accountUin: this.account?.context.uin ?? null,
-      });
-      state.dbHealthCheckSeq += 1;
-      state.startupScheduler?.cancelAll();
-      state.startupScheduler = null;
-      state.messageReader.guard = undefined;
-      state.messageReader.path = undefined;
-      state.messageReader.hookOptions = undefined;
-      state.accountMonitor?.stop();
-      state.accountMonitor = null;
-      stopVipBadge();
-      stopAccountMessageWatches();
-      // Tear down the scheduler's wake timer before dropping the services
-      // object — otherwise a late tick would call into a disposed
-      // ExportTaskManager.
-      this.scheduler?.stop();
-      this.scheduler = null;
-      const oneBotClosed = shutdownAccountOneBot(this);
-      const mcpClosed = stopMcpServer();
-      setWeqStats(null); // drop the 群数据周报 snapshot so it can't leak across accounts
-      clearClosedAccountMutualMarkCache(closingUin);
-      const externalMcpClosed = disposeExternalMcp();
-      // 取消还没触发的索引预热：索引属于刚关掉的那个会话，别在关账号后
-      // 还去写它的库（此刻 this.account 已改成 null，定时器里的守卫也会兜住，
-      // 这里显式清掉只是不留悬挂的定时器）。
-      cancelAnnualReportWarmup();
-      this.services?.inputStatus.dispose();
-      this.services?.reactionEvents.dispose();
-      this.services?.deviceSources.dispose();
-      this.services?.interactionBadges.dispose();
-      autoOcrController.dispose();
-      const roamingClosed = this.services?.roamingBackfill.close();
-      const favoriteImportClosed = this.services?.favoriteEmojiImport.dispose();
-      const contactsClosed = this.services?.contactDirectory?.dispose();
-      this.services?.mail.dispose();
-      this.services?.annualReport.dispose();
-      this.services?.unifiedSearch.dispose();
-      this.services?.mediaResource?.dispose();
-      this.services?.mediaPredownload?.dispose();
-      const agentLabClosed = this.services?.agentLab.close();
-      const unreadClosed = this.services?.unreadInfo.dispose();
-      await this.services?.qqClientSync?.dispose();
-      await this.services?.sentVoiceTranscripts?.dispose();
-      await this.services?.antiRecall.dispose();
-      this.services?.contentSearch.close();
-      this.services?.guildDirect.cancelSearch();
-      const closingAccount = this.account;
-      this.account = null;
-      this.services = null;
-      releaseClosedAccountAndroidIdentity(closingUin);
-      this.resourcePlatform = null;
-      this.accountIsStatic = false;
-      this.accountIsAndroidBackup = false;
-      updateRuntimeDiagnostics('dataSource', 'none');
-      // 宽容服务跟着账号一起走：留着它会让设置页继续显示、甚至改写刚刚关掉的那个账号的
-      // 配置，而下一个账号（尤其静态账号）会误用到它（见 `createDbTolerance`）。
-      this.dbTolerance = null;
-      accountCacheRoots.delete(this);
-      if (waitForPending) state.uidRegistry.clear();
-      const closing = Promise.allSettled([
-        waitForCalendarWrites(),
-        oneBotClosed,
-        contactsClosed,
-        mcpClosed,
-        externalMcpClosed,
-        roamingClosed,
-        favoriteImportClosed,
-        agentLabClosed,
-        unreadClosed,
-        ...previousClosures,
-      ]);
-      state.pendingAccountClosures.add(closing);
-      void closing.then(() => state.pendingAccountClosures.delete(closing));
-      if (!waitForPending) closingAccount?.dispose();
-      const closed = await closing;
-      if (waitForPending) closingAccount?.dispose();
-      const failed = closed.find((result) => result.status === 'rejected');
-      if (failed?.status === 'rejected') {
-        if (waitForPending) throw failed.reason;
-        logger.warn('账号后台收尾失败', { error: String(failed.reason) });
-      }
-      logger.info('账号会话已关闭', {
-        event: 'account-closed',
-        accountUin: closingUin,
-        durationMs: Math.round(performance.now() - closedAt),
-        outcome: failed ? 'degraded' : 'ok',
+      await teardownAccountSession(this, {
+        mode: 'clear',
+        waitForPending,
+        beforeTeardown: () => {
+          logger.info('clearing account session', {
+            event: 'clear-account',
+            accountUin: this.account?.context.uin ?? null,
+          });
+        },
       });
     },
     applyRealtime(enabled: boolean): void {
