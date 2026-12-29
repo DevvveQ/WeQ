@@ -5,6 +5,7 @@ import { GrayTipPokeMessage } from '../src/renderer/src/components/GrayTipPokeMe
 import { GrayTipXmlMessage } from '../src/renderer/src/components/GrayTipXmlMessage';
 import { GroupResourceNavigationContext } from '../src/renderer/src/lib/conversationSettingsNavigation';
 import {
+  extractGrayTipJsonMsgSeq,
   extractGrayTipJsonUrl,
   extractGrayTipPersonUinFromUrl,
   parseGrayTipLink,
@@ -14,6 +15,7 @@ import {
   type GrayTipLinkNavigation,
 } from '../src/renderer/src/lib/grayTipLinkNavigation';
 import { grayTipJsonPersonParam } from '../src/renderer/src/lib/grayTipProfile';
+import { GroupNoticeCardNavigationContext } from '../src/renderer/src/lib/groupNoticeNavigation';
 import { ProfileNavigationContext } from '../src/renderer/src/lib/profileNavigation';
 import { ReplyJumpContext } from '../src/renderer/src/state/messageContext';
 import type { GroupMember } from '../src/renderer/src/im-template/template/types';
@@ -68,19 +70,24 @@ afterEach(() => {
 function mount(
   content: ReactNode,
   options: {
+    openProfile?: ReturnType<typeof vi.fn> | null;
     jump?: ReturnType<typeof vi.fn>;
     openGroupResource?: ReturnType<typeof vi.fn> | null;
+    openGroupNotice?: ReturnType<typeof vi.fn> | null;
     grayTipNav?: GrayTipLinkNavigation | null;
   } = {},
 ) {
-  const openProfile = vi.fn();
+  const openProfile = options.openProfile === undefined ? vi.fn() : options.openProfile;
   const jump = options.jump ?? vi.fn();
   const openGroupResource =
     options.openGroupResource === undefined ? vi.fn(() => true) : options.openGroupResource;
+  const openGroupNotice = options.openGroupNotice === undefined ? vi.fn() : options.openGroupNotice;
   const grayTipNav =
     options.grayTipNav === undefined
       ? {
           openGroupEssence: vi.fn(() => true),
+          openGroupSign: vi.fn(() => true),
+          openGroupNotifications: vi.fn(() => true),
           openMutualMark: vi.fn(() => true),
         }
       : options.grayTipNav;
@@ -98,7 +105,11 @@ function mount(
           h(
             GroupResourceNavigationContext.Provider,
             { value: openGroupResource },
-            h(GrayTipLinkNavigationContext.Provider, { value: grayTipNav }, content),
+            h(
+              GroupNoticeCardNavigationContext.Provider,
+              { value: openGroupNotice },
+              h(GrayTipLinkNavigationContext.Provider, { value: grayTipNav }, content),
+            ),
           ),
         ),
       ),
@@ -108,7 +119,7 @@ function mount(
     act(() => root.unmount());
     host.remove();
   });
-  return { host, openProfile, jump, openGroupResource, grayTipNav };
+  return { host, openProfile, jump, openGroupResource, openGroupNotice, grayTipNav };
 }
 
 describe('parseGrayTipLink', () => {
@@ -156,10 +167,41 @@ describe('parseGrayTipLink', () => {
 
   it('拦截未登记私有协议与危险协议，并兼容 param.url / jp / param[0]', () => {
     expect(parseGrayTipLink({ url: 'mqqapi://o3/report?gray_tip_id=1&token=abc' })).toBeNull();
-    expect(parseGrayTipLink({ url: 'mqqapi://trooptogether/open?version=1' })).toBeNull();
+    expect(parseGrayTipLink({ url: 'mqqapi://wallet/open?listid=12345' })).toBeNull();
     expect(parseGrayTipLink({ url: 'javascript:alert(1)' })).toBeNull();
     expect(parseGrayTipLink({ url: 'file:///etc/passwd' })).toBeNull();
     expect(parseGrayTipLink({ url: 'https://user:pass@example.invalid/' })).toBeNull();
+    expect(extractGrayTipJsonMsgSeq({ local_jp: 58, param: { seq: 59041 } })).toBe(59041);
+    expect(
+      parseGrayTipLink({ url: 'mqqapi://trooptogether/open?src_type=internal&version=1' }),
+    ).toEqual({
+      kind: 'group-sign',
+    });
+    expect(
+      parseGrayTipLink({
+        url: 'mqqapi://group/troop_notification?version=1&src_type=internal&tab=1',
+      }),
+    ).toEqual({ kind: 'group-notifications' });
+    expect(
+      parseGrayTipLink({
+        url: 'https://web.qun.qq.com/mannounce/detail.html?_wv=3&_bid=148#fid=notice_1&gc=12345&bulletinType=1',
+      }),
+    ).toMatchObject({ kind: 'group-notice', groupCode: '12345', noticeId: 'notice_1' });
+    expect(
+      parseGrayTipLink({
+        url: 'mqqapi://relation/addfriend?uin=10002&uid=u_peer&sourceID=1',
+      }),
+    ).toEqual({ kind: 'person', uin: '10002', uid: 'u_peer', keepLabel: true });
+    expect(
+      parseGrayTipLink({
+        url: 'mqqapi://group/graytip_addfriend?uin=10002&troop_code=12345',
+      }),
+    ).toEqual({ kind: 'person', uin: '10002', keepLabel: true });
+    expect(
+      parseGrayTipLink({
+        url: 'https://web.qun.qq.com/qunrobot/data.html?gc=12345&robot_uin=2854196310',
+      }),
+    ).toMatchObject({ kind: 'person', uin: '2854196310', keepLabel: true });
 
     expect(
       extractGrayTipJsonUrl({
@@ -415,6 +457,146 @@ describe('灰条链接交互', () => {
     expect(openLinkMock).toHaveBeenCalledWith(
       'https://ti.qq.com/interactive_new/index/?target_uin=10002&mutualmark_id=4',
       document,
+    );
+  });
+
+  it('新版群精华灰条通过 local_jp=58 的 param.seq 跳转到原消息', () => {
+    const tipJson = JSON.stringify({
+      align: 'center',
+      items: [
+        { type: 'url', txt: '群友甲', col: '3', local_jp: 58, param: { seq: 59041 } },
+        { type: 'url', txt: '的消息', col: '3', local_jp: 58, param: { seq: 59041 } },
+        { type: 'nor', txt: '被设为了', col: '1' },
+        {
+          type: 'url',
+          txt: '精华消息',
+          col: '3',
+          local_jp: 1,
+          param: { url: 'https://qun.qq.com/essence/index?gc=12345&seq=59041' },
+        },
+      ],
+    });
+    const f = mount(
+      h(GrayTipPokeMessage, {
+        conversation: groupConv,
+        user: self,
+        element: { type: 'grayTipPoke', data: { tipJson } },
+      }),
+    );
+    const jumpBtns = [
+      ...f.host.querySelectorAll<HTMLButtonElement>('button[title="跳转到原消息"]'),
+    ];
+    expect(jumpBtns.map((b) => b.textContent)).toEqual(['群友甲', '的消息']);
+    act(() => jumpBtns[0]!.click());
+    expect(f.jump).toHaveBeenCalledWith({ seq: '59041' });
+  });
+
+  it('群打卡、群公告与群通知灰条分别拉起内置界面', () => {
+    const sign = mount(
+      h(GrayTipXmlMessage, {
+        conversation: groupConv,
+        element: {
+          type: 'grayTipXml',
+          data: {
+            grayTipXmlContent:
+              '<gtip><nor txt="今日已打卡 "/><url jp="mqqapi://trooptogether/open?src_type=internal&amp;version=1" col="3" txt="我也要打卡"/></gtip>',
+          },
+        },
+      }),
+    );
+    const signBtn = sign.host.querySelector<HTMLButtonElement>('button[title="打开群打卡"]');
+    expect(signBtn?.textContent).toBe('我也要打卡');
+    act(() => signBtn!.click());
+    expect(sign.grayTipNav?.openGroupSign).toHaveBeenCalledWith('12345', signBtn);
+
+    const notice = mount(
+      h(GrayTipXmlMessage, {
+        conversation: groupConv,
+        element: {
+          type: 'grayTipXml',
+          data: {
+            grayTipXmlContent:
+              '<gtip><nor txt="已有 11 人确认了你的"/><url jp="https://web.qun.qq.com/mannounce/detail.html?_wv=3&amp;_bid=148#fid=notice_1&amp;gc=12345&amp;bulletinType=1" col="3" txt="群公告"/></gtip>',
+          },
+        },
+      }),
+    );
+    const noticeBtn = notice.host.querySelector<HTMLButtonElement>('button[title="查看群公告"]');
+    expect(noticeBtn?.textContent).toBe('群公告');
+    act(() => noticeBtn!.click());
+    expect(notice.openGroupNotice).toHaveBeenCalledWith(
+      { groupCode: '12345', noticeId: 'notice_1' },
+      noticeBtn,
+    );
+
+    const notif = mount(
+      h(GrayTipXmlMessage, {
+        conversation: groupConv,
+        element: {
+          type: 'grayTipXml',
+          data: {
+            grayTipXmlContent:
+              '<gtip><nor>有新成员申请加入群聊 </nor><url jp="mqqapi://group/troop_notification?version=1&amp;src_type=internal&amp;tab=1" col="3" txt="去处理"/></gtip>',
+          },
+        },
+      }),
+    );
+    const notifBtn = notif.host.querySelector<HTMLButtonElement>('button[title="查看群通知"]');
+    expect(notifBtn?.textContent).toBe('去处理');
+    act(() => notifBtn!.click());
+    expect(notif.grayTipNav?.openGroupNotifications).toHaveBeenCalledTimes(1);
+  });
+
+  it('加好友与群机器人链接保留原按钮文案并打开对应名片', () => {
+    const addFriend = mount(
+      h(GrayTipPokeMessage, {
+        conversation: directConv,
+        user: self,
+        element: {
+          type: 'grayTipPoke',
+          data: {
+            tipJson: JSON.stringify({
+              items: [
+                { type: 'nor', txt: '对方还不是你的好友，' },
+                {
+                  type: 'url',
+                  txt: '添加对方为好友',
+                  jp: 'mqqapi://relation/addfriend?uin=10002&uid=u_peer',
+                },
+              ],
+            }),
+          },
+        },
+      }),
+    );
+    const addBtn = addFriend.host.querySelector<HTMLButtonElement>('button');
+    expect(addBtn?.textContent).toBe('添加对方为好友');
+    act(() => addBtn!.click());
+    expect(addFriend.openProfile).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'u_peer', identityValue: '10002' }),
+      expect.anything(),
+      undefined,
+    );
+
+    const bot = mount(
+      h(GrayTipXmlMessage, {
+        conversation: groupConv,
+        element: {
+          type: 'grayTipXml',
+          data: {
+            grayTipXmlContent:
+              '<gtip><nor txt="邀请机器人"/><url txt="示例BOT" col="3" jp="https://web.qun.qq.com/qunrobot/data.html?gc=12345&amp;robot_uin=2854196310"/><nor txt="加入了群聊"/></gtip>',
+          },
+        },
+      }),
+    );
+    const botBtn = bot.host.querySelector<HTMLButtonElement>('button');
+    expect(botBtn?.textContent).toBe('示例BOT');
+    act(() => botBtn!.click());
+    expect(bot.openProfile).toHaveBeenCalledWith(
+      expect.objectContaining({ identityLabel: 'QQ', identityValue: '2854196310' }),
+      expect.anything(),
+      { code: '12345', name: '测试群' },
     );
   });
 });

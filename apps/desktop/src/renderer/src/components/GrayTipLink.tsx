@@ -4,7 +4,9 @@ import { GroupResourceNavigationContext } from '../lib/conversationSettingsNavig
 import { parseGrayTipLink } from '../lib/grayTipLink';
 import { GrayTipLinkNavigationContext } from '../lib/grayTipLinkNavigation';
 import { createGrayTipNameResolver, GrayTipNamesContext } from '../lib/grayTipProfile';
+import { GroupNoticeCardNavigationContext } from '../lib/groupNoticeNavigation';
 import { openLink } from '../lib/linkify';
+import { ProfileNavigationContext } from '../lib/profileNavigation';
 import { SELF_LABEL, isSelfIdentity, selfIdentityValues } from '../lib/selfIdentity';
 import { ReplyJumpContext } from '../state/messageContext';
 import { GrayTipPerson } from './GrayTipPerson';
@@ -51,6 +53,8 @@ export function GrayTipLink({
 }: GrayTipLinkProps) {
   const jumpToMessage = useContext(ReplyJumpContext);
   const openGroupResource = useContext(GroupResourceNavigationContext);
+  const openGroupNotice = useContext(GroupNoticeCardNavigationContext);
+  const openProfile = useContext(ProfileNavigationContext);
   const grayTipNav = useContext(GrayTipLinkNavigationContext);
   const fallbackNames = useContext(GrayTipNamesContext);
 
@@ -62,16 +66,21 @@ export function GrayTipLink({
   }
 
   if (target.kind === 'person') {
+    if (!openProfile && target.fallbackHref) {
+      return <ExternalGrayTipAnchor href={target.fallbackHref} text={text} />;
+    }
+    const identities = target.uid ? [target.uid, target.uin] : [target.uin];
     const self = selfAsYou ? new Set(selfIdentityValues(user)) : null;
     const personName = createGrayTipNameResolver(conversation, message, user, fallbackNames);
-    const name =
-      self && isSelfIdentity(self, target.uin)
+    const resolvedName =
+      !target.keepLabel && self && identities.some((id) => isSelfIdentity(self, id))
         ? SELF_LABEL
-        : personName([target.uin], [text, target.uin]);
+        : personName(identities, target.keepLabel ? [target.uin] : [text, target.uin]);
     return (
       <GrayTipPerson
-        identities={[target.uin]}
-        name={name}
+        identities={identities}
+        name={resolvedName}
+        label={target.keepLabel ? text : undefined}
         conversation={conversation}
         message={message}
         user={user}
@@ -126,6 +135,70 @@ export function GrayTipLink({
       );
     }
     return <ExternalGrayTipAnchor href={target.fallbackHref} text={text} />;
+  }
+
+  if (target.kind === 'group-notice') {
+    if (openGroupNotice) {
+      return (
+        <button
+          type="button"
+          className="weq-graytip-accent weq-graytip-message-link"
+          title="查看群公告"
+          onClick={(event) => {
+            event.stopPropagation();
+            openGroupNotice(
+              { groupCode: target.groupCode, noticeId: target.noticeId },
+              event.currentTarget,
+            );
+          }}
+        >
+          {text}
+        </button>
+      );
+    }
+    return <ExternalGrayTipAnchor href={target.fallbackHref} text={text} />;
+  }
+
+  if (target.kind === 'group-sign') {
+    if (
+      grayTipNav?.openGroupSign &&
+      conversation?.type === 'group' &&
+      /^[1-9]\d{4,19}$/.test(conversation.id)
+    ) {
+      return (
+        <button
+          type="button"
+          className="weq-graytip-accent weq-graytip-message-link"
+          title="打开群打卡"
+          onClick={(event) => {
+            event.stopPropagation();
+            grayTipNav.openGroupSign!(conversation.id, event.currentTarget);
+          }}
+        >
+          {text}
+        </button>
+      );
+    }
+    return <span className="weq-graytip-accent">{text}</span>;
+  }
+
+  if (target.kind === 'group-notifications') {
+    if (grayTipNav?.openGroupNotifications) {
+      return (
+        <button
+          type="button"
+          className="weq-graytip-accent weq-graytip-message-link"
+          title="查看群通知"
+          onClick={(event) => {
+            event.stopPropagation();
+            grayTipNav.openGroupNotifications!();
+          }}
+        >
+          {text}
+        </button>
+      );
+    }
+    return <span className="weq-graytip-accent">{text}</span>;
   }
 
   if (target.kind === 'mutual-mark') {

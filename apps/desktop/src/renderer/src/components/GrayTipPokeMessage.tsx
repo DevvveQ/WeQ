@@ -2,7 +2,7 @@ import { useContext, useMemo } from 'react';
 import type { Conversation, Message, User } from '../im-template/template/types';
 import { DOMParser, type Node } from '@xmldom/xmldom';
 import { SELF_LABEL, isSelfIdentity, selfIdentityValues } from '../lib/selfIdentity';
-import { extractGrayTipJsonUrl } from '../lib/grayTipLink';
+import { extractGrayTipJsonMsgSeq, extractGrayTipJsonUrl } from '../lib/grayTipLink';
 import { GrayTipLink } from './GrayTipLink';
 import { GrayTipPerson } from './GrayTipPerson';
 import {
@@ -109,6 +109,7 @@ interface TipJsonItem {
   uin?: string;
   nm?: string;
   jp?: string;
+  local_jp?: unknown;
   param?: unknown;
   msgseq?: unknown;
   msgSeq?: unknown;
@@ -236,7 +237,7 @@ export function GrayTipPokeMessage({
                     key={itemKey}
                     text={item.nm || txt}
                     url={extractGrayTipJsonUrl(item)}
-                    msgSeq={item.msgseq ?? item.msgSeq}
+                    msgSeq={extractGrayTipJsonMsgSeq(item)}
                     conversation={conversation}
                     message={message}
                     user={user}

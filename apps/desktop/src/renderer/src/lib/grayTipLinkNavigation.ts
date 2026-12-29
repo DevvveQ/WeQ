@@ -13,6 +13,8 @@ export interface GrayTipMutualMarkTarget {
 
 export interface GrayTipLinkNavigation {
   openGroupEssence?: (target: GrayTipEssenceTarget, anchor: HTMLElement) => boolean;
+  openGroupSign?: (groupCode: string, anchor: HTMLElement) => boolean;
+  openGroupNotifications?: () => boolean;
   openMutualMark?: (target: GrayTipMutualMarkTarget) => boolean;
 }
 

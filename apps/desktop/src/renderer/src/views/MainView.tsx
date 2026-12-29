@@ -3871,6 +3871,31 @@ function MainWorkspace(): ReactElement {
       return true;
     },
   );
+  const openGrayTipGroupSign = useStableCallback((groupCode: string, anchor: HTMLElement) => {
+    if (
+      !messagesTabActive ||
+      !messageScope ||
+      selectedUid !== groupCode ||
+      selectedConversation?.type !== 'group' ||
+      selectedConversation.id !== groupCode
+    )
+      return false;
+    setGroupSidebarPopover({
+      kind: 'sign',
+      groupCode,
+      groupName: displayGroupName(selectedConversation.group, groupCode),
+      conversationId: selectedUid,
+      anchor,
+      ownerKey: messageScope,
+    });
+    return true;
+  });
+  const openGrayTipGroupNotifications = useStableCallback(() => {
+    if (!messageScope) return false;
+    if (shell.view === 'messages') flushAllDirtyDrafts();
+    settingsNavigation.navigate(() => shell.openContactNotice('group'));
+    return true;
+  });
   const openGrayTipMutualMark = useStableCallback(
     ({ uin, name, markId }: GrayTipMutualMarkTarget) => {
       if (!messageScope || !openedUin) return false;
@@ -3895,10 +3920,20 @@ function MainWorkspace(): ReactElement {
       messageScope
         ? {
             openGroupEssence: messagesTabActive ? openGrayTipEssence : undefined,
+            openGroupSign: messagesTabActive ? openGrayTipGroupSign : undefined,
+            openGroupNotifications: openGrayTipGroupNotifications,
             openMutualMark: openedUin ? openGrayTipMutualMark : undefined,
           }
         : null,
-    [messageScope, messagesTabActive, openedUin, openGrayTipEssence, openGrayTipMutualMark],
+    [
+      messageScope,
+      messagesTabActive,
+      openedUin,
+      openGrayTipEssence,
+      openGrayTipGroupSign,
+      openGrayTipGroupNotifications,
+      openGrayTipMutualMark,
+    ],
   );
   useEffect(() => {
     if (!messagesTabActive || (deletedConv && deletedConv.id !== selectedUid)) deletions.close();

@@ -1,20 +1,29 @@
 import { normalizePositiveSeq } from '../components/grayTipImg.shared';
 
 export type GrayTipLinkTarget =
-  | { kind: 'person'; uin: string }
+  | { kind: 'person'; uin: string; uid?: string; keepLabel?: boolean; fallbackHref?: string }
   | { kind: 'message'; seq: string; groupCode?: string }
   | { kind: 'group-essence'; groupCode: string; seq?: string; fallbackHref: string }
+  | { kind: 'group-notice'; groupCode: string; noticeId: string; fallbackHref: string }
+  | { kind: 'group-sign' }
+  | { kind: 'group-notifications' }
   | { kind: 'mutual-mark'; uin: string; markId?: string; fallbackHref: string }
   | { kind: 'friend-lucky-word'; uin: string; fallbackHref: string }
   | { kind: 'group-lucky-word'; groupCode: string; fallbackHref: string }
   | { kind: 'external'; href: string };
 
 const UIN_RE = /^[1-9]\d{4,19}$/;
+const UID_RE = /^u_[A-Za-z0-9_-]{4,128}$/;
 const MAX_GRAY_TIP_URL_LENGTH = 8192;
 
 function validUin(value: string | null | undefined): string {
   const trimmed = value?.trim() ?? '';
   return UIN_RE.test(trimmed) ? trimmed : '';
+}
+
+function validUid(value: string | null | undefined): string {
+  const trimmed = value?.trim() ?? '';
+  return UID_RE.test(trimmed) ? trimmed : '';
 }
 
 function parseUrl(raw: string): URL | null {
@@ -43,21 +52,47 @@ export function extractGrayTipJsonUrl(item: { jp?: unknown; param?: unknown }): 
   return '';
 }
 
-/** 识别 QQ 个人名片私有链接（mqqapi://card/show_pslcard?...&uin=...）。 */
+/** 从 tipJson 的 url 节点提取原消息序号（兼容 msgseq/msgSeq 与 local_jp=58 的 param.seq）。 */
+export function extractGrayTipJsonMsgSeq(item: {
+  local_jp?: unknown;
+  msgseq?: unknown;
+  msgSeq?: unknown;
+  param?: unknown;
+}): unknown {
+  if (item.msgseq !== undefined && item.msgseq !== null && item.msgseq !== '') return item.msgseq;
+  if (item.msgSeq !== undefined && item.msgSeq !== null && item.msgSeq !== '') return item.msgSeq;
+  if (
+    Number(item.local_jp) === 58 &&
+    item.param &&
+    typeof item.param === 'object' &&
+    !Array.isArray(item.param)
+  ) {
+    return (item.param as { seq?: unknown }).seq;
+  }
+  return undefined;
+}
+
+/** 识别 QQ 个人名片私有链接（show_pslcard / friend_profile_card）。 */
 export function extractGrayTipPersonUinFromUrl(rawUrl: string): string {
   const parsed = parseUrl(rawUrl);
   if (parsed?.protocol !== 'mqqapi:') return '';
-  if (parsed.hostname.toLowerCase() !== 'card' || parsed.pathname.toLowerCase() !== '/show_pslcard')
-    return '';
-  if ((parsed.searchParams.get('card_type') ?? '').trim().toLowerCase() === 'group') return '';
-  return validUin(parsed.searchParams.get('uin'));
+  const host = parsed.hostname.toLowerCase();
+  const pathname = parsed.pathname.toLowerCase().replace(/\/+$/, '') || '/';
+  if (host === 'card' && pathname === '/show_pslcard') {
+    if ((parsed.searchParams.get('card_type') ?? '').trim().toLowerCase() === 'group') return '';
+    return validUin(parsed.searchParams.get('uin'));
+  }
+  if (host === 'userprofile' && pathname === '/friend_profile_card') {
+    return validUin(parsed.searchParams.get('uin'));
+  }
+  return '';
 }
 
 /**
  * 统一解析 XML / JSON 灰条里的 `<url>` 目标：
- * - 明确 `msgseq` 或群精华原消息链接 → 跳转原消息；
- * - QQ 个人名片 `show_pslcard` → 打开名片；
- * - 群精华页 / 好友互动标识 / 私聊与群幸运字符 → 优先走 WeQ 内置弹窗；
+ * - 明确 `msgseq`、`local_jp=58` 的 `param.seq` 或群精华原消息链接 → 跳转原消息；
+ * - QQ 个人名片、加好友与群机器人链接 → 打开名片；
+ * - 群精华页 / 群公告 / 群打卡 / 群通知 / 好友互动标识 / 私聊与群幸运字符 → 优先走 WeQ 内置界面；
  * - 其余合法 http(s) 链接 → 交由安全外链打开；
  * - 未登记的私有 `mqqapi://` 或非法协议 → 返回 null（保持不可点高亮文本）。
  */
@@ -81,6 +116,16 @@ export function parseGrayTipLink(input: {
     const personUin = extractGrayTipPersonUinFromUrl(rawUrl);
     if (personUin) return { kind: 'person', uin: personUin };
 
+    if (
+      (host === 'relation' && pathname === '/addfriend') ||
+      (host === 'group' && pathname === '/graytip_addfriend')
+    ) {
+      const uin = validUin(parsed.searchParams.get('uin'));
+      const uid = validUid(parsed.searchParams.get('uid'));
+      if (uin) return { kind: 'person', uin, ...(uid ? { uid } : {}), keepLabel: true };
+      return null;
+    }
+
     if (host === 'ntgroup' && pathname === '/essence') {
       const seq = normalizePositiveSeq(
         parsed.searchParams.get('msgSeq') ?? parsed.searchParams.get('msgseq'),
@@ -89,6 +134,15 @@ export function parseGrayTipLink(input: {
       const groupCode = validUin(parsed.searchParams.get('groupCode'));
       return { kind: 'message', seq, ...(groupCode ? { groupCode } : {}) };
     }
+
+    if (host === 'trooptogether' && pathname === '/open') {
+      return { kind: 'group-sign' };
+    }
+
+    if (host === 'group' && pathname === '/troop_notification') {
+      return { kind: 'group-notifications' };
+    }
+
     return null;
   }
 
@@ -104,6 +158,22 @@ export function parseGrayTipLink(input: {
         ...(seq ? { seq } : {}),
         fallbackHref: parsed.href,
       };
+    }
+  }
+
+  if (host === 'web.qun.qq.com' && pathname === '/mannounce/detail.html') {
+    const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ''));
+    const groupCode = validUin(hashParams.get('gc') ?? parsed.searchParams.get('gc'));
+    const noticeId = (hashParams.get('fid') ?? parsed.searchParams.get('fid') ?? '').trim();
+    if (groupCode && noticeId) {
+      return { kind: 'group-notice', groupCode, noticeId, fallbackHref: parsed.href };
+    }
+  }
+
+  if (host === 'web.qun.qq.com' && pathname === '/qunrobot/data.html') {
+    const robotUin = validUin(parsed.searchParams.get('robot_uin'));
+    if (robotUin) {
+      return { kind: 'person', uin: robotUin, keepLabel: true, fallbackHref: parsed.href };
     }
   }
 
