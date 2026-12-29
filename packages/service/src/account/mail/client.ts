@@ -41,6 +41,10 @@ import {
 } from './wire';
 
 const NEW_MAIL_COUNT_GRACE_MS = 10_000;
+/** WebSocket 实时通道活跃且无待确认已读邮件时的保底对账轮询最小间隔（10 分钟）。 */
+const LIVE_SOCKET_RECONCILE_MIN_MINUTES = 10;
+/** 后台提醒恢复失败时的最大指数退避间隔（30 分钟）。 */
+const MAX_RECOVERY_BACKOFF_MS = 30 * 60_000;
 
 export interface MailSocket {
   on(event: 'open', listener: () => void): this;
@@ -67,10 +71,13 @@ export class QQMailService {
   };
   private closed = false;
   private socket: MailSocket | null = null;
+  private socketConnected = false;
   private readonly socketFactory: (options: WebSocket.ClientOptions) => MailSocket;
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  private recoveryTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
+  private recoveryAttempt = 0;
   private cursor = new MailNoticeCursor();
   private noticeQueryPrimed = false;
   private noticeSyncVersion = 0;
@@ -135,6 +142,7 @@ export class QQMailService {
     this.showUnread = preferences.showUnread;
     this.pollIntervalMinutes = mailPollIntervalMinutes(preferences.pollIntervalMinutes);
     this.backgroundStopped = false;
+    this.recoveryAttempt = 0;
     this.update({ notifications: preferences.notifications });
     this.credentialsAvailable();
   }
@@ -157,7 +165,8 @@ export class QQMailService {
       return;
     }
     if (this.pollTimer) clearTimeout(this.pollTimer);
-    this.pollTimer = null;
+    if (this.recoveryTimer) clearTimeout(this.recoveryTimer);
+    this.pollTimer = this.recoveryTimer = null;
     this.backgroundConnect = this.connect()
       .then(() => this.syncBackground())
       .catch(() => this.scheduleNoticeRecovery())
@@ -180,9 +189,16 @@ export class QQMailService {
 
   setPollIntervalMinutes(minutes: number): void {
     this.pollIntervalMinutes = mailPollIntervalMinutes(minutes);
+    this.recoveryAttempt = 0;
     if (this.pollTimer) clearTimeout(this.pollTimer);
-    this.pollTimer = null;
-    this.scheduleNoticeRecovery();
+    if (this.recoveryTimer) clearTimeout(this.recoveryTimer);
+    this.pollTimer = this.recoveryTimer = null;
+    // 仅在会话与实时通道均已就绪（或正在重连）时直接排普通轮询；否则走恢复链路补建 WS。
+    if (this.auth.ready && this.state.state === 'ready' && (this.socket || this.reconnectTimer)) {
+      this.scheduleNextPoll();
+    } else {
+      this.scheduleNoticeRecovery();
+    }
   }
 
   private async syncBackground(): Promise<void> {
@@ -749,26 +765,52 @@ export class QQMailService {
     }
     // 列表失效与横幅提醒独立；相同结果不再触发文件夹补查，避免刷新循环。
     if (!prime && (changed || newNotices.length)) this.events.emit('change', { type: 'changed' });
-    if (this.backgroundEnabled) {
-      if (this.pollTimer) clearTimeout(this.pollTimer);
-      this.pollTimer = setTimeout(() => {
-        this.pollTimer = null;
-        void this.syncNotice(false).catch(() => this.scheduleNoticeRecovery());
-      }, this.pollIntervalMinutes * 60_000);
-      this.pollTimer.unref();
+    if (this.recoveryTimer) {
+      clearTimeout(this.recoveryTimer);
+      this.recoveryTimer = null;
     }
+    this.recoveryAttempt = 0;
+    this.scheduleNextPoll();
     void this.syncNoticeReads(version, zeroCountAt, signal);
   }
 
-  private scheduleNoticeRecovery(): void {
-    if (!this.backgroundEnabled || this.pollTimer) return;
+  private effectivePollIntervalMs(): number {
+    const hasPendingReadCheck = this.pendingUnread.size > 0 || this.pendingNoticeReads.size > 0;
+    const minutes =
+      this.socketConnected && !hasPendingReadCheck
+        ? Math.max(this.pollIntervalMinutes, LIVE_SOCKET_RECONCILE_MIN_MINUTES)
+        : this.pollIntervalMinutes;
+    return minutes * 60_000;
+  }
+
+  private scheduleNextPoll(): void {
+    if (!this.backgroundEnabled || this.recoveryTimer) return;
+    if (this.pollTimer) clearTimeout(this.pollTimer);
     this.pollTimer = setTimeout(() => {
       this.pollTimer = null;
+      void this.syncNotice(false).catch(() => this.scheduleNoticeRecovery());
+    }, this.effectivePollIntervalMs());
+    this.pollTimer.unref();
+  }
+
+  private scheduleNoticeRecovery(): void {
+    if (!this.backgroundEnabled || this.recoveryTimer) return;
+    if (this.pollTimer) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = null;
+    }
+    const baseMs = this.pollIntervalMinutes * 60_000;
+    const delayMs = Math.min(
+      MAX_RECOVERY_BACKOFF_MS,
+      baseMs * 2 ** Math.min(5, this.recoveryAttempt++),
+    );
+    this.recoveryTimer = setTimeout(() => {
+      this.recoveryTimer = null;
       void this.connect()
         .then(() => this.syncBackground())
         .catch(() => this.scheduleNoticeRecovery());
-    }, this.pollIntervalMinutes * 60_000);
-    this.pollTimer.unref();
+    }, delayMs);
+    this.recoveryTimer.unref();
   }
 
   private async openSocket(): Promise<void> {
@@ -786,6 +828,7 @@ export class QQMailService {
     });
     this.socket = socket;
     socket.on('open', () => {
+      // 不在 open 时重置 reconnectAttempt 或标记实时通道活跃，防止服务端接受握手后拒帧导致 5s 死循环与轮询饿死。
       if (this.socket === socket && this.backgroundEnabled) socket.send(credentials.frame);
       else socket.close();
     });
@@ -793,14 +836,21 @@ export class QQMailService {
       if (this.socket !== socket || this.closed) return;
       try {
         const event = decodeMailSocketFrame(bytes.toString());
+        const wasConnected = this.socketConnected;
+        this.socketConnected = true;
         this.reconnectAttempt = 0;
         if (event.kind === 'baseline') {
-          if (this.cursor.sequence > 0 && event.sequence !== this.cursor.sequence) {
-            this.events.emit('change', { type: 'changed' });
-            void this.syncNotice(false).catch(() => this.scheduleNoticeRecovery());
-          }
+          const sequenceChanged =
+            this.cursor.sequence > 0 && event.sequence !== this.cursor.sequence;
           this.cursor.sequence = event.sequence;
           if (!this.cursor.primed) this.cursor.prime([]);
+          if (sequenceChanged) {
+            this.events.emit('change', { type: 'changed' });
+            void this.syncNotice(false).catch(() => this.scheduleNoticeRecovery());
+          } else if (!wasConnected && this.pollTimer) {
+            // 收到首个有效协议帧后确认实时通道活跃，再将已有短周期保底轮询拉长（不覆盖恢复定时器）。
+            this.scheduleNextPoll();
+          }
         } else if (
           event.kind === 'changed' ||
           event.sequence === 0 ||
@@ -815,6 +865,8 @@ export class QQMailService {
           }
           this.events.emit('change', { type: 'changed' });
           void this.syncNotice(false).catch(() => this.scheduleNoticeRecovery());
+        } else if (!wasConnected && this.pollTimer) {
+          this.scheduleNextPoll();
         }
       } catch {
         socket.close();
@@ -825,8 +877,12 @@ export class QQMailService {
     });
     socket.on('close', () => {
       if (this.socket !== socket) return;
+      const wasConnected = this.socketConnected;
       this.socket = null;
+      this.socketConnected = false;
       if (!this.backgroundEnabled) return;
+      // 实时通道断开时仅在当前处于普通轮询态时恢复降级轮询间隔，不覆盖恢复退避定时器。
+      if (wasConnected && this.pollTimer) this.scheduleNextPoll();
       const delay = Math.min(300_000, 5000 * 2 ** Math.min(6, this.reconnectAttempt++));
       this.reconnectTimer = setTimeout(() => {
         this.reconnectTimer = null;
@@ -838,8 +894,11 @@ export class QQMailService {
 
   private stopNotifications(): void {
     if (this.pollTimer) clearTimeout(this.pollTimer);
+    if (this.recoveryTimer) clearTimeout(this.recoveryTimer);
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-    this.pollTimer = this.reconnectTimer = null;
+    this.pollTimer = this.recoveryTimer = this.reconnectTimer = null;
+    this.socketConnected = false;
+    this.recoveryAttempt = 0;
     const socket = this.socket;
     this.socket = null;
     if (socket) {

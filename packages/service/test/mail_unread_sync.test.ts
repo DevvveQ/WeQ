@@ -393,4 +393,161 @@ describe('跨客户端邮箱未读同步', () => {
       vi.useRealTimers();
     }
   });
+
+  it('实时 WebSocket 收到有效帧且无待确认已读时拉长保底对账间隔，断连后恢复降级间隔', async () => {
+    vi.useFakeTimers();
+    const transport = new UnreadTransport();
+    const auth = new MailAuth(native, '12345678', () => 42, transport);
+    const query = vi.spyOn(auth, 'notificationQuery');
+    const socket = Object.assign(new EventEmitter(), {
+      send: vi.fn(),
+      close: vi.fn(),
+      terminate: vi.fn(),
+    });
+    const service = new QQMailService(native, '12345678', () => 42, {
+      authFactory: () => auth,
+      socketFactory: () => socket,
+    });
+    try {
+      service.startBackground({ showUnread: true, notifications: false, pollIntervalMinutes: 1 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(query).toHaveBeenCalledTimes(1);
+
+      // 收到有效 baseline 帧确认实时通道活跃后，拉长到至少 10 分钟保底对账。
+      socket.emit('open');
+      socket.emit(
+        'message',
+        JSON.stringify({
+          cmd: 0,
+          content: JSON.stringify({
+            head: { ret: 0 },
+            body: { lastest_msg_seq: 10, lastest_msg_dirid: 1 },
+          }),
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(9 * 60_000 + 59_000);
+      expect(query).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(query).toHaveBeenCalledTimes(2);
+
+      // WS 断开后恢复用户配置的 1 分钟降级间隔。
+      socket.emit('close');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(query).toHaveBeenCalledTimes(3);
+    } finally {
+      service.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it('WS 仅触发 open 随即被拒断开时不重置重连退避，也不饿死降级轮询', async () => {
+    vi.useFakeTimers();
+    const transport = new UnreadTransport();
+    const auth = new MailAuth(native, '12345678', () => 42, transport);
+    const query = vi.spyOn(auth, 'notificationQuery');
+    const sockets: Array<
+      EventEmitter & {
+        send: ReturnType<typeof vi.fn>;
+        close: ReturnType<typeof vi.fn>;
+        terminate: ReturnType<typeof vi.fn>;
+      }
+    > = [];
+    const socketFactory = vi.fn(() => {
+      const s = Object.assign(new EventEmitter(), {
+        send: vi.fn(),
+        close: vi.fn(),
+        terminate: vi.fn(),
+      });
+      sockets.push(s);
+      return s;
+    });
+    const service = new QQMailService(native, '12345678', () => 42, {
+      authFactory: () => auth,
+      socketFactory,
+    });
+    try {
+      service.startBackground({ showUnread: true, notifications: false, pollIntervalMinutes: 1 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(socketFactory).toHaveBeenCalledTimes(1);
+      expect(query).toHaveBeenCalledTimes(1);
+
+      // 第 1 次 open 后未收有效帧即关闭 -> 5s 后重连。
+      sockets[0]!.emit('open');
+      sockets[0]!.emit('close');
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(socketFactory).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(socketFactory).toHaveBeenCalledTimes(2);
+
+      // 第 2 次再次 open -> close 无有效帧 -> 退避应翻倍至 10s（不能被 open 重置回 5s）。
+      sockets[1]!.emit('open');
+      sockets[1]!.emit('close');
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(socketFactory).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(socketFactory).toHaveBeenCalledTimes(3);
+
+      // 满 60s 时降级轮询仍正常执行，不被 WS open->close 反复重置饿死。
+      await vi.advanceTimersByTimeAsync(45_000);
+      expect(query).toHaveBeenCalledTimes(2);
+    } finally {
+      service.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it('后台恢复连续失败时按指数退避，成功恢复后重置退避计数', async () => {
+    vi.useFakeTimers();
+    const transport = new UnreadTransport();
+    transport.panelFails = transport.foldersFail = true;
+    const auth = new MailAuth(native, '12345678', () => 42, transport);
+    const query = vi.spyOn(auth, 'notificationQuery');
+    const socket = Object.assign(new EventEmitter(), {
+      send: vi.fn(),
+      close: vi.fn(),
+      terminate: vi.fn(),
+    });
+    const service = new QQMailService(native, '12345678', () => 42, {
+      authFactory: () => auth,
+      socketFactory: () => socket,
+    });
+    try {
+      service.startBackground({ showUnread: true, notifications: false, pollIntervalMinutes: 1 });
+      await vi.advanceTimersByTimeAsync(0);
+      const initialCalls = query.mock.calls.length;
+
+      // 第 1 次退避：1 分钟。
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(query).toHaveBeenCalledTimes(initialCalls);
+      await vi.advanceTimersByTimeAsync(1_000);
+      const afterFirstRetry = query.mock.calls.length;
+      expect(afterFirstRetry).toBeGreaterThan(initialCalls);
+
+      // 第 2 次连续失败退避到 2 分钟。
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(query).toHaveBeenCalledTimes(afterFirstRetry);
+      await vi.advanceTimersByTimeAsync(60_000);
+      const afterSecondRetry = query.mock.calls.length;
+      expect(afterSecondRetry).toBeGreaterThan(afterFirstRetry);
+
+      // 第 3 次连续失败退避到 4 分钟；本次恢复成功。
+      await vi.advanceTimersByTimeAsync(3 * 60_000);
+      expect(query).toHaveBeenCalledTimes(afterSecondRetry);
+      transport.panelFails = transport.foldersFail = false;
+      await vi.advanceTimersByTimeAsync(60_000);
+      const afterRecovered = query.mock.calls.length;
+      expect(afterRecovered).toBeGreaterThan(afterSecondRetry);
+
+      // 成功恢复后再遇到失败，退避已重置回 1 分钟（而不是继续停在 8 分钟）。
+      transport.panelFails = transport.foldersFail = true;
+      await vi.advanceTimersByTimeAsync(60_000);
+      const afterNewFail = query.mock.calls.length;
+      expect(afterNewFail).toBeGreaterThan(afterRecovered);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(query.mock.calls.length).toBeGreaterThan(afterNewFail);
+    } finally {
+      service.dispose();
+      vi.useRealTimers();
+    }
+  });
 });
