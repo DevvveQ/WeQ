@@ -414,4 +414,93 @@ describe('收藏全局搜索定位', () => {
       sheet.remove();
     }
   });
+
+  it('收藏详情内图片与视频封面保持原始比例并展示全部图片', async () => {
+    const pics = Array.from({ length: 7 }, (_, i) => ({
+      uri: `https://shp.qpic.cn/collector/detail-ratio-${i}/0`,
+      width: i % 2 === 0 ? 540 : 1200,
+      height: i % 2 === 0 ? 960 : 600,
+    }));
+    const galleryItem = {
+      ...item,
+      cid: 'cid-gallery-ratio',
+      kind: 'gallery',
+      type: 3,
+      text: '',
+      fullContent: '',
+      fullContentFormat: 'binary',
+      gallery: { pics },
+    };
+    const videoItem = {
+      ...item,
+      cid: 'cid-video-ratio',
+      kind: 'video',
+      type: 5,
+      text: '',
+      fullContent: '',
+      fullContentFormat: 'binary',
+      video: {
+        title: '竖屏视频',
+        duration: 18,
+        cover: {
+          uri: 'https://shp.qpic.cn/collector/detail-video-cover/0',
+          width: 540,
+          height: 960,
+        },
+        fileName: 'clip.mp4',
+        fileSize: '10240',
+      },
+    };
+    rpc.item.mockImplementation(async ({ cid }: { cid: string }) =>
+      cid === videoItem.cid ? videoItem : galleryItem,
+    );
+    rpc.detail.mockResolvedValue(null);
+    const css = readFileSync(resolve('src/renderer/src/styles/collection-dialog.css'), 'utf8');
+    const f = mount();
+    try {
+      await act(async () =>
+        f.root.render(
+          createElement(CollectionDialog, {
+            open: true,
+            embedded: true,
+            onClose: vi.fn(),
+            searchTarget: { cid: galleryItem.cid, revision: 30 },
+          }),
+        ),
+      );
+      expect(f.host.querySelector('.weq-col-detail .weq-col-picgrid')).toBeNull();
+      const detailImages = f.host.querySelectorAll<HTMLImageElement>(
+        '.weq-col-detail .weq-col-detail-pics > .weq-col-detail-image img',
+      );
+      expect(detailImages).toHaveLength(7);
+      expect(detailImages[0]?.getAttribute('width')).toBe('540');
+      expect(detailImages[0]?.getAttribute('height')).toBe('960');
+      expect(detailImages[1]?.getAttribute('width')).toBe('1200');
+      expect(detailImages[1]?.getAttribute('height')).toBe('600');
+
+      await act(async () =>
+        f.root.render(
+          createElement(CollectionDialog, {
+            open: true,
+            embedded: true,
+            onClose: vi.fn(),
+            searchTarget: { cid: videoItem.cid, revision: 31 },
+          }),
+        ),
+      );
+      const coverImg = f.host.querySelector<HTMLImageElement>(
+        '.weq-col-detail .weq-col-video-cover img',
+      );
+      expect(coverImg?.getAttribute('width')).toBe('540');
+      expect(coverImg?.getAttribute('height')).toBe('960');
+      expect(css).toMatch(
+        /\.weq-col-detail-image\s+img\s*\{[^}]*width:\s*auto;[^}]*height:\s*auto;/,
+      );
+      expect(css).toMatch(
+        /\.weq-col-detail\s+\.weq-col-video-cover\s+img\s*\{[^}]*width:\s*auto;[^}]*height:\s*auto;/,
+      );
+    } finally {
+      f.close();
+    }
+  });
 });

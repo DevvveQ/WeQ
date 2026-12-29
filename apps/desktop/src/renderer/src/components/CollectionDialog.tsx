@@ -322,25 +322,44 @@ function kindIcon(kind: string, size = 13): ReactElement {
 }
 
 /** A thumbnail that hides itself if the collector CDN 404s / times out. */
-function Thumb({ pic, alt }: { pic: PicWire; alt: string }): ReactElement {
+function Thumb({
+  pic,
+  alt,
+  detail = false,
+  onOpen,
+}: {
+  pic: PicWire;
+  alt: string;
+  detail?: boolean;
+  onOpen?: () => void;
+}): ReactElement {
   const deferred = useDataSaver(
     (state) => state.enabled && state.behavior.dataSaverImageLoading !== 'original',
   );
   const [failedSrc, setFailedSrc] = useState('');
   const src = collectionImageUrl(pic.uri);
   const failed = failedSrc === src;
+  const knownWidth = pic.width > 0 && pic.height > 0 ? Math.round(pic.width) : undefined;
+  const knownHeight = knownWidth ? Math.round(pic.height) : undefined;
+  const buttonClass = detail
+    ? `weq-col-detail-image${failed && !deferred ? ' is-broken' : ''}${failed && deferred ? ' is-deferred' : ''}`
+    : `weq-col-thumb${failed && !deferred ? ' is-broken' : ''}`;
   return (
     <button
       type="button"
-      className={`weq-col-thumb${failed && !deferred ? ' is-broken' : ''}`}
+      className={buttonClass}
       onClick={() =>
-        openMediaPreview({ items: [{ key: src, kind: 'image', src: src, title: alt }] })
+        onOpen
+          ? onOpen()
+          : openMediaPreview({ items: [{ key: src, kind: 'image', src: src, title: alt }] })
       }
       title={failed && deferred ? '加载图片' : '查看大图'}
     >
       <CollectionImage
         originalSrc={pic.uri}
         alt={alt}
+        width={knownWidth}
+        height={knownHeight}
         loading="lazy"
         style={failed ? { visibility: 'hidden', position: 'absolute', inset: 0 } : undefined}
         onError={() => setFailedSrc(src)}
@@ -351,8 +370,36 @@ function Thumb({ pic, alt }: { pic: PicWire; alt: string }): ReactElement {
   );
 }
 
-function PicGrid({ pics, alt }: { pics: PicWire[]; alt: string }): ReactElement | null {
+function PicGrid({
+  pics,
+  alt,
+  detail = false,
+}: {
+  pics: PicWire[];
+  alt: string;
+  detail?: boolean;
+}): ReactElement | null {
   if (!pics.length) return null;
+  if (detail) {
+    const previewItems = pics.map((p, i) => {
+      const src = collectionImageUrl(p.uri);
+      return { key: `${src}#${i}`, kind: 'image' as const, src, title: alt };
+    });
+    return (
+      <div className="weq-col-detail-pics">
+        {pics.map((p, i) => (
+          <Thumb
+            // biome-ignore lint/suspicious/noArrayIndexKey: 列表按位置渲染,无稳定唯一键
+            key={`${p.uri}-${i}`}
+            pic={p}
+            alt={alt}
+            detail
+            onOpen={() => openMediaPreview({ items: previewItems, initialIndex: i })}
+          />
+        ))}
+      </div>
+    );
+  }
   return (
     <div className={`weq-col-picgrid weq-col-picgrid-${Math.min(pics.length, 3)}`}>
       {pics.slice(0, 6).map((p, i) => (
@@ -368,7 +415,13 @@ function PicGrid({ pics, alt }: { pics: PicWire[]; alt: string }): ReactElement 
   );
 }
 
-function CardBody({ it }: { it: CollectionItemWire }): ReactElement {
+function CardBody({
+  it,
+  detail = false,
+}: {
+  it: CollectionItemWire;
+  detail?: boolean;
+}): ReactElement {
   const cachedText = cachedContentText(it);
   switch (it.kind) {
     case 'text':
@@ -410,7 +463,7 @@ function CardBody({ it }: { it: CollectionItemWire }): ReactElement {
     }
 
     case 'gallery':
-      return <PicGrid pics={it.gallery?.pics ?? []} alt="收藏图片" />;
+      return <PicGrid pics={it.gallery?.pics ?? []} alt="收藏图片" detail={detail} />;
 
     case 'audio': {
       const a = it.audio;
@@ -457,7 +510,16 @@ function CardBody({ it }: { it: CollectionItemWire }): ReactElement {
             disabled={!src}
           >
             {src && v.cover ? (
-              <CollectionImage originalSrc={v.cover.uri} alt="" />
+              <CollectionImage
+                originalSrc={v.cover.uri}
+                alt=""
+                width={
+                  v.cover.width > 0 && v.cover.height > 0 ? Math.round(v.cover.width) : undefined
+                }
+                height={
+                  v.cover.width > 0 && v.cover.height > 0 ? Math.round(v.cover.height) : undefined
+                }
+              />
             ) : (
               <Film size={26} strokeWidth={1.4} />
             )}
@@ -558,7 +620,7 @@ function CardBody({ it }: { it: CollectionItemWire }): ReactElement {
         <div className="weq-col-rich">
           {heading ? <p className="weq-col-rich-title">{heading}</p> : null}
           {body ? <p className="weq-col-text">{body}</p> : null}
-          <PicGrid pics={r.pics} alt={heading || '收藏内容'} />
+          <PicGrid pics={r.pics} alt={heading || '收藏内容'} detail={detail} />
           {!hasAny ? <p className="weq-col-text is-muted">(无文本内容)</p> : null}
         </div>
       );
@@ -1536,7 +1598,7 @@ export function CollectionDialog({
                 />
               ) : (
                 <>
-                  <CardBody it={selected} />
+                  <CardBody it={selected} detail />
                   {!detailLoading ? (
                     <p className="weq-col-detail-unavailable">
                       {selected.fullContentFormat === 'binary'

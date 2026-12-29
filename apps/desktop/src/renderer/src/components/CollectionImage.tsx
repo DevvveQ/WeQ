@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ImgHTMLAttributes } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ImgHTMLAttributes,
+} from 'react';
 import { collectionImageUrl } from '../lib/resourceUrl';
 import { useDataSaver } from '../lib/dataSaver';
 
@@ -13,7 +20,12 @@ export function CollectionImage({
   const [visible, setVisible] = useState(false);
   const [ready, setReady] = useState(false);
   useDataSaver((state) => (state.enabled ? state.behavior.dataSaverImageLoading : null));
-  const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null);
+  const [dimensions, setDimensions] = useState<{
+    src: string;
+    width: number;
+    height: number;
+  } | null>(null);
+  const measured = dimensions?.src === originalSrc ? dimensions : null;
   const src = visible ? collectionImageUrl(originalSrc, true) : undefined;
   useLayoutEffect(() => {
     setReady(Boolean(src && ref.current?.complete && ref.current.naturalWidth));
@@ -44,6 +56,28 @@ export function CollectionImage({
       image.ownerDocument.removeEventListener('visibilitychange', update);
     };
   }, []);
+  const propWidth = Number(props.width);
+  const propHeight = Number(props.height);
+  const hasPropDimensions =
+    Number.isFinite(propWidth) && propWidth > 0 && Number.isFinite(propHeight) && propHeight > 0;
+  const resolvedWidth = measured?.width ?? (hasPropDimensions ? Math.round(propWidth) : undefined);
+  const resolvedHeight =
+    measured?.height ?? (hasPropDimensions ? Math.round(propHeight) : undefined);
+  const dimensionStyle =
+    resolvedWidth && resolvedHeight
+      ? ({
+          '--weq-col-img-w': String(resolvedWidth),
+          '--weq-col-img-h': String(resolvedHeight),
+        } as CSSProperties)
+      : undefined;
+  const mergedStyle =
+    ready && !dimensionStyle
+      ? style
+      : {
+          ...dimensionStyle,
+          ...style,
+          ...(ready ? undefined : { visibility: 'hidden' as const }),
+        };
   const loadingClass = ready
     ? props.className
     : [props.className, 'is-loading'].filter(Boolean).join(' ');
@@ -52,17 +86,21 @@ export function CollectionImage({
       {...props}
       className={loadingClass || undefined}
       ref={ref}
-      width={dimensions?.width ?? props.width}
-      height={dimensions?.height ?? props.height}
+      width={resolvedWidth}
+      height={resolvedHeight}
       src={src}
       loading="lazy"
       decoding="async"
-      style={ready ? style : { ...style, visibility: 'hidden' }}
+      style={mergedStyle}
       onLoad={(event) => {
         const image = event.currentTarget;
         if (src) setReady(true);
         if (image.naturalWidth && image.naturalHeight)
-          setDimensions({ width: image.naturalWidth, height: image.naturalHeight });
+          setDimensions({
+            src: originalSrc,
+            width: image.naturalWidth,
+            height: image.naturalHeight,
+          });
         onLoad?.(event);
       }}
     />

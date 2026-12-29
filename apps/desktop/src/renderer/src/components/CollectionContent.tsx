@@ -83,8 +83,10 @@ function contentNode(node: Node, key: string, depth = 0): ReactNode {
     const alt = element.getAttribute('alt') || '收藏图片';
     const rawW = Number(element.getAttribute('width') || element.getAttribute('data-width'));
     const rawH = Number(element.getAttribute('height') || element.getAttribute('data-height'));
-    const width = Number.isFinite(rawW) && rawW > 0 ? Math.round(rawW) : undefined;
-    const height = Number.isFinite(rawH) && rawH > 0 ? Math.round(rawH) : undefined;
+    const attrWidth = Number.isFinite(rawW) && rawW > 0 ? Math.round(rawW) : undefined;
+    const attrHeight = Number.isFinite(rawH) && rawH > 0 ? Math.round(rawH) : undefined;
+    const width = attrWidth && attrHeight ? attrWidth : undefined;
+    const height = attrWidth && attrHeight ? attrHeight : undefined;
     return src ? (
       <button
         key={key}
