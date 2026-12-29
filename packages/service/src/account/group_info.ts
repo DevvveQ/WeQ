@@ -111,12 +111,16 @@ import {
 } from './conversation_graph';
 import { segmentWords } from './text_segment';
 import { groupBotFilter, type GroupBotSummary } from './group_bot_filter';
-import { AnalyticsMessageSource, type AnalyticsCacheSource } from './analytics_source';
+import {
+  AnalyticsMessageSource,
+  type AnalyticsCacheSource,
+  type AnalyticsMessageLedger,
+  type AnalyticsQueryRange,
+} from './analytics_source';
 import {
   analyticsBrowseFilter,
   analyticsDayParts,
   validateAnalyticsRange,
-  type AnalyticsRange,
 } from '../common/analytics_time';
 import {
   buildWeekKeys,
@@ -2756,7 +2760,7 @@ export class GroupInfoService {
       .map(([word, count]) => ({ word, count }));
   }
 
-  private async analysisBotFilter(groupCode: bigint, range: AnalyticsRange) {
+  private async analysisBotFilter(groupCode: bigint, range: AnalyticsQueryRange) {
     if (!range.excludeBots && !range.excludeBotSources?.length) return undefined;
     // 显式指定来源时沿用融合名录。群聊开关只采信本群与本条消息适用的证据。
     const directory = range.excludeBots ? undefined : await this.resolveBotContext();
@@ -2775,10 +2779,11 @@ export class GroupInfoService {
    */
   async getGroupJoinBatches(
     groupCode: bigint,
-    range: AnalyticsRange = {},
+    range: AnalyticsQueryRange = {},
   ): Promise<GroupJoinBatchReport> {
     const filter = analyticsBrowseFilter(range);
     const bots = await this.analysisBotFilter(groupCode, range);
+    let ledger: AnalyticsMessageLedger | undefined;
     const needsScan =
       bots || (await this.analysis.cachedMessages('group', String(groupCode))).length > 0;
     const [briefs, countByUid, detail] = await Promise.all([
@@ -2789,9 +2794,18 @@ export class GroupInfoService {
             for await (const row of this.analysis.messages(
               'group',
               String(groupCode),
-              range,
+              {
+                ...range,
+                ...(bots
+                  ? {
+                      botStrategy: bots,
+                      onLedger: (snap) => {
+                        ledger = snap;
+                      },
+                    }
+                  : {}),
+              },
               true,
-              bots,
             ))
               if (
                 isSenderUid(row.senderUid) &&
@@ -2832,7 +2846,7 @@ export class GroupInfoService {
       memberTotal,
       JOIN_BATCH_WINDOW_SECONDS,
     );
-    return bots ? { ...report, botFilter: bots.summary } : report;
+    return bots && ledger ? { ...report, botFilter: ledger.groupSummary } : report;
   }
 
   /**
@@ -2845,20 +2859,30 @@ export class GroupInfoService {
    */
   async getGroupConversationGraph(
     groupCode: bigint,
-    opts?: { windowSeconds?: number; maxEdges?: number } & AnalyticsRange,
+    opts?: { windowSeconds?: number; maxEdges?: number } & AnalyticsQueryRange,
   ): Promise<GroupConversationGraphReport> {
     const PAGE = 2000;
     const timeline: ConversationMessage[] = [];
     const filter = analyticsBrowseFilter(opts ?? {});
     let cursor: BrowseCursor | undefined;
     const bots = await this.analysisBotFilter(groupCode, opts ?? {});
+    let ledger: AnalyticsMessageLedger | undefined;
     if (bots || (await this.analysis.cachedMessages('group', String(groupCode))).length > 0) {
       for await (const row of this.analysis.messages(
         'group',
         String(groupCode),
-        opts ?? {},
+        {
+          ...(opts ?? {}),
+          ...(bots
+            ? {
+                botStrategy: bots,
+                onLedger: (snap) => {
+                  ledger = snap;
+                },
+              }
+            : {}),
+        },
         true,
-        bots,
       )) {
         const sendTime = Number(row.sendTime);
         if (analyticsDayParts(sendTime) && (!bots || isSenderUid(row.senderUid)))
@@ -2895,7 +2919,7 @@ export class GroupInfoService {
 
     return {
       ...graph,
-      ...(bots ? { botFilter: bots.summary } : {}),
+      ...(bots && ledger ? { botFilter: ledger.groupSummary } : {}),
       nodes: graph.nodes.map((n) => ({
         ...n,
         uin: uinByUid.get(n.uid) ?? '',
@@ -2973,13 +2997,13 @@ export class GroupInfoService {
       wordLimit?: number;
       recentYear?: boolean;
       skipTimeline?: boolean;
-    } & AnalyticsRange,
+    } & AnalyticsQueryRange,
   ): Promise<GroupStatsReport> {
     const db = this.session.groupMsgs;
     const code = String(groupCode);
     const range = validateAnalyticsRange(opts ?? {});
     const needsBotFilter = Boolean(opts?.excludeBots || opts?.excludeBotSources?.length);
-    let exclusionStats: MessageExclusionStats | undefined;
+    let ledger: AnalyticsMessageLedger | undefined;
 
     // 默认窗口「最近一年」：以最后一条消息为基准，而不是 now —— 很多群早就
     // 不活跃了，按 now 切会把整段历史排除在外、打开就是空图。
@@ -3029,18 +3053,24 @@ export class GroupInfoService {
       lastMessageTime: null as number | null,
     };
 
-    const bots = await this.analysisBotFilter(groupCode, { ...range, startTime, endTime });
+    const bots = await this.analysisBotFilter(groupCode, {
+      ...range,
+      excludeBots: opts?.excludeBots,
+      excludeBotSources: opts?.excludeBotSources,
+      startTime,
+      endTime,
+    });
     for await (const msg of this.analysis.messages(
       'group',
       code,
       {
         ...scanRange,
-        onExclusionStats: (stats) => {
-          exclusionStats = stats;
+        ...(bots ? { botStrategy: bots } : {}),
+        onLedger: (snap) => {
+          ledger = snap;
         },
       },
       false,
-      bots,
     )) {
       const sendTime = Number(msg.sendTime);
       const date = analyticsDayParts(sendTime);
@@ -3169,8 +3199,9 @@ export class GroupInfoService {
       .map(([date, count]) => ({ date, count }))
       .sort((a, b) => a.date.localeCompare(b.date));
 
+    const exclusionStats = ledger?.stats;
     return {
-      ...(bots ? { botFilter: bots.summary } : {}),
+      ...(bots && ledger ? { botFilter: ledger.groupSummary } : {}),
       totals,
       ranking,
       timeDistribution: hourly,

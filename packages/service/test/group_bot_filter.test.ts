@@ -126,7 +126,13 @@ it('默认不查机器人名册；启用后成员、消息、群内身份的证�
     duplicates: 0,
     conflicts: 2,
     candidates: 2,
-    bySource: { 'third-party': 1, xiaoq: 0, 'ai-agent': 1, 'official-other': 1 },
+    bySource: {
+      'third-party': 1,
+      xiaoq: 0,
+      'ai-agent': 1,
+      'official-other': 1,
+      'unknown-bot': 0,
+    },
     profileOnly: { excluded: 0, unknownJoinTime: 0 },
     unavailable: [],
   });

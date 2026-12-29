@@ -202,23 +202,31 @@ function mergeTimelineDeviceSource<D extends object>(
   return (merged as D | null) ?? existing;
 }
 
-/** 同身份撤回副本优先显示原文，普通缓存补齐缺口，并保留同序号的其他灰条。 */
-export function mergeRoamingTimeline<T extends TimelineRow>(
+export interface RoamingTimelineMergeOptions {
+  descending?: boolean;
+  limit?: number;
+  min?: bigint;
+  max?: bigint;
+  allowZeroSeq?: boolean;
+}
+
+export interface RoamingTimelineMergeResult<T extends TimelineRow> {
+  rows: T[];
+  /** 与已有本地行重复而被去重的漫游副本；有多个相符本地行时 `local` 为 `null`。 */
+  duplicates: Array<{ local: T | null; cached: T }>;
+  /** 被防撤回原文接替的本地行与最终采用的副本。 */
+  replacements: Array<{ local: T; cached: T }>;
+}
+
+/** 同身份撤回副本优先显示原文，普通缓存补齐缺口，并返回纯结构的去重与替换明细。 */
+export function mergeRoamingTimelineWithReport<T extends TimelineRow>(
   kind: 'c2c' | 'group',
   local: T[],
   cached: T[],
-  options: {
-    descending?: boolean;
-    limit?: number;
-    min?: bigint;
-    max?: bigint;
-    allowZeroSeq?: boolean;
-    /** 有多条相符的本地行时传 null，不能沿这类去重关系传播单条消息的证据。 */
-    onLocalDuplicate?: (local: T | null, cached: T) => void;
-    /** 防撤回原文接替本地消息时，直接提供最终采用的副本。 */
-    onLocalReplacement?: (local: T, cached: T) => void;
-  } = {},
-): T[] {
+  options: RoamingTimelineMergeOptions = {},
+): RoamingTimelineMergeResult<T> {
+  const duplicates: Array<{ local: T | null; cached: T }> = [];
+  const replacements: Array<{ local: T; cached: T }> = [];
   const identity = (row: T) => copyIdentity(kind, row);
   const recordKey = (row: T) => `${row.msgSeq}:${row.msgId}`;
   const allCached = [...local.filter((row) => row.source === 'roaming'), ...cached];
@@ -279,7 +287,7 @@ export function mergeRoamingTimeline<T extends TimelineRow>(
   }
   function keepLocal(row: T, copy: T | undefined) {
     if (!copy) return true;
-    options.onLocalReplacement?.(row, sentCopies.get(copy) ?? copy);
+    replacements.push({ local: row, cached: sentCopies.get(copy) ?? copy });
     return false;
   }
   let result = local.filter((row) => {
@@ -460,7 +468,7 @@ export function mergeRoamingTimeline<T extends TimelineRow>(
     if (!row.recall) {
       const match = localCopy(row, key);
       if (match !== undefined) {
-        options.onLocalDuplicate?.(match, row);
+        duplicates.push({ local: match, cached: row });
         continue;
       }
       if (
@@ -507,5 +515,19 @@ export function mergeRoamingTimeline<T extends TimelineRow>(
     const order = compareMessageOrder(a, b);
     return options.descending ? -order : order;
   });
-  return options.limit === undefined ? result : result.slice(0, options.limit);
+  return {
+    rows: options.limit === undefined ? result : result.slice(0, options.limit),
+    duplicates,
+    replacements,
+  };
+}
+
+/** 同身份撤回副本优先显示原文，普通缓存补齐缺口，并保留同序号的其他灰条。 */
+export function mergeRoamingTimeline<T extends TimelineRow>(
+  kind: 'c2c' | 'group',
+  local: T[],
+  cached: T[],
+  options: RoamingTimelineMergeOptions = {},
+): T[] {
+  return mergeRoamingTimelineWithReport(kind, local, cached, options).rows;
 }

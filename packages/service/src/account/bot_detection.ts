@@ -24,6 +24,14 @@ import type { BotProfile, GroupMemberBotSignal, ProfileBotCandidate, UserProfile
 
 export type BotSourceCountMap = Record<ConfirmedBotSourceKind, number>;
 
+export const BOT_SOURCE_KINDS: readonly ConfirmedBotSourceKind[] = [
+  'third-party',
+  'xiaoq',
+  'ai-agent',
+  'official-other',
+  'unknown-bot',
+];
+
 export function createEmptyBotSourceCounts(): BotSourceCountMap {
   return {
     'third-party': 0,

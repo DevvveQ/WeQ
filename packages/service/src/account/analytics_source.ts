@@ -1,28 +1,72 @@
 import type { AccountSession } from '@weq/account';
-import type { BotSourceClassification } from '@weq/codec';
+import type { BotSourceClassification, ConfirmedBotSourceKind } from '@weq/codec';
 import {
   databaseRequestSignal,
   type BrowseCursor,
   type BrowseFilter,
   type GroupMsg,
 } from '@weq/db';
-import { mergeRoamingTimeline, timelineRowKey, type TimelineRow } from '../common/roaming_timeline';
+import {
+  mergeRoamingTimelineWithReport,
+  timelineRowKey,
+  type TimelineRow,
+} from '../common/roaming_timeline';
 import { validateAnalyticsRange, type AnalyticsRange } from '../common/analytics_time';
 import { MessageExclusionTracker, type MessageExclusionStats } from './bot_detection';
 import { resolveMessageBotClassification } from './message_filter';
 import type { GapFetchedMessage } from './gap_history';
-import type { GroupBotFilter } from './group_bot_filter';
+import type { GroupBotSummary } from './group_bot_filter';
 
-export interface AnalyticsBotFilterOptions
-  extends Pick<AnalyticsRange, 'excludeBots' | 'excludeBotSources'> {
+/** 独立于时间范围的机器人筛选选项，切断时间模块对 `@weq/codec` 的依赖。 */
+export interface AnalyticsFilterOptions {
+  /** 群聊报告只排除有明确证据的机器人消息，默认保留所有消息。 */
+  excludeBots?: boolean;
+  /** 单独按来源筛选，含显式选择的未知来源。启用严格筛选时忽略本项。 */
+  excludeBotSources?: readonly ConfirmedBotSourceKind[];
+}
+
+export type AnalyticsQueryRange = AnalyticsRange & AnalyticsFilterOptions;
+
+export interface AnalyticsBotDecision {
+  action: 'exclude' | 'retain';
+  classification?: Pick<BotSourceClassification, 'source' | 'label' | 'summary' | 'conflicts'>;
+  conflict?: boolean;
+  candidate?: boolean;
+  profileOnly?: boolean;
+  unknownJoinTime?: boolean;
+  beforeJoin?: boolean;
+  withoutSender?: boolean;
+  withoutTime?: boolean;
+}
+
+export interface AnalyticsMessageBotStrategy {
+  /** 是否需要加载群消息 40801 离线机器人证据及合并缓存副本证据。 */
+  readonly needsBotEvidence?: boolean;
+  /** 可选计入区间判断：主报告全历史扫描时只把选区内消息计入账本。 */
+  counted?(sendTime: bigint): boolean;
+  prepare?(rows: readonly (AnalyticsMessage | { message: AnalyticsMessage })[]): Promise<void>;
+  evaluate(message: AnalyticsMessage): AnalyticsBotDecision;
+  unavailable?(): ReadonlyArray<'profile' | 'group' | 'message'>;
+}
+
+export interface AnalyticsMessageLedger {
+  stats: MessageExclusionStats;
+  groupSummary: GroupBotSummary;
+}
+
+export interface AnalyticsBotFilterOptions extends AnalyticsFilterOptions {
   /** 发送者 uid（或 `uin:<qq>`）→ 机器人来源分类映射。 */
   botClassifications?: ReadonlyMap<string, BotSourceClassification>;
   /** 经人类客户端证据核验、已排除机器人候选号段误标的普通用户 uid 集合。 */
   clearedHumanUids?: ReadonlySet<string>;
   /** 为 true 时不回退宽号段纯 UIN 猜测。 */
   botDirectoryAuthoritative?: boolean;
+  /** 单一机器人过滤策略；传入后取代目录回退过滤。 */
+  botStrategy?: AnalyticsMessageBotStrategy;
   /** 可选回调：流结束后上报重复消息与主动排除机器人消息的分离统计。 */
   onExclusionStats?: (stats: MessageExclusionStats) => void;
+  /** 可选回调：流结束后上报单一账本（同时包含 `stats` 与 `groupSummary`）。 */
+  onLedger?: (ledger: AnalyticsMessageLedger) => void;
 }
 
 export interface AnalyticsCacheSource {
@@ -61,6 +105,87 @@ function localTimeline(row: LocalIdentity): TimelineRow {
   };
 }
 
+function createDirectoryBotStrategy(
+  scope: AnalyticsBotFilterOptions,
+): AnalyticsMessageBotStrategy | undefined {
+  if (!scope.excludeBots && !scope.excludeBotSources?.length) return undefined;
+  return {
+    evaluate(message) {
+      const bot = resolveMessageBotClassification({ ...message, elements: [] }, scope);
+      if (!bot?.isBot || bot.source === 'human') return { action: 'retain' };
+      return scope.excludeBots || scope.excludeBotSources?.includes(bot.source)
+        ? { action: 'exclude', classification: bot }
+        : { action: 'retain' };
+    },
+  };
+}
+
+/** 单一汇总账本：同时产出 `MessageExclusionStats` 与 `GroupBotSummary`，彻底消除双轨分叉。 */
+class AnalyticsExclusionLedger {
+  private readonly tracker = new MessageExclusionTracker();
+  private conflicts = 0;
+  private candidates = 0;
+  private readonly profileOnly = { excluded: 0, unknownJoinTime: 0 };
+  private beforeJoin = 0;
+  private withoutSender = 0;
+  private withoutTime = 0;
+
+  constructor(private readonly strategy?: AnalyticsMessageBotStrategy) {}
+
+  private isCounted(time: bigint): boolean {
+    return this.strategy?.counted ? this.strategy.counted(time) : true;
+  }
+
+  recordDuplicate(time: bigint, counterpart?: bigint): void {
+    if (!this.isCounted(time) || (counterpart !== undefined && !this.isCounted(counterpart))) {
+      return;
+    }
+    this.tracker.recordDuplicate();
+  }
+
+  apply(message: AnalyticsMessage, decision: AnalyticsBotDecision): AnalyticsMessage | null {
+    const counted = this.isCounted(message.sendTime);
+    if (decision.action === 'exclude' && decision.classification) {
+      if (counted) {
+        const senderKey =
+          message.senderUid || (message.senderUin > 0n ? `uin:${message.senderUin}` : 'unknown');
+        this.tracker.recordExcludedBot(senderKey, decision.classification);
+        if (decision.profileOnly) {
+          this.profileOnly.excluded++;
+          if (decision.unknownJoinTime) this.profileOnly.unknownJoinTime++;
+        }
+      }
+      return null;
+    }
+    if (counted) {
+      this.tracker.recordRetained();
+      if (decision.withoutSender) this.withoutSender++;
+      if (decision.withoutTime) this.withoutTime++;
+      if (decision.conflict) this.conflicts++;
+      if (decision.beforeJoin) this.beforeJoin++;
+      if (decision.candidate) this.candidates++;
+    }
+    return message;
+  }
+
+  snapshot(): AnalyticsMessageLedger {
+    const stats = this.tracker.snapshot();
+    const groupSummary: GroupBotSummary = {
+      excluded: stats.excludedBotMessages,
+      duplicates: stats.duplicateMessages,
+      conflicts: this.conflicts,
+      candidates: this.candidates,
+      bySource: { ...stats.excludedBotBySource },
+      profileOnly: { ...this.profileOnly },
+      unavailable: [...(this.strategy?.unavailable?.() ?? [])],
+      ...(this.beforeJoin ? { beforeJoin: this.beforeJoin } : {}),
+      ...(this.withoutSender ? { withoutSender: this.withoutSender } : {}),
+      ...(this.withoutTime ? { withoutTime: this.withoutTime } : {}),
+    };
+    return { stats, groupSummary };
+  }
+}
+
 /** 共用聊天时间线身份规则；本地消息保持有界分页，缓存只在单次分析内读取。 */
 export class AnalyticsMessageSource {
   constructor(
@@ -91,20 +216,22 @@ export class AnalyticsMessageSource {
       Pick<BrowseFilter, 'sender' | 'senderUin'> &
       AnalyticsBotFilterOptions = {},
     headersOnly = false,
-    botFilter?: GroupBotFilter,
   ): AsyncGenerator<AnalyticsMessage> {
     databaseRequestSignal()?.throwIfAborted();
     const range = validateAnalyticsRange(scope);
-    const tracker = scope.onExclusionStats ? new MessageExclusionTracker() : undefined;
-    const shouldExcludeBot = (message: AnalyticsMessage) => {
-      if (!scope.excludeBots && !scope.excludeBotSources?.length) return null;
-      const bot = resolveMessageBotClassification({ ...message, elements: [] }, scope);
-      if (!bot?.isBot || bot.source === 'human') return null;
-      return scope.excludeBots || scope.excludeBotSources?.includes(bot.source) ? bot : null;
+    const strategy = scope.botStrategy ?? createDirectoryBotStrategy(scope);
+    const needsBotEvidence = Boolean(strategy?.needsBotEvidence);
+    const trackLedger = Boolean(scope.onExclusionStats || scope.onLedger);
+    const ledger = trackLedger ? new AnalyticsExclusionLedger(strategy) : undefined;
+    const emitLedger = () => {
+      if (!ledger) return;
+      const snap = ledger.snapshot();
+      scope.onExclusionStats?.(snap.stats);
+      scope.onLedger?.(snap);
     };
 
     if (range.messageIds?.length === 0) {
-      if (tracker) scope.onExclusionStats?.(tracker.snapshot());
+      emitLedger();
       return;
     }
     const sortNo = kind === 'c2c' ? this.session.uidMap.sortNoByUid(conv) : undefined;
@@ -117,7 +244,7 @@ export class AnalyticsMessageSource {
       const page = cached.slice(offset, offset + 200);
       const seqs = [...new Set(page.map((row) => BigInt(row.msgSeq)))];
       const ids = [...new Set(page.map((row) => BigInt(row.msgId)))];
-      if (kind === 'group' && botFilter && this.session.groupMsgs.listBotAnalysisMatches) {
+      if (kind === 'group' && needsBotEvidence && this.session.groupMsgs.listBotAnalysisMatches) {
         for (const row of await this.session.groupMsgs.listBotAnalysisMatches(conv, seqs, ids))
           localMatches.set(String(row.msgId), row);
         continue;
@@ -145,31 +272,35 @@ export class AnalyticsMessageSource {
     const replacements = new Map<string, LocalIdentity>();
     const replacementTimes = new Map<string, bigint>();
     const counterparts = new Map<string, LocalIdentity | null>();
-    const merged = mergeRoamingTimeline<TimelineRow>(kind, local, roaming, {
-      onLocalDuplicate:
-        selected || botFilter
-          ? (match, row) =>
-              counterparts.set(
-                timelineRowKey(row),
-                match ? (localMatches.get(match.msgId) ?? null) : null,
-              )
-          : undefined,
-      // 防撤回原文有时替代本地副本，不能再按 ID 从所有缓存中猜测是哪一条。
-      onLocalReplacement(row, copy) {
-        suppressedLocal.add(row.msgId);
-        if (kind !== 'group' || (!selected && !botFilter)) return;
-        const key = timelineRowKey(copy);
-        if (selected?.has(row.msgId) && !selected.has(key)) {
-          selected.add(key);
-          substituted.add(row.msgId);
-        }
-        if (!botFilter) return;
-        replacementTimes.set(row.msgId, BigInt(copy.sendTime ?? '0'));
-        if (copy.senderUid === row.senderUid) replacements.set(key, localMatches.get(row.msgId)!);
-      },
-    });
+
+    const mergedReport = mergeRoamingTimelineWithReport<TimelineRow>(kind, local, roaming);
+    if (selected || needsBotEvidence) {
+      for (const { local: match, cached: row } of mergedReport.duplicates) {
+        counterparts.set(
+          timelineRowKey(row),
+          match ? (localMatches.get(match.msgId) ?? null) : null,
+        );
+      }
+    }
+    // 防撤回原文有时替代本地副本，不能再按 ID 从所有缓存中猜测是哪一条。
+    for (const { local: row, cached: copy } of mergedReport.replacements) {
+      suppressedLocal.add(row.msgId);
+      if (kind !== 'group' || (!selected && !needsBotEvidence)) continue;
+      const key = timelineRowKey(copy);
+      if (selected?.has(row.msgId) && !selected.has(key)) {
+        selected.add(key);
+        substituted.add(row.msgId);
+      }
+      if (!needsBotEvidence) continue;
+      replacementTimes.set(row.msgId, BigInt(copy.sendTime ?? '0'));
+      if (copy.senderUid === row.senderUid) {
+        const matchedLocal = localMatches.get(row.msgId);
+        if (matchedLocal) replacements.set(key, matchedLocal);
+      }
+    }
+
     const retainedCache = new Set(
-      merged.filter((row) => row.source === 'roaming').map(timelineRowKey),
+      mergedReport.rows.filter((row) => row.source === 'roaming').map(timelineRowKey),
     );
     const localIds = selected
       ? new Set([...selected].filter((id) => !id.startsWith('roaming:')))
@@ -193,7 +324,7 @@ export class AnalyticsMessageSource {
           localIds.add(id);
           substituted.add(key);
         }
-        if (!botFilter) continue;
+        if (!needsBotEvidence) continue;
         if (counterpart.senderUid !== row.senderUid || String(counterpart.msgSeq) !== row.msgSeq)
           continue;
         const copyUin = BigInt(row.senderUin || '0');
@@ -218,45 +349,49 @@ export class AnalyticsMessageSource {
       (!scope.sender && !scope.senderUin) ||
       (scope.sender && row.senderUid === scope.sender) ||
       (scope.senderUin && row.senderUin === scope.senderUin);
-    // 替代所选副本与真正的重复项分开，同一副本只进入一次统计。
-    function duplicate(time: bigint, other?: bigint) {
-      if (!botFilter || botFilter.duplicate(time, other)) tracker?.recordDuplicate();
-    }
-    const incoming = roaming
-      .filter((row) => {
-        const key = timelineRowKey(row);
-        if (
-          (selected && !selected.has(key)) ||
-          !inRange(BigInt(row.sendTime)) ||
-          !matchesSender(row)
-        )
-          return false;
-        // 同一缓存身份只取一次。仅选中漫游副本、由本地接替时没有重复选择。
-        if (retainedCache.delete(key)) return true;
-        if (BigInt(row.msgSeq) > 0n && !substituted.delete(key))
-          duplicate(BigInt(row.sendTime), counterparts.get(key)?.sendTime);
-        return false;
-      })
-      .map(
-        (row): AnalyticsMessage => ({
+
+    // 显式循环分拣漫游消息与重复副本，避免在 `.filter()` 回调中突变外部 Set。
+    const consumedRetained = new Set<string>();
+    const consumedSubstituted = new Set<string>();
+    const incoming: AnalyticsMessage[] = [];
+    for (const row of roaming) {
+      const key = timelineRowKey(row);
+      const sendTime = BigInt(row.sendTime);
+      if ((selected && !selected.has(key)) || !inRange(sendTime) || !matchesSender(row)) {
+        continue;
+      }
+      if (retainedCache.has(key) && !consumedRetained.has(key)) {
+        consumedRetained.add(key);
+        const replacement = needsBotEvidence ? replacements.get(key) : undefined;
+        incoming.push({
           msgId: BigInt(row.msgId),
           msgSeq: BigInt(row.msgSeq),
-          sendTime: BigInt(row.sendTime),
+          sendTime,
           senderUid: row.senderUid,
           senderUin: BigInt(row.senderUin || '0'),
           targetUin: 0n,
-          ...(botFilter
+          ...(needsBotEvidence
             ? {
                 fromAppId: row.deviceSource?.fromAppId,
-                messageBotType: replacements.get(timelineRowKey(row))?.messageBotType,
-                copyUin: replacements.get(timelineRowKey(row))?.senderUin,
+                messageBotType: replacement?.messageBotType,
+                copyUin: replacement?.senderUin,
               }
             : {}),
           elements: row.elements.map((element) => ({ ...element.data, kind: element.type })),
-        }),
-      )
-      .sort((a, b) => (a.sendTime < b.sendTime ? -1 : a.sendTime > b.sendTime ? 1 : 0));
-    if (botFilter && incoming.length) await botFilter.prepare(incoming);
+        });
+        continue;
+      }
+      if (BigInt(row.msgSeq) > 0n) {
+        if (substituted.has(key) && !consumedSubstituted.has(key)) {
+          consumedSubstituted.add(key);
+        } else {
+          ledger?.recordDuplicate(sendTime, counterparts.get(key)?.sendTime);
+        }
+      }
+    }
+    incoming.sort((a, b) => (a.sendTime < b.sendTime ? -1 : a.sendTime > b.sendTime ? 1 : 0));
+
+    if (strategy?.prepare && incoming.length) await strategy.prepare(incoming);
     let index = 0;
     let cursor: BrowseCursor | undefined;
     const filter = {
@@ -265,21 +400,16 @@ export class AnalyticsMessageSource {
       messageIds: localIds ? [...localIds] : undefined,
       sender: scope.sender,
       senderUin: scope.senderUin,
-      ...(botFilter ? { botEvidence: true } : {}),
+      ...(needsBotEvidence ? { botEvidence: true } : {}),
     };
     const emitOrExclude = (message: AnalyticsMessage): AnalyticsMessage | null => {
-      const bot = botFilter ? botFilter.classify(message) : shouldExcludeBot(message);
-      // 主报告的全历史时间轴也过滤，排除账本仅记录实际选区。
-      if (!tracker || (botFilter && !botFilter.counted(message.sendTime)))
-        return bot ? null : message;
-      if (bot) {
-        const senderKey =
-          message.senderUid || (message.senderUin > 0n ? `uin:${message.senderUin}` : 'unknown');
-        tracker.recordExcludedBot(senderKey, bot);
-        return null;
+      if (!strategy) {
+        ledger?.apply(message, { action: 'retain' });
+        return message;
       }
-      tracker.recordRetained();
-      return message;
+      const decision = strategy.evaluate(message);
+      if (ledger) return ledger.apply(message, decision);
+      return decision.action === 'exclude' ? null : message;
     };
     try {
       for (;;) {
@@ -290,7 +420,7 @@ export class AnalyticsMessageSource {
             : headersOnly
               ? await this.session.groupMsgs.browseAnalysisHeaders(conv, filter, cursor, 500)
               : await this.session.groupMsgs.browse(conv, filter, cursor, 500, 'newer');
-        if (botFilter) await botFilter.prepare(batch);
+        if (strategy?.prepare) await strategy.prepare(batch);
         for (const { message } of batch) {
           while (index < incoming.length && incoming[index]!.sendTime < message.sendTime) {
             const kept = emitOrExclude(incoming[index++]!);
@@ -298,7 +428,9 @@ export class AnalyticsMessageSource {
           }
           const id = String(message.msgId);
           if (suppressedLocal.has(id)) {
-            if (!substituted.has(id)) duplicate(message.sendTime, replacementTimes.get(id));
+            if (!substituted.has(id)) {
+              ledger?.recordDuplicate(message.sendTime, replacementTimes.get(id));
+            }
             continue;
           }
           const kept = emitOrExclude(
@@ -315,7 +447,7 @@ export class AnalyticsMessageSource {
         if (kept) yield kept;
       }
     } finally {
-      if (tracker) scope.onExclusionStats?.(tracker.snapshot());
+      emitLedger();
     }
   }
 }
