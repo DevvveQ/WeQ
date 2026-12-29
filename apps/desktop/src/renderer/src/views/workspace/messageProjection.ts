@@ -14,6 +14,7 @@ import { isFlashPhotoPlaceholderText } from '../../lib/flashPhoto';
 import { TipGroupElementType } from '@weq/codec';
 import { giftArkSummary, parseArkData, resolveGiftArk } from '@weq/service/ark-cards';
 import { grayTipText } from '@weq/service/gray-tip-text';
+import { normalizeBotMarkdownElements } from '@weq/service/bot-markdown';
 import { seedMessageBubbles, messageBubble } from '../../lib/messageBubbles';
 import type { EmptyMessageKind } from '@weq/service';
 import { EMPTY_MESSAGE_LABELS } from '../../components/EmptyMessageTip.shared';
@@ -462,7 +463,10 @@ export function resolveOrigSenderNick(
 }
 
 export function messageBody(elements: unknown[]): string {
-  const parts = elements.map(elementText).filter(Boolean);
+  const normalized = normalizeBotMarkdownElements(
+    elements.filter((el): el is RenderElementWire => Boolean(el && typeof el === 'object')),
+  );
+  const parts = normalized.map(elementText).filter(Boolean);
   return parts.length > 0 ? parts.join('') : '';
 }
 

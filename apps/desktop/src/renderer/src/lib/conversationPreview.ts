@@ -15,6 +15,7 @@
 import { DOMParser, type Node } from '@xmldom/xmldom';
 import { TipGroupElementType } from '@weq/codec';
 import { giftArkSummary, parseArkData, resolveGiftArk } from '@weq/service/ark-cards';
+import { normalizeBotMarkdownElements } from '@weq/service/bot-markdown';
 import { isAntiRecallInterceptTipData } from '../im-template/template/messageRow.shared';
 import { flashPreviewLabel } from './flashShare';
 import { grayTipJsonPersonParam } from './grayTipProfile';
@@ -55,19 +56,18 @@ const NO_SELF: ReadonlySet<string> = new Set();
 
 /** 正文和本地发送占位共用元素归一化，沿用列表的表情、灰条与媒体解析。 */
 export function messageElementsPreview(elements: readonly unknown[]): Rec {
-  const previewElements = elements.flatMap((raw) => {
-    if (!raw || typeof raw !== 'object') return [];
-    const element = raw as { type?: string; text?: string; data?: Rec };
-    return [
-      {
-        ...element.data,
-        kind: element.type === 'at' ? 'text' : element.type,
-        textContent: element.data?.textContent ?? element.text,
-        displayText: element.data?.faceText,
-        markdownContent49099: element.data?.markdownContent,
-      },
-    ];
-  });
+  const normalized = normalizeBotMarkdownElements(
+    elements.filter((raw): raw is { type?: string; text?: string; data?: Rec } =>
+      Boolean(raw && typeof raw === 'object'),
+    ),
+  );
+  const previewElements = normalized.map((element) => ({
+    ...element.data,
+    kind: element.type === 'at' ? 'text' : element.type,
+    textContent: element.data?.textContent ?? element.text,
+    displayText: element.data?.faceText,
+    markdownContent49099: element.data?.markdownContent,
+  }));
   return { ...previewElements[0], previewElements };
 }
 
@@ -84,11 +84,23 @@ export function previewNodes(
     );
     if (elements.length === 1 && isAntiRecallInterceptTipData(elements[0]!.kind, elements[0]))
       return [{ t: 'text', text: '[已撤回]' }];
-    // Markdown 的兼容 TEXT 元素是同一份正文，不重复显示。
-    const hasText = elements.some(
+    // 流式 AI 智能体回复会把多个 markdown 分片和首片兼容 text 混在一起；先归一拼合再渲染，
+    // 避免单凭 hasText 把完整流式 markdown 丢掉只剩首片截断文本。
+    const markdownCount = elements.filter((item) => item.kind === 'markdown').length;
+    const hasBotMeta = elements.some(
+      (item) => item.kind === 'actionBar' || item.kind === 'recommendedMsg',
+    );
+    const effectiveElements: Rec[] =
+      markdownCount > 1 || (markdownCount > 0 && hasBotMeta)
+        ? normalizeBotMarkdownElements(
+            elements.map((item) => ({ type: str(item.kind), data: item })),
+          ).map((item): Rec => ({ ...(item.data as Rec), kind: item.type }))
+        : elements;
+    // 普通单条 Markdown 的兼容 TEXT 元素是同一份正文，不重复显示。
+    const hasText = effectiveElements.some(
       (item) => item.kind === 'text' && hasVisibleText(str(item.textContent)),
     );
-    return elements
+    return effectiveElements
       .filter((item) => !(hasText && item.kind === 'markdown'))
       .flatMap((item) => {
         const { previewElements: _nested, ...single } = item;
@@ -144,6 +156,7 @@ function previewElementNodes(
   if (kind === 'markdown') {
     const content =
       str(el.markdownContent49099).trim() ||
+      str(el.markdownContent).trim() ||
       str(el.markdownTextSummary).trim() ||
       str(el.textContent).trim();
     if (hasVisibleText(content)) return [{ t: 'text', text: content }];

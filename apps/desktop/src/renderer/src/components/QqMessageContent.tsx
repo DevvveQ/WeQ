@@ -32,6 +32,10 @@ import {
   isChatImageFilePreview,
   isChatImageFileTarget,
 } from '@weq/service/message-filter';
+import {
+  normalizeBotMarkdownElements,
+  normalizeBotMarkdownEntries,
+} from '@weq/service/bot-markdown';
 import { FaceEmoji } from './FaceEmoji';
 import { usePreferenceValue } from '../lib/clientPreferences';
 import { QqImage, QqVideo, QqFileImage, QqVoice, QqMarketFace, QqOnlineFile } from './QqMedia';
@@ -599,28 +603,10 @@ function cardOnlyClassName(kind: StandaloneCardKind): string {
   }
 }
 
-function isBotMarkdown(element: RenderElement): boolean {
-  return (
-    element.type === 'markdown' &&
-    flashTransferInfoOf(element) === null &&
-    String(element.data?.markdownContent ?? '') !== ''
-  );
-}
-
-function normalizeTextForDedup(value: string): string {
-  return value
-    .replace(/\r\n?/g, '\n')
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/(^|\n)#{1,6}[ \t]+/g, '$1')
-    .replace(/(\*\*|__|~~|`)/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 /**
  * Only drop unambiguous legacy-client fallback text copies (bot markdown + keyboard /
- * exact markdown copy, or lone mface + matching bracket label). Real mixed elements
+ * exact markdown copy / Adelie streaming fallback, or lone mface + matching bracket label),
+ * and coalesce adjacent streaming markdown chunks into one block. Real mixed elements
  * — including reply, cards, media, multiple cards, and arbitrary text — are always kept.
  */
 function filterLegacyFallbackElements(entries: IndexedElement[]): {
@@ -628,53 +614,21 @@ function filterLegacyFallbackElements(entries: IndexedElement[]): {
   botMarkdownCard: boolean;
   botKeyboardCard: boolean;
 } {
-  const hasKeyboard = entries.some(({ element }) => element.type === 'inlineKeyboard');
-  const markdownEntries = entries.filter(({ element }) => isBotMarkdown(element));
-  const hasOnlyBotCardKinds = entries.every(
-    ({ element }) =>
-      (element.type === 'markdown' && flashTransferInfoOf(element) === null) ||
-      element.type === 'inlineKeyboard' ||
-      (element.type === 'text' && standaloneCardKindOf(element) === null) ||
-      element.type === 'at',
+  const normalized = normalizeBotMarkdownEntries(
+    entries,
+    (entry) => entry.element,
+    (entry, element) => ({ ...entry, element }),
+    { isStandaloneTextCard: (element) => standaloneCardKindOf(element) !== null },
   );
-  if (markdownEntries.length > 0 && hasOnlyBotCardKinds) {
-    const textEntries = entries.filter(
-      ({ element }) => element.type === 'text' || element.type === 'at',
-    );
-    if (textEntries.length > 0) {
-      if (hasKeyboard) {
-        return {
-          filtered: entries.filter(
-            ({ element }) => element.type !== 'text' && element.type !== 'at',
-          ),
-          botMarkdownCard: true,
-          botKeyboardCard: true,
-        };
-      }
-      const combinedText = normalizeTextForDedup(
-        textEntries.map(({ element }) => plainTextOf(element)).join(''),
-      );
-      const matchesMarkdown =
-        combinedText.length > 0 &&
-        markdownEntries.some(({ element }) => {
-          const content = normalizeTextForDedup(String(element.data?.markdownContent ?? ''));
-          const summary = normalizeTextForDedup(String(element.data?.markdownTextSummary ?? ''));
-          return combinedText === content || (summary.length > 0 && combinedText === summary);
-        });
-      if (matchesMarkdown) {
-        return {
-          filtered: entries.filter(
-            ({ element }) => element.type !== 'text' && element.type !== 'at',
-          ),
-          botMarkdownCard: true,
-          botKeyboardCard: false,
-        };
-      }
-    }
+  if (
+    normalized.botMarkdownCard ||
+    normalized.botKeyboardCard ||
+    normalized.entries.length !== entries.length
+  ) {
     return {
-      filtered: entries,
-      botMarkdownCard: hasKeyboard,
-      botKeyboardCard: hasKeyboard,
+      filtered: normalized.entries,
+      botMarkdownCard: normalized.botMarkdownCard,
+      botKeyboardCard: normalized.botKeyboardCard,
     };
   }
 
@@ -709,9 +663,9 @@ function filterLegacyFallbackElements(entries: IndexedElement[]): {
   }
 
   return {
-    filtered: entries,
-    botMarkdownCard: hasKeyboard && markdownEntries.length > 0,
-    botKeyboardCard: hasKeyboard,
+    filtered: normalized.entries,
+    botMarkdownCard: normalized.botMarkdownCard,
+    botKeyboardCard: normalized.botKeyboardCard,
   };
 }
 
@@ -1199,6 +1153,11 @@ function ReplyPreviewNode({
   if (element.type === 'at') {
     return <MentionNode data={element.data} />;
   }
+  if (element.type === 'markdown') {
+    const data = element.data ?? {};
+    const text = String(data.markdownContent || data.markdownTextSummary || '').trim();
+    return <span>{text || '[Markdown]'}</span>;
+  }
   if (element.type && REPLY_MEDIA_LABEL[element.type]) {
     const name = inlineLabel(element);
     const label = REPLY_MEDIA_LABEL[element.type];
@@ -1232,7 +1191,17 @@ function origSenderDisplay(data: Record<string, unknown>): string | null {
 
 /** 按原顺序预览图文内容，不因末尾元素类型丢弃图片或文字，也不嵌套上一层引用。 */
 function replyPreviewElements(origElements: RenderElement[]): RenderElement[] {
-  return origElements.filter((element) => element.type !== 'reply' && isMeaningful(element));
+  const nonReply = origElements.filter(
+    (element) => element.type !== 'reply' && isMeaningful(element),
+  );
+  return normalizeBotMarkdownElements(nonReply, {
+    isStandaloneTextCard: (element) => standaloneCardKindOf(element) !== null,
+  }).filter(
+    (element) =>
+      element.type !== 'actionBar' &&
+      element.type !== 'recommendedMsg' &&
+      element.type !== 'inlineKeyboard',
+  );
 }
 
 type LocalReply = { senderName?: string; sendTime?: number | string; onJump?: () => void };

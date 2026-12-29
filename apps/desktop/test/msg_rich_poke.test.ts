@@ -238,3 +238,19 @@ it('文件图片结构化标记不泄露原始路径，媒体详情只返回已�
   });
   expect(tokenResult?.localPath).toBeUndefined();
 });
+
+it('elementsToAiText merges Adelie streaming markdown chunks and drops partial fallback text', () => {
+  expect(
+    elementsToAiText([
+      { type: 'actionBar', data: { rows: [[{ label: '点赞' }, { label: '点踩' }]] } },
+      { type: 'markdown', data: { markdownContent: '蔗蓝是网', markdownTextSummary: '' } },
+      { type: 'text', data: { textContent: '\n' } },
+      { type: 'text', data: { textContent: '蔗蓝是网' } },
+      {
+        type: 'markdown',
+        data: { markdownContent: '名啦，我们喜欢用这样的名字呢喵~', markdownTextSummary: '' },
+      },
+      { type: 'text', data: { textContent: '' } },
+    ]),
+  ).toBe('蔗蓝是网名啦，我们喜欢用这样的名字呢喵~');
+});

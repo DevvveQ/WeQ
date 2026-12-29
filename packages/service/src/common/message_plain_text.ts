@@ -1,6 +1,7 @@
 import { FaceSubType } from '@weq/codec';
 import { eventTimeFormatter } from '@weq/time';
 import { arkClipboardText, cardClipboardText } from './cardClipboard';
+import { normalizeBotMarkdownElements } from './bot_markdown';
 import { grayTipGroupText, grayTipText, grayTipXmlToText } from './gray_tip_text';
 import { bundledSystemFaceText, suppliedSystemFaceText } from './system_face_text';
 import { resolveUnicodeFaceGlyph } from './unicodeFaceMap';
@@ -181,8 +182,9 @@ export function plainBodyElements<T extends PlainElement>(elements: readonly T[]
     ['ark', 'qqDynamic', 'shareLocation'].includes(element.type ?? ''),
   );
   if (card) return [card];
-  const markdown = elements.filter((element) => element.type === 'markdown');
-  return markdown.length ? markdown : elements.filter((element) => element.type !== 'reply');
+  const normalized = normalizeBotMarkdownElements(elements);
+  const markdown = normalized.filter((element) => element.type === 'markdown');
+  return markdown.length ? markdown : normalized.filter((element) => element.type !== 'reply');
 }
 
 export function plainContentText(

@@ -85,6 +85,18 @@ export {
 } from './common/credential_repair';
 export type { OnlineCredentialIssue } from './common/credential_repair';
 export {
+  isFlashTransferMarkdownElement,
+  isPlainBotMarkdownElement,
+  normalizeBotMarkdownElements,
+  normalizeBotMarkdownEntries,
+  normalizeMarkdownTextForDedup,
+} from './common/bot_markdown';
+export type {
+  BotMarkdownElementLike,
+  NormalizeBotMarkdownOptions,
+  NormalizeBotMarkdownResult,
+} from './common/bot_markdown';
+export {
   classifyEmptyProtocolRaw,
   classifyLocalEmptyMessage,
   isDeletedGroupObservationRaw,

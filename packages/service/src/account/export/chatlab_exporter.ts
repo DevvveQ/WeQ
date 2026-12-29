@@ -27,6 +27,7 @@ import { statSync } from 'node:fs';
 import { MessageAudit } from './message_audit';
 import { createExportWriter } from './stream_utils';
 import { systemFaceLabel } from '../../common/system_face_text';
+import { normalizeBotMarkdownElements } from '../../common/bot_markdown';
 import type { MsgService } from '../msg';
 import type { RenderElement } from '../msg_view';
 import { toExportedMessage, type RoamMessageSource } from './message_source';
@@ -102,7 +103,7 @@ function _fileNameOf(el: { data: { fileName?: string } }): string {
  */
 function renderContent(elements: RenderElement[]): string {
   let out = '';
-  for (const el of elements) {
+  for (const el of normalizeBotMarkdownElements(elements)) {
     switch (el.type) {
       case 'text':
       case 'at':

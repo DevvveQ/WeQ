@@ -29,6 +29,7 @@ import { displayGroupName } from '../../common/display_name';
 
 import { statSync } from 'node:fs';
 import { isChatImageFileCandidate } from '../message_filter';
+import { normalizeBotMarkdownElements } from '../../common/bot_markdown';
 import { grayTipGroupText, grayTipText, grayTipXmlToText } from '../../common/gray_tip_text';
 import { MessageAudit } from './message_audit';
 import { createExportWriter } from './stream_utils';
@@ -395,11 +396,12 @@ function renderBody(
   collectFaces?: Set<string>,
   ocrAnchors?: boolean,
 ): string {
-  const quotes = elements
+  const normalized = normalizeBotMarkdownElements(elements);
+  const quotes = normalized
     .filter((e) => e.type === 'reply')
     .map((e) => renderElement(e, collectFaces, ocrAnchors))
     .join('');
-  const rest = elements
+  const rest = normalized
     .filter((e) => e.type !== 'reply')
     .map((e) => renderElement(e, collectFaces, ocrAnchors))
     .join('');
