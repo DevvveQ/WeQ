@@ -17,10 +17,16 @@ import {
   Square,
   Smartphone,
   Trash2,
+  X,
 } from 'lucide-react';
+import QRCode from 'qrcode';
+import { REPOS } from '@weq/network/repositories';
 import { Card, Row, Toggle } from './controls';
 import { RemotePairingDialog, type RemotePairingActions } from './RemotePairingDialog';
+import { Modal } from '../Dialog';
 import { useDialog } from '../Dialog.shared';
+import { useToast } from '../Toast.shared';
+import { openExternalLink } from '../../lib/openExternalLink';
 import '../../styles/remote.css';
 import {
   DEFAULT_REMOTE_LAN_PORT,
@@ -144,6 +150,107 @@ export interface RemoteStatus {
 }
 
 const remoteEnabledLabel = settingDefinition('remote-enabled').label;
+const WEQ_REMOTE_RELEASES_URL = `https://github.com/${REPOS.weqRemote}/releases/latest`;
+const DOWNLOAD_QR_SIZE = 184;
+
+async function openWeqRemoteDownload(view?: Window): Promise<void> {
+  try {
+    const result = await openExternalLink(WEQ_REMOTE_RELEASES_URL, view);
+    if (!result.ok) throw new Error(result.error || WEQ_REMOTE_RELEASES_URL);
+  } catch (error) {
+    useToast.getState().push({
+      tone: 'error',
+      title: '无法打开下载页面',
+      message: error instanceof Error ? error.message : WEQ_REMOTE_RELEASES_URL,
+    });
+  }
+}
+
+function RemoteDownloadDialog({ onClose }: { onClose: () => void }) {
+  const [qrState, setQrState] = useState<{ svg?: string; error?: string }>({});
+
+  useEffect(() => {
+    let cancelled = false;
+    QRCode.toString(WEQ_REMOTE_RELEASES_URL, {
+      type: 'svg',
+      margin: 1,
+      width: DOWNLOAD_QR_SIZE,
+    })
+      .then((svg) => {
+        if (!cancelled) setQrState({ svg });
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setQrState({ error: error instanceof Error ? error.message : String(error) });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return (
+    <Modal
+      presentation="popover"
+      title="获取 WeQ Remote 客户端"
+      labelledBy="weq-remote-download-title"
+      onClose={onClose}
+      centered
+      width={360}
+    >
+      <div className="weq-remote-download-dialog">
+        <header className="weq-remote-download-head">
+          <h3 id="weq-remote-download-title">获取 WeQ Remote 客户端</h3>
+          <button type="button" className="weq-set-iconbtn" aria-label="关闭" onClick={onClose}>
+            <X size={16} aria-hidden />
+          </button>
+        </header>
+        <div className="weq-remote-download-body">
+          <div className="weq-remote-download-qr">
+            {qrState.svg ? (
+              <img
+                src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(qrState.svg)}`}
+                width={DOWNLOAD_QR_SIZE}
+                height={DOWNLOAD_QR_SIZE}
+                alt="WeQ Remote 最新版本下载二维码"
+              />
+            ) : qrState.error ? (
+              <p className="weq-remote-error" role="alert">
+                二维码生成失败，可直接点击下方按钮前往下载。
+              </p>
+            ) : (
+              <div
+                className="weq-remote-download-qr-placeholder"
+                role="status"
+                aria-label="正在生成二维码"
+              >
+                …
+              </div>
+            )}
+          </div>
+          <p className="weq-remote-download-desc">
+            用手机扫码打开最新版下载页，支持 Android 8.0+（APK）与 iOS 17+（IPA）。
+          </p>
+          <code className="weq-remote-download-url">{WEQ_REMOTE_RELEASES_URL}</code>
+        </div>
+        <div className="weq-remote-pair-actions weq-remote-pair-footer">
+          <button type="button" className="weq-set-btn" onClick={onClose}>
+            关闭
+          </button>
+          <button
+            type="button"
+            className="weq-set-btn weq-set-btn-primary"
+            onClick={(event) =>
+              void openWeqRemoteDownload(event.currentTarget.ownerDocument.defaultView ?? undefined)
+            }
+          >
+            <ExternalLink size={14} aria-hidden /> 前往下载
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
 
 function formatRemoteAddress(address: string): string {
   const url = new URL(address);
@@ -186,6 +293,7 @@ export function RemotePanel({
   const active = useTabActive();
   const [now, setNow] = useState(Date.now);
   const [pairingOpen, setPairingOpen] = useState(false);
+  const [downloadQrOpen, setDownloadQrOpen] = useState(false);
   const savedLanPort = data?.lanPort ?? DEFAULT_REMOTE_LAN_PORT;
   const savedProxyMode = data?.tailscaleProxyMode ?? 'system';
   const savedProxyUrl = data?.tailscaleProxyUrl ?? '';
@@ -197,6 +305,8 @@ export function RemotePanel({
   const [proxyUrlError, setProxyUrlError] = useState<string | null>(null);
   const pairButton = useRef<HTMLButtonElement>(null);
   const restorePairFocus = useRef(false);
+  const downloadQrButton = useRef<HTMLButtonElement>(null);
+  const restoreDownloadQrFocus = useRef(false);
   useEffect(() => {
     setLanPortDraft(String(savedLanPort));
     setLanPortError(null);
@@ -226,6 +336,12 @@ export function RemotePanel({
       pairButton.current?.focus({ preventScroll: true });
     }
   }, [pairingOpen]);
+  useLayoutEffect(() => {
+    if (!downloadQrOpen && restoreDownloadQrFocus.current) {
+      restoreDownloadQrFocus.current = false;
+      downloadQrButton.current?.focus({ preventScroll: true });
+    }
+  }, [downloadQrOpen]);
   const enabled = data?.enabled ?? false;
   const tailscale = enabled && data?.tailscaleEnabled;
   const networkState = tailscale ? data.network.state : 'offline';
@@ -261,6 +377,9 @@ export function RemotePanel({
   useEffect(() => {
     if (!active || !enabled) setPairingOpen(false);
   }, [active, enabled]);
+  useEffect(() => {
+    if (!active) setDownloadQrOpen(false);
+  }, [active]);
   useEffect(() => {
     if (!active) return;
     setNow(Date.now());
@@ -309,6 +428,33 @@ export function RemotePanel({
             >
               <QrCode size={14} /> 配对设备
             </button>
+          }
+        />
+        <Row
+          label="获取 WeQ Remote 客户端"
+          desc="支持 Android 8.0+（APK）与 iOS 17+（IPA），在 GitHub Releases 获取最新版。"
+          control={
+            <div className="weq-remote-network-controls">
+              <button
+                ref={downloadQrButton}
+                type="button"
+                className="weq-set-btn"
+                onClick={() => setDownloadQrOpen(true)}
+              >
+                <QrCode size={14} aria-hidden /> 扫码下载
+              </button>
+              <button
+                type="button"
+                className="weq-set-btn"
+                onClick={(event) =>
+                  void openWeqRemoteDownload(
+                    event.currentTarget.ownerDocument.defaultView ?? undefined,
+                  )
+                }
+              >
+                <ExternalLink size={14} aria-hidden /> 前往下载
+              </button>
+            </div>
           }
         />
         <Row
@@ -603,6 +749,14 @@ export function RemotePanel({
           ) : null}
         </AnimatedDetails>
       </Card>
+      {downloadQrOpen && active ? (
+        <RemoteDownloadDialog
+          onClose={() => {
+            restoreDownloadQrFocus.current = true;
+            setDownloadQrOpen(false);
+          }}
+        />
+      ) : null}
       {pairingOpen && active && enabled ? (
         <RemotePairingDialog
           canPairLocally={addresses.length > 0}

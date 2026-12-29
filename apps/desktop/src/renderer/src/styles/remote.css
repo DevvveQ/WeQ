@@ -131,6 +131,96 @@
 .weq-remote-pair-footer {
   justify-content: flex-end;
 }
+.weq-remote-pair-footer-split {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.weq-remote-download-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--weq-fg-secondary);
+}
+.weq-remote-inline-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--weq-accent-effective);
+  font: inherit;
+  cursor: pointer;
+  vertical-align: baseline;
+}
+.weq-remote-inline-link:hover {
+  text-decoration: underline;
+}
+.weq-remote-inline-link:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.weq-remote-download-dialog {
+  display: grid;
+  gap: 14px;
+  padding: 18px 20px;
+  min-width: 0;
+  color: var(--weq-fg-primary);
+}
+.weq-remote-download-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.weq-remote-download-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.weq-remote-download-body {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+}
+.weq-remote-download-qr {
+  display: grid;
+  place-items: center;
+  padding: 8px;
+  border: 1px solid var(--weq-border-strong);
+  border-radius: var(--weq-radius-row, 8px);
+  background: #ffffff;
+  color: #1f2933;
+}
+.weq-remote-download-qr img,
+.weq-remote-download-qr-placeholder {
+  display: grid;
+  place-items: center;
+  width: 184px;
+  height: 184px;
+  object-fit: contain;
+}
+.weq-remote-download-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--weq-fg-secondary);
+}
+.weq-remote-download-url {
+  max-width: 100%;
+  padding: 4px 8px;
+  border-radius: var(--weq-radius-control, 6px);
+  background: color-mix(in srgb, var(--weq-fg-primary) 5%, transparent);
+  color: var(--weq-fg-secondary);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
 .weq-remote-web-actions,
 .weq-remote-request,
 .weq-remote-device {

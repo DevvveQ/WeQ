@@ -1,12 +1,30 @@
 import { Copy, ExternalLink, QrCode } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { REPOS } from '@weq/network/repositories';
 import {
   type RemoteInviteInput,
   type RemotePairingAttempt,
   remoteAuthKeySchema,
 } from '../../../../shared/remote_bootstrap';
 import { useModalBackground } from '../../lib/modalBackground';
+import { openExternalLink } from '../../lib/openExternalLink';
 import { Modal } from '../Dialog';
+import { useToast } from '../Toast.shared';
+
+const WEQ_REMOTE_RELEASES_URL = `https://github.com/${REPOS.weqRemote}/releases/latest`;
+
+async function openWeqRemoteDownload(view?: Window): Promise<void> {
+  try {
+    const result = await openExternalLink(WEQ_REMOTE_RELEASES_URL, view);
+    if (!result.ok) throw new Error(result.error || WEQ_REMOTE_RELEASES_URL);
+  } catch (error) {
+    useToast.getState().push({
+      tone: 'error',
+      title: '无法打开下载页面',
+      message: error instanceof Error ? error.message : WEQ_REMOTE_RELEASES_URL,
+    });
+  }
+}
 
 export interface RemoteInvitation {
   id: string;
@@ -135,6 +153,20 @@ export function RemotePairingDialog({
                   <div>
                     <h4>等待设备扫码</h4>
                     <p>用手机或车机上的 WeQ Remote 扫码，然后在电脑上确认。</p>
+                    <p className="weq-remote-download-hint">
+                      还没安装 WeQ Remote？
+                      <button
+                        type="button"
+                        className="weq-remote-inline-link"
+                        onClick={(event) =>
+                          void openWeqRemoteDownload(
+                            event.currentTarget.ownerDocument.defaultView ?? undefined,
+                          )
+                        }
+                      >
+                        前往下载 <ExternalLink size={12} aria-hidden />
+                      </button>
+                    </p>
                     <p>有效期剩余 {Math.ceil((expiresAt - now) / 1000)} 秒</p>
                     {crossNetwork && !existingNetwork ? (
                       <p>配对码含入网密钥，请用要配对的设备扫码。</p>
@@ -315,17 +347,33 @@ export function RemotePairingDialog({
                 {errorMessage}
               </p>
             ) : null}
-            <div className="weq-remote-pair-actions weq-remote-pair-footer">
-              <button type="button" className="weq-set-btn" onClick={onClose}>
-                取消
-              </button>
-              <button
-                type="submit"
-                className="weq-set-btn weq-set-btn-primary"
-                disabled={cannotGenerate}
-              >
-                <QrCode size={14} /> 生成配对码
-              </button>
+            <div className="weq-remote-pair-footer-split">
+              <p className="weq-remote-download-hint">
+                还没安装 WeQ Remote？
+                <button
+                  type="button"
+                  className="weq-remote-inline-link"
+                  onClick={(event) =>
+                    void openWeqRemoteDownload(
+                      event.currentTarget.ownerDocument.defaultView ?? undefined,
+                    )
+                  }
+                >
+                  前往下载 <ExternalLink size={12} aria-hidden />
+                </button>
+              </p>
+              <div className="weq-remote-pair-actions">
+                <button type="button" className="weq-set-btn" onClick={onClose}>
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="weq-set-btn weq-set-btn-primary"
+                  disabled={cannotGenerate}
+                >
+                  <QrCode size={14} /> 生成配对码
+                </button>
+              </div>
             </div>
           </>
         )}
