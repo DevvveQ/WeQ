@@ -1,11 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createCipheriv, createHash } from 'node:crypto';
-import { IncomingMessage } from 'node:http';
+import { EventEmitter } from 'node:events';
+import { type ClientRequest, IncomingMessage } from 'node:http';
+import https from 'node:https';
 import { Socket } from 'node:net';
 import { mkdtemp, open, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createClientIdentityProfile } from '@weqbot/protocol';
 import { MailAuth } from '../src/account/mail/auth';
+import { MailHttp } from '../src/account/mail/http';
 import { MailAttachmentRegistry } from '../src/account/mail/attachments';
 import { MAIL_PART_SIZE } from '../src/account/mail/wire';
 import {
@@ -30,12 +34,10 @@ afterEach(async () => {
 function auth(): MailAuth {
   return new MailAuth(
     {
-      ptFetchMailSession: async () => ({
+      ptFetchMailDelegateCode: async () => ({
         success: false,
         msg: '离线',
-        sid: '',
-        panelPskey: '',
-        cookie: '',
+        code: '',
         errorKind: 'offline',
       }),
     },
@@ -347,5 +349,107 @@ describe('邮箱附件下载', () => {
     ).rejects.toThrow('不完整');
     expect(await readdir(root)).toEqual([]);
     account.dispose();
+  });
+
+  it('默认下载与附件存储请求均透传同源 auth.identityProfile().userAgent，不再发无 UA 裸请求', async () => {
+    const root = await directory();
+    const profile = createClientIdentityProfile({
+      tier: 'qqEmbeddedBrowser',
+      platform: 'darwin',
+      arch: 'arm64',
+      qq: { version: '7.0.6', build: '55723', appId: '537410832' },
+    });
+    const transport = new MailHttp({ profile });
+    const account = new MailAuth(
+      {
+        ptFetchMailDelegateCode: async () => ({
+          success: false,
+          msg: '离线',
+          code: '',
+          errorKind: 'offline',
+        }),
+      },
+      '12345678',
+      () => null,
+      transport,
+    );
+    const registry = new MailAttachmentRegistry();
+    const attachment = registry.register({
+      fileId: 'ua-file',
+      name: 'ua.txt',
+      size: 3,
+      big: false,
+      available: true,
+    });
+    vi.spyOn(account, 'downloadCredentials').mockResolvedValue({
+      url: new URL('https://wx.mail.qq.com/attach/download'),
+      cookie: 'sid=fixture',
+    });
+
+    const capturedGetHeaders: Record<string, string>[] = [];
+    const getSpy = vi.spyOn(https, 'get').mockImplementation(((_url, options, callback) => {
+      const headers = (options as { headers?: Record<string, string> }).headers ?? {};
+      capturedGetHeaders.push(headers);
+      const req = Object.assign(new EventEmitter(), {
+        setTimeout: vi.fn(),
+        destroy: vi.fn(),
+      }) as unknown as ClientRequest;
+      queueMicrotask(() => {
+        (callback as (res: IncomingMessage) => void)?.(response(200, 'abc'));
+      });
+      return req;
+    }) as typeof https.get);
+
+    const capturedReqHeaders: Record<string, string>[] = [];
+    const reqSpy = vi.spyOn(https, 'request').mockImplementation(((_url, options, callback) => {
+      const headers = (options as { headers?: Record<string, string> }).headers ?? {};
+      capturedReqHeaders.push(headers);
+      const req = Object.assign(new EventEmitter(), {
+        setTimeout: vi.fn(),
+        destroy: vi.fn(),
+        end: vi.fn(() => {
+          queueMicrotask(() => {
+            const res = response(200, '');
+            res.headers.etag = 'etag-1';
+            (callback as (r: IncomingMessage) => void)?.(res);
+          });
+        }),
+      }) as unknown as ClientRequest;
+      return req;
+    }) as typeof https.request);
+
+    try {
+      const destination = join(root, 'ua-saved.txt');
+      await downloadMailFile(
+        account,
+        registry,
+        attachment.id,
+        destination,
+        new AbortController().signal,
+      );
+      expect(capturedGetHeaders).toHaveLength(1);
+      expect(capturedGetHeaders[0]?.['User-Agent']).toBe(profile.userAgent);
+      expect(capturedGetHeaders[0]?.Cookie).toBe('sid=fixture');
+
+      const uploadPath = join(root, 'upload.txt');
+      await writeFile(uploadPath, 'hello');
+      vi.spyOn(account, 'cgi').mockImplementation(async (path) =>
+        path === '/attach/get_enc_key'
+          ? {}
+          : {
+              fileid: 'ua-uploaded',
+              dns: 'upload.cstore.qq.com',
+              upload_key: 'u-key',
+              is_exist: false,
+            },
+      );
+      await uploadMailFile(account, registry, uploadPath, new AbortController().signal);
+      expect(capturedReqHeaders).toHaveLength(1);
+      expect(capturedReqHeaders[0]?.['User-Agent']).toBe(profile.userAgent);
+    } finally {
+      getSpy.mockRestore();
+      reqSpy.mockRestore();
+      account.dispose();
+    }
   });
 });

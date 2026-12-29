@@ -10,6 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import {
   Sha1Stream,
   detectImageFormat,
+  getDefaultClientIdentity,
   PIC_FORMAT_PNG,
   PIC_FORMAT_JPEG,
   PIC_FORMAT_GIF,
@@ -53,9 +54,16 @@ export type MailDownloadRequest = (
   signal: AbortSignal,
 ) => Promise<IncomingMessage>;
 
-const requestMailDownload: MailDownloadRequest = (url, cookie, signal) =>
+export const requestMailDownload = (
+  url: URL,
+  cookie: string,
+  signal: AbortSignal,
+  userAgent = getDefaultClientIdentity().userAgent,
+): Promise<IncomingMessage> =>
   new Promise((resolve, reject) => {
-    const request = https.get(url, { signal, headers: cookie ? { Cookie: cookie } : {} }, resolve);
+    const headers: Record<string, string> = { 'User-Agent': userAgent };
+    if (cookie) headers.Cookie = cookie;
+    const request = https.get(url, { signal, headers }, resolve);
     request.setTimeout(180_000, () => request.destroy());
     request.on('error', () => reject(new MailFailure('network', '附件下载连接失败。')));
   });
@@ -65,7 +73,7 @@ export async function loadMailInlineImage(
   registry: MailAttachmentRegistry,
   id: string,
   signal: AbortSignal,
-  request: MailDownloadRequest = requestMailDownload,
+  request?: MailDownloadRequest,
 ): Promise<{ mime: string; base64: string }> {
   const source = registry.imageUrl(id);
   if (!isMailDownloadHost(source.hostname)) {
@@ -75,10 +83,14 @@ export async function loadMailInlineImage(
     return mailImageData(bytes);
   }
   const credentials = await auth.downloadCredentials(source, false, signal);
+  const download: MailDownloadRequest =
+    request ??
+    ((target, cookie, active) =>
+      requestMailDownload(target, cookie, active, auth.identityProfile().userAgent));
   let url = mailStorageUrl(credentials.url);
   for (let hop = 0; hop < 5; hop++) {
     signal.throwIfAborted();
-    const response = await request(
+    const response = await download(
       url,
       url.hostname === credentials.url.hostname ? credentials.cookie : '',
       signal,
@@ -204,7 +216,13 @@ export async function hashMailFile(
   return { md5: md5.digest('hex'), sha: parts.at(-1)?.cumulativeSha1 ?? '', parts };
 }
 
-export const requestMailStorage: StorageRequest = async (raw, method, body, signal) => {
+export const requestMailStorage = async (
+  raw: URL,
+  method: 'PUT' | 'POST',
+  body: Buffer,
+  signal: AbortSignal,
+  userAgent = getDefaultClientIdentity().userAgent,
+): Promise<StorageResponse> => {
   const url = mailStorageUrl(raw);
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
@@ -214,6 +232,7 @@ export const requestMailStorage: StorageRequest = async (raw, method, body, sign
         method,
         signal,
         headers: {
+          'User-Agent': userAgent,
           'Content-Type':
             method === 'PUT' ? 'application/octet-stream' : 'text/plain;charset=UTF-8',
           'Content-Length': body.length,
@@ -271,8 +290,12 @@ export async function uploadMailFile(
   registry: MailAttachmentRegistry,
   path: string,
   signal: AbortSignal,
-  request: StorageRequest = requestMailStorage,
+  request?: StorageRequest,
 ): Promise<MailAttachment> {
+  const storage: StorageRequest =
+    request ??
+    ((url, method, bytes, active) =>
+      requestMailStorage(url, method, bytes, active, auth.identityProfile().userAgent));
   const handle = await open(path, 'r');
   let encryption: Encryption | undefined;
   try {
@@ -342,7 +365,7 @@ export async function uploadMailFile(
             cumulatesha1: part.cumulativeSha1,
           })),
         };
-        await storageWithRetry(request, init, 'POST', Buffer.from(JSON.stringify(body)), signal);
+        await storageWithRetry(storage, init, 'POST', Buffer.from(JSON.stringify(body)), signal);
       }
       const completed: { partnumber: number; ETag: string }[] = [];
       for (const part of encoded.parts) {
@@ -350,7 +373,7 @@ export async function uploadMailFile(
         const url = new URL(base);
         if (encoded.parts.length > 1) url.searchParams.set('partnumber', String(part.partNumber));
         const result = await storageWithRetry(
-          request,
+          storage,
           url,
           'PUT',
           encryption ? encryptMailPart(bytes, encryption, part.start) : bytes,
@@ -364,7 +387,7 @@ export async function uploadMailFile(
         const complete = new URL(base);
         complete.searchParams.set('complete', '');
         await storageWithRetry(
-          request,
+          storage,
           complete,
           'POST',
           Buffer.from(JSON.stringify({ partcount: completed.length, parts: completed })),
@@ -471,10 +494,14 @@ export async function downloadMailFile(
   id: string,
   destination: string,
   signal: AbortSignal,
-  request: MailDownloadRequest = requestMailDownload,
+  request?: MailDownloadRequest,
   maxBytes = MAIL_MAX_FILE_BYTES,
   onProgress?: (received: number, total?: number) => void,
 ): Promise<void> {
+  const download: MailDownloadRequest =
+    request ??
+    ((target, cookie, active) =>
+      requestMailDownload(target, cookie, active, auth.identityProfile().userAgent));
   const source = registry.get(id);
   const check =
     !source.big && source.mailId
@@ -503,7 +530,7 @@ export async function downloadMailFile(
     for (let hop = 0; hop < 6; hop++) {
       signal.throwIfAborted();
       const cookie = url.hostname === credentials.url.hostname ? credentials.cookie : '';
-      const response = await request(url, cookie, signal);
+      const response = await download(url, cookie, signal);
       if (
         [301, 302, 303, 307, 308].includes(response.statusCode ?? 0) &&
         response.headers.location

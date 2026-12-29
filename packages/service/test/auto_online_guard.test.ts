@@ -498,23 +498,31 @@ describe('AutoOnlineCircuitBreaker & OnlineRequestOrigin', () => {
       maxEvents: 1,
       now: () => 5_000_000,
     });
-    const ptFetchMailSession = vi.fn(async () => ({
+    const ptFetchMailDelegateCode = vi.fn(async () => ({
       success: true,
       msg: '',
-      sid: 'mail-sid-1',
-      panelPskey: 'panel-p',
-      cookie: 'sid=mail-sid-1',
+      code: 'mail-delegate-code-1',
       errorKind: '',
     }));
     const transport = {
       jar: new CookieJar(),
-      request: vi.fn(async () => ({
-        status: 200,
-        body: JSON.stringify({ head: { ret: 0 }, body: {} }),
-      })),
+      request: vi.fn(async (raw: string | URL) => {
+        const path = new URL(raw).pathname;
+        if (path === '/list/readtemplate') return { status: 200, body: '<html></html>' };
+        if (path === '/login/login') {
+          return {
+            status: 200,
+            body: JSON.stringify({ head: { ret: 0 }, body: { sid: 'mail-sid-1' } }),
+          };
+        }
+        return {
+          status: 200,
+          body: JSON.stringify({ head: { ret: 0 }, body: {} }),
+        };
+      }),
       dispose: vi.fn(),
     };
-    const auth = new MailAuth({ ptFetchMailSession }, '10001', () => 42, transport, breaker);
+    const auth = new MailAuth({ ptFetchMailDelegateCode }, '10001', () => 42, transport, breaker);
 
     try {
       await runWithOnlineRequestOrigin('auto', async () => {
@@ -523,11 +531,11 @@ describe('AutoOnlineCircuitBreaker & OnlineRequestOrigin', () => {
         await auth.connect();
       });
       expect(breaker.snapshot(42).count).toBe(1);
-      expect(ptFetchMailSession).toHaveBeenCalledOnce();
+      expect(ptFetchMailDelegateCode).toHaveBeenCalledOnce();
 
       // 第二个 MailAuth 实例在 auto 上下文尝试登录，触发熔断且不调用 native
       const secondAuth = new MailAuth(
-        { ptFetchMailSession },
+        { ptFetchMailDelegateCode },
         '10001',
         () => 42,
         transport,
@@ -537,11 +545,11 @@ describe('AutoOnlineCircuitBreaker & OnlineRequestOrigin', () => {
         await runWithOnlineRequestOrigin('auto', async () => {
           await expect(secondAuth.connect()).rejects.toThrow(AutoOnlineCircuitOpenError);
         });
-        expect(ptFetchMailSession).toHaveBeenCalledOnce();
+        expect(ptFetchMailDelegateCode).toHaveBeenCalledOnce();
 
         // user 上下文登录照常放行
         await expect(secondAuth.connect()).resolves.toBeUndefined();
-        expect(ptFetchMailSession).toHaveBeenCalledTimes(2);
+        expect(ptFetchMailDelegateCode).toHaveBeenCalledTimes(2);
       } finally {
         secondAuth.dispose();
       }

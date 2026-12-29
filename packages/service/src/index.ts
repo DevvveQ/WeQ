@@ -1765,3 +1765,29 @@ export type {
   AutoOnlineCircuitAcquireResult,
   AutoOnlineCircuitBreakerOptions,
 } from './common/auto_online_circuit_breaker';
+export {
+  createHttpTransport,
+  HttpTransportError,
+  UndiciHttpTransport,
+  type HttpTransport,
+  type HttpTransportErrorKind,
+  type HttpTransportRequest,
+  type HttpTransportResponse,
+  type HttpTransportTlsOptions,
+  type UndiciHttpTransportOptions,
+} from '@weq/network';
+export {
+  createClientIdentityProfile,
+  getDefaultClientIdentity,
+  setDefaultClientIdentity,
+  DEFAULT_CHROME_VERSION,
+  DEFAULT_ACCEPT_LANGUAGE,
+  DEFAULT_ACCEPT_ENCODING,
+  type ClientIdentityProfile,
+  type ClientIdentityOptions,
+  type QqRuntimeIdentity,
+  type IdentityTier,
+  type RequestSemantics,
+  type SecFetchSite,
+  type RequestHeaderExtras,
+} from '@weqbot/protocol';

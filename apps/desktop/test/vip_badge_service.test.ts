@@ -29,7 +29,7 @@ vi.mock('@weq/service', async (importOriginal) => {
 
 const fetchVip = vi.mocked(fetchAccountVipInfo);
 const vip = { tier: 'svip', year: false, level: 5, fetchedAt: 1 } as const;
-const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const RETRY_DELAY_MS = 5 * 60 * 1000;
 
 interface FixtureRecord {
@@ -85,7 +85,7 @@ function fixture(
     vi.fn(),
     () => true,
     undefined,
-    extra?.options,
+    { autoRefresh: true, ...(extra?.options ?? {}) },
   );
   return {
     service,
@@ -111,7 +111,28 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('会员徽章后台刷新', () => {
+describe('会员徽章防风控默认策略与按需刷新', () => {
+  it('默认关闭开机自动齐射（start / onlineCredentialsReady / webCredentialsReady 均不打 club.vip），支持 refreshNow 按 user 触发', async () => {
+    let observedOrigin: string | null = null;
+    fetchVip.mockImplementationOnce(async () => {
+      observedOrigin = currentOnlineRequestOrigin();
+      return vip;
+    });
+    const f = fixture('saved-seed', { options: { autoRefresh: false } });
+    f.service.start();
+    f.credentialsReady(43);
+    f.service.webCredentialsReady();
+    await vi.advanceTimersByTimeAsync(SEVEN_DAYS_MS);
+    expect(fetchVip).not.toHaveBeenCalled();
+
+    await expect(f.service.refreshNow()).resolves.toBe(true);
+    expect(fetchVip).toHaveBeenCalledTimes(1);
+    expect(observedOrigin).toBe('user');
+    expect(f.config.setVipInfo).toHaveBeenCalledWith(vip, expect.any(Number), 43);
+  });
+});
+
+describe('会员徽章后台刷新（显式开启 autoRefresh）', () => {
   it('启动时跳过保存的旧进程，当前凭据就绪后立即刷新', async () => {
     const f = fixture();
     f.service.start();
@@ -162,7 +183,7 @@ describe('会员徽章后台刷新', () => {
     expect(f.config.setVipInfo.mock.calls).toEqual([[vip, expect.any(Number), 44]]);
   });
 
-  it('同 pid 6 小时内已有 vipCheckedAt 时重启跳过网络请求，仅按剩余时间定时刷新', async () => {
+  it('7 天长周期内已有 vipCheckedAt 时重启跳过网络请求，仅按剩余时间定时刷新', async () => {
     const now = Date.now();
     const elapsedMs = 2 * 60 * 60 * 1000;
     const f = fixture('saved-seed', {
@@ -177,8 +198,8 @@ describe('会员徽章后台刷新', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(fetchVip).not.toHaveBeenCalled();
 
-    // 距离 6 小时还差 4 小时：提前 1 秒不触发，到点后自动补刷。
-    await vi.advanceTimersByTimeAsync(SIX_HOURS_MS - elapsedMs - 1000);
+    // 距离 7 天还差剩余时间：提前 1 秒不触发，到点后自动补刷。
+    await vi.advanceTimersByTimeAsync(SEVEN_DAYS_MS - elapsedMs - 1000);
     expect(fetchVip).not.toHaveBeenCalled();
 
     await vi.advanceTimersByTimeAsync(1000);
@@ -186,7 +207,7 @@ describe('会员徽章后台刷新', () => {
     expect(fetchVip).toHaveBeenLastCalledWith(expect.objectContaining({ pid: 43 }));
   });
 
-  it('换 pid 或 vipCheckedAt 超期后立即刷新，并同步记录冷却表', async () => {
+  it('7 天内换 pid 仍复用长周期缓存不重复齐射，仅在超期后刷新并记录冷却表', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'weq-vip-cooldown-'));
     try {
       const filePath = join(dir, 'cooldown.json');
@@ -207,7 +228,7 @@ describe('会员徽章后台刷新', () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(fetchVip).toHaveBeenCalledTimes(1);
 
-      // 2) QQ 重启换 pid（43 -> 44），即便 6 小时内有旧 pid 的 vipCheckedAt 也会刷新。
+      // 2) QQ 重启换 pid（43 -> 44），7 天内有有效 vipCheckedAt 时继续复用缓存不重复齐射。
       const switchedPid = fixture(undefined, {
         record: { vip, vipCheckedAt: now, vipCheckedPid: 43 },
         options: { cooldownStore: restartedStore },
@@ -215,17 +236,16 @@ describe('会员徽章后台刷新', () => {
       switchedPid.service.start();
       switchedPid.credentialsReady(44);
       await vi.advanceTimersByTimeAsync(0);
-      expect(fetchVip).toHaveBeenCalledTimes(2);
-      expect(fetchVip).toHaveBeenLastCalledWith(expect.objectContaining({ pid: 44 }));
+      expect(fetchVip).toHaveBeenCalledTimes(1);
 
-      // 3) vipCheckedAt 超过 6 小时后刷新。
+      // 3) vipCheckedAt 超过 7 天后刷新。
       const expired = fixture(undefined, {
-        record: { vip, vipCheckedAt: now - SIX_HOURS_MS - 1000, vipCheckedPid: 45 },
+        record: { vip, vipCheckedAt: now - SEVEN_DAYS_MS - 1000, vipCheckedPid: 45 },
       });
       expired.service.start();
       expired.credentialsReady(45);
       await vi.advanceTimersByTimeAsync(0);
-      expect(fetchVip).toHaveBeenCalledTimes(3);
+      expect(fetchVip).toHaveBeenCalledTimes(2);
       expect(fetchVip).toHaveBeenLastCalledWith(expect.objectContaining({ pid: 45 }));
     } finally {
       rmSync(dir, { recursive: true, force: true });

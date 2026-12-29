@@ -72,8 +72,8 @@ const RKEY_REFRESH_SKEW_MS = 5 * 60 * 1000;
 const PACKET_SEQUENCE_RESUME_STEP = 64;
 /** 发包序号安全上界，避免越界/异常持久化值写入原生计数器。 */
 const MAX_SAFE_SEQUENCE_START = 0x7000_0000;
-/** 首页个性装扮快照冷却 / 复用时长（6 小时）。 */
-const HOME_DRESS_TTL_MS = 6 * 60 * 60 * 1000;
+/** 首页个性装扮快照冷却 / 复用时长（7 天，长周期缓存减少手 Q 装饰 CGI 请求）。 */
+const HOME_DRESS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const HARVEST_RETRY_MS = 30_000;
 const HARVEST_MAX_RETRY_MS = 5 * 60 * 1000;
 /** QQ 刚启动时 db 锁已出现、SessionForNt 实例还没建好：短时间内快速补采。 */
@@ -96,6 +96,11 @@ export interface AccountMonitorOptions {
   stabilityWindowMs?: number;
   circuitBreaker?: AutoOnlineCircuitBreaker;
   onOnlineChanged?: (online: boolean, pid: number | null) => void;
+  /**
+   * 是否在启动采集阶段自动拉取首页装扮快照（手 Q Dalvik CGI `self-dress`）。
+   * 默认 `false`：禁止开机齐射硬编码 Android 指纹，改为按需触发。
+   */
+  autoHomeDress?: boolean;
 }
 
 export class AccountMonitorService {
@@ -164,6 +169,7 @@ export class AccountMonitorService {
   private readonly stabilityWindowMs: number;
   private readonly circuitBreaker?: AutoOnlineCircuitBreaker;
   private readonly onOnlineChanged?: (online: boolean, pid: number | null) => void;
+  private readonly autoHomeDress: boolean;
   private readonly stabilityScheduler: StabilityWindowScheduler;
   private readonly ssoRegistrations = new Map<number, string>();
   private readonly ssoInflight = new Map<number, Promise<void>>();
@@ -207,6 +213,7 @@ export class AccountMonitorService {
         : 0;
     this.circuitBreaker = options?.circuitBreaker;
     this.onOnlineChanged = options?.onOnlineChanged;
+    this.autoHomeDress = options?.autoHomeDress === true;
     this.logger = getLogger().child({
       scope: 'account-monitor',
       accountUin: this.session.context.uin,
@@ -919,6 +926,7 @@ export class AccountMonitorService {
       .update(
         JSON.stringify([
           client.identity,
+          client.qqVersion ?? null,
           material.a2,
           material.d2,
           material.d2Key,
@@ -1036,8 +1044,9 @@ export class AccountMonitorService {
         }
       }
       this.harvestRetry = null;
-      // 首页装扮快照：同 pid 在冷却 / TTL 内复用；实际拉取走稳定窗延迟与 'auto' 熔断保护。
-      if (options.startup !== false && this.homeDressHarvestedPid !== pid) {
+      // 首页装扮快照：默认关闭启动自动拉取（避免开机齐射 Android Dalvik `self-dress` CGI）；
+      // 仅在显式开启 `autoHomeDress` 时走长周期缓存与稳定窗延迟。
+      if (this.autoHomeDress && options.startup !== false && this.homeDressHarvestedPid !== pid) {
         this.scheduleHomeDress(pid, generation, this.accountConfig.getRecord());
       }
     } catch (error) {
@@ -1088,8 +1097,7 @@ export class AccountMonitorService {
       Boolean(rec?.homeDress) &&
       typeof rec?.homeDressCheckedAt === 'number' &&
       rec.homeDressCheckedAt <= now &&
-      now - rec.homeDressCheckedAt < HOME_DRESS_TTL_MS &&
-      (rec.homeDressCheckedPid === undefined || rec.homeDressCheckedPid === pid);
+      now - rec.homeDressCheckedAt < HOME_DRESS_TTL_MS;
     if (
       homeDressFresh ||
       this.cooldownStore?.isCoolingDown(pid, HOME_DRESS_COOLDOWN_TASK, HOME_DRESS_TTL_MS)
@@ -1364,7 +1372,7 @@ export class AccountMonitorService {
     const rkeyStale =
       isRkeysStale(rec, pid, now) &&
       !(this.rkeyCircuitSkipUntil?.pid === pid && now < this.rkeyCircuitSkipUntil.until);
-    const startupPending = this.homeDressHarvestedPid !== pid;
+    const startupPending = this.autoHomeDress && this.homeDressHarvestedPid !== pid;
     // 主页装扮仅在当前 QQ 进程首次就绪时按 TTL/冷却判一次，后续只按 rkey 自身有效期单独续期。
     if (rkeyStale || startupPending)
       await this.harvest(pid, generation, { rkeys: rkeyStale, startup: startupPending });

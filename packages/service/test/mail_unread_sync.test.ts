@@ -10,15 +10,22 @@ import { MailFailure, MAIL_VERIFICATION_REQUIRED } from '../src/account/mail/typ
 class UnreadTransport implements MailTransport {
   readonly jar = new CookieJar();
   unread = 2;
-  panelUnread: number | undefined = 2;
-  panelFails = false;
+  listFails = false;
   foldersFail = false;
   notices: { mailid: string }[] = [];
   readonly mailItems = new Map<string, { emailid: string; unread?: number }>();
   async request(raw: string | URL, options?: MailRequest): Promise<MailResponse> {
     const path = new URL(raw).pathname;
+    if (path === '/qs/list_notify') throw new Error('不应再请求已退役的 /qs/list_notify');
     if (path === '/mgr/mailmgr') throw new Error('提醒同步不应写入邮件状态');
     if (path === '/groupmail/readmail') throw new Error('提醒同步不应请求群邮件正文');
+    if (path === '/list/readtemplate') return { status: 200, body: '<html></html>' };
+    if (path === '/login/login') {
+      return {
+        status: 200,
+        body: JSON.stringify({ head: { ret: 0 }, body: { sid: 'fixture-sid' } }),
+      };
+    }
     if (path === '/read/readmail') {
       expect(options?.form?.func).toBe(6);
       const item = this.mailItems.get(String(options?.form?.mailid));
@@ -28,7 +35,7 @@ class UnreadTransport implements MailTransport {
       };
     }
     const failed =
-      (path === '/qs/list_notify' && this.panelFails) ||
+      (path === '/list/maillist' && this.listFails) ||
       (path === '/list/folderlist' && this.foldersFail);
     const body =
       path === '/list/folderlist'
@@ -45,23 +52,24 @@ class UnreadTransport implements MailTransport {
               features_list: [{ dirid: 1002, unread_num: 1, total_num: 0 }],
             },
           }
-        : {
-            unread: this.panelUnread,
-            next_sync_time_interval_sec: 3600,
-            newmaillist: this.notices,
-          };
+        : path === '/list/maillist'
+          ? {
+              list: this.notices.map((entry) => ({
+                emailid: entry.mailid,
+                info: { dirid: 1, unread: 1, subject: entry.mailid },
+              })),
+            }
+          : {};
     return { status: 200, body: JSON.stringify({ head: { ret: failed ? -90002 : 0 }, body }) };
   }
   dispose(): void {}
 }
 
 const native = {
-  ptFetchMailSession: vi.fn(async () => ({
+  ptFetchMailDelegateCode: vi.fn(async () => ({
     success: true,
     msg: 'ok',
-    sid: 'fixture-sid',
-    panelPskey: 'fixture-panel',
-    cookie: 'sid=fixture-sid',
+    code: 'fixture-delegate-code',
     errorKind: '',
   })),
 };
@@ -70,7 +78,7 @@ describe('跨客户端邮箱未读同步', () => {
   it('推送在横幅发出前设置红点，查询失败保留红点，后续同步确认已读后清除', async () => {
     vi.useFakeTimers();
     const transport = new UnreadTransport();
-    transport.unread = transport.panelUnread = 0;
+    transport.unread = 0;
     const auth = new MailAuth(native, '12345678', () => 42, transport);
     const socket = Object.assign(new EventEmitter(), { send() {}, close() {}, terminate() {} });
     const onRead = vi.fn();
@@ -87,7 +95,7 @@ describe('跨客户端邮箱未读同步', () => {
     try {
       service.startBackground({ showUnread: true, notifications: true });
       await vi.advanceTimersByTimeAsync(0);
-      transport.panelFails = transport.foldersFail = true;
+      transport.listFails = transport.foldersFail = true;
       socket.emit(
         'message',
         JSON.stringify({
@@ -102,7 +110,7 @@ describe('跨客户端邮箱未读同步', () => {
       ]);
       await vi.advanceTimersByTimeAsync(0);
       expect(service.status()).toMatchObject({ unread: 0, unreadPending: true });
-      transport.panelFails = transport.foldersFail = false;
+      transport.listFails = transport.foldersFail = false;
       transport.mailItems.set('fixture', { emailid: 'fixture', unread: 1 });
       await vi.advanceTimersByTimeAsync(60_000);
       expect(service.status()).toMatchObject({ unread: 0, unreadPending: true });
@@ -116,10 +124,10 @@ describe('跨客户端邮箱未读同步', () => {
     }
   });
 
-  it('轮询新邮件遇到文件夹计数为零时显示红点，取得有效总数后缺失字段不清零', async () => {
+  it('轮询遇到文件夹失败时保留上次有效总数，恢复归零后清除未读', async () => {
     vi.useFakeTimers();
     const transport = new UnreadTransport();
-    transport.unread = transport.panelUnread = 0;
+    transport.unread = 0;
     const auth = new MailAuth(native, '12345678', () => 42, transport);
     const socket = Object.assign(new EventEmitter(), { send() {}, close() {}, terminate() {} });
     const noticeSnapshot = vi.fn();
@@ -134,18 +142,14 @@ describe('跨客户端邮箱未读同步', () => {
     try {
       service.startBackground({ showUnread: true, notifications: true });
       await vi.advanceTimersByTimeAsync(0);
+      transport.unread = 1;
       transport.notices = [{ mailid: 'fixture' }];
-      transport.panelUnread = 1;
       await vi.advanceTimersByTimeAsync(60_000);
       expect(noticeSnapshot.mock.calls).toEqual([
-        [expect.objectContaining({ unread: 0, unreadPending: true })],
+        [expect.objectContaining({ unread: 1, unreadPending: false })],
       ]);
-      expect(service.status()).toMatchObject({ unread: 0, unreadPending: true });
-      transport.unread = 1;
-      await vi.advanceTimersByTimeAsync(60_000);
       expect(service.status()).toMatchObject({ unread: 1, unreadPending: false });
       transport.foldersFail = true;
-      transport.panelUnread = undefined;
       await vi.advanceTimersByTimeAsync(60_000);
       expect(service.status()).toMatchObject({ unread: 1, unreadPending: false });
       transport.foldersFail = false;
@@ -297,8 +301,8 @@ describe('跨客户端邮箱未读同步', () => {
     expect(mailUnreadCount(value)).toBeNull();
   });
   it.each([false, true])(
-    '提醒计数滞后或失败（%s）时，后台仍按邮箱当前状态清除红点',
-    async (panelFails) => {
+    '列表对账滞后或失败（%s）时，后台仍按邮箱当前状态清除红点',
+    async (listFails) => {
       vi.useFakeTimers();
       const transport = new UnreadTransport();
       const auth = new MailAuth(native, '12345678', () => 42, transport);
@@ -320,7 +324,7 @@ describe('跨客户端邮箱未读同步', () => {
         await vi.advanceTimersByTimeAsync(0);
         expect(service.status().unread).toBe(2);
         transport.unread = 0;
-        transport.panelFails = panelFails;
+        transport.listFails = listFails;
         await vi.advanceTimersByTimeAsync(60_000);
         expect(service.status().unread).toBe(0);
         expect(events).toHaveBeenCalledWith({
@@ -336,20 +340,18 @@ describe('跨客户端邮箱未读同步', () => {
     },
   );
 
-  it('邮箱计数查询失败不当作已读清零，仍可使用有效的提醒计数', async () => {
+  it('文件夹计数查询失败直接抛错，绝不当作已读清零', async () => {
     const transport = new UnreadTransport();
     transport.foldersFail = true;
     const auth = new MailAuth(native, '12345678', () => 42, transport);
     try {
-      expect((await auth.notificationQuery()).unread).toBe(2);
-      transport.panelFails = true;
       await expect(auth.notificationQuery()).rejects.toThrow();
     } finally {
       auth.dispose();
     }
   });
 
-  it('提醒接口可用也不吞掉邮箱会话的明确验证提示', async () => {
+  it('明确验证提示不被列表对账吞掉', async () => {
     const auth = new MailAuth(native, '12345678', () => 42, new UnreadTransport());
     const error = new MailFailure('auth', '邮箱需要二次验证', MAIL_VERIFICATION_REQUIRED);
     vi.spyOn(auth, 'cgi').mockRejectedValue(error);
@@ -360,10 +362,10 @@ describe('跨客户端邮箱未读同步', () => {
     }
   });
 
-  it('提醒首次失败后恢复，不把已有邮件补发成新通知，后续新邮件仍正常提醒', async () => {
+  it('列表对账首次失败后恢复，不把已有邮件补发成新通知，后续新邮件仍正常提醒', async () => {
     vi.useFakeTimers();
     const transport = new UnreadTransport();
-    transport.panelFails = true;
+    transport.listFails = true;
     transport.notices = [{ mailid: 'fixture-existing' }];
     const auth = new MailAuth(native, '12345678', () => 42, transport);
     const socket = Object.assign(new EventEmitter(), {
@@ -381,7 +383,7 @@ describe('跨客户端邮箱未读同步', () => {
       service.startBackground({ showUnread: true, notifications: true });
       await vi.advanceTimersByTimeAsync(0);
       expect(service.status().unread).toBe(2);
-      transport.panelFails = false;
+      transport.listFails = false;
       await vi.advanceTimersByTimeAsync(60_000);
       expect(onNotice).not.toHaveBeenCalled();
       transport.notices.push({ mailid: 'fixture-new' });
@@ -499,7 +501,7 @@ describe('跨客户端邮箱未读同步', () => {
   it('后台恢复连续失败时按指数退避，成功恢复后重置退避计数', async () => {
     vi.useFakeTimers();
     const transport = new UnreadTransport();
-    transport.panelFails = transport.foldersFail = true;
+    transport.listFails = transport.foldersFail = true;
     const auth = new MailAuth(native, '12345678', () => 42, transport);
     const query = vi.spyOn(auth, 'notificationQuery');
     const socket = Object.assign(new EventEmitter(), {
@@ -533,13 +535,13 @@ describe('跨客户端邮箱未读同步', () => {
       // 第 3 次连续失败退避到 4 分钟；本次恢复成功。
       await vi.advanceTimersByTimeAsync(3 * 60_000);
       expect(query).toHaveBeenCalledTimes(afterSecondRetry);
-      transport.panelFails = transport.foldersFail = false;
+      transport.listFails = transport.foldersFail = false;
       await vi.advanceTimersByTimeAsync(60_000);
       const afterRecovered = query.mock.calls.length;
       expect(afterRecovered).toBeGreaterThan(afterSecondRetry);
 
       // 成功恢复后再遇到失败，退避已重置回 1 分钟（而不是继续停在 8 分钟）。
-      transport.panelFails = transport.foldersFail = true;
+      transport.listFails = transport.foldersFail = true;
       await vi.advanceTimersByTimeAsync(60_000);
       const afterNewFail = query.mock.calls.length;
       expect(afterNewFail).toBeGreaterThan(afterRecovered);

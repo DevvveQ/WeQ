@@ -2,6 +2,10 @@
 
 ## Unreleased - 进行中
 
+- **防风控协议指纹、共享 HTTP/2 传输层与邮箱认证收口**：
+  - **单源身份画像与共享 HTTP/2 传输层**：复用 `@weqbot/protocol` 唯一 `ClientIdentityProfile`（支持 `qqEmbeddedBrowser` 双端实测 `QQEX` 模板及 Linux `desktopBrowser` 自动兜底，按 `navigate`/`cors`/`websocket` 严格隔离 `Sec-Ch-Ua*` 与 `Sec-Fetch-*`），新增纯 Node 可注入 `UndiciHttpTransport`（`allowH2: true`、支持代理 CONNECT 隧道 H2、`Set-Cookie` 保真与 `gzip`/`deflate`/`br`/`zstd` 有界解压），清除残缺 `Chrome/130` 与过时 `MSIE 10.0` 硬编码 UA。
+  - **QQ 邮箱全链路收口至 TypeScript**：改由原生 `ptFetchMailDelegateCode`（OIDB `0x90fa_4`）取短期授权码、TS 侧经共享 HTTP/2 传输层先 `navigate` 访问 `login_jump.html` 再携带完整 `Referer` 提交 `auth_type=7` 登录，完整保留 `HttpOnly`/`Secure` Cookie 语义并按账号白名单持久化非敏感设备 Cookie（`qm_device_id`/`xm_device_id`/`xm_envid`/`xm_pcache`）；WebSocket 握手补齐同源 `User-Agent` 并开启 `perMessageDeflate: true`，hello 帧自然排除 `HttpOnly` Cookie；附件下载与上传透传同源 `User-Agent`；退役非必要的 `/qs/list_notify` 轮询、`panelPskey` 与 `panelCookie` 特判。
+  - **SSO 版本头对齐与开机 Android CGI 收敛**：`sso_session.ts` 将 SSO 协议头 `clientVersion` 默认值修正为空串 `""` 并透传宿主平台参数（同时保留真实运行中 QQ 版本串供业务协议与热更新指纹复用）；停止启动期与登录后自动齐射硬编码 Android 指纹的装扮/会员 CGI（`self-dress` 与 `club.vip` `queryUserInfo` 默认改为按需触发，顶栏徽标依赖本地特权清单与既有缓存，并支持手动刷新）。
 - **「在线能力受限」全场景操作引导与状态口径治理**：
   - **后端状态真值与凭据状态机**：区分安全模式、静态/安卓备份、用户取消提权、终态凭据失败与宿主待提权，消除凭据读取失败无限卡在「正在启用 QQ 在线能力」旋转态的问题；修复取消提权后仍误称「后台会自动重试」的提示，并将文件下载离线英文错误转为中文可读提示；修复 macOS 关闭 SIP 且保留历史调试副本时重启 QQ 擅自切去副本的问题；总览状态精确区分需重启 QQ、多开冲突、安全模式与凭据未就绪。
   - **消除多场景提权死锁与跨端/移动端断层**：管理员密码与 Linux `ptrace` 提示改为账号运行时内多窗口广播（避免焦点切去密码管理器、登录前设置窗、本地/只读模式设置页或独立抓包窗时密码框不可见死锁），并在受限面板中将活跃授权请求提升至高于离线/关闭/多开前置原因的优先级，同时补充显式「暂不提权」按钮与 `kernel.yama.ptrace_scope` 指引；修复 `QqProxySettingsLink` 在 Web/Remote 端复制粘贴损坏的问题，停止桌面托管 Remote 启动页对 `bootstrap.probeOnline` 的 403 轮询，补齐单栏移动端顶栏受限入口与安全区避让，以及 Web/Remote 连 macOS 宿主时的完全磁盘访问权限检测与启动页内联提示。

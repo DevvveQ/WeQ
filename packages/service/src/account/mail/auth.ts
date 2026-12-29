@@ -1,24 +1,53 @@
-import type { NtHelperBinding } from '@weq/native';
+import { randomBytes } from 'node:crypto';
+import type { NtHelperBinding, QqRuntimeInfo } from '@weq/native';
+import {
+  createClientIdentityProfile,
+  getDefaultClientIdentity,
+  type ClientIdentityProfile,
+} from '@weqbot/protocol';
 import { Cookie } from 'tough-cookie';
 import {
   runWithBypassedNativeBreaker,
   type AutoOnlineCircuitBreaker,
 } from '../../common/auto_online_circuit_breaker';
+import { MAIL_DEVICE_COOKIE_KEYS, sanitizeMailDeviceCookies } from '../user_config';
 import { MailHttp, type MailResponse, type MailTransport } from './http';
 import { MailFailure, MAIL_VERIFICATION_REQUIRED, type MailFolder } from './types';
 import {
+  items,
   MAIL_ORIGIN,
   mailEnvelope,
   mailFolders,
+  mailSummary,
   mailUnreadCount,
+  object,
   text,
   type MailObject,
 } from './wire';
 
-type MailNative = Pick<NtHelperBinding, 'ptFetchMailSession'>;
+export { MAIL_DEVICE_COOKIE_KEYS };
+
+export type MailNative = Pick<NtHelperBinding, 'ptFetchMailDelegateCode'> &
+  Partial<Pick<NtHelperBinding, 'resolveQqRuntimeInfo'>>;
+
+/** 非敏感设备 Cookie 持久化接口（仅限 `qm_device_id` 等白名单键，严禁存会话凭据）。 */
+export interface MailDeviceCookieStore {
+  load(): Record<string, string> | Promise<Record<string, string>>;
+  save(cookies: Record<string, string>): void | Promise<void>;
+}
+
+export interface MailAuthOptions {
+  circuitBreaker?: AutoOnlineCircuitBreaker;
+  deviceCookieStore?: MailDeviceCookieStore;
+  /** 按运行中 QQ PID 解析客户端身份画像；缺省优先调用 `nt.resolveQqRuntimeInfo`。 */
+  resolveIdentityProfile?: (
+    pid: number,
+  ) => Promise<ClientIdentityProfile | null> | ClientIdentityProfile | null;
+}
+
 const MAIL_SESSION_ORIGINS = new Set([MAIL_ORIGIN, 'https://mail.qq.com']);
-/** 文件夹权威计数已返回后，慢提醒接口最多额外等待的宽限时间，避免慢提醒拖住有效未读更新。 */
-export const DEFAULT_MAIL_NOTICE_TIMEOUT_MS = 3_000;
+const MAX_DELEGATE_CODE_LEN = 4096;
+const MAX_SID_LEN = 4096;
 
 function json(response: MailResponse): unknown {
   if (response.status !== 200) throw new MailFailure('network', '邮箱服务暂时不可用。');
@@ -29,38 +58,130 @@ function json(response: MailResponse): unknown {
   }
 }
 
+/** 生成 `POST /login/login` 明文 `auth_type=7` 表单（对齐 `login_jump.html` 官方回退分支）。 */
+export function buildMailLoginForm(code: string, now = Date.now()): MailObject {
+  const nonce = (
+    1_000_000_000_000_000n +
+    (randomBytes(8).readBigUInt64LE(0) % 1_000_000_000_000_000n)
+  ).toString();
+  return {
+    auth_type: '7',
+    code,
+    scene: '1',
+    from: 'qq_panel',
+    filter_param: JSON.stringify({ timestamp: now, nonce }),
+  };
+}
+
+/** 构造 QQ 邮箱登录落地页 URL（先 `navigate` GET，并用作后续 `POST /login/login` 的 `Referer`）。 */
+export function buildMailLoginJumpUrl(code: string): string {
+  const params = new URLSearchParams({
+    name: 'login_jump.html',
+    scene: '1',
+    login_type: 'qq',
+    from: 'qq_panel',
+    code,
+  });
+  return `${MAIL_ORIGIN}/list/readtemplate?${params.toString()}`;
+}
+
+/** 校验 `POST /login/login` 响应体并提取 `sid`；绝不回显服务端私密字段。 */
+export function parseMailLoginResponse(response: MailResponse): string {
+  if (response.status !== 200) throw new MailFailure('network', '邮箱服务暂时不可用。');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(response.body) as unknown;
+  } catch {
+    throw new MailFailure('auth', '邮箱返回了无法识别的响应。');
+  }
+  const envelope = object(parsed);
+  const head = object(envelope.head);
+  const location = text(head.location);
+  if (location.includes('proxy_spwd')) {
+    throw new MailFailure(
+      'auth',
+      '邮箱需要二次验证，请先在 QQ 邮箱完成验证后重试。',
+      MAIL_VERIFICATION_REQUIRED,
+    );
+  }
+  const rawRet = head.ret;
+  const ret =
+    typeof rawRet === 'number' && Number.isInteger(rawRet)
+      ? rawRet
+      : typeof rawRet === 'string' && /^-?\d+$/.test(rawRet.trim())
+        ? Number(rawRet.trim())
+        : null;
+  if (ret === null) throw new MailFailure('auth', '邮箱返回了无法识别的响应。');
+  if (ret === -25001 || ret === -21507) {
+    throw new MailFailure(
+      'auth',
+      '邮箱拒绝了当前登录环境，请通过 QQ 客户端的邮箱入口确认登录后重试。',
+      MAIL_VERIFICATION_REQUIRED,
+    );
+  }
+  if (ret !== 0) throw new MailFailure('auth', `邮箱登录失败（${ret}）。`);
+  const body = object(envelope.body);
+  const sid = text(body.sid);
+  if (!sid || sid.length > MAX_SID_LEN) {
+    throw new MailFailure('auth', '邮箱未返回有效会话，请完成邮箱验证后重试。');
+  }
+  return sid;
+}
+
+function profileFromRuntimeInfo(info: QqRuntimeInfo): ClientIdentityProfile {
+  const platform =
+    info.platform === 'darwin' || info.platform === 'win32' || info.platform === 'linux'
+      ? info.platform
+      : process.platform;
+  return createClientIdentityProfile({
+    tier: 'qqEmbeddedBrowser',
+    platform,
+    arch: info.arch,
+    qq: {
+      version: info.version,
+      build: info.build,
+      appId: info.appId,
+    },
+  });
+}
+
 export class MailAuth {
   private sid = '';
-  private panelPskey = '';
   private pending: Promise<void> | null = null;
   private lastValidated = 0;
   private refreshing: Promise<void> | null = null;
   private disposed = false;
+  private activeProfile: ClientIdentityProfile;
   readonly transport: MailTransport;
   private readonly circuitBreaker?: AutoOnlineCircuitBreaker;
-  private readonly noticeTimeoutMs: number;
+  private readonly deviceCookieStore?: MailDeviceCookieStore;
+  private readonly resolveIdentityProfile?: MailAuthOptions['resolveIdentityProfile'];
 
   constructor(
     private readonly nt: MailNative,
     readonly uin: string,
     private readonly onlinePid: () => number | null,
     transport?: MailTransport,
-    optionsOrBreaker?:
-      | AutoOnlineCircuitBreaker
-      | { circuitBreaker?: AutoOnlineCircuitBreaker; noticeTimeoutMs?: number },
+    optionsOrBreaker?: AutoOnlineCircuitBreaker | MailAuthOptions,
   ) {
     this.transport = transport ?? new MailHttp();
+    this.activeProfile = this.transport.profile ?? getDefaultClientIdentity();
     if (optionsOrBreaker && 'assertAllowed' in optionsOrBreaker) {
       this.circuitBreaker = optionsOrBreaker;
-      this.noticeTimeoutMs = DEFAULT_MAIL_NOTICE_TIMEOUT_MS;
     } else {
       this.circuitBreaker = optionsOrBreaker?.circuitBreaker;
-      this.noticeTimeoutMs = optionsOrBreaker?.noticeTimeoutMs ?? DEFAULT_MAIL_NOTICE_TIMEOUT_MS;
+      this.deviceCookieStore = optionsOrBreaker?.deviceCookieStore;
+      this.resolveIdentityProfile = optionsOrBreaker?.resolveIdentityProfile;
     }
   }
 
   get ready(): boolean {
     return !!this.sid && !this.disposed;
+  }
+
+  /** 当前会话正在使用的单源客户端身份画像（供 HTTP 与 WebSocket 握手共同复用）。 */
+  identityProfile(): ClientIdentityProfile {
+    return this.transport.profile ?? this.activeProfile;
   }
 
   async connect(signal?: AbortSignal): Promise<void> {
@@ -75,51 +196,143 @@ export class MailAuth {
     signal?.throwIfAborted();
   }
 
+  private async refreshIdentityProfile(pid: number): Promise<void> {
+    let resolved: ClientIdentityProfile | null = null;
+    if (this.resolveIdentityProfile) {
+      try {
+        resolved = await this.resolveIdentityProfile(pid);
+      } catch {
+        resolved = null;
+      }
+    } else if (typeof this.nt.resolveQqRuntimeInfo === 'function') {
+      try {
+        const info = await this.nt.resolveQqRuntimeInfo(pid);
+        if (info) resolved = profileFromRuntimeInfo(info);
+      } catch {
+        resolved = null;
+      }
+    }
+    if (resolved) {
+      this.activeProfile = resolved;
+      this.transport.setProfile?.(resolved);
+    }
+  }
+
+  private async seedDeviceCookies(): Promise<void> {
+    if (!this.deviceCookieStore) return;
+    let raw: Record<string, string>;
+    try {
+      raw = sanitizeMailDeviceCookies(await this.deviceCookieStore.load());
+    } catch {
+      return;
+    }
+    for (const [key, value] of Object.entries(raw)) {
+      await this.transport.jar.setCookie(
+        new Cookie({
+          key,
+          value,
+          domain: 'mail.qq.com',
+          path: '/',
+          secure: true,
+        }),
+        `${MAIL_ORIGIN}/`,
+        { ignoreError: true },
+      );
+    }
+  }
+
+  private async persistDeviceCookies(): Promise<void> {
+    if (!this.deviceCookieStore) return;
+    try {
+      const cookies = await this.transport.jar.getCookies(`${MAIL_ORIGIN}/`);
+      const next: Record<string, string> = {};
+      for (const entry of cookies) {
+        if (MAIL_DEVICE_COOKIE_KEYS.has(entry.key) && entry.value) {
+          next[entry.key] = entry.value;
+        }
+      }
+      const clean = sanitizeMailDeviceCookies(next);
+      if (Object.keys(clean).length > 0) {
+        await this.deviceCookieStore.save(clean);
+      }
+    } catch {
+      /* 非敏感设备 Cookie 落盘失败不阻断已成功的邮箱会话。 */
+    }
+  }
+
   private async login(signal?: AbortSignal): Promise<void> {
     if (!/^[1-9]\d{4,19}$/.test(this.uin)) throw new MailFailure('auth', 'QQ 账号无效。');
     const pid = this.onlinePid();
     if (!pid) throw new MailFailure('offline', '请先登录当前账号的 QQ。');
-    this.circuitBreaker?.assertAllowed(pid, 'mail-login');
-    const result = await (this.circuitBreaker
-      ? runWithBypassedNativeBreaker(this.circuitBreaker, () =>
-          this.nt.ptFetchMailSession(pid, this.uin),
-        )
-      : this.nt.ptFetchMailSession(pid, this.uin));
+    if (typeof this.nt.ptFetchMailDelegateCode !== 'function') {
+      throw new MailFailure('auth', '当前原生组件版本过旧，请更新后再连接邮箱。');
+    }
+
+    await this.refreshIdentityProfile(pid);
     signal?.throwIfAborted();
     if (this.disposed || this.onlinePid() !== pid)
       throw new MailFailure('auth', 'QQ 账号状态已变化，请重新连接邮箱。');
-    if (!result.success || !result.sid) {
-      // 当前 native 将这两类明确安全拒绝归为 auth；不要将普通网络错误一并停试。
+
+    this.circuitBreaker?.assertAllowed(pid, 'mail-login');
+    const delegate = await (this.circuitBreaker
+      ? runWithBypassedNativeBreaker(this.circuitBreaker, () =>
+          this.nt.ptFetchMailDelegateCode(pid, this.uin),
+        )
+      : this.nt.ptFetchMailDelegateCode(pid, this.uin));
+    signal?.throwIfAborted();
+    if (this.disposed || this.onlinePid() !== pid)
+      throw new MailFailure('auth', 'QQ 账号状态已变化，请重新连接邮箱。');
+    if (!delegate.success || !delegate.code || delegate.code.length > MAX_DELEGATE_CODE_LEN) {
       const verificationRequired =
-        result.errorKind === MAIL_VERIFICATION_REQUIRED ||
-        result.msg.startsWith('邮箱需要二次验证') ||
-        result.msg.startsWith('邮箱拒绝了当前登录环境');
+        delegate.errorKind === MAIL_VERIFICATION_REQUIRED ||
+        delegate.msg.startsWith('邮箱需要二次验证') ||
+        delegate.msg.startsWith('邮箱拒绝了当前登录环境');
       throw new MailFailure(
-        result.errorKind === 'offline' ? 'offline' : 'auth',
-        result.msg || '邮箱登录失败，请重试。',
+        delegate.errorKind === 'offline' ? 'offline' : 'auth',
+        delegate.msg || '邮箱授权码获取失败，请重试。',
         verificationRequired ? MAIL_VERIFICATION_REQUIRED : undefined,
       );
     }
-    this.sid = result.sid;
-    // 网页登录会删除 p_skey，但 QQ 面板提醒仍以它认证，不能依赖会话 CookieJar。
-    this.panelPskey = result.panelPskey;
-    await this.seedCookies(result.cookie);
-    this.lastValidated = Date.now();
-  }
 
-  /** 把 native 返回的 Cookie 头灌进本地 jar，供附件下载 / WebSocket 复用。 */
-  private async seedCookies(header: string): Promise<void> {
-    for (const part of header.split(';')) {
-      const cookie = Cookie.parse(part.trim());
-      if (!cookie?.key || !cookie.value) continue;
-      // native 只返回 Cookie 头，没有域属性；为两个受信任入口分别建立 host-only Cookie。
-      for (const origin of MAIL_SESSION_ORIGINS)
-        await this.transport.jar.setCookie(
-          new Cookie({ key: cookie.key, value: cookie.value, path: '/', secure: true }),
-          origin,
-          { ignoreError: true },
-        );
+    // 1. 灌入该账号持久化的非敏感设备 Cookie（如 qm_device_id），供落地页与登录请求携带。
+    await this.seedDeviceCookies();
+    signal?.throwIfAborted();
+
+    // 2. 先经 navigate 语义访问 login_jump.html（不发 Sec-Ch-Ua*），记录完整 Referer。
+    const jumpUrl = buildMailLoginJumpUrl(delegate.code);
+    const jumpResponse = await this.transport.request(jumpUrl, {
+      signal,
+      method: 'GET',
+      semantics: 'navigate',
+      fetchSite: 'none',
+    });
+    signal?.throwIfAborted();
+    if (this.disposed || this.onlinePid() !== pid)
+      throw new MailFailure('auth', 'QQ 账号状态已变化，请重新连接邮箱。');
+    if (jumpResponse.status !== 200) {
+      throw new MailFailure('network', '邮箱登录跳转页暂时不可用，请重试。');
     }
+
+    // 3. 再经 cors 语义携带完整 login_jump.html Referer 提交官方回退明文 auth_type=7 登录。
+    //    响应 Set-Cookie 由传输层原样写入 tough-cookie Jar，保留 HttpOnly / Secure / Domain / Path。
+    const loginUrl = `${MAIL_ORIGIN}/login/login?scene=1&login_type=qq&from=qq_panel&ss=0`;
+    const loginResponse = await this.transport.request(loginUrl, {
+      signal,
+      method: 'POST',
+      semantics: 'cors',
+      origin: MAIL_ORIGIN,
+      referer: jumpUrl,
+      fetchSite: 'same-origin',
+      form: buildMailLoginForm(delegate.code),
+    });
+    signal?.throwIfAborted();
+    if (this.disposed || this.onlinePid() !== pid)
+      throw new MailFailure('auth', 'QQ 账号状态已变化，请重新连接邮箱。');
+
+    const sid = parseMailLoginResponse(loginResponse);
+    this.sid = sid;
+    this.lastValidated = Date.now();
+    await this.persistDeviceCookies();
   }
 
   async cgi(
@@ -141,6 +354,11 @@ export class MailAuth {
         json(
           await this.transport.request(`${MAIL_ORIGIN}${path}`, {
             signal: options.signal,
+            method: 'POST',
+            semantics: 'cors',
+            origin: MAIL_ORIGIN,
+            referer: `${MAIL_ORIGIN}/`,
+            fetchSite: 'same-origin',
             form: { ...params, sid: this.sid, language: 'zh', r: `${Math.random()}${Date.now()}` },
           }),
         ),
@@ -165,6 +383,11 @@ export class MailAuth {
         json(
           await this.transport.request(`${MAIL_ORIGIN}/login/login`, {
             signal,
+            method: 'POST',
+            semantics: 'cors',
+            origin: MAIL_ORIGIN,
+            referer: `${MAIL_ORIGIN}/`,
+            fetchSite: 'same-origin',
             form: { sid: this.sid, auth_type: 6 },
           }),
         ),
@@ -195,92 +418,71 @@ export class MailAuth {
     };
   }
 
+  /**
+   * 后台保底对账：完全复用内嵌邮箱常规接口 `/list/folderlist` + `/list/maillist`
+   * （已退役 `/qs/list_notify` 与独立 `mail.qq.com` `p_skey`）。
+   */
   async notificationQuery(signal?: AbortSignal): Promise<MailObject> {
     await this.connect(signal);
-    const noticeController = new AbortController();
-    const forwardAbort = () => noticeController.abort();
-    if (signal?.aborted) noticeController.abort();
-    else signal?.addEventListener('abort', forwardAbort, { once: true });
-
-    let noticeSettled = false;
-    let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-    const clearNoticeTimer = () => {
-      if (noticeTimer !== undefined) {
-        clearTimeout(noticeTimer);
-        noticeTimer = undefined;
-      }
-    };
-
-    const noticePromise = this.transport
-      .request(`${MAIL_ORIGIN}/qs/list_notify?f=json`, {
-        signal: noticeController.signal,
-        panelCookie: `p_uin=o${this.uin}; p_skey=${this.panelPskey}`,
-      })
-      .then((response) => mailEnvelope(json(response)))
-      .finally(() => {
-        noticeSettled = true;
-        clearNoticeTimer();
-      });
-
-    const mailboxPromise = this.mailboxSnapshot(signal).then(
-      (snapshot) => {
-        if (snapshot.unread !== null && !noticeSettled) {
-          if (this.noticeTimeoutMs <= 0) {
-            noticeController.abort();
-          } else {
-            noticeTimer = setTimeout(() => {
-              noticeTimer = undefined;
-              if (!noticeSettled) noticeController.abort();
-            }, this.noticeTimeoutMs);
-            noticeTimer.unref?.();
-          }
-        }
-        return snapshot;
-      },
-      (error) => {
-        if (error instanceof MailFailure && error.businessCode === MAIL_VERIFICATION_REQUIRED) {
-          clearNoticeTimer();
-          noticeController.abort();
-        }
-        throw error;
-      },
-    );
-
-    let notice: PromiseSettledResult<MailObject>;
-    let mailbox: PromiseSettledResult<{ unread: number | null; folders: MailFolder[] | null }>;
-    try {
-      [notice, mailbox] = await Promise.allSettled([noticePromise, mailboxPromise]);
-    } finally {
-      clearNoticeTimer();
-      signal?.removeEventListener('abort', forwardAbort);
-    }
+    const snapshot = await this.mailboxSnapshot(signal);
     signal?.throwIfAborted();
     if (this.disposed) throw new MailFailure('auth', '邮箱会话已关闭。');
-    if (
-      mailbox.status === 'rejected' &&
-      mailbox.reason instanceof MailFailure &&
-      mailbox.reason.businessCode === MAIL_VERIFICATION_REQUIRED
-    )
-      throw mailbox.reason;
-    const unread = mailbox.status === 'fulfilled' ? mailbox.value.unread : null;
-    const folders = mailbox.status === 'fulfilled' ? mailbox.value.folders : null;
-    if (notice.status === 'rejected') {
-      if (unread === null) throw notice.reason;
-      // 提醒票据失效或慢提醒超时不妨碍邮箱会话同步有效未读；保留游标不伪造新邮件基线。
+    const { unread, folders } = snapshot;
+    if (unread === null) {
+      throw new MailFailure('business', '邮箱目录计数响应不完整。');
+    }
+    if (unread === 0) {
+      return {
+        unread: 0,
+        mailboxUnread: 0,
+        ...(folders ? { folders } : {}),
+        newmaillist: [],
+      };
+    }
+    try {
+      const listBody = await this.cgi(
+        '/list/maillist',
+        {
+          func: 1,
+          dir: 1,
+          dirid: 1,
+          page_now: 0,
+          page_size: 20,
+          sort_type: 1,
+          sort_direction: 1,
+          only_unread: true,
+          enable_topmail: true,
+        },
+        { signal },
+      );
+      const newmaillist = items(listBody.list)
+        .map(mailSummary)
+        .filter((entry) => entry.id && entry.unread)
+        .map((entry) => ({
+          mailid: entry.id,
+          subject: entry.subject,
+          sendername: entry.sender.name || entry.sender.email,
+          mailboxid: entry.folderId || 1,
+        }));
+      return {
+        unread,
+        mailboxUnread: unread,
+        ...(folders ? { folders } : {}),
+        newmaillist,
+      };
+    } catch (error) {
+      if (error instanceof MailFailure && error.businessCode === MAIL_VERIFICATION_REQUIRED) {
+        throw error;
+      }
+      if (signal?.aborted) throw error;
+      // 列表对账失败不妨碍权威未读计数交付；保留游标不伪造新邮件基线。
       return {
         unread,
         mailboxUnread: unread,
         ...(folders ? { folders } : {}),
         notificationUnavailable: true,
-        next_sync_time_interval_sec: 60,
       };
     }
-    return {
-      ...notice.value,
-      mailboxUnread: unread,
-      ...(unread === null ? {} : { unread }),
-      ...(folders ? { folders } : {}),
-    };
   }
 
   async downloadCredentials(
@@ -295,7 +497,17 @@ export class MailAuth {
     url.searchParams.set('sid', this.sid);
     if (big) {
       const result = mailEnvelope(
-        json(await this.transport.request(url, { signal, form: { func: 2, sid: this.sid } })),
+        json(
+          await this.transport.request(url, {
+            signal,
+            method: 'POST',
+            semantics: 'cors',
+            origin: MAIL_ORIGIN,
+            referer: `${MAIL_ORIGIN}/`,
+            fetchSite: 'same-origin',
+            form: { func: 2, sid: this.sid },
+          }),
+        ),
       );
       const target = text(result.url);
       if (!target) throw new MailFailure('business', '超大附件未返回下载地址。');
@@ -315,6 +527,11 @@ export class MailAuth {
     ];
     const keys = new Set([
       'sid',
+      'xm_sid',
+      'xm_muti_sid',
+      'xm_skey',
+      'xm_ws',
+      'xm_data_ticket',
       'skey',
       'p_skey',
       'clientkey',
@@ -324,7 +541,6 @@ export class MailAuth {
     ]);
     const values = [
       this.sid,
-      this.panelPskey,
       ...cookies.filter((cookie) => keys.has(cookie.key)).map((cookie) => cookie.value),
     ];
     let safe = html;
@@ -338,7 +554,9 @@ export class MailAuth {
 
   async socketCredentials(sequence = 0): Promise<{ cookie: string; frame: string }> {
     await this.cgi('/login/checksid');
+    // HTTP Upgrade 头携带完整 Cookie（含 HttpOnly）。
     const cookie = await this.transport.jar.getCookieString(`${MAIL_ORIGIN}/socket`);
+    // JS hello 帧仅能访问非 HttpOnly Cookie，`{ http: false }` 自动排除 HttpOnly 项。
     const scriptCookie = (
       await this.transport.jar.getCookies(`${MAIL_ORIGIN}/socket`, { http: false })
     )
@@ -363,7 +581,6 @@ export class MailAuth {
   dispose(): void {
     this.disposed = true;
     this.sid = '';
-    this.panelPskey = '';
     this.transport.dispose();
   }
 }

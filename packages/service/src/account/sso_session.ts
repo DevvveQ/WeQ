@@ -111,8 +111,10 @@ export interface SsoIdentity {
    * 动态解析（正常情况下调用方都不该传，别再造一个硬编码）。
    */
   subAppId?: number;
-  /** Explicit version override for tests or known client metadata. */
+  /** Explicit version override for tests or known client metadata; defaults to `""` per real captures. */
   clientVersion?: string;
+  /** 可选覆盖宿主平台（`"win32" | "darwin" | "linux"`），控制 native SSO 平台常量。 */
+  platform?: 'win32' | 'darwin' | 'linux';
   /**
    * 完整 QUA（如 `V1_LNX_NQ_3.2.34_53644_GW_B`）。省略时从 `major.node` 解析；
    * 签名时要拿它拼 `SecExtra`（protobuf `{2: QUA}`）。
@@ -122,7 +124,11 @@ export interface SsoIdentity {
 
 export interface SsoClientSnapshot {
   pid: number;
-  identity: SsoIdentity & { subAppId: number };
+  identity: SsoIdentity & { subAppId: number; clientVersion: string };
+  /** 从 `major.node` 解析出的真实运行中 QQ 版本串（如 `7.0.6-55723`），供业务协议与热更新指纹复用。 */
+  qqVersion?: string;
+  /** 从 `major.node` 解析出的原始元信息快照。 */
+  appidInfo?: AppidInfo;
   majorPath: string | null;
   wrapperPath: string | null;
 }
@@ -152,8 +158,8 @@ export async function resolveSsoClientSnapshot(
   const majorPath = platform.qqMajorNodePath(pid);
   const wrapperPath = platform.qqWrapperNodePath(pid);
   let info: AppidInfo | undefined;
-  // QUA 也要从这里取（签名时拼 SecExtra），所以缺 qua 时一样要读一次 major。
-  if (identity.subAppId === undefined || !identity.clientVersion || !identity.qua) {
+  // QUA 与运行中 QQ 版本元信息也要从这里取，所以缺 subAppId / qua / clientVersion 时读取一次 major。
+  if (identity.subAppId === undefined || identity.clientVersion === undefined || !identity.qua) {
     if (!majorPath && identity.subAppId === undefined)
       throw new Error('运行中 QQ 的 major.node 不可用，无法确认 App ID。');
     if (majorPath) {
@@ -186,20 +192,27 @@ export async function resolveSsoClientSnapshot(
   const subAppId = identity.subAppId ?? Number(info?.appid);
   if (!Number.isSafeInteger(subAppId) || subAppId <= 0 || subAppId > 0xffff_ffff)
     throw new Error('SSO App ID 无效。');
-  // 用 `??` 而不是 `||`：真机抓包里 SSO 头的版本字段是空串，调用方需要能显式
-  // 传 `''` 把这个字段压成空（`||` 会把空串当成「没给」而回退到 major.node 版本）。
-  const clientVersion =
-    identity.clientVersion ??
-    (info?.version && info.build ? `${info.version}-${info.build}` : undefined);
+  // 三端（Windows / macOS / Linux）实包对照显示 SSO 头版本字段恒为空串 `""`；
+  // 真实 QQ 版本串（`${version}-${build}`）保留在 `snapshot.qqVersion` 供业务协议与热更新指纹使用。
+  const qqVersion = info?.version && info.build ? `${info.version}-${info.build}` : undefined;
+  const clientVersion = identity.clientVersion ?? '';
   const qua = identity.qua ?? info?.qua ?? undefined;
+  const hostPlatform =
+    identity.platform ??
+    (process.platform === 'win32' || process.platform === 'darwin' || process.platform === 'linux'
+      ? process.platform
+      : undefined);
   return {
     pid,
     identity: {
       ...identity,
       subAppId,
-      ...(clientVersion !== undefined ? { clientVersion } : {}),
+      clientVersion,
       ...(qua ? { qua } : {}),
+      ...(hostPlatform ? { platform: hostPlatform } : {}),
     },
+    ...(qqVersion ? { qqVersion } : {}),
+    ...(info ? { appidInfo: info } : {}),
     majorPath,
     wrapperPath,
   };
@@ -310,7 +323,7 @@ export async function registerSsoSessionInTurn(
       client.identity.guid !== identity.guid
     )
       throw new Error('SSO 客户端快照与账号会话不匹配。');
-    const { subAppId, clientVersion, qua } = client.identity;
+    const { subAppId, clientVersion, qua, platform: hostPlatform } = client.identity;
 
     if (!isCurrent()) return false;
     // 预热得到的 RVA：命中就跳过 native 侧的静态扫描（~2.5 s）。没有就当
@@ -326,8 +339,9 @@ export async function registerSsoSessionInTurn(
         guid: identity.guid,
         uid: identity.uid,
         subAppId,
-        // 空串是有效值（真机抓包里 SSO 头的版本字段就是空的），所以只跳过 undefined。
-        ...(clientVersion !== undefined ? { clientVersion } : {}),
+        // 三端实包 SSO 头版本字段恒为空串 `""`；支持测试或显式覆盖传入。
+        clientVersion,
+        ...(hostPlatform ? { platform: hostPlatform } : {}),
         ...ssoSigningMaterial(signingMode, material.secToken, qua),
       },
       client.wrapperPath,

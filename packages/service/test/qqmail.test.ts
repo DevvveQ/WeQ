@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
-import https from 'node:https';
-import type { ClientRequest, IncomingMessage } from 'node:http';
 import { CookieJar } from 'tough-cookie';
+import type { HttpTransport, HttpTransportResponse } from '@weq/network';
 import { MailAuth } from '../src/account/mail/auth';
 import {
   mailRequestTarget,
@@ -26,7 +25,6 @@ import {
   encodeMailForm,
   mailEnvelope,
   mailSummary,
-  object,
   SYSTEM_MAIL_FOLDERS,
   type MailObject,
 } from '../src/account/mail/wire';
@@ -39,7 +37,22 @@ class FakeMailTransport implements MailTransport {
   async request(raw: string | URL, options: MailRequest = {}): Promise<MailResponse> {
     const url = new URL(raw);
     this.calls.push({ url, options });
-    if (url.pathname === '/login/login') return this.envelope({ sid: 'fixture-sid' });
+    if (url.pathname === '/list/readtemplate') return { status: 200, body: '<html></html>' };
+    if (url.pathname === '/login/login') {
+      this.jar.setCookieSync('sid=fixture-sid; Path=/; Secure; HttpOnly', url.href);
+      this.jar.setCookieSync(
+        'xm_skey=fixture-mail; Domain=mail.qq.com; Path=/; Secure; HttpOnly',
+        url.href,
+      );
+      return this.envelope({ sid: 'fixture-sid' });
+    }
+    if (url.pathname === '/list/folderlist') {
+      return this.envelope({
+        list: {
+          sys_list: [{ dirid: 1, name: '收件箱', unread_num: 0, total_num: 0 }],
+        },
+      });
+    }
     if (url.pathname === '/list/maillist' && this.failReadOnce) {
       this.failReadOnce = false;
       return this.envelope({}, -20002);
@@ -55,21 +68,19 @@ class FakeMailTransport implements MailTransport {
   }
 }
 
-function mailNative(result: Partial<Awaited<ReturnType<typeof okMailSession>>> = {}): {
-  ptFetchMailSession: ReturnType<typeof vi.fn>;
+function mailNative(result: Partial<Awaited<ReturnType<typeof okDelegateCode>>> = {}): {
+  ptFetchMailDelegateCode: ReturnType<typeof vi.fn>;
 } {
   return {
-    ptFetchMailSession: vi.fn(async () => ({ ...okMailSession(), ...result })),
+    ptFetchMailDelegateCode: vi.fn(async () => ({ ...okDelegateCode(), ...result })),
   };
 }
 
-function okMailSession() {
+function okDelegateCode() {
   return {
     success: true,
     msg: 'ok',
-    sid: 'fixture-sid',
-    panelPskey: 'fixture-mail',
-    cookie: 'sid=fixture-sid; p_skey=fixture-mail',
+    code: 'fixture-delegate-code-32chars000',
     errorKind: '',
   };
 }
@@ -90,12 +101,12 @@ it('运行态受限时不因邮箱后台偏好读取票据，暂停会话不改�
   const service = new QQMailService(nt, '12345678', () => 42, { allowOnline: () => false });
   try {
     service.startBackground({ showUnread: true, notifications: true });
-    expect(nt.ptFetchMailSession).not.toHaveBeenCalled();
+    expect(nt.ptFetchMailDelegateCode).not.toHaveBeenCalled();
     await expect(service.connect()).rejects.toThrow('未启用 QQ 在线能力');
     service.suspendOnline();
     expect(service.status().notifications).toBe(true);
     await expect(service.folders()).rejects.toThrow('未启用 QQ 在线能力');
-    expect(nt.ptFetchMailSession).not.toHaveBeenCalled();
+    expect(nt.ptFetchMailDelegateCode).not.toHaveBeenCalled();
   } finally {
     service.dispose();
   }
@@ -491,50 +502,42 @@ describe('邮箱生命周期和提醒', () => {
       service.dispose();
     }
   });
-  it('面板票据不能被带到其他路径、主机或注入请求头', async () => {
-    const transport = new MailHttp();
-    try {
-      for (const url of [
-        'https://wx.mail.qq.com/login/login',
-        'https://mail.qq.com/qs/list_notify',
-      ])
-        await expect(transport.request(url, { panelCookie: 'fixture' })).rejects.toThrow(
-          '提醒认证地址',
-        );
-      await expect(
-        transport.request('https://wx.mail.qq.com/qs/list_notify', {
-          panelCookie: 'fixture\r\nInjected: true',
-        }),
-      ).rejects.toThrow('提醒认证地址');
-    } finally {
-      transport.dispose();
-    }
-  });
-  it('网页登录清掉 p_skey 后，提醒仍使用独立保留的 QQ 面板票据', async () => {
+  it('后台保底对账复用 /list/folderlist 与 /list/maillist，不再调用已退役的 /qs/list_notify', async () => {
     const transport = new FakeMailTransport(),
       original = transport.request.bind(transport);
     transport.request = async (raw, options) => {
       const path = new URL(raw).pathname;
-      if (path === '/qs/list_notify')
-        return object(options).panelCookie === 'p_uin=o12345678; p_skey=fixture-mail'
-          ? transport.envelope({ unread: 3, newmaillist: [] })
-          : transport.envelope({}, -90002);
+      if (path === '/qs/list_notify') throw new Error('不应再请求已退役的 /qs/list_notify');
+      if (path === '/list/folderlist')
+        return transport.envelope({
+          list: { sys_list: [{ dirid: 1, name: '收件箱', unread_num: 2, total_num: 5 }] },
+        });
+      if (path === '/list/maillist')
+        return transport.envelope({
+          list: [
+            {
+              emailid: 'm-1',
+              info: {
+                dirid: 1,
+                unread: 1,
+                subject: '测试标题',
+                from: { nick: '张三', email: 'z@qq.com' },
+              },
+            },
+          ],
+        });
       return original(raw, options);
     };
     const auth = new MailAuth(native, '12345678', () => 42, transport);
     try {
       await auth.connect();
-      transport.jar.setCookieSync(
-        'p_skey=; Max-Age=0; Domain=wx.mail.qq.com; Path=/; Secure',
-        'https://wx.mail.qq.com/',
-      );
-      expect(
-        transport.jar
-          .getCookiesSync('https://wx.mail.qq.com/')
-          .some((cookie) => cookie.key === 'p_skey'),
-      ).toBe(false);
-      await expect(auth.notificationQuery()).resolves.toMatchObject({ unread: 3 });
-      expect(await auth.redact('fixture-mail')).toBe('[redacted]');
+      const result = await auth.notificationQuery();
+      expect(result).toMatchObject({
+        unread: 2,
+        mailboxUnread: 2,
+        newmaillist: [{ mailid: 'm-1', subject: '测试标题', sendername: '张三', mailboxid: 1 }],
+      });
+      expect(transport.calls.some((c) => c.url.pathname === '/qs/list_notify')).toBe(false);
     } finally {
       auth.dispose();
     }
@@ -634,29 +637,31 @@ describe('邮箱生命周期和提醒', () => {
     }
   });
   it('销毁后晚到的 HTTP 响应不能重新写入 Cookie', async () => {
-    const request = Object.assign(new EventEmitter(), {
-      setTimeout: vi.fn(),
-      end: vi.fn(),
-    });
-    const mock = vi.spyOn(https, 'request').mockReturnValue(request as unknown as ClientRequest);
-    const transport = new MailHttp();
+    let resolveHttp: ((resp: HttpTransportResponse) => void) | undefined;
+    const rawHttp: HttpTransport = {
+      request: vi.fn(
+        () =>
+          new Promise<HttpTransportResponse>((resolve) => {
+            resolveHttp = resolve;
+          }),
+      ),
+      dispose: vi.fn(),
+    };
+    const transport = new MailHttp({ transport: rawHttp });
     try {
       const pending = transport.request('https://wx.mail.qq.com/login/checksid');
-      await vi.waitFor(() => expect(mock).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(resolveHttp).toBeDefined());
       transport.dispose();
-      const response = Object.assign(new EventEmitter(), {
-        headers: { 'set-cookie': ['sid=late-fixture; Path=/; Secure'] },
-        statusCode: 200,
+      resolveHttp!({
+        status: 200,
+        headers: { 'set-cookie': ['sid=late-fixture; Path=/; Secure; HttpOnly'] },
+        setCookies: ['sid=late-fixture; Path=/; Secure; HttpOnly'],
+        body: Buffer.from('{}'),
       });
-      const callback = mock.mock.calls[0]![2];
-      expect(callback).toBeTypeOf('function');
-      callback?.(response as unknown as IncomingMessage);
-      response.emit('end');
       await expect(pending).rejects.toThrow('取消');
       expect(transport.jar.getCookiesSync('https://wx.mail.qq.com/')).toEqual([]);
     } finally {
       transport.dispose();
-      mock.mockRestore();
     }
   });
   it('未读搜索使用搜索结果总数，不依赖列表专用 unread_num 分页', async () => {
@@ -895,7 +900,7 @@ describe('邮箱生命周期和提醒', () => {
       service.credentialsAvailable();
       service.credentialsAvailable();
       await vi.advanceTimersByTimeAsync(0);
-      expect(nt.ptFetchMailSession).toHaveBeenCalledOnce();
+      expect(nt.ptFetchMailDelegateCode).toHaveBeenCalledOnce();
       expect(service.status()).toMatchObject({
         state: 'ready',
         unread: 3,
@@ -920,10 +925,10 @@ describe('邮箱生命周期和提醒', () => {
     async (disconnect) => {
       vi.useFakeTimers();
       const nt = mailNative();
-      let release: ((result: ReturnType<typeof okMailSession>) => void) | undefined;
-      nt.ptFetchMailSession.mockImplementationOnce(
+      let release: ((result: ReturnType<typeof okDelegateCode>) => void) | undefined;
+      nt.ptFetchMailDelegateCode.mockImplementationOnce(
         () =>
-          new Promise<ReturnType<typeof okMailSession>>((resolve) => {
+          new Promise<ReturnType<typeof okDelegateCode>>((resolve) => {
             release = resolve;
           }),
       );
@@ -939,19 +944,19 @@ describe('邮箱生命周期和提醒', () => {
       try {
         service.startBackground({ notifications: true, showUnread: false });
         await vi.advanceTimersByTimeAsync(0);
-        expect(nt.ptFetchMailSession).toHaveBeenCalledOnce();
+        expect(nt.ptFetchMailDelegateCode).toHaveBeenCalledOnce();
         service.credentialsAvailable();
         service.credentialsAvailable();
         if (disconnect) service.disconnect();
         if (!release) throw new Error('fixture authentication did not start');
-        release({ ...okMailSession(), success: false, sid: '', msg: '旧入口不可用' });
+        release({ ...okDelegateCode(), success: false, code: '', msg: '旧入口不可用' });
         await vi.advanceTimersByTimeAsync(0);
-        expect(nt.ptFetchMailSession).toHaveBeenCalledTimes(disconnect ? 1 : 2);
+        expect(nt.ptFetchMailDelegateCode).toHaveBeenCalledTimes(disconnect ? 1 : 2);
         expect(service.status().state).toBe(disconnect ? 'disconnected' : 'ready');
         if (disconnect) {
           service.credentialsAvailable();
           await vi.advanceTimersByTimeAsync(5 * 60_000);
-          expect(nt.ptFetchMailSession).toHaveBeenCalledOnce();
+          expect(nt.ptFetchMailDelegateCode).toHaveBeenCalledOnce();
         }
       } finally {
         service.dispose();
@@ -967,7 +972,7 @@ describe('邮箱生命周期和提醒', () => {
       service.startBackground({ notifications: false, showUnread: false });
       service.credentialsAvailable();
       await Promise.resolve();
-      expect(nt.ptFetchMailSession).not.toHaveBeenCalled();
+      expect(nt.ptFetchMailDelegateCode).not.toHaveBeenCalled();
       expect(service.status().state).toBe('disconnected');
     } finally {
       service.dispose();
@@ -1150,14 +1155,14 @@ describe('邮箱生命周期和提醒', () => {
 });
 
 describe('邮箱认证边界', () => {
-  it.each(['mail.qq.com', 'wx.mail.qq.com'])('%s 的普通附件复用原生会话 Cookie', async (host) => {
+  it.each(['mail.qq.com', 'wx.mail.qq.com'])('%s 的普通附件复用登录 CookieJar', async (host) => {
     const transport = new FakeMailTransport();
     const auth = new MailAuth(mailNative(), '12345678', () => 42, transport);
     try {
       const source = new URL(`https://${host}/attach/download?fileid=fixture`);
       const result = await auth.downloadCredentials(source, false);
-      expect(result.cookie).toContain('sid=fixture-sid');
-      expect(result.cookie).toContain('p_skey=fixture-mail');
+      if (host === 'wx.mail.qq.com') expect(result.cookie).toContain('sid=fixture-sid');
+      expect(result.cookie).toContain('xm_skey=fixture-mail');
       expect(result.url.searchParams.get('sid')).toBe('fixture-sid');
       expect(source.searchParams.has('sid')).toBe(false);
     } finally {
@@ -1168,10 +1173,14 @@ describe('邮箱认证边界', () => {
     '%s 的超大附件换票据携带 Cookie，外部下载地址不携带',
     async (host) => {
       const transport = new FakeMailTransport();
+      const original = transport.request.bind(transport);
       const auth = new MailAuth(mailNative(), '12345678', () => 42, transport);
       const cookies: string[] = [];
-      transport.request = async (raw) => {
+      transport.request = async (raw, options) => {
         const url = new URL(raw);
+        if (url.pathname === '/list/readtemplate' || url.pathname === '/login/login') {
+          return original(raw, options);
+        }
         expect(url.origin).toBe(`https://${host}`);
         cookies.push(await transport.jar.getCookieString(url.href));
         return transport.envelope({ url: 'https://download.qq.com/fixture' });
@@ -1182,7 +1191,7 @@ describe('邮箱认证边界', () => {
           true,
         );
         expect(cookies).toHaveLength(1);
-        expect(cookies[0]).toContain('sid=fixture-sid');
+        expect(cookies[0]).toContain('xm_skey=fixture-mail');
         expect(result.url.href).toBe('https://download.qq.com/fixture');
         expect(result.cookie).toBe('');
       } finally {
@@ -1190,7 +1199,7 @@ describe('邮箱认证边界', () => {
       }
     },
   );
-  it('导入的 Cookie 限于两个 HTTPS 主机，不扩散到兄弟或下级域', async () => {
+  it('登录写入的 Set-Cookie 严守 Secure 与域隔离，不扩散到 HTTP 或其他腾讯域', async () => {
     const transport = new FakeMailTransport();
     const auth = new MailAuth(mailNative(), '12345678', () => 42, transport);
     try {
@@ -1198,12 +1207,17 @@ describe('邮箱认证边界', () => {
       for (const url of [
         'http://mail.qq.com/',
         'http://wx.mail.qq.com/',
-        'https://other.mail.qq.com/',
-        'https://child.wx.mail.qq.com/',
         'https://qzone.qq.com/',
         'https://qq.com/',
       ])
         expect(await transport.jar.getCookieString(url)).toBe('');
+      // host-only sid 绝不扩散到兄弟域或子域
+      expect(await transport.jar.getCookieString('https://other.mail.qq.com/')).not.toContain(
+        'sid=fixture-sid',
+      );
+      expect(await transport.jar.getCookieString('https://child.wx.mail.qq.com/')).not.toContain(
+        'sid=fixture-sid',
+      );
     } finally {
       auth.dispose();
     }
@@ -1254,19 +1268,19 @@ describe('邮箱认证边界', () => {
     );
     expect(await jar.getCookieString('https://wx.mail.qq.com/')).toBe('');
   });
-  it('并发认证单飞，native 会话票据灌入 CookieJar 供后续请求复用', async () => {
+  it('并发认证单飞，TS 登录写入 Set-Cookie 到 CookieJar 供后续请求复用并保留 HttpOnly', async () => {
     const transport = new FakeMailTransport();
     const nt = mailNative();
     const auth = new MailAuth(nt, '12345678', () => 42, transport);
     await Promise.all([auth.connect(), auth.connect(), auth.connect()]);
-    expect(nt.ptFetchMailSession).toHaveBeenCalledOnce();
-    expect(nt.ptFetchMailSession).toHaveBeenCalledWith(42, '12345678');
+    expect(nt.ptFetchMailDelegateCode).toHaveBeenCalledOnce();
+    expect(nt.ptFetchMailDelegateCode).toHaveBeenCalledWith(42, '12345678');
     expect(await transport.jar.getCookieString('https://wx.mail.qq.com/')).toContain(
       'sid=fixture-sid',
     );
-    expect(await transport.jar.getCookieString('https://wx.mail.qq.com/')).toContain(
-      'p_skey=fixture-mail',
-    );
+    expect(
+      await transport.jar.getCookieString('https://wx.mail.qq.com/', { http: false }),
+    ).not.toContain('sid=fixture-sid');
     expect(auth.ready).toBe(true);
   });
   it('native 返回失败时透传用户可读错误，不继续请求邮箱', async () => {
@@ -1274,9 +1288,7 @@ describe('邮箱认证边界', () => {
     const nt = mailNative({
       success: false,
       msg: '本地 QQ 返回的账号列表不包含指定 QQ 号',
-      sid: '',
-      panelPskey: '',
-      cookie: '',
+      code: '',
       errorKind: 'auth',
     });
     const auth = new MailAuth(nt, '12345678', () => 42, transport);
@@ -1290,9 +1302,7 @@ describe('邮箱认证边界', () => {
     const nt = mailNative({
       success: false,
       msg: 'QQ 未在线',
-      sid: '',
-      panelPskey: '',
-      cookie: '',
+      code: '',
       errorKind: 'offline',
     });
     const auth = new MailAuth(nt, '12345678', () => 42, new FakeMailTransport());
@@ -1334,9 +1344,9 @@ describe('邮箱启动防风控：稳定窗、冷却与熔断隔离', () => {
     vi.setSystemTime(new Date('2026-10-11T00:00:00Z'));
     let observedOrigin: string | null = null;
     const nt = {
-      ptFetchMailSession: vi.fn(async () => {
+      ptFetchMailDelegateCode: vi.fn(async () => {
         observedOrigin = currentOnlineRequestOrigin();
-        return okMailSession();
+        return okDelegateCode();
       }),
     };
     const cooldownStore = new AutoOnlineCooldownStore({ uin: '12345678', now: () => Date.now() });
@@ -1360,10 +1370,10 @@ describe('邮箱启动防风控：稳定窗、冷却与熔断隔离', () => {
       await vi.advanceTimersByTimeAsync(10_000);
       service.credentialsAvailable();
       await vi.advanceTimersByTimeAsync(14_999);
-      expect(nt.ptFetchMailSession).not.toHaveBeenCalled();
+      expect(nt.ptFetchMailDelegateCode).not.toHaveBeenCalled();
 
       await vi.advanceTimersByTimeAsync(1);
-      expect(nt.ptFetchMailSession).toHaveBeenCalledTimes(1);
+      expect(nt.ptFetchMailDelegateCode).toHaveBeenCalledTimes(1);
       expect(observedOrigin).toBe('auto');
       expect(service.status().state).toBe('ready');
       expect(cooldownStore.isCoolingDown(42, 'mail-background', 15 * 60 * 1000)).toBe(true);
@@ -1379,9 +1389,9 @@ describe('邮箱启动防风控：稳定窗、冷却与熔断隔离', () => {
     vi.setSystemTime(new Date('2026-10-11T00:00:00Z'));
     let observedOrigin: string | null = null;
     const nt = {
-      ptFetchMailSession: vi.fn(async () => {
+      ptFetchMailDelegateCode: vi.fn(async () => {
         observedOrigin = currentOnlineRequestOrigin();
-        return okMailSession();
+        return okDelegateCode();
       }),
     };
     const cooldownStore = new AutoOnlineCooldownStore({ uin: '12345678', now: () => Date.now() });
@@ -1410,12 +1420,12 @@ describe('邮箱启动防风控：稳定窗、冷却与熔断隔离', () => {
     try {
       service.startBackground({ notifications: true, showUnread: true });
       await vi.advanceTimersByTimeAsync(60_000);
-      expect(nt.ptFetchMailSession).not.toHaveBeenCalled();
+      expect(nt.ptFetchMailDelegateCode).not.toHaveBeenCalled();
       expect(service.status()).toMatchObject({ state: 'disconnected', error: null });
 
       // 用户主动读取文件夹：无视稳定窗、冷却与熔断，按 user 立即建连
       await service.folders();
-      expect(nt.ptFetchMailSession).toHaveBeenCalledTimes(1);
+      expect(nt.ptFetchMailDelegateCode).toHaveBeenCalledTimes(1);
       expect(observedOrigin).toBe('user');
     } finally {
       service.dispose();
@@ -1441,7 +1451,7 @@ describe('邮箱启动防风控：稳定窗、冷却与熔断隔离', () => {
       service.startBackground({ notifications: false, showUnread: true });
       await vi.advanceTimersByTimeAsync(25_000);
       // 熔断透传进内部 MailAuth：未调用 native，状态不报 error
-      expect(nt.ptFetchMailSession).not.toHaveBeenCalled();
+      expect(nt.ptFetchMailDelegateCode).not.toHaveBeenCalled();
       expect(service.status()).toMatchObject({ state: 'disconnected', error: null });
 
       // 关闭后台偏好或 dispose 清理全部定时器
@@ -1459,9 +1469,9 @@ describe('邮箱启动防风控：稳定窗、冷却与熔断隔离', () => {
     vi.setSystemTime(new Date('2026-10-11T00:00:00Z'));
     const observedOrigins: string[] = [];
     const nt = {
-      ptFetchMailSession: vi.fn(async () => {
+      ptFetchMailDelegateCode: vi.fn(async () => {
         observedOrigins.push(currentOnlineRequestOrigin());
-        return okMailSession();
+        return okDelegateCode();
       }),
     };
     const breaker = new AutoOnlineCircuitBreaker({

@@ -45,12 +45,10 @@ describe('邮箱 HTML 凭据边界', () => {
   it('票据文本和百分号编码值也会在跨IPC前脱敏', async () => {
     const auth = new MailAuth(
       {
-        ptFetchMailSession: async () => ({
+        ptFetchMailDelegateCode: async () => ({
           success: false,
           msg: '离线',
-          sid: '',
-          panelPskey: '',
-          cookie: '',
+          code: '',
           errorKind: 'offline',
         }),
       },

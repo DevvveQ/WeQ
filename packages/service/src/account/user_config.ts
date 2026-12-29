@@ -27,6 +27,29 @@ import type { VipInfo } from './vip';
 import type { SharedPreferenceOwner } from '../common/shared_preferences';
 import { DEFAULT_NOTIFICATION_EVENTS } from '../common/notification_settings';
 
+/** 允许持久化的 QQ 邮箱非敏感设备 Cookie 白名单（严禁写入任何会话/鉴权凭据）。 */
+export const MAIL_DEVICE_COOKIE_KEYS = new Set([
+  'qm_device_id',
+  'xm_device_id',
+  'xm_envid',
+  'xm_pcache',
+]);
+
+export function sanitizeMailDeviceCookies(
+  raw: Record<string, unknown> | undefined,
+): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const clean: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!MAIL_DEVICE_COOKIE_KEYS.has(key)) continue;
+    if (typeof value !== 'string') continue;
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.length > 512 || /[;\r\n\0]/.test(trimmed)) continue;
+    clean[key] = trimmed;
+  }
+  return clean;
+}
+
 /**
  * A download rkey issued by QQ's OIDB service (`FetchDownloadRkeys`). Used
  * to authenticate CDN media downloads when a file isn't on disk locally.
@@ -96,6 +119,11 @@ export interface AccountConfig {
   mailShowUnread?: boolean;
   /** 后台邮箱查询间隔，单位分钟；旧配置默认一分钟。 */
   mailPollIntervalMinutes?: number;
+  /**
+   * QQ 邮箱非敏感设备标识 Cookie（仅白名单：`qm_device_id` / `xm_device_id` /
+   * `xm_envid` / `xm_pcache`），严禁写入 `sid` / `xm_skey` / `xm_ws` / `p_skey` 等会话凭据。
+   */
+  mailDeviceCookies?: Record<string, string>;
   /**
    * Stable record id derived from (uin, dataDir). Filename is
    * `<configId>.json`. Older configs written before this field existed fall
@@ -639,6 +667,19 @@ export class AccountConfigService {
   setPacketSequence(value: { pid: number; last: number; updatedAt: number } | undefined): void {
     if (value === undefined && this.readRecord()?.packetSequence === undefined) return;
     this.patch({ packetSequence: value });
+  }
+
+  /** 读取当前账号持久化的 QQ 邮箱非敏感设备 Cookie（严格白名单过滤）。 */
+  getMailDeviceCookies(): Record<string, string> {
+    return sanitizeMailDeviceCookies(this.readRecord()?.mailDeviceCookies);
+  }
+
+  /** 持久化 QQ 邮箱非敏感设备 Cookie（严格白名单，拒绝写入任何会话凭据）。 */
+  setMailDeviceCookies(cookies: Record<string, string>): void {
+    const next = sanitizeMailDeviceCookies(cookies);
+    const current = sanitizeMailDeviceCookies(this.readRecord()?.mailDeviceCookies);
+    if (JSON.stringify(next) === JSON.stringify(current)) return;
+    this.patch({ mailDeviceCookies: Object.keys(next).length > 0 ? next : undefined });
   }
 
   /**

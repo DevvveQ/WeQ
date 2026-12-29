@@ -346,6 +346,7 @@ const GUARDED_NATIVE_METHODS = new Set<string>([
   'ptFetchOidbPskey',
   'ptFetchWebSkey',
   'ptFetchClientKey',
+  'ptFetchMailDelegateCode',
   'ptFetchMailSession',
   'ptFetchPskey',
   'ptFetchSkey',

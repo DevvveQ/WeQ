@@ -90,7 +90,7 @@ describe('SSO client version metadata', () => {
     expect(ok).toBe(true);
     expect(setSsoSession.mock.calls[0]?.[1]).toMatchObject({
       subAppId: 537391652,
-      clientVersion: '7.0.2-53644',
+      clientVersion: '',
     });
     expect(setSsoSession.mock.calls[0]?.[2]).toBe('/hot/wrapper.node');
     expect(major).toHaveBeenCalledWith(42);
@@ -116,7 +116,7 @@ describe('SSO client version metadata', () => {
     expect(setSsoSession).not.toHaveBeenCalled();
   });
 
-  it('passes the installed QQ version and build to native registration', async () => {
+  it('sends empty clientVersion by default in SSO header while allowing explicit override', async () => {
     const setSsoSession = vi.fn(async () => {});
     const nt = {
       setSsoSession,
@@ -131,7 +131,35 @@ describe('SSO client version metadata', () => {
         MATERIAL,
       ),
     ).toBe(true);
-    expect(setSsoSession.mock.calls[0]?.[1]).toMatchObject({ clientVersion: '7.0.1-52892' });
+    expect(setSsoSession.mock.calls[0]?.[1]).toMatchObject({
+      clientVersion: '',
+      ...(process.platform === 'win32' ||
+      process.platform === 'darwin' ||
+      process.platform === 'linux'
+        ? { platform: process.platform }
+        : {}),
+    });
+
+    setSsoSession.mockClear();
+    expect(
+      await registerSsoSession(
+        nt,
+        fakePlatform(),
+        42,
+        {
+          uin: '12345',
+          uid: 'u_fixture',
+          guid: 'ab'.repeat(16),
+          clientVersion: '7.0.1-52892',
+          platform: 'win32',
+        },
+        MATERIAL,
+      ),
+    ).toBe(true);
+    expect(setSsoSession.mock.calls[0]?.[1]).toMatchObject({
+      clientVersion: '7.0.1-52892',
+      platform: 'win32',
+    });
   });
 });
 

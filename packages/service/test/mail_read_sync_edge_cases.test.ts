@@ -8,12 +8,10 @@ import type { MailEvent } from '../src/account/mail/types';
 import type { MailObject } from '../src/account/mail/wire';
 
 const native = {
-  ptFetchMailSession: vi.fn(async () => ({
+  ptFetchMailDelegateCode: vi.fn(async () => ({
     success: true,
     msg: 'ok',
-    sid: 'fixture-sid',
-    panelPskey: 'fixture-panel',
-    cookie: 'sid=fixture-sid; p_skey=fixture-panel',
+    code: 'fixture-delegate-code',
     errorKind: '',
   })),
 };
@@ -30,6 +28,10 @@ class ScriptedMailTransport implements MailTransport {
   async request(raw: string | URL, options?: MailRequest): Promise<MailResponse> {
     const path = new URL(raw).pathname;
     this.calls.push({ path, form: options?.form });
+    if (path === '/list/readtemplate') return { status: 200, body: '<html></html>' };
+    if (path === '/login/login' && !this.handlers.has('/login/login')) {
+      return this.envelope({ sid: 'fixture-sid' });
+    }
     const handler = this.handlers.get(path);
     if (handler) return await handler(options);
     return this.envelope({});
@@ -91,7 +93,11 @@ describe('邮箱已读同步与状态一致性边界', () => {
     service.events.on('change', (e) => events.push(e));
     try {
       const folders = await service.folders();
-      expect(transport.calls.map((c) => c.path)).toEqual(['/list/folderlist']);
+      expect(
+        transport.calls
+          .filter((c) => c.path.startsWith('/list/') && c.path !== '/list/readtemplate')
+          .map((c) => c.path),
+      ).toEqual(['/list/folderlist']);
       // 3(收件箱) + 1(个人文件夹) = 4，星标/标签/垃圾邮件不重复计数
       expect(service.status().unread).toBe(4);
       expect(folders.find((f) => f.id === 1)?.unread).toBe(3);
@@ -108,27 +114,32 @@ describe('邮箱已读同步与状态一致性边界', () => {
     let serverInboxUnread = 3;
     let serverStarredUnread = 1;
     let serverTrashUnread = 1;
-    let holdNotify: (() => void) | undefined;
+    let holdSyncFolder: (() => void) | undefined;
 
     transport.handlers.set('/list/folderlist', () =>
-      transport.envelope({
-        list: fullFolderList({
-          inboxUnread: serverInboxUnread,
-          starredUnread: serverStarredUnread,
-          trashUnread: serverTrashUnread,
-        }),
-      }),
-    );
-    transport.handlers.set('/qs/list_notify', () =>
-      holdNotify
+      holdSyncFolder
         ? new Promise((resolve) => {
-            const finish = holdNotify!;
-            holdNotify = () => {
+            const finish = holdSyncFolder!;
+            holdSyncFolder = () => {
               finish();
-              resolve(transport.envelope({ unread: serverInboxUnread, newmaillist: [] }));
+              resolve(
+                transport.envelope({
+                  list: fullFolderList({
+                    inboxUnread: serverInboxUnread,
+                    starredUnread: serverStarredUnread,
+                    trashUnread: serverTrashUnread,
+                  }),
+                }),
+              );
             };
           })
-        : transport.envelope({ unread: serverInboxUnread, newmaillist: [] }),
+        : transport.envelope({
+            list: fullFolderList({
+              inboxUnread: serverInboxUnread,
+              starredUnread: serverStarredUnread,
+              trashUnread: serverTrashUnread,
+            }),
+          }),
     );
     transport.handlers.set('/list/maillist', () =>
       transport.envelope({
@@ -168,7 +179,10 @@ describe('邮箱已读同步与状态一致性边界', () => {
       events.length = 0;
       serverInboxUnread = 2;
       serverStarredUnread = 0;
-      holdNotify = () => {};
+      const folderCallsBeforeRead = transport.calls.filter(
+        (c) => c.path === '/list/folderlist',
+      ).length;
+      holdSyncFolder = () => {};
       const detail = await service.read('mail-starred');
       expect(detail.unread).toBe(false);
       expect(service.status().unread).toBe(2);
@@ -180,11 +194,11 @@ describe('邮箱已读同步与状态一致性边界', () => {
       expect(events.some((e) => e.type === 'changed')).toBe(false);
 
       // 后台对账返回与本地一致的 2，仍不发 changed（零整表重拉）
-      holdNotify?.();
-      holdNotify = undefined;
+      holdSyncFolder?.();
+      holdSyncFolder = undefined;
       await vi.waitFor(() =>
-        expect(transport.calls.filter((c) => c.path === '/qs/list_notify').length).toBeGreaterThan(
-          0,
+        expect(transport.calls.filter((c) => c.path === '/list/folderlist').length).toBeGreaterThan(
+          folderCallsBeforeRead,
         ),
       );
       await new Promise((r) => setTimeout(r, 10));
@@ -271,46 +285,27 @@ describe('邮箱已读同步与状态一致性边界', () => {
     }
   });
 
-  it('慢提醒接口超时时由文件夹权威计数先行交付，不拖住未读同步且保留提醒游标', async () => {
-    vi.useFakeTimers();
+  it('列表保底对账失败时仍交付文件夹权威计数，不伪造新邮件基线且不访问 /qs/list_notify', async () => {
     const transport = new ScriptedMailTransport();
-    let notifyAborted = false;
     transport.handlers.set('/list/folderlist', () =>
       transport.envelope({ list: fullFolderList({ inboxUnread: 2 }) }),
     );
-    transport.handlers.set(
-      '/qs/list_notify',
-      (options) =>
-        new Promise((_resolve, reject) => {
-          options?.signal?.addEventListener(
-            'abort',
-            () => {
-              notifyAborted = true;
-              reject(new Error('aborted'));
-            },
-            { once: true },
-          );
-        }),
-    );
+    transport.handlers.set('/list/maillist', () => {
+      throw new Error('network boom');
+    });
 
-    const auth = new MailAuth(native, '12345678', () => 42, transport, { noticeTimeoutMs: 200 });
+    const auth = new MailAuth(native, '12345678', () => 42, transport);
     try {
-      const pending = auth.notificationQuery();
-      await vi.advanceTimersByTimeAsync(199);
-      expect(notifyAborted).toBe(false);
-      await vi.advanceTimersByTimeAsync(1);
-      const result = await pending;
-      expect(notifyAborted).toBe(true);
+      const result = await auth.notificationQuery();
       expect(result).toMatchObject({
         unread: 2,
         mailboxUnread: 2,
         notificationUnavailable: true,
       });
       expect(Array.isArray(result.folders)).toBe(true);
-      expect(vi.getTimerCount()).toBe(0);
+      expect(transport.calls.some((c) => c.path === '/qs/list_notify')).toBe(false);
     } finally {
       auth.dispose();
-      vi.useRealTimers();
     }
   });
 
@@ -363,7 +358,7 @@ describe('邮箱已读同步与状态一致性边界', () => {
     transport.handlers.set('/mgr/mailmgr', () => transport.envelope({}));
 
     const socket = makeSocket();
-    const auth = new MailAuth(native, '12345678', () => 42, transport, { noticeTimeoutMs: 50 });
+    const auth = new MailAuth(native, '12345678', () => 42, transport);
     const service = new QQMailService(native, '12345678', () => 42, {
       authFactory: () => auth,
       socketFactory: () => socket,

@@ -113,7 +113,6 @@ import {
   getAppContext,
   requireBootstrap,
   requirePlatform,
-  emitDressChanged,
   isSsePushActive,
   rememberAccountUid,
   awaitSignerWarmup,
@@ -141,7 +140,6 @@ import { fullModeAllowed } from '../../context/full_mode';
 import { backupProcedures } from './backup';
 import {
   accountConfigId,
-  fetchHomeDress,
   getHost,
   getLogger,
   getVoiceModel,
@@ -3785,33 +3783,11 @@ export const bootstrapRouter = router({
         }
       }
       // Must land AFTER setAccount — that's what seeds the config record the
-      // patch writes into.
+      // patch writes into. 登录完成不再自动齐射 Android Dalvik `self-dress` CGI
+      // （`fetchHomeDress`），改为按需触发以消除开机/登录后齐射风险。
       if (input.pskey && Object.keys(input.pskey).length > 0) {
         const services = ctx.services;
-        const session = ctx.account;
         services?.accountConfig.setLoginPskey(input.pskey);
-
-        // The login flow already killed QQ, so `monitor.harvest` (which needs a
-        // live, hooked pid) will never run for this open — fetch the home-dress
-        // snapshot here instead, off the seeded ticket. pid=0 is never dialled:
-        // the seed short-circuits the p_skey lookup. Fire-and-forget so a slow
-        // CDN can't hold up entering the account.
-        if (services && session) {
-          void fetchHomeDress(platform.native.ntHelper, session, 0, input.pskey)
-            .then(async (dress) => {
-              services.accountConfig.setHomeDress(dress);
-              // 准备 QQ 同款装扮资源，只加入已装，不自动使用；失败不阻断登录。
-              await services.dressInstall.syncFromQq(dress);
-              emitDressChanged();
-            })
-            .catch((e) => {
-              logger.warn('home dress fetch from login pskey failed (non-fatal)', {
-                event: 'router-home-dress-failed',
-                accountUin: input.uin,
-                ...logErrorContext(e),
-              });
-            });
-        }
       }
       return ctx.account!.context;
     }),

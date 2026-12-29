@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import type { NtHelperBinding } from '@weq/native';
 import WebSocket from 'ws';
 import {
   AutoOnlineCircuitOpenError,
@@ -12,7 +11,12 @@ import {
   StabilityWindowScheduler,
   type AutoOnlineCooldownStore,
 } from '../../common/auto_online_cooldown';
-import { MailAuth } from './auth';
+import {
+  MailAuth,
+  type MailAuthOptions,
+  type MailDeviceCookieStore,
+  type MailNative,
+} from './auth';
 import { MailAttachmentRegistry } from './attachments';
 import { uploadMailFile, downloadMailFile, loadMailInlineImage } from './files';
 import { protectMailHtml } from './html';
@@ -132,7 +136,7 @@ export class QQMailService {
   private pollIntervalMinutes = DEFAULT_MAIL_POLL_INTERVAL_MINUTES;
 
   constructor(
-    nt: Pick<NtHelperBinding, 'ptFetchMailSession'>,
+    nt: MailNative,
     readonly uin: string,
     onlinePid: () => number | null,
     options: {
@@ -146,6 +150,8 @@ export class QQMailService {
       allowOnline?: () => boolean;
       cooldownStore?: AutoOnlineCooldownStore;
       circuitBreaker?: AutoOnlineCircuitBreaker;
+      deviceCookieStore?: MailDeviceCookieStore;
+      resolveIdentityProfile?: MailAuthOptions['resolveIdentityProfile'];
       stabilityWindowMs?: number;
       backgroundConnectCooldownMs?: number;
     } = {},
@@ -167,7 +173,12 @@ export class QQMailService {
         : DEFAULT_MAIL_BACKGROUND_CONNECT_COOLDOWN_MS;
     this.makeAuth =
       options.authFactory ??
-      (() => new MailAuth(nt, uin, onlinePid, undefined, this.circuitBreaker));
+      (() =>
+        new MailAuth(nt, uin, onlinePid, undefined, {
+          circuitBreaker: this.circuitBreaker,
+          deviceCookieStore: options.deviceCookieStore,
+          resolveIdentityProfile: options.resolveIdentityProfile,
+        }));
     this.allowOnline = options.allowOnline ?? (() => true);
     this.auth = this.makeAuth();
     this.state.notifications = options.notificationsEnabled ?? false;
@@ -1279,11 +1290,17 @@ export class QQMailService {
       current.socketCredentials(this.cursor.sequence),
     );
     if (auth !== this.auth || !this.backgroundEnabled || this.socket) return;
+    const wsHeaders = auth.identityProfile().headers('websocket', {
+      origin: 'https://wx.mail.qq.com',
+    });
     const socket = this.socketFactory({
-      headers: { Cookie: credentials.cookie, Origin: 'https://wx.mail.qq.com' },
+      headers: {
+        ...wsHeaders,
+        ...(credentials.cookie ? { Cookie: credentials.cookie } : {}),
+      },
       handshakeTimeout: 10_000,
       maxPayload: 512 * 1024,
-      perMessageDeflate: false,
+      perMessageDeflate: true,
     });
     this.socket = socket;
     socket.on('open', () => {

@@ -40,10 +40,16 @@ export interface VipBadgeServiceOptions {
   cooldownStore?: AutoOnlineCooldownStore;
   stabilityWindowMs?: number;
   now?: () => number;
+  /**
+   * 是否在启动/凭据就绪时自动请求 `club.vip.qq.com/qqvip/api/medal/home/queryUserInfo`
+   * （Android WebView 指纹 CGI）。默认 `false`：开机不再齐射，依赖本地 `profile_info_v6`
+   * 特权兜底与既有缓存，需刷新时由 {@link VipBadgeService.refreshNow} 按需触发。
+   */
+  autoRefresh?: boolean;
 }
 
-/** 在线时的校正间隔：等级/年费变化不频繁，6 小时足够。 */
-const REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000;
+/** 在线时的长周期校正间隔（7 天）。 */
+const REFRESH_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 /** 两次刷新之间的最小间隔，防止「上线事件 + 定时器」叠在一起来回打接口。 */
 const MIN_REFRESH_GAP_MS = 60 * 1000;
 /** 失败后的重试间隔（网络抖动 / 票据刚失效）。 */
@@ -51,7 +57,7 @@ const RETRY_DELAY_MS = 5 * 60 * 1000;
 const COOLDOWN_TASK_KEY = 'vip-badge';
 const STABILITY_TASK_KEY = 'vip-badge-refresh';
 
-type RefreshReason = 'start' | 'credentials-ready' | 'web-credentials-ready' | 'timer';
+type RefreshReason = 'start' | 'credentials-ready' | 'web-credentials-ready' | 'timer' | 'manual';
 type AccountRecordWithVipPid = NonNullable<ReturnType<AccountConfigService['getRecord']>> & {
   vipCheckedPid?: number;
 };
@@ -60,6 +66,7 @@ export class VipBadgeService {
   private readonly logger;
   private readonly cooldownStore?: AutoOnlineCooldownStore;
   private readonly stabilityWindowMs: number;
+  private readonly autoRefresh: boolean;
   private readonly now: () => number;
   private readonly stabilityScheduler = new StabilityWindowScheduler();
   private stopped = false;
@@ -93,19 +100,42 @@ export class VipBadgeService {
       options.stabilityWindowMs > 0
         ? Math.floor(options.stabilityWindowMs)
         : 0;
+    this.autoRefresh = options?.autoRefresh === true;
     this.now = options?.now ?? (() => Date.now());
     this.unsubscribe = onCredentialsReady(() => {
+      if (!this.autoRefresh) return;
       void this.refresh('credentials-ready');
     });
   }
 
   start(): void {
-    // 登录时 seed 的 p_skey 可能还没过期 —— 这是「QQ 没开也能出徽标」的那条路。
+    // 默认关闭启动期自动拉取，避免开机齐射 Android WebView `club.vip` CGI；
+    // 已有本地 `profile_info_v6` 特权兜底与既有缓存，需刷新时显式调用 `refreshNow()`。
+    if (!this.autoRefresh) return;
     void this.refresh('start');
   }
 
   webCredentialsReady(): void {
+    if (!this.autoRefresh) return;
     void this.refresh('web-credentials-ready');
+  }
+
+  /** 按需手动刷新一次会员信息（走 `'user'` 来源，不受启动自动刷新开关限制）。 */
+  async refreshNow(): Promise<boolean> {
+    if (this.stopped || !this.allowOnline()) return false;
+    if (this.inflight) return this.inflight;
+    const pid = this.getReadyPid() ?? 0;
+    const seed = this.accountConfig.getRecord()?.loginPskey?.[VIP_PSKEY_DOMAIN];
+    if (!seed && !pid) return false;
+    const attempt = { pid, at: this.now(), succeeded: false };
+    this.lastAttempt = attempt;
+    this.inflight = this.doRefresh('manual', pid, seed);
+    try {
+      attempt.succeeded = await this.inflight;
+      return attempt.succeeded;
+    } finally {
+      this.inflight = null;
+    }
   }
 
   stop(): void {
@@ -123,15 +153,7 @@ export class VipBadgeService {
     let remaining = 0;
     const record = this.accountConfig.getRecord() as AccountRecordWithVipPid | null;
     const checkedAt = record?.vipCheckedAt ?? record?.vip?.fetchedAt;
-    const checkedPid = record?.vipCheckedPid;
-    const pidMatches =
-      checkedPid === undefined || checkedPid <= 0 || pid <= 0 || checkedPid === pid;
-    if (
-      typeof checkedAt === 'number' &&
-      Number.isFinite(checkedAt) &&
-      checkedAt > 0 &&
-      pidMatches
-    ) {
+    if (typeof checkedAt === 'number' && Number.isFinite(checkedAt) && checkedAt > 0) {
       const elapsed = now - checkedAt;
       if (elapsed >= 0 && elapsed < REFRESH_INTERVAL_MS) {
         remaining = Math.max(remaining, REFRESH_INTERVAL_MS - elapsed);
@@ -203,8 +225,9 @@ export class VipBadgeService {
     const isCurrent = () =>
       !this.stopped && this.allowOnline() && (pid === 0 || this.getReadyPid() === pid);
     let vip: Awaited<ReturnType<typeof fetchAccountVipInfo>>;
+    const origin = reason === 'manual' ? 'user' : 'auto';
     try {
-      vip = await runWithOnlineRequestOrigin('auto', () =>
+      vip = await runWithOnlineRequestOrigin(origin, () =>
         fetchAccountVipInfo({
           nt: this.nt,
           uin: this.uin,
@@ -270,7 +293,7 @@ export class VipBadgeService {
       level: vip?.level ?? null,
     });
     this.onChanged();
-    this.scheduleNext(REFRESH_INTERVAL_MS);
+    if (this.autoRefresh) this.scheduleNext(REFRESH_INTERVAL_MS);
     return true;
   }
 

@@ -853,7 +853,7 @@ describe('account monitor closed-session isolation', () => {
   });
 
   it('ignores late dress results from an ended session', async () => {
-    const f = fixture(true);
+    const f = fixture(true, undefined, undefined, { autoHomeDress: true });
     const dress = deferred<object>();
     tickets.dress.mockReturnValueOnce(dress.promise);
     f.monitor.start();
@@ -1008,7 +1008,7 @@ describe('account monitor closed-session isolation', () => {
     expect(f.nt.setSsoSession).toHaveBeenCalledTimes(2);
     expect(f.nt.setSsoSession.mock.calls[1]?.[1]).toMatchObject({
       subAppId: 123,
-      clientVersion: '7.0.2-200',
+      clientVersion: '',
     });
     expect(f.hook.ensure).not.toHaveBeenCalled();
     expect(tickets.rkeys).toHaveBeenCalledOnce();
@@ -1124,19 +1124,20 @@ describe('account monitor closed-session isolation', () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(tickets.rkeys).toHaveBeenCalledTimes(1);
       expect(tickets.clientKey).not.toHaveBeenCalled();
-      expect(tickets.dress).toHaveBeenCalledTimes(1);
+      // 默认关闭启动期自动拉取 homeDress（避免开机齐射 Android Dalvik self-dress CGI）。
+      expect(tickets.dress).not.toHaveBeenCalled();
 
-      // 35 分钟后不应触发 clientKey 周期续期或重复拉装扮。
+      // 35 分钟后不应触发 clientKey 周期续期或拉装扮。
       await vi.advanceTimersByTimeAsync(35 * 60 * 1000);
       expect(tickets.rkeys).toHaveBeenCalledTimes(1);
       expect(tickets.clientKey).not.toHaveBeenCalled();
-      expect(tickets.dress).toHaveBeenCalledTimes(1);
+      expect(tickets.dress).not.toHaveBeenCalled();
 
       // 到达 rkey 提前续期窗口（55 分钟）时仅单独续拉 rkey，不拉 clientKey 与主页装扮。
       await vi.advanceTimersByTimeAsync(25 * 60 * 1000);
       expect(tickets.rkeys).toHaveBeenCalledTimes(2);
       expect(tickets.clientKey).not.toHaveBeenCalled();
-      expect(tickets.dress).toHaveBeenCalledTimes(1);
+      expect(tickets.dress).not.toHaveBeenCalled();
     } finally {
       f.monitor.stop();
     }
@@ -1247,12 +1248,12 @@ describe('account monitor closed-session isolation', () => {
       expect(f.hook.ensure).toHaveBeenCalledTimes(1);
       expect(onWebSkeyReady).not.toHaveBeenCalled();
 
-      // 常规退避到期后采集成功并登记 SSO，补齐 rkey 与装扮，仍不预热 skey / clientKey。
+      // 常规退避到期后采集成功并登记 SSO，补齐 rkey，但不自动齐射装扮，也不预热 skey / clientKey。
       await vi.advanceTimersByTimeAsync(25_000);
       expect(f.hook.ensure).toHaveBeenCalledTimes(2);
       expect(f.nt.setSsoSession).toHaveBeenCalledTimes(1);
       expect(tickets.rkeys).toHaveBeenCalledTimes(1);
-      expect(tickets.dress).toHaveBeenCalledTimes(1);
+      expect(tickets.dress).not.toHaveBeenCalled();
       expect(tickets.clientKey).not.toHaveBeenCalled();
       expect(onWebSkeyReady).not.toHaveBeenCalled();
     } finally {
@@ -1359,9 +1360,13 @@ describe('account monitor anti-risk startup hardening', () => {
     }
   });
 
-  it('homeDress 在同 pid 6 小时 TTL 内或冷却期内直接跳过，超期后走稳定窗与 auto 来源拉取', async () => {
+  it('显式开启 autoHomeDress 时在 7 天 TTL 内或冷却期内直接跳过，超期后走稳定窗与 auto 来源拉取', async () => {
     const cooldownStore = new AutoOnlineCooldownStore({ uin: '12345', now: () => Date.now() });
-    const f = fixture(true, undefined, undefined, { cooldownStore, stabilityWindowMs: 25_000 });
+    const f = fixture(true, undefined, undefined, {
+      cooldownStore,
+      stabilityWindowMs: 25_000,
+      autoHomeDress: true,
+    });
     f.record.rkeys = [{ type: 10, expiresAt: Date.now() + 3_600_000 }];
     f.record.rkeyPid = 42;
     f.record.homeDress = {
@@ -1382,7 +1387,7 @@ describe('account monitor anti-risk startup hardening', () => {
       f.monitor.stop();
     }
 
-    // 超出 6 小时 TTL 后重新启动：在稳定窗内不触发，满 25s 后在 auto 来源触发并记冷却
+    // 超出 7 天 TTL 后重新启动：在稳定窗内不触发，满 25s 后在 auto 来源触发并记冷却
     let observedOrigin: string | null = null;
     tickets.dress.mockImplementation(async () => {
       observedOrigin = currentOnlineRequestOrigin();
@@ -1390,7 +1395,7 @@ describe('account monitor anti-risk startup hardening', () => {
     });
     const sendPacket = vi.fn(async () => Buffer.from('08001a00', 'hex'));
     Object.assign(f.nt, { sendPacket });
-    f.record.homeDressCheckedAt = Date.now() - 7 * 60 * 60 * 1000;
+    f.record.homeDressCheckedAt = Date.now() - 8 * 24 * 60 * 60 * 1000;
     f.monitor.start();
     try {
       await vi.advanceTimersByTimeAsync(0);
@@ -1406,7 +1411,7 @@ describe('account monitor anti-risk startup hardening', () => {
       expect(tickets.dress).toHaveBeenCalledTimes(1);
       expect(observedOrigin).toBe('auto');
       expect(sendPacket).toHaveBeenCalledTimes(1);
-      expect(cooldownStore.isCoolingDown(42, 'home-dress', 6 * 60 * 60 * 1000)).toBe(true);
+      expect(cooldownStore.isCoolingDown(42, 'home-dress', 7 * 24 * 60 * 60 * 1000)).toBe(true);
       expect(cooldownStore.isCoolingDown(42, 'group-join-effects', 24 * 60 * 60 * 1000)).toBe(true);
     } finally {
       f.monitor.stop();
@@ -1587,7 +1592,13 @@ describe('account monitor anti-risk startup hardening', () => {
       getCapabilityMode: () => 'online',
       circuitBreaker: breaker,
     });
-    const f = fixture(true, undefined, undefined, { circuitBreaker: breaker }, provider);
+    const f = fixture(
+      true,
+      undefined,
+      undefined,
+      { circuitBreaker: breaker, autoHomeDress: true },
+      provider,
+    );
     f.record.rkeys = [{ type: 10, expiresAt: Date.now() + 3_600_000 }];
     f.record.rkeyPid = 42;
     f.record.groupJoinEffects = { fetchedAt: Date.now(), groups: [] };

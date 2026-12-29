@@ -94,20 +94,20 @@ describe('running-client registration snapshots', () => {
     expect(f.resolveAppidFromMajor).toHaveBeenCalledOnce();
     expect(f.setSsoSession.mock.calls[0]?.[1]).toMatchObject({
       subAppId: 123,
-      clientVersion: '7.0.1-100',
+      clientVersion: '',
     });
   });
   it('caches unchanged files but refreshes replacement files and different PIDs', async () => {
     const f = fixture();
-    expect(
-      (await resolveSsoClientSnapshot(f.nt, f.platform, 42, identity)).identity.clientVersion,
-    ).toBe('7.0.1-100');
+    const firstSnap = await resolveSsoClientSnapshot(f.nt, f.platform, 42, identity);
+    expect(firstSnap.identity.clientVersion).toBe('');
+    expect(firstSnap.qqVersion).toBe('7.0.1-100');
     await resolveSsoClientSnapshot(f.nt, f.platform, 42, identity);
     expect(f.resolveAppidFromMajor).toHaveBeenCalledOnce();
     f.replace();
-    expect(
-      (await resolveSsoClientSnapshot(f.nt, f.platform, 42, identity)).identity.clientVersion,
-    ).toBe('7.0.2-200');
+    const nextSnap = await resolveSsoClientSnapshot(f.nt, f.platform, 42, identity);
+    expect(nextSnap.identity.clientVersion).toBe('');
+    expect(nextSnap.qqVersion).toBe('7.0.2-200');
     expect(f.resolveAppidFromMajor).toHaveBeenCalledTimes(2);
     await resolveSsoClientSnapshot(f.nt, f.platform, 43, identity);
     expect(f.resolveAppidFromMajor).toHaveBeenCalledTimes(3);
@@ -123,7 +123,7 @@ describe('running-client registration snapshots', () => {
     expect(await registerSsoSession(f.nt, f.platform, 42, identity, material)).toBe(true);
     expect(f.setSsoSession.mock.calls[0]?.[1]).toMatchObject({
       subAppId: 123,
-      clientVersion: '7.0.2-200',
+      clientVersion: '',
     });
   });
   it('rejects a snapshot belonging to another process or account', async () => {

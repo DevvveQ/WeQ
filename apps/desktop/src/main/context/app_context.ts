@@ -3539,6 +3539,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             allowOnline: () => fullModeAllowed(this, session),
             cooldownStore: autoOnlineCooldown,
             circuitBreaker: autoOnlineBreaker,
+            deviceCookieStore: {
+              load: () => accountConfig.getMailDeviceCookies(),
+              save: (cookies) => accountConfig.setMailDeviceCookies(cookies),
+            },
             stabilityWindowMs: DEFAULT_STARTUP_STABILITY_WINDOW_MS,
             onNotice: (notice) => notifyMail(session, notice),
             onRead: (mailIds) => webNotice(session, { kind: 'mail-read', mailIds }),
@@ -3710,8 +3714,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
                   guid: accountConfig.getRecord()?.guid ?? '',
                 },
               );
-              if (!client.identity.clientVersion) throw new Error('当前 QQ 版本信息不完整');
-              return client.identity.clientVersion;
+              if (!client.qqVersion) throw new Error('当前 QQ 版本信息不完整');
+              return client.qqVersion;
             },
           },
           () => {
@@ -4821,6 +4825,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             allowOnline: () => fullModeAllowed(this, session),
             cooldownStore: autoOnlineCooldown,
             circuitBreaker: autoOnlineBreaker,
+            deviceCookieStore: {
+              load: () => accountConfig.getMailDeviceCookies(),
+              save: (cookies) => accountConfig.setMailDeviceCookies(cookies),
+            },
             stabilityWindowMs: DEFAULT_STARTUP_STABILITY_WINDOW_MS,
             onNotice: (notice) => notifyMail(session, notice),
             onRead: (mailIds) => webNotice(session, { kind: 'mail-read', mailIds }),
@@ -4985,8 +4993,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
                 uid: session.selfUid,
                 guid: accountConfig.getRecord()?.guid ?? '',
               });
-              if (!client.identity.clientVersion) throw new Error('当前 QQ 版本信息不完整');
-              return client.identity.clientVersion;
+              if (!client.qqVersion) throw new Error('当前 QQ 版本信息不完整');
+              return client.qqVersion;
             },
           },
           () => {
