@@ -134,7 +134,7 @@ html[data-theme='dark'] .weq-contact-card {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: var(--weq-profile-row-gap);
+  gap: var(--weq-profile-hero-gap);
   min-width: 0;
   text-align: start;
 }

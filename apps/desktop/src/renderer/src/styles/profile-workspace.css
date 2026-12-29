@@ -412,11 +412,14 @@ html[data-theme='dark'] .weq-profile-directory-tab[aria-selected='true'] {
 :root {
   --weq-profile-inline-gap: 6px;
   --weq-profile-tool-size: 22px;
+  --weq-profile-label-width: 96px;
+  --weq-profile-label-max-width: 148px;
+  --weq-profile-row-gap: 12px;
 }
 
 .weq-profile-data-row {
   display: grid;
-  grid-template-columns: var(--weq-profile-label-width, 96px) minmax(0, 1fr);
+  grid-template-columns: minmax(var(--weq-profile-label-width, 96px), max-content) minmax(0, 1fr);
   gap: var(--weq-profile-row-gap, 12px);
   align-items: start;
   min-height: 32px;
@@ -428,9 +431,11 @@ html[data-theme='dark'] .weq-profile-directory-tab[aria-selected='true'] {
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
+  max-width: var(--weq-profile-label-max-width, 148px);
   color: var(--weq-fg-muted);
   font-size: 13px;
   line-height: 1.6;
+  overflow-wrap: break-word;
 }
 
 .weq-profile-data-icon {
@@ -650,7 +655,6 @@ span.weq-contact-value {
 }
 
 .weq-profile-tech-body .weq-profile-data-row {
-  grid-template-columns: 96px minmax(0, 1fr);
   min-height: 26px;
   padding-block: 3px;
 }
@@ -722,6 +726,12 @@ span.weq-contact-value {
 /* ---------- 窄屏 ---------- */
 
 @media (max-width: 720px) {
+  :root {
+    --weq-profile-label-width: 84px;
+    --weq-profile-label-max-width: 132px;
+    --weq-profile-row-gap: 10px;
+  }
+
   .weq-profile-workspace {
     display: flex;
     flex-direction: column;

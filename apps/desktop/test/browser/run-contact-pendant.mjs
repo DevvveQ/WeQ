@@ -142,9 +142,11 @@ try {
             const art = button.querySelector('.weq-contact-pendant');
             const identity = button.closest('.weq-contact-identity');
             const heading = identity?.querySelector('.weq-profile-heading');
-            const firstValue = document.querySelector(
-              '.weq-contact-identity-body .weq-profile-data-value, .weq-profile-data-value',
+            const firstRow = document.querySelector(
+              '.weq-contact-identity-body .weq-profile-data-row, .weq-profile-data-row',
             );
+            const firstLabel = firstRow?.querySelector('.weq-profile-data-label');
+            const firstValue = firstRow?.querySelector('.weq-profile-data-value');
             const rect = (element) => {
               const { x, y, width, height } = element.getBoundingClientRect();
               return { x, y, width, height };
@@ -159,6 +161,10 @@ try {
                 ? getComputedStyle(avatar.querySelector('img')).borderRadius
                 : null,
               heading: rect(heading),
+              firstLabelColumn: firstRow
+                ? Number.parseFloat(getComputedStyle(firstRow).gridTemplateColumns.split(' ')[0])
+                : null,
+              firstLabelRight: firstLabel ? firstLabel.getBoundingClientRect().right : null,
               firstValueLeft: firstValue ? firstValue.getBoundingClientRect().x : null,
               overflow: document.documentElement.scrollWidth > innerWidth,
             };
@@ -179,6 +185,7 @@ try {
           }
           const expectedStage = 64;
           const expectedGap = width <= 720 ? 16 : 18;
+          const expectedMinLabelWidth = width <= 720 ? 84 : 96;
           const expectedPendant = width <= 720 ? 90 : 96;
           const expectedPlainRadius = '14px';
           const expectedPlainImageRadius = '13px';
@@ -186,12 +193,18 @@ try {
           assert.equal(layout.button.width, expectedStage, `${label}: 固定画布占位变化`);
           assert.ok(
             Math.abs(layout.heading.x - (layout.button.x + expectedStage + expectedGap)) < 0.5,
-            `${label}: 标题未与正文值列左对齐`,
+            `${label}: 头像槽与标题间距变化`,
           );
-          if (layout.firstValueLeft !== null && (surface === 'card' || width <= 720)) {
+          if (layout.firstLabelColumn !== null) {
             assert.ok(
-              Math.abs(layout.heading.x - layout.firstValueLeft) < 0.5,
-              `${label}: 标题 (${layout.heading.x}) 与名片主体文字 (${layout.firstValueLeft}) 未左对齐`,
+              layout.firstLabelColumn >= expectedMinLabelWidth - 0.5,
+              `${label}: 正文标签列被头像槽压窄 (${layout.firstLabelColumn} < ${expectedMinLabelWidth})`,
+            );
+            assert.ok(
+              layout.firstLabelRight !== null &&
+                layout.firstValueLeft !== null &&
+                layout.firstLabelRight < layout.firstValueLeft,
+              `${label}: 正文标签列与值列发生重叠`,
             );
           }
           if (variant === 'pendant') {
