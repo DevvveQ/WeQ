@@ -294,12 +294,26 @@ test('群荣誉图标：走 MediaCacheService 磁盘缓存，离线回退本地�
     const ok = await handleResourceRequest(new Request('weq-asset://grouphonor/2.png'));
     expect(ok.status).toBe(200);
     expect(ok.headers.get('content-type')).toBe('image/png');
-    expect(ok.headers.get('cache-control')).toBe('public, max-age=86400');
+    expect(ok.headers.get('cache-control')).toBe('private, max-age=86400');
+    const etag = ok.headers.get('etag');
+    expect(etag).toBeTruthy();
     expect(getMock).toHaveBeenCalledWith(
       'https://qq-ecommerce.cdn-go.cn/url/latest/defaultmode/qqgroup/9165/qecommerce_group_groupflame1_0_small.png',
       'grouphonor',
     );
     expect(getLocalMock).not.toHaveBeenCalled();
+
+    const notModified = await handleResourceRequest(
+      new Request('weq-asset://grouphonor/2.png', { headers: { 'if-none-match': etag! } }),
+    );
+    expect(notModified.status).toBe(304);
+
+    const head = await handleResourceRequest(
+      new Request('weq-asset://grouphonor/2.png', { method: 'HEAD' }),
+    );
+    expect(head.status).toBe(200);
+    expect(head.headers.get('content-length')).toBe(String(pngBytes.byteLength));
+    expect(await head.text()).toBe('');
 
     // 上游失败（如离线）时自动回退本地缓存
     getMock.mockRejectedValueOnce(new Error('offline'));

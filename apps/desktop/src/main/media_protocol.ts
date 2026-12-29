@@ -53,6 +53,7 @@ import { chatStickerMd5 } from '../shared/chat_sticker';
 import { ManagedDownload } from '@weq/service/managed-download';
 import { flashCoverResponse } from './flash_cover';
 import { avatarResponse } from './avatar_response';
+import { serveCachedRemoteMedia } from './cdn_media_protocol';
 import { aiImageAssetPath } from './ai_images';
 import { viewerMedia } from './export_viewer';
 import { fileResponse as streamFile, mediaDownloadName, mimeOf } from './file_response';
@@ -731,7 +732,11 @@ async function albumRemoteResponse(
  * 磁盘缓存;名片视频(mp4,实测 2.4MB)体积大且要支持 range 播放,单独落到 media/dress 下
  * 再按文件流回 —— 走 avatarCache 会把整段读进内存,不划算。
  */
-async function dressRemoteResponse(src: string, theme: string | null): Promise<Response> {
+async function dressRemoteResponse(
+  src: string,
+  theme: string | null,
+  request: Request,
+): Promise<Response> {
   if (!/^https:\/\//i.test(src)) return notFound('dress asset needs https url');
   const url = new URL(src);
   const host = url.hostname.toLowerCase();
@@ -760,15 +765,13 @@ async function dressRemoteResponse(src: string, theme: string | null): Promise<R
   // Content-Type 是 application/octet-stream,但内容就是 PNG,浏览器按魔数认,不影响渲染。
   const cache = getAppContext().bootstrap?.avatarCache;
   if (!cache) return notFound('dress cache unavailable');
-  try {
-    const blob = await cache.get(src, 'dress');
-    return new Response(new Uint8Array(blob.data), {
-      status: 200,
-      headers: { 'Content-Type': blob.contentType, 'Cache-Control': 'public, max-age=86400' },
-    });
-  } catch {
-    return notFound('dress asset fetch failed');
-  }
+  const response = await serveCachedRemoteMedia(request, {
+    cache,
+    url: src,
+    subdir: 'dress',
+    resource: 'dress',
+  });
+  return response ?? notFound('dress asset fetch failed');
 }
 
 /**
@@ -777,7 +780,7 @@ async function dressRemoteResponse(src: string, theme: string | null): Promise<R
  * 与 dress 同款思路:渲染进程不直连 CDN,主进程代取 + 落盘,只放行 qqshow 域名。
  * 图片地址可能不变，磁盘有效期跟随 QQ 秀设置，浏览器每次加载需重新验证。
  */
-async function qqshowRemoteResponse(src: string): Promise<Response> {
+async function qqshowRemoteResponse(src: string, request: Request): Promise<Response> {
   if (!/^https:\/\//i.test(src)) return notFound('qqshow asset needs https url');
   const host = new URL(src).hostname.toLowerCase();
   const allowed =
@@ -788,25 +791,16 @@ async function qqshowRemoteResponse(src: string): Promise<Response> {
   const bootstrap = getAppContext().bootstrap;
   const cache = bootstrap?.avatarCache;
   if (!cache || !bootstrap) return notFound('qqshow cache unavailable');
-  try {
-    const stale = await cache.getLocal(src, 'qqshow');
-    const ttl = bootstrap.userConfig.getSettings().qqShowCacheMinutes * 60_000;
-    const cachedAt = await cache.cachedAt(src, 'qqshow');
-    // 显式刷新不会先删除旧文件，离线时仍能反复回退。
-    const blob =
-      stale && cachedAt !== null && Date.now() - cachedAt < ttl
-        ? stale
-        : await cache.get(src, 'qqshow', 0).catch((error: unknown) => {
-            if (stale) return stale;
-            throw error;
-          });
-    return new Response(new Uint8Array(blob.data), {
-      status: 200,
-      headers: { 'Content-Type': blob.contentType, 'Cache-Control': 'no-cache' },
-    });
-  } catch {
-    return notFound('qqshow asset fetch failed');
-  }
+  const response = await serveCachedRemoteMedia(request, {
+    cache,
+    url: src,
+    subdir: 'qqshow',
+    resource: 'dress',
+    ttl: bootstrap.userConfig.getSettings().qqShowCacheMinutes * 60_000,
+    staleWhileOffline: true,
+    cacheControl: 'private, no-cache',
+  });
+  return response ?? notFound('qqshow asset fetch failed');
 }
 
 /**
@@ -816,7 +810,7 @@ async function qqshowRemoteResponse(src: string): Promise<Response> {
  * 于是不用为礼物再放开一片 CSP,滚回去的卡片也不用重新拉。只放行 `*.gtimg.cn`,
  * 不能拿它当任意 URL 的代理。
  */
-async function giftRemoteResponse(src: string): Promise<Response> {
+async function giftRemoteResponse(src: string, request: Request): Promise<Response> {
   if (!/^https:\/\//i.test(src)) return notFound('gift asset needs https url');
   const host = new URL(src).hostname.toLowerCase();
   if (host !== 'gtimg.cn' && !host.endsWith('.gtimg.cn')) {
@@ -824,15 +818,13 @@ async function giftRemoteResponse(src: string): Promise<Response> {
   }
   const cache = getAppContext().bootstrap?.avatarCache;
   if (!cache) return notFound('gift cache unavailable');
-  try {
-    const blob = await cache.get(src, 'gift');
-    return new Response(new Uint8Array(blob.data), {
-      status: 200,
-      headers: { 'Content-Type': blob.contentType, 'Cache-Control': 'public, max-age=86400' },
-    });
-  } catch {
-    return notFound('gift asset fetch failed');
-  }
+  const response = await serveCachedRemoteMedia(request, {
+    cache,
+    url: src,
+    subdir: 'gift',
+    resource: 'dress',
+  });
+  return response ?? notFound('gift asset fetch failed');
 }
 
 /**
@@ -1224,7 +1216,7 @@ async function routeMediaRequest(
     // 装扮资源只依赖 bootstrap 的缓存,不需要打开的账号 —— 放在 services 断言之前。
     if (kind === 'dress') {
       try {
-        return await dressRemoteResponse(q.get('src') ?? '', q.get('theme'));
+        return await dressRemoteResponse(q.get('src') ?? '', q.get('theme'), request);
       } catch (e) {
         console.error('[media] dress failed:', e);
         return new Response('media error', { status: 500 });
@@ -1238,7 +1230,7 @@ async function routeMediaRequest(
           const { giftAnimationResponse } = await import('./gift_animation');
           return await giftAnimationResponse(q.get('src') ?? '', request.signal);
         }
-        return await giftRemoteResponse(q.get('src') ?? '');
+        return await giftRemoteResponse(q.get('src') ?? '', request);
       } catch (e) {
         console.error('[media] gift failed:', e);
         return new Response('media error', { status: 500 });
@@ -1248,7 +1240,7 @@ async function routeMediaRequest(
     // QQ 秀形象图:同装扮一样只放行 qqshow CDN,主进程代取 + 落盘缓存。
     if (kind === 'qqshow') {
       try {
-        return await qqshowRemoteResponse(q.get('src') ?? '');
+        return await qqshowRemoteResponse(q.get('src') ?? '', request);
       } catch (e) {
         console.error('[media] qqshow failed:', e);
         return new Response('media error', { status: 500 });
@@ -1306,17 +1298,13 @@ async function routeMediaRequest(
       for (const resolve of attempts) {
         const src = await resolve();
         if (!src) continue;
-        try {
-          const blob = await cache.get(src);
-          // 防御：空字节的缓存条目绝不能当 200 空响应返回（会变成一张破图）。
-          if (blob.data.length === 0) continue;
-          return new Response(new Uint8Array(blob.data), {
-            status: 200,
-            headers: { 'Content-Type': blob.contentType, 'Cache-Control': 'public, max-age=86400' },
-          });
-        } catch {
-          /* 这一档没有 → 试下一档 */
-        }
+        const response = await serveCachedRemoteMedia(request, {
+          cache,
+          url: src,
+          subdir: 'redpack',
+          resource: 'dress',
+        });
+        if (response) return response;
       }
       return notFound('redbag skin fetch failed');
     }

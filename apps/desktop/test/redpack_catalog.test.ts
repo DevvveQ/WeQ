@@ -110,13 +110,18 @@ test('红包大图优先请求弹层图，CDN 返回 404 时改读目录封面',
     new Request('weq-media://redbag?id=1039&v=large&intent=interactive'),
   );
   expect(result.status).toBe(200);
+  expect(result.headers.get('cache-control')).toBe('private, max-age=86400');
+  expect(result.headers.get('etag')).toBeTruthy();
   expect(await result.text()).toBe('cover');
-  expect(cacheGet.mock.calls).toEqual([[popup], [preview]]);
+  expect(cacheGet.mock.calls).toEqual([
+    [popup, 'redpack'],
+    [preview, 'redpack'],
+  ]);
 
   cacheGet.mockClear();
   const exact = await handleMediaRequest(new Request('weq-media://redbag?id=1039&v=popup'));
   expect(exact.status).toBe(404);
-  expect(cacheGet.mock.calls).toEqual([[popup]]);
+  expect(cacheGet.mock.calls).toEqual([[popup, 'redpack']]);
 });
 
 test('大图地址全部失效时返回 404，展柜只请求目录里的图片', async () => {
@@ -127,5 +132,10 @@ test('大图地址全部失效时返回 404，展柜只请求目录里的图片'
   cacheGet.mockReset().mockRejectedValue(new Error('HTTP 404'));
   const result = await handleMediaRequest(new Request('weq-media://redbag?id=2658&v=large'));
   expect(result.status).toBe(404);
-  expect(cacheGet.mock.calls).toEqual([[popup], [image], [preview], [background]]);
+  expect(cacheGet.mock.calls).toEqual([
+    [popup, 'redpack'],
+    [image, 'redpack'],
+    [preview, 'redpack'],
+    [background, 'redpack'],
+  ]);
 });
