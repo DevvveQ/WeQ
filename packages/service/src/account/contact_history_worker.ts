@@ -155,7 +155,7 @@ export function contactHistoryWorker(
   };
   const isDeferrableError = (error: unknown) => {
     const text = error instanceof Error ? error.message : String(error);
-    return /locked|busy|disk.*full|no space|enospc|空间不足|并发读取|并发读锁|SQLITE_BUSY|SQLITE_LOCKED|SQLITE_FULL|readonly/i.test(
+    return /locked|busy|disk.*full|no space|enospc|空间不足|并发读取|并发读锁|SQLITE_BUSY|SQLITE_LOCKED|SQLITE_FULL|readonly|暂缓迁移/i.test(
       text,
     );
   };
@@ -1111,6 +1111,10 @@ export function contactHistoryWorker(
         };
       }
       return { v: value };
+    }
+
+    function storePackedElement(value: unknown): number {
+      return storeContentJson(canonical(packNode(value)));
     }
 
     function storePackedValue(value: unknown, arrayStreamKey?: string): number {
@@ -3439,6 +3443,8 @@ export function contactHistoryWorker(
       flushOpenChunk,
       resetVolatileCaches,
       storePackedValue,
+      storePackedElement,
+      storeArrayRefContent,
       unpackNode,
       readContentById,
       versionContentId,
@@ -3594,11 +3600,16 @@ export function contactHistoryWorker(
     }
   }
 
-  function migrateV1FileToV2(
+  const yieldTick = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  async function migrateV1FileToV2Async(
     v1Db: DatabaseInstance,
     optSource: OptimizationSource = 'v1-migration',
     sourcePath: string = dbPath,
-  ): void {
+    abortSignal?: { aborted: boolean },
+    beforeSwap?: () => void,
+    skipSamePathLockCheck = false,
+  ): Promise<void> {
     const migratingFromLegacyFile = sourcePath !== dbPath;
     const beforeBytes = dbTotalBytes(sourcePath);
     const minFree =
@@ -3612,7 +3623,7 @@ export function contactHistoryWorker(
 
     const tmpPath = `${dbPath}.v2tmp`;
     removeSqliteSet(tmpPath);
-    if (!migratingFromLegacyFile) {
+    if (!migratingFromLegacyFile && !skipSamePathLockCheck) {
       // 同路径原地升级时提前检测外部写锁与并发读者，遇占用安全暂缓升级。
       try {
         v1Db.exec('BEGIN IMMEDIATE; ROLLBACK;');
@@ -3636,31 +3647,22 @@ export function contactHistoryWorker(
     let started = false;
     try {
       createSchemaV2(v2Db);
+      // 临时迁移文件在原子替换并 fsync 前不被业务读取，构建阶段关闭逐事务日志刷盘以大幅提速。
+      v2Db.exec(`
+        PRAGMA journal_mode=OFF;
+        PRAGMA synchronous=OFF;
+        PRAGMA temp_store=MEMORY;
+        PRAGMA cache_size=-65536;
+      `);
       const eng = createEngine(v2Db);
       const getV1Content = v1Db.prepare('SELECT codec,data FROM content WHERE hash=?');
 
       const v1HasEffective = (
         v1Db.prepare('PRAGMA table_info(versions)').all() as Array<{ name: string }>
       ).some((c) => c.name === 'effective_hash');
-      const versionRows = v1Db
-        .prepare(
-          v1HasEffective
-            ? 'SELECT id,entity,category,source,scope,completeness,hash,first_at,last_at,effective_hash FROM versions ORDER BY id ASC'
-            : 'SELECT id,entity,category,source,scope,completeness,hash,first_at,last_at,NULL AS effective_hash FROM versions ORDER BY id ASC',
-        )
-        .all() as Array<{
-        id: number;
-        entity: string;
-        category: string;
-        source: string;
-        scope: string;
-        completeness: string;
-        hash: string;
-        first_at: number;
-        last_at: number;
-        effective_hash: string | null;
-      }>;
-      expectedVersions = versionRows.length;
+      expectedVersions = Number(
+        (v1Db.prepare('SELECT COUNT(*) AS n FROM versions').get() as { n: number }).n,
+      );
       const progressStep = 200;
       const totalUnits = Math.max(1, Math.ceil(expectedVersions / progressStep));
       started = true;
@@ -3671,10 +3673,19 @@ export function contactHistoryWorker(
         stage: 'migrating',
         stageLabel: '正在迁移联系人资料历史…',
       });
+      if (abortSignal?.aborted) throw new Error('账号关闭或退出，已暂缓迁移');
 
-      v2Db.exec('BEGIN IMMEDIATE');
+      const rollbackQuiet = (target: DatabaseInstance) => {
+        try {
+          target.exec('ROLLBACK');
+        } catch {
+          // SQLite 可能已因磁盘满等原因自动中止事务
+        }
+      };
+
+      // 1. aliases & migrations
+      v2Db.exec('BEGIN');
       try {
-        // 1. aliases & migrations
         const aliasRows = v1Db.prepare('SELECT alias,entity FROM aliases').all() as Array<{
           alias: string;
           entity: string;
@@ -3689,73 +3700,219 @@ export function contactHistoryWorker(
         }>;
         const putMig = v2Db.prepare('INSERT OR REPLACE INTO migrations VALUES(?,?)');
         for (const r of migRows) putMig.run(r.path, r.hash);
+        v2Db.exec('COMMIT');
+      } catch (err) {
+        rollbackQuiet(v2Db);
+        throw err;
+      }
 
-        // 2. versions（按 id 顺序重建，启用 64 条 zstd 分块、数组 varint/delta 关键帧与稀疏发言时间表）
-        const putVersion = v2Db.prepare(
-          'INSERT INTO versions(id,entity,category,source,scope,completeness,content_id,first_at,last_at,effective_id) VALUES(?,?,?,?,?,?,?,?,?,?)',
-        );
-        const v1HashToV2Id = new Map<string, number>();
+      // 2. versions（分页按 id 顺序重建，启用元素级与根节点级有界哈希复用，避免重复解压/哈希大数组条目）
+      const putVersion = v2Db.prepare(
+        'INSERT INTO versions(id,entity,category,source,scope,completeness,content_id,first_at,last_at,effective_id) VALUES(?,?,?,?,?,?,?,?,?,?)',
+      );
+      const nextVersionsPage = v1Db.prepare(
+        v1HasEffective
+          ? 'SELECT id,entity,category,source,scope,completeness,hash,first_at,last_at,effective_hash FROM versions WHERE id>? ORDER BY id ASC LIMIT ?'
+          : 'SELECT id,entity,category,source,scope,completeness,hash,first_at,last_at,NULL AS effective_hash FROM versions WHERE id>? ORDER BY id ASC LIMIT ?',
+      );
+      type ActivityEntry = { memberKey: string; field: 1 | 2; value: number };
+      type CachedV1Pack = { cid: number; activity: ActivityEntry[] | null };
+      const MAX_ELEM_CACHE = 80_000;
+      const MAX_ROOT_CACHE = 30_000;
+      const v1ElemCache = new Map<string, CachedV1Pack>();
+      const v1RootCache = new Map<string, CachedV1Pack>();
+      const v1HashToV2Id = new Map<string, number>();
+      const setBounded = <K, V>(map: Map<K, V>, key: K, val: V, limit: number) => {
+        map.set(key, val);
+        if (map.size > limit) map.delete(map.keys().next().value!);
+      };
 
-        for (let idx = 0; idx < versionRows.length; idx++) {
-          const r = versionRows[idx]!;
-          const entityKey = String(r.entity);
-          const category = String(r.category);
-          const source = String(r.source);
-          const scope = String(r.scope);
-          const arrayStreamKey =
-            category === 'members' ? `${entityKey}\0${category}\0${source}\0${scope}` : undefined;
-
-          const rawVal = unpackV1(getV1Content, readV1Blob(getV1Content, String(r.hash)));
-          const points: ActivityPoint[] = [];
-          const stripped = stripActivityTimestamps(entityKey, rawVal, points);
-          if (points.length) {
-            eng.recordActivityPoints(points, Number(r.last_at));
-          }
-          const cid = eng.storePackedValue(stripped, arrayStreamKey);
-          v1HashToV2Id.set(String(r.hash), cid);
-
-          let effectiveId: number | null = null;
-          if (r.effective_hash && String(r.effective_hash) !== String(r.hash)) {
-            const effRaw = unpackV1(
-              getV1Content,
-              readV1Blob(getV1Content, String(r.effective_hash)),
-            );
-            const effStripped = stripActivityTimestamps(entityKey, effRaw, []);
-            const eid = eng.storePackedValue(effStripped, arrayStreamKey);
-            v1HashToV2Id.set(String(r.effective_hash), eid);
-            if (eid !== cid) effectiveId = eid;
-          }
-          putVersion.run(
-            Number(r.id),
-            entityKey,
-            category,
-            source,
-            scope,
-            String(r.completeness),
-            cid,
-            Number(r.first_at),
-            Number(r.last_at),
-            effectiveId,
-          );
-          const processed = idx + 1;
-          if (processed % progressStep === 0 || processed === versionRows.length) {
-            emitOptimization(optSource, {
-              type: 'progress',
-              doneUnits: Math.min(totalUnits, Math.ceil(processed / progressStep)),
-              totalUnits,
-              stage: 'migrating',
-            });
+      const migrateV1Hash = (
+        hash: string,
+        entityKey: string,
+        arrayStreamKey: string | undefined,
+        at: number,
+        recordActivity: boolean,
+      ): number => {
+        const scopePrefix = entityKey.startsWith('group:') ? 'g:' : 'o:';
+        const rootKey = scopePrefix + hash;
+        if (!arrayStreamKey) {
+          const cachedRoot = v1RootCache.get(rootKey);
+          if (cachedRoot) {
+            if (recordActivity && cachedRoot.activity) {
+              eng.recordActivityPoints(
+                cachedRoot.activity.map((p) => ({ entity: entityKey, ...p })),
+                at,
+              );
+            }
+            return cachedRoot.cid;
           }
         }
+        const rootNode = readV1Blob(getV1Content, hash) as {
+          a?: string[];
+          o?: Record<string, unknown>;
+          v?: unknown;
+        };
+        if (Array.isArray(rootNode?.a)) {
+          const arr = rootNode.a;
+          const ids: number[] = new Array(arr.length);
+          const collectedActivity: ActivityEntry[] = [];
+          let trackRootActivity = !arrayStreamKey;
+          for (let i = 0; i < arr.length; i++) {
+            const elemHash = arr[i]!;
+            const elemKey = scopePrefix + elemHash;
+            let cachedElem = v1ElemCache.get(elemKey);
+            if (!cachedElem) {
+              const rawElem = unpackV1(getV1Content, readV1Blob(getV1Content, elemHash));
+              const elemPoints: ActivityPoint[] = [];
+              const strippedElem = stripActivityTimestamps(entityKey, rawElem, elemPoints);
+              const elemCid = eng.storePackedElement(strippedElem);
+              cachedElem = {
+                cid: elemCid,
+                activity: elemPoints.length
+                  ? elemPoints.map(({ memberKey, field, value }) => ({
+                      memberKey,
+                      field,
+                      value,
+                    }))
+                  : null,
+              };
+              setBounded(v1ElemCache, elemKey, cachedElem, MAX_ELEM_CACHE);
+            }
+            ids[i] = cachedElem.cid;
+            if (cachedElem.activity) {
+              if (recordActivity) {
+                eng.recordActivityPoints(
+                  cachedElem.activity.map((p) => ({ entity: entityKey, ...p })),
+                  at,
+                );
+              }
+              if (trackRootActivity) {
+                if (collectedActivity.length + cachedElem.activity.length <= 512) {
+                  for (const p of cachedElem.activity) collectedActivity.push(p);
+                } else {
+                  trackRootActivity = false;
+                }
+              }
+            }
+          }
+          const cid = eng.storeArrayRefContent(ids, arrayStreamKey);
+          if (!arrayStreamKey && trackRootActivity) {
+            setBounded(
+              v1RootCache,
+              rootKey,
+              { cid, activity: collectedActivity.length ? collectedActivity : null },
+              MAX_ROOT_CACHE,
+            );
+          }
+          setBounded(v1HashToV2Id, hash, cid, MAX_ROOT_CACHE);
+          return cid;
+        }
+        const rawVal = unpackV1(getV1Content, rootNode);
+        const points: ActivityPoint[] = [];
+        const stripped = stripActivityTimestamps(entityKey, rawVal, points);
+        const activity = points.length
+          ? points.map(({ memberKey, field, value }) => ({ memberKey, field, value }))
+          : null;
+        if (recordActivity && points.length) {
+          eng.recordActivityPoints(points, at);
+        }
+        const cid = eng.storePackedValue(stripped, arrayStreamKey);
+        setBounded(v1RootCache, rootKey, { cid, activity }, MAX_ROOT_CACHE);
+        setBounded(v1HashToV2Id, hash, cid, MAX_ROOT_CACHE);
+        return cid;
+      };
 
-        // 3. avatar_content & avatar_pending
-        const tables = new Set(
-          (
-            v1Db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{
-              name: string;
-            }>
-          ).map((t) => t.name),
-        );
+      let lastId = -Infinity;
+      let processed = 0;
+      for (;;) {
+        if (abortSignal?.aborted) throw new Error('账号关闭或退出，已暂缓迁移');
+        const page = nextVersionsPage.all(
+          lastId === -Infinity ? -9007199254740991 : lastId,
+          progressStep,
+        ) as Array<{
+          id: number;
+          entity: string;
+          category: string;
+          source: string;
+          scope: string;
+          completeness: string;
+          hash: string;
+          first_at: number;
+          last_at: number;
+          effective_hash: string | null;
+        }>;
+        if (!page.length) break;
+        v2Db.exec('BEGIN');
+        try {
+          for (const r of page) {
+            const id = Number(r.id);
+            lastId = id;
+            const entityKey = String(r.entity);
+            const category = String(r.category);
+            const source = String(r.source);
+            const scope = String(r.scope);
+            const arrayStreamKey =
+              category === 'members' ? `${entityKey}\0${category}\0${source}\0${scope}` : undefined;
+
+            const cid = migrateV1Hash(
+              String(r.hash),
+              entityKey,
+              arrayStreamKey,
+              Number(r.last_at),
+              true,
+            );
+            let effectiveId: number | null = null;
+            if (r.effective_hash && String(r.effective_hash) !== String(r.hash)) {
+              const eid = migrateV1Hash(
+                String(r.effective_hash),
+                entityKey,
+                arrayStreamKey,
+                Number(r.last_at),
+                false,
+              );
+              if (eid !== cid) effectiveId = eid;
+            }
+            putVersion.run(
+              id,
+              entityKey,
+              category,
+              source,
+              scope,
+              String(r.completeness),
+              cid,
+              Number(r.first_at),
+              Number(r.last_at),
+              effectiveId,
+            );
+            processed++;
+          }
+          v2Db.exec('COMMIT');
+        } catch (err) {
+          rollbackQuiet(v2Db);
+          throw err;
+        }
+        emitOptimization(optSource, {
+          type: 'progress',
+          doneUnits: Math.min(totalUnits, Math.ceil(processed / progressStep)),
+          totalUnits,
+          stage: 'migrating',
+        });
+        await yieldTick();
+      }
+
+      if (abortSignal?.aborted) throw new Error('账号关闭或退出，已暂缓迁移');
+
+      // 3-6. 辅助表与缓存表（分步写入并让出事件循环）
+      const tables = new Set(
+        (
+          v1Db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{
+            name: string;
+          }>
+        ).map((t) => t.name),
+      );
+      v2Db.exec('BEGIN');
+      try {
         if (tables.has('avatar_content')) {
           const putAv = v2Db.prepare('INSERT OR IGNORE INTO avatar_content VALUES(?,?)');
           for (const r of v1Db
@@ -3798,7 +3955,7 @@ export function contactHistoryWorker(
                 if (cid === undefined) {
                   const unpacked = unpackV1(getV1Content, readV1Blob(getV1Content, oldHash));
                   cid = eng.storePackedValue(unpacked);
-                  v1HashToV2Id.set(oldHash, cid);
+                  setBounded(v1HashToV2Id, oldHash, cid, MAX_ROOT_CACHE);
                 }
                 cell.value = { $historyValueId: cid };
               }
@@ -3806,7 +3963,17 @@ export function contactHistoryWorker(
             putProj.run(r.key, canonical(parsed));
           }
         }
+        v2Db.exec('COMMIT');
+      } catch (err) {
+        rollbackQuiet(v2Db);
+        throw err;
+      }
 
+      await yieldTick();
+      if (abortSignal?.aborted) throw new Error('账号关闭或退出，已暂缓迁移');
+
+      v2Db.exec('BEGIN');
+      try {
         // 5. latest_cache（重压缩为 zstd）
         if (tables.has('latest_cache')) {
           const lcRows = v1Db.prepare('SELECT * FROM latest_cache').all() as Array<{
@@ -3868,10 +4035,13 @@ export function contactHistoryWorker(
         eng.flushOpenChunk(true);
         v2Db.exec('COMMIT');
       } catch (err) {
-        v2Db.exec('ROLLBACK');
+        rollbackQuiet(v2Db);
         throw err;
       }
 
+      if (abortSignal?.aborted) throw new Error('账号关闭或退出，已暂缓迁移');
+
+      v2Db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA wal_autocheckpoint=256;');
       checkpointTruncateStrict(v2Db, 'V2 临时库检查点');
       const check = v2Db.prepare('PRAGMA quick_check(1)').get() as Record<string, unknown>;
       if (String(Object.values(check ?? {})[0] ?? '').toLowerCase() !== 'ok') {
@@ -3898,6 +4068,7 @@ export function contactHistoryWorker(
     }
 
     v1Db.close();
+    beforeSwap?.();
     const verifyMigratedCounts = (reopened: DatabaseInstance) => {
       const actualVersions = Number(
         (reopened.prepare('SELECT COUNT(*) AS n FROM versions').get() as { n: number }).n,
@@ -4460,8 +4631,67 @@ export function contactHistoryWorker(
   let db: DatabaseInstance;
   let engine: ReturnType<typeof createEngine> | null = null;
   let v1Fallback = false;
+  let v1FallbackReadOnly = false;
   let v1FallbackPath = dbPath;
   let migrationDeferredReason: string | null = null;
+  let pendingV1Migration: { sourcePath: string; migratingFromLegacyFile: boolean } | null = null;
+  let activeV1Migration: { abort: { aborted: boolean }; done: Promise<void> } | null = null;
+  let activeReclaim: { abort: { aborted: boolean }; done: Promise<void> } | null = null;
+
+  function ensureSamePathWritable(
+    sourcePath: string,
+    optSource: OptimizationSource,
+    beforeBytes: number,
+  ) {
+    try {
+      db.close();
+    } catch {
+      // ignore
+    }
+    let rwProbe: DatabaseInstance | undefined;
+    try {
+      rwProbe = new DatabaseSync(sourcePath);
+      rwProbe.exec(defaultBusyTimeout);
+      rwProbe.exec('BEGIN IMMEDIATE; ROLLBACK;');
+      checkpointTruncateStrict(rwProbe, 'V1 升级检查点');
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      emitOptimization(
+        optSource,
+        isDeferrableError(error)
+          ? { type: 'deferred', reason, beforeBytes }
+          : { type: 'failed', reason },
+      );
+      throw error;
+    } finally {
+      if (rwProbe) {
+        try {
+          rwProbe.close();
+        } catch {
+          // ignore
+        }
+      }
+    }
+    openV1ReadOnly(sourcePath);
+  }
+
+  function restoreHandleAfterV1Error(sourcePath: string) {
+    try {
+      db.prepare('SELECT 1').get();
+      return;
+    } catch {
+      // fall through
+    }
+    try {
+      if (existsSync(sourcePath)) {
+        openV1ReadOnly(sourcePath);
+      } else if (existsSync(dbPath)) {
+        openV2();
+      }
+    } catch {
+      // 尽量恢复句柄，绝不掩盖原始错误或导致未捕获异常
+    }
+  }
 
   function openV2() {
     db = new DatabaseSync(dbPath);
@@ -4469,30 +4699,29 @@ export function contactHistoryWorker(
     createSchemaV2(db);
     engine = createEngine(db);
     v1Fallback = false;
+    v1FallbackReadOnly = false;
     v1FallbackPath = dbPath;
     migrationDeferredReason = null;
   }
 
-  // 检查是否需要从旧 `history.sqlite` 单向升级到独立 `history.v2.sqlite`（已存在 `.v2` 时绝不覆盖）
+  function openV1ReadOnly(sourcePath: string) {
+    db = new DatabaseSync(sourcePath, { readOnly: true });
+    db.exec(`${defaultBusyTimeout}; PRAGMA query_only=ON;`);
+    v1Fallback = true;
+    v1FallbackReadOnly = true;
+    v1FallbackPath = sourcePath;
+  }
+
+  // 启动阶段只做轻量探测并以 V1 只读兜底立即就绪，不阻塞消息循环；真正迁移由 migrateV1 分片推进。
   if (existsSync(dbPath)) {
-    const probe = new DatabaseSync(dbPath);
-    probe.exec(defaultBusyTimeout);
+    const probe = new DatabaseSync(dbPath, { readOnly: true });
+    probe.exec(`${defaultBusyTimeout}; PRAGMA query_only=ON;`);
     if (isV1Database(probe)) {
-      try {
-        migrateV1FileToV2(probe, 'v1-migration', dbPath);
-        openV2();
-      } catch (err) {
-        migrationDeferredReason = err instanceof Error ? err.message : String(err);
-        try {
-          probe.close();
-        } catch {
-          // ignore
-        }
-        db = new DatabaseSync(dbPath);
-        db.exec(defaultBusyTimeout);
-        v1Fallback = true;
-        v1FallbackPath = dbPath;
-      }
+      db = probe;
+      v1Fallback = true;
+      v1FallbackReadOnly = true;
+      v1FallbackPath = dbPath;
+      pendingV1Migration = { sourcePath: dbPath, migratingFromLegacyFile: false };
     } else {
       probe.close();
       openV2();
@@ -4501,22 +4730,11 @@ export function contactHistoryWorker(
     const probe = new DatabaseSync(legacyPath, { readOnly: true });
     probe.exec(`${defaultBusyTimeout}; PRAGMA query_only=ON;`);
     if (isV1Database(probe)) {
-      try {
-        migrateV1FileToV2(probe, 'v1-migration', legacyPath);
-        openV2();
-      } catch (err) {
-        // 磁盘不足或锁竞争时，保持原 V1 库只读/兼容可用，不损坏原件。
-        migrationDeferredReason = err instanceof Error ? err.message : String(err);
-        try {
-          probe.close();
-        } catch {
-          // ignore
-        }
-        db = new DatabaseSync(legacyPath);
-        db.exec(defaultBusyTimeout);
-        v1Fallback = true;
-        v1FallbackPath = legacyPath;
-      }
+      db = probe;
+      v1Fallback = true;
+      v1FallbackReadOnly = true;
+      v1FallbackPath = legacyPath;
+      pendingV1Migration = { sourcePath: legacyPath, migratingFromLegacyFile: true };
     } else {
       // 兼容早期过渡版本已在 `history.sqlite` 落盘的 V2 库：刷盘并原子改名至 `history.v2.sqlite`
       probe.close();
@@ -4589,6 +4807,32 @@ export function contactHistoryWorker(
         readV1Blob(getV1Content, String(row.effective_hash ?? row.hash)),
       );
       return { ...row, value: val };
+    }
+    if (method === 'previous') {
+      const key = entityV1(String(input.entity));
+      const row = db
+        .prepare('SELECT * FROM versions WHERE id=? AND entity=?')
+        .get(Number(input.id), key) as Record<string, unknown> | undefined;
+      if (!row) throw new Error('历史版本不存在');
+      const prev = db
+        .prepare(
+          'SELECT * FROM versions WHERE entity=? AND category=? AND source=? AND scope=? AND (first_at<? OR (first_at=? AND id<?)) ORDER BY first_at DESC,id DESC LIMIT 1',
+        )
+        .get(
+          String(row.entity),
+          String(row.category),
+          String(row.source),
+          String(row.scope),
+          Number(row.first_at),
+          Number(row.first_at),
+          Number(row.id),
+        ) as Record<string, unknown> | undefined;
+      if (!prev) return null;
+      const val = unpackV1(
+        getV1Content,
+        readV1Blob(getV1Content, String(prev.effective_hash ?? prev.hash)),
+      );
+      return { ...prev, value: val };
     }
     if (method === 'latest') {
       const key = entityV1(String(input.entity));
@@ -4708,7 +4952,7 @@ export function contactHistoryWorker(
       );
     }
     if (method === 'flush') {
-      db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+      if (!v1FallbackReadOnly) db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
       return null;
     }
     throw new Error(migrationDeferredReason ?? '旧库升级暂缓，请释放磁盘空间后重试');
@@ -4719,25 +4963,128 @@ export function contactHistoryWorker(
     (message: { id: number; method: string; input: Record<string, unknown> }) => {
       const indexing = message.method === 'indexGroupMembers';
       try {
-        if (message.method === 'close') {
-          if (!v1Fallback && engine) {
+        if (message.method === 'abortV1Migration') {
+          if (activeV1Migration) activeV1Migration.abort.aborted = true;
+          if (activeReclaim) activeReclaim.abort.aborted = true;
+          parentPort!.postMessage({ id: message.id, value: null });
+          return;
+        }
+        if (message.method === 'migrateV1') {
+          if (!pendingV1Migration) {
+            parentPort!.postMessage({ id: message.id, value: { migrated: false } });
+            return;
+          }
+          const plan = pendingV1Migration;
+          pendingV1Migration = null;
+          const abort = { aborted: false };
+          const run = async () => {
+            let reader: DatabaseInstance | undefined;
             try {
-              db.exec('BEGIN IMMEDIATE');
-              engine.flushOpenChunk(true);
-              db.exec('COMMIT');
-            } catch {
+              const beforeBytes = dbTotalBytes(plan.sourcePath);
+              const minFree =
+                options.minFreeBytesForCompaction ??
+                Math.max(4 * 1024 * 1024, Math.ceil(beforeBytes * 0.75));
+              const freeBytes = getFreeBytes(dirname(dbPath));
+              if (freeBytes < minFree) {
+                const reason = `可用磁盘空间不足（需要至少 ${minFree} 字节，当前剩余 ${freeBytes} 字节）`;
+                emitOptimization('v1-migration', { type: 'deferred', reason, beforeBytes });
+                throw new Error(reason);
+              }
+              if (!plan.migratingFromLegacyFile) {
+                ensureSamePathWritable(plan.sourcePath, 'v1-migration', beforeBytes);
+              }
+              reader = new DatabaseSync(plan.sourcePath, { readOnly: true });
+              reader.exec(`${defaultBusyTimeout}; PRAGMA query_only=ON;`);
+              await migrateV1FileToV2Async(
+                reader,
+                'v1-migration',
+                plan.sourcePath,
+                abort,
+                () => {
+                  try {
+                    db.close();
+                  } catch {
+                    // ignore
+                  }
+                },
+                true,
+              );
+              openV2();
+              parentPort!.postMessage({ id: message.id, value: { migrated: true } });
+            } catch (err) {
+              if (reader) {
+                try {
+                  reader.close();
+                } catch {
+                  // ignore
+                }
+              }
+              const reason = err instanceof Error ? err.message : String(err);
+              migrationDeferredReason = reason;
+              restoreHandleAfterV1Error(plan.sourcePath);
+              parentPort!.postMessage({
+                id: message.id,
+                value: {
+                  migrated: false,
+                  deferred: true,
+                  aborted: abort.aborted,
+                  reason,
+                },
+              });
+            } finally {
+              if (activeV1Migration?.abort === abort) activeV1Migration = null;
+            }
+          };
+          const done = run();
+          activeV1Migration = { abort, done };
+          return;
+        }
+        if (message.method === 'close') {
+          const finishClose = () => {
+            try {
+              if (!v1Fallback && engine) {
+                try {
+                  db.exec('BEGIN IMMEDIATE');
+                  engine.flushOpenChunk(true);
+                  db.exec('COMMIT');
+                } catch {
+                  try {
+                    db.exec('ROLLBACK');
+                  } catch {
+                    // ignore
+                  }
+                }
+                db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+                db.exec('PRAGMA incremental_vacuum(128)');
+              }
               try {
-                db.exec('ROLLBACK');
+                db.close();
               } catch {
                 // ignore
               }
+              parentPort!.postMessage({ id: message.id, value: null });
+              parentPort!.close();
+            } catch (error) {
+              parentPort!.postMessage({
+                id: message.id,
+                error: error instanceof Error ? error.message : String(error),
+              });
             }
+          };
+          const pendingOps: Promise<void>[] = [];
+          if (activeV1Migration) {
+            activeV1Migration.abort.aborted = true;
+            pendingOps.push(activeV1Migration.done);
           }
-          db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-          db.exec('PRAGMA incremental_vacuum(128)');
-          db.close();
-          parentPort!.postMessage({ id: message.id, value: null });
-          parentPort!.close();
+          if (activeReclaim) {
+            activeReclaim.abort.aborted = true;
+            pendingOps.push(activeReclaim.done);
+          }
+          if (pendingOps.length) {
+            void Promise.allSettled(pendingOps).finally(finishClose);
+            return;
+          }
+          finishClose();
           return;
         }
         if (message.method === 'reclaimSpace') {
@@ -4747,68 +5094,103 @@ export function contactHistoryWorker(
             typeof message.input?.minFreeBytes === 'number'
               ? message.input.minFreeBytes
               : undefined;
-          if (v1Fallback) {
-            const sourcePath = v1FallbackPath;
-            const beforeBytes = dbTotalBytes(sourcePath);
+          const previousReclaim = activeReclaim?.done;
+          const abort = { aborted: false };
+          const runReclaim = async () => {
             try {
-              if (sourcePath !== dbPath) {
+              if (previousReclaim) await previousReclaim;
+              if (activeV1Migration) await activeV1Migration.done;
+              if (abort.aborted) throw new Error('账号关闭或退出，已暂缓迁移');
+              if (v1Fallback) {
+                const sourcePath = v1FallbackPath;
+                const beforeBytes = dbTotalBytes(sourcePath);
+                let reader: DatabaseInstance | undefined;
                 try {
-                  db.close();
-                } catch {
-                  // ignore
+                  const minFree =
+                    minFreeOverride ??
+                    options.minFreeBytesForCompaction ??
+                    Math.max(4 * 1024 * 1024, Math.ceil(beforeBytes * 0.75));
+                  const freeBytes = getFreeBytes(dirname(dbPath));
+                  if (freeBytes < minFree) {
+                    const reason = `可用磁盘空间不足（需要至少 ${minFree} 字节，当前剩余 ${freeBytes} 字节）`;
+                    emitOptimization('reclaim', { type: 'deferred', reason, beforeBytes });
+                    throw new Error(reason);
+                  }
+                  if (sourcePath === dbPath) {
+                    ensureSamePathWritable(sourcePath, 'reclaim', beforeBytes);
+                  }
+                  reader = new DatabaseSync(sourcePath, { readOnly: true });
+                  reader.exec(`${defaultBusyTimeout}; PRAGMA query_only=ON;`);
+                  await migrateV1FileToV2Async(
+                    reader,
+                    'reclaim',
+                    sourcePath,
+                    abort,
+                    () => {
+                      try {
+                        db.close();
+                      } catch {
+                        // ignore
+                      }
+                    },
+                    true,
+                  );
+                  openV2();
+                } catch (err) {
+                  if (reader) {
+                    try {
+                      reader.close();
+                    } catch {
+                      // ignore
+                    }
+                  }
+                  restoreHandleAfterV1Error(sourcePath);
+                  throw err;
                 }
-                const roProbe = new DatabaseSync(sourcePath, { readOnly: true });
-                roProbe.exec(`${defaultBusyTimeout}; PRAGMA query_only=ON;`);
-                migrateV1FileToV2(roProbe, 'reclaim', sourcePath);
-              } else {
-                migrateV1FileToV2(db, 'reclaim', sourcePath);
+                if (mode === 'compact') {
+                  const afterBytes = dbTotalBytes(dbPath);
+                  const status = engine!.dispatch('status', {}) as {
+                    versions: number;
+                    contents: number;
+                  };
+                  parentPort!.postMessage({
+                    id: message.id,
+                    value: {
+                      beforeBytes,
+                      afterBytes,
+                      reclaimedBytes: Math.max(0, beforeBytes - afterBytes),
+                      mode,
+                      versions: status.versions,
+                      contents: status.contents,
+                    },
+                  });
+                  return;
+                }
               }
-              openV2();
-            } catch (err) {
-              // 升级失败时恢复 V1 兼容句柄，防止 db 处于已关闭状态
               try {
-                db.prepare('SELECT 1').get();
-              } catch {
-                db = new DatabaseSync(sourcePath);
-                db.exec(defaultBusyTimeout);
-                v1Fallback = true;
-                v1FallbackPath = sourcePath;
+                const result = reclaimSpaceV2(db, engine!, mode, minFreeOverride);
+                openV2();
+                parentPort!.postMessage({ id: message.id, value: result });
+              } catch (err) {
+                // 失败时确保 liveDb 重新可用
+                try {
+                  db.prepare('SELECT 1').get();
+                } catch {
+                  openV2();
+                }
+                throw err;
               }
-              throw err;
-            }
-            if (mode === 'compact') {
-              const afterBytes = dbTotalBytes(dbPath);
-              const status = engine!.dispatch('status', {}) as {
-                versions: number;
-                contents: number;
-              };
+            } catch (error) {
               parentPort!.postMessage({
                 id: message.id,
-                value: {
-                  beforeBytes,
-                  afterBytes,
-                  reclaimedBytes: Math.max(0, beforeBytes - afterBytes),
-                  mode,
-                  versions: status.versions,
-                  contents: status.contents,
-                },
+                error: error instanceof Error ? error.message : String(error),
               });
-              return;
+            } finally {
+              if (activeReclaim?.abort === abort) activeReclaim = null;
             }
-          }
-          try {
-            const result = reclaimSpaceV2(db, engine!, mode, minFreeOverride);
-            openV2();
-            parentPort!.postMessage({ id: message.id, value: result });
-          } catch (err) {
-            // 失败时确保 liveDb 重新可用
-            try {
-              db.prepare('SELECT 1').get();
-            } catch {
-              openV2();
-            }
-            throw err;
-          }
+          };
+          const done = runReclaim();
+          activeReclaim = { abort, done };
           return;
         }
         if (v1Fallback) {
@@ -4874,4 +5256,8 @@ export function contactHistoryWorker(
       }
     },
   );
+  parentPort!.postMessage({
+    event: 'ready',
+    v1MigrationPending: Boolean(pendingV1Migration),
+  });
 }

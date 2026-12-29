@@ -440,7 +440,7 @@ export function installContactHistoryCapture(
           result = await Reflect.apply(original, this, args);
         } catch (error) {
           if (!current() || online() || spec.fallback === false) throw error;
-          const cached = await history.latest(lookupKey).catch(() => null);
+          const cached = await history.latest(lookupKey, false).catch(() => null);
           if (!cached) throw error;
           history.lastError = `已回退到 ${cached.last_at} 的资料：${error instanceof Error ? error.message : String(error)}`;
           return cached.value;
@@ -450,7 +450,9 @@ export function installContactHistoryCapture(
         if (result === null || result === undefined) {
           if (method === 'getLikeCount' && result === null)
             await history
-              .capture([{ ...key, value: null, completeness: 'complete', at: Date.now() }])
+              .capture([{ ...key, value: null, completeness: 'complete', at: Date.now() }], [], {
+                nonBlocking: true,
+              })
               .catch((error: unknown) => {
                 history.lastError = String(error);
               });
@@ -458,7 +460,7 @@ export function installContactHistoryCapture(
             !['getProfile', 'getProfileByUin', 'getSelfProfile', 'getBotProfile'].includes(method)
           )
             return result;
-          const cached = await history.latest(lookupKey).catch(() => null);
+          const cached = await history.latest(lookupKey, false).catch(() => null);
           return cached ? cached.value : result;
         }
         try {
@@ -617,7 +619,7 @@ export function installContactHistoryCapture(
                 links.push({ uid: scalar(identity.uid), uin: scalar(identity.uin) });
             }
           }
-          await history.capture(observations, links);
+          await history.capture(observations, links, { nonBlocking: true });
         } catch (error) {
           history.lastError = error instanceof Error ? error.message : String(error);
           console.error('[contacts] 资料历史保存失败', error);
@@ -643,15 +645,19 @@ export function installContactHistoryCapture(
       const result = await original.call(writer, kind, target);
       if (current())
         try {
-          await history.capture([
-            {
-              entity: `${kind === 'user' ? 'friend' : 'group'}:${target}`,
-              category: 'exactProfile',
-              source: 'online',
-              value: result,
-              at: Date.now(),
-            },
-          ]);
+          await history.capture(
+            [
+              {
+                entity: `${kind === 'user' ? 'friend' : 'group'}:${target}`,
+                category: 'exactProfile',
+                source: 'online',
+                value: result,
+                at: Date.now(),
+              },
+            ],
+            [],
+            { nonBlocking: true },
+          );
         } catch (error) {
           history.lastError = String(error);
         }

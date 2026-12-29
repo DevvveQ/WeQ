@@ -273,9 +273,11 @@ export class ContactMetricsService extends EventEmitter {
   private async remember(entity: string, metric: ContactMetric, value: unknown, at?: number) {
     if (!this.history) return;
     try {
-      await this.history.capture([
-        { entity, category: `metric.${metric}`, source: 'local', value, at: at ?? Date.now() },
-      ]);
+      await this.history.capture(
+        [{ entity, category: `metric.${metric}`, source: 'local', value, at: at ?? Date.now() }],
+        [],
+        { nonBlocking: true },
+      );
     } catch (error) {
       console.error('[contacts] 指标历史保存失败', error);
     }

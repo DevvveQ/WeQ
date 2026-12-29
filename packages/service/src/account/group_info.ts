@@ -483,18 +483,22 @@ export class GroupInfoService {
     }
     if (this.contactHistory) {
       void this.contactHistory
-        .capture([
-          {
-            entity: `group:${groupCode}`,
-            category: 'memberJoinMethod',
-            source: 'local',
-            scope: `${uid}:${joinTime}`,
-            completeness: 'complete',
-            value: { uid, joinTime, method },
-            at: Date.now(),
-            latestOnly: true,
-          },
-        ])
+        .capture(
+          [
+            {
+              entity: `group:${groupCode}`,
+              category: 'memberJoinMethod',
+              source: 'local',
+              scope: `${uid}:${joinTime}`,
+              completeness: 'complete',
+              value: { uid, joinTime, method },
+              at: Date.now(),
+              latestOnly: true,
+            },
+          ],
+          [],
+          { nonBlocking: true },
+        )
         .catch((error: unknown) => {
           if (this.contactHistory) this.contactHistory.lastError = String(error);
         });
@@ -511,12 +515,15 @@ export class GroupInfoService {
     if (mem) return mem;
     if (!this.contactHistory) return;
     const saved = await this.contactHistory
-      .latest({
-        entity: `group:${groupCode}`,
-        category: 'memberJoinMethod',
-        source: 'local',
-        scope: `${member.uid}:${member.joinTime}`,
-      })
+      .latest(
+        {
+          entity: `group:${groupCode}`,
+          category: 'memberJoinMethod',
+          source: 'local',
+          scope: `${member.uid}:${member.joinTime}`,
+        },
+        false,
+      )
       .catch(() => null);
     const method =
       saved?.value && typeof saved.value === 'object'
@@ -1063,6 +1070,8 @@ export class GroupInfoService {
             value,
             at: Date.now(),
           })),
+          [],
+          { nonBlocking: true },
         )
         .catch((error: unknown) => {
           this.contactHistory!.lastError = String(error);

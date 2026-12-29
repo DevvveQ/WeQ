@@ -1305,4 +1305,150 @@ describe('CONTACT_HISTORY_CAPTURE 覆盖扩展与群成员入群方式缓存复�
     expect(await service2.joinMethod(member)).toBe('invite');
     expect(browseRows).toHaveBeenCalledTimes(1);
   });
+
+  it('V1→V2 分片迁移期间不阻塞超过 32 次前台联系人/群成员读取，且可读取 V1 兜底并在退出时快速安全暂缓', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'weq-contact-v1-nonblock-'));
+    roots.push(root);
+    const v1Path = join(root, 'history.sqlite');
+    {
+      const v1 = new DatabaseSync(v1Path);
+      v1.exec(`
+        PRAGMA journal_mode=WAL;
+        CREATE TABLE content(hash TEXT PRIMARY KEY, codec INTEGER NOT NULL, data BLOB NOT NULL);
+        CREATE TABLE aliases(alias TEXT PRIMARY KEY, entity TEXT NOT NULL);
+        CREATE TABLE versions(id INTEGER PRIMARY KEY, entity TEXT NOT NULL, category TEXT NOT NULL,
+          source TEXT NOT NULL, scope TEXT NOT NULL, completeness TEXT NOT NULL, hash TEXT NOT NULL,
+          first_at REAL NOT NULL, last_at REAL NOT NULL, effective_hash TEXT);
+        CREATE TABLE projections(key TEXT PRIMARY KEY, data TEXT NOT NULL);
+        CREATE TABLE migrations(path TEXT PRIMARY KEY, hash TEXT NOT NULL);
+      `);
+      const putC = v1.prepare('INSERT OR IGNORE INTO content VALUES(?,?,?)');
+      const putV = v1.prepare(
+        'INSERT INTO versions(entity,category,source,scope,completeness,hash,first_at,last_at,effective_hash) VALUES(?,?,?,?,?,?,?,?,?)',
+      );
+      const putBlob = (node: unknown): string => {
+        const text = JSON.stringify(node);
+        const hash = createHash('sha256').update(text).digest('hex');
+        const raw = Buffer.from(text, 'utf8');
+        const zipped = brotliCompressSync(raw, {
+          params: { [constants.BROTLI_PARAM_QUALITY]: 4 },
+        });
+        putC.run(
+          hash,
+          zipped.length < raw.length ? 1 : 0,
+          zipped.length < raw.length ? zipped : raw,
+        );
+        return hash;
+      };
+      const elemHashes = Array.from({ length: 40 }, (_, i) =>
+        putBlob({
+          o: {
+            uid: { v: `u_m_${i}` },
+            uin: { v: String(20000 + i) },
+            nick: { v: `成员_${i}` },
+            lastSpeakTime: { v: 1700000000 + i },
+          },
+        }),
+      );
+      v1.exec('BEGIN IMMEDIATE');
+      for (let round = 0; round < 650; round++) {
+        const h = putBlob({ a: elemHashes });
+        putV.run(
+          'group:77777',
+          'members',
+          'online',
+          '',
+          'complete',
+          h,
+          1000 + round,
+          1000 + round,
+          h,
+        );
+      }
+      v1.prepare('INSERT INTO projections VALUES(?,?)').run(
+        'friend:10001',
+        JSON.stringify({ level: { state: 'ready', attemptedAt: 1, updatedAt: 1, value: 42 } }),
+      );
+      v1.exec('COMMIT');
+      v1.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+      v1.close();
+    }
+
+    const events: string[] = [];
+    const h = new ContactHistoryService(root, {
+      minFreeBytesForCompaction: 0,
+      onStorageOptimization: ({ event }) => events.push(event.type),
+    });
+    opened.push(h);
+
+    const services = {
+      profile: {
+        listBuddies: async () => [{ uid: 'u_1', uin: 10001n, qid: '', categoryId: 0 }],
+      },
+      groupInfo: {
+        listMembersInGroup: async () => [
+          { groupCode: 77777n, uid: 'u_m_0', uin: 20000n, nick: '成员_0', card: '' },
+        ],
+      },
+    };
+    const stop = installContactHistoryCapture(services, h, '99999', () => true);
+    try {
+      // 连续发起 40 次前台只读查询（超过 32 并发槽），迁移期间不得背压卡死
+      const results = await Promise.all(
+        Array.from({ length: 40 }, (_, i) =>
+          i % 2 === 0 ? services.profile.listBuddies() : services.groupInfo.listMembersInGroup(),
+        ),
+      );
+      expect(results).toHaveLength(40);
+      // 迁移尚未完成时也能直接从 V1 兜底读到指标投影与群名册
+      expect((await h.projections(false))['friend:10001']?.level?.value).toBe(42);
+      expect(Array.isArray(await h.latestGroupRoster('77777'))).toBe(true);
+    } finally {
+      stop();
+    }
+
+    // 等待迁移完成后，V2 完整可读且旧库清理（650 条历史版本全部无损迁入，允许并发留存少量新观察）
+    await h.migration;
+    expect((await h.status()).schemaVersion).toBe(2);
+    expect((await h.status()).versions).toBeGreaterThanOrEqual(650);
+    expect(events).toContain('start');
+    expect(events.at(-1)).toBe('complete');
+
+    // 再构造一个需要多片迁移的 V1 库，测试迁移中途 dispose 快速安全暂缓而不损坏 V1 原件
+    const abortRoot = await mkdtemp(join(tmpdir(), 'weq-contact-v1-abort-'));
+    roots.push(abortRoot);
+    const abortV1Path = join(abortRoot, 'history.sqlite');
+    {
+      const v1 = new DatabaseSync(abortV1Path);
+      v1.exec(`
+        PRAGMA journal_mode=WAL;
+        CREATE TABLE content(hash TEXT PRIMARY KEY, codec INTEGER NOT NULL, data BLOB NOT NULL);
+        CREATE TABLE aliases(alias TEXT PRIMARY KEY, entity TEXT NOT NULL);
+        CREATE TABLE versions(id INTEGER PRIMARY KEY, entity TEXT NOT NULL, category TEXT NOT NULL,
+          source TEXT NOT NULL, scope TEXT NOT NULL, completeness TEXT NOT NULL, hash TEXT NOT NULL,
+          first_at REAL NOT NULL, last_at REAL NOT NULL, effective_hash TEXT);
+        CREATE TABLE projections(key TEXT PRIMARY KEY, data TEXT NOT NULL);
+        CREATE TABLE migrations(path TEXT PRIMARY KEY, hash TEXT NOT NULL);
+      `);
+      const payload = JSON.stringify({ v: { nick: '保留原值' } });
+      const hash = createHash('sha256').update(payload).digest('hex');
+      v1.prepare('INSERT INTO content VALUES(?, 0, ?)').run(hash, Buffer.from(payload, 'utf8'));
+      const putV = v1.prepare(
+        'INSERT INTO versions(entity,category,source,scope,completeness,hash,first_at,last_at,effective_hash) VALUES(?,?,?,?,?,?,?,?,?)',
+      );
+      v1.exec('BEGIN IMMEDIATE');
+      for (let i = 0; i < 1200; i++) {
+        putV.run(`friend:u_${i}`, 'profile', 'local', '', 'partial', hash, 100 + i, 100 + i, hash);
+      }
+      v1.exec('COMMIT');
+      v1.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+      v1.close();
+    }
+    const hAbort = new ContactHistoryService(abortRoot, { minFreeBytesForCompaction: 0 });
+    await hAbort.dispose();
+    // 重新打开仍可正常读到完整数据并迁到 V2
+    const hResume = await open({ minFreeBytesForCompaction: 0 }, abortRoot);
+    expect((await hResume.status()).schemaVersion).toBe(2);
+    expect((await hResume.status()).versions).toBe(1200);
+  });
 });

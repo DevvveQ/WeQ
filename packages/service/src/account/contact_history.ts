@@ -200,6 +200,10 @@ export class ContactHistoryService {
   readonly migrationErrors: string[] = [];
   lastError: string | null = null;
   private migrating = true;
+  private v1Migrating = false;
+  private v1MigrationAborted = false;
+  private readonly workerReady: Promise<boolean>;
+  private resolveWorkerReady?: (v1MigrationPending: boolean) => void;
   private failedCaptures: Array<{
     observations: ContactObservation[];
     links: Array<{ uid: string; uin: string }>;
@@ -261,6 +265,9 @@ export class ContactHistoryService {
   ) {
     this.dbPath = join(root, CONTACT_HISTORY_DB_FILENAME);
     this.onStorageOptimization = options?.onStorageOptimization;
+    this.workerReady = new Promise<boolean>((resolve) => {
+      this.resolveWorkerReady = resolve;
+    });
     const workerOptions = options
       ? {
           maxLatestCacheEntries: options.maxLatestCacheEntries,
@@ -288,6 +295,10 @@ export class ContactHistoryService {
       (
         reply:
           | {
+              event: 'ready';
+              v1MigrationPending: boolean;
+            }
+          | {
               event: 'storageOptimization';
               source: 'v1-migration' | 'reclaim';
               payload: StorageOptimizationEvent;
@@ -295,6 +306,12 @@ export class ContactHistoryService {
           | { id: number; value?: unknown; error?: string },
       ) => {
         if ('event' in reply) {
+          if (reply.event === 'ready') {
+            if (reply.v1MigrationPending && !this.v1MigrationAborted) this.v1Migrating = true;
+            this.resolveWorkerReady?.(reply.v1MigrationPending);
+            this.resolveWorkerReady = undefined;
+            return;
+          }
           if (reply.event === 'storageOptimization') {
             if (reply.payload.type === 'start') {
               this.activeOptimizationSource = reply.source;
@@ -337,6 +354,9 @@ export class ContactHistoryService {
           // ignore
         }
       }
+      this.v1Migrating = false;
+      this.resolveWorkerReady?.(false);
+      this.resolveWorkerReady = undefined;
       this.failure = error;
       this.lastError = error.message;
       for (const task of this.pending.values()) task.reject(error);
@@ -379,13 +399,18 @@ export class ContactHistoryService {
     input = await this.fingerprint(input);
     return this.request<number>('observe', { ...input, value: encodeContactValue(input.value) });
   }
-  /** 正常读取无需等待写盘；缓冲达到上限后才向调用方施加背压。 */
+  /** 正常读取无需等待写盘；仅直接调用方在缓冲满时施加背压，旁路捕获遇迁移或满队列即跳过。 */
   async capture(
     observations: ContactObservation[],
     links: Array<{ uid: string; uin: string }> = [],
+    options?: { nonBlocking?: boolean },
   ) {
     if (!this.accepting) return;
-    if (this.failedCaptures.length >= 32) throw new Error('资料历史保存失败，待重试缓冲已满');
+    if (this.failedCaptures.length >= 32) {
+      if (options?.nonBlocking) return;
+      throw new Error('资料历史保存失败，待重试缓冲已满');
+    }
+    if (options?.nonBlocking && (this.v1Migrating || this.captures.size >= 32)) return;
     observations = structuredClone(observations).map((input) => ({
       ...input,
       at: input.at ?? Date.now(),
@@ -396,6 +421,7 @@ export class ContactHistoryService {
       const task = new Promise<void>((done) => setImmediate(done))
         .then(async () => {
           await this.migration;
+          if (this.v1MigrationAborted || this.closed) return;
           observations = await Promise.all(observations.map((input) => this.fingerprint(input)));
           await this.request('batch', { links, observations, raw: true });
           if (!this.failedCaptures.length) this.lastError = null;
@@ -442,9 +468,15 @@ export class ContactHistoryService {
     await this.migration;
     await this.request('link', { uid, uin });
   }
+  private async isV1Migrating(): Promise<boolean> {
+    const pending = await this.workerReady;
+    return pending && this.v1Migrating;
+  }
   async list(entity: string, category = '', before?: number, limit = 30) {
-    await this.migration;
-    await this.drain();
+    if (!(await this.isV1Migrating())) {
+      await this.migration;
+      await this.drain();
+    }
     return this.request<{ rows: ContactHistoryRow[]; nextBefore: number | null }>('list', {
       entity,
       category,
@@ -453,8 +485,10 @@ export class ContactHistoryService {
     });
   }
   async version(entity: string, id: number) {
-    await this.migration;
-    await this.drain();
+    if (!(await this.isV1Migrating())) {
+      await this.migration;
+      await this.drain();
+    }
     return this.request<ContactHistoryVersion>('version', { entity, id });
   }
   async diff(entity: string, id: number) {
@@ -466,30 +500,37 @@ export class ContactHistoryService {
     input: Omit<ContactObservation, 'value' | 'at' | 'latestOnly'> & {
       categories?: readonly string[];
     },
+    waitForMigration = true,
   ) {
-    await this.migration;
-    await this.drain();
+    if (waitForMigration && !(await this.isV1Migrating())) {
+      await this.migration;
+      await this.drain();
+    }
     const row = await this.request<ContactHistoryVersion | null>('latest', input);
     return row ? { ...row, value: decodeContactValue(row.value) } : null;
   }
   async latestGroupRoster(code: string) {
-    await this.migration;
-    await this.drain();
+    if (!(await this.isV1Migrating())) {
+      await this.migration;
+      await this.drain();
+    }
     return this.request<unknown>('latestGroupRoster', { code });
   }
   async projections(waitForMigration = true) {
-    if (waitForMigration) await this.migration;
+    if (waitForMigration && !(await this.isV1Migrating())) await this.migration;
     return decodeContactValue(await this.request('projections')) as ContactMetricRows;
   }
   async memberGroups() {
-    await this.migration;
-    await this.drain();
+    if (!(await this.isV1Migrating())) {
+      await this.migration;
+      await this.drain();
+    }
     return this.request<string[]>('groups');
   }
   /** 只为需要回读名片的群索引已有名单，worker 每批都让出其他历史查询。 */
   async groupMembersByIdentity(groupCode: string, identities: string[], byUin: boolean) {
     const keys = [...new Set(identities)].slice(0, 200);
-    if (!keys.length) return [];
+    if (!keys.length || (await this.isV1Migrating())) return [];
     await this.migration;
     const entity = `group:${groupCode}`;
     let task = this.memberIndexing.get(entity);
@@ -677,17 +718,40 @@ export class ContactHistoryService {
     if (this.retryTimer) clearTimeout(this.retryTimer);
     if (this.checkpointTimer) clearTimeout(this.checkpointTimer);
     try {
-      await this.flush();
-      await this.drain();
-      await this.flush();
-      await this.request('close');
+      const needsV1 = await this.workerReady;
+      if (needsV1 && this.v1Migrating) {
+        this.v1MigrationAborted = true;
+        await this.request('abortV1Migration').catch(() => undefined);
+        await this.migration.catch(() => undefined);
+        await this.request('close');
+      } else {
+        await this.flush();
+        await this.drain();
+        await this.flush();
+        await this.request('close');
+      }
     } finally {
       this.closed = true;
       await this.worker.terminate();
     }
   }
   private async migrate() {
-    await this.request('status');
+    const needsV1 = await this.workerReady;
+    if (needsV1) {
+      if (this.v1MigrationAborted) {
+        this.v1Migrating = false;
+        return;
+      }
+      let v1Result: { migrated: boolean; deferred?: boolean; aborted?: boolean } | undefined;
+      try {
+        v1Result = await this.request<{ migrated: boolean; deferred?: boolean; aborted?: boolean }>(
+          'migrateV1',
+        );
+      } finally {
+        this.v1Migrating = false;
+      }
+      if (v1Result?.deferred || v1Result?.aborted || this.v1MigrationAborted) return;
+    }
     const files = ['metrics.json'];
     for (const dir of ['group-profiles', 'group-members']) {
       try {
