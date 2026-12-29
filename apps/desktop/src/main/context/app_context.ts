@@ -182,6 +182,8 @@ import {
   runWithOnlineRequestOrigin,
   wrapNativeWithAutoCircuitBreaker,
   AnnualReportService,
+  ChatImagePredownloadScheduler,
+  resolveChatpicFile,
   type UserConfigService,
   Win32DetectService,
   KeyService,
@@ -355,6 +357,7 @@ import { getQqClientBuildCatalogCached } from '../qq_client_builds';
 import type { LiveReactionUpdate } from '../qq_sync/live_messages';
 import type { QqLiveBusinessBatch, QqLivePeer } from '../../shared/qq_live_business';
 import { ContactDirectoryRuntime } from './contact_metrics';
+import { hostDataSaver } from '../data_saver';
 
 /**
  * Process-wide bus for message / group-info changes, fed by the shared `dbWatch` loop
@@ -1687,6 +1690,8 @@ export interface AccountServices {
   fileSearch: FileSearchService;
   /** CDN fallback download for media missing on disk (uses live rkeys). */
   mediaDownload: MediaDownloadService;
+  /** 聊天图片后台低优先级预下载调度器（共享在途传输并执行省流量隔离）。 */
+  mediaPredownload: ChatImagePredownloadScheduler;
   /** OIDB/NTV2 download-URL resolver for video / file completion (needs online QQ). */
   mediaUrl: MediaUrlService;
   /** Search file entries by msgId or name. */
@@ -2359,6 +2364,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       this.services?.annualReport.dispose();
       this.services?.unifiedSearch.dispose();
       this.services?.mediaResource?.dispose();
+      this.services?.mediaPredownload?.dispose();
       await this.services?.agentLab.close();
       await this.services?.unreadInfo.dispose();
       await this.services?.qqClientSync?.dispose();
@@ -3103,6 +3109,16 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         msgDecoration: new MsgDecorationCacheService(dressInstall),
         fileSearch,
         mediaDownload,
+        mediaPredownload: new ChatImagePredownloadScheduler({
+          mediaDownload,
+          fileSearch,
+          resolveExternalChatpic: (md5) => {
+            const cfg = userConfig.getSettings().externalChatpic;
+            return cfg?.enabled && cfg.dir ? resolveChatpicFile(cfg.dir, md5) : null;
+          },
+          isDataSaverRestricted: ({ clientRestricted, clientId }) =>
+            hostDataSaver(Boolean(clientRestricted), clientId),
+        }),
         mediaUrl,
         fileAssistant: new FileAssistantService(session),
         emoji: emojiService,
@@ -3924,6 +3940,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       this.services?.annualReport.dispose();
       this.services?.unifiedSearch.dispose();
       this.services?.mediaResource?.dispose();
+      this.services?.mediaPredownload?.dispose();
       await this.services?.agentLab.close();
       await this.services?.unreadInfo.dispose();
       await this.services?.qqClientSync?.dispose();
@@ -4362,6 +4379,16 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         msgDecoration: new MsgDecorationCacheService(dressInstall),
         fileSearch,
         mediaDownload,
+        mediaPredownload: new ChatImagePredownloadScheduler({
+          mediaDownload,
+          fileSearch,
+          resolveExternalChatpic: (md5) => {
+            const cfg = userConfig.getSettings().externalChatpic;
+            return cfg?.enabled && cfg.dir ? resolveChatpicFile(cfg.dir, md5) : null;
+          },
+          isDataSaverRestricted: ({ clientRestricted, clientId }) =>
+            hostDataSaver(Boolean(clientRestricted), clientId),
+        }),
         mediaUrl,
         fileAssistant: new FileAssistantService(session),
         emoji: emojiService,
@@ -5082,6 +5109,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       this.services?.annualReport.dispose();
       this.services?.unifiedSearch.dispose();
       this.services?.mediaResource?.dispose();
+      this.services?.mediaPredownload?.dispose();
       const agentLabClosed = this.services?.agentLab.close();
       const unreadClosed = this.services?.unreadInfo.dispose();
       await this.services?.qqClientSync?.dispose();

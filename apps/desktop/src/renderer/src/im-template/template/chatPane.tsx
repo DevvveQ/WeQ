@@ -7805,6 +7805,14 @@ function ChatPaneContent({
   const conversationScope = conversation
     ? JSON.stringify([user.id, conversation.type, conversation.id])
     : '';
+  const predownloadScene =
+    conversation &&
+    !conversation.generated &&
+    (conversation.type === 'group' || conversation.type === 'direct')
+      ? conversation.type === 'group'
+        ? ('group' as const)
+        : ('c2c' as const)
+      : undefined;
   // 隔离时间线子树：开关表情/字体/更多/语音面板或悬浮菜单时不再重建消息行数组与时间线 JSX。
   const chatTimelineElement = useMemo(() => {
     if (!conversation) return null;
@@ -7826,6 +7834,7 @@ function ChatPaneContent({
         keepLatestInView={keepLatestInView}
         loading={Boolean(loading || loadingOlder || loadingNewer)}
         jumpRevision={jumpRequestRevision}
+        predownloadScene={predownloadScene}
         deleted={deletedKeys}
         isHidden={isTimelineMessageHidden}
         unreadBoundary={visibleUnreadBoundaryId}
@@ -8229,6 +8238,7 @@ function ChatPaneContent({
     keepLatestInView,
     loadError,
     loading,
+    predownloadScene,
     loadingNewer,
     loadingOlder,
     marquee.box,

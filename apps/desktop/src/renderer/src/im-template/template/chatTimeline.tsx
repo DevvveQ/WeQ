@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { normalizeChatMessagePrewarmMiB } from '@weq/service/chat-message-prewarm';
 import { useVirtualTimeline } from '../../hooks/useVirtualTimeline';
+import { useChatImagePredownload } from '../../hooks/useChatImagePredownload';
 import { usePreferenceValue } from '../../lib/clientPreferences';
 import { estimateTimelineRowHeight } from '../../lib/timelinePreload';
 import { estimateTimelinePrewarmBytes } from '../../lib/timelinePrewarm';
@@ -69,6 +70,7 @@ type ChatTimelineProps = {
   keepLatestInView: () => void;
   loading: boolean;
   jumpRevision?: number;
+  predownloadScene?: 'group' | 'c2c';
   deleted: ReadonlySet<string>;
   isHidden: (id: string) => boolean;
   unreadBoundary?: string;
@@ -759,6 +761,9 @@ function ChatTimelineContent({
   contentRef,
   scope,
   active,
+  loading,
+  jumpRevision,
+  predownloadScene,
   prewarmBudgetMiB,
   deleted,
   ownSenderId,
@@ -856,6 +861,17 @@ function ChatTimelineContent({
     warmBudgetBytes: normalizeChatMessagePrewarmMiB(prewarmBudgetMiB) * 1024 * 1024,
     onMissingScrollTarget,
     onMeasurementsChange: handleMeasurementsChange,
+  });
+  useChatImagePredownload({
+    active,
+    loading,
+    scope,
+    scene: predownloadScene,
+    jumpRevision,
+    messages,
+    displayRows,
+    scrollRef,
+    timeline,
   });
   void totalCount;
   // 纯滚动只改变列表范围。完整行的布局和内容沿用父组件这次生成的节点。

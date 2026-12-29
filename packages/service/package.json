@@ -11,6 +11,7 @@
     "./qq-capability-mode": "./src/common/qq_capability_mode.ts",
     "./qq-permissions": "./src/common/qq_permissions.ts",
     "./data-saver": "./src/common/data_saver.ts",
+    "./media-predownload": "./src/account/media_predownload.ts",
     "./network-scope": "./src/common/network_scope.ts",
     "./transfer-policy": "./src/common/transfer_policy.ts",
     "./managed-download": "./src/common/managed_download.ts",

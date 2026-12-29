@@ -215,6 +215,33 @@ export function allowNetwork(
   if (resource === 'image') return behavior.dataSaverImageLoading !== 'none';
   return intent === 'thumbnail' || behavior.dataSaverPrefetch;
 }
+
+export type ChatImagePredownloadMode = 'none' | 'thumbnail-only' | 'full';
+
+/**
+ * 聊天图片后台预下载的独立策略判定：
+ * - 非省流量：正常允许（优先官方小图，缺失时可回退原图）；
+ * - 省流量生效：必须先开启「预加载屏幕外媒体」（`dataSaverPrefetch`），
+ *   再分别受 `dataSaverEmoji` / `dataSaverImageLoading` 约束：
+ *   - `none`：严禁预下载；
+ *   - `thumbnail`：仅允许预下载消息自带的官方小图，绝不回退原图；
+ *   - `original`：允许小图优先并回退原图。
+ */
+export function allowChatImagePredownload(
+  restricted: boolean,
+  kind: 'pic' | 'emoji',
+  hasSmallThumbnail: boolean,
+  behavior: DataSaverBehavior = dataSaverBehaviorDefaults,
+): ChatImagePredownloadMode {
+  if (!restricted) return 'full';
+  if (!behavior.dataSaverPrefetch) return 'none';
+  if (kind === 'emoji') return behavior.dataSaverEmoji ? 'full' : 'none';
+  if (behavior.dataSaverImageLoading === 'none') return 'none';
+  if (behavior.dataSaverImageLoading === 'thumbnail') {
+    return hasSmallThumbnail ? 'thumbnail-only' : 'none';
+  }
+  return 'full';
+}
 export function effectivePreviewOriginalLimitMiB(
   restricted: boolean,
   normalEnabled: boolean,

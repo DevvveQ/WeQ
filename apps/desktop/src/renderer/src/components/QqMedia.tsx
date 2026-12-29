@@ -86,6 +86,7 @@ import { transferLabel } from '../lib/transferPresentation';
 import { useVideoBuffering } from '../hooks/useVideoBuffering';
 import { useMediaLoadAction } from '../hooks/useMediaLoadAction';
 import { notifyMediaCached, watchMediaCache } from '../lib/mediaCacheArrival';
+import { chatImagePredownloadKey, markChatImageLoaded } from '../lib/chatImagePredownload';
 import {
   fitMediaSize,
   intrinsicMediaSize,
@@ -532,6 +533,7 @@ export function QqImage({
             decoding="async"
             onLoad={(event) => {
               setLoadedSource(src);
+              markChatImageLoaded(chatImagePredownloadKey(data, isAnimatedEmoji), cacheScope);
               const { naturalWidth, naturalHeight } = event.currentTarget;
               if (!w || !h) previewSize.remember(naturalWidth, naturalHeight);
             }}

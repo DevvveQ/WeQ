@@ -253,6 +253,7 @@ import { emojiPackRouter } from './emoji_export';
 import { fileResourceRouter } from './file_resource';
 import { mediaResourceRouter } from './media_resource';
 import { mediaSaveRouter } from './media_save';
+import { mediaPredownloadRouter } from './media_predownload';
 import { resourceCleanupRouter } from './resource_cleanup';
 import { conversationCalendarRouter } from './conversation_calendar';
 import { personHistoryRouter } from './person_history';
@@ -2003,6 +2004,7 @@ export const accountRouter = router({
   // ---- 图片墙 / QQ空间 / 图片 / 视频 local media cache browser ----
   mediaResource: mediaResourceRouter,
   mediaSave: mediaSaveRouter,
+  mediaPredownload: mediaPredownloadRouter,
   // ---- nt_data 资源清理释放 (本地资源整理 → 清理释放) ----
   resourceCleanup: resourceCleanupRouter,
   // ---- 个性装扮（气泡九宫格 / 聊天字体）----

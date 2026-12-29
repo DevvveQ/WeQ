@@ -355,6 +355,14 @@ export {
   GROUP_PTT_RKEY_TYPE,
 } from './account/media_download';
 export type { DownloadOptions, ExternalRkeySource } from './account/media_download';
+export { ChatImagePredownloadScheduler } from './account/media_predownload';
+export type {
+  ChatImagePredownloadItem,
+  ChatImagePredownloadPolicyContext,
+  ChatImagePredownloadScheduleInput,
+  ChatImagePredownloadSchedulerOptions,
+  ChatImagePredownloadStats,
+} from './account/media_predownload';
 export { ExternalRkeyService } from './account/external_rkey';
 export { normalizeNapcatBaseUrl, fetchNapcatRkeys } from './account/rkey_server';
 export type { NapcatRkeyServerResult } from './account/rkey_server';
