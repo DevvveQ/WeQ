@@ -75,6 +75,7 @@ import {
   createOtherDeviceKeyContext,
   describeSignerCache,
   describeSignPolicyStatus,
+  resolveNativeSignScanner,
 } from '@weq/service';
 import {
   QqRuntimeModulesMissingError,
@@ -747,6 +748,8 @@ export const bootstrapRouter = router({
     const safeMode = isStartupSafeMode();
     let wrapperPath: string | null = null;
     let runtimeIssue: QqRuntimeModuleIssue | null = null;
+    let pid: number | null = null;
+    // 安全模式不读取账号上下文（不打开/触发账号），只返回只读诊断状态。
     if (!safeMode) {
       try {
         wrapperPath = await resolveSignerWrapper(platform, getAppContext().account?.context.uin);
@@ -754,10 +757,11 @@ export const bootstrapRouter = router({
         if (error instanceof QqRuntimeModulesMissingError) runtimeIssue = error.issue;
         else throw error;
       }
+      const currentCtx = getAppContext();
+      pid = currentCtx.services?.accountConfig.getRecord()?.qqPid ?? null;
     }
-    const warmup = runtimeIssue ? null : await awaitSignerWarmup();
-    const currentCtx = getAppContext();
-    const pid = currentCtx.services?.accountConfig.getRecord()?.qqPid ?? null;
+    const warmup = safeMode || runtimeIssue ? null : await awaitSignerWarmup();
+    const scanCapability = resolveNativeSignScanner(platform.native.ntHelper);
     return {
       safeMode,
       runtimeIssue,
@@ -768,8 +772,10 @@ export const bootstrapRouter = router({
       warmup: warmup?.wrapperPath === wrapperPath ? warmup : null,
       /** 本次运行里实际走过的签名路径（来自预热/自检）。 */
       supported: typeof platform.native.ntHelper.warmupSigner === 'function',
-      /** 新 native 扫描能力；缺失时命令表固定回落同端内置全表。 */
-      signListScanSupported: typeof platform.native.ntHelper.scanSignList === 'function',
+      /** 与运行时要求一致：必须同时有扫描函数与同步版本接口。 */
+      signListScanSupported: Boolean(
+        scanCapability.scanSignList && scanCapability.expectedScannerVersion,
+      ),
     };
   }),
 
@@ -780,12 +786,15 @@ export const bootstrapRouter = router({
     const wrapperPath = result?.wrapperPath ?? null;
     const currentCtx = getAppContext();
     const pid = currentCtx.services?.accountConfig.getRecord()?.qqPid ?? null;
+    const scanCapability = resolveNativeSignScanner(platform.native.ntHelper);
     return {
       ...describeSignerCache(platform.appDataRoot(), wrapperPath, readQqVersion(wrapperPath)),
       signPolicy: await describeSignPolicyStatus({ wrapperPath, pid }),
       warmup: result,
       supported: typeof platform.native.ntHelper.warmupSigner === 'function',
-      signListScanSupported: typeof platform.native.ntHelper.scanSignList === 'function',
+      signListScanSupported: Boolean(
+        scanCapability.scanSignList && scanCapability.expectedScannerVersion,
+      ),
     };
   }),
 

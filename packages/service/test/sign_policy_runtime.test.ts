@@ -15,6 +15,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   utimesSync,
@@ -1404,5 +1405,320 @@ describe('D-fix 换包身份、任务代次与扫描器版本', () => {
     expect(valid.expectedScannerVersion).toBe('7');
     expect(typeof valid.scanSignList).toBe('function');
     expect(bareScan).not.toHaveBeenCalled();
+  });
+});
+
+describe('D2 换包首包、退避隔离与共享在途任务', () => {
+  const OLD_CMD = 'Synthetic.Previous';
+  const NEW_CMD = 'Synthetic.D2Next';
+
+  function coreRuntime(
+    root: string,
+    options: { retryBaseMs?: number; log?: (level: string, event: string) => void } = {},
+  ) {
+    const policy = new SignPolicyRegistry();
+    const runtime = new SignPolicyRuntime({
+      cacheDir: root,
+      expectedScannerVersion: 'test-1',
+      validateAndInstall: (result, expected) =>
+        policy.installScanResult(result as never, expected as never),
+      onBindingChange: (key, binding) => {
+        const id = Number(key);
+        if (binding) {
+          policy.bindSession(id, {
+            target: binding.target as SignTarget,
+            ...(binding.wrapperSha256 ? { wrapperSha256: binding.wrapperSha256 } : {}),
+          });
+        } else policy.unbindSession(id);
+      },
+      ...(options.retryBaseMs !== undefined ? { retryBaseMs: options.retryBaseMs } : {}),
+      ...(options.log ? { log: (_level, event) => options.log!(_level, event) } : {}),
+    });
+    return { runtime, policy };
+  }
+
+  it('bind 同键/新键、prefetch、refresh、缺失路径收到通知后同步回落内置并保留旧 view', async () => {
+    for (const action of ['rebind', 'newkey', 'prefetch', 'refresh', 'missing'] as const) {
+      resetSignPolicyRuntimeForTests();
+      const root = makeRoot();
+      const wrapper = join(root, 'wrapper.node');
+      writeWrapper(wrapper, Buffer.from('AAAA-d2-wrapper'));
+      const initialStat = statSync(wrapper);
+      let nextImpl: ScanSignListFn = async (path, target) =>
+        scanResult(path, { target, mode2: [OLD_CMD], mode3: [] });
+      configureSignPolicyRuntime({
+        appDataRoot: root,
+        target: TARGET,
+        expectedScannerVersion: 'test-1',
+        scanSignList: (path, target) => nextImpl(path, target),
+        retryBaseMs: 60_000,
+      });
+      bindPidSignPolicy(1, wrapper);
+      bindPidSignPolicy(2, wrapper);
+      await getSignPolicyRuntime()!.whenIdle();
+      await waitFor(
+        () =>
+          viewForPidSignPolicy(1)?.source === 'scan' && viewForPidSignPolicy(2)?.source === 'scan',
+      );
+      const frozenView = viewForPidSignPolicy(1)!;
+      const paused = pausableScanner();
+      nextImpl = paused.scan;
+
+      if (action === 'missing') {
+        rmSync(wrapper);
+      } else {
+        writeWrapper(`${wrapper}.new`, Buffer.from('BBBB-d2-wrapper'));
+        utimesSync(`${wrapper}.new`, initialStat.atime, initialStat.mtime);
+        renameSync(`${wrapper}.new`, wrapper);
+      }
+      if (action === 'rebind') bindPidSignPolicy(1, wrapper);
+      else if (action === 'newkey') bindPidSignPolicy(3, wrapper);
+      else if (action === 'prefetch') prefetchSignPolicy(wrapper);
+      else if (action === 'refresh') void refreshSignPolicyPath(wrapper);
+      else bindPidSignPolicy(1, wrapper);
+
+      // 通知返回后不经任何 await：只剩下一个微任务前的同步状态也必须已回落。
+      expect(frozenView.resolve(OLD_CMD)).toEqual({ needSign: true, mode: 2 });
+      expect(viewForPidSignPolicy(1)?.source).toBe('builtin');
+      expect(viewForPidSignPolicy(2)?.source).toBe('builtin');
+      if (action === 'newkey') expect(viewForPidSignPolicy(3)?.source).toBe('builtin');
+      const fake = fakePacketNative();
+      await sendPacket(fake.native, 1, OLD_CMD, new Uint8Array());
+      await sendPacket(fake.native, 1, BUILTIN_SINGED, new Uint8Array());
+      expect(fake.calls[0]).toMatchObject({ needSign: false, mode: 3 });
+      expect(fake.calls[1]).toMatchObject({ needSign: true, mode: 2 });
+
+      if (action === 'missing') {
+        await getSignPolicyRuntime()!.whenIdle();
+        expect(paused.calls).toHaveLength(0);
+        expect(viewForPidSignPolicy(1)?.source).toBe('builtin');
+        expect(getSignPolicyRuntime()!.getBinding('pid:1')?.lastError).toContain('不存在或不可读');
+        continue;
+      }
+      await waitFor(() => paused.calls.length === 1);
+      paused.calls[0]!.resolve(scanResult(wrapper, { mode2: [NEW_CMD], mode3: [] }));
+      await getSignPolicyRuntime()!.whenIdle();
+      await waitFor(() => viewForPidSignPolicy(1)?.source === 'scan');
+      if (action === 'newkey') {
+        expect(viewForPidSignPolicy(3)?.source).toBe('scan');
+      }
+      fake.calls.length = 0;
+      await sendPacket(fake.native, 1, NEW_CMD, new Uint8Array());
+      await sendPacket(fake.native, 1, OLD_CMD, new Uint8Array());
+      await sendPacket(fake.native, 1, BUILTIN_SINGED, new Uint8Array());
+      expect(fake.calls[0]).toMatchObject({ needSign: true, mode: 2 });
+      expect(fake.calls[1]).toMatchObject({ needSign: false, mode: 3 });
+      expect(fake.calls[2]).toMatchObject({ needSign: false, mode: 3 });
+    }
+  });
+
+  it('旧文件失败退避不串到换包后的新文件；B 原生 [FILE_CHANGED] 自动追稳定新文件', async () => {
+    const root = makeRoot();
+    const wrapper = join(root, 'wrapper.node');
+    writeWrapper(wrapper, 'AAAA-retry-d2');
+    const initialStat = statSync(wrapper);
+    let nextImpl: ScanSignListFn = async (path, target) =>
+      scanResult(path, { target, mode2: [OLD_CMD], mode3: [] });
+    configureSignPolicyRuntime({
+      appDataRoot: root,
+      target: TARGET,
+      expectedScannerVersion: 'test-1',
+      scanSignList: (path, target) => nextImpl(path, target),
+      retryBaseMs: 60_000,
+    });
+    bindPidSignPolicy(11, wrapper);
+    await getSignPolicyRuntime()!.whenIdle();
+    await waitFor(() => viewForPidSignPolicy(11)?.source === 'scan');
+    rmSync(join(root, 'sign-policy-cache.json'), { force: true });
+    nextImpl = async () => {
+      throw new Error('transient same stable file failure');
+    };
+    await refreshSignPolicyPath(wrapper, { force: true });
+    await getSignPolicyRuntime()!.whenIdle();
+    expect(getSignPolicyRuntime()!.getBinding('pid:11')?.retryAt).toBeGreaterThan(Date.now());
+    expect(getSignPolicyRuntime()!.getBinding('pid:11')?.lastError).toContain('transient');
+
+    const replacement = pausableScanner();
+    nextImpl = replacement.scan;
+    writeWrapper(`${wrapper}.new`, Buffer.from('BBBB-retry-d2'));
+    utimesSync(`${wrapper}.new`, initialStat.atime, initialStat.mtime);
+    renameSync(`${wrapper}.new`, wrapper);
+    bindPidSignPolicy(11, wrapper);
+    expect(viewForPidSignPolicy(11)?.source).toBe('builtin');
+    // 不等待旧 60 秒退避，通知后立即进入新文件后台处理。
+    await waitFor(() => replacement.calls.length === 1, 1_500);
+    const resultB = scanResult(wrapper, { mode2: [NEW_CMD], mode3: [] });
+    replacement.calls[0]!.resolve(resultB);
+    await getSignPolicyRuntime()!.whenIdle();
+    await waitFor(() => viewForPidSignPolicy(11)?.source === 'scan');
+    expect(getSignPolicyRuntime()!.getBinding('pid:11')?.lastError).toBeUndefined();
+    expect(getSignPolicyRuntime()!.getBinding('pid:11')?.retryAt).toBeUndefined();
+    expect(viewForPidSignPolicy(11)?.resolve(NEW_CMD)).toEqual({ needSign: true, mode: 2 });
+    expect(viewForPidSignPolicy(11)?.resolve(OLD_CMD)).toEqual({ needSign: false, mode: 3 });
+
+    // B N-API 风格 [FILE_CHANGED] 普通 Error 也按换包处理，自动追到稳定文件。
+    resetSignPolicyRuntimeForTests();
+    const fileChangeRoot = makeRoot();
+    const fileChangeWrapper = join(fileChangeRoot, 'wrapper.node');
+    writeWrapper(fileChangeWrapper, 'AAAA-native-change');
+    let attempts = 0;
+    const nativeStyleScanner: ScanSignListFn = async (path, target) => {
+      attempts += 1;
+      if (attempts === 1) {
+        writeWrapper(fileChangeWrapper, 'BBBB-native-change');
+        throw new Error('[FILE_CHANGED] 扫描过程中文件元数据或身份发生变化');
+      }
+      return scanResult(path, { target, mode2: [NEW_CMD], mode3: [] });
+    };
+    configureSignPolicyRuntime({
+      appDataRoot: fileChangeRoot,
+      target: TARGET,
+      expectedScannerVersion: 'test-1',
+      scanSignList: nativeStyleScanner,
+      retryBaseMs: 60_000,
+    });
+    bindPidSignPolicy(12, fileChangeWrapper);
+    await getSignPolicyRuntime()!.whenIdle();
+    await waitFor(() => viewForPidSignPolicy(12)?.source === 'scan');
+    expect(attempts).toBe(2);
+    expect(getSignPolicyRuntime()!.getBinding('pid:12')?.lastError).toBeUndefined();
+    expect(getSignPolicyRuntime()!.getBinding('pid:12')?.retryAt).toBeUndefined();
+    expect(viewForPidSignPolicy(12)?.resolve(NEW_CMD)).toEqual({ needSign: true, mode: 2 });
+  });
+
+  it('同文件在途任务共享：100 绑定/预取绑定只哈希一次只扫一次；追加消费者失败进入退避', async () => {
+    const target: SignTarget = 'win32-x64';
+    const wrapperContent = 'shared-inflight-wrapper';
+
+    // 可写目录：100 个绑定共享同一在途结果。
+    {
+      const root = makeRoot();
+      const wrapper = join(root, 'wrapper.node');
+      writeWrapper(wrapper, wrapperContent);
+      const paused = pausableScanner();
+      let digestEvents = 0;
+      const { runtime, policy } = coreRuntime(root, {
+        retryBaseMs: 60_000,
+        log: (_level, event) => {
+          if (event === 'sign-policy-observed-digest') digestEvents += 1;
+        },
+      });
+      try {
+        for (let i = 1; i <= 100; i += 1) {
+          runtime.bind(String(i), { target, wrapperPath: wrapper, scanner: paused.scan });
+        }
+        await waitFor(() => paused.calls.length === 1);
+        expect(digestEvents).toBe(1);
+        paused.calls[0]!.resolve(scanResult(wrapper, { target, mode2: [DYNAMIC_CMD], mode3: [] }));
+        await runtime.whenIdle();
+        expect(paused.spy).toHaveBeenCalledTimes(1);
+        expect(digestEvents).toBe(1);
+        for (let i = 1; i <= 100; i += 1) {
+          expect(policy.viewForSession(i).source).toBe('scan');
+        }
+      } finally {
+        runtime.dispose();
+      }
+    }
+
+    // 模拟缓存写入失败：仍共享内存结果，只扫一次。
+    {
+      const root = makeRoot();
+      const wrapper = join(root, 'wrapper.node');
+      writeWrapper(wrapper, wrapperContent);
+      const paused = pausableScanner();
+      let digestEvents = 0;
+      const { runtime, policy } = coreRuntime(root, {
+        retryBaseMs: 60_000,
+        log: (_level, event) => {
+          if (event === 'sign-policy-observed-digest') digestEvents += 1;
+        },
+      });
+      (runtime as unknown as { persistCache: () => Promise<void> }).persistCache = async () => {
+        throw new Error('synthetic cache write failure');
+      };
+      try {
+        for (let i = 1; i <= 100; i += 1) {
+          runtime.bind(String(i), { target, wrapperPath: wrapper, scanner: paused.scan });
+        }
+        await waitFor(() => paused.calls.length === 1);
+        paused.calls[0]!.resolve(scanResult(wrapper, { target, mode2: [DYNAMIC_CMD], mode3: [] }));
+        await runtime.whenIdle();
+        expect(paused.spy).toHaveBeenCalledTimes(1);
+        expect(digestEvents).toBe(1);
+        for (let i = 1; i <= 100; i += 1) {
+          expect(policy.viewForSession(i).source).toBe('scan');
+        }
+      } finally {
+        runtime.dispose();
+      }
+    }
+
+    // prefetch 后立即 bind 共享在途任务。
+    {
+      const root = makeRoot();
+      const wrapper = join(root, 'wrapper.node');
+      writeWrapper(wrapper, wrapperContent);
+      const paused = pausableScanner();
+      let digestEvents = 0;
+      const { runtime, policy } = coreRuntime(root, {
+        retryBaseMs: 60_000,
+        log: (_level, event) => {
+          if (event === 'sign-policy-observed-digest') digestEvents += 1;
+        },
+      });
+      try {
+        runtime.prefetch(wrapper, target, paused.scan);
+        runtime.bind('1', { target, wrapperPath: wrapper, scanner: paused.scan });
+        await waitFor(() => paused.calls.length === 1);
+        paused.calls[0]!.resolve(scanResult(wrapper, { target, mode2: [DYNAMIC_CMD], mode3: [] }));
+        await runtime.whenIdle();
+        expect(paused.spy).toHaveBeenCalledTimes(1);
+        expect(digestEvents).toBe(1);
+        expect(policy.viewForSession(1).source).toBe('scan');
+      } finally {
+        runtime.dispose();
+      }
+    }
+
+    // 连续追加消费者时同一稳定文件失败只进入一次退避，后续绑定不强制重跑。
+    {
+      const root = makeRoot();
+      const wrapper = join(root, 'wrapper.node');
+      writeWrapper(wrapper, wrapperContent);
+      const paused = pausableScanner();
+      let digestEvents = 0;
+      const { runtime, policy } = coreRuntime(root, {
+        retryBaseMs: 60_000,
+        log: (_level, event) => {
+          if (event === 'sign-policy-observed-digest') digestEvents += 1;
+        },
+      });
+      try {
+        runtime.bind('1', { target, wrapperPath: wrapper, scanner: paused.scan });
+        await waitFor(() => paused.calls.length === 1);
+        for (let i = 2; i <= 20; i += 1) {
+          runtime.bind(String(i), { target, wrapperPath: wrapper, scanner: paused.scan });
+        }
+        expect(paused.calls).toHaveLength(1);
+        expect(digestEvents).toBe(1);
+        paused.calls[0]!.reject(new Error('stable target failure'));
+        await runtime.whenIdle();
+        expect(paused.calls).toHaveLength(1);
+        expect(digestEvents).toBe(1);
+        const retryAt = runtime.getBinding('1')?.retryAt;
+        expect(retryAt).toBeGreaterThan(Date.now());
+        expect(policy.viewForSession(1).source).toBe('builtin');
+        for (let i = 21; i <= 30; i += 1) {
+          runtime.bind(String(i), { target, wrapperPath: wrapper, scanner: paused.scan });
+        }
+        await runtime.whenIdle();
+        expect(paused.calls).toHaveLength(1);
+        expect(digestEvents).toBe(1);
+        expect(runtime.getBinding('1')?.retryAt).toBe(retryAt);
+      } finally {
+        runtime.dispose();
+      }
+    }
   });
 });
