@@ -9,6 +9,7 @@ import type { StartupBackupProbe } from '../static_account_identity_migration';
 import { initTRPC, TRPCError } from '@trpc/server';
 import { isObservable, observable } from '@trpc/server/observable';
 import superjson from 'superjson';
+import { WebAccessError } from '@weqbot/protocol/web';
 import { networkScope } from '@weq/service/network-scope';
 import { transferRestricted } from '@weq/service/transfer-policy';
 import { withHost, logRequest, type HostBridge } from '@weq/service';
@@ -68,8 +69,8 @@ export const procedure = t.procedure.use(({ ctx, next, path, type, rawInput }) =
         } else if (ctx.authorize && webProcedureUnavailable(path, rawInput)) {
           throw new TRPCError({ code: 'FORBIDDEN', message: LOCKOUT_UNSUPPORTED_MESSAGE });
         }
-        const invoke = () =>
-          withSendOrigin(ctx.sendOrigin ?? currentSendOrigin(), () =>
+        const invoke = async () => {
+          const outcome = await withSendOrigin(ctx.sendOrigin ?? currentSendOrigin(), () =>
             networkScope.run(
               {
                 clientId: ctx.networkClientId,
@@ -79,6 +80,22 @@ export const procedure = t.procedure.use(({ ctx, next, path, type, rawInput }) =
               () => (ctx.host ? withHost(ctx.host, () => next()) : next()),
             ),
           );
+          if (
+            !outcome.ok &&
+            outcome.error.code === 'INTERNAL_SERVER_ERROR' &&
+            outcome.error.cause instanceof WebAccessError
+          ) {
+            return {
+              ...outcome,
+              error: new TRPCError({
+                code: 'FORBIDDEN',
+                message: outcome.error.cause.message,
+                cause: outcome.error.cause,
+              }),
+            };
+          }
+          return outcome;
+        };
         const run = () =>
           type === 'subscription' ? invoke() : pickedBrowserFiles.withPaths(rawInput, invoke);
         return type === 'subscription' ||
