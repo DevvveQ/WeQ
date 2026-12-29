@@ -15,11 +15,13 @@ const f = vi.hoisted(() => ({
   requestIfRunning: vi.fn(),
   history: vi.fn(),
   subscribe: vi.fn(),
+  upgradeIfIdle: vi.fn(async () => false),
 }));
 vi.mock('../src/main/qq_sync/runtime', () => ({
   qqSyncRequest: f.request,
   qqSyncRequestIfRunning: f.requestIfRunning,
   subscribeQqLive: f.subscribe,
+  upgradeQqSyncProxyIfIdle: f.upgradeIfIdle,
 }));
 vi.mock('@weqbot/protocol', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@weqbot/protocol')>()),
