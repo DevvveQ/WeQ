@@ -445,7 +445,7 @@ html[data-theme='dark'] .weq-yundong-rank-no[data-rank='3'] {
   white-space: nowrap;
 }
 
-.weq-yundong-rank-steps > span {
+.weq-yundong-rank-steps > span:last-child {
   color: var(--weq-fg-secondary);
   font-size: 11px;
   font-weight: 400;

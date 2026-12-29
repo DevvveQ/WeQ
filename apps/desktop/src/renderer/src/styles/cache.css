@@ -1814,6 +1814,10 @@ html[data-theme='dark'] .weq-avpath-error {
   color: var(--weq-fg-secondary);
 }
 
+p.weq-cache-sysemoji-progress {
+  display: block;
+}
+
 /* 「补全 N 个」——只在 QQ 资源目录缺表情时出现，靠右站位。 */
 .weq-cache-sysemoji-fill {
   margin-left: auto;

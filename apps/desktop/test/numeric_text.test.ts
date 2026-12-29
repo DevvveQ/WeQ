@@ -36,6 +36,8 @@ it('大小、百分比、时间和超长 seq 只改变数字字体，保留原�
     '90071992547409931234–90071992547409931235',
   ]);
   expect(host.querySelectorAll('.weq-number-inherit')).toHaveLength(5);
+  expect(host.childNodes).toHaveLength(1);
+  expect(host.firstElementChild?.tagName).toBe('SPAN');
 });
 
 it('无数字、空字符串和空白保持原样，文本不被当作 HTML', () => {
@@ -44,6 +46,8 @@ it('无数字、空字符串和空白保持原样，文本不被当作 HTML', ()
     expect(host.textContent).toBe(text);
     expect(host.querySelector('b')).toBeNull();
     if (!/\d/.test(text)) expect(host.querySelector('.weq-number')).toBeNull();
+    if (text === '') expect(host.childNodes).toHaveLength(0);
+    else expect(host.childNodes).toHaveLength(1);
   }
 });
 
