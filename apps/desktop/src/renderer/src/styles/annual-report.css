@@ -894,7 +894,7 @@ html[data-theme='dark'] .weq-report-year-menu {
   gap: 9px;
   min-width: 34px;
   min-height: 18px;
-  padding: 8px 4px 8px 12px;
+  padding: 8px 4px;
   border: 0;
   background: none;
   cursor: pointer;

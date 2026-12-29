@@ -11,7 +11,7 @@ const fixture = vi.hoisted(() => ({
   member: vi.fn(),
   graph: vi.fn(),
   batches: vi.fn(),
-  manifest: vi.fn(),
+  manifest: vi.fn(async (year?: number) => ({ year: year ?? 2025 })),
   page: vi.fn(),
   peers: vi.fn(),
   groups: vi.fn(),
