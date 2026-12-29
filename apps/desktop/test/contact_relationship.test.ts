@@ -296,6 +296,57 @@ it('联系人列表不显示好友关系标识，保留姓名和签名', () => {
     expect(host.textContent).toContain(text);
 });
 
+it('联系人列表中本人在线状态内联展示在签名行首，不拆出额外状态行', () => {
+  const selfContact: Contact = {
+    ...person,
+    id: 'u_self',
+    uid: 'u_self',
+    identityValue: '10000',
+    displayName: '本人账号',
+    signature: '',
+    onlineStatusObj: {
+      uid: 'u_self',
+      uin: '10000',
+      type: 10,
+      typeName: '在线',
+      subType: 0,
+      subTypeName: '',
+      displayStatus: '在线',
+    },
+  };
+  const onSelect = vi.fn();
+  const { host } = mount(
+    h(ContactList, {
+      contacts: [selfContact, { ...person, signature: '好友签名' }],
+      activeContactId: null,
+      onSelect,
+    }),
+  );
+  act(() => {
+    for (const header of host.querySelectorAll<HTMLButtonElement>('.contact-cat-header'))
+      header.click();
+  });
+  expect(host.querySelector('.weq-contact-self-status-row')).toBeNull();
+  const rows = [...host.querySelectorAll<HTMLElement>('.contact-row')];
+  expect(rows).toHaveLength(2);
+  const selfRow = rows.find((row) => row.textContent?.includes('本人账号'))!;
+  expect(selfRow.tagName).toBe('DIV');
+  expect(selfRow.getAttribute('role')).toBe('button');
+  expect(selfRow.querySelector('button button')).toBeNull();
+  const bottom = selfRow.querySelector('.contact-card-bottom')!;
+  expect(bottom.querySelector('.contact-card-status')?.textContent).toBe('[在线]');
+  expect(bottom.querySelector('.contact-card-signature')?.textContent).toBe(
+    '这个人很懒，什么都没留下',
+  );
+  act(() => selfRow.click());
+  expect(onSelect).toHaveBeenCalledTimes(1);
+  expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'u_self' }));
+  act(() => {
+    selfRow.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  expect(onSelect).toHaveBeenCalledTimes(2);
+});
+
 it('好友关系和在线状态可组合，历史联系人参与筛选，未知状态只在全部中显示', async () => {
   const friend = { ...person, displayName: '在线好友' };
   const away = { ...person, id: 'u_away', identityValue: '10002', displayName: '离开好友' };

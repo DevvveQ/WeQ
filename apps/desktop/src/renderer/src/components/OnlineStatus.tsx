@@ -11,6 +11,7 @@ import { SelfOnlineStatus } from './SelfOnlineStatus';
 import { cn } from '../lib/utils';
 import { IS_WEB } from '../lib/target.shared';
 import { useWebConnection } from '../state/webConnection';
+import type { OnlineStatusInfo } from '../im-template/template/types';
 import '../styles/online-status.css';
 
 const TYPE_ICONS: Record<number, () => React.ReactNode> = {
@@ -27,18 +28,24 @@ export function OnlineStatusIcon({
   type,
   subType = 0,
   icon,
+  iconSize = 16,
   fallback,
 }: {
   type: number;
   subType?: number;
   /** 目录里的图标文件名（`subTypeIcon`）；缺省时回退到内置映射。 */
   icon?: string;
+  iconSize?: number;
   fallback?: React.ReactNode;
 }) {
   const filename = type === 10 ? icon || SUB_ICONS[subType] : undefined;
   if (filename)
     return (
-      <img src={resourceUrl('onlinestatus', filename)} alt="" style={{ width: 16, height: 16 }} />
+      <img
+        src={resourceUrl('onlinestatus', filename)}
+        alt=""
+        style={{ width: iconSize, height: iconSize }}
+      />
     );
   if (type === 10 && subType !== 0 && fallback !== undefined) return fallback;
   return TYPE_ICONS[type]?.() ?? fallback;
@@ -70,7 +77,9 @@ export function OnlineStatus({
   className,
   refetchInterval,
   showBaseStatus = false,
+  bracketed = false,
   fallbackText,
+  fallbackStatus,
   selfUin,
   sameScreenBadge = false,
   onClick,
@@ -79,7 +88,10 @@ export function OnlineStatus({
   className?: string;
   refetchInterval?: number;
   showBaseStatus?: boolean;
+  /** 联系人列表行内紧凑形态：单图标 + `[displayStatus]`，与同列表其他好友行保持一致。 */
+  bracketed?: boolean;
   fallbackText?: string | null;
+  fallbackStatus?: OnlineStatusInfo | null;
   selfUin?: string;
   /** 私聊顶栏：同时在线时在状态后追加手机图标。 */
   sameScreenBadge?: boolean;
@@ -128,16 +140,25 @@ export function OnlineStatus({
     ) : (
       content
     );
-  if (!status || status.typeName === '未知' || (status.uid && status.uid !== uid)) {
+  const resolved =
+    status && status.typeName !== '未知' && (!status.uid || status.uid === uid)
+      ? status
+      : fallbackStatus &&
+          fallbackStatus.typeName !== '未知' &&
+          (!fallbackStatus.uid || fallbackStatus.uid === uid)
+        ? fallbackStatus
+        : null;
+  if (!resolved) {
     const fallback = fallbackText?.replace(
       /^在线[\s\u200b\ufeff\ufffc]*[-—·|]+[\s\u200b\ufeff\ufffc]*$/u,
       '在线',
     );
     if (!fallback && !showSameScreen) return null;
+    const text = bracketed && fallback ? `[${fallback}]` : fallback;
     return wrap(
       renderContent(
         <>
-          {fallback}
+          {text}
           {sameScreenNode}
         </>,
         fallback ?? undefined,
@@ -146,32 +167,62 @@ export function OnlineStatus({
     );
   }
 
+  if (bracketed) {
+    const title = resolved.displayStatus;
+    return wrap(
+      renderContent(
+        <>
+          <span className="weq-online-status-icon">
+            {resolved.type === 10 &&
+            resolved.subType === 2000 &&
+            resolved.customStatus?.faceType === 1 ? (
+              <FaceEmoji element={{ faceId: resolved.customStatus.faceId }} size={14} />
+            ) : (
+              <OnlineStatusIcon
+                type={resolved.type}
+                subType={resolved.subType}
+                icon={resolved.subTypeIcon}
+                iconSize={14}
+              />
+            )}
+          </span>
+          <span className="weq-online-status-text">[{resolved.displayStatus}]</span>
+          {sameScreenNode}
+        </>,
+        title,
+      ),
+      title,
+    );
+  }
+
   const customText =
-    status.type === 10 && status.subType === 2000 ? status.customStatus?.text?.trim() : '';
+    resolved.type === 10 && resolved.subType === 2000 ? resolved.customStatus?.text?.trim() : '';
   const withBaseStatus = showBaseStatus || Boolean(customText);
   const detail = withBaseStatus
-    ? status.statusDetail || status.subTypeName || customText || status.displayStatus
-    : status.displayStatus;
-  const hasDetail = withBaseStatus && detail !== status.typeName;
+    ? resolved.statusDetail || resolved.subTypeName || customText || resolved.displayStatus
+    : resolved.displayStatus;
+  const hasDetail = withBaseStatus && detail !== resolved.typeName;
 
-  const title = hasDetail ? `${status.typeName} - ${detail}` : status.displayStatus;
+  const title = hasDetail ? `${resolved.typeName} - ${detail}` : resolved.displayStatus;
   return wrap(
     renderContent(
       <>
         {hasDetail && (
           <span className="weq-online-status-base">
-            <OnlineStatusIcon type={status.type} />
-            <span>{status.typeName}</span>
+            <OnlineStatusIcon type={resolved.type} />
+            <span>{resolved.typeName}</span>
           </span>
         )}
         <span className="weq-online-status-icon">
-          {status.type === 10 && status.subType === 2000 && status.customStatus?.faceType === 1 ? (
-            <FaceEmoji element={{ faceId: status.customStatus.faceId }} size={16} />
+          {resolved.type === 10 &&
+          resolved.subType === 2000 &&
+          resolved.customStatus?.faceType === 1 ? (
+            <FaceEmoji element={{ faceId: resolved.customStatus.faceId }} size={16} />
           ) : (
             <OnlineStatusIcon
-              type={status.type}
-              subType={status.subType}
-              icon={status.subTypeIcon}
+              type={resolved.type}
+              subType={resolved.subType}
+              icon={resolved.subTypeIcon}
             />
           )}
         </span>

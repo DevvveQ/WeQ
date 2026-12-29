@@ -2274,11 +2274,11 @@ const EMPTY_CONTACT_OPTIONS = [] as const;
 
 type ContactRowEvents = {
   selection: ReturnType<typeof useMultiSelection<string>>['itemProps'];
-  select: (contact: Contact, event: MouseEvent<HTMLButtonElement>) => void;
-  dragStart: (contact: Contact, event: DragEvent<HTMLButtonElement>) => void;
+  select: (contact: Contact, event: MouseEvent<HTMLElement>) => void;
+  dragStart: (contact: Contact, event: DragEvent<HTMLElement>) => void;
   dragEnd: () => void;
-  menu: (contact: Contact, event: MouseEvent<HTMLButtonElement>) => void;
-  keyDown: (contact: Contact, event: KeyboardEvent<HTMLButtonElement>) => void;
+  menu: (contact: Contact, event: MouseEvent<HTMLElement>) => void;
+  keyDown: (contact: Contact, event: KeyboardEvent<HTMLElement>) => void;
 };
 
 const ContactDirectoryRow = memo(function ContactDirectoryRow({
@@ -2322,106 +2322,139 @@ const ContactDirectoryRow = memo(function ContactDirectoryRow({
   // 未重画行的捕获事件也按调用时获取最新范围、选择模式和锚点。
   const selectionId = JSON.stringify([categoryId, contact.id]);
   const sourceGroup = identityMetrics?.sourceGroup?.value || uidMetrics?.sourceGroup?.value;
-  return (
+  // 本人行内嵌可编辑在线状态触发器；为避免 button 嵌套 button，本人行改用 role="button" 容器。
+  const hasInlineSelfStatus = own && !detail;
+  const rowClassName = cn(
+    listRowClass(active, 'contact-row'),
+    'contact-cat-row',
+    selected && 'is-multiselected',
+  );
+  const rowProps = {
+    className: rowClassName,
+    'aria-pressed': selectionMode ? selected : undefined,
+    'data-weq-force-click': selectionMode ? undefined : 'profile',
+    ...events.selection(selectionId),
+    onPointerDownCapture: (event: MouseEvent<HTMLElement>) =>
+      events.selection(selectionId).onPointerDownCapture(event),
+    onClickCapture: (event: MouseEvent<HTMLElement>) =>
+      events.selection(selectionId).onClickCapture(event),
+    onContextMenuCapture: (event: MouseEvent<HTMLElement>) =>
+      events.selection(selectionId).onContextMenuCapture(event),
+    draggable,
+    onDragStart: (event: DragEvent<HTMLElement>) => events.dragStart(contact, event),
+    onDragEnd: events.dragEnd,
+    onContextMenu: (event: MouseEvent<HTMLElement>) => events.menu(contact, event),
+    onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+      if (
+        hasInlineSelfStatus &&
+        event.target === event.currentTarget &&
+        !selectionMode &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        !event.altKey &&
+        (event.key === 'Enter' || event.key === ' ')
+      ) {
+        event.preventDefault();
+        event.currentTarget.click();
+        return;
+      }
+      events.keyDown(contact, event);
+    },
+    onClick: (event: MouseEvent<HTMLElement>) => events.select(contact, event),
+  };
+  const rowContent = (
     <>
-      <button
-        className={cn(
-          listRowClass(active, 'contact-row'),
-          'contact-cat-row',
-          selected && 'is-multiselected',
-        )}
-        aria-pressed={selectionMode ? selected : undefined}
-        data-weq-force-click={selectionMode ? undefined : 'profile'}
-        {...events.selection(selectionId)}
-        onPointerDownCapture={(event) => events.selection(selectionId).onPointerDownCapture(event)}
-        onClickCapture={(event) => events.selection(selectionId).onClickCapture(event)}
-        onContextMenuCapture={(event) => events.selection(selectionId).onContextMenuCapture(event)}
-        draggable={draggable}
-        onDragStart={(event) => events.dragStart(contact, event)}
-        onDragEnd={events.dragEnd}
-        onContextMenu={(event) => events.menu(contact, event)}
-        onKeyDown={(event) => events.keyDown(contact, event)}
-        onClick={(event) => events.select(contact, event)}
-      >
-        <span className="contact-relation-avatar">
-          <Avatar
-            resolution="small"
-            name={displayUserName(contact)}
-            avatarUrl={contact.avatarUrl}
-            seed={contact.identityValue}
-          />
-          {relation ? (
-            <span
-              className="contact-relation-mark"
-              role="img"
-              aria-label={`亲密关系：${relation.label}`}
-              title={relation.label}
-            >
-              <relation.Icon size={13} aria-hidden="true" />
-            </span>
+      <span className="contact-relation-avatar">
+        <Avatar
+          resolution="small"
+          name={displayUserName(contact)}
+          avatarUrl={contact.avatarUrl}
+          seed={contact.identityValue}
+        />
+        {relation ? (
+          <span
+            className="contact-relation-mark"
+            role="img"
+            aria-label={`亲密关系：${relation.label}`}
+            title={relation.label}
+          >
+            <relation.Icon size={13} aria-hidden="true" />
+          </span>
+        ) : null}
+      </span>
+      <span className={cn('row-main', 'contact-card-main')}>
+        <span className={cn('contact-card-nickname')}>
+          <span className="row-title-text" title={title}>
+            {title}
+          </span>
+          {contact.kind === 'bot' ? (
+            <small className={cn('bot-badge')} aria-label="机器人" title="机器人">
+              <Bot size={12} strokeWidth={2.4} />
+            </small>
           ) : null}
         </span>
-        <span className={cn('row-main', 'contact-card-main')}>
-          <span className={cn('contact-card-nickname')}>
-            <span className="row-title-text" title={title}>
-              {title}
+        <span className={cn('contact-card-bottom')}>
+          {detail ? (
+            <span
+              className="contact-card-signature weq-directory-sort-detail"
+              title={detail.title ? `${detail.text}\n${detail.title}` : detail.text}
+            >
+              {detail.qqLevel === undefined ? (
+                detail.text
+              ) : (
+                <QQLevel level={detail.qqLevel} showLabel tooltipDetail={detail.title} />
+              )}
             </span>
-            {contact.kind === 'bot' ? (
-              <small className={cn('bot-badge')} aria-label="机器人" title="机器人">
-                <Bot size={12} strokeWidth={2.4} />
-              </small>
-            ) : null}
-          </span>
-          <span className={cn('contact-card-bottom')}>
-            {detail ? (
-              <span
-                className="contact-card-signature weq-directory-sort-detail"
-                title={detail.title ? `${detail.text}\n${detail.title}` : detail.text}
-              >
-                {detail.qqLevel === undefined ? (
-                  detail.text
-                ) : (
-                  <QQLevel level={detail.qqLevel} showLabel tooltipDetail={detail.title} />
-                )}
-              </span>
-            ) : (
-              <>
-                {!own && onlineStatus && onlineStatus.typeName !== '未知' ? (
-                  <span className={cn('contact-card-status')}>
-                    <ContactOnlineStatusIcon status={onlineStatus} />
-                    <span>[{onlineStatus.displayStatus}]</span>
-                  </span>
-                ) : null}
-                {contact.kind !== 'bot' &&
-                contact.identityLabel !== '设备' &&
-                categoryId !== 'special:devices' &&
-                categoryId !== 'special:bots' ? (
-                  <span className={cn('contact-card-signature')}>
-                    {contact.signature || '这个人很懒，什么都没留下'}
-                  </span>
-                ) : null}
-              </>
-            )}
-          </span>
+          ) : (
+            <>
+              {own ? (
+                <OnlineStatus
+                  uid={contact.uid || contact.id}
+                  selfUin={contact.identityValue}
+                  bracketed
+                  className={cn('contact-card-status', 'weq-contact-self-status')}
+                  fallbackStatus={onlineStatus}
+                  fallbackText={
+                    onlineStatus?.typeName !== '未知' ? onlineStatus?.displayStatus : null
+                  }
+                />
+              ) : onlineStatus && onlineStatus.typeName !== '未知' ? (
+                <span className={cn('contact-card-status')}>
+                  <ContactOnlineStatusIcon status={onlineStatus} />
+                  <span>[{onlineStatus.displayStatus}]</span>
+                </span>
+              ) : null}
+              {contact.kind !== 'bot' &&
+              contact.identityLabel !== '设备' &&
+              categoryId !== 'special:devices' &&
+              categoryId !== 'special:bots' ? (
+                <span className={cn('contact-card-signature')}>
+                  {contact.signature || '这个人很懒，什么都没留下'}
+                </span>
+              ) : null}
+            </>
+          )}
         </span>
-        {unreadCount > 0 ? (
-          <ReminderCount
-            count={unreadCount}
-            tone={muted ? 'muted' : 'notice'}
-            className="row-unread"
-          />
-        ) : null}
-      </button>
-      {own && !detail ? (
-        <div className="weq-contact-self-status-row">
-          <OnlineStatus
-            uid={contact.uid || contact.id}
-            selfUin={contact.identityValue}
-            showBaseStatus
-            fallbackText={onlineStatus?.typeName !== '未知' ? onlineStatus?.displayStatus : null}
-          />
-        </div>
+      </span>
+      {unreadCount > 0 ? (
+        <ReminderCount
+          count={unreadCount}
+          tone={muted ? 'muted' : 'notice'}
+          className="row-unread"
+        />
       ) : null}
+    </>
+  );
+  return (
+    <>
+      {hasInlineSelfStatus ? (
+        <div role="button" {...rowProps}>
+          {rowContent}
+        </div>
+      ) : (
+        <button {...rowProps}>{rowContent}</button>
+      )}
       {String(categoryId).startsWith('derived:source:') &&
       typeof sourceGroup === 'string' &&
       /^[1-9]\d*$/.test(sourceGroup) &&
@@ -3308,6 +3341,9 @@ const TYPE_ICONS: Record<number, () => JSX.Element> = {
 
 function ContactOnlineStatusIcon({ status }: { status: OnlineStatusInfo | undefined }) {
   if (!status) return null;
+  if (status.type === 10 && status.subType === 2000 && status.customStatus?.faceType === 1) {
+    return <FaceEmoji element={{ faceId: status.customStatus.faceId }} size={14} />;
+  }
   const filename = status.type === 10 && (status.subTypeIcon || SUB_ICONS[status.subType]);
   if (filename) {
     return (

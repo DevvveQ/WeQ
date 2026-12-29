@@ -124,17 +124,18 @@
 
 :is(.weq-title-online-status, .weq-mobile-online-status),
 :is(.weq-title-online-status, .weq-mobile-online-status) > .weq-online-status,
-:is(
-    .chat-status-desktop,
-    .chat-status-mobile,
-    .weq-contact-status-line,
-    .weq-contact-self-status-row
-  )
+:is(.chat-status-desktop, .chat-status-mobile, .weq-contact-status-line, .weq-contact-self-status)
   .weq-online-status {
   display: inline-flex;
   align-items: center;
   overflow: hidden;
   white-space: nowrap;
+}
+
+.weq-contact-self-status > .weq-online-status {
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
 }
 
 .chat-status-desktop .weq-online-status {
@@ -157,7 +158,7 @@
     .chat-status-desktop,
     .chat-status-mobile,
     .weq-contact-status-line,
-    .weq-contact-self-status-row
+    .weq-contact-self-status
   )
   .weq-online-status-text {
   min-width: 0;

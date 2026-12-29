@@ -682,7 +682,6 @@ describe('透明悬停面与全站同心胶囊边距一致性', () => {
       'styles/qzone.css::.weq-qzn-related-detail',
       "styles/responsive-layout.css::html[data-weq-mobile-client='true'][data-weq-layout='wide'] :where( .app-shell-root[data-weq-compact-viewport] ) .chat-pane:not( .composer-collapsed, .selection-mode, .without-composer, .has-composer-media, .has-composer-extensions, .has-composer-panel-replaces-editor ) >> & > .composer:has(> .composer-send-controls) > .composer-editor",
       'styles/search-scope.css::.weq-search-contact-groups',
-      'styles/self-online-status.css::.weq-contact-self-status-row',
       'styles/settings-navigation.css::.weq-settings-nav-heading',
       'styles/settings-services.css::.weq-rkey-settings .weq-set-about-list',
       'styles/udp-capture.css::.weq-udp-kv th',
