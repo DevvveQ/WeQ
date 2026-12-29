@@ -2,6 +2,7 @@ import { formatUnixTime } from '@weq/time';
 import { useId, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { UserPlus, UsersRound, X } from 'lucide-react';
+import { contactCardFieldHint } from '@weq/service/contact-card';
 import type {
   GroupInvitationPerson,
   GroupJoinRecordSource,
@@ -106,7 +107,7 @@ export function GroupMemberInvitationsRow({
   if (!valid) return null;
   if (query.error) {
     return (
-      <ContactRow label="邀请关系">
+      <ContactRow label="邀请关系" hint={contactCardFieldHint('groupInvitations')}>
         <AsyncFieldStatusIcon
           status="error"
           label="邀请关系"
@@ -119,7 +120,7 @@ export function GroupMemberInvitationsRow({
   }
   if (!query.data) {
     return query.isFetching ? (
-      <ContactRow label="邀请关系">
+      <ContactRow label="邀请关系" hint={contactCardFieldHint('groupInvitations')}>
         <AsyncFieldStatusIcon status="loading" label="邀请关系" />
       </ContactRow>
     ) : null;
@@ -143,6 +144,7 @@ export function GroupMemberInvitationsRow({
     <>
       <ContactRow
         label="邀请关系"
+        hint={contactCardFieldHint('groupInvitations')}
         onActivate={(button) => setAnchor((prev) => (prev === button ? null : button))}
         activateTitle="查看双向邀请与入群记录"
       >

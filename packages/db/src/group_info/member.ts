@@ -22,8 +22,8 @@
  *   64016  memberFlag              (INTEGER) - DeleteFlag (0 or NULL: active member, 1: left)
  *   64017  privilege               (INTEGER) - MemberPrivilege (1: owner, 2: admin, 0: member)
  *   64018  specialConcerned        (INTEGER) - SpecialConcerned (1: default, 2: 群内特别关注)
- *   64020  globalGroupLevel        (INTEGER) - 全局群等级 (0..11)
- *   64021  globalGroupPoint        (INTEGER) - 全局群积分
+ *   64020  globalGroupLevel        (INTEGER) - 原群魅力等级（协议名 globalGroupLevel，`0..11`，约 2022 年后停更冻结）
+ *   64021  globalGroupPoint        (INTEGER) - 原群魅力积分（协议名 globalGroupPoint，历史冻结值）
  *   64022  titleDisplay            (INTEGER) - memberTitleId，见下方说明
  *   64023  customTitle             (TEXT)    - memberSpecialTitle
  *   64024  specialTitleExpireTime  (INTEGER) - 专属头衔到期时间戳 (0 / 4294967295 永久)
@@ -152,9 +152,9 @@ export interface GroupMember {
   specialConcerned?: number;
   /** `64031`（`SpecialShield`：群内屏蔽发言）。 */
   specialShield?: number;
-  /** `64020`（`globalGroupLevel`：全局群等级 `0..11`）。 */
+  /** `64020`（`globalGroupLevel`：原群魅力等级 `0..11`，约 2022 年后停更冻结）。 */
   globalGroupLevel?: number;
-  /** `64021`（`globalGroupPoint`：全局群积分）。 */
+  /** `64021`（`globalGroupPoint`：原群魅力积分，历史冻结值）。 */
   globalGroupPoint?: number;
   /** `64024`（`specialTitleExpireTime`：专属头衔到期时间戳，`4294967295` 永久）。 */
   specialTitleExpireTime?: number;
@@ -177,6 +177,14 @@ export interface GroupMemberBotSignal {
   memberLevel: number | null;
   memberLevelNull: boolean;
   privilege: number | null;
+}
+
+/** 跨群聚合的单个账号原群魅力记录（`64020` / `64021`）。 */
+export interface GlobalGroupCharmRecord {
+  /** `64020`（`globalGroupLevel`：原群魅力等级 `0..11`，仅在有效非全零时提供）。 */
+  level?: number;
+  /** `64021`（`globalGroupPoint`：原群魅力积分，非负整数，仅在有效非全零时提供）。 */
+  point?: number;
 }
 
 /** One group-member search hit (across all groups). */
@@ -831,6 +839,127 @@ export class GroupMemberDb {
         chunk,
       );
       for (const row of rows) out.push(rowToMemberBotSignal(row, hasLevelCol));
+    }
+    return out;
+  }
+
+  /**
+   * 按 uid / uin 批量从本地 `group_member3` 汇总各账号的原群魅力（`64020`）与原群魅力积分（`64021`）。
+   * 采用单次条件扫描（`64020 > 0 OR 64021 > 0`）避免大好友数下对无索引列反复全表扫描；
+   * 同一账号按 uid / uin 归并到同一份状态，优先生效在群记录、兼容已退群缓存，并过滤负值脏数据与全零。
+   */
+  async listGlobalGroupCharmsByPeers(
+    uids: readonly string[],
+    uins: readonly bigint[],
+  ): Promise<Record<string, GlobalGroupCharmRecord>> {
+    const uidSet = new Set(uids.map((uid) => uid.trim()).filter((uid) => uid.length > 0));
+    const uinSet = new Set(uins.filter((uin) => uin > 0n).map((uin) => String(uin)));
+    if (uidSet.size === 0 && uinSet.size === 0) return {};
+    const columns = await this.getColumns();
+    const hasLevel = columns.has('64020');
+    const hasPoint = columns.has('64021');
+    if (!hasLevel && !hasPoint) return {};
+
+    const col = (id: string) => (columns.has(id) ? `"${id}"` : 'NULL');
+    const positiveFilters: string[] = [];
+    if (hasLevel) positiveFilters.push('"64020" > 0');
+    if (hasPoint) positiveFilters.push('"64021" > 0');
+
+    type MergedCharm = {
+      active: boolean;
+      level?: number;
+      point?: number;
+      keys: Set<string>;
+    };
+    const byKey = new Map<string, MergedCharm>();
+    const mergeInto = (
+      target: MergedCharm,
+      incoming: { active: boolean; level?: number; point?: number },
+    ) => {
+      if (incoming.active && !target.active) {
+        target.active = true;
+        target.level = incoming.level ?? target.level;
+        target.point = incoming.point ?? target.point;
+        return;
+      }
+      if (!incoming.active && target.active) {
+        if (target.level === undefined && incoming.level !== undefined)
+          target.level = incoming.level;
+        if (target.point === undefined && incoming.point !== undefined)
+          target.point = incoming.point;
+        return;
+      }
+      if (
+        incoming.level !== undefined &&
+        (target.level === undefined || incoming.level > target.level)
+      )
+        target.level = incoming.level;
+      if (
+        incoming.point !== undefined &&
+        (target.point === undefined || incoming.point > target.point)
+      )
+        target.point = incoming.point;
+    };
+
+    const rows = await this.qq.query(
+      `SELECT "1000","1002",${col('64020')},${col('64021')},${col('64016')}
+       FROM group_member3
+       WHERE ${positiveFilters.join(' OR ')}`,
+    );
+
+    for (const row of rows) {
+      const uid = String(row[0] ?? '').trim();
+      const rawUin = row[1] === null || row[1] === undefined ? '' : String(row[1]).trim();
+      const uin = rawUin && rawUin !== '0' ? rawUin : '';
+      const matchedUid = uid && uidSet.has(uid);
+      const matchedUin = uin && uinSet.has(uin);
+      if (!matchedUid && !matchedUin) continue;
+
+      const rawLevel = toOptionalNumber(row[2]);
+      const rawPoint = toOptionalNumber(row[3]);
+      const level =
+        rawLevel !== null && Number.isSafeInteger(rawLevel) && rawLevel >= 0 ? rawLevel : undefined;
+      const point =
+        rawPoint !== null && Number.isSafeInteger(rawPoint) && rawPoint >= 0 ? rawPoint : undefined;
+      if (!((level !== undefined && level > 0) || (point !== undefined && point > 0))) continue;
+
+      const active = row[4] === null || row[4] === undefined || Number(row[4]) === 0;
+      const rowKeys = [uid, uin].filter(Boolean);
+      const existing = [
+        ...new Set(rowKeys.map((k) => byKey.get(k)).filter(Boolean)),
+      ] as MergedCharm[];
+
+      let entry: MergedCharm;
+      if (existing.length === 0) {
+        entry = {
+          active,
+          ...(level !== undefined ? { level } : {}),
+          ...(point !== undefined ? { point } : {}),
+          keys: new Set(rowKeys),
+        };
+      } else {
+        entry = existing[0]!;
+        for (const other of existing.slice(1)) {
+          mergeInto(entry, other);
+          for (const key of other.keys) {
+            entry.keys.add(key);
+            byKey.set(key, entry);
+          }
+        }
+        mergeInto(entry, { active, level, point });
+      }
+      for (const key of rowKeys) {
+        entry.keys.add(key);
+        byKey.set(key, entry);
+      }
+    }
+
+    const out: Record<string, GlobalGroupCharmRecord> = {};
+    for (const [key, entry] of byKey) {
+      const record: GlobalGroupCharmRecord = {};
+      if (entry.level !== undefined) record.level = entry.level;
+      if (entry.point !== undefined) record.point = entry.point;
+      out[key] = record;
     }
     return out;
   }

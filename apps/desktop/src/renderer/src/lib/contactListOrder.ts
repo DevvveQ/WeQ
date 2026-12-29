@@ -16,7 +16,9 @@ export type DirectoryMetric =
   | 'lastMessageAt'
   | 'lastSpokeAt'
   | 'affinity'
-  | 'maxSeq';
+  | 'maxSeq'
+  | 'globalGroupLevel'
+  | 'globalGroupPoint';
 export type DirectoryRows = Record<
   string,
   Partial<
@@ -146,7 +148,14 @@ export function sortFriends(
   const value = (contact: Contact): string | number | null => {
     if (
       (contact.identityLabel === '设备' || contact.clone) &&
-      ['energy', 'affinity', 'lastMessageAt', 'maxSeq'].includes(sort)
+      [
+        'energy',
+        'affinity',
+        'lastMessageAt',
+        'maxSeq',
+        'globalGroupLevel',
+        'globalGroupPoint',
+      ].includes(sort)
     )
       return null;
     if (sort === 'remark') return text(contact.remark) ?? text(contact.nick);

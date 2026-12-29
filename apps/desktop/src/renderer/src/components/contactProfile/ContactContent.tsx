@@ -19,6 +19,7 @@ import {
 } from '@weqbot/protocol/profile-values';
 import {
   CONTACT_IDENTITY_BODY_FIELDS,
+  contactCardFieldHint,
   isContactIdentityBodyField,
   type ContactCardContent,
   type ContactCardSettings,
@@ -29,6 +30,7 @@ import { Avatar } from '../../im-template/template/primitives';
 import type { Contact } from '../../im-template/template/types';
 import { displayUserName } from '../../im-template/template/user';
 import { CopyButton } from '../CopyButton';
+import { FieldHintIcon } from '../FieldHintIcon';
 import { contactBirth, contactBirthdayText } from '../../lib/contactBirth';
 import { albumMediaUrl, collectionImageUrl, dressUrl, qqShowUrl } from '../../lib/resourceUrl';
 import { ShimmerImage } from '../ShimmerImage';
@@ -259,6 +261,7 @@ function useContactIdentityExtras({
     qid: showQid ? (
       <ContactRow
         label="QID"
+        hint={contactCardFieldHint('qid')}
         value={qidValue}
         number
         copyValue={qidValue ?? undefined}
@@ -268,6 +271,7 @@ function useContactIdentityExtras({
     uid: showUid ? (
       <ContactRow
         label="UID"
+        hint={contactCardFieldHint('uid')}
         value={person.uid || person.id}
         number
         copyValue={person.uid || person.id}
@@ -532,10 +536,14 @@ export function ContactIdentity({
             <div className="weq-contact-meta">
               {showNumber ? <IdentityNumber label={identityLabel} value={identity} /> : null}
               {!omitBody && showQid && person.qid ? (
-                <IdentityNumber label="QID" value={person.qid} />
+                <IdentityNumber label="QID" value={person.qid} hint={contactCardFieldHint('qid')} />
               ) : null}
               {!omitBody && showUid ? (
-                <IdentityNumber label="UID" value={person.uid || person.id} />
+                <IdentityNumber
+                  label="UID"
+                  value={person.uid || person.id}
+                  hint={contactCardFieldHint('uid')}
+                />
               ) : null}
             </div>
           ) : null}
@@ -546,7 +554,7 @@ export function ContactIdentity({
   );
 }
 
-function IdentityNumber({ label, value }: { label: string; value: string }) {
+function IdentityNumber({ label, value, hint }: { label: string; value: string; hint?: string }) {
   if (!['QQ', 'QID', 'UID'].includes(label))
     return (
       <span className="weq-contact-number">
@@ -555,7 +563,8 @@ function IdentityNumber({ label, value }: { label: string; value: string }) {
     );
   return (
     <span className="weq-contact-number">
-      {label}{' '}
+      {label}
+      <FieldHintIcon label={label} hint={hint} />{' '}
       <CopyButton
         text={value}
         className="weq-contact-value"
@@ -755,6 +764,7 @@ function EnergyRow({ person }: { person: ProfilePerson }) {
   return (
     <ContactRow
       label="QQ 能量值"
+      hint={contactCardFieldHint('energy')}
       value={typeof score === 'number' ? <NumericText>{score}</NumericText> : null}
     />
   );
@@ -1261,13 +1271,15 @@ export function ContactGroupContent({
     ) : null,
     globalGroupLevel: (
       <ContactRow
-        label="全局群等级"
+        label="原群魅力"
+        hint={contactCardFieldHint('globalGroupLevel')}
         value={globalLevel ? <NumericText>{globalLevel}</NumericText> : null}
       />
     ),
     globalGroupPoint: (
       <ContactRow
-        label="全局群积分"
+        label="原群魅力积分"
+        hint={contactCardFieldHint('globalGroupPoint')}
         value={globalPoint ? <NumericText>{globalPoint}</NumericText> : null}
       />
     ),
@@ -1665,12 +1677,14 @@ export function ContactContent({
     intimacy: (
       <ContactRow
         label="密友值"
+        hint={contactCardFieldHint('intimacy')}
         value={person.intimacy ? <NumericText>{person.intimacy}</NumericText> : null}
       />
     ),
     intimacyScore: (
       <ContactRow
         label="亲密度"
+        hint={contactCardFieldHint('intimacyScore')}
         value={person.intimacyScore ? <NumericText>{person.intimacyScore}</NumericText> : null}
       />
     ),
@@ -1733,6 +1747,7 @@ export function ContactContent({
     uid: (
       <ContactRow
         label="UID"
+        hint={contactCardFieldHint('uid')}
         value={/^u_/.test(person.uid || person.id) ? person.uid || person.id : null}
         mono
         copyValue={person.uid || person.id}

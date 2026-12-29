@@ -1,0 +1,45 @@
+/* 字段名旁的轻量问号圆圈悬停提示（资料卡与名片设置共用）。 */
+.weq-field-hint-icon {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--weq-fg-muted);
+  opacity: 0.72;
+  cursor: help;
+  transition:
+    color 120ms ease,
+    opacity 120ms ease;
+}
+
+.weq-field-hint-icon:hover,
+.weq-field-hint-icon:focus-visible {
+  color: var(--weq-fg-secondary);
+  opacity: 1;
+}
+
+.weq-field-hint-icon:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
+}
+
+.weq-field-hint-icon > svg {
+  display: block;
+  flex: none;
+}
+
+@media (any-pointer: coarse) {
+  .weq-field-hint-icon::after {
+    content: '';
+    position: absolute;
+    inset: -10px;
+  }
+}

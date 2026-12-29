@@ -167,6 +167,9 @@ export function createContactMetricsRouter(
       .query(({ input }) => resolve(input).localMaxSeqs('groups')),
     cachedProfiles: procedure.input(binding).query(({ input }) => resolve(input).cachedProfiles()),
     localJoins: procedure.input(binding).query(({ input }) => resolve(input).localJoins()),
+    localGroupCharms: procedure
+      .input(binding)
+      .query(({ input }) => resolve(input).localGroupCharms()),
     groupFriendSources: procedure
       .input(binding.extend({ groupCode: z.string().regex(/^[1-9]\d{0,14}$/) }))
       .query(({ input }) => resolve(input).groupFriendSources(input.groupCode)),

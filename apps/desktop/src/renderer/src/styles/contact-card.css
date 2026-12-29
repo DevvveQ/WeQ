@@ -1137,6 +1137,9 @@ html[data-theme='dark'] .weq-profile-dialog.weq-contact-profile-v2 {
 }
 
 .weq-contact-sort-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   flex: 1 1 auto;
   min-width: 0;
   color: var(--weq-fg-primary);

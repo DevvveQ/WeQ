@@ -114,21 +114,6 @@ html[data-theme='dark'] .weq-member-honor-badge {
   white-space: nowrap;
 }
 
-.weq-member-global-level {
-  flex: 0 0 auto;
-  padding: 0 4px;
-  border-radius: 3px;
-  background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
-  color: var(--weq-fg-secondary);
-  font-size: 10px;
-  line-height: 1.4;
-  white-space: nowrap;
-}
-
-html[data-theme='dark'] .weq-member-global-level {
-  background: color-mix(in srgb, var(--weq-fg-primary) 11%, transparent);
-}
-
 /* ---------- 双向邀请关系弹窗 ---------- */
 
 .weq-invitations-dialog {

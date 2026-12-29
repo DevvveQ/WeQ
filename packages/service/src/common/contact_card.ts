@@ -55,8 +55,8 @@ export const CONTACT_GROUP_FIELDS = [
   ['leftGroup', '退群状态', false],
   ['groupLevel', '群内等级', false],
   ['groupHonors', '群荣誉', false],
-  ['globalGroupLevel', '全局群等级', false],
-  ['globalGroupPoint', '全局群积分', false],
+  ['globalGroupLevel', '原群魅力', false],
+  ['globalGroupPoint', '原群魅力积分', false],
   ['joinedAt', '入群时间', false],
   ['groupInvitations', '邀请关系', false],
   ['lastSpeakAt', '最后群发言时间', false],
@@ -77,6 +77,27 @@ export function isContactIdentityBodyField(
 }
 export type ContactGroupField = (typeof CONTACT_GROUP_FIELDS)[number][0];
 export type ContactCardContent = ContactCardField | ContactGroupField;
+
+/**
+ * 资料卡与名片设置共用的字段说明（仅覆盖易歧义、历史遗留或有统计边界的字段）。
+ */
+export const CONTACT_CARD_FIELD_HINTS: Readonly<Partial<Record<ContactCardContent, string>>> = {
+  qid: '用户自行设置的专属 QQ ID（类似微信号），并非所有账号都已开通。',
+  uid: 'QQ NT 内部使用的唯一账号标识（u_ 开头），用于本地库与接口定位。',
+  intimacy: '手机 QQ 资料中的密友值（20070），与好友亲密关系及互动标识相关。',
+  intimacyScore: 'QQ 内部记录的亲密度分值（20083），官方主要用于搜索排序权重，与密友值不同。',
+  energy: 'QQ 互动活跃能量值，与 QQ 等级、运动步数和密友值均不同。',
+  senderNameHistory: '仅统计本机已有聊天记录中观测到过的昵称与群名片变化。',
+  clientHistory: '仅统计本机已有消息里观测到过的客户端与设备来源。',
+  globalGroupLevel:
+    'QQ 早期跨群等级（0–11 级，由多群活跃与群魅力值折算），约 2022 年后已停更冻结，新号多为 0。',
+  globalGroupPoint: '对应原群魅力的历史积分，停更后多停留在各档位门槛附近，不反映当前活跃度。',
+  groupInvitations: '仅基于本机可查到的入群灰条与系统通知，缺少历史记录时会显示未知。',
+};
+
+export function contactCardFieldHint(key: ContactCardContent): string | undefined {
+  return CONTACT_CARD_FIELD_HINTS[key];
+}
 export interface ContactCardSettings {
   visible: Record<ContactCardContent, boolean>;
   order: ContactCardField[];

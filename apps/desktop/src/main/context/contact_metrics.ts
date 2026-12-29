@@ -454,6 +454,24 @@ export class ContactDirectoryRuntime {
       this.lifetime.signal,
     );
   }
+  async localGroupCharms() {
+    return withDatabasePriority(
+      'background',
+      async () => {
+        this.assertCurrent();
+        const buddies = await this.services.profile.listBuddies();
+        this.assertCurrent();
+        const uids = buddies.map((row) => row.uid).filter(Boolean);
+        const uins = buddies.map((row) => row.uin).filter((uin) => uin > 0n);
+        if (this.selfUid) uids.push(this.selfUid);
+        if (/^[1-9]\d*$/.test(this.scope.uin)) uins.push(BigInt(this.scope.uin));
+        const charms = await this.session.groupMembers.listGlobalGroupCharmsByPeers(uids, uins);
+        this.assertCurrent();
+        return charms;
+      },
+      this.lifetime.signal,
+    );
+  }
 
   /** 进度校准不复制整份联系人指标缓存。 */
   status() {

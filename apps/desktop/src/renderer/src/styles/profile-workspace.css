@@ -347,6 +347,65 @@ html[data-theme='dark'] .weq-profile-directory-tab[aria-selected='true'] {
     color 140ms ease;
 }
 
+.weq-profile-entry-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: calc(100% + 16px);
+  min-height: 36px;
+  margin-inline: -8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.weq-profile-entry-item > .weq-profile-entry-row {
+  position: static;
+  width: auto;
+  min-height: 0;
+  margin-inline: 0;
+  padding: 0;
+  border-radius: 4px;
+}
+
+.weq-profile-entry-item > .weq-profile-entry-row::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 6px;
+}
+
+.weq-profile-entry-item > .weq-field-hint-icon {
+  position: relative;
+  z-index: 1;
+}
+
+.weq-profile-entry-chevron {
+  margin-inline-start: auto;
+  flex: none;
+  color: var(--weq-fg-muted);
+  pointer-events: none;
+  transition:
+    color 140ms ease,
+    transform 140ms ease;
+}
+
+.weq-profile-entry-item:has(.weq-profile-entry-row:hover) {
+  background: color-mix(in srgb, var(--weq-fg-primary) 5%, transparent);
+}
+
+.weq-profile-entry-item:has(.weq-profile-entry-row:hover) .weq-profile-entry-chevron {
+  color: var(--weq-fg-secondary);
+  transform: translateX(2px);
+}
+
+.weq-profile-entry-item > .weq-profile-entry-row:hover {
+  background: transparent;
+}
+
 .weq-profile-entry-row > span {
   min-width: 0;
   overflow-wrap: anywhere;

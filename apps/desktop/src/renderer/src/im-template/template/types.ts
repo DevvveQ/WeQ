@@ -142,9 +142,9 @@ export type GroupMember = User & {
   levelName?: string | null;
   /** `group_member3.64004` 群荣誉 ID 列表。 */
   honorIds?: number[];
-  /** `group_member3.64020` 全局群等级（与本群内等级区分）。 */
+  /** `group_member3.64020` 原群魅力等级（协议名 `globalGroupLevel`，与本群内等级区分）。 */
   globalGroupLevel?: number;
-  /** `group_member3.64021` 全局群积分。 */
+  /** `group_member3.64021` 原群魅力积分（协议名 `globalGroupPoint`）。 */
   globalGroupPoint?: number;
   /** `group_member3.64024` 专属头衔到期时间戳（`0` / `4294967295` 永久）。 */
   specialTitleExpireTime?: number;

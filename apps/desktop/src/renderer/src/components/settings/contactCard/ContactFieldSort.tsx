@@ -1,5 +1,6 @@
 import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { GripVertical } from 'lucide-react';
+import { FieldHintIcon } from '../../FieldHintIcon';
 
 /**
  * 名片字段排序区（唯一排序交互基线）：
@@ -13,6 +14,7 @@ export function ContactFieldSort<K extends string>({
   title,
   keys,
   labels,
+  hints,
   disabled = false,
   sortable = true,
   control,
@@ -22,6 +24,7 @@ export function ContactFieldSort<K extends string>({
   title: string;
   keys: readonly K[];
   labels: (key: K) => string;
+  hints?: (key: K) => string | undefined;
   disabled?: boolean;
   sortable?: boolean | ((key: K) => boolean);
   control: (key: K) => ReactNode;
@@ -88,7 +91,10 @@ export function ContactFieldSort<K extends string>({
             // 不参与排序的分区也保留把手位，避免各行文字左缩进不一致。
             <span className="weq-contact-sort-handle is-placeholder" aria-hidden />
           )}
-          <span className="weq-contact-sort-label">{labels(key)}</span>
+          <span className="weq-contact-sort-label">
+            <span>{labels(key)}</span>
+            <FieldHintIcon label={labels(key)} hint={hints?.(key)} />
+          </span>
           {control(key)}
         </li>
       ))}

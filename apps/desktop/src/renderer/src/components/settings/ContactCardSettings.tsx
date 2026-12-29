@@ -14,6 +14,7 @@ import {
 import {
   CONTACT_CARD_FIELDS,
   CONTACT_GROUP_FIELDS,
+  contactCardFieldHint,
   isContactIdentityBodyField,
   moveContactCardField,
   normalizeContactCard,
@@ -150,6 +151,7 @@ export function ContactCardSettings() {
                     : value.order.filter((key) => contactCardFieldGroup(key) === section.key)
                 }
                 labels={(key: ContactCardField) => cardLabels.get(key) ?? key}
+                hints={contactCardFieldHint}
                 disabled={disabled}
                 sortable={section.key === 'identity' ? isContactIdentityBodyField : true}
                 control={(key) => (
@@ -179,6 +181,7 @@ export function ContactCardSettings() {
                   title="群内资料"
                   keys={value.groupOrder}
                   labels={(key: ContactGroupField) => groupLabels.get(key) ?? key}
+                  hints={contactCardFieldHint}
                   disabled={disabled}
                   control={(key) => (
                     <Toggle

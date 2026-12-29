@@ -171,7 +171,7 @@ export function resolveCardRemarkDifference(input: {
   };
 }
 
-/** 格式化全局群等级（与本群内等级明确区分；缺省或无意义全零返回 `null`）。 */
+/** 格式化原群魅力等级（QQ 早期跨群等级 `0..11`，与本群内等级区分；缺省或无意义全零返回 `null`）。 */
 export function formatGlobalGroupLevel(
   level?: number | null,
   point?: number | null,
@@ -182,7 +182,7 @@ export function formatGlobalGroupLevel(
   return `Lv.${level}`;
 }
 
-/** 格式化全局群积分（缺省或无意义全零返回 `null`）。 */
+/** 格式化原群魅力积分（历史冻结数值；缺省、负值或无意义全零返回 `null`）。 */
 export function formatGlobalGroupPoint(
   point?: number | null,
   level?: number | null,

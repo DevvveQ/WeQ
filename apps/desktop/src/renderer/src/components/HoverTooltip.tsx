@@ -235,7 +235,7 @@ export function HoverTooltip() {
       )
         keyboardNavigation = true;
       if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof window.Element) {
-        const next = event.target.closest('[data-time-detail]');
+        const next = event.target.closest('[data-time-detail], [data-hint-trigger]');
         if (next && !next.closest('.selection-mode')) {
           event.preventDefault();
           event.stopPropagation();
@@ -254,9 +254,9 @@ export function HoverTooltip() {
       clearTimeout(touchTimer);
       consumedTouch = false;
       const element = event.target instanceof window.Element ? event.target : null;
-      const timeDetail = element?.closest('[data-time-detail]') ?? null;
-      // 保留当前已打开的时间浮层，让紧接着的 click 能将其切换关闭。
-      if (!(event.button === 0 && visible && owner && timeDetail === owner)) clear();
+      const clickTrigger = element?.closest('[data-time-detail], [data-hint-trigger]') ?? null;
+      // 保留当前已打开的点击式浮层，让紧接着的 click 能将其切换关闭。
+      if (!(event.button === 0 && visible && owner && clickTrigger === owner)) clear();
       if (event.pointerType !== 'touch' || !element?.closest('[data-hover-delay="0"] button'))
         return;
       touchStart = { x: event.clientX, y: event.clientY };
@@ -275,7 +275,9 @@ export function HoverTooltip() {
     };
     const touchClick = (event: MouseEvent): void => {
       const next =
-        event.target instanceof window.Element ? event.target.closest('[data-time-detail]') : null;
+        event.target instanceof window.Element
+          ? event.target.closest('[data-time-detail], [data-hint-trigger]')
+          : null;
       if (next && !next.closest('.selection-mode')) {
         event.preventDefault();
         event.stopImmediatePropagation();

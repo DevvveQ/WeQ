@@ -501,6 +501,11 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       id: `contact-card-${key}`,
       section: 'contact-card',
       label,
+      ...(key === 'globalGroupLevel'
+        ? { aliases: ['全局群等级'] }
+        : key === 'globalGroupPoint'
+          ? { aliases: ['全局群积分'] }
+          : {}),
       from: ['contact-card'],
     }),
   ),

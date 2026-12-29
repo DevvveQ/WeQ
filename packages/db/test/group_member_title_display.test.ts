@@ -207,4 +207,47 @@ describe('GroupMemberDb 读取 64022（头衔展示配置）', () => {
     expect(crossGroup.find((r) => r.uid === 'u_vip')?.memberLevelNull).toBe(false);
     expect(crossGroup.find((r) => r.uid === 'u_vip')?.memberLevel).toBe(12);
   });
+
+  it('listGlobalGroupCharmsByPeers 跨群聚合原群魅力与积分，验证在群优先、uid/uin 一致、过滤全零/负值与缺列旧库', async () => {
+    open(`
+      CREATE TABLE group_detail_info_ver1 ("60001" INTEGER, "60002" TEXT);
+      CREATE TABLE group_member3 (
+        "60001" INTEGER, "1000" TEXT, "1002" INTEGER,
+        "64016" INTEGER, "64020" INTEGER, "64021" INTEGER
+      );
+      INSERT INTO group_member3 VALUES
+        (100, 'u_active', 10001, 1, 10, 10020),
+        (200, 'u_active', 10001, 0, 8, 3012),
+        (100, 'u_split', 10006, 1, 6, 405),
+        (200, '', 10006, 0, 9, 6008),
+        (100, 'u_left', 10002, 1, 7, 1005),
+        (100, 'u_zero', 10003, 0, 0, 0),
+        (100, 'u_neg', 10004, 0, 11, -3),
+        (100, '', 10005, 0, 9, 6008);
+    `);
+
+    const charms = await db.listGlobalGroupCharmsByPeers(
+      ['u_active', 'u_split', 'u_left', 'u_zero', 'u_neg'],
+      [10001n, 10002n, 10003n, 10004n, 10005n, 10006n, 99999n],
+    );
+    expect(charms.u_active).toEqual({ level: 8, point: 3012 });
+    expect(charms['10001']).toEqual({ level: 8, point: 3012 });
+    expect(charms.u_split).toEqual({ level: 9, point: 6008 });
+    expect(charms['10006']).toEqual({ level: 9, point: 6008 });
+    expect(charms.u_left).toEqual({ level: 7, point: 1005 });
+    expect(charms.u_zero).toBeUndefined();
+    expect(charms['10003']).toBeUndefined();
+    expect(charms.u_neg).toEqual({ level: 11 });
+    expect(charms['10005']).toEqual({ level: 9, point: 6008 });
+    expect(charms['99999']).toBeUndefined();
+
+    // 缺 64020/64021 列的旧库安全返回空对象
+    db.close();
+    open(`
+      CREATE TABLE group_detail_info_ver1 ("60001" INTEGER, "60002" TEXT);
+      CREATE TABLE group_member3 ("60001" INTEGER, "1000" TEXT, "1002" INTEGER, "64016" INTEGER);
+      INSERT INTO group_member3 VALUES (100, 'u_old', 10001, 0);
+    `);
+    expect(await db.listGlobalGroupCharmsByPeers(['u_old'], [10001n])).toEqual({});
+  });
 });

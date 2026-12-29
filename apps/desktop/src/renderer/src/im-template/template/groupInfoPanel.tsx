@@ -61,8 +61,6 @@ import {
 import { GroupMemberActionsMenu } from '../../components/groupProfile/GroupMemberActionsMenu';
 import { RelationshipDirectoryContext } from '../../lib/contactRelationship';
 import {
-  formatGlobalGroupLevel,
-  formatGlobalGroupPoint,
   resolveCardRemarkDifference,
   resolveKnownGroupHonors,
 } from '../../../../shared/group_member_profile';
@@ -124,18 +122,11 @@ const GroupMemberRow = memo(function GroupMemberRow({
       ? `群名片：${cardRemarkDiff.card}`
       : `好友备注：${cardRemarkDiff.remark}`
     : null;
-  const globalLevel = formatGlobalGroupLevel(member.globalGroupLevel, member.globalGroupPoint);
-  const globalPoint = formatGlobalGroupPoint(member.globalGroupPoint, member.globalGroupLevel);
-  const showGlobalLevel = Boolean(globalLevel && events.sort !== 'globalGroupLevel');
-  const hasSubmeta = Boolean(nameDiffText || showGlobalLevel);
-  const globalLevelTitle = globalLevel
-    ? `全局群等级 ${globalLevel}${globalPoint ? ` · 积分 ${globalPoint}` : ''}`
-    : undefined;
+  const hasSubmeta = Boolean(nameDiffText);
   const description = [
     roleTitle,
     honors.length ? `群荣誉：${honors.map((h) => h.name).join('、')}` : '',
     nameDiffText,
-    globalLevelTitle,
     detail?.text,
   ]
     .filter(Boolean)
@@ -248,11 +239,6 @@ const GroupMemberRow = memo(function GroupMemberRow({
             {nameDiffText ? (
               <span className="weq-member-name-diff" title={nameDiffText}>
                 {nameDiffText}
-              </span>
-            ) : null}
-            {showGlobalLevel ? (
-              <span className="weq-member-global-level" title={globalLevelTitle}>
-                <NumericText>{`全局 ${globalLevel}`}</NumericText>
               </span>
             ) : null}
           </span>

@@ -11,6 +11,7 @@ import { AnimatedDetails } from '../AnimatedDetails';
 import { useId, type ReactNode } from 'react';
 import { CopyButton } from '../CopyButton';
 import { EmptyState } from '../EmptyState';
+import { FieldHintIcon } from '../FieldHintIcon';
 import { ContactFieldHistoryButton } from './ContactFieldHistory';
 import { useContactFieldHistoryAvailable } from './ContactFieldHistory.shared';
 import '../../styles/profile-workspace.css';
@@ -24,6 +25,7 @@ function isBlank(value: ReactNode): boolean {
 
 export function ContactRow({
   label,
+  hint,
   icon,
   value,
   children,
@@ -38,6 +40,8 @@ export function ContactRow({
   historyField,
 }: {
   label: string;
+  /** 字段名旁的轻量问号悬停说明（仅用于易歧义或历史字段）。 */
+  hint?: string | null;
   /** label 前的小图标，与设置页 SectionHeader 的图标语言一致；不是每行都需要。 */
   icon?: ReactNode;
   /** 纯文本值（与 children 二选一）。 */
@@ -101,6 +105,7 @@ export function ContactRow({
           </span>
         ) : null}
         {label}
+        <FieldHintIcon label={label} hint={hint} />
         <ContactFieldHistoryButton label={label} field={historyField} />
       </span>
       <div

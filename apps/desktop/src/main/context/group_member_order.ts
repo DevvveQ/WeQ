@@ -178,7 +178,7 @@ function orderDetail(
         : sort === 'memberLevel'
           ? `Lv${value}`
           : sort === 'globalGroupLevel'
-            ? `全局 Lv${value}`
+            ? `原群魅力 Lv.${value}`
             : sort === 'globalGroupPoint'
               ? `${numbers.format(value)} 积分`
               : numbers.format(value)

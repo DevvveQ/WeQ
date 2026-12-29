@@ -329,7 +329,7 @@ describe('群成员资料共享解析规则（荣誉枚举、autoRemark 回落�
     expect(formatGlobalGroupPoint(3028, 8)).toBe('3,028');
   });
 
-  it('群成员列表排序支持全局群等级与全局群积分，并与群内等级区分文案', async () => {
+  it('群成员列表排序支持原群魅力与原群魅力积分，并与群内等级区分文案', async () => {
     const members: DbGroupMember[] = [
       {
         groupCode: 42n,
@@ -384,8 +384,8 @@ describe('群成员资料共享解析规则（荣誉枚举、autoRemark 回落�
       offset: 0,
     });
     expect(byGlobalLevel.members.map((m) => [m.member.uid, m.sortDetail])).toEqual([
-      ['u_a', { text: '全局 Lv9' }],
-      ['u_b', { text: '全局 Lv3' }],
+      ['u_a', { text: '原群魅力 Lv.9' }],
+      ['u_b', { text: '原群魅力 Lv.3' }],
     ]);
 
     const byGlobalPoint = await listOrderedGroupMembers(services, {
@@ -405,7 +405,7 @@ describe('群成员资料共享解析规则（荣誉枚举、autoRemark 回落�
 });
 
 describe('资料卡、成员列表与群管理邀请关系 UI 组件', () => {
-  it('ContactGroupContent 清晰区分群内等级与全局群等级/积分、展示群荣誉、有限头衔期限、备注差异与双向邀请弹窗', async () => {
+  it('ContactGroupContent 清晰区分群内等级与原群魅力/积分、带问号悬停说明、展示群荣誉、有限头衔期限、备注差异与双向邀请弹窗', async () => {
     const host = document.createElement('div');
     document.body.append(host);
     const root = createRoot(host);
@@ -475,10 +475,18 @@ describe('资料卡、成员列表与群管理邀请关系 UI 组件', () => {
     await flush();
     expect(host.textContent).toContain('群内等级');
     expect(host.textContent).toContain('Lv.42 活跃达人');
-    expect(host.textContent).toContain('全局群等级');
+    expect(host.textContent).toContain('原群魅力');
     expect(host.textContent).toContain('Lv.9');
-    expect(host.textContent).toContain('全局群积分');
+    expect(host.textContent).toContain('原群魅力积分');
     expect(host.textContent).toContain('4,520');
+    const hintIcons = [...host.querySelectorAll('.weq-field-hint-icon')];
+    expect(hintIcons.length).toBeGreaterThanOrEqual(3);
+    expect(hintIcons.some((n) => n.getAttribute('title')?.includes('2022 年后已停更冻结'))).toBe(
+      true,
+    );
+    expect(hintIcons.some((n) => n.getAttribute('title')?.includes('入群灰条与系统通知'))).toBe(
+      true,
+    );
     expect(host.textContent).toContain('龙王');
     expect(host.textContent).toContain('群聊炽焰');
     expect(host.textContent).toContain('好友备注：老同学备注');
@@ -513,7 +521,7 @@ describe('资料卡、成员列表与群管理邀请关系 UI 组件', () => {
     expect(dialog.textContent).toContain('共邀请 2 次');
   });
 
-  it('GroupInfoPanel 成员列表展示群荣誉、名片与备注差异及全局等级，且不污染主 .member-badge 与 autoRemark 昵称回落', () => {
+  it('GroupInfoPanel 成员列表展示群荣誉、名片与备注差异，不常驻露出原群魅力，且不污染主 .member-badge 与 autoRemark 昵称回落', () => {
     const host = document.createElement('div');
     document.body.append(host);
     const root = createRoot(host);
@@ -585,14 +593,14 @@ describe('资料卡、成员列表与群管理邀请关系 UI 组件', () => {
 
     const rows = [...host.querySelectorAll('.group-info-member-row')];
     expect(rows).toHaveLength(2);
-    // 第一行：展示前 2 个荣誉 + +1、好友备注差异、全局等级，且 .member-badge 仅保留群内徽标
+    // 第一行：展示前 2 个荣誉 + +1、好友备注差异，不常驻露出原群魅力，且 .member-badge 仅保留群内徽标
     expect(
       [...rows[0]!.querySelectorAll('.weq-member-honor-badge')].map((n) => n.textContent),
     ).toEqual(['龙王', '群聊之火', '+1']);
     expect(rows[0]!.querySelector('.weq-member-name-diff')?.textContent).toBe(
       '好友备注：好友备注甲',
     );
-    expect(rows[0]!.querySelector('.weq-member-global-level')?.textContent).toBe('全局 Lv.8');
+    expect(rows[0]!.querySelector('.weq-member-global-level')).toBeNull();
     expect([...rows[0]!.querySelectorAll('.member-badge')].map((n) => n.textContent)).toEqual([
       'Lv30',
     ]);

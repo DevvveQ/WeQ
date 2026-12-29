@@ -54,6 +54,9 @@ export function useContactDirectoryOrder(
         return;
       }
       void utils.account.contactMetrics.snapshot.invalidate(binding);
+      if (event.base || event.relationGraph) {
+        void utils.account.contactMetrics.localGroupCharms.invalidate(binding);
+      }
       if (event.base) {
         void utils.account.contactMetrics.localJoins.invalidate(binding);
         void utils.account.listProfiles.invalidate();
@@ -97,6 +100,9 @@ export function useContactDirectoryOrder(
   const activity = useQQReadActivity(enabled && !freeze, { onlineOnly: false });
   const needsTimes = ['lastMessageAt', 'lastSpokeAt'].includes(preferences.sort);
   const needsMaxSeq = preferences.sort === 'maxSeq';
+  const needsGroupCharm =
+    kind === 'friends' &&
+    (preferences.sort === 'globalGroupLevel' || preferences.sort === 'globalGroupPoint');
   const seeds = useMemo<DirectoryRows>(
     () => (needsTimes ? seedTimes() : EMPTY_ROWS),
     [needsTimes, seedTimes],
@@ -149,8 +155,18 @@ export function useContactDirectoryOrder(
     keepPreviousData: false,
     staleTime: 5000,
   });
+  const groupCharms = trpc.account.contactMetrics.localGroupCharms.useQuery(binding, {
+    enabled: activity.enabled && needsGroupCharm,
+    keepPreviousData: false,
+    staleTime: 5000,
+  });
   const projectedRows = useMemo<DirectoryRows>(() => {
-    if (!needsTimes && !needsMaxSeq && !['affinity', 'joinedAt'].includes(preferences.sort))
+    if (
+      !needsTimes &&
+      !needsMaxSeq &&
+      !needsGroupCharm &&
+      !['affinity', 'joinedAt'].includes(preferences.sort)
+    )
       return snapshot.data?.rows ?? EMPTY_ROWS;
     const rows: DirectoryRows = { ...(snapshot.data?.rows ?? EMPTY_ROWS) };
     if (needsTimes)
@@ -218,6 +234,42 @@ export function useContactDirectoryOrder(
         };
       }
     }
+    if (needsGroupCharm && (groupCharms.data || groupCharms.error)) {
+      const state = groupCharms.error ? ('failed' as const) : ('ready' as const);
+      for (const aliases of entities) {
+        const validAliases = aliases.filter((alias) => {
+          if (!alias.startsWith('friend:')) return false;
+          return alias.slice('friend:'.length).trim().length > 0;
+        });
+        let charm: { level?: number; point?: number } | undefined;
+        if (groupCharms.data) {
+          for (const alias of validAliases) {
+            const hit = groupCharms.data[alias.slice('friend:'.length).trim()];
+            if (hit) {
+              charm = hit;
+              break;
+            }
+          }
+        }
+        for (const alias of validAliases) {
+          rows[alias] = {
+            ...rows[alias],
+            globalGroupLevel: {
+              value: charm?.level,
+              state,
+              error: groupCharms.error?.message,
+              attemptedAt: 0,
+            },
+            globalGroupPoint: {
+              value: charm?.point,
+              state,
+              error: groupCharms.error?.message,
+              attemptedAt: 0,
+            },
+          };
+        }
+      }
+    }
     if (kind === 'friends' && preferences.sort === 'affinity')
       for (const profile of profiles.data ?? [])
         rows[`friend:${profile.uid}`] = {
@@ -239,6 +291,9 @@ export function useContactDirectoryOrder(
     needsMaxSeq,
     maxSeqs.data,
     maxSeqs.error,
+    needsGroupCharm,
+    groupCharms.data,
+    groupCharms.error,
     profiles.data,
     joins.data,
     kind,
@@ -306,11 +361,13 @@ export function useContactDirectoryOrder(
         ? times.error?.message
         : needsMaxSeq
           ? maxSeqs.error?.message
-          : preferences.sort === 'affinity'
-            ? profiles.error?.message
-            : preferences.sort === 'joinedAt'
-              ? joins.error?.message
-              : undefined),
+          : needsGroupCharm
+            ? groupCharms.error?.message
+            : preferences.sort === 'affinity'
+              ? profiles.error?.message
+              : preferences.sort === 'joinedAt'
+                ? joins.error?.message
+                : undefined),
     progress: snapshot.data?.progress,
     needsOnline,
     refreshRequest: refreshRequest?.scope === storageKey ? refreshRequest : null,
