@@ -33,6 +33,7 @@ import {
   Image as ImageIcon,
   Loader2,
   Shirt,
+  Sparkles,
   RotateCcw,
   Trash2,
   User,
@@ -58,6 +59,7 @@ import { useRemoteImagePreference } from '../../lib/remoteWebStartup';
 import { groupStorageEntries, mergeStorageEntries } from '../../lib/storage-entries';
 import '../../styles/storage-management.css';
 import { QqShowSettings } from './QqShowSettings';
+import { ProfileDecorationsSettings } from './ProfileDecorationsSettings';
 import { PreviewOriginalSettings } from './PreviewOriginalSettings';
 import { BadgeSettingRow } from './UnreadBadgeSettings';
 import { ChatImageCacheSettings, ChatMessagePrewarmSettings } from './ChatImageCacheSettings';
@@ -658,6 +660,15 @@ export function GlobalSettingsSection({
       {section === 'network' && (
         <Card title="QQ 秀缓存" icon={<Shirt size={15} strokeWidth={1.8} />} resetId="qqshow-cache">
           <QqShowSettings cacheOnly />
+        </Card>
+      )}
+      {section === 'network' && (
+        <Card
+          title="装扮与会员徽章"
+          icon={<Sparkles size={15} strokeWidth={1.8} />}
+          resetId="profile-decorations"
+        >
+          <ProfileDecorationsSettings />
         </Card>
       )}
       {section === 'network' && (

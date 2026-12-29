@@ -139,6 +139,7 @@ import {
   accountRetired,
   backgroundProfileReadAllowed,
   fullModeAllowed,
+  profileOnlineReadAllowed,
   retireFullModeSource,
 } from './full_mode';
 import { resolveSignerWrapper } from './signer_target';
@@ -2019,6 +2020,12 @@ export interface AppContext {
   ensureOnlineCredentials(): Promise<void>;
   /** 同步落盘当前账号在线发包序号水位（供应用退出清理路径调用）。 */
   flushPacketSequence(): void;
+  /** 手动按需刷新当前账号的本人装扮快照与会员徽章。 */
+  refreshProfileDecorations(): Promise<{
+    homeDressUpdated: boolean;
+    vipUpdated: boolean;
+    homeDressSkipped: boolean;
+  }>;
   /**
    * Transcribe a SILK file on disk with the globally selected model. Account
    * independent (the model is a global setting), so callers that already have a
@@ -2090,6 +2097,13 @@ function unavailableContext(nativeError: NativeInitError | null, reason: string)
     },
     flushPacketSequence(): void {
       /* no account monitor */
+    },
+    async refreshProfileDecorations(): Promise<{
+      homeDressUpdated: boolean;
+      vipUpdated: boolean;
+      homeDressSkipped: boolean;
+    }> {
+      throw new Error(reason);
     },
     transcribeSilk(): Promise<TranscribeSilkResult> {
       return Promise.resolve({ ok: false, error: reason });
@@ -3989,6 +4003,12 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         webQuery.credentialProvider,
         {
           autoHomeDress: () => backgroundProfileReadAllowed(this, session),
+          onHomeDressUpdated: () => {
+            if (this.account === session) {
+              accountEventBus.emit('homeDressChanged', { at: Date.now() });
+              emitDressChanged();
+            }
+          },
           cooldownStore: autoOnlineCooldown,
           stabilityWindowMs: DEFAULT_STARTUP_STABILITY_WINDOW_MS,
           circuitBreaker: autoOnlineBreaker,
@@ -4023,7 +4043,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           return () => accountEventBus.off('onlineCredentialsReady', handler);
         },
         () => accountEventBus.emit('vipChanged', { at: Date.now() }),
-        () => this.account === session,
+        () => profileOnlineReadAllowed(this, session),
         webQuery.credentialProvider,
         {
           autoRefresh: () => backgroundProfileReadAllowed(this, session),
@@ -5279,7 +5299,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           return () => accountEventBus.off('onlineCredentialsReady', handler);
         },
         () => accountEventBus.emit('vipChanged', { at: Date.now() }),
-        () => this.account === session,
+        () => profileOnlineReadAllowed(this, session),
         webQuery.credentialProvider,
         {
           autoRefresh: () => backgroundProfileReadAllowed(this, session),
@@ -5648,6 +5668,26 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
     flushPacketSequence(): void {
       state.accountMonitor?.flushPacketSequence();
     },
+    async refreshProfileDecorations(): Promise<{
+      homeDressUpdated: boolean;
+      vipUpdated: boolean;
+      homeDressSkipped: boolean;
+    }> {
+      const session = this.account;
+      if (!session) throw new Error('请先打开账号。');
+      if (isStartupSafeMode()) throw new Error('安全模式下暂停在线同步，请正常重启后重试。');
+      if (!profileOnlineReadAllowed(this, session)) {
+        throw new Error('当前 QQ 能力档位未启用在线能力，无法同步装扮和会员徽章。');
+      }
+      const homeDressSkipped = this.accountIsStatic;
+      const [homeDressUpdated, vipUpdated] = await Promise.all([
+        homeDressSkipped
+          ? Promise.resolve(false)
+          : (state.accountMonitor?.refreshHomeDressNow() ?? Promise.resolve(false)),
+        state.vipBadge?.refreshNow() ?? Promise.resolve(false),
+      ]);
+      return { homeDressUpdated, vipUpdated, homeDressSkipped };
+    },
   };
 
   let onlineEnabled = userConfig.getSetting('autoAttachQq');
@@ -5697,11 +5737,16 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         !userConfig.getSetting('showChatQqShow')
       )
         ctx.services?.qqShow.cancelChatReads();
-      if (!change || change.fields.includes('profileDecorationsAutoRefresh')) {
+      if (
+        !change ||
+        change.fields.includes('profileDecorationsAutoRefresh') ||
+        change.fields.includes('ptLoginCredentialsEnabled')
+      ) {
         const enabled = userConfig.getSetting('profileDecorationsAutoRefresh');
-        if (enabled !== autoRefreshDecorations) {
-          autoRefreshDecorations = enabled;
-          if (!enabled) state.accountMonitor?.cancelHomeDressRefresh();
+        const toggleChanged = enabled !== autoRefreshDecorations;
+        if (toggleChanged) autoRefreshDecorations = enabled;
+        if (toggleChanged || !change || change.fields.includes('ptLoginCredentialsEnabled')) {
+          state.accountMonitor?.autoHomeDressChanged(enabled);
           state.vipBadge?.autoRefreshChanged(enabled);
         }
       }

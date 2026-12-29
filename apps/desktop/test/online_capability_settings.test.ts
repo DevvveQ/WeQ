@@ -48,7 +48,6 @@ const mock = vi.hoisted(() => ({
   queryOptions: vi.fn(),
   save: vi.fn(),
   saveMode: vi.fn(),
-  decorations: vi.fn(),
   restartProxy: vi.fn(),
   platform: 'linux',
   sip: false,
@@ -91,11 +90,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
           return (options?: { onSuccess?: () => unknown; onSettled?: () => unknown }) => ({
             mutateAsync: path.at(-1) === 'setQqCapabilityMode' ? mock.saveMode : mock.save,
             reset: () => {},
-            mutate: (input?: { enabled: boolean }) => {
-              if (path.at(-1) === 'setProfileDecorationsAutoRefresh' && input) {
-                mock.decorations(input);
-                mock.settings.profileDecorationsAutoRefresh = input.enabled;
-              }
+            mutate: () => {
               if (path.at(-1) === 'restartQqClientSyncProxy') {
                 mock.restartProxy();
               }
@@ -133,7 +128,6 @@ beforeEach(() => {
     mock.settings = { ...mock.settings, qqStatusIndicatorEnabled: enabled };
   });
   mock.error.mockClear();
-  mock.decorations.mockClear();
   mock.restartProxy.mockClear();
   mock.saveMode.mockReset().mockImplementation(async ({ mode }: { mode: QqCapabilityMode }) => {
     mock.settings = { ...mock.settings, qqCapabilityMode: mode };
@@ -263,22 +257,11 @@ it('状态提醒页一个开关同时控制窗口提示，保存失败还原', a
   expect(mock.error).toHaveBeenCalledWith('保存失败', '合成写入失败');
 });
 
-it.each(['local', 'complete'] as const)('后台装扮和会员更新独立于 %s 能力档位', (mode) => {
-  mock.settings.qqCapabilityMode = mode;
-  const { host, render } = mount();
-  const switcher = () =>
-    host.querySelector<HTMLButtonElement>(
-      '[data-setting-id="profile-decorations-auto-refresh"] [role="switch"]',
-    )!;
-  expect(switcher().getAttribute('aria-checked')).toBe('false');
-  act(() => switcher().click());
-  render();
-  expect(mock.decorations).toHaveBeenLastCalledWith({ enabled: true });
-  expect(switcher().getAttribute('aria-checked')).toBe('true');
-  act(() => switcher().click());
-  render();
-  expect(mock.decorations).toHaveBeenLastCalledWith({ enabled: false });
-  expect(switcher().getAttribute('aria-checked')).toBe('false');
-  expect(mock.saveMode).not.toHaveBeenCalled();
-  expect(mock.settings.qqCapabilityMode).toBe(mode);
-});
+it.each(['local', 'complete'] as const)(
+  '能力档位页不再挂载后台装扮和会员更新开关（%s）',
+  (mode) => {
+    mock.settings.qqCapabilityMode = mode;
+    const { host } = mount();
+    expect(host.querySelector('[data-setting-id="profile-decorations-auto-refresh"]')).toBeNull();
+  },
+);

@@ -206,6 +206,7 @@ function SelfPendantProvider({
   accountOpen: boolean;
   children: ReactNode;
 }): ReactElement {
+  const utils = trpc.useUtils();
   const settings = trpc.bootstrap.getSettings.useQuery(undefined, {
     refetchOnWindowFocus: false,
     staleTime: 60_000,
@@ -214,6 +215,12 @@ function SelfPendantProvider({
     enabled: accountOpen,
     refetchOnWindowFocus: false,
     staleTime: 60_000,
+  });
+  trpc.account.onHomeDressChanged.useSubscription(undefined, {
+    enabled: accountOpen,
+    onData: () => {
+      void utils.account.getHomeDress.invalidate();
+    },
   });
   const enabled = usePreferenceValue('showAvatarPendant', settings.data?.showAvatarPendant);
   const url = enabled ? dressUrl(dress.data?.widgetUrl ?? '') : '';

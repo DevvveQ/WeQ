@@ -88,6 +88,12 @@ export const APP_SETTING_FIELDS = (
     ['message-content', 'showAvatarPendant', 'avatar-pendant', '头像挂件'],
     ['message-content', 'showChatQqShow', 'chat-qqshow', 'QQ 秀头像'],
     ['qqshow-cache', 'qqShowCacheMinutes', 'chat-qqshow-days', 'QQ 秀缓存有效期'],
+    [
+      'profile-decorations',
+      'profileDecorationsAutoRefresh',
+      'profile-decorations-auto-refresh',
+      '自动更新装扮和会员徽章',
+    ],
     ['message-content', 'showMsgDecoration', 'message-bubble', '消息装饰'],
     ['message-content', 'showMessageBubble', 'message-bubble', '消息气泡'],
     ['message-content', 'showMessageFont', 'message-font', '消息字体'],
@@ -111,12 +117,6 @@ export const APP_SETTING_FIELDS = (
     ['realtime', 'realtimeEnabled', 'realtime-enabled', '启用数据库监听'],
     ['attach', 'qqCapabilityMode', 'auto-full-mode', 'QQ 能力档位'],
     ['attach', 'ptLoginCredentialsEnabled', 'pt-login-credentials', '低档位 pt_login 凭据'],
-    [
-      'attach',
-      'profileDecorationsAutoRefresh',
-      'profile-decorations-auto-refresh',
-      '自动更新装扮和会员徽章',
-    ],
     ['qq-signing', 'qqSigningMode', 'qq-signing-mode', '签名方式'],
     [
       'qq-status-reminders',

@@ -4,6 +4,7 @@ import {
   assertFullModeSource,
   backgroundProfileReadAllowed,
   fullModeAllowed,
+  profileOnlineReadAllowed,
   retireFullModeSource,
 } from '../src/main/context/full_mode';
 
@@ -59,15 +60,18 @@ it('账号清理等待期间旧指针尚未替换，自动策略也不能继续�
   expect(fullModeAllowed(f.host)).toBe(true);
 });
 
-it('后台资料跟随当前来源的在线设置，未启用、退出及同号换源均停止', () => {
+it('后台与手动资料读取共用在线权限边界，未启用、退出及同号换源均停止', () => {
   const f = fixture();
+  expect(profileOnlineReadAllowed(f.host, f.account)).toBe(false);
   expect(backgroundProfileReadAllowed(f.host, f.account)).toBe(false);
   f.auto(true);
+  expect(profileOnlineReadAllowed(f.host, f.account)).toBe(true);
   expect(backgroundProfileReadAllowed(f.host, f.account)).toBe(false);
   f.host.bootstrap.userConfig.getSettings = () => ({
     autoAttachQq: true,
     profileDecorationsAutoRefresh: true,
   });
+  expect(profileOnlineReadAllowed(f.host, f.account)).toBe(true);
   expect(backgroundProfileReadAllowed(f.host, f.account)).toBe(true);
   f.auto(false);
   let allowed = false;
@@ -77,12 +81,16 @@ it('后台资料跟随当前来源的在线设置，未启用、退出及同号�
     ptLoginCredentialsEnabled: allowed,
     profileDecorationsAutoRefresh: true,
   });
+  expect(profileOnlineReadAllowed(f.host, f.account)).toBe(false);
   expect(backgroundProfileReadAllowed(f.host, f.account)).toBe(false);
   allowed = true;
+  expect(profileOnlineReadAllowed(f.host, f.account)).toBe(true);
   expect(backgroundProfileReadAllowed(f.host, f.account)).toBe(true);
   f.host.account = { ...f.account };
+  expect(profileOnlineReadAllowed(f.host, f.account)).toBe(false);
   expect(backgroundProfileReadAllowed(f.host, f.account)).toBe(false);
   f.host.account = f.account;
   retireFullModeSource(f.host);
+  expect(profileOnlineReadAllowed(f.host, f.account)).toBe(false);
   expect(backgroundProfileReadAllowed(f.host, f.account)).toBe(false);
 });

@@ -96,6 +96,8 @@ export interface AccountMonitorOptions {
   stabilityWindowMs?: number;
   circuitBreaker?: AutoOnlineCircuitBreaker;
   onOnlineChanged?: (online: boolean, pid: number | null) => void;
+  /** 写入最新 `homeDress` 快照后触发（自动与手动均触发，用于推送界面刷新）。 */
+  onHomeDressUpdated?: (dress: HomeDressSnapshot) => void;
   /**
    * 是否在启动采集阶段自动拉取首页装扮快照（手 Q Dalvik CGI `self-dress`）。
    * 默认 `false`：禁止开机齐射硬编码 Android 指纹，改为按需触发。
@@ -169,19 +171,108 @@ export class AccountMonitorService {
   private readonly stabilityWindowMs: number;
   private readonly circuitBreaker?: AutoOnlineCircuitBreaker;
   private readonly onOnlineChanged?: (online: boolean, pid: number | null) => void;
+  private readonly onHomeDressUpdated?: (dress: HomeDressSnapshot) => void;
   private readonly homeDressEnabled: () => boolean;
   private homeDressRevision = 0;
+  private homeDressManualInflight: Promise<boolean> | null = null;
   private get autoHomeDress(): boolean {
     return this.homeDressEnabled();
   }
 
+  private resolveHomeDressPid(): number | null {
+    const readyPid = this.credentialsReadyPid;
+    if (readyPid) return readyPid;
+    const record = this.accountConfig.getRecord();
+    if (
+      this.shouldTryPtLoginCredentials() &&
+      this.attachedPid !== null &&
+      record?.qqOnline &&
+      record.qqPid === this.attachedPid
+    ) {
+      return this.attachedPid;
+    }
+    return null;
+  }
+
   /** 用户关闭自动装扮时，取消仍在排队的任务并丢弃在途结果。 */
   cancelHomeDressRefresh(): void {
+    this.autoHomeDressChanged(false);
+  }
+
+  /** 响应「自动更新装扮和会员徽章」开关切换；已在线开启时立即按 7 天缓存与冷却补排。 */
+  autoHomeDressChanged(enabled: boolean): void {
+    if (this.stopped) return;
     this.homeDressRevision++;
-    // 尚未发出的任务允许重新排队。在途或已完成的读取仍按每个进程一次计算。
     if (this.stabilityScheduler.has(HOME_DRESS_COOLDOWN_TASK)) {
       this.stabilityScheduler.cancel(HOME_DRESS_COOLDOWN_TASK);
       this.homeDressHarvestedPid = null;
+    }
+    if (!enabled || !this.autoHomeDress) return;
+    const pid = this.resolveHomeDressPid();
+    if (!pid || this.homeDressHarvestedPid === pid) return;
+    this.scheduleHomeDress(pid, this.generation, this.accountConfig.getRecord());
+  }
+
+  /** 按需手动刷新一次本人装扮快照（走 `'user'` 来源，不受自动更新开关与 7 天缓存限制）。 */
+  async refreshHomeDressNow(): Promise<boolean> {
+    if (this.stopped || !(this.shouldAutoAttach() || this.shouldTryPtLoginCredentials())) {
+      return false;
+    }
+    if (this.homeDressManualInflight) return this.homeDressManualInflight;
+    const pid = this.resolveHomeDressPid() ?? 0;
+    const seed = this.accountConfig.getRecord()?.loginPskey?.['vip.qq.com'];
+    if (!pid && !seed) return false;
+    const generation = this.generation;
+    const onlineGeneration = this.accountConfig.onlineGeneration;
+    const current = () =>
+      !this.stopped &&
+      (this.shouldAutoAttach() || this.shouldTryPtLoginCredentials()) &&
+      generation === this.generation &&
+      onlineGeneration === this.accountConfig.onlineGeneration &&
+      (pid === 0 || this.resolveHomeDressPid() === pid);
+    const task = (async (): Promise<boolean> => {
+      try {
+        const dress = await runWithOnlineRequestOrigin('user', () =>
+          fetchHomeDress(
+            this.nt,
+            this.session,
+            pid,
+            this.accountConfig.getRecord()?.loginPskey,
+            (domain) => {
+              if (current()) this.accountConfig.clearLoginPskey(domain);
+            },
+            this.webCredentialProvider,
+            { generation: onlineGeneration, current },
+          ),
+        );
+        if (!current()) return false;
+        this.stabilityScheduler.cancel(HOME_DRESS_COOLDOWN_TASK);
+        this.accountConfig.setHomeDress(dress, Date.now(), pid > 0 ? pid : undefined);
+        if (pid > 0) {
+          this.cooldownStore?.record(pid, HOME_DRESS_COOLDOWN_TASK);
+          this.homeDressHarvestedPid = pid;
+        }
+        this.onHomeDressUpdated?.(dress);
+        this.homeDressSynced = true;
+        await this.onHomeDress?.(dress);
+        return true;
+      } catch (error) {
+        if (!current()) return false;
+        this.logger.warn('manual home dress fetch failed (non-fatal)', {
+          event: 'home-dress-manual-fetch-failed',
+          pid,
+          ...logErrorContext(error),
+        });
+        return false;
+      } finally {
+        if (pid > 0 && this.isCurrent(generation, pid)) this.persistPacketSequence(pid);
+      }
+    })();
+    this.homeDressManualInflight = task;
+    try {
+      return await task;
+    } finally {
+      if (this.homeDressManualInflight === task) this.homeDressManualInflight = null;
     }
   }
   private readonly stabilityScheduler: StabilityWindowScheduler;
@@ -227,6 +318,7 @@ export class AccountMonitorService {
         : 0;
     this.circuitBreaker = options?.circuitBreaker;
     this.onOnlineChanged = options?.onOnlineChanged;
+    this.onHomeDressUpdated = options?.onHomeDressUpdated;
     const autoHomeDress = options?.autoHomeDress;
     this.homeDressEnabled =
       typeof autoHomeDress === 'function' ? autoHomeDress : () => autoHomeDress === true;
@@ -514,6 +606,7 @@ export class AccountMonitorService {
     this.credentialErrorState = null;
     this.ptLoginCredentialAttempt = null;
     this.homeDressHarvestedPid = null;
+    this.homeDressManualInflight = null;
     this.packetSequenceResumedPid = null;
     this.lastPersistedPacketSequence = null;
     this.rkeyCircuitSkipUntil = null;
@@ -666,6 +759,7 @@ export class AccountMonitorService {
       this.markOffline();
       this.ptLoginCredentialAttempt = null;
       this.homeDressHarvestedPid = null;
+      this.homeDressManualInflight = null;
       return this.scheduleLoginPoll(LOGIN_POLL_MS);
     }
 
@@ -688,6 +782,7 @@ export class AccountMonitorService {
       this.credentialErrorState = null;
       this.ptLoginCredentialAttempt = null;
       this.homeDressHarvestedPid = null;
+      this.homeDressManualInflight = null;
       this.lastPersistedPacketSequence = null;
       this.accountConfig.setPacketSequence?.(undefined);
       this.resetPacketSequenceForPid(pid);
@@ -753,6 +848,9 @@ export class AccountMonitorService {
       await this.onPtLoginSkeyReady(pid);
       if (!this.isCurrent(generation, pid)) return;
       this.ptLoginCredentialAttempt = { pid, retryAt: Number.POSITIVE_INFINITY, complete: true };
+      if (this.autoHomeDress && this.homeDressHarvestedPid !== pid) {
+        this.scheduleHomeDress(pid, generation, this.accountConfig.getRecord());
+      }
     } catch (error) {
       if (!this.isCurrent(generation, pid)) return;
       this.logger.warn('pt_login credential attempt failed', {
@@ -1095,9 +1193,10 @@ export class AccountMonitorService {
     pid: number,
     generation: number,
     run: () => Promise<void>,
+    allowed: () => boolean = () => this.shouldAutoAttach(),
   ): void {
     const execute = async () => {
-      if (!this.isCurrent(generation, pid) || !this.shouldAutoAttach()) return;
+      if (!this.isCurrent(generation, pid) || !allowed()) return;
       await run();
     };
     if (this.stabilityWindowMs > 0) {
@@ -1123,56 +1222,65 @@ export class AccountMonitorService {
     }
     this.homeDressHarvestedPid = pid;
     const revision = this.homeDressRevision;
+    const canRun = () =>
+      (this.shouldAutoAttach() || this.shouldTryPtLoginCredentials()) && this.autoHomeDress;
     const current = () =>
-      revision === this.homeDressRevision &&
-      this.isCurrent(generation, pid) &&
-      this.shouldAutoAttach() &&
-      this.autoHomeDress;
-    this.scheduleLowPriorityTask(HOME_DRESS_COOLDOWN_TASK, pid, generation, async () => {
-      if (!current()) return;
-      if (this.cooldownStore?.isCoolingDown(pid, HOME_DRESS_COOLDOWN_TASK, HOME_DRESS_TTL_MS)) {
-        return;
-      }
-      try {
-        const dress = await runWithOnlineRequestOrigin('auto', async () => {
-          this.circuitBreaker?.assertAllowed(pid, HOME_DRESS_COOLDOWN_TASK);
-          const task = () =>
-            fetchHomeDress(
-              this.nt,
-              this.session,
-              pid,
-              this.accountConfig.getRecord()?.loginPskey,
-              // 落盘那份 seed 被 cgi 判失效时删掉：否则每次开账号都会先白失败一轮。
-              (domain) => {
-                if (current()) this.accountConfig.clearLoginPskey(domain);
-              },
-              this.webCredentialProvider,
-              { generation: this.accountConfig.onlineGeneration, current },
-            );
-          return this.circuitBreaker
-            ? runWithBypassedNativeBreaker(this.circuitBreaker, task)
-            : task();
-        });
-        if (!current()) return;
-        this.accountConfig.setHomeDress(dress, Date.now(), pid);
-        this.cooldownStore?.record(pid, HOME_DRESS_COOLDOWN_TASK);
-        // 只在本次会话第一次成功抓到时回调 —— 装扮同步会写清单，轮询触发的话
-        // 会反复覆盖用户在装扮页里的选择。
-        if (!this.homeDressSynced) {
-          this.homeDressSynced = true;
-          await this.onHomeDress?.(dress);
+      revision === this.homeDressRevision && this.isCurrent(generation, pid) && canRun();
+    this.scheduleLowPriorityTask(
+      HOME_DRESS_COOLDOWN_TASK,
+      pid,
+      generation,
+      async () => {
+        if (!current()) {
+          if (this.homeDressHarvestedPid === pid) this.homeDressHarvestedPid = null;
+          return;
         }
-      } catch (error) {
-        if (!current() || error instanceof AutoOnlineCircuitOpenError) return;
-        this.logger.warn('home dress fetch failed (non-fatal)', {
-          event: 'home-dress-fetch-failed',
-          pid,
-          ...logErrorContext(error),
-        });
-      } finally {
-        if (this.isCurrent(generation, pid)) this.persistPacketSequence(pid);
-      }
-    });
+        if (this.cooldownStore?.isCoolingDown(pid, HOME_DRESS_COOLDOWN_TASK, HOME_DRESS_TTL_MS)) {
+          return;
+        }
+        try {
+          const dress = await runWithOnlineRequestOrigin('auto', async () => {
+            this.circuitBreaker?.assertAllowed(pid, HOME_DRESS_COOLDOWN_TASK);
+            const task = () =>
+              fetchHomeDress(
+                this.nt,
+                this.session,
+                pid,
+                this.accountConfig.getRecord()?.loginPskey,
+                // 落盘那份 seed 被 cgi 判失效时删掉：否则每次开账号都会先白失败一轮。
+                (domain) => {
+                  if (current()) this.accountConfig.clearLoginPskey(domain);
+                },
+                this.webCredentialProvider,
+                { generation: this.accountConfig.onlineGeneration, current },
+              );
+            return this.circuitBreaker
+              ? runWithBypassedNativeBreaker(this.circuitBreaker, task)
+              : task();
+          });
+          if (!current()) return;
+          this.accountConfig.setHomeDress(dress, Date.now(), pid);
+          this.cooldownStore?.record(pid, HOME_DRESS_COOLDOWN_TASK);
+          this.onHomeDressUpdated?.(dress);
+          // 只在本次会话第一次成功抓到时回调 —— 装扮同步会写清单，轮询触发的话
+          // 会反复覆盖用户在装扮页里的选择。
+          if (!this.homeDressSynced) {
+            this.homeDressSynced = true;
+            await this.onHomeDress?.(dress);
+          }
+        } catch (error) {
+          if (!current() || error instanceof AutoOnlineCircuitOpenError) return;
+          this.logger.warn('home dress fetch failed (non-fatal)', {
+            event: 'home-dress-fetch-failed',
+            pid,
+            ...logErrorContext(error),
+          });
+        } finally {
+          if (this.isCurrent(generation, pid)) this.persistPacketSequence(pid);
+        }
+      },
+      () => true,
+    );
   }
 
   private scheduleGroupJoinEffects(

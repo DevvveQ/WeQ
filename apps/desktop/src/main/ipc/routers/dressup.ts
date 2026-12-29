@@ -331,6 +331,7 @@ export const dressupRouter = router({
     const record = services.accountConfig.getRecord();
     return {
       qqOnline: qqOnline(services),
+      accountIsStatic: record?.static === true,
       manifest,
       conversationOverrides: services.dressConversations?.read() ?? {},
       indexResources: services.dressInstall.indexResources(),

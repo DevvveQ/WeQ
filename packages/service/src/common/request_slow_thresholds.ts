@@ -140,6 +140,7 @@ const trpcSubscriptions = new Set([
   'account.onExportProgress',
   'account.onGeneratedReply',
   'account.onGroupInfoChanged',
+  'account.onHomeDressChanged',
   'account.onNewMessages',
   'account.onOnlineCredentialsReady',
   'account.onProxyGroupReactions',

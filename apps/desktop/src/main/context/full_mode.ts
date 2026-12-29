@@ -27,16 +27,22 @@ export function fullModeAllowed(host: FullModeHost, expected = host.account): bo
   return host.bootstrap?.userConfig.getSettings().autoAttachQq === true;
 }
 
-// 后台装饰读取也要尊重来源关闭、安全模式及用户的在线设置。
-export function backgroundProfileReadAllowed(host: FullModeHost, expected: object): boolean {
+/** 是否允许按现有在线权限读取本人装扮和会员资料（自动与手动共用同一边界）。 */
+export function profileOnlineReadAllowed(host: FullModeHost, expected: object): boolean {
   if (isStartupSafeMode() || host.account !== expected || accountRetired(expected)) return false;
   const settings = host.bootstrap?.userConfig.getSettings();
-  if (settings?.profileDecorationsAutoRefresh !== true) return false;
+  if (!settings) return false;
   return (
     settings.autoAttachQq === true ||
     ((settings.qqCapabilityMode === 'local' || settings.qqCapabilityMode === 'read-only') &&
       settings.ptLoginCredentialsEnabled === true)
   );
+}
+
+// 后台装饰读取也要尊重来源关闭、安全模式及用户的在线设置。
+export function backgroundProfileReadAllowed(host: FullModeHost, expected: object): boolean {
+  if (!profileOnlineReadAllowed(host, expected)) return false;
+  return host.bootstrap?.userConfig.getSettings().profileDecorationsAutoRefresh === true;
 }
 
 export function assertFullModeSource(host: FullModeHost, expected: object): void {

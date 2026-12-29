@@ -142,7 +142,7 @@ import {
   reportOfficialDirectoryReads,
   setDirectoryReadState,
 } from './client_state';
-import { mkdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { stat, unlink, writeFile } from 'node:fs/promises';
 import { sampleHomeChatLines } from '../../home_chat_lines';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -547,6 +547,57 @@ const agentLabModels = z.object({
 
 /** In-flight collection detail syncs, cancelled by their explicit stop endpoint. */
 const activeCollectionDetailSyncs = new Map<string, AbortController>();
+const activeCollectionMediaOps = new Map<string, AbortController>();
+const COLLECTION_MEDIA_TOKEN_TTL_MS = 30 * 60 * 1000;
+const MAX_COLLECTION_MEDIA_TOKENS = 512;
+const savedCollectionMediaTargets = new Map<
+  string,
+  { path: string; isDirectory: boolean; uin: string; expiresAt: number }
+>();
+const collectionMediaBatchDirs = new Map<
+  string,
+  { directory: string; uin: string; usedNames: Set<string>; revealToken: string; expiresAt: number }
+>();
+
+function pruneCollectionMediaTokens(now = Date.now()): void {
+  for (const [token, entry] of savedCollectionMediaTargets) {
+    if (entry.expiresAt <= now) savedCollectionMediaTargets.delete(token);
+  }
+  while (savedCollectionMediaTargets.size >= MAX_COLLECTION_MEDIA_TOKENS) {
+    const oldest = savedCollectionMediaTargets.keys().next().value;
+    if (oldest !== undefined) savedCollectionMediaTargets.delete(oldest);
+  }
+  for (const [token, entry] of collectionMediaBatchDirs) {
+    if (entry.expiresAt <= now) collectionMediaBatchDirs.delete(token);
+  }
+  while (collectionMediaBatchDirs.size >= MAX_COLLECTION_MEDIA_TOKENS) {
+    const oldest = collectionMediaBatchDirs.keys().next().value;
+    if (oldest !== undefined) collectionMediaBatchDirs.delete(oldest);
+  }
+}
+
+function registerSavedCollectionMediaTarget(
+  path: string,
+  isDirectory: boolean,
+  uin: string,
+): string {
+  pruneCollectionMediaTokens();
+  const token = randomUUID();
+  savedCollectionMediaTargets.set(token, {
+    path,
+    isDirectory,
+    uin,
+    expiresAt: Date.now() + COLLECTION_MEDIA_TOKEN_TTL_MS,
+  });
+  return token;
+}
+
+function safeCollectionZipName(raw: string | undefined): string {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: 过滤文件名中的控制字符
+  const cleaned = (raw ?? '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim();
+  const stem = cleaned.replace(/\.zip$/i, '').slice(0, 64) || '收藏附件';
+  return `${stem}.zip`;
+}
 const activeOcrRequests = new Map<string, AbortController>();
 const activeTranscribeRequests = new Map<string, AbortController>();
 const activeGapFetchRequests = new Map<string, AbortController>();
@@ -3849,6 +3900,12 @@ export const accountRouter = router({
   /** 首页个性装扮快照（从账号 config 读，bootstrap 阶段在线注入后写入）。 */
   getHomeDress: procedure.query(() => {
     return requireServices().accountConfig.getRecord()?.homeDress ?? null;
+  }),
+
+  /** 手动按需刷新当前账号的本人装扮快照与会员徽章。 */
+  refreshProfileDecorations: procedure.mutation(() => {
+    requireServices();
+    return getAppContext().refreshProfileDecorations();
   }),
 
   /** 首页门面：私聊纯文本短句池（装饰性「虚拟聊天流」用）。 */
@@ -8205,6 +8262,19 @@ export const accountRouter = router({
     });
   }),
 
+  /** 本人装扮快照（`homeDress`）被后台或手动刷新后推一次，供主页、挂件与装扮页即时同步。 */
+  onHomeDressChanged: procedure.subscription(() => {
+    const services = requireServices();
+    return observable<{ at: number }>((emit) => {
+      const handler = (event: { at: number }): void => {
+        if (getAppContext().services === services) emit.next(event);
+      };
+      accountEventBus.on('homeDressChanged', handler);
+      handler({ at: Date.now() });
+      return () => accountEventBus.off('homeDressChanged', handler);
+    });
+  }),
+
   /** 文件图片只走本地 OCR，与 MCP / AI 助手共用同一 64 位缓存身份。 */
   ocrChatImage: procedure
     .input(
@@ -10718,57 +10788,234 @@ export const accountRouter = router({
       return { cancelled: Boolean(controller) };
     }),
 
-  downloadCollectionMedia: procedure
-    .input(z.object({ cid: z.string().min(1).max(256), requestId: z.string().min(1).max(128) }))
-    .mutation(async ({ input }) => {
-      if (activeCollectionDetailSyncs.has(input.requestId))
-        throw new Error('收藏附件下载已在运行。');
-      const controller = new AbortController();
-      activeCollectionDetailSyncs.set(input.requestId, controller);
-      const collection = requireServices().collection;
-      const host = getHost();
-      try {
-        const receipts = await collection.downloadMedia(input.cid, {
-          signal: controller.signal,
-          inspectImage: host.inspectCollectionImage?.bind(host),
-        });
-        return receipts.map((receipt) => ({
-          id: receipt.reference.id,
-          name: receipt.reference.name,
-          kind: receipt.reference.kind,
-          state: receipt.state,
-          role: receipt.role,
-          bytes: receipt.bytes,
-          md5Matches: receipt.md5Matches,
-          sizeMatches: receipt.sizeMatches,
-          imageDecoded: receipt.imageDecoded,
-          error: receipt.error,
-        }));
-      } finally {
-        activeCollectionDetailSyncs.delete(input.requestId);
-      }
+  listCollectionMedia: procedure
+    .input(z.object({ cid: z.string().min(1).max(256) }))
+    .query(async ({ input }) => {
+      return requireServices().collection.listDisplayMedia(input.cid);
     }),
 
-  revealCollectionMedia: procedure.mutation(async () => {
-    const dir = requireServices().collection.mediaCacheDirectory();
-    await mkdir(dir, { recursive: true });
-    await getHost().revealInFolder(dir);
-    return { ok: true };
+  cancelCollectionMedia: procedure
+    .input(z.object({ requestId: z.string().min(1).max(128) }))
+    .mutation(({ input }) => ({
+      cancelled: abortTrackedRequest(
+        activeCollectionMediaOps,
+        input.requestId,
+        '收藏附件下载已取消。',
+      ),
+    })),
+
+  pickCollectionMediaSaveDirectory: procedure.mutation(async () => {
+    requireServices();
+    const uin = String(getAppContext().account?.context.uin ?? '');
+    const directory = await getHost().pickDirectory({
+      title: '选择附件保存文件夹',
+      locationKey: 'collection-media-dir',
+    });
+    if (!directory) return null;
+    pruneCollectionMediaTokens();
+    const revealToken = registerSavedCollectionMediaTarget(directory, true, uin);
+    const dirToken = randomUUID();
+    collectionMediaBatchDirs.set(dirToken, {
+      directory,
+      uin,
+      usedNames: new Set<string>(),
+      revealToken,
+      expiresAt: Date.now() + COLLECTION_MEDIA_TOKEN_TTL_MS,
+    });
+    return { dirToken, revealToken };
   }),
 
-  saveCollectionMedia: procedure
-    .input(z.object({ id: z.string().regex(/^[a-f0-9]{64}$/) }))
+  saveCollectionMediaItem: procedure
+    .input(
+      z.object({
+        cid: z.string().min(1).max(256),
+        id: z.string().regex(/^[a-f0-9]{64}$/),
+        requestId: z.string().min(1).max(128),
+        fallbackName: z.string().max(256).optional(),
+        dirToken: z.string().min(1).max(128).optional(),
+        prepareOnly: z.boolean().optional(),
+      }),
+    )
     .mutation(async ({ input }) => {
-      const service = requireServices().collection;
-      const name = await service.cachedMediaName(input.id);
-      const target = await getHost().pickSaveTarget({
-        locationKey: 'collection-media',
-        defaultName: name,
-        extension: extname(name).slice(1),
+      if (activeCollectionMediaOps.has(input.requestId)) {
+        throw new Error('该附件正在下载中。');
+      }
+      const services = requireServices();
+      const collection = services.collection;
+      const uin = String(getAppContext().account?.context.uin ?? '');
+      const host = getHost();
+      const inspectImage = host.inspectCollectionImage?.bind(host);
+      const assertSameSession = () => {
+        if (getAppContext().services !== services) {
+          throw new Error('账号或数据源已切换，请重新操作。');
+        }
+      };
+
+      return withTrackedAbort(activeCollectionMediaOps, input.requestId, async (signal) => {
+        if (input.prepareOnly) {
+          const ensured = await collection.ensureMediaItem(input.cid, input.id, {
+            signal,
+            fallbackName: input.fallbackName,
+            inspectImage,
+          });
+          assertSameSession();
+          return {
+            cancelled: false as const,
+            downloadUrl: null as string | null,
+            revealToken: null as string | null,
+            name: ensured.name,
+            bytes: ensured.receipt.bytes,
+            role: ensured.receipt.role,
+            integrityWarning: ensured.integrityWarning,
+            integrityDetail: ensured.integrityDetail,
+          };
+        }
+
+        if (host.registerDownload) {
+          const ensured = await collection.ensureMediaItem(input.cid, input.id, {
+            signal,
+            fallbackName: input.fallbackName,
+            inspectImage,
+          });
+          assertSameSession();
+          const { url } = host.registerDownload(ensured.path, ensured.name, 'file');
+          return {
+            cancelled: false as const,
+            downloadUrl: url,
+            revealToken: null as string | null,
+            name: ensured.name,
+            bytes: ensured.receipt.bytes,
+            role: ensured.receipt.role,
+            integrityWarning: ensured.integrityWarning,
+            integrityDetail: ensured.integrityDetail,
+          };
+        }
+
+        if (input.dirToken) {
+          const batch = collectionMediaBatchDirs.get(input.dirToken);
+          if (!batch || batch.expiresAt <= Date.now() || batch.uin !== uin) {
+            throw new Error('批量保存目录已失效，请重新选择保存位置。');
+          }
+          const saved = await withQqFileWrite(batch.directory, () =>
+            collection.saveMediaItemToDirectory(
+              input.cid,
+              input.id,
+              batch.directory,
+              batch.usedNames,
+              {
+                signal,
+                fallbackName: input.fallbackName,
+                inspectImage,
+              },
+            ),
+          );
+          assertSameSession();
+          const revealToken = registerSavedCollectionMediaTarget(saved.path, false, uin);
+          return {
+            cancelled: false as const,
+            downloadUrl: null as string | null,
+            revealToken,
+            name: saved.name,
+            bytes: saved.receipt.bytes,
+            role: saved.receipt.role,
+            integrityWarning: saved.integrityWarning,
+            integrityDetail: saved.integrityDetail,
+          };
+        }
+
+        const suggestedName = await collection.suggestMediaSaveName(
+          input.cid,
+          input.id,
+          input.fallbackName,
+        );
+        signal?.throwIfAborted();
+        const target = await host.pickSaveTarget({
+          locationKey: 'collection-media',
+          defaultName: suggestedName,
+          extension: extname(suggestedName).slice(1) || undefined,
+        });
+        if (!target) {
+          return {
+            cancelled: true as const,
+            downloadUrl: null as string | null,
+            revealToken: null as string | null,
+            name: suggestedName,
+            bytes: 0,
+            role: 'unverified' as const,
+            integrityWarning: false,
+            integrityDetail: null as string | null,
+          };
+        }
+        assertSameSession();
+        signal?.throwIfAborted();
+        const saved = await withQqFileWrite(target.path, () =>
+          collection.saveMediaItemAs(input.cid, input.id, target.path, {
+            signal,
+            fallbackName: input.fallbackName,
+            inspectImage,
+          }),
+        );
+        assertSameSession();
+        const revealToken = target.downloadId
+          ? null
+          : registerSavedCollectionMediaTarget(target.path, false, uin);
+        return {
+          cancelled: false as const,
+          downloadUrl: target.downloadId
+            ? `/_download/${encodeURIComponent(target.downloadId)}`
+            : null,
+          revealToken,
+          name: saved.name,
+          bytes: saved.receipt.bytes,
+          role: saved.receipt.role,
+          integrityWarning: saved.integrityWarning,
+          integrityDetail: saved.integrityDetail,
+        };
       });
-      if (!target) return null;
-      await withQqFileWrite(target.path, () => service.saveMediaAs(input.id, target.path));
-      return { downloadId: target.downloadId, name };
+    }),
+
+  archiveCollectionMedia: procedure
+    .input(
+      z.object({
+        cid: z.string().min(1).max(256),
+        items: z
+          .array(
+            z.object({
+              id: z.string().regex(/^[a-f0-9]{64}$/),
+              fallbackName: z.string().max(256).optional(),
+            }),
+          )
+          .min(1)
+          .max(1000),
+        archiveName: z.string().max(128).optional(),
+      }),
+    )
+    .mutation(async ({ input }) => {
+      const host = getHost();
+      if (!host.registerArchiveDownload) {
+        throw new Error('当前环境不支持打包下载。');
+      }
+      const files = await requireServices().collection.resolveCachedMediaArchiveEntries(
+        input.cid,
+        input.items,
+      );
+      const name = safeCollectionZipName(input.archiveName);
+      const { url } = host.registerArchiveDownload(files, name);
+      return { downloadUrl: url, name };
+    }),
+
+  revealSavedCollectionMedia: procedure
+    .input(z.object({ token: z.string().min(1).max(128) }))
+    .mutation(async ({ input }) => {
+      requireServices();
+      const uin = String(getAppContext().account?.context.uin ?? '');
+      const entry = savedCollectionMediaTargets.get(input.token);
+      if (!entry || entry.expiresAt <= Date.now() || entry.uin !== uin) {
+        throw new Error('保存位置记录已过期，请重新保存或手动打开目标文件夹。');
+      }
+      if (entry.isDirectory) await getHost().revealPath(entry.path);
+      else await getHost().revealInFolder(entry.path);
+      return { ok: true };
     }),
 
   // ---- export ----

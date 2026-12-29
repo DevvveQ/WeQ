@@ -52,6 +52,16 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       },
     },
     account: {
+      refreshProfileDecorations: {
+        useMutation: () => ({
+          isLoading: false,
+          mutateAsync: async () => ({
+            homeDressUpdated: false,
+            vipUpdated: false,
+            homeDressSkipped: false,
+          }),
+        }),
+      },
       dressup: {
         getState: { useQuery: () => ({ data: { qqOnline: false, own: { chatBgUrl: '' } } }) },
         rank: { useQuery: () => ({ data: { items: [] } }) },

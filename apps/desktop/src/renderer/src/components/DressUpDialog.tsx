@@ -37,12 +37,12 @@ import {
   Download,
   Sparkles,
   WifiOff,
-  Palette,
   Upload,
   Trophy,
   X,
   ChevronRight,
   ChevronDown,
+  RefreshCw,
 } from 'lucide-react';
 import type {
   BubbleSkin,
@@ -88,6 +88,7 @@ import { PageSnapshotScope } from './PageSnapshots';
 import { usePageState } from './PageSnapshots.shared';
 import { PageScrollSnapshot } from './PageScrollSnapshot';
 import { useTabActive } from './RetainedTabs.shared';
+import { describeProfileDecorationsSyncResult } from './settings/ProfileDecorationsSettings.shared';
 import { pageValue } from '../lib/pageSnapshots';
 import { MarketEmojiBrowserLightbox } from '../views/export/MarketEmojiBrowserLightbox';
 import { RedPackSkinWall } from './gift/RedPackSkinWall';
@@ -95,7 +96,10 @@ import { DressSearchForm } from './DressSearchForm';
 import { dressIdQuery, dressPreviewUrl } from '../../../shared/dress_item';
 import '../styles/dressup.css';
 import { ShimmerImage } from './ShimmerImage';
+import { APP_NAVIGATION } from '../lib/appNavigation';
 import { DRESS_KIND_ICONS } from '../lib/featureIcons.shared';
+
+const DressUpHeaderIcon = APP_NAVIGATION.dressup.icon;
 
 export type DressKind =
   | 'usage'
@@ -382,8 +386,11 @@ export function DressUpDialog({
   /** 「取消当前装扮」/「切换范围」进行中 —— 同样会重排聊天列表,也要盖加载态。 */
   const [clearing, setClearing] = useState(false);
   const [scoping, setScoping] = useState(false);
+  const syncProfileDecorations = trpc.account.refreshProfileDecorations.useMutation();
+  const [syncNotice, setSyncNotice] = useState<{ ok: boolean; message: string } | null>(null);
   const state = trpc.account.dressup.getState.useQuery();
   const online = state.data?.qqOnline ?? false;
+  const accountIsStatic = state.data?.accountIsStatic === true;
   const manifest = state.data?.manifest;
   const backdrop = resolveChatBackdrop(manifest, state.data?.own.chatBgUrl ?? '');
   const hasBackground = Boolean(backdrop.imageUrl || backdrop.videoUrl);
@@ -1000,15 +1007,59 @@ export function DressUpDialog({
       else void clear(target);
     }
 
+    async function syncFromQq() {
+      setSyncNotice(null);
+      try {
+        const result = await syncProfileDecorations.mutateAsync();
+        await Promise.all([
+          utils.account.dressup.getState.invalidate(),
+          utils.account.getHomeDress.invalidate(),
+          utils.account.getSelfVip.invalidate(),
+        ]);
+        setSyncNotice(describeProfileDecorationsSyncResult(result));
+      } catch (error) {
+        setSyncNotice({
+          ok: false,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
     const overrides = Object.values(state.data?.conversationOverrides ?? {}).sort((left, right) =>
       left.title.localeCompare(right.title, 'zh-CN'),
     );
     return (
       <section className="weq-dress-usage" aria-labelledby="weq-dress-current-title">
         <header className="weq-dress-usage-heading">
-          <h3 id="weq-dress-current-title">使用中的装扮</h3>
-          <p className="weq-dress-local-note">全局默认，仅影响 WeQ 本地显示</p>
+          <div className="weq-dress-usage-heading-text">
+            <h3 id="weq-dress-current-title">使用中的装扮</h3>
+            <p className="weq-dress-local-note">全局默认，仅影响 WeQ 本地显示</p>
+          </div>
+          {!accountIsStatic ? (
+            <button
+              type="button"
+              className="weq-set-btn weq-set-btn-soft weq-set-btn-sm weq-dress-usage-sync"
+              disabled={applying || syncProfileDecorations.isLoading}
+              onClick={() => void syncFromQq()}
+            >
+              <RefreshCw
+                size={13}
+                className={syncProfileDecorations.isLoading ? 'weq-spin' : undefined}
+                aria-hidden
+              />
+              {syncProfileDecorations.isLoading ? '正在同步…' : '同步 QQ 装扮'}
+            </button>
+          ) : null}
         </header>
+        {syncNotice ? (
+          <div
+            className={`weq-dress-notice ${syncNotice.ok ? 'is-info' : 'is-bad'}`}
+            role={syncNotice.ok ? 'status' : 'alert'}
+          >
+            {syncNotice.ok ? <Sparkles size={14} aria-hidden /> : <WifiOff size={14} aria-hidden />}
+            <span>{syncNotice.message}</span>
+          </div>
+        ) : null}
         <div className="weq-dress-current-list">
           {current.map((item) => {
             const { kind, label, value, name } = item;
@@ -1396,8 +1447,8 @@ export function DressUpDialog({
       <div className="weq-dress-dialog" role="region" aria-labelledby="weq-dress-title">
         <header className="weq-dress-head">
           <div className="weq-dress-title-row">
-            <Palette size={18} strokeWidth={1.9} />
-            <h2 id="weq-dress-title">个性装扮</h2>
+            <DressUpHeaderIcon size={20} strokeWidth={1.9} aria-hidden />
+            <h2 id="weq-dress-title">{APP_NAVIGATION.dressup.label}</h2>
           </div>
 
           <div className="weq-dress-kinds" role="tablist" aria-label="装扮类别">
