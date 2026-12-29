@@ -353,6 +353,24 @@ describe('终端可读排版', () => {
     ])
       expect(line).toContain(value);
   });
+  it('QQ 客户端版本检测结果在默认终端展示检测到的版本或未检测到', () => {
+    expect(
+      formatConsoleRecord(
+        'info',
+        'QQ 客户端版本检测结果',
+        { scope: 'startup', event: 'qq-version-detected', qqVersion: '7.0.6-55723' },
+        options,
+      ),
+    ).toBe('00:00:00 INFO  startup  QQ 客户端版本检测结果  QQ 版本 7.0.6-55723\n');
+    expect(
+      formatConsoleRecord(
+        'info',
+        'QQ 客户端版本检测结果',
+        { scope: 'startup', event: 'qq-version-detected', qqVersion: null },
+        options,
+      ),
+    ).toBe('00:00:00 INFO  startup  QQ 客户端版本检测结果  QQ 版本 未检测到\n');
+  });
 });
 
 it('已知原生计时的回调延迟单列，旧原生缺计时只称等待过久', () => {
