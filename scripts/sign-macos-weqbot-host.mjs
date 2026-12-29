@@ -1,22 +1,23 @@
 #!/usr/bin/env node
 /**
- * macOS 受控独立签名步骤：只读最终 .app 成品与构建绑定记录，验证外部文件与嵌入清单
- * 一致，写 weq-bot.sig 后重新封存最外层 bundle；不执行候选/依赖安装/QQ/任意脚本。
+ * macOS 受控独立签名步骤：只读最终 .app 成品与构建绑定记录。
+ * codesign 前核对构建绑定与嵌入清单，写 weq-bot.sig；重新封存最外层 bundle 后按最终
+ * 宿主实际字节复核嵌入清单、weq-bot.sig 与构建绑定摘要；不执行候选/依赖安装/QQ。
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { signHost, verifyHost } from './host-proof.mjs';
 import { macSigningIdentity } from './verify-macos-signing.mjs';
-import { bindingFileSha256, verifyHostBindingFiles } from './weqbot-host-binding.mjs';
+import { loadHostBindingFile, sha256File, verifyHostBindingFiles } from './weqbot-host-binding.mjs';
 
 function option(name) {
   const index = process.argv.indexOf(name);
   return index >= 0 ? process.argv[index + 1] : undefined;
 }
 
-export function signMacosWeqbotHost({
+export async function signMacosWeqbotHost({
   app,
   bindingFile,
   expectedBindingSha256,
@@ -27,30 +28,43 @@ export function signMacosWeqbotHost({
   publicKeys,
   keychain = process.env.CSC_KEYCHAIN,
   identity = process.env.WEQ_MAC_SIGNING_IDENTITY,
+  codesign,
 }) {
   if (!privateKey) throw new Error('缺少 WEQ_RELEASE_SIGNING_KEY');
   if (!app || !bindingFile || !expectedBindingSha256)
     throw new Error('需要 --app / --binding / --expected-binding-sha256');
-  const bytes = readFileSync(bindingFile);
-  if (bindingFileSha256(bytes) !== expectedBindingSha256.toLowerCase())
-    throw new Error('WeqBot 宿主绑定文件摘要与受控审核值不符');
-  const binding = JSON.parse(bytes.toString('utf8'));
-  if (binding.target !== target || binding.version !== String(version))
+  if (!version || !sourceCommit) throw new Error('需要 --version 与 --source-commit');
+  const loaded = loadHostBindingFile(bindingFile, expectedBindingSha256);
+  const binding = loaded.binding;
+  if (binding.target !== target || String(binding.version) !== String(version))
     throw new Error('WeqBot 宿主绑定目标或版本不符');
-  if (sourceCommit && binding.sourceCommit !== sourceCommit)
-    throw new Error('WeqBot 宿主绑定源码提交不符');
+  if (binding.sourceCommit !== sourceCommit) throw new Error('WeqBot 宿主绑定源码提交不符');
+  if (binding.platform !== 'darwin' || target !== `darwin-${binding.arch}`)
+    throw new Error(`WeqBot 宿主绑定不是目标 macOS 架构：${target}`);
   const appRoot = resolve(app);
+  // codesign 前：按构建绑定校验嵌入清单（含原始嵌入字节）与构建出的宿主字节。
   const initial = verifyHostBindingFiles({
     appRoot,
     platform: 'darwin',
     binding,
     expected: { version, sourceCommit },
-    verifyHostDigest: false,
   });
+  const hostBefore = sha256File(initial.host);
+  if (hostBefore !== binding.host.sha256)
+    throw new Error('WeqBot 宿主 codesign 前字节与构建绑定不符');
   const hostRoot = resolve(appRoot, 'Contents', 'Resources', 'resources', 'weqbot');
   signHost(hostRoot, 'bot', privateKey, publicKeys, 'darwin');
   verifyHost(hostRoot, 'bot', publicKeys, 'darwin');
-  if (process.platform === 'darwin') {
+  let proofHostSha256 = hostBefore;
+  let finalHostSha256 = hostBefore;
+  let codesignAttempts = 0;
+  const runCodesign = async () => {
+    codesignAttempts += 1;
+    if (codesign) {
+      await codesign({ app: appRoot, hostRoot, attempt: codesignAttempts });
+      return;
+    }
+    if (process.platform !== 'darwin') return;
     if (!keychain) throw new Error('缺少 macOS 签名钥匙串 CSC_KEYCHAIN');
     const args = [
       '--force',
@@ -66,27 +80,59 @@ export function signMacosWeqbotHost({
     execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', appRoot], {
       stdio: 'inherit',
     });
+  };
+  if (codesign || process.platform === 'darwin') {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await runCodesign();
+      if (!existsSync(initial.host)) throw new Error('WeqBot 宿主 codesign 后缺失');
+      const current = sha256File(initial.host);
+      // 无论 codesign 是否改动宿主字节，都按最终实际文件校验外部清单与嵌入清单原始字节。
+      verifyHostBindingFiles({
+        appRoot,
+        platform: 'darwin',
+        binding,
+        expected: { version, sourceCommit },
+        expectedHostSha256: current,
+      });
+      if (current === proofHostSha256) {
+        verifyHost(hostRoot, 'bot', publicKeys, 'darwin');
+        finalHostSha256 = current;
+        break;
+      }
+      if (attempt === 2)
+        throw new Error('WeqBot 宿主 codesign 后字节持续变化，weq-bot.sig 无法稳定绑定最终字节');
+      // codesign 重新签了嵌套宿主：按最终实际字节重写 weq-bot.sig，再封存一次外层 bundle。
+      signHost(hostRoot, 'bot', privateKey, publicKeys, 'darwin');
+      verifyHost(hostRoot, 'bot', publicKeys, 'darwin');
+      proofHostSha256 = current;
+      finalHostSha256 = current;
+    }
   }
-  // 最终字节复核：codesign 之后外部文件仍与嵌入清单摘要一致。
-  verifyHostBindingFiles({
+  if (!existsSync(initial.host)) throw new Error('WeqBot 宿主 codesign 后缺失');
+  const final = verifyHostBindingFiles({
     appRoot,
     platform: 'darwin',
     binding,
     expected: { version, sourceCommit },
-    verifyHostDigest: false,
+    ...(finalHostSha256 !== binding.host.sha256 ? { expectedHostSha256: finalHostSha256 } : {}),
   });
+  if (final.hostSha256 !== finalHostSha256) throw new Error('WeqBot 宿主最终摘要记录不一致');
   verifyHost(hostRoot, 'bot', publicKeys, 'darwin');
   return {
     app: appRoot,
-    host: initial.host,
-    bindingSha256: bindingFileSha256(bytes),
-    hostSha256: existsSync(initial.host) ? binding.host.sha256 : undefined,
+    host: final.host,
+    bindingSha256: loaded.sha256,
+    bindingHostSha256: binding.host.sha256,
+    hostSha256Before: hostBefore,
+    hostSha256: final.hostSha256,
+    codesignAttempts,
+    manifestFilesVerified: Object.keys(binding.manifest.files).length,
   };
 }
 
 if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
   try {
-    const result = signMacosWeqbotHost({
+    const result = await signMacosWeqbotHost({
       app: option('--app'),
       bindingFile: option('--binding'),
       expectedBindingSha256: option('--expected-binding-sha256'),
@@ -94,6 +140,12 @@ if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
       version: option('--version'),
       sourceCommit: option('--source-commit') ?? process.env.GITHUB_SHA,
     });
+    if (process.env.GITHUB_OUTPUT) {
+      appendFileSync(
+        process.env.GITHUB_OUTPUT,
+        `host_sha256=${result.hostSha256}\nhost_sha256_before=${result.hostSha256Before}\nbinding_sha256=${result.bindingSha256}\nbinding_host_sha256=${result.bindingHostSha256}\n`,
+      );
+    }
     process.stdout.write(`${JSON.stringify(result)}\n`);
   } catch (error) {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);

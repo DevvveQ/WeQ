@@ -195,7 +195,9 @@ jobs:
           set -euo pipefail
           VERSION=$(node -p "require('./apps/desktop/package.json').version")
           VERSION="${VERSION#v}"
-          node scripts/build-weqbot-host.mjs --platform win32 --arch x64 --version "$VERSION" --source-commit "$(git rev-parse HEAD)"
+          SOURCE_COMMIT=$(git rev-parse HEAD)
+          printf 'SOURCE_COMMIT=%s\n' "$SOURCE_COMMIT" >> "$GITHUB_ENV"
+          node scripts/build-weqbot-host.mjs --platform win32 --arch x64 --version "$VERSION" --source-commit "$SOURCE_COMMIT"
 
       - uses: actions/setup-node@v5
         with:
@@ -214,7 +216,7 @@ jobs:
           WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
           WEQ_WEQBOT_BINDING: ${{ steps.weqbot_host.outputs.binding_file }}
           WEQ_WEQBOT_BINDING_SHA256: ${{ steps.weqbot_host.outputs.binding_sha256 }}
-          WEQ_SOURCE_COMMIT: ${{ github.sha }}
+          WEQ_SOURCE_COMMIT: ${{ env.SOURCE_COMMIT }}
         run: node scripts/sign-host.mjs desktop
 
       - name: Package + publish release
@@ -366,7 +368,9 @@ jobs:
           set -euo pipefail
           VERSION=$(node -p "require('./apps/desktop/package.json').version")
           VERSION="${VERSION#v}"
-          node scripts/build-weqbot-host.mjs --platform linux --arch x64 --version "$VERSION" --source-commit "$(git rev-parse HEAD)"
+          SOURCE_COMMIT=$(git rev-parse HEAD)
+          printf 'SOURCE_COMMIT=%s\n' "$SOURCE_COMMIT" >> "$GITHUB_ENV"
+          node scripts/build-weqbot-host.mjs --platform linux --arch x64 --version "$VERSION" --source-commit "$SOURCE_COMMIT"
 
       - uses: actions/setup-node@v5
         with:
@@ -385,7 +389,7 @@ jobs:
           WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
           WEQ_WEQBOT_BINDING: ${{ steps.weqbot_host.outputs.binding_file }}
           WEQ_WEQBOT_BINDING_SHA256: ${{ steps.weqbot_host.outputs.binding_sha256 }}
-          WEQ_SOURCE_COMMIT: ${{ github.sha }}
+          WEQ_SOURCE_COMMIT: ${{ env.SOURCE_COMMIT }}
         run: node scripts/sign-host.mjs desktop
 
       - name: Package desktop (publish draft on tag only)
@@ -516,7 +520,9 @@ jobs:
           set -euo pipefail
           VERSION=$(node -p "require('./apps/desktop/package.json').version")
           VERSION="${VERSION#v}"
-          node scripts/build-weqbot-host.mjs --platform linux --arch arm64 --version "$VERSION" --source-commit "$(git rev-parse HEAD)"
+          SOURCE_COMMIT=$(git rev-parse HEAD)
+          printf 'SOURCE_COMMIT=%s\n' "$SOURCE_COMMIT" >> "$GITHUB_ENV"
+          node scripts/build-weqbot-host.mjs --platform linux --arch arm64 --version "$VERSION" --source-commit "$SOURCE_COMMIT"
 
       - uses: actions/setup-node@v5
         with:
@@ -535,7 +541,7 @@ jobs:
           WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
           WEQ_WEQBOT_BINDING: ${{ steps.weqbot_host.outputs.binding_file }}
           WEQ_WEQBOT_BINDING_SHA256: ${{ steps.weqbot_host.outputs.binding_sha256 }}
-          WEQ_SOURCE_COMMIT: ${{ github.sha }}
+          WEQ_SOURCE_COMMIT: ${{ env.SOURCE_COMMIT }}
         run: node scripts/sign-host.mjs desktop
 
       - name: Package desktop (publish draft on tag only)
@@ -674,7 +680,9 @@ jobs:
           set -euo pipefail
           VERSION=$(node -p "require('./apps/desktop/package.json').version")
           VERSION="${VERSION#v}"
-          node scripts/build-weqbot-host.mjs --platform darwin --arch x64 --version "$VERSION" --source-commit "$(git rev-parse HEAD)"
+          SOURCE_COMMIT=$(git rev-parse HEAD)
+          printf 'SOURCE_COMMIT=%s\n' "$SOURCE_COMMIT" >> "$GITHUB_ENV"
+          node scripts/build-weqbot-host.mjs --platform darwin --arch x64 --version "$VERSION" --source-commit "$SOURCE_COMMIT"
 
       - uses: actions/setup-node@v5
         with:
@@ -709,7 +717,7 @@ jobs:
             --expected-binding-sha256 "${{ steps.weqbot_host.outputs.binding_sha256 }}" \
             --target darwin-x64 \
             --version "$WEQ_PACKAGE_VERSION" \
-            --source-commit "${{ github.sha }}"
+            --source-commit "${{ env.SOURCE_COMMIT }}"
 
       - name: Package desktop (publish draft on tag only) (x64)
         run: pnpm --filter @weq/desktop exec electron-builder --mac --x64 --prepackaged "${{ steps.mac_app.outputs.path }}" --publish ${{ github.event_name == 'push' && 'always' || 'never' }}
@@ -865,7 +873,9 @@ jobs:
           set -euo pipefail
           VERSION=$(node -p "require('./apps/desktop/package.json').version")
           VERSION="${VERSION#v}"
-          node scripts/build-weqbot-host.mjs --platform darwin --arch arm64 --version "$VERSION" --source-commit "$(git rev-parse HEAD)"
+          SOURCE_COMMIT=$(git rev-parse HEAD)
+          printf 'SOURCE_COMMIT=%s\n' "$SOURCE_COMMIT" >> "$GITHUB_ENV"
+          node scripts/build-weqbot-host.mjs --platform darwin --arch arm64 --version "$VERSION" --source-commit "$SOURCE_COMMIT"
 
       - uses: actions/setup-node@v5
         with:
@@ -900,7 +910,7 @@ jobs:
             --expected-binding-sha256 "${{ steps.weqbot_host.outputs.binding_sha256 }}" \
             --target darwin-arm64 \
             --version "$WEQ_PACKAGE_VERSION" \
-            --source-commit "${{ github.sha }}"
+            --source-commit "${{ env.SOURCE_COMMIT }}"
 
       - name: Package desktop (publish draft on tag only) (arm64)
         run: pnpm --filter @weq/desktop exec electron-builder --mac --arm64 --prepackaged "${{ steps.mac_app.outputs.path }}" --publish ${{ github.event_name == 'push' && 'always' || 'never' }}

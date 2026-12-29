@@ -339,10 +339,29 @@ test('macOS 与桌面打包的签名私钥仅出现在独立受控签名步骤',
     const host = steps.findIndex((step) => step.run?.includes('build-weqbot-host.mjs'));
     assert.ok(host > 0, `${name} 缺少固定宿主预构建步骤`);
     assert.equal(steps[host].env?.WEQ_RELEASE_SIGNING_KEY, undefined);
+    assert.match(steps[host].run ?? '', /SOURCE_COMMIT=\$\(git rev-parse HEAD\)/);
+    assert.match(steps[host].run ?? '', /--source-commit "\$SOURCE_COMMIT"/);
+    assert.doesNotMatch(steps[host].run ?? '', /--allow-unsealed-test-host/);
     const setup = steps
       .slice(0, host)
       .reverse()
       .find((step) => String(step.uses ?? '').startsWith('actions/setup-node@'));
     assert.equal(setup?.with?.['node-version'], '26.13.1', `${name} 应使用固定 SEA Node 26.13.1`);
+    if (name.startsWith('macos')) {
+      const sign = steps.find((step) => step.run?.includes('sign-macos-weqbot-host.mjs'));
+      assert.match(sign.run ?? '', /--source-commit "\$\{\{ env\.SOURCE_COMMIT \}\}"/);
+    } else {
+      const sign = steps.find((step) => step.run?.includes('sign-host.mjs desktop'));
+      assert.match(sign.env?.WEQ_WEQBOT_BINDING ?? '', /steps\.weqbot_host\.outputs\.binding_file/);
+      assert.match(
+        sign.env?.WEQ_WEQBOT_BINDING_SHA256 ?? '',
+        /steps\.weqbot_host\.outputs\.binding_sha256/,
+      );
+      assert.match(sign.env?.WEQ_SOURCE_COMMIT ?? '', /env\.SOURCE_COMMIT/);
+    }
   }
+  assert.doesNotMatch(
+    await readFile(join(root, '.github/workflows/release.yml'), 'utf8'),
+    /allow-unsealed-test-host/,
+  );
 });

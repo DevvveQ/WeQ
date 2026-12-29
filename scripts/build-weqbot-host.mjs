@@ -35,6 +35,7 @@ export async function buildWeqbotHostWithBinding({
   bindingFile = bindingPathFor(root, `${platform}-${arch}`),
   webuiDist,
   seaNode,
+  allowUnsealedHost = false,
 } = {}) {
   const result = await buildWeqbotHost({
     platform,
@@ -43,6 +44,7 @@ export async function buildWeqbotHostWithBinding({
     stageDir,
     ...(webuiDist ? { webuiDist } : {}),
     ...(seaNode ? { seaNode } : {}),
+    allowUnsealedHost,
   });
   const binding = createHostBinding({
     stageDir,
@@ -71,6 +73,7 @@ if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
       ...(option('--stage-dir') ? { stageDir: resolve(option('--stage-dir')) } : {}),
       ...(option('--binding') ? { bindingFile: resolve(option('--binding')) } : {}),
       ...(option('--sea-node') ? { seaNode: resolve(option('--sea-node')) } : {}),
+      allowUnsealedHost: process.argv.includes('--allow-unsealed-test-host'),
     });
     if (process.env.GITHUB_OUTPUT) {
       appendFileSync(
