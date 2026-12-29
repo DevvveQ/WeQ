@@ -443,10 +443,11 @@ describe('设置归位后的实际页面', () => {
       expect(cards[1]?.querySelector('.weq-login-acc-list')).not.toBeNull();
       expect(f.body().querySelector('.weq-maintenance-entry')).toBeNull();
       f.render('diagnostics');
-      expect(f.body().querySelector('[data-setting-id="reverse-tool"] textarea')).not.toBeNull();
-      expect(
-        f.body().querySelector('[data-setting-id="reverse-tool"] .weq-maintenance-entry'),
-      ).toBeNull();
+      const reverseCard = f.body().querySelector('[data-setting-id="reverse-tool"]');
+      expect(reverseCard?.querySelector('textarea')).toBeNull();
+      act(() => reverseCard?.querySelector<HTMLButtonElement>('button[aria-expanded]')?.click());
+      expect(reverseCard?.querySelector('textarea')).not.toBeNull();
+      expect(reverseCard?.querySelector('.weq-maintenance-entry')).toBeNull();
       expect(document.querySelector('.weq-tool-modal')).toBeNull();
       expect(f.onOpenMaintenance).not.toHaveBeenCalled();
     } finally {

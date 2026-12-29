@@ -216,7 +216,7 @@ describe('设置的数据与维护', () => {
       f.dispose();
     }
   });
-  it('高级诊断页直接显示逆向内容，抓包仍保留独立工具启动入口', () => {
+  it('高级工具默认折叠逆向面板、展开后可见，抓包仍保留独立工具启动入口', () => {
     const open = vi.fn();
     const f = mount(
       createElement(SettingsDialog, {
@@ -230,9 +230,21 @@ describe('设置的数据与维护', () => {
     try {
       expect(entries(f.host).map((button) => button.textContent)).toEqual(['打开抓包']);
       expect(entries(f.host)[0]?.closest('.weq-set-card')?.textContent).toContain('QQNT 抓包');
-      expect(entries(f.host)[0]?.closest('.weq-set-card-head')).not.toBeNull();
+      expect(entries(f.host)[0]?.closest('.weq-set-row')).not.toBeNull();
       expect(f.host.querySelector('.weq-maintenance-entry')).toBeNull();
-      expect(f.host.querySelector('[data-setting-id="reverse-tool"] textarea')).not.toBeNull();
+      const reverseCard = f.host.querySelector('[data-setting-id="reverse-tool"]');
+      expect(reverseCard?.querySelector('textarea')).toBeNull();
+      const toggle = reverseCard?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+      expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+      act(() => reverseCard?.dispatchEvent(new Event('weq-reveal-setting')));
+      expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+      expect(reverseCard?.querySelector('textarea')).not.toBeNull();
+      act(() => toggle?.click());
+      expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+      const signerDetails = f.host.querySelector<HTMLDetailsElement>(
+        '[data-setting-id="signer-status"] details',
+      );
+      expect(signerDetails?.open).toBe(false);
       for (const button of entries(f.host)) act(() => button.click());
       expect(open.mock.calls.map(([tool]) => tool)).toEqual(['capture']);
     } finally {

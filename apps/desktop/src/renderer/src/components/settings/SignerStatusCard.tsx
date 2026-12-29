@@ -13,10 +13,18 @@ import * as timeFormat from '@weq/time';
 import { useState, type ReactElement } from 'react';
 import type { QqSigningMode } from '@weq/platform';
 import { formatQqRuntimeModuleIssue } from '@weq/platform/runtime-module-issue';
-import { Info, RefreshCw, ShieldCheck, ShieldAlert, ShieldQuestion } from 'lucide-react';
+import {
+  ChevronRight,
+  Info,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  ShieldQuestion,
+} from 'lucide-react';
 import { trpc } from '../../trpc/client';
 import { IS_WEB } from '../../lib/target.shared';
 import { useQQAutoRefresh } from '../../hooks/useQQAutoRefresh';
+import { AnimatedDetails } from '../AnimatedDetails';
 import { SegmentedControl } from '../SegmentedControl';
 import { Card, Row } from './controls';
 import '../../styles/signer-status.css';
@@ -184,36 +192,65 @@ export function SignerStatusCard(): ReactElement {
       </Card>
     );
 
+  const version = data?.version || runtimeIssue?.runningVersion || null;
+  const actions = runtimeIssue ? (
+    <>
+      {!IS_WEB ? (
+        <button
+          type="button"
+          className="weq-set-btn weq-set-btn-primary"
+          disabled={busy}
+          onClick={() => {
+            setError('');
+            restartQq.mutate();
+          }}
+        >
+          <RefreshCw
+            size={14}
+            strokeWidth={1.8}
+            aria-hidden
+            className={restartQq.isPending ? 'weq-spin' : undefined}
+          />
+          {restartQq.isPending ? '正在重启 QQ…' : '重启 QQ'}
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className="weq-set-btn weq-set-btn-soft"
+        disabled={busy}
+        onClick={() => {
+          setError('');
+          void status.refetch();
+        }}
+      >
+        重新检查
+      </button>
+    </>
+  ) : (
+    <button
+      type="button"
+      className="weq-set-btn weq-set-btn-soft"
+      disabled={busy}
+      onClick={() => void onRescan()}
+      title="重新定位 sign core 与 VM（命中缓存时只做加载校验）"
+    >
+      <RefreshCw
+        size={14}
+        strokeWidth={1.8}
+        aria-hidden
+        className={busy ? 'weq-spin' : undefined}
+      />
+      {busy ? '扫描中…' : '重新扫描'}
+    </button>
+  );
+
   return (
     <Card
       title="签名器（wrapper.node）"
       icon={<ShieldCheck size={15} strokeWidth={1.8} />}
       settingId="signer-status"
+      action={actions}
     >
-      <dl className="weq-signer-kv">
-        <dt>QQ 版本</dt>
-        <dd>
-          {data?.version ? (
-            <span className="weq-number">{data.version}</span>
-          ) : runtimeIssue?.runningVersion ? (
-            <span className="weq-number">{runtimeIssue.runningVersion}</span>
-          ) : (
-            '未知'
-          )}
-        </dd>
-        <dt>文件</dt>
-        <dd className="weq-signer-path" title={data?.wrapperPath ?? runtimeIssue?.mappedPath ?? ''}>
-          {data?.wrapperPath ?? runtimeIssue?.mappedPath ?? '未找到 wrapper.node'}
-        </dd>
-        <dt>SHA-256</dt>
-        <dd className="weq-number">
-          {data?.sha256 ? `${data.sha256.slice(0, 16)}…${data.sha256.slice(-8)}` : '—'}
-        </dd>
-        <SignerRvas data={data} />
-        <dt>上次确认</dt>
-        <dd className="weq-number">{fmtDateTime(data?.verifiedAt) ?? '—'}</dd>
-      </dl>
-
       {runtimeIssue ? (
         <p className="weq-set-note weq-set-note-warn" role="status">
           <ShieldAlert size={16} strokeWidth={1.8} aria-hidden />{' '}
@@ -221,11 +258,23 @@ export function SignerStatusCard(): ReactElement {
         </p>
       ) : summary ? (
         <p className={`weq-set-note${summary.tone === 'warn' ? ' weq-set-note-warn' : ''}`}>
-          {summary.icon} {summary.text}
+          {summary.icon}{' '}
+          {version ? (
+            <>
+              QQ <span className="weq-number">{version}</span> ·{' '}
+            </>
+          ) : null}
+          {summary.text}
         </p>
       ) : null}
 
-      {!data?.supported ? (
+      {runtimeIssue && IS_WEB ? (
+        <p className="weq-set-note" role="status">
+          请在电脑端重启 QQ 后重新检查。
+        </p>
+      ) : null}
+
+      {data && !data.supported ? (
         <p className="weq-set-note weq-set-note-warn">
           <Info size={12} strokeWidth={1.9} aria-hidden /> 当前内置组件不支持预热接口（较早的 native
           构建）；签名时仍会现场扫描，只是慢一些。跑一次 <code>pnpm native:fetch</code> 更新即可。
@@ -241,62 +290,30 @@ export function SignerStatusCard(): ReactElement {
 
       {error ? <p className="weq-set-note weq-set-note-warn">{error}</p> : null}
 
-      <div className="weq-set-actions">
-        {runtimeIssue ? (
-          <>
-            {IS_WEB ? (
-              <p className="weq-set-note" role="status">
-                请在电脑端重启 QQ 后重新检查。
-              </p>
-            ) : (
-              <button
-                type="button"
-                className="weq-set-btn weq-set-btn-primary"
-                disabled={busy}
-                onClick={() => {
-                  setError('');
-                  restartQq.mutate();
-                }}
-              >
-                <RefreshCw
-                  size={14}
-                  strokeWidth={1.8}
-                  aria-hidden
-                  className={restartQq.isPending ? 'weq-spin' : undefined}
-                />
-                {restartQq.isPending ? '正在重启 QQ…' : '重启 QQ'}
-              </button>
-            )}
-            <button
-              type="button"
-              className="weq-set-btn weq-set-btn-soft"
-              disabled={busy}
-              onClick={() => {
-                setError('');
-                void status.refetch();
-              }}
-            >
-              重新检查
-            </button>
-          </>
-        ) : (
-          <button
-            type="button"
-            className="weq-set-btn weq-set-btn-soft"
-            disabled={busy}
-            onClick={() => void onRescan()}
-            title="重新定位 sign core 与 VM（命中缓存时只做加载校验）"
+      <AnimatedDetails className="weq-disclosure-rows">
+        <summary className="weq-disclosure-summary">
+          <ChevronRight className="weq-disclosure-chevron" size={14} aria-hidden />
+          路径与偏移详情
+        </summary>
+        <dl className="weq-signer-kv">
+          <dt>QQ 版本</dt>
+          <dd>{version ? <span className="weq-number">{version}</span> : '未知'}</dd>
+          <dt>文件</dt>
+          <dd
+            className="weq-signer-path"
+            title={data?.wrapperPath ?? runtimeIssue?.mappedPath ?? ''}
           >
-            <RefreshCw
-              size={14}
-              strokeWidth={1.8}
-              aria-hidden
-              className={busy ? 'weq-spin' : undefined}
-            />
-            {busy ? '扫描中…' : '重新扫描'}
-          </button>
-        )}
-      </div>
+            {data?.wrapperPath ?? runtimeIssue?.mappedPath ?? '未找到 wrapper.node'}
+          </dd>
+          <dt>SHA-256</dt>
+          <dd className="weq-number">
+            {data?.sha256 ? `${data.sha256.slice(0, 16)}…${data.sha256.slice(-8)}` : '—'}
+          </dd>
+          <SignerRvas data={data} />
+          <dt>上次确认</dt>
+          <dd className="weq-number">{fmtDateTime(data?.verifiedAt) ?? '—'}</dd>
+        </dl>
+      </AnimatedDetails>
     </Card>
   );
 }

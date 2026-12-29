@@ -6,8 +6,11 @@
 
 import {
   Suspense,
+  useCallback,
   useContext,
   useEffect,
+  useId,
+  useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
@@ -18,6 +21,7 @@ import {
   Bell,
   BookOpen,
   Check,
+  ChevronDown,
   CloudDownload,
   Code2,
   FileText,
@@ -53,7 +57,8 @@ import {
 } from './settings/controls.shared';
 import { trpc } from '../trpc/client';
 import { DEFAULT_ACCENT, normalizeHex } from '../../../shared/theme_colors';
-import type { SettingsSearchTarget } from './settings/searchTarget';
+import { AnimatedDisclosure } from './AnimatedDisclosure';
+import { REVEAL_SETTING_EVENT, type SettingsSearchTarget } from './settings/searchTarget';
 import { RetainedTabs } from './RetainedTabs';
 import { PageSnapshotsFallback } from './PageSnapshots';
 import { useTabActive } from './RetainedTabs.shared';
@@ -117,6 +122,8 @@ import {
   LazyDebugPacketSender,
   LazyReverseTool,
   LazySignerStatusCard,
+  preloadDebugPacketSender,
+  preloadReverseTool,
   LazySsePushSection,
   LazyStartupSection,
   LazyTtsProvidersCard,
@@ -436,6 +443,75 @@ function DressToolsSettingCard(): ReactElement | null {
   );
 }
 
+function CollapsibleToolCard({
+  title,
+  desc,
+  icon,
+  settingId,
+  open,
+  onToggle,
+  onReveal,
+  onPreload,
+  children,
+}: {
+  title: string;
+  desc: string;
+  icon: ReactElement;
+  settingId: string;
+  open: boolean;
+  onToggle: () => void;
+  onReveal: () => void;
+  onPreload?: () => void;
+  children: ReactNode;
+}): ReactElement {
+  const cardRef = useRef<HTMLElement>(null);
+  const panelId = useId();
+  const [mounted, setMounted] = useState(open);
+  if (open && !mounted) setMounted(true);
+
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!card) return;
+    card.addEventListener(REVEAL_SETTING_EVENT, onReveal);
+    return () => card.removeEventListener(REVEAL_SETTING_EVENT, onReveal);
+  }, [onReveal]);
+
+  return (
+    <Card
+      cardRef={cardRef}
+      title={title}
+      desc={desc}
+      icon={icon}
+      settingId={settingId}
+      action={
+        <button
+          type="button"
+          className="weq-set-btn weq-set-btn-soft weq-set-card-collapse"
+          aria-expanded={open}
+          aria-controls={panelId}
+          onPointerEnter={onPreload}
+          onFocus={onPreload}
+          onClick={onToggle}
+        >
+          <ChevronDown
+            size={14}
+            strokeWidth={1.9}
+            aria-hidden
+            className={`weq-set-card-collapse-chevron${open ? ' is-open' : ''}`}
+          />
+          {open ? '收起' : '展开'}
+        </button>
+      }
+    >
+      <AnimatedDisclosure open={open} id={panelId} keepMounted={mounted}>
+        {mounted ? (
+          <Suspense fallback={<p className="weq-set-note">正在加载…</p>}>{children}</Suspense>
+        ) : null}
+      </AnimatedDisclosure>
+    </Card>
+  );
+}
+
 function DiagnosticsSettingsSection({
   onOpen,
 }: {
@@ -444,19 +520,24 @@ function DiagnosticsSettingsSection({
   const remote = useRemoteClient();
   const beforeLogin = useContext(BeforeLoginSettingsContext);
   const packetTools = useDevelopmentPacketTools();
+  const [packetOpen, setPacketOpen] = useState(false);
+  const [reverseOpen, setReverseOpen] = useState(false);
   const [reverseSeed, setReverseSeed] = useState<{
     id: number;
     text: string;
     encoding?: 'hex' | 'base64';
   } | null>(null);
-  const sendToReverse = (hex: string): void => {
+  const openPacket = useCallback(() => setPacketOpen(true), []);
+  const openReverse = useCallback(() => setReverseOpen(true), []);
+  const sendToReverse = useCallback((hex: string) => {
+    setReverseOpen(true);
     setReverseSeed({ id: Date.now() + Math.random(), text: hex, encoding: 'hex' });
     window.setTimeout(() => {
       document
         .querySelector('[data-setting-id="reverse-tool"]')
         ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }, 0);
-  };
+  }, []);
   return (
     <div className="weq-set">
       <SectionHeader
@@ -464,44 +545,56 @@ function DiagnosticsSettingsSection({
         page="diagnostics"
         pageReset={!remote}
       />
-      <Card
-        title="QQNT 抓包"
-        icon={<Radio size={15} />}
-        action={
-          <button
-            type="button"
-            className="weq-set-btn weq-set-btn-soft"
-            data-setting-id="qqnt-capture"
-            disabled={beforeLogin}
-            title={beforeLogin ? OPEN_ACCOUNT_SETTINGS_HINT : undefined}
-            onClick={() => onOpen('capture')}
-          >
-            打开抓包
-            <ArrowUpRight size={14} aria-hidden />
-          </button>
-        }
-      />
-      <LazyCallUdpTraceSettings />
-      <LazySignerStatusCard />
-      <LazyAccountEnvExport disabled={beforeLogin} />
       <LazyClearReadRecordsSetting disabled={beforeLogin} />
-      {!remote ? <DressToolsSettingCard /> : null}
+      <LazySignerStatusCard />
+      <Card title="抓包" icon={<Radio size={15} strokeWidth={1.8} />} resetId="call-trace">
+        <Row
+          label="QQNT 抓包"
+          desc="打开独立抓包窗口查看 QQNT 协议通信。"
+          control={
+            <button
+              type="button"
+              className="weq-set-btn weq-set-btn-soft"
+              data-setting-id="qqnt-capture"
+              disabled={beforeLogin}
+              title={beforeLogin ? OPEN_ACCOUNT_SETTINGS_HINT : undefined}
+              onClick={() => onOpen('capture')}
+            >
+              打开抓包
+              <ArrowUpRight size={14} aria-hidden />
+            </button>
+          }
+        />
+        <LazyCallUdpTraceSettings />
+      </Card>
       {!remote && packetTools ? (
-        <Card
+        <CollapsibleToolCard
           title="协议发包调试（开发版）"
+          desc="复用当前在线账号 SSO 会话发送 OIDB 或 Raw SSO 请求。"
           icon={<Send size={15} strokeWidth={1.8} />}
           settingId="debug-packet"
+          open={packetOpen}
+          onToggle={() => setPacketOpen((open) => !open)}
+          onReveal={openPacket}
+          onPreload={preloadDebugPacketSender}
         >
           <LazyDebugPacketSender onSendToReverse={sendToReverse} />
-        </Card>
+        </CollapsibleToolCard>
       ) : null}
-      <Card
+      <CollapsibleToolCard
         title="Protobuf / JCE 逆向"
+        desc="解码 hex 或 Base64 格式的 Protobuf 与 JCE 负载。"
         icon={<Code2 size={15} strokeWidth={1.8} />}
         settingId="reverse-tool"
+        open={reverseOpen}
+        onToggle={() => setReverseOpen((open) => !open)}
+        onReveal={openReverse}
+        onPreload={preloadReverseTool}
       >
         <LazyReverseTool externalInput={reverseSeed} />
-      </Card>
+      </CollapsibleToolCard>
+      {!remote ? <DressToolsSettingCard /> : null}
+      <LazyAccountEnvExport disabled={beforeLogin} />
     </div>
   );
 }
