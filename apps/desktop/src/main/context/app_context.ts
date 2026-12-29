@@ -289,6 +289,7 @@ import {
   bindPidSignPolicy,
   configureSignPolicyRuntime,
   prefetchSignPolicy,
+  resolveNativeSignScanner,
   signTargetForWeqRuntime,
   type SignerWarmupResult,
   ConversationStore,
@@ -2225,16 +2226,18 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
   const logger = getLogger().child({ scope: 'app-context' });
   try {
     const signTarget = signTargetForWeqRuntime(platform.kind, process.arch);
-    const ntHelper = bundle.ntHelper;
+    const scannerCapability = resolveNativeSignScanner(bundle.ntHelper, (event) => {
+      logger.warn(
+        event === 'sign-list-scanner-version-missing'
+          ? 'native 缺少 signListScannerVersion，命令表回退内置表'
+          : '读取签名列表扫描器版本失败，命令表回退内置表',
+        { event },
+      );
+    });
     configureSignPolicyRuntime({
       appDataRoot: platform.appDataRoot(),
       target: signTarget,
-      ...(typeof ntHelper.scanSignList === 'function'
-        ? {
-            scanSignList: (wrapperPath: string, target: string) =>
-              ntHelper.scanSignList!(wrapperPath, target),
-          }
-        : {}),
+      ...scannerCapability,
       logger: getLogger().child({ scope: 'sign-policy-runtime' }),
     });
   } catch (error) {

@@ -223,6 +223,7 @@ export {
   refreshPidSignPolicy,
   refreshSignPolicyPath,
   resetSignPolicyRuntimeForTests,
+  resolveNativeSignScanner,
   resolverForPidSignPolicy,
   resolverForSignPolicyKey,
   signTargetForWeqRuntime,
@@ -233,6 +234,7 @@ export {
 } from './bootstrap/sign_policy_runtime';
 export type {
   ConfigureSignPolicyRuntimeOptions,
+  NativeSignScannerCapability,
   SignPolicyStatus,
   SignPolicySyncSummary,
 } from './bootstrap/sign_policy_runtime';

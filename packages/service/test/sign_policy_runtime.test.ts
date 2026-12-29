@@ -34,10 +34,14 @@ import {
   bindPidSignPolicy,
   bindSignPolicyKey,
   configureSignPolicyRuntime,
+  describeSignPolicyCacheSync,
   describeSignPolicyStatus,
   getSignPolicyRegistry,
   getSignPolicyRuntime,
+  prefetchSignPolicy,
+  refreshSignPolicyPath,
   resetSignPolicyRuntimeForTests,
+  resolveNativeSignScanner,
   unbindPidSignPolicy,
   unbindSignPolicyKey,
   viewForPidSignPolicy,
@@ -250,6 +254,7 @@ describe('SignPolicyRuntime core', () => {
     configureSignPolicyRuntime({
       appDataRoot: root,
       target: TARGET,
+      expectedScannerVersion: 'test-1',
       scanSignList: scanner.scan,
     });
     bindPidSignPolicy(1, wrapper);
@@ -270,6 +275,7 @@ describe('SignPolicyRuntime core', () => {
     configureSignPolicyRuntime({
       appDataRoot: root,
       target: TARGET,
+      expectedScannerVersion: 'test-1',
       scanSignList: scanner.scan,
       retryBaseMs: 20,
     });
@@ -298,6 +304,7 @@ describe('SignPolicyRuntime via WeQ adapter and protocol transport', () => {
     configureSignPolicyRuntime({
       appDataRoot: root,
       target: TARGET,
+      expectedScannerVersion: 'test-1',
       scanSignList: scanner.scan,
     });
     const fake = fakePacketNative();
@@ -354,6 +361,7 @@ describe('SignPolicyRuntime via WeQ adapter and protocol transport', () => {
     configureSignPolicyRuntime({
       appDataRoot: root,
       target: TARGET,
+      expectedScannerVersion: 'test-1',
       scanSignList: first.scan,
     });
     bindPidSignPolicy(88, wrapper);
@@ -368,6 +376,7 @@ describe('SignPolicyRuntime via WeQ adapter and protocol transport', () => {
     configureSignPolicyRuntime({
       appDataRoot: root,
       target: TARGET,
+      expectedScannerVersion: 'test-1',
       scanSignList: second.scan,
     });
     const fake = fakePacketNative();
@@ -392,6 +401,7 @@ describe('SignPolicyRuntime via WeQ adapter and protocol transport', () => {
     configureSignPolicyRuntime({
       appDataRoot: root,
       target: TARGET,
+      expectedScannerVersion: 'test-1',
       scanSignList: scanner.scan,
     });
     bindPidSignPolicy(5, wrapperA);
@@ -428,6 +438,7 @@ describe('SignPolicyRuntime via WeQ adapter and protocol transport', () => {
     configureSignPolicyRuntime({
       appDataRoot: root2,
       target: TARGET,
+      expectedScannerVersion: 'test-1',
       scanSignList: scanner2.scan,
     });
     bindPidSignPolicy(5, wrapperC);
@@ -450,6 +461,7 @@ describe('SignPolicyRuntime via WeQ adapter and protocol transport', () => {
     configureSignPolicyRuntime({
       appDataRoot: root,
       target: TARGET,
+      expectedScannerVersion: 'test-1',
       scanSignList: scanner.scan,
       retryBaseMs: 10,
       retryMaxMs: 20,
@@ -487,6 +499,7 @@ describe('SignPolicyRuntime via WeQ adapter and protocol transport', () => {
     configureSignPolicyRuntime({
       appDataRoot: root,
       target: TARGET,
+      expectedScannerVersion: 'test-1',
       scanSignList: scanner2.scan,
     });
     bindPidSignPolicy(10, wrapper);
@@ -514,6 +527,7 @@ describe('SignPolicyRuntime via WeQ adapter and protocol transport', () => {
     configureSignPolicyRuntime({
       appDataRoot: root,
       target: TARGET,
+      expectedScannerVersion: 'test-1',
       scanSignList: scan,
       retryBaseMs: 30,
       retryMaxMs: 60,
@@ -543,6 +557,7 @@ describe('SignPolicyRuntime via WeQ adapter and protocol transport', () => {
     configureSignPolicyRuntime({
       appDataRoot: root,
       target: TARGET,
+      expectedScannerVersion: 'test-1',
       scanSignList: scanner.scan,
       retryBaseMs: 1_000,
     });
@@ -583,6 +598,7 @@ describe('SignPolicyRuntime via WeQ adapter and protocol transport', () => {
     configureSignPolicyRuntime({
       appDataRoot: root,
       target: TARGET,
+      expectedScannerVersion: 'test-1',
       scanSignList: next.scan,
     });
     bindPidSignPolicy(22, wrapper);
@@ -608,6 +624,7 @@ describe('SignPolicyRuntime via WeQ adapter and protocol transport', () => {
     configureSignPolicyRuntime({
       appDataRoot: root,
       target: TARGET,
+      expectedScannerVersion: 'test-1',
       scanSignList: scanner.scan,
     });
     bindPidSignPolicy(7, wrapperPid);
@@ -660,6 +677,7 @@ describe('SignPolicyRuntime via WeQ adapter and protocol transport', () => {
     configureSignPolicyRuntime({
       appDataRoot: root,
       target: TARGET,
+      expectedScannerVersion: 'test-1',
       scanSignList: scanner.scan,
     });
     const setSsoSession = vi.fn(async () => {});
@@ -708,6 +726,7 @@ describe('SignPolicyRuntime via WeQ adapter and protocol transport', () => {
     configureSignPolicyRuntime({
       appDataRoot: root,
       target: TARGET,
+      expectedScannerVersion: 'test-1',
       scanSignList: scanner.scan,
     });
     bindPidSignPolicy(42, wrapper);
@@ -919,5 +938,471 @@ describe('sign policy cache compatibility', () => {
     const result = await warmupSigner({ checkSigner: check }, root, wrapper, null);
     expect(result.outcome).toBe('scanned');
     expect(check).toHaveBeenCalledOnce();
+  });
+});
+
+describe('D-fix 换包身份、任务代次与扫描器版本', () => {
+  it('同路径换包时所有活跃绑定一致回落内置表；失败不保留旧表；相同内容刷新不闪回', async () => {
+    const root = makeRoot();
+    const wrapper = join(root, 'wrapper.node');
+    const contentA = writeWrapper(wrapper, 'aaaa-content');
+    const statA = statSync(wrapper);
+    let nextImpl: ScanSignListFn = async (path, target) =>
+      scanResult(path, { target, mode2: [DYNAMIC_CMD], mode3: [] });
+    configureSignPolicyRuntime({
+      appDataRoot: root,
+      target: TARGET,
+      expectedScannerVersion: 'test-1',
+      scanSignList: (path, target) => nextImpl(path, target),
+      retryBaseMs: 60_000,
+    });
+    bindPidSignPolicy(31, wrapper);
+    bindPidSignPolicy(32, wrapper);
+    await getSignPolicyRuntime()!.whenIdle();
+    await waitFor(
+      () =>
+        viewForPidSignPolicy(31)?.source === 'scan' && viewForPidSignPolicy(32)?.source === 'scan',
+    );
+    const fake = fakePacketNative();
+    await sendPacket(fake.native, 31, DYNAMIC_CMD, new Uint8Array());
+    expect(fake.calls.at(-1)).toMatchObject({ needSign: true, mode: 2 });
+
+    const replacement = pausableScanner();
+    nextImpl = replacement.scan;
+    const contentB = writeWrapper(wrapper, 'bbbb-content');
+    expect(contentB.length).toBe(contentA.length);
+    utimesSync(wrapper, statA.atime, statA.mtime);
+    prefetchSignPolicy(wrapper);
+    await waitFor(() => replacement.calls.length === 1);
+
+    // 摘要变化已知后，所有相关绑定先回落内置表（不保留旧 a 表）。
+    expect(viewForPidSignPolicy(31)?.source).toBe('builtin');
+    expect(viewForPidSignPolicy(32)?.source).toBe('builtin');
+    expect(getSignPolicyRuntime()!.getBinding('pid:31')?.wrapperSha256).toBeUndefined();
+    expect(getSignPolicyRuntime()!.getBinding('pid:32')?.wrapperSha256).toBeUndefined();
+    fake.calls.length = 0;
+    await sendPacket(fake.native, 31, BUILTIN_SINGED, new Uint8Array());
+    await sendPacket(fake.native, 31, DYNAMIC_CMD, new Uint8Array());
+    expect(fake.calls[0]).toMatchObject({ needSign: true, mode: 2 });
+    expect(fake.calls[1]).toMatchObject({ needSign: false, mode: 3 });
+
+    replacement.calls[0]!.reject(new Error('fixture scan failed'));
+    await getSignPolicyRuntime()!.whenIdle();
+    expect(viewForPidSignPolicy(31)?.source).toBe('builtin');
+    expect(viewForPidSignPolicy(32)?.source).toBe('builtin');
+    expect(getSignPolicyRuntime()!.getBinding('31')).toBeUndefined();
+    expect(getSignPolicyRuntime()!.getBinding('pid:31')?.wrapperSha256).toBeUndefined();
+    expect(getSignPolicyRuntime()!.getBinding('pid:31')?.lastError).toContain(
+      'fixture scan failed',
+    );
+
+    // 恢复正常扫描新内容 b。
+    const successB = pausableScanner();
+    nextImpl = successB.scan;
+    const refreshB = refreshSignPolicyPath(wrapper, { force: true });
+    await waitFor(() => successB.calls.length === 1);
+    const resultB = scanResult(wrapper, { mode2: ['Synthetic.B'], mode3: [] });
+    successB.calls[0]!.resolve(resultB);
+    await refreshB;
+    await getSignPolicyRuntime()!.whenIdle();
+    await waitFor(() => viewForPidSignPolicy(31)?.source === 'scan');
+    expect(viewForPidSignPolicy(31)?.wrapperSha256).toBe(resultB.wrapperSha256);
+    expect(getSignPolicyRuntime()!.getBinding('pid:32')?.wrapperSha256).toBe(resultB.wrapperSha256);
+
+    // 相同内容的正常刷新：等待期间不闪回内置表（删缓存迫使真正进入扫描等待）。
+    rmSync(join(root, 'sign-policy-cache.json'), { force: true });
+    const samePending = pausableScanner();
+    nextImpl = samePending.scan;
+    const sameRefresh = refreshSignPolicyPath(wrapper, { force: true });
+    await waitFor(() => samePending.calls.length === 1);
+    expect(viewForPidSignPolicy(31)?.source).toBe('scan');
+    expect(viewForPidSignPolicy(32)?.source).toBe('scan');
+    expect(viewForPidSignPolicy(31)?.wrapperSha256).toBe(resultB.wrapperSha256);
+    samePending.calls[0]!.resolve(resultB);
+    await sameRefresh;
+    await getSignPolicyRuntime()!.whenIdle();
+    expect(viewForPidSignPolicy(31)?.source).toBe('scan');
+
+    // 同一有效版本的暂时失败保留当前 scan 表。
+    rmSync(join(root, 'sign-policy-cache.json'), { force: true });
+    const sameFailure = pausableScanner();
+    nextImpl = sameFailure.scan;
+    const sameFailedRefresh = refreshSignPolicyPath(wrapper, { force: true });
+    await waitFor(() => sameFailure.calls.length === 1);
+    sameFailure.calls[0]!.reject(new Error('transient same content failure'));
+    await sameFailedRefresh;
+    await getSignPolicyRuntime()!.whenIdle();
+    expect(viewForPidSignPolicy(31)?.source).toBe('scan');
+    expect(viewForPidSignPolicy(31)?.wrapperSha256).toBe(resultB.wrapperSha256);
+    expect(getSignPolicyRuntime()!.getBinding('pid:31')?.lastError).toContain(
+      'transient same content failure',
+    );
+  });
+
+  it('persistCache 后交付前原地换包并重绑同一编号：旧任务不覆盖、不吞新任务、自动扫最新版本', async () => {
+    const root = makeRoot();
+    const wrapper = join(root, 'wrapper.node');
+    writeWrapper(wrapper, 'dddd-dddd');
+    const originalStat = statSync(wrapper);
+    const scanner = pausableScanner();
+    configureSignPolicyRuntime({
+      appDataRoot: root,
+      target: TARGET,
+      expectedScannerVersion: 'test-1',
+      scanSignList: scanner.scan,
+      retryBaseMs: 60_000,
+    });
+    const runtime = getSignPolicyRuntime()!;
+    const mutable = runtime as unknown as {
+      persistCache: (...args: unknown[]) => Promise<void>;
+    };
+    const originalPersist = mutable.persistCache.bind(runtime);
+    let armed = true;
+    mutable.persistCache = async (...args: unknown[]) => {
+      await originalPersist(...args);
+      if (!armed) return;
+      armed = false;
+      writeWrapper(wrapper, 'eeee-eeee');
+      utimesSync(wrapper, originalStat.atime, originalStat.mtime);
+      bindPidSignPolicy(41, wrapper);
+    };
+    bindPidSignPolicy(41, wrapper);
+    bindPidSignPolicy(42, wrapper);
+    const hashD = sha256File(wrapper);
+    await waitFor(() => scanner.calls.length === 1);
+    scanner.calls[0]!.resolve(scanResult(wrapper, { mode2: ['Synthetic.OldD'], mode3: [] }));
+    await waitFor(() => scanner.calls.length === 2);
+    expect(statSync(wrapper).size).toBe(9);
+    expect(viewForPidSignPolicy(41)?.source).toBe('builtin');
+    expect(viewForPidSignPolicy(42)?.source).toBe('builtin');
+    const resultE = scanResult(wrapper, { mode2: ['Synthetic.NewE'], mode3: [] });
+    scanner.calls[1]!.resolve(resultE);
+    await runtime.whenIdle();
+    await waitFor(
+      () =>
+        viewForPidSignPolicy(41)?.source === 'scan' && viewForPidSignPolicy(42)?.source === 'scan',
+    );
+    const binding41 = runtime.getBinding('pid:41');
+    const binding42 = runtime.getBinding('pid:42');
+    expect(binding41?.wrapperSha256).toBe(resultE.wrapperSha256);
+    expect(binding42?.wrapperSha256).toBe(resultE.wrapperSha256);
+    expect(binding41?.wrapperSha256).not.toBe(hashD);
+    const fake = fakePacketNative();
+    await sendPacket(fake.native, 41, 'Synthetic.OldD', new Uint8Array());
+    await sendPacket(fake.native, 41, 'Synthetic.NewE', new Uint8Array());
+    expect(fake.calls[0]).toMatchObject({ needSign: false, mode: 3 });
+    expect(fake.calls[1]).toMatchObject({ needSign: true, mode: 2 });
+  });
+
+  it('被替换的旧任务失败不写新绑定错误、不触发退避，并自动扫描最新版本', async () => {
+    const root = makeRoot();
+    const wrapper = join(root, 'wrapper.node');
+    writeWrapper(wrapper, 'old-task-d');
+    const scanner = pausableScanner();
+    configureSignPolicyRuntime({
+      appDataRoot: root,
+      target: TARGET,
+      expectedScannerVersion: 'test-1',
+      scanSignList: scanner.scan,
+      retryBaseMs: 60_000,
+    });
+    bindPidSignPolicy(81, wrapper);
+    await waitFor(() => scanner.calls.length === 1);
+    writeWrapper(wrapper, 'new-task-e');
+    bindPidSignPolicy(81, wrapper);
+    scanner.calls[0]!.reject(new Error('old task failed after replacement'));
+    await waitFor(() => scanner.calls.length === 2);
+    expect(getSignPolicyRuntime()!.getBinding('pid:81')?.lastError).toBeUndefined();
+    expect(getSignPolicyRuntime()!.getBinding('pid:81')?.retryAt).toBeUndefined();
+    const resultE = scanResult(wrapper, { mode2: ['Synthetic.AfterOldFailure'], mode3: [] });
+    scanner.calls[1]!.resolve(resultE);
+    await getSignPolicyRuntime()!.whenIdle();
+    await waitFor(() => viewForPidSignPolicy(81)?.source === 'scan');
+    expect(getSignPolicyRuntime()!.getBinding('pid:81')?.wrapperSha256).toBe(resultE.wrapperSha256);
+    const fake = fakePacketNative();
+    await sendPacket(fake.native, 81, 'Synthetic.AfterOldFailure', new Uint8Array());
+    expect(fake.calls[0]).toMatchObject({ needSign: true, mode: 2 });
+  });
+
+  it('扫描锁等待期间换包：旧任务结果作废并自动追最新版本', async () => {
+    const root = makeRoot();
+    const wrapper = join(root, 'wrapper.node');
+    writeWrapper(wrapper, 'lock-dddd');
+    const scanner = pausableScanner();
+    configureSignPolicyRuntime({
+      appDataRoot: root,
+      target: TARGET,
+      expectedScannerVersion: 'test-1',
+      scanSignList: scanner.scan,
+      retryBaseMs: 60_000,
+    });
+    const runtime = getSignPolicyRuntime()!;
+    writeFileSync(
+      join(root, 'sign-policy-cache.json.lock'),
+      JSON.stringify({
+        schemaVersion: 1,
+        pid: process.pid,
+        startedAt: Date.now(),
+        token: 'held-by-fixture',
+      }),
+    );
+    bindPidSignPolicy(51, wrapper);
+    await waitFor(() => scanner.calls.length === 1);
+    scanner.calls[0]!.resolve(scanResult(wrapper, { mode2: ['Synthetic.DuringLockD'], mode3: [] }));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    writeWrapper(wrapper, 'lock-eeee');
+    bindPidSignPolicy(51, wrapper);
+    rmSync(join(root, 'sign-policy-cache.json.lock'), { force: true });
+    await waitFor(() => scanner.calls.length === 2);
+    const resultE = scanResult(wrapper, { mode2: ['Synthetic.DuringLockE'], mode3: [] });
+    scanner.calls[1]!.resolve(resultE);
+    await runtime.whenIdle();
+    await waitFor(() => viewForPidSignPolicy(51)?.source === 'scan');
+    expect(runtime.getBinding('pid:51')?.wrapperSha256).toBe(resultE.wrapperSha256);
+    const fake = fakePacketNative();
+    await sendPacket(fake.native, 51, 'Synthetic.DuringLockD', new Uint8Array());
+    await sendPacket(fake.native, 51, 'Synthetic.DuringLockE', new Uint8Array());
+    expect(fake.calls[0]).toMatchObject({ needSign: false, mode: 3 });
+    expect(fake.calls[1]).toMatchObject({ needSign: true, mode: 2 });
+  });
+
+  it('版本升级/重启零扫描/版本错配拒绝/旧缓存兼容/同根重配置不误复用', async () => {
+    const root = makeRoot();
+    const wrapper = join(root, 'wrapper.node');
+    writeWrapper(wrapper, 'versioned-wrapper');
+    const sha = sha256File(wrapper);
+    const scannerV1 = vi.fn(async (path: string, target: string) =>
+      scanResult(path, { target, overrides: { scannerVersion: '1' } }),
+    );
+    configureSignPolicyRuntime({
+      appDataRoot: root,
+      target: TARGET,
+      expectedScannerVersion: '1',
+      scanSignList: scannerV1 as unknown as ScanSignListFn,
+      retryBaseMs: 60_000,
+    });
+    bindPidSignPolicy(61, wrapper);
+    await getSignPolicyRuntime()!.whenIdle();
+    await waitFor(() => viewForPidSignPolicy(61)?.source === 'scan');
+    expect(scannerV1).toHaveBeenCalledTimes(1);
+    expect(getSignPolicyRuntime()!.getBinding('pid:61')?.scannerVersion).toBe('1');
+
+    // 同一根目录重配置 v2：不得误复用旧 runtime/旧预期版本。
+    const scannerV2 = vi.fn(async (path: string, target: string) =>
+      scanResult(path, { target, overrides: { scannerVersion: '2' } }),
+    );
+    configureSignPolicyRuntime({
+      appDataRoot: root,
+      target: TARGET,
+      expectedScannerVersion: '2',
+      scanSignList: scannerV2 as unknown as ScanSignListFn,
+      retryBaseMs: 60_000,
+    });
+    const runtimeV2 = getSignPolicyRuntime()!;
+    bindPidSignPolicy(62, wrapper);
+    await runtimeV2.whenIdle();
+    await waitFor(() => viewForPidSignPolicy(62)?.source === 'scan');
+    expect(scannerV2).toHaveBeenCalledTimes(1);
+    expect(runtimeV2.getBinding('pid:62')?.scannerVersion).toBe('2');
+    const cache = JSON.parse(readFileSync(join(root, 'sign-policy-cache.json'), 'utf8')) as {
+      entries: Record<string, unknown>;
+    };
+    const keys = Object.keys(cache.entries);
+    expect(keys.some((key) => key.endsWith(':1'))).toBe(true);
+    expect(keys.some((key) => key.endsWith(':2'))).toBe(true);
+    expect(keys.filter((key) => key.includes(`${TARGET}:${sha}:`))).toHaveLength(2);
+
+    // 重启 v2：零扫描恢复 v2 缓存。
+    resetSignPolicyRuntimeForTests();
+    const restartScanner = vi.fn(async () => {
+      throw new Error('v2 cache should restore without scan');
+    });
+    configureSignPolicyRuntime({
+      appDataRoot: root,
+      target: TARGET,
+      expectedScannerVersion: '2',
+      scanSignList: restartScanner as unknown as ScanSignListFn,
+    });
+    bindPidSignPolicy(63, wrapper);
+    await getSignPolicyRuntime()!.whenIdle();
+    await waitFor(() => viewForPidSignPolicy(63)?.source === 'scan');
+    expect(restartScanner).not.toHaveBeenCalled();
+    expect(getSignPolicyRuntime()!.getBinding('pid:63')?.scannerVersion).toBe('2');
+    const status = await describeSignPolicyStatus({ wrapperPath: wrapper, pid: 63 });
+    expect(status).toMatchObject({
+      source: 'scan',
+      scannerVersion: '2',
+      expectedScannerVersion: '2',
+    });
+    const sync = describeSignPolicyCacheSync({ appDataRoot: root, wrapperPath: wrapper });
+    expect(sync).toMatchObject({
+      scannerVersion: '2',
+      expectedScannerVersion: '2',
+      source: 'scan',
+    });
+
+    // 同一根目录同配置复用旧 runtime。
+    const sameRuntime = getSignPolicyRuntime();
+    configureSignPolicyRuntime({
+      appDataRoot: root,
+      target: TARGET,
+      expectedScannerVersion: '2',
+      scanSignList: restartScanner as unknown as ScanSignListFn,
+    });
+    expect(getSignPolicyRuntime()).toBe(sameRuntime);
+  });
+
+  it('版本错配同时校验缓存 provenance/result 与新鲜扫描结果；旧版键按版本兼容读取', async () => {
+    const root = makeRoot();
+    const wrapper = join(root, 'wrapper.node');
+    writeWrapper(wrapper, 'mismatch-wrapper');
+    const sha = sha256File(wrapper);
+    const wrongResult = scanResult(wrapper, {
+      overrides: { scannerVersion: '1' },
+      mode2: [DYNAMIC_CMD],
+    });
+    writeFileSync(
+      join(root, 'sign-policy-cache.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        entries: {
+          [`1:${TARGET}:${sha}:2`]: {
+            schemaVersion: 1,
+            target: TARGET,
+            wrapperSha256: sha,
+            result: wrongResult,
+            provenance: {
+              wrapperPath: wrapper,
+              target: TARGET,
+              wrapperSha256: sha,
+              scannerVersion: '2',
+              elapsedMs: 1,
+              scannedAt: 1,
+              stamp: null,
+            },
+          },
+        },
+      }),
+    );
+    const freshWrong = vi.fn(async (path: string, target: string) =>
+      scanResult(path, { target, overrides: { scannerVersion: '1' } }),
+    );
+    configureSignPolicyRuntime({
+      appDataRoot: root,
+      target: TARGET,
+      expectedScannerVersion: '2',
+      scanSignList: freshWrong as unknown as ScanSignListFn,
+      retryBaseMs: 60_000,
+    });
+    bindPidSignPolicy(71, wrapper);
+    await getSignPolicyRuntime()!.whenIdle();
+    expect(freshWrong).toHaveBeenCalledTimes(1);
+    expect(viewForPidSignPolicy(71)?.source).toBe('builtin');
+    expect(getSignPolicyRuntime()!.getBinding('pid:71')?.wrapperSha256).toBeUndefined();
+    expect(getSignPolicyRuntime()!.getBinding('pid:71')?.lastError).toContain('版本不一致');
+    expect(getSignPolicyRegistry()!.getSnapshot(TARGET, sha)).toBeUndefined();
+
+    // 旧版缓存键 target:sha 在版本匹配时可以兼容读取。
+    const legacyRoot = makeRoot();
+    const legacyWrapper = join(legacyRoot, 'wrapper.node');
+    writeWrapper(legacyWrapper, 'legacy-wrapper');
+    const legacySha = sha256File(legacyWrapper);
+    const legacyResult = scanResult(legacyWrapper, {
+      overrides: { scannerVersion: '1' },
+      mode2: [DYNAMIC_CMD],
+    });
+    writeFileSync(
+      join(legacyRoot, 'sign-policy-cache.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        entries: {
+          [`${TARGET}:${legacySha}`]: {
+            schemaVersion: 1,
+            target: TARGET,
+            wrapperSha256: legacySha,
+            result: legacyResult,
+            provenance: {
+              wrapperPath: legacyWrapper,
+              target: TARGET,
+              wrapperSha256: legacySha,
+              scannerVersion: '1',
+              elapsedMs: 1,
+              scannedAt: 1,
+              stamp: null,
+            },
+          },
+        },
+      }),
+    );
+    const shouldNotScan = vi.fn(async () => {
+      throw new Error('legacy v1 cache should hit');
+    });
+    configureSignPolicyRuntime({
+      appDataRoot: legacyRoot,
+      target: TARGET,
+      expectedScannerVersion: '1',
+      scanSignList: shouldNotScan as unknown as ScanSignListFn,
+    });
+    bindPidSignPolicy(72, legacyWrapper);
+    await getSignPolicyRuntime()!.whenIdle();
+    await waitFor(() => viewForPidSignPolicy(72)?.source === 'scan');
+    expect(shouldNotScan).not.toHaveBeenCalled();
+
+    resetSignPolicyRuntimeForTests();
+    const scannerV2 = vi.fn(async (path: string, target: string) =>
+      scanResult(path, { target, overrides: { scannerVersion: '2' } }),
+    );
+    configureSignPolicyRuntime({
+      appDataRoot: legacyRoot,
+      target: TARGET,
+      expectedScannerVersion: '2',
+      scanSignList: scannerV2 as unknown as ScanSignListFn,
+    });
+    bindPidSignPolicy(73, legacyWrapper);
+    await getSignPolicyRuntime()!.whenIdle();
+    await waitFor(() => viewForPidSignPolicy(73)?.source === 'scan');
+    expect(scannerV2).toHaveBeenCalledTimes(1);
+    expect(getSignPolicyRuntime()!.getBinding('pid:73')?.scannerVersion).toBe('2');
+  });
+
+  it('native 能力解析：缺少版本接口/版本异常时不扫描，不通过真实扫描读版本', async () => {
+    const issues: string[] = [];
+    expect(resolveNativeSignScanner({} as never, (event) => issues.push(event))).toEqual({});
+    expect(issues).toEqual([]);
+
+    const bareScan = vi.fn(async () =>
+      scanResult('/tmp/x', { overrides: { scannerVersion: '1' } }),
+    );
+    expect(
+      resolveNativeSignScanner({ scanSignList: bareScan } as never, (event) => issues.push(event)),
+    ).toEqual({});
+    expect(bareScan).not.toHaveBeenCalled();
+    expect(issues).toContain('sign-list-scanner-version-missing');
+
+    const throwing = resolveNativeSignScanner(
+      {
+        scanSignList: bareScan,
+        signListScannerVersion: () => {
+          throw new Error('missing symbol');
+        },
+      } as never,
+      (event) => issues.push(event),
+    );
+    expect(throwing).toEqual({});
+    expect(issues).toContain('sign-list-scanner-version-failed');
+
+    const empty = resolveNativeSignScanner({
+      scanSignList: bareScan,
+      signListScannerVersion: () => '   ',
+    } as never);
+    expect(empty).toEqual({});
+
+    const valid = resolveNativeSignScanner({
+      scanSignList: bareScan,
+      signListScannerVersion: () => '7',
+    } as never);
+    expect(valid.expectedScannerVersion).toBe('7');
+    expect(typeof valid.scanSignList).toBe('function');
+    expect(bareScan).not.toHaveBeenCalled();
   });
 });

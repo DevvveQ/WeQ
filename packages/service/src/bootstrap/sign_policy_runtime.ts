@@ -25,6 +25,7 @@ import {
   type SignScanExpectations,
   type SignTarget,
 } from '@weqbot/protocol';
+import type { NtHelperBinding } from '@weq/native';
 import type { Logger } from '../common/logger';
 import { getLogger } from '../common/logger';
 import { readJsonFile } from '../common/json_store';
@@ -42,6 +43,44 @@ export interface ConfigureSignPolicyRuntimeOptions {
   scanTimeoutMs?: number;
 }
 
+export interface NativeSignScannerCapability {
+  expectedScannerVersion?: string;
+  scanSignList?: ScanSignListFn;
+}
+
+/**
+ * 从 native 同步解析扫描能力：`scanSignList` 与 `signListScannerVersion` 必须
+ * 同时存在且版本有效；绝不通过一次真实扫描探测版本。旧接口缺失任一项都按旧
+ * native 处理，只回落同端内置完整表。
+ */
+export function resolveNativeSignScanner(
+  nt: Pick<NtHelperBinding, 'scanSignList' | 'signListScannerVersion'>,
+  onIssue?: (
+    event: 'sign-list-scanner-version-missing' | 'sign-list-scanner-version-failed',
+  ) => void,
+): NativeSignScannerCapability {
+  if (typeof nt.scanSignList !== 'function') return {};
+  if (typeof nt.signListScannerVersion !== 'function') {
+    onIssue?.('sign-list-scanner-version-missing');
+    return {};
+  }
+  let version: unknown;
+  try {
+    version = nt.signListScannerVersion();
+  } catch {
+    onIssue?.('sign-list-scanner-version-failed');
+    return {};
+  }
+  if (typeof version !== 'string' || version.trim() === '') {
+    onIssue?.('sign-list-scanner-version-failed');
+    return {};
+  }
+  return {
+    expectedScannerVersion: version,
+    scanSignList: (wrapperPath, target) => nt.scanSignList!(wrapperPath, target),
+  };
+}
+
 export interface SignPolicyStatus {
   target: SignTarget;
   /** 当前会话/默认来源；没有绑定或扫描表时是 builtin。 */
@@ -50,6 +89,8 @@ export interface SignPolicyStatus {
   mode2Count: number;
   mode3Count: number;
   scannerVersion: string | null;
+  /** 生产路径从 native 同步读取并用于校验缓存/新鲜结果的预期版本。 */
+  expectedScannerVersion: string | null;
   elapsedMs: number | null;
   /** 运行时当前绑定状态（含 pending / builtin / scan / 失败信息）。 */
   binding: SignRuntimeBindingData | null;
@@ -78,6 +119,7 @@ export interface SignPolicySyncSummary {
   mode2Count: number;
   mode3Count: number;
   scannerVersion: string | null;
+  expectedScannerVersion: string | null;
   elapsedMs: number | null;
   cachedEntries: number;
   lastError: string | null;
@@ -89,7 +131,9 @@ interface RuntimeState {
   policy: SignPolicyRegistry;
   runtime: SignPolicyRuntime;
   scanSignList?: ScanSignListFn;
+  expectedScannerVersion?: string;
   logger: Logger;
+  configKey: string;
 }
 
 let current: RuntimeState | undefined;
@@ -113,13 +157,30 @@ function parseNumericKey(key: string, prefix: string): number | null {
   return Number.isSafeInteger(id) ? id : null;
 }
 
-/** 配置进程级默认策略与后台扫描运行时；重复调用同一数据根/目标时复用。 */
+/** 配置进程级默认策略与后台扫描运行时；仅配置完全相容时复用旧 runtime。 */
 export function configureSignPolicyRuntime(
   options: ConfigureSignPolicyRuntimeOptions,
 ): SignPolicyRegistry {
   const target = options.target ?? defaultRuntimeTarget();
   const logger = options.logger ?? getLogger().child({ scope: 'sign-policy-runtime' });
-  if (current && current.appDataRoot === options.appDataRoot && current.target === target) {
+  const configKey = JSON.stringify([
+    target,
+    options.expectedScannerVersion ?? null,
+    options.scanSignList ? 'scanner' : 'no-scanner',
+    options.retryBaseMs ?? null,
+    options.retryMaxMs ?? null,
+    options.lockStaleMs ?? null,
+    options.lockWaitMs ?? null,
+    options.scanTimeoutMs ?? null,
+  ]);
+  if (
+    current &&
+    current.appDataRoot === options.appDataRoot &&
+    current.target === target &&
+    current.configKey === configKey &&
+    current.expectedScannerVersion === options.expectedScannerVersion &&
+    current.scanSignList === options.scanSignList
+  ) {
     current.scanSignList = options.scanSignList;
     current.logger = logger;
     setDefaultSignPolicy(current.policy);
@@ -170,7 +231,11 @@ export function configureSignPolicyRuntime(
     policy,
     runtime,
     ...(options.scanSignList ? { scanSignList: options.scanSignList } : {}),
+    ...(options.expectedScannerVersion !== undefined
+      ? { expectedScannerVersion: options.expectedScannerVersion }
+      : {}),
     logger,
+    configKey,
   };
   setDefaultSignPolicy(policy);
   return policy;
@@ -329,6 +394,10 @@ export function describeSignPolicyCacheSync(options: {
     raw && typeof raw === 'object' && raw.entries && typeof raw.entries === 'object'
       ? Object.values(raw.entries)
       : [];
+  const expectedScannerVersion =
+    current && current.appDataRoot === options.appDataRoot
+      ? current.expectedScannerVersion
+      : undefined;
   let cached = null as {
     wrapperSha256: string;
     scannerVersion: string;
@@ -344,15 +413,25 @@ export function describeSignPolicyCacheSync(options: {
       if (typeof entry.wrapperSha256 !== 'string') continue;
       const result = entry.result as Record<string, unknown> | null;
       if (!result || !Array.isArray(result.mode2) || !Array.isArray(result.mode3)) continue;
+      if (result.schemaVersion !== 1) continue;
+      const resultVersion =
+        typeof result.scannerVersion === 'string' && result.scannerVersion.trim() !== ''
+          ? result.scannerVersion
+          : undefined;
+      const provenanceVersion =
+        typeof entry.provenance.scannerVersion === 'string'
+          ? entry.provenance.scannerVersion
+          : undefined;
+      if (!resultVersion || resultVersion !== provenanceVersion) continue;
+      if (expectedScannerVersion !== undefined && resultVersion !== expectedScannerVersion) {
+        continue;
+      }
       const scannedAt =
         typeof entry.provenance.scannedAt === 'number' ? entry.provenance.scannedAt : 0;
       if (cached && cached.scannedAt >= scannedAt) continue;
       cached = {
         wrapperSha256: entry.wrapperSha256,
-        scannerVersion:
-          typeof entry.provenance.scannerVersion === 'string'
-            ? entry.provenance.scannerVersion
-            : '',
+        scannerVersion: resultVersion,
         elapsedMs: typeof entry.provenance.elapsedMs === 'number' ? entry.provenance.elapsedMs : 0,
         scannedAt,
         mode2: result.mode2 as string[],
@@ -392,6 +471,7 @@ export function describeSignPolicyCacheSync(options: {
       binding?.scannerVersion ??
       cached?.scannerVersion ??
       null,
+    expectedScannerVersion: expectedScannerVersion ?? null,
     elapsedMs:
       (snapshot && typeof snapshot.metadata.elapsedMs === 'number'
         ? snapshot.metadata.elapsedMs
@@ -436,6 +516,7 @@ export async function describeSignPolicyStatus(
     mode2Count: snapshot?.mode2.length ?? 0,
     mode3Count: snapshot?.mode3.length ?? 0,
     scannerVersion,
+    expectedScannerVersion: current.expectedScannerVersion ?? null,
     elapsedMs,
     binding: described.binding,
     cacheFile: described.cacheFile,

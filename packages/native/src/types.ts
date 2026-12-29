@@ -1118,6 +1118,12 @@ export interface NtHelperBinding {
    */
   scanSignList?(wrapperPath: string, target: SignScanTarget | string): Promise<SignListScanResult>;
   /**
+   * 同步读取扫描器语义版本（不触发磁盘扫描，也不传路径）；与 `scanSignList`
+   * 结果里的 `scannerVersion` 同源同值。**可选**：缺失说明 native 还是旧接口，
+   * 调用方不得通过真实扫描探测版本，应回退同端内置表。
+   */
+  signListScannerVersion?(): string;
+  /**
    * 预热签名器：在后台 dlopen `wrapper.node` 并把 sign core / VM 定位做完。
    *
    * 给了 `signCoreRva` / `vmRva`（上次扫描的缓存）就跳过静态扫描（实测 2.5–3 s
