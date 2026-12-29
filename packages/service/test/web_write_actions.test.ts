@@ -7,6 +7,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WebCredential } from '../src/account/web';
+import { computeBkn } from '../src/account/web/credential';
 import {
   deleteGroupNotice,
   parseGroupNoticeImageUploadResponse,
@@ -75,6 +76,11 @@ describe('群公告', () => {
     expect(body.get('pinned')).toBe('1');
     expect(body.get('type')).toBe('1');
     expect(body.get('bkn')).not.toBe(call!.url.split('bkn=')[1]);
+
+    const pskeyOnlyCalls = mockFetch({ ec: 0, fid: 'fid-2' });
+    await setGroupNotice({ uin: '10001', skey: '', pskey: 'synthetic-pskey-1234' }, '123', 'hi');
+    const pskeyBody = new URLSearchParams(String(pskeyOnlyCalls[0]!.init.body));
+    expect(pskeyBody.get('bkn')).toBe(String(computeBkn('synthetic-')));
   });
 
   it('setGroupNotice：新成员公告走 add_qun_instruction；ec 非 0 抛错', async () => {
