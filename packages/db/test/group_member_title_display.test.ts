@@ -139,4 +139,27 @@ describe('GroupMemberDb 读取 64022（头衔展示配置）', () => {
     expect(decodeMemberHonorIds(Buffer.from('1001', 'hex'))).toEqual([]);
     expect(decodeMemberHonorIds(null)).toEqual([]);
   });
+
+  it('完整覆盖 64004 官方群荣誉枚举及 packed/重复/损坏载荷解码边界', () => {
+    expect(GROUP_HONOR_NAMES).toEqual({
+      1: '龙王',
+      2: '群聊之火',
+      3: '群聊炽焰',
+      6: '快乐源泉',
+      7: '学术新星',
+      8: '顶尖学霸',
+      9: '至尊学神',
+      10: '一笔当先',
+      13: '壕礼皇冠',
+      14: '善财福禄寿',
+    });
+    // packed tag 1 (0x0a) 包含全部 10 个官方枚举 + 重复 1 + 无效 0 + 跳过 tag 2 (0x10 0x2a)
+    const packed = Buffer.from([0x0a, 0x0c, 1, 2, 3, 6, 7, 8, 9, 10, 13, 14, 1, 0, 0x10, 0x2a]);
+    expect(decodeMemberHonorIds(packed)).toEqual([1, 2, 3, 6, 7, 8, 9, 10, 13, 14]);
+    // 截断 varint 与损坏 wire type 安全降级不抛异常
+    expect(decodeMemberHonorIds(Buffer.from([0x08, 0x80]))).toEqual([]);
+    expect(decodeMemberHonorIds(Buffer.from([0x0f, 0x01]))).toEqual([]);
+    expect(decodeMemberHonorIds(Buffer.alloc(0))).toEqual([]);
+    expect(decodeMemberHonorIds('not-bytes')).toEqual([]);
+  });
 });

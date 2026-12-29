@@ -12,6 +12,7 @@ import { openMediaPreview } from '../mediaPreviewStore.shared';
 import { GroupFreezeNotice, GroupTags } from './GroupContent';
 import { groupCreationDate } from './GroupContent.shared';
 import { GroupCardMemberList } from './GroupCardMemberList';
+import { GroupInvitationsDialog } from './GroupInvitationsDialog';
 import { groupJoinedDate } from '../../lib/groupProfileRows';
 import { ContactFieldHistoryButton } from '../contactProfile/ContactFieldHistory';
 import { useTabActive } from '../RetainedTabs.shared';
@@ -183,9 +184,13 @@ export function GroupCardContent({
     kind: 'members' | 'friends' | 'nonfriends';
     anchor: HTMLElement;
   } | null>(null);
+  const [invitationsAnchor, setInvitationsAnchor] = useState<HTMLElement | null>(null);
   const active = useTabActive();
   useEffect(() => {
-    if (!active) setList(null);
+    if (!active) {
+      setList(null);
+      setInvitationsAnchor(null);
+    }
   }, [active]);
   const friend = metrics?.friendCount;
   const friendCount =
@@ -259,14 +264,30 @@ export function GroupCardContent({
           </button>
         </ContactRow>
         {!generated ? (
-          <GroupCardFriendRows
-            conversation={conversation}
-            ownerUid={ownerUid}
-            friendCount={friendCount}
-            onOpenMember={onOpenMember}
-            onOpenMembers={onOpenMembers}
-            onOpenList={(kind, anchor) => setList({ kind, anchor })}
-          />
+          <>
+            <GroupCardFriendRows
+              conversation={conversation}
+              ownerUid={ownerUid}
+              friendCount={friendCount}
+              onOpenMember={onOpenMember}
+              onOpenMembers={onOpenMembers}
+              onOpenList={(kind, anchor) => setList({ kind, anchor })}
+            />
+            <ContactRow label="入群邀请关系">
+              <button
+                type="button"
+                className="weq-profile-data-action"
+                aria-label="查看本群入群邀请关系"
+                title="查看成员由谁邀请及邀请过谁"
+                onClick={(event) => {
+                  const button = event.currentTarget;
+                  setInvitationsAnchor((prev) => (prev === button ? null : button));
+                }}
+              >
+                查看邀请记录
+              </button>
+            </ContactRow>
+          </>
         ) : null}
       </ContactSection>
       {list ? (
@@ -278,6 +299,14 @@ export function GroupCardContent({
           anchor={list.anchor}
           onClose={() => setList(null)}
           onOpenMember={onOpenMember}
+        />
+      ) : null}
+      {invitationsAnchor ? (
+        <GroupInvitationsDialog
+          groupCode={conversation.id}
+          groupName={group.name}
+          anchor={invitationsAnchor}
+          onClose={() => setInvitationsAnchor(null)}
         />
       ) : null}
     </div>

@@ -121,6 +121,21 @@ function GroupWorkspace({
                       : 'member'
                   : source?.role,
                 memberLevel: row.memberLevel,
+                titleDisplay: row.titleDisplay ?? null,
+                ...(row.honorIds && row.honorIds.length > 0 ? { honorIds: row.honorIds } : {}),
+                ...(row.globalGroupLevel !== undefined
+                  ? { globalGroupLevel: row.globalGroupLevel }
+                  : {}),
+                ...(row.globalGroupPoint !== undefined
+                  ? { globalGroupPoint: row.globalGroupPoint }
+                  : {}),
+                ...(row.specialTitleExpireTime !== undefined
+                  ? { specialTitleExpireTime: row.specialTitleExpireTime }
+                  : {}),
+                ...(row.autoRemark ? { autoRemark: row.autoRemark } : {}),
+                ...(row.memberRealLevel !== undefined
+                  ? { memberRealLevel: row.memberRealLevel }
+                  : {}),
                 joinedAt: date(row.joinTime) ?? '',
                 lastSpeakAt: date(row.lastSpeakTime),
                 muteUntil: date(row.muteUntil),

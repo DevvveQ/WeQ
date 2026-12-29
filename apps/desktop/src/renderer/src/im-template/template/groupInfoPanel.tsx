@@ -59,8 +59,16 @@ import {
   type ConversationMenuAction,
 } from '../../components/ConversationActionsMenu';
 import { GroupMemberActionsMenu } from '../../components/groupProfile/GroupMemberActionsMenu';
+import { RelationshipDirectoryContext } from '../../lib/contactRelationship';
+import {
+  formatGlobalGroupLevel,
+  formatGlobalGroupPoint,
+  resolveCardRemarkDifference,
+  resolveKnownGroupHonors,
+} from '../../../../shared/group_member_profile';
 import '../../styles/conversation-actions.css';
 import '../../styles/group-sidebar-sections.css';
+import '../../styles/group-invitations.css';
 
 export type GroupInfoDetail = 'profile' | 'albums';
 export type GroupSidebarFeature = 'announcements' | 'todos' | 'sign' | 'essence';
@@ -72,6 +80,8 @@ type GroupMemberEvents = {
   menu?: (event: ReactMouseEvent, member: GroupMember) => void;
   groupCode?: string;
   groupName?: string;
+  relationship?: GroupMemberRelationshipFilter;
+  sort?: GroupMemberSort;
 };
 
 const GroupMemberRow = memo(function GroupMemberRow({
@@ -84,15 +94,58 @@ const GroupMemberRow = memo(function GroupMemberRow({
   events: GroupMemberEvents;
 }) {
   const chatShortcut = useContext(ProfileChatShortcutContext);
+  const directory = useContext(RelationshipDirectoryContext);
   const name = member.displayName;
   const profileLabel = name ? `查看 ${name} 的资料` : '查看成员资料';
   const roleTitle = member.role === 'owner' ? '群主' : member.role === 'admin' ? '管理员' : '';
-  const description = [roleTitle, detail?.text].filter(Boolean).join('，');
+  const honors = resolveKnownGroupHonors(member.honorIds);
+  const visibleHonors = honors.slice(0, 2);
+  const hiddenHonorCount = Math.max(0, honors.length - visibleHonors.length);
+  const resolvedIsFriend =
+    events.relationship === 'friend'
+      ? true
+      : events.relationship === 'nonfriend'
+        ? false
+        : directory?.friendsComplete
+          ? Boolean(
+              directory.friends.has(member.id) ||
+                (member.identityValue && directory.friends.has(member.identityValue)),
+            )
+          : undefined;
+  const cardRemarkDiff = resolveCardRemarkDifference({
+    card: member.card,
+    friendRemark: member.remark,
+    autoRemark: member.autoRemark,
+    nick: member.nick,
+    isFriend: resolvedIsFriend,
+  });
+  const nameDiffText = cardRemarkDiff.differs
+    ? events.relationship === 'friend'
+      ? `群名片：${cardRemarkDiff.card}`
+      : `好友备注：${cardRemarkDiff.remark}`
+    : null;
+  const globalLevel = formatGlobalGroupLevel(member.globalGroupLevel, member.globalGroupPoint);
+  const globalPoint = formatGlobalGroupPoint(member.globalGroupPoint, member.globalGroupLevel);
+  const showGlobalLevel = Boolean(globalLevel && events.sort !== 'globalGroupLevel');
+  const hasSubmeta = Boolean(nameDiffText || showGlobalLevel);
+  const globalLevelTitle = globalLevel
+    ? `全局群等级 ${globalLevel}${globalPoint ? ` · 积分 ${globalPoint}` : ''}`
+    : undefined;
+  const description = [
+    roleTitle,
+    honors.length ? `群荣誉：${honors.map((h) => h.name).join('、')}` : '',
+    nameDiffText,
+    globalLevelTitle,
+    detail?.text,
+  ]
+    .filter(Boolean)
+    .join('，');
   return (
     <div
       className={cn(
         'group-info-member-row',
         detail && 'has-sort-detail',
+        hasSubmeta && 'has-submeta',
         events.open && 'is-clickable',
         member.role === 'owner' && 'is-owner',
         member.role === 'admin' && 'is-admin',
@@ -164,6 +217,23 @@ const GroupMemberRow = memo(function GroupMemberRow({
               <Bot size={12} strokeWidth={2.4} />
             </small>
           ) : null}
+          {visibleHonors.map((honor) => (
+            <small
+              key={honor.id}
+              className="weq-member-honor-badge"
+              title={`群荣誉：${honors.map((h) => h.name).join('、')}`}
+            >
+              {honor.name}
+            </small>
+          ))}
+          {hiddenHonorCount > 0 ? (
+            <small
+              className="weq-member-honor-badge"
+              title={`群荣誉：${honors.map((h) => h.name).join('、')}`}
+            >
+              +{hiddenHonorCount}
+            </small>
+          ) : null}
           <GroupMessageBadge
             member={{
               role: member.role,
@@ -173,6 +243,20 @@ const GroupMemberRow = memo(function GroupMemberRow({
             }}
           />
         </span>
+        {hasSubmeta ? (
+          <span className="weq-member-submeta">
+            {nameDiffText ? (
+              <span className="weq-member-name-diff" title={nameDiffText}>
+                {nameDiffText}
+              </span>
+            ) : null}
+            {showGlobalLevel ? (
+              <span className="weq-member-global-level" title={globalLevelTitle}>
+                <NumericText>{`全局 ${globalLevel}`}</NumericText>
+              </span>
+            ) : null}
+          </span>
+        ) : null}
         {detail ? (
           <span className="weq-directory-sort-detail" title={detail.title || detail.text}>
             {detail.qqLevel === undefined ? (
@@ -195,6 +279,8 @@ function GroupMemberRows({
   details,
   groupCode,
   groupName,
+  relationship,
+  sort,
 }: {
   details?: ReadonlyMap<string, GroupMemberSortDetail | null>;
   members: GroupMember[];
@@ -203,6 +289,8 @@ function GroupMemberRows({
   onMemberContextMenu?: GroupMemberEvents['menu'];
   groupCode?: string;
   groupName?: string;
+  relationship?: GroupMemberRelationshipFilter;
+  sort?: GroupMemberSort;
 }) {
   const events = useEventContextValue<GroupMemberEvents>({
     open: onOpenMember,
@@ -210,6 +298,8 @@ function GroupMemberRows({
     menu: onMemberContextMenu,
     groupCode,
     groupName,
+    relationship,
+    sort,
   });
   return members.map((member) => (
     <GroupMemberRow
@@ -935,6 +1025,8 @@ export function GroupInfoPanel({
           details={memberOrder?.details}
           groupCode={conversation.generated ? undefined : conversation.group.identityValue}
           groupName={conversation.generated ? undefined : conversation.group.name}
+          relationship={relationship}
+          sort={sortField}
         />
         {searching && rows.length > 0 && memberSearch?.hasMore ? (
           <div className={cn('group-info-member-hint')}>继续滚动加载更多</div>

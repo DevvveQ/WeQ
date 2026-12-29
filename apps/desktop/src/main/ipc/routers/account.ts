@@ -5972,6 +5972,38 @@ export const accountRouter = router({
     }),
 
   /**
+   * 双向查询指定群成员的入群与邀请关系（由谁邀请入群 / 邀请过谁入群）。
+   * 完全离线读取本地入群灰条、群通知与实时入群记录，区分邀请人与审批人。
+   */
+  getGroupMemberInvitations: procedure
+    .input(
+      exportAccountBindingInput.extend({
+        groupCode: z.string().regex(/^[1-9]\d{0,14}$/),
+        uid: z.string().min(1),
+      }),
+    )
+    .query(({ input }) =>
+      scopedGroupRead(input, (services) =>
+        services.groupInfo.getMemberInvitationRelation(BigInt(input.groupCode), input.uid),
+      ),
+    ),
+
+  /**
+   * 双向查询整群本地入群与邀请关系总览（供群管理与群资料页查看）。
+   */
+  getGroupInvitationOverview: procedure
+    .input(
+      exportAccountBindingInput.extend({
+        groupCode: z.string().regex(/^[1-9]\d{0,14}$/),
+      }),
+    )
+    .query(({ input }) =>
+      scopedGroupRead(input, (services) =>
+        services.groupInfo.getGroupInvitationOverview(BigInt(input.groupCode)),
+      ),
+    ),
+
+  /**
    * List a group's members ordered by member level (高→低), paginated. Backs
    * the "群成员等级排行" lightbox (one query per scrolled page, never per member).
    */

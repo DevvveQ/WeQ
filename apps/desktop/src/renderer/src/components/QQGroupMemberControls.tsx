@@ -17,11 +17,17 @@ export function QQGroupMemberControls({
   uid,
   profile,
   field = 'all',
+  cardHint,
+  titleHint,
+  titleHintExpired = false,
 }: {
   groupCode: string;
   uid: string;
   profile?: { card?: string; title?: string; role?: GroupMemberRole };
   field?: 'all' | 'card' | 'title';
+  cardHint?: string | null;
+  titleHint?: string | null;
+  titleHintExpired?: boolean;
 }) {
   const [editing, setEditing] = useState<'群昵称' | '专属头衔' | null>(null);
   const session = useQQWriteSession(`member-entry:${groupCode}:${uid}`, true);
@@ -40,36 +46,52 @@ export function QQGroupMemberControls({
       <>
         {(
           [
-            ['card', '群昵称', profile.card],
-            ['title', '专属头衔', profile.title],
+            ['card', '群昵称', profile.card, cardHint, 'weq-group-card-diff-hint'],
+            [
+              'title',
+              '专属头衔',
+              profile.title,
+              titleHint,
+              `weq-group-title-expire${titleHintExpired ? ' is-expired' : ''}`,
+            ],
           ] as const
         )
           .filter(([key]) => field === 'all' || field === key)
-          .map(([key, label, value]) => {
+          .map(([key, label, value, hint, hintClass]) => {
             const editable = relationship !== 'nonmember' && permissions[key];
             if (!value?.trim() && !editable)
               return <ContactRow key={label} label={label} value={null} />;
             // 已有值在权限未知时仍可点击读取；空值必须已有明确可编辑权限。
             const inspect = relationship !== 'nonmember' && (!current || editable);
+            const rendered = !inspect ? (
+              value
+            ) : !session.available ? (
+              value?.trim() ? (
+                value
+              ) : (
+                <span className="weq-contact-value is-empty">未设置</span>
+              )
+            ) : (
+              <button
+                type="button"
+                className={`weq-contact-value${value?.trim() ? '' : ' is-empty'}`}
+                aria-label={`查看${label}`}
+                onClick={() => setEditing(label)}
+              >
+                {value || `设置${label}`}
+              </button>
+            );
             return (
               <ContactRow key={label} label={label}>
-                {!inspect ? (
-                  value
-                ) : !session.available ? (
-                  value?.trim() ? (
-                    value
-                  ) : (
-                    <span className="weq-contact-value is-empty">未设置</span>
-                  )
-                ) : (
-                  <button
-                    type="button"
-                    className={`weq-contact-value${value?.trim() ? '' : ' is-empty'}`}
-                    aria-label={`查看${label}`}
-                    onClick={() => setEditing(label)}
+                {value?.trim() && hint ? (
+                  <span
+                    className={key === 'title' ? 'weq-group-title-value' : 'weq-group-card-value'}
                   >
-                    {value || `设置${label}`}
-                  </button>
+                    {rendered}
+                    <span className={hintClass}>{hint}</span>
+                  </span>
+                ) : (
+                  rendered
                 )}
               </ContactRow>
             );

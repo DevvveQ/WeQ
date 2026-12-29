@@ -401,11 +401,13 @@ describe('群资料面板', () => {
     act(() => trigger.click());
     const menu = document.querySelector('[role="dialog"][aria-label="排序"]')!;
     const options = [...menu.querySelectorAll<HTMLButtonElement>('[role="option"]')];
-    expect(options.slice(0, 5).map((option) => option.dataset.value)).toEqual([
+    expect(options.slice(0, 7).map((option) => option.dataset.value)).toEqual([
       'displayName',
       'joinedAt',
       'lastSpeakAt',
       'memberLevel',
+      'globalGroupLevel',
+      'globalGroupPoint',
       'remark',
     ]);
     act(() => options[2]!.click());

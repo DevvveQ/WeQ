@@ -159,6 +159,10 @@ describe('联系人名片偏好', () => {
       'leftGroup',
       'joinedAt',
       'groupLevel',
+      'groupHonors',
+      'globalGroupLevel',
+      'globalGroupPoint',
+      'groupInvitations',
       'lastSpeakAt',
       'muteUntil',
     ]);

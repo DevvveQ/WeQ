@@ -53,8 +53,12 @@ export const CONTACT_GROUP_FIELDS = [
   ['groupTitle', '专属头衔', false],
   ['groupRole', '群角色', false],
   ['leftGroup', '退群状态', false],
-  ['groupLevel', '群等级', false],
+  ['groupLevel', '群内等级', false],
+  ['groupHonors', '群荣誉', false],
+  ['globalGroupLevel', '全局群等级', false],
+  ['globalGroupPoint', '全局群积分', false],
   ['joinedAt', '入群时间', false],
+  ['groupInvitations', '邀请关系', false],
   ['lastSpeakAt', '最后群发言时间', false],
   ['muteUntil', '禁言截止', false],
 ] as const;

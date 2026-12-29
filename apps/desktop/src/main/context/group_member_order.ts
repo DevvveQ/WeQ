@@ -6,6 +6,7 @@ import type { GroupMember } from '@weq/db';
 import type { ContactMetricRows } from '@weq/service';
 import { isNonPersonalContact, isPersonalContactMetric } from '../../shared/contact_metric_policy';
 import { holdTaskOnPage } from '../task_page';
+import { resolveDistinctFriendRemark } from '../../shared/group_member_profile';
 import {
   GROUP_MEMBER_SORTS,
   GROUP_MEMBER_ONLINE_SORTS,
@@ -100,6 +101,7 @@ function orderValue(
   birth: ReturnType<typeof contactBirth> | undefined,
   messageTime: number | null | undefined,
   affinity: number | undefined,
+  isFriend: boolean | undefined,
 ): GroupMemberOrderValue {
   switch (sort) {
     case 'displayName':
@@ -107,7 +109,15 @@ function orderValue(
     case 'nick':
       return member.nick.trim() || profile?.nick.trim() || null;
     case 'remark':
-      return profile?.remark.trim() || null;
+      return (
+        resolveDistinctFriendRemark({
+          friendRemark: profile?.remark,
+          autoRemark: member.autoRemark,
+          nick: member.nick,
+          profileNick: profile?.nick,
+          isFriend,
+        }).remark ?? null
+      );
     case 'uin':
       return String(member.uin);
     case 'joinedAt':
@@ -116,6 +126,16 @@ function orderValue(
       return positive(member.lastSpeakTime);
     case 'memberLevel':
       return positive(member.memberLevel);
+    case 'globalGroupLevel': {
+      const level = member.globalGroupLevel;
+      if (typeof level !== 'number' || !Number.isSafeInteger(level) || level < 0) return null;
+      return level > 0 || (member.globalGroupPoint ?? 0) > 0 ? level : null;
+    }
+    case 'globalGroupPoint': {
+      const point = member.globalGroupPoint;
+      if (typeof point !== 'number' || !Number.isSafeInteger(point) || point < 0) return null;
+      return point > 0 || (member.globalGroupLevel ?? 0) > 0 ? point : null;
+    }
     case 'age':
       return birth?.ageOrder ?? null;
     case 'birthday':
@@ -157,7 +177,11 @@ function orderDetail(
         ? formatUnixTime(value, 'minute')
         : sort === 'memberLevel'
           ? `Lv${value}`
-          : numbers.format(value)
+          : sort === 'globalGroupLevel'
+            ? `全局 Lv${value}`
+            : sort === 'globalGroupPoint'
+              ? `${numbers.format(value)} 积分`
+              : numbers.format(value)
       : value;
   return { text: display };
 }
@@ -179,12 +203,15 @@ export async function listOrderedGroupMembers(
   const { groupCode, keyword, sort, descending, prioritizeAdmins, offset, limit } = input;
   const relationship = input.relationship ?? 'all';
   const directory = services.contactDirectory;
+  const needBuddies = relationship !== 'all' || sort === 'remark';
   const [roster, detail, buddies] = await Promise.all([
     activeRoster(services, groupCode),
     services.groupInfo.getGroupDetail(BigInt(groupCode)),
-    relationship === 'all' ? undefined : services.profile.listBuddies(),
+    needBuddies && typeof services.profile.listBuddies === 'function'
+      ? services.profile.listBuddies()
+      : undefined,
   ]);
-  const self = relationship === 'all' ? undefined : services.accountWrite?.selfIdentity?.();
+  const self = needBuddies ? services.accountWrite?.selfIdentity?.() : undefined;
   const selfUid = self?.uid || '';
   const selfUin = self?.uin || input.selfUin || '';
   const buddyUids = buddies ? new Set(buddies.map((row) => row.uid).filter(Boolean)) : undefined;
@@ -236,6 +263,15 @@ export async function listOrderedGroupMembers(
     const birth =
       sort === 'age' || sort === 'birthday' ? contactBirth(profile ?? {}, reference) : undefined;
     const inapplicable = isPersonalContactMetric(sort) && isNonPersonalContact(profile);
+    const uin = String(member.uin);
+    const isFriend =
+      relationship === 'friend'
+        ? true
+        : relationship === 'nonfriend'
+          ? false
+          : buddyUids || buddyUins
+            ? Boolean(buddyUids?.has(member.uid) || buddyUins?.has(uin))
+            : undefined;
     const value = inapplicable
       ? null
       : orderValue(
@@ -247,6 +283,7 @@ export async function listOrderedGroupMembers(
           birth,
           times?.rows[member.uid]?.time ?? times?.rows[String(member.uin)]?.time,
           affinityByUid.get(member.uid),
+          isFriend,
         );
     const role = prioritizeAdmins
       ? groupMemberRoleOrder(detail?.ownerUid === member.uid, member.adminFlag > 0)

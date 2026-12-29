@@ -39,6 +39,14 @@ export function previewMemberView(row: MemberWire, owner?: string): GroupMember 
     memberFlag: row.memberFlag,
     titleDisplay: row.titleDisplay ?? null,
     customTitle: row.customTitle,
+    ...(row.honorIds && row.honorIds.length > 0 ? { honorIds: row.honorIds } : {}),
+    ...(row.globalGroupLevel !== undefined ? { globalGroupLevel: row.globalGroupLevel } : {}),
+    ...(row.globalGroupPoint !== undefined ? { globalGroupPoint: row.globalGroupPoint } : {}),
+    ...(row.specialTitleExpireTime !== undefined
+      ? { specialTitleExpireTime: row.specialTitleExpireTime }
+      : {}),
+    ...(row.autoRemark ? { autoRemark: row.autoRemark } : {}),
+    ...(row.memberRealLevel !== undefined ? { memberRealLevel: row.memberRealLevel } : {}),
   };
 }
 export function useGroupReadScope(needed = true) {

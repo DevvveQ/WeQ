@@ -193,6 +193,48 @@ describe('群成员列表排序', () => {
     expect(nonFriends.total).toBe(2);
     expect(nonFriends.rosterComplete).toBe(true);
   });
+
+  it('按备注排序时校验好友关系，非好友陈旧 autoRemark 快照不泄露为好友备注', async () => {
+    const roster: GroupMember[] = [
+      { ...member('u_1', '甲', 5), nick: '新昵称', autoRemark: '旧昵称快照' },
+      { ...member('u_2', '乙', 5), nick: '好友昵称', autoRemark: '好友真实备注' },
+      { ...member('u_3', '丙', 5), nick: '同昵称', autoRemark: '同昵称' },
+    ];
+    const source = {
+      groupInfo: {
+        listMembersInGroup: vi.fn(async () => roster),
+        getGroupDetail: async () => ({ ownerUid: 'u_owner' }),
+      },
+      profile: {
+        memberNamesByUids: async () => [],
+        listBuddies: vi.fn(async () => [
+          { uid: 'u_2', uin: 20002n },
+          { uid: 'u_3', uin: 20003n },
+        ]),
+      },
+    } as unknown as AccountServices;
+
+    const all = await listOrderedGroupMembers(source, {
+      ...input,
+      sort: 'remark',
+      limit: 'all',
+    });
+    expect(all.members.map(({ member: m, sortDetail }) => [m.uid, sortDetail])).toEqual([
+      ['u_2', { text: '好友真实备注' }],
+      ['u_3', { text: '未读取' }],
+      ['u_1', { text: '未读取' }],
+    ]);
+
+    const nonFriend = await listOrderedGroupMembers(source, {
+      ...input,
+      relationship: 'nonfriend',
+      sort: 'remark',
+      limit: 'all',
+    });
+    expect(nonFriend.members.map(({ member: m, sortDetail }) => [m.uid, sortDetail])).toEqual([
+      ['u_1', { text: '未读取' }],
+    ]);
+  });
 });
 
 it.each([false, true])('补取排序资料结束前离开才显示任务（中途离开：%s）', async (leavesEarly) => {

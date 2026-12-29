@@ -93,6 +93,15 @@ import {
   ContactOnlineSchool,
   ContactSchoolRow,
 } from './ContactOnlineFields';
+import {
+  formatGlobalGroupLevel,
+  formatGlobalGroupPoint,
+  formatSpecialTitleExpireHint,
+  resolveCardRemarkDifference,
+  resolveDistinctFriendRemark,
+  resolveGroupHonors,
+} from '../../../../shared/group_member_profile';
+import { GroupMemberInvitationsRow } from './GroupMemberInvitations';
 import { useTabActive } from '../RetainedTabs.shared';
 export type { ContactCardGroup } from '../../lib/contactCardSections';
 
@@ -164,7 +173,16 @@ function useContactIdentityExtras({
     person.identityValue,
     showRemark && !person.clone && ['QQ', 'UIN'].includes(person.identityLabel),
   );
-  const remark = person.clone ? undefined : (names?.remark ?? person.remark)?.trim();
+  const remark = person.clone
+    ? undefined
+    : (resolveDistinctFriendRemark({
+        friendRemark: names?.remark ?? person.remark,
+        autoRemark: person.profileContext?.member?.autoRemark,
+        nick: person.profileContext?.member?.nick,
+        profileNick: names?.name ?? person.nick,
+        isFriend:
+          relationship === 'friend' ? true : relationship === 'nonfriend' ? false : undefined,
+      }).remark ?? undefined);
   const identity = person.clone ? person.id.replace(/^virtual:/, '') : person.identityValue;
   const identityLabel = person.clone ? 'ID' : person.identityLabel;
   const remarkGroupCode =
@@ -1053,6 +1071,7 @@ export function ContactGroupContent({
 }) {
   const context = person.profileContext;
   const relationship = useGroupRelationship({ id: context?.groupCode });
+  const personRelationship = usePersonRelationship(person);
   const cachedMember = { ...person, ...context?.member };
   const visibleOrder = settings.groupOrder.filter((key) => full || settings.visible[key]);
   const action = useGroupMemberUnmute({
@@ -1093,14 +1112,38 @@ export function ContactGroupContent({
     onNavigate,
   );
   if (!context || !visibleOrder.length) return null;
-  const groupLevel = member.memberLevel ? (
-    <>
-      <span className="weq-number weq-number-inherit">{`Lv.${member.memberLevel}`}</span>
-      {member.levelName ? ` ${member.levelName}` : null}
-    </>
-  ) : (
-    member.levelName
+  const isOfficialBotTitle = member.titleDisplay === 310;
+  const groupLevel =
+    member.memberLevel && !isOfficialBotTitle ? (
+      <>
+        <span className="weq-number weq-number-inherit">{`Lv.${member.memberLevel}`}</span>
+        {member.levelName ? ` ${member.levelName}` : null}
+      </>
+    ) : !isOfficialBotTitle ? (
+      member.levelName
+    ) : null;
+  const honors = resolveGroupHonors(member.honorIds);
+  const globalLevel = formatGlobalGroupLevel(member.globalGroupLevel, member.globalGroupPoint);
+  const globalPoint = formatGlobalGroupPoint(member.globalGroupPoint, member.globalGroupLevel);
+  const titleExpireHint = formatSpecialTitleExpireHint(
+    member.specialTitleExpireTime,
+    member.customTitle,
   );
+  const cardRemarkDiff = resolveCardRemarkDifference({
+    card: member.card,
+    friendRemark: person.remark,
+    autoRemark: member.autoRemark,
+    nick: member.nick,
+    profileNick: person.nick,
+    isFriend:
+      personRelationship === 'friend'
+        ? true
+        : personRelationship === 'nonfriend'
+          ? false
+          : undefined,
+  });
+  const cardDiffHint =
+    cardRemarkDiff.differs && cardRemarkDiff.remark ? `好友备注：${cardRemarkDiff.remark}` : null;
   function memberTimeRow(key: 'joinedAt' | 'lastSpeakAt', label: string, value?: string | null) {
     const time = memberTimeReadout(value);
     const row = (
@@ -1124,12 +1167,33 @@ export function ContactGroupContent({
   const editorProps = { groupCode: context.groupCode, uid: person.uid || person.id, profile };
   const rows: Record<ContactGroupField, ReactNode> = {
     groupNickname: editable ? (
-      <QQGroupMemberControls {...editorProps} field="card" />
+      <QQGroupMemberControls {...editorProps} field="card" cardHint={cardDiffHint} />
+    ) : member.card?.trim() && cardDiffHint ? (
+      <ContactRow label="群昵称">
+        <span className="weq-group-card-value">
+          <span>{member.card}</span>
+          <span className="weq-group-card-diff-hint">{cardDiffHint}</span>
+        </span>
+      </ContactRow>
     ) : (
       <ContactRow label="群昵称" value={member.card} />
     ),
     groupTitle: editable ? (
-      <QQGroupMemberControls {...editorProps} field="title" />
+      <QQGroupMemberControls
+        {...editorProps}
+        field="title"
+        titleHint={titleExpireHint?.text}
+        titleHintExpired={titleExpireHint?.expired}
+      />
+    ) : member.customTitle?.trim() && titleExpireHint ? (
+      <ContactRow label="专属头衔">
+        <span className="weq-group-title-value">
+          <span>{member.customTitle}</span>
+          <span className={`weq-group-title-expire${titleExpireHint.expired ? ' is-expired' : ''}`}>
+            {titleExpireHint.text}
+          </span>
+        </span>
+      </ContactRow>
     ) : (
       <ContactRow label="专属头衔" value={member.customTitle} />
     ),
@@ -1140,8 +1204,43 @@ export function ContactGroupContent({
       />
     ),
     leftGroup: member.leftGroup ? <ContactEmptyState>已退出这个群</ContactEmptyState> : null,
-    groupLevel: <ContactRow label="群等级" value={groupLevel} />,
+    groupLevel: <ContactRow label="群内等级" historyField="groupLevel" value={groupLevel} />,
+    groupHonors: honors.length ? (
+      <ContactRow label="群荣誉">
+        <div className="weq-group-honor-tags">
+          {honors.map((honor) => (
+            <span
+              key={honor.id}
+              className={`weq-group-honor-tag${honor.known ? '' : ' is-unknown'}`}
+            >
+              {honor.name}
+            </span>
+          ))}
+        </div>
+      </ContactRow>
+    ) : null,
+    globalGroupLevel: (
+      <ContactRow
+        label="全局群等级"
+        value={globalLevel ? <NumericText>{globalLevel}</NumericText> : null}
+      />
+    ),
+    globalGroupPoint: (
+      <ContactRow
+        label="全局群积分"
+        value={globalPoint ? <NumericText>{globalPoint}</NumericText> : null}
+      />
+    ),
     joinedAt: memberTimeRow('joinedAt', '入群时间', member.joinedAt),
+    groupInvitations: (
+      <GroupMemberInvitationsRow
+        groupCode={context.groupCode}
+        groupName={context.groupName}
+        uid={person.uid || person.id}
+        memberName={displayUserName(person)}
+        joinTime={action.member?.joinTime}
+      />
+    ),
     lastSpeakAt: memberTimeRow('lastSpeakAt', '最后群发言', member.lastSpeakAt),
     muteUntil: <MemberMuteUntil action={action} />,
   };

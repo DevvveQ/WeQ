@@ -410,6 +410,26 @@ export {
   type GroupTodoView,
 } from './account/group_info';
 export {
+  parseJoinGrayTipXml,
+  parseJoinGrayTipGroup,
+  parseApprovedGroupNotify,
+  parseLiveJoinObservation,
+  reconcileGroupJoinRecords,
+  buildMemberInvitationRelation,
+  buildGroupInvitationOverview,
+  type GroupJoinRecordSource,
+  type GroupJoinRecordMethod,
+  type GroupInvitationActorRef,
+  type GroupInvitationPerson,
+  type GroupJoinRecord,
+  type GroupInvitedMemberSummary,
+  type GroupMemberInvitationRelation,
+  type GroupInviterSummary,
+  type GroupInvitationOverview,
+  type ParsedJoinEvent,
+  type LiveJoinObservation,
+} from './account/group_invitations';
+export {
   BuddyAnalyticsService,
   type BuddyAnalytics,
   type BuddyReplyStats,

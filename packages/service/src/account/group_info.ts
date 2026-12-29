@@ -76,6 +76,20 @@ import { isSenderUid, withDatabaseWorkload } from '@weq/db';
 import type { Element } from '@weq/codec';
 import { MsgType } from '@weq/codec/proto/msg/40900';
 import { toRenderElements, type RenderElement } from './msg_view';
+import {
+  buildGroupInvitationOverview,
+  buildMemberInvitationRelation,
+  parseApprovedGroupNotify,
+  parseJoinGrayTipGroup,
+  parseJoinGrayTipXml,
+  parseLiveJoinObservation,
+  reconcileGroupJoinRecords,
+  type GroupInvitationOverview,
+  type GroupMemberInvitationRelation,
+  type LiveJoinObservation,
+  type ParsedJoinEvent,
+  type ProfileNameHint,
+} from './group_invitations';
 import { GroupNotifyService } from './group_notify';
 import {
   JOIN_BATCH_WINDOW_SECONDS,
@@ -369,7 +383,7 @@ const MEMBER_SCAN_LIMIT = 5000;
 /** Only users sharing at least this many of my groups become nodes. */
 const MIN_SHARED_GROUPS = 2;
 
-type MemberJoin = { groupCode: string; uid: string; at: number; method: 'invite' | 'approve' };
+type MemberJoin = LiveJoinObservation;
 
 const GROUP_OPERATION_STATE_TTL_MS = 5 * 60_000;
 const OWN_ADMIN_PERMISSION_TTL_MS = 5 * 60_000;
@@ -379,28 +393,52 @@ export class GroupInfoService {
 
   observeJoins(events: MemberJoin[]): void {
     if (!this.joins) return;
-    const key = (entry: MemberJoin) => `${entry.groupCode}:${entry.uid}`;
-    const latest = new Map(this.joins.data.map((entry) => [key(entry), entry]));
+    const next = [...this.joins.data];
     let changed = false;
     for (const entry of events) {
-      const previous = latest.get(key(entry));
-      if (previous && previous.at >= entry.at) continue;
-      latest.delete(key(entry));
-      latest.set(key(entry), entry);
+      const sameIndex = next.findIndex(
+        (existing) =>
+          existing.groupCode === entry.groupCode &&
+          existing.uid === entry.uid &&
+          Math.abs(existing.at - entry.at) <= 60,
+      );
+      if (sameIndex >= 0) {
+        const previous = next[sameIndex]!;
+        if (previous.at >= entry.at) {
+          if (!previous.operatorUid && entry.operatorUid && previous.method === entry.method) {
+            next[sameIndex] = { ...previous, operatorUid: entry.operatorUid };
+            changed = true;
+          }
+          continue;
+        }
+        next.splice(sameIndex, 1);
+      }
+      next.push({
+        groupCode: entry.groupCode,
+        uid: entry.uid,
+        at: entry.at,
+        method: entry.method,
+        ...(entry.operatorUid ? { operatorUid: entry.operatorUid } : {}),
+      });
       changed = true;
     }
-    if (changed) this.joins.replace([...latest.values()].slice(-2048));
+    if (changed) this.joins.replace(next.slice(-4096));
   }
 
   observedJoinMethod(member: GroupMember): MemberJoin['method'] | undefined {
     if (!member.uid || member.memberFlag === 1 || !(member.joinTime > 1)) return;
     const groupCode = member.groupCode.toString();
-    return this.joins?.data.find(
-      (entry) =>
-        entry.groupCode === groupCode &&
-        entry.uid === member.uid &&
-        Math.abs(entry.at - member.joinTime) <= 60,
-    )?.method;
+    let best: MemberJoin | undefined;
+    let bestDelta = Infinity;
+    for (const entry of this.joins?.data ?? []) {
+      if (entry.groupCode !== groupCode || entry.uid !== member.uid) continue;
+      const delta = Math.abs(entry.at - member.joinTime);
+      if (delta <= 60 && delta < bestDelta) {
+        best = entry;
+        bestDelta = delta;
+      }
+    }
+    return best?.method;
   }
 
   async joinMethod(member: GroupMember): Promise<MemberJoin['method'] | undefined> {
@@ -408,6 +446,10 @@ export class GroupInfoService {
     const live = this.observedJoinMethod(member);
     if (live) return live;
     // 只有明确标出受邀者的结构化入群灰条才算邀请。操作人也可能是审批人。
+    const self = {
+      uid: this.session.selfUid || undefined,
+      uin: this.session.context?.uin || undefined,
+    };
     let messageError: unknown;
     try {
       const tips = await this.session.groupMsgs.browseRows(
@@ -419,16 +461,17 @@ export class GroupInfoService {
       for (const row of tips) {
         for (const tip of row.decode().elements) {
           if (tip.kind !== 'grayTipXml' || !tip.grayTipXmlContent) continue;
-          const xml = tip.grayTipXmlContent;
-          const invited =
-            /<nor\b[^>]*\btxt="邀请"[^>]*>\s*<qq\b[^>]*\buin="([^"]+)"[^>]*>\s*<nor\b[^>]*\btxt="加入了?群聊/u.exec(
-              xml,
-            );
+          const parsed = parseJoinGrayTipXml(tip.grayTipXmlContent, member.joinTime, { self });
           if (
-            invited &&
-            (invited[1] === member.uid || (member.uin > 0n && invited[1] === String(member.uin)))
-          )
+            parsed.some(
+              (event) =>
+                event.method === 'invite' &&
+                ((event.member.uid && event.member.uid === member.uid) ||
+                  (member.uin > 0n && event.member.uin === String(member.uin))),
+            )
+          ) {
             return 'invite';
+          }
         }
       }
     } catch (error) {
@@ -440,6 +483,117 @@ export class GroupInfoService {
     )
       return 'approve';
     if (messageError) throw messageError;
+  }
+
+  private async collectGroupJoinRecords(groupCode: bigint) {
+    const codeStr = groupCode.toString();
+    const self = {
+      uid: this.session.selfUid || undefined,
+      uin: this.session.context?.uin || undefined,
+    };
+    const [activeMembers, leftMembers] = await Promise.all([
+      this.session.groupMembers.listMembersInGroup(groupCode, -1, 0).catch(() => []),
+      this.session.groupMembers.listLeftMembersInGroup(groupCode, -1, 0).catch(() => []),
+    ]);
+    const members = [...activeMembers, ...leftMembers];
+
+    const events: ParsedJoinEvent[] = [];
+    let grayTipTableAvailable = true;
+
+    try {
+      const grayTipResult = await this.session.groupMsgs.listGrayTipRows(codeStr);
+      grayTipTableAvailable = grayTipResult.available;
+      for (const row of grayTipResult.rows) {
+        const msgSeq = row.msgSeq > 0n ? row.msgSeq.toString() : undefined;
+        for (const element of row.elements) {
+          if (element.kind === 'grayTipXml' && element.grayTipXmlContent) {
+            events.push(
+              ...parseJoinGrayTipXml(element.grayTipXmlContent, row.sendTime, { self, msgSeq }),
+            );
+          } else if (element.kind === 'grayTipGroup') {
+            const parsed = parseJoinGrayTipGroup(element, row.sendTime, msgSeq);
+            if (parsed) events.push(parsed);
+          }
+        }
+      }
+    } catch (error) {
+      if (error instanceof Error && /no such table/i.test(error.message)) {
+        grayTipTableAvailable = false;
+      } else {
+        throw error;
+      }
+    }
+
+    const approvedNotifies = await this.session.groupNotifies
+      .listApprovedJoinsForGroup(groupCode)
+      .catch(() => []);
+    for (const notice of approvedNotifies) {
+      const parsed = parseApprovedGroupNotify(notice);
+      if (parsed) events.push(parsed);
+    }
+
+    for (const entry of this.joins?.data ?? []) {
+      if (entry.groupCode !== codeStr) continue;
+      const parsed = parseLiveJoinObservation(entry);
+      if (parsed) events.push(parsed);
+    }
+
+    const uids = new Set<string>();
+    for (const m of members) {
+      if (m.uid) uids.add(m.uid);
+    }
+    for (const event of events) {
+      if (event.member.uid) uids.add(event.member.uid);
+      if (event.inviter?.uid) uids.add(event.inviter.uid);
+      if (event.approver?.uid) uids.add(event.approver.uid);
+    }
+    if (self.uid) uids.add(self.uid);
+
+    const profiles = new Map<string, ProfileNameHint>();
+    const uidList = [...uids];
+    for (let offset = 0; offset < uidList.length; offset += 400) {
+      const batch = uidList.slice(offset, offset + 400);
+      const rows = await this.session.profileInfo.profilesByUids(batch).catch(() => []);
+      for (const row of rows) {
+        profiles.set(row.uid, {
+          uid: row.uid,
+          uin: row.uin > 0n ? row.uin.toString() : undefined,
+          nick: row.nick || undefined,
+          remark: row.remark || undefined,
+        });
+      }
+    }
+
+    const records = reconcileGroupJoinRecords({ events, members, profiles, self });
+    return { records, members, profiles, grayTipTableAvailable, self };
+  }
+
+  async getMemberInvitationRelation(
+    groupCode: bigint,
+    targetUid: string,
+  ): Promise<GroupMemberInvitationRelation> {
+    const { records, members, profiles, grayTipTableAvailable, self } =
+      await this.collectGroupJoinRecords(groupCode);
+    return buildMemberInvitationRelation({
+      groupCode: groupCode.toString(),
+      targetUid,
+      records,
+      members,
+      profiles,
+      grayTipTableAvailable,
+      self,
+    });
+  }
+
+  async getGroupInvitationOverview(groupCode: bigint): Promise<GroupInvitationOverview> {
+    const { records, members, grayTipTableAvailable } =
+      await this.collectGroupJoinRecords(groupCode);
+    return buildGroupInvitationOverview({
+      groupCode: groupCode.toString(),
+      records,
+      members,
+      grayTipTableAvailable,
+    });
   }
 
   private readonly memberPreviews = new GroupMemberPreviewReader();
@@ -664,7 +818,16 @@ export class GroupInfoService {
                   Number.isSafeInteger(row.at) &&
                   (row.method === 'invite' || row.method === 'approve'),
               )
-              .slice(-2048)
+              .map((row) => ({
+                groupCode: row.groupCode,
+                uid: row.uid,
+                at: row.at,
+                method: row.method,
+                ...(typeof row.operatorUid === 'string' && row.operatorUid.trim()
+                  ? { operatorUid: row.operatorUid.trim() }
+                  : {}),
+              }))
+              .slice(-4096)
           : [],
     });
   }

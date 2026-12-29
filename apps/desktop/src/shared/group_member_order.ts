@@ -6,7 +6,9 @@ export const GROUP_MEMBER_SORTS = {
   displayName: '群内显示昵称',
   joinedAt: '入群时间',
   lastSpeakAt: '最后发言',
-  memberLevel: '群等级',
+  memberLevel: '群内等级',
+  globalGroupLevel: '全局群等级',
+  globalGroupPoint: '全局群积分',
   ...memberFriendSorts,
 } as const;
 

@@ -2624,6 +2624,63 @@ export class GroupMsgDb {
     return { groups, hourlyMine };
   }
 
+  /**
+   * 按群读取灰条消息行（`40011 = 5`，复用 QQ 既有索引避免扫描普通聊天记录），
+   * 供群成员入群与邀请关系溯源离线使用。
+   * 返回 `available: false` 表示数据源不含 `group_msg_table`（如精简备份）。
+   */
+  async listGrayTipRows(
+    groupCode: string,
+    options: { limit?: number } = {},
+  ): Promise<{
+    available: boolean;
+    rows: Array<{
+      msgId: bigint;
+      msgSeq: bigint;
+      sendTime: number;
+      subType: number;
+      elements: ReturnType<typeof decodeBody>;
+    }>;
+  }> {
+    if (!(await this.qq.hasTable('group_msg_table'))) return { available: false, rows: [] };
+    const columns = await this.qq.tableColumns('group_msg_table');
+    if (!columns.has('40027') || !columns.has('40800')) return { available: false, rows: [] };
+    const limit = Math.max(1, Math.min(options.limit ?? 5000, 20_000));
+    const hasMsgType = columns.has('40011');
+    const hasSubType = columns.has('40012');
+    const hasSeq = columns.has('40003');
+    const hasId = columns.has('40001');
+    const hasTime = columns.has('40050');
+    const conditions = [`"40027" = ?`, `"40800" IS NOT NULL`];
+    if (hasMsgType) conditions.push(`"40011" = 5`);
+    const orderCols = [
+      hasTime ? `"40050" DESC` : null,
+      hasSeq ? `"40003" DESC` : null,
+      hasId ? `"40001" DESC` : null,
+    ]
+      .filter(Boolean)
+      .join(', ');
+    const rows = await this.qq.query(
+      `SELECT ${hasId ? '"40001"' : '0'}, ${hasSeq ? '"40003"' : '0'}, ${hasTime ? '"40050"' : '0'},
+              "40800", ${hasMsgType ? '"40011"' : '5'}, ${hasSubType ? '"40012"' : '0'}
+       FROM group_msg_table
+       WHERE ${conditions.join(' AND ')}
+       ${orderCols ? `ORDER BY ${orderCols}` : ''}
+       LIMIT ?`,
+      [groupCode, limit],
+    );
+    return {
+      available: true,
+      rows: rows.map((row) => ({
+        msgId: toBigint(row[0]),
+        msgSeq: toBigint(row[1]),
+        sendTime: Number(toBigint(row[2])),
+        subType: Number(toBigint(row[5])),
+        elements: decodeBody(row[3], row[4], row[5]),
+      })),
+    };
+  }
+
   /** Drop the cached native connection. Call on account switch / shutdown. */
   close(): void {
     this.timeIndex.close();

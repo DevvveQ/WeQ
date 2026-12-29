@@ -140,6 +140,18 @@ export type GroupMember = User & {
   customTitle?: string | null;
   memberLevel?: number;
   levelName?: string | null;
+  /** `group_member3.64004` 群荣誉 ID 列表。 */
+  honorIds?: number[];
+  /** `group_member3.64020` 全局群等级（与本群内等级区分）。 */
+  globalGroupLevel?: number;
+  /** `group_member3.64021` 全局群积分。 */
+  globalGroupPoint?: number;
+  /** `group_member3.64024` 专属头衔到期时间戳（`0` / `4294967295` 永久）。 */
+  specialTitleExpireTime?: number;
+  /** `group_member3.64029` 好友备注（无备注时回落昵称快照，展示前须核验）。 */
+  autoRemark?: string;
+  /** `group_member3.64034` 真实群等级。 */
+  memberRealLevel?: number;
   /**
    * 成员 QQ 号（group_member3 1002）。空串 / `'0'` = 表里没有可用 uin 的占位行，
    * 群成员列表据此把它和空 uid 的行一起剔除。

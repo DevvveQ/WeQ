@@ -48,6 +48,7 @@ export const contactHistoryFieldForLabel: Record<string, string> = {
   专属头衔: 'customTitle',
   群角色: 'role',
   群等级: 'groupLevel',
+  群内等级: 'groupLevel',
   入群时间: 'joinedAt',
   最后群发言: 'lastSpeakAt',
   禁言截止: 'muteUntil',

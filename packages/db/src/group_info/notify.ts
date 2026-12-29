@@ -97,6 +97,35 @@ export class GroupNotifyDb {
     return false;
   }
 
+  /**
+   * 列出指定群在本地已获批准的入群申请记录（含正常与过滤表），按操作时间倒序。
+   * 用于双向入群/邀请溯源中区分「审批人」与「邀请人」。
+   */
+  async listApprovedJoinsForGroup(group: bigint, limit = 500): Promise<GroupNotify[]> {
+    const capped = Math.max(1, Math.min(limit, 5000));
+    const scanLimit = Math.max(capped * 4, 2000);
+    const matched: GroupNotify[] = [];
+    for (const table of ['group_notify_list', 'doubt_group_notify_list'] as const) {
+      if (!(await this.qq.hasTable(table))) continue;
+      const rows = await this.qq.query(
+        'SELECT ' +
+          SELECT_COLUMNS +
+          ' FROM ' +
+          table +
+          ' WHERE "61002" = ? AND "61003" = ? ORDER BY "61008" DESC, "61001" DESC LIMIT ?',
+        [GroupNotifyStatus.Apply, GroupNotifyVerifyStatus.Agreed, scanLimit],
+      );
+      for (const row of rows) {
+        const notice = rowToNotify(row, table);
+        if (notice.groupInfo?.groupUin === group && notice.operatedUser?.uid) {
+          matched.push(notice);
+        }
+      }
+    }
+    matched.sort((a, b) => b.opTime - a.opTime || b.msgTime - a.msgTime);
+    return matched.slice(0, capped);
+  }
+
   async listNormal(limit = 100, offset = 0): Promise<GroupNotify[]> {
     return this.listFromTable('group_notify_list', limit, offset);
   }
