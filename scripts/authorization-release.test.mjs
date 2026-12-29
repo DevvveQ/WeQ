@@ -266,8 +266,8 @@ test('手动全平台预检启动真实桌面宿主和 Web 包，所有发布操
     if (name === 'windows') assert.match(job.if, /!inputs\.all_platforms/);
     else {
       assert.equal(job.if, "github.event_name == 'push'");
-      assert.deepEqual(job.needs, ['windows']);
     }
+    assert.deepEqual(job.needs, ['prepare', 'checks']);
     const probe = name === 'web' ? 'test:dist' : 'verify-desktop-host.mjs';
     assert.ok(
       job.steps.some((step) => step.run?.includes(probe) && !step.if),
