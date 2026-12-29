@@ -252,22 +252,37 @@ function CallArcs({
   const mineHidden = Math.max(0, minePeople - mineDots);
   const theirHidden = Math.max(0, theirsPeople - theirDots);
 
-  // 点的铺开留出两端边距，别把弧端点也当成一枚人。
-  const spread = (index: number, count: number): number =>
-    count <= 1 ? 0.5 : 0.08 + (index / (count - 1)) * 0.84;
+  // 点的铺开留出两端边距，按距弧顶（t = 0.5）由近到远排序：冠军点落在视觉中心峰顶，其余对称向两侧展开。
+  const spreadCenterOut = (count: number): number[] => {
+    if (count <= 0) return [];
+    if (count === 1) return [0.5];
+    const slots = Array.from({ length: count }, (_, i) => 0.08 + (i / (count - 1)) * 0.84);
+    return slots.sort((a, b) => Math.abs(a - 0.5) - Math.abs(b - 0.5));
+  };
 
-  const mineDotPoints = Array.from({ length: mineDots }, (_, i) =>
-    cubicPoint(spread(i, mineDots), top[0], top[1], top[2], top[3]),
+  const mineDotPoints = spreadCenterOut(mineDots).map((t) =>
+    cubicPoint(t, top[0], top[1], top[2], top[3]),
   );
-  const theirDotPoints = Array.from({ length: theirDots }, (_, i) =>
-    cubicPoint(1 - spread(i, theirDots), bottom[0], bottom[1], bottom[2], bottom[3]),
+  const theirDotPoints = spreadCenterOut(theirDots).map((t) =>
+    cubicPoint(t, bottom[0], bottom[1], bottom[2], bottom[3]),
   );
 
   return (
     <section className="weq-call-arcs weq-report-line" style={{ '--i': 4 } as CSSProperties}>
       <div className="weq-call-arcs-head">
-        <span className="weq-call-arcs-name is-mine">我喊出去</span>
-        <span className="weq-call-arcs-name is-theirs">喊我的名字</span>
+        <span className="weq-call-arcs-name is-mine">
+          <i className="weq-call-arcs-swatch is-mine" aria-hidden />
+          上弧 · 我喊出去
+        </span>
+        <span className="weq-call-arcs-sub">
+          每一点 = 一个名字
+          {mineHidden > 0 ? `，另有 ${fmt(mineHidden)} 个` : ''}
+          {mineName ? (
+            <>
+              ，最常喊 <em data-privacy-sensitive>{mineName}</em>
+            </>
+          ) : null}
+        </span>
       </div>
       <svg
         className="weq-call-arcs-svg"
@@ -310,7 +325,7 @@ function CallArcs({
             className={`weq-call-dot is-mine${index === 0 ? ' is-champ' : ''}`}
             cx={point[0]}
             cy={point[1]}
-            r={index === 0 ? 4.4 : 2.6}
+            r={index === 0 ? 4.8 : 2.6}
             style={{ '--d': index } as CSSProperties}
           />
         ))}
@@ -321,22 +336,17 @@ function CallArcs({
             className={`weq-call-dot is-theirs${index === 0 ? ' is-champ' : ''}`}
             cx={point[0]}
             cy={point[1]}
-            r={index === 0 ? 4.4 : 2.6}
+            r={index === 0 ? 4.8 : 2.6}
             style={{ '--d': index } as CSSProperties}
           />
         ))}
       </svg>
       <div className="weq-call-arcs-foot">
-        <span>
-          每一点 = 一个名字
-          {mineHidden > 0 ? `，另有 ${fmt(mineHidden)} 个` : ''}
-          {mineName ? (
-            <>
-              ，最常喊 <em data-privacy-sensitive>{mineName}</em>
-            </>
-          ) : null}
+        <span className="weq-call-arcs-name is-theirs">
+          <i className="weq-call-arcs-swatch is-theirs" aria-hidden />
+          下弧 · 喊我的名字
         </span>
-        <span>
+        <span className="weq-call-arcs-sub">
           每一点 = 一个喊过你的人
           {theirHidden > 0 ? `，另有 ${fmt(theirHidden)} 个` : ''}
         </span>

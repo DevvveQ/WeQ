@@ -11,8 +11,26 @@ function fmt(n: number): string {
 
 /** 层叠回声最多画几行；再多的重复收成一句小注。 */
 const ECHO_LINES = 6;
-/** 过长的一句在页面上截断（签名匹配始终用完整正文，这里只管排印）。 */
-const ECHO_CLIP = 18;
+/** 按汉字=1、半角=0.6 折算视觉宽度，超长代码/句子单行截断，防止撑爆 960×640 固定舞台。 */
+function clipEchoPhrase(raw: string): { text: string; sizeClass: string } {
+  const normalized = raw.replace(/\s+/g, ' ').trim();
+  const maxWidth = 14;
+  let width = 0;
+  let clipped = '';
+  let truncated = false;
+  for (const ch of normalized) {
+    const w = /\p{Script=Han}/u.test(ch) ? 1 : 0.6;
+    if (width + w > maxWidth) {
+      truncated = true;
+      break;
+    }
+    width += w;
+    clipped += ch;
+  }
+  const text = truncated ? `${clipped}…` : clipped;
+  const sizeClass = width > 10 ? 'is-xl' : width > 6.5 ? 'is-long' : '';
+  return { text, sizeClass };
+}
 
 /**
  * 复读 —— 一页只讲「齐声」。
@@ -52,14 +70,9 @@ export function EchoPage({ page, data, active }: ReportPageProps<EchoPageData>):
   const lede = useMemo(() => {
     if (!featured) return `${era}，你们还没有聊到齐声。`;
     if (mineFeatured) {
-      return `${era}，有一句话你跟着接了 ${fmt(featured.count)} 次——`;
+      return `${era}，有一句话在群里被连着接了 ${fmt(featured.count)} 次，你也跟上了——`;
     }
-    return (
-      <>
-        {era}，<span data-privacy-sensitive>{featured.groupName}</span>里有一句话被接了{' '}
-        {fmt(featured.count)} 次：
-      </>
-    );
+    return `${era}，群里有一句话被大家接了 ${fmt(featured.count)} 次——`;
   }, [era, featured, mineFeatured]);
 
   const mood = featured
@@ -115,12 +128,14 @@ export function EchoPage({ page, data, active }: ReportPageProps<EchoPageData>):
             value={fmt(data.mineLongest?.count ?? 0)}
             unit="条"
             note={data.mineLongest?.groupName ?? '还没有那一轮'}
+            sensitive={Boolean(data.mineLongest?.groupName)}
           />
           <BandCell
             label="全群最长一轮"
             value={fmt(other?.count ?? data.longest?.count ?? 0)}
             unit="条"
             note={other?.groupName ?? data.longest?.groupName ?? '还没有那一轮'}
+            sensitive={Boolean(other?.groupName ?? data.longest?.groupName)}
           />
         </dl>
 
@@ -153,11 +168,11 @@ function EchoStack({
   drawn: boolean;
   reduce: boolean;
 }): ReactElement {
-  const clipped = phrase.length > ECHO_CLIP ? `${phrase.slice(0, ECHO_CLIP)}…` : phrase;
+  const { text: clipped, sizeClass } = clipEchoPhrase(phrase);
   const lines = Math.max(2, Math.min(ECHO_LINES, count));
   return (
     <div
-      className={`weq-echo-stack${mine ? ' is-mine' : ''}`}
+      className={`weq-echo-stack${mine ? ' is-mine' : ''}${sizeClass ? ` ${sizeClass}` : ''}`}
       data-drawn={drawn ? 'yes' : 'no'}
       data-reduce={reduce ? 'yes' : 'no'}
     >
@@ -171,6 +186,7 @@ function EchoStack({
             // biome-ignore lint/suspicious/noArrayIndexKey: 回声行是同内容的重复序号，位置即稳定键。
             key={index}
             className="weq-echo-line"
+            title={index === 0 ? phrase : undefined}
             style={{ '--e': index } as CSSProperties}
           >
             「{clipped}」
@@ -200,11 +216,13 @@ function BandCell({
   value,
   unit,
   note,
+  sensitive = false,
 }: {
   label: string;
   value: string;
   unit: string;
   note: string;
+  sensitive?: boolean;
 }): ReactElement {
   return (
     <div className="weq-echo-band-cell">
@@ -213,7 +231,13 @@ function BandCell({
         <span className="weq-number">{value}</span>
         <i>{unit}</i>
       </dd>
-      <p className="weq-echo-band-note">{note}</p>
+      <p
+        className="weq-echo-band-note"
+        data-privacy-sensitive={sensitive || undefined}
+        title={note}
+      >
+        {note}
+      </p>
     </div>
   );
 }

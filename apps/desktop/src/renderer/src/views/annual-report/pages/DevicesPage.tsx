@@ -164,7 +164,7 @@ export function DevicesPage({
           </div>
         </section>
 
-        {hasCluster || (data.live && data.live.botCount > 0) ? (
+        {hasCluster || data.botTotal > 0 ? (
           <footer className="weq-dev-band weq-report-line" style={{ '--i': 4 } as CSSProperties}>
             {hasCluster ? (
               <>

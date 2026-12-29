@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type ReactElement } from 'react';
+import { Fragment, useEffect, useState, type CSSProperties, type ReactElement } from 'react';
 import type { OpenerEntry, OpenersPageData } from '@weq/service';
 import { reportEraLabel, reportTimePhrase } from '@weq/service/report-time';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
@@ -114,8 +114,8 @@ export function OpenersPage({
 
         <section className="weq-op-hero weq-report-line" style={{ '--i': 2 } as CSSProperties}>
           <p className="weq-op-lede">
-            {reportTimePhrase(data.year)}，你鼓起勇气发起了
-            <b className="weq-number">{fmt(data.selfStarts)}</b> 场聊天，其中
+            {reportTimePhrase(data.year)}，你和朋友一共开启了
+            <b className="weq-number">{fmt(data.totalStarts)}</b> 场聊天，其中
           </p>
           <div className="weq-op-punch">
             <Odometer value={selfPct} active={active} className="weq-op-num" />
@@ -161,8 +161,19 @@ export function OpenersPage({
                   key={`${role.kind}:${role.entry.peerUid}`}
                   style={{ '--j': index } as CSSProperties}
                 >
-                  <AvatarPicture className="weq-op-face" src={avatarFromUin(role.entry.peerUin)} />
-                  <b className="weq-op-person-name">{role.entry.peerName}</b>
+                  <AvatarPicture
+                    className="weq-op-face"
+                    src={avatarFromUin(role.entry.peerUin)}
+                    eager
+                    data-initial={avatarInitial(role.entry.peerName)}
+                  />
+                  <b
+                    className="weq-op-person-name"
+                    data-privacy-sensitive
+                    title={role.entry.peerName}
+                  >
+                    {role.entry.peerName}
+                  </b>
                   <span className="weq-op-line-role">{roleLabel(role.kind)}</span>
                   <p className="weq-op-person-say">
                     <NameSay
@@ -180,16 +191,27 @@ export function OpenersPage({
   );
 }
 
-/** 名字染成页色、其余保持正文 —— 一整句里只有人是彩色的。 */
+/** 名字染成页色、其余保持正文；正文中不含名字时不硬拼尾缀。 */
 function NameSay({ name, text }: { name: string; text: string }): ReactElement {
-  const [head, ...rest] = text.split(name);
+  if (!name || !text.includes(name)) return <>{text}</>;
+  const parts = text.split(name);
   return (
     <>
-      {head}
-      <em>{name}</em>
-      {rest.join(name)}
+      {parts.map((part, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: 按文本切分顺序渲染，位置即稳定键
+        <Fragment key={index}>
+          {part}
+          {index < parts.length - 1 ? <em data-privacy-sensitive>{name}</em> : null}
+        </Fragment>
+      ))}
     </>
   );
+}
+
+function avatarInitial(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return '?';
+  return [...trimmed][0] ?? '?';
 }
 
 /**

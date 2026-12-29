@@ -558,3 +558,336 @@ it('自然年口径保留「这一年 / 全年 / 年度报告」且导出文件�
   expect(html2025).toContain('这一年没有换过新的气泡，一直保持原样。');
   expect(html2025).toContain('这一年，群里还没唱到同一句。');
 });
+
+it('各单页审计回归：火花滚动月尺、同路人 +N 与换人不闪烁、开口/装扮/主场/作息/好友/@/复读/我的话/空间/设备细节', () => {
+  // #6 SparkPage: rollingActive 使用真实滚动月份标尺、显示 yearLabel、区分 is-pad 与 is-0
+  const sparkHost = renderNode(
+    h(SparkPage, {
+      page: makeManifest('spark', '私聊火花'),
+      data: {
+        ...ALL_TIME_FIXTURES.spark,
+        year: 2026,
+        wallYears: [2026],
+        wallYear: 2026,
+        wallWindow: { fromYear: 2025, fromMonth: 4, toYear: 2026, toMonth: 3 },
+        wallDays: [{ year: 2026, month: 3, day: 10, count: 12 }],
+      },
+      active: true,
+    }),
+  );
+  const sparkMarks = [...sparkHost.querySelectorAll('.weq-sp-wall-months span')].map(
+    (el) => el.textContent,
+  );
+  expect(sparkMarks).toEqual(['4', '5', '6', '7', '8', '9', '10', '11', '12', '1', '2', '3']);
+  expect(sparkHost.querySelector('.weq-sp-wall-title')?.textContent).toContain('2025 年 4 月');
+  expect(sparkHost.querySelectorAll('.weq-sp-wall-cell.is-pad').length).toBeGreaterThan(0);
+
+  // #7 & #17 MatePage: 9 群显示 +4、6 群显示 +1；换人时未移动的小卡节点保留不重挂载
+  const makeGroups = (n: number) =>
+    Array.from({ length: Math.min(6, n) }, (_, i) => ({
+      groupCode: String(1000 + i),
+      groupName: `群${i + 1}`,
+      memberCount: 50,
+    }));
+  const mateNine = renderNode(
+    h(MatePage, {
+      page: makeManifest('mate', '还没加好友的同路人'),
+      data: {
+        year: 2026,
+        groupCount: 12,
+        personCount: 200,
+        top: {
+          uid: 'u1',
+          uin: '10001',
+          name: '一号同路人',
+          sharedCount: 9,
+          score: 8.5,
+          groups: makeGroups(9),
+        },
+        more: [
+          {
+            uid: 'u2',
+            uin: '10002',
+            name: '二号同路人',
+            sharedCount: 6,
+            score: 6.2,
+            groups: makeGroups(6),
+          },
+          {
+            uid: 'u3',
+            uin: '10003',
+            name: '三号同路人',
+            sharedCount: 5,
+            score: 5.1,
+            groups: makeGroups(5),
+          },
+          {
+            uid: 'u4',
+            uin: '10004',
+            name: '四号同路人',
+            sharedCount: 4,
+            score: 4.1,
+            groups: makeGroups(4),
+          },
+        ],
+      },
+      active: true,
+    }),
+  );
+  expect(mateNine.querySelector('.weq-mt-crest-plus')?.textContent).toBe('+4');
+  const stationaryCardBefore = mateNine.querySelector('[data-mate-card="2"]');
+  act(() => {
+    mateNine.querySelector<HTMLButtonElement>('[data-mate-card="1"] .weq-mt-switch')!.click();
+  });
+  expect(mateNine.querySelector('.weq-mt-crest-plus')?.textContent).toBe('+1');
+  expect(mateNine.querySelector('[data-mate-card="2"]')).toBe(stationaryCardBefore);
+
+  // #10 OpenersPage: 顶句用 totalStarts，NameSay 不在句尾硬拼裸人名
+  const openersHost = renderNode(
+    h(OpenersPage, {
+      page: makeManifest('openers', '谁先开口'),
+      data: {
+        ...ALL_TIME_FIXTURES.openers,
+        year: 2026,
+        totalStarts: 100,
+        selfStarts: 30,
+        peerStarts: 70,
+        selfRatio: 0.3,
+      },
+      active: true,
+    }),
+  );
+  expect(openersHost.querySelector('.weq-op-lede')?.textContent).toContain('100');
+  expect(openersHost.querySelector('.weq-op-lede')?.textContent).not.toContain('30');
+  expect(openersHost.querySelector('.weq-op-person-say em')).toBeNull();
+  expect(openersHost.querySelector('.weq-op-face')?.getAttribute('data-initial')).toBe('小');
+
+  // #11 & #19 DressPage: 过滤 19 位纯数字样本，5 字字体名用 is-compact，未收录款有优雅文案
+  const dressHost = renderNode(
+    h(DressPage, {
+      page: makeManifest('dress', '你最喜欢的装扮'),
+      data: {
+        year: 2026,
+        totalSent: 1000,
+        decorated: 500,
+        outfitCount: 3,
+        outfits: [
+          {
+            key: '1:2:0',
+            bubbleId: 1,
+            fontId: 2,
+            widgetId: 0,
+            bubbleName: '小猫',
+            fontName: '焦糖布丁体',
+            widgetName: '',
+            count: 74513,
+            samples: ['7516482138209213223', 'https://example.com/a', '晚上一起吃饭吗'],
+          },
+        ],
+        bubble: { total: 10, distinct: 1, items: [{ itemId: 1, name: '', count: 10 }] },
+        font: {
+          total: 20,
+          distinct: 2,
+          items: [
+            { itemId: 2, name: '焦糖布丁体', count: 12 },
+            { itemId: 3, name: '', count: 8 },
+          ],
+        },
+        widget: { total: 0, distinct: 0, items: [] },
+      },
+      active: true,
+    }),
+  );
+  expect(dressHost.querySelector('.weq-dress-bubble.is-hero')?.textContent).toBe('晚上一起吃饭吗');
+  expect(dressHost.querySelector('.weq-dress-item-sample.is-compact')?.textContent).toBe(
+    '焦糖布丁体',
+  );
+  expect(dressHost.textContent).toContain('未收录气泡');
+  expect(dressHost.textContent).toContain('未收录字体');
+  expect(dressHost.textContent).not.toContain('这款字');
+
+  // #17 HomePage: 底部圆点可点击、切卡后 Odometer 静止不闪无关大数、文案改「占群发言」
+  const homeHost = renderNode(
+    h(HomePage, {
+      page: makeManifest('home', '我的主场'),
+      data: {
+        ...ALL_TIME_FIXTURES.home,
+        year: 2026,
+        groupSentTotal: 1000,
+        groups: [
+          {
+            groupCode: '1',
+            groupName: '一号群',
+            sentCount: 380,
+            totalCount: 900,
+            memberCount: 20,
+            weekly: [1, 2],
+          },
+          {
+            groupCode: '2',
+            groupName: '二号群',
+            sentCount: 210,
+            totalCount: 800,
+            memberCount: 30,
+            weekly: [2, 3],
+          },
+        ],
+      },
+      active: true,
+    }),
+  );
+  expect(homeHost.textContent).toContain('占群发言 38%');
+  expect(homeHost.textContent).not.toContain('38% 的群聊');
+  const dots = homeHost.querySelectorAll<HTMLButtonElement>('.weq-home-wheel-dot');
+  expect(dots).toHaveLength(2);
+  act(() => {
+    dots[1]!.click();
+  });
+  const activeCardOd = homeHost.querySelector(
+    '.weq-home-wheel-card[data-active="yes"] .weq-home-wheel-number',
+  );
+  expect(activeCardOd?.getAttribute('data-odometer-state')).toBe('static');
+  expect(activeCardOd?.textContent).toBe('210');
+
+  // #19 RhythmPage: 23:00 峰值圆点不贴右边界被裁、不重复「24/24 小时有人说话」
+  const rhythmHost = renderNode(
+    h(RhythmPage, {
+      page: makeManifest('rhythm', '我的作息'),
+      data: {
+        ...ALL_TIME_FIXTURES.rhythm,
+        year: 2026,
+        activeHours: 24,
+        peakHour: 23,
+        peakCount: 88,
+        hourly: Array.from({ length: 24 }, (_, hour) => (hour === 23 ? 88 : 1)),
+      },
+      active: true,
+    }),
+  );
+  const peakCx = Number(rhythmHost.querySelector('.weq-rh-pulse-dot')?.getAttribute('cx'));
+  expect(peakCx).toBeLessThan(444);
+  expect(rhythmHost.textContent).not.toContain('24/24 小时有人说话');
+
+  // #19 FriendsPage: 昵称带 data-privacy-sensitive 与 title，头像带 data-initial
+  const friendsHost = renderNode(
+    h(FriendsPage, {
+      page: makeManifest('friends', '好友榜'),
+      data: { ...ALL_TIME_FIXTURES.friends, year: 2026 },
+      active: true,
+    }),
+  );
+  expect(
+    friendsHost.querySelector('.weq-fr-fuse-name')?.hasAttribute('data-privacy-sensitive'),
+  ).toBe(true);
+  expect(friendsHost.querySelector('.weq-fr-fuse-name')?.getAttribute('title')).toBe('小张');
+  expect(friendsHost.querySelector('.weq-fr-face')?.getAttribute('data-initial')).toBe('小');
+
+  // #19 AtPage: 冠军点落在弧顶中央，明确上弧/下弧归属
+  const atHost = renderNode(
+    h(AtPage, {
+      page: makeManifest('at', '@ 与被 @'),
+      data: {
+        year: 2026,
+        atTotal: 20,
+        atPeople: 5,
+        atTop: { uid: 'u1', name: '小王', count: 10 },
+        atMeTotal: 12,
+        atMePeople: 3,
+        atMeTop: { groupCode: '1', groupName: '测试群', count: 8 },
+      },
+      active: true,
+    }),
+  );
+  expect(atHost.textContent).toContain('上弧 · 我喊出去');
+  expect(atHost.textContent).toContain('下弧 · 喊我的名字');
+  const champCx = Number(
+    atHost.querySelector('.weq-call-dot.is-mine.is-champ')?.getAttribute('cx'),
+  );
+  expect(champCx).toBeCloseTo(560, 0);
+
+  // #19 EchoPage: 超长代码截断且加 is-xl，mineFeatured 文案准确，底栏带隐私属性
+  const echoHost = renderNode(
+    h(EchoPage, {
+      page: makeManifest('echo', '复读'),
+      data: {
+        year: 2026,
+        runs: 4,
+        messages: 30,
+        participated: 1,
+        mineLongest: {
+          groupCode: '100',
+          groupName: '开发交流群',
+          count: 15,
+          text: 'const veryLongIdentifier = calculateAnnualReportEchoStack(12345);',
+        },
+        longest: {
+          groupCode: '100',
+          groupName: '开发交流群',
+          count: 15,
+          text: 'const veryLongIdentifier = calculateAnnualReportEchoStack(12345);',
+        },
+      },
+      active: true,
+    }),
+  );
+  expect(echoHost.querySelector('.weq-echo-stack.is-xl')).not.toBeNull();
+  expect(echoHost.querySelector('.weq-echo-lede')?.textContent).toContain('在群里被连着接了 15 次');
+  expect(echoHost.querySelectorAll('.weq-echo-band-note[data-privacy-sensitive]')).toHaveLength(2);
+
+  // #19 VoicePage: 主角词不进背景词云，「说了 X 次」不重复
+  const voiceHost = renderNode(
+    h(VoicePage, {
+      page: makeManifest('voice', '我的话'),
+      data: {
+        ...ALL_TIME_FIXTURES.voiceEmptyWord,
+        year: 2026,
+        word: { word: '好的', count: 1029 },
+        cloud: [
+          { word: '好的', count: 1029 },
+          { word: '明天', count: 500 },
+        ],
+      },
+      active: true,
+    }),
+  );
+  const cloudWords = [...voiceHost.querySelectorAll('.weq-vc-cloud-word')].map(
+    (el) => el.textContent,
+  );
+  expect(cloudWords).toEqual(['明天']);
+  expect(voiceHost.querySelector('.weq-vc-mood')?.textContent).not.toContain('说了 1,029 次');
+
+  // #19 QzoneMemoriesPage & DevicesPage
+  const qzoneHost = renderNode(
+    h(QzoneMemoriesPage, {
+      page: makeManifest('qzone', 'QQ 空间回忆'),
+      data: { ...ALL_TIME_FIXTURES.qzone, year: 2026 },
+      active: true,
+    }),
+  );
+  expect(qzoneHost.textContent).not.toContain('它们没等来多少点赞');
+
+  const devicesHost = renderNode(
+    h(DevicesPage, {
+      page: makeManifest('devices', '常用设备分布'),
+      data: {
+        year: 2026,
+        c2cTotal: 0,
+        groupTotal: 0,
+        clusterTotal: 0,
+        botTotal: 0,
+        friendTotal: 0,
+        multiDeviceFriendCount: 0,
+        clusters: [],
+        live: {
+          total: 20,
+          botCount: 5,
+          officialCount: 0,
+          platforms: [{ kind: 'ios', label: 'iOS', count: 20, share: 1 }],
+          topBuilds: [],
+        },
+      },
+      active: true,
+    }),
+  );
+  expect(devicesHost.querySelector('footer.weq-dev-band')).toBeNull();
+});

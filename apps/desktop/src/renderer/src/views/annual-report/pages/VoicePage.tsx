@@ -36,13 +36,15 @@ export function VoicePage({ page, data, active }: ReportPageProps<VoicePageData>
 
   const mood =
     heroCount > 0
-      ? `说了 ${fmt(heroCount)} 次。不是词穷——是这句话每次都刚好，接住了当时的心情。`
+      ? '不是词穷——是这句话每次都刚好，接住了当时的心情。'
       : '这一页很安静。下一个被你说熟的词，还在路上。';
 
   return (
     <PageFrame page={page} active={active} ghost="说" ghostPlacement="bottom-right">
       <div className="weq-vc">
-        {data.cloud.length > 0 ? <WordCloud words={data.cloud} active={active} /> : null}
+        {data.cloud.length > 0 ? (
+          <WordCloud words={data.cloud} heroWord={hero?.word ?? null} active={active} />
+        ) : null}
 
         <header className="weq-vc-kicker weq-report-line" style={{ '--i': 1 } as CSSProperties}>
           <span>{reportEraLabel(data.year)} / 我的话</span>
@@ -177,28 +179,59 @@ function FavePic({ pic }: { pic: VoicePicFavorite }): ReactElement {
 }
 
 /**
- * 背景词云：词语散在整页、各自慢慢漂。刻意不进任何图表组件——
+ * 背景词云安全边缘槽位：显式避开顶栏、副标题、中央主角大词与底部收束句，
+ * 只在左右两侧与上下角作为低饱和底噪漂浮，避免背景词和前景字重叠打架。
+ */
+const CLOUD_ZONES: ReadonlyArray<{
+  leftMin: number;
+  leftMax: number;
+  topMin: number;
+  topMax: number;
+}> = [
+  // 左翼上、中、下
+  { leftMin: 2, leftMax: 15, topMin: 16, topMax: 34 },
+  { leftMin: 1, leftMax: 14, topMin: 38, topMax: 58 },
+  { leftMin: 2, leftMax: 16, topMin: 62, topMax: 84 },
+  // 右翼上、中、下
+  { leftMin: 81, leftMax: 93, topMin: 16, topMax: 34 },
+  { leftMin: 82, leftMax: 94, topMin: 38, topMax: 58 },
+  { leftMin: 80, leftMax: 92, topMin: 62, topMax: 84 },
+];
+
+/**
+ * 背景词云：词语散在整页边缘、各自慢慢漂。刻意不进任何图表组件——
  * 它只是「说过很多次的话」这层氛围底噪，主角永远是那句大词。
  */
-function WordCloud({ words, active }: { words: VoiceWord[]; active: boolean }): ReactElement {
+function WordCloud({
+  words,
+  heroWord,
+  active,
+}: {
+  words: VoiceWord[];
+  heroWord: string | null;
+  active: boolean;
+}): ReactElement {
   const entries = useMemo(() => {
-    const visibleWords = words.slice(0, CLOUD_LIMIT);
+    const visibleWords = words
+      .filter((word) => !heroWord || word.word !== heroWord)
+      .slice(0, CLOUD_LIMIT);
     const max = Math.max(1, ...visibleWords.map((word) => word.count));
     return visibleWords.map((entry, index) => {
       const seed = hashWord(entry.word) + index * 17;
       const rand = mulberry32(seed);
+      const zone = CLOUD_ZONES[index % CLOUD_ZONES.length]!;
       const rank = 1 - entry.count / max;
-      const size = 16 + (1 - rank) * 20 + (entry.word.length <= 2 ? 5 : 0);
+      const size = 14 + (1 - rank) * 16 + (entry.word.length <= 2 ? 4 : 0);
       return {
         word: entry.word,
-        left: rand() * 88 + 6,
-        top: rand() * 82 + 9,
-        rotate: Math.round(rand() * 44 - 22),
-        size: Math.min(48, size),
-        opacity: 0.07 + rank * 0.11,
+        left: zone.leftMin + rand() * (zone.leftMax - zone.leftMin),
+        top: zone.topMin + rand() * (zone.topMax - zone.topMin),
+        rotate: Math.round(rand() * 32 - 16),
+        size: Math.min(36, size),
+        opacity: 0.055 + rank * 0.075,
       };
     });
-  }, [words]);
+  }, [words, heroWord]);
 
   return (
     <div className="weq-vc-cloud" data-enter={active ? 'in' : 'out'} aria-hidden>

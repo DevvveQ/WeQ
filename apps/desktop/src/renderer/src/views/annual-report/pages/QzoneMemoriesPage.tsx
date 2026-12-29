@@ -123,7 +123,9 @@ export function QzoneMemoriesPage({
             </span>
           </div>
           <p className="weq-qz-mood weq-report-line" style={{ '--i': 4 } as CSSProperties}>
-            它们没等来多少点赞，却一直替你收着——那年那天的你。
+            {highlight && highlight.count > 0
+              ? '有人点赞、有人留言，更珍贵的是它们一直替你收着——那时的你。'
+              : '不管热闹还是安静，它们一直替你收着——那时的你。'}
           </p>
         </section>
 
@@ -346,7 +348,11 @@ function QzoneReel({
     if (!drag.moved && Math.abs(dx) < REEL_DRAG_START) return;
     if (!drag.moved) {
       drag.moved = true;
-      event.currentTarget.setPointerCapture(event.pointerId);
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // 指针可能已被系统手势或其它元素接管，忽略捕获异常。
+      }
       setDragging(true);
     }
     // 已确认为画廊内横向拖动：不再让舞台把这串事件误判成上下翻页手势。

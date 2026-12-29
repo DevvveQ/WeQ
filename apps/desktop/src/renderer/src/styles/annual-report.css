@@ -77,15 +77,15 @@ html[data-theme='dark'] .weq-qzshare-scrim {
   --rp-paper: #0b0a09;
   --rp-paper-deep: #060505;
   --rp-ink: #f4f0e6;
-  --rp-ink-soft: rgba(244, 240, 230, 0.76);
-  --rp-ink-muted: rgba(244, 240, 230, 0.46);
-  --rp-ink-faint: rgba(244, 240, 230, 0.2);
-  --rp-hair: rgba(244, 240, 230, 0.13);
+  --rp-ink-soft: rgba(244, 240, 230, 0.84);
+  --rp-ink-muted: rgba(244, 240, 230, 0.66);
+  --rp-ink-faint: rgba(244, 240, 230, 0.48);
+  --rp-hair: rgba(244, 240, 230, 0.18);
   --rp-accent: #c9a227;
   --rp-accent-rgb: 201, 162, 39;
   --rp-warm: #d98555;
-  --rp-ghost: rgba(244, 240, 230, 0.035);
-  --rp-ghost-stroke: rgba(201, 162, 39, 0.14);
+  --rp-ghost: rgba(244, 240, 230, 0.04);
+  --rp-ghost-stroke: rgba(201, 162, 39, 0.18);
   --rp-grain: 0.2;
 }
 
@@ -181,38 +181,45 @@ html[data-theme='dark'] .weq-report-root {
 
 .weq-entry-year {
   position: relative;
-  margin: 2px 0 6px;
-  line-height: 0.9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: clamp(118px, 19vw, 206px);
+  margin: 10px 0 16px;
+  line-height: 1;
 }
 
 .weq-entry-year-num {
   display: block;
   font-family: var(--rp-serif) !important;
-  font-size: clamp(104px, 20vw, 232px);
+  font-size: clamp(96px, 17vw, 196px);
   font-weight: 500;
+  line-height: 1;
   letter-spacing: -0.03em;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: lining-nums tabular-nums;
   color: var(--rp-ink);
   /* 年份每一次切换都整块重建（key=selectedYear），动画只走 transform/opacity：
      这两条能交给合成器，巨型衬线数字不会在每帧重新光栅化。 */
-  animation: rp-year-drop 1100ms var(--rp-ease-epic) both;
+  animation: rp-year-drop 900ms var(--rp-ease-drop) both;
 }
 
 /* 「历史以来」不是数字，衬线巨字 + tabular-nums 那套排印对它不适用：
-   收一档字号、恢复正常字距，才不会顶到画幅两边。 */
+   与年份共用同一高度的 .weq-entry-year 盒子，切到「历史以来」时下方刻度条零跳动。 */
 .weq-entry-year-num.is-all-time {
-  font-size: clamp(64px, 12vw, 148px);
+  font-size: clamp(58px, 10.5vw, 128px);
+  line-height: 1.15;
   letter-spacing: 0.04em;
   font-variant-numeric: normal;
 }
 
 .weq-entry-lede {
-  max-width: 34ch;
+  max-width: 46ch;
   margin: 0;
   color: var(--rp-ink-soft);
   font-family: var(--rp-serif);
   font-size: 15px;
   line-height: 1.9;
+  text-wrap: balance;
   animation: rp-fade-up 900ms 320ms var(--rp-ease-drop) both;
 }
 
@@ -353,7 +360,10 @@ html[data-theme='dark'] .weq-report-root {
 
 .weq-entry-cta:hover:not(:disabled) {
   border-bottom-color: var(--rp-accent);
-  gap: 22px;
+}
+
+.weq-entry-cta:hover:not(:disabled) .weq-entry-cta-arrow {
+  transform: translateY(3px);
 }
 
 .weq-entry-cta:disabled {
@@ -361,22 +371,24 @@ html[data-theme='dark'] .weq-report-root {
   opacity: 0.38;
 }
 
+/* 向下线形箭头，与「向下滚动，开启回忆」文案方向一致。 */
 .weq-entry-cta-arrow {
-  width: 20px;
-  height: 1px;
-  background: currentcolor;
   position: relative;
+  width: 1px;
+  height: 16px;
+  background: currentcolor;
+  transition: transform 300ms var(--rp-ease-drop);
 }
 
 .weq-entry-cta-arrow::after {
   content: '';
   position: absolute;
-  right: 0;
-  top: -3px;
+  left: -3px;
+  bottom: 0;
   width: 7px;
   height: 7px;
-  border-top: 1px solid currentcolor;
   border-right: 1px solid currentcolor;
+  border-bottom: 1px solid currentcolor;
   transform: rotate(45deg);
 }
 
@@ -391,18 +403,23 @@ html[data-theme='dark'] .weq-report-root {
 /* 第 0 页（年份选择海报）在画面上时：报告的 chrome、刻度轨和提示全部退场 ——
    海报自带的品牌行和 CTA 就是这一页的全部 chrome，报告的控件在这一页上是噪音。
    刻意退的是 chrome 的**内容**（品牌行 / 页码）而不是整条顶栏：全屏播放按钮
-   要留在海报上 —— 选完年份前也能一键铺满屏幕。 */
+   要留在海报上 —— 选完年份前也能一键铺满屏幕。
+   显式关闭 animation 与 visibility，避免 .weq-report-rail 的 rp-fade-in 动画覆盖 opacity: 0。 */
 .weq-report-root[data-entry='yes'] .weq-report-brand,
 .weq-report-root[data-entry='yes'] .weq-report-progress,
 .weq-report-root[data-entry='yes'] .weq-report-rail,
 .weq-report-root[data-entry='yes'] .weq-report-hint {
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
+  animation: none;
 }
 
 /* ══ 播放器 chrome：顶栏 ══════════════════════════════════════════════ */
 
 .weq-report-chrome {
+  position: relative;
+  z-index: 45;
   display: grid;
   flex: 0 0 auto;
   grid-template-columns: 1fr auto 1fr;
@@ -416,6 +433,120 @@ html[data-theme='dark'] .weq-report-root {
   display: inline-flex;
   align-items: baseline;
   gap: 10px;
+}
+
+.weq-report-year-switcher {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.weq-report-year-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: -4px -6px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease;
+}
+
+.weq-report-year-trigger:hover,
+.weq-report-year-trigger[aria-expanded='true'] {
+  border-color: var(--rp-hair);
+  background: color-mix(in srgb, var(--rp-ink) 5%, transparent);
+}
+
+.weq-report-year-trigger:focus-visible {
+  outline: 2px solid var(--rp-accent);
+  outline-offset: 2px;
+}
+
+.weq-report-year-chevron {
+  color: var(--rp-ink-muted);
+  transition: transform 200ms var(--rp-ease-drop);
+}
+
+.weq-report-year-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.weq-report-year-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  z-index: 120;
+  display: flex;
+  min-width: 148px;
+  max-height: 280px;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid var(--rp-hair);
+  border-radius: 8px;
+  background: var(--rp-paper);
+  color: var(--rp-ink);
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.18),
+    0 2px 6px rgba(0, 0, 0, 0.08);
+  transform: translateX(-50%);
+}
+
+html[data-theme='dark'] .weq-report-year-menu {
+  background: color-mix(in srgb, var(--rp-paper) 94%, #ffffff 6%);
+  box-shadow:
+    0 16px 40px rgba(0, 0, 0, 0.52),
+    0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+.weq-report-year-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--rp-ink-soft);
+  font-family: var(--rp-sans);
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.weq-report-year-option.is-cover {
+  justify-content: flex-start;
+  gap: 8px;
+  color: var(--rp-ink);
+}
+
+.weq-report-year-option:hover {
+  background: color-mix(in srgb, var(--rp-ink) 7%, transparent);
+  color: var(--rp-ink);
+}
+
+.weq-report-year-option.is-selected {
+  background: rgba(var(--rp-accent-rgb), 0.12);
+  color: var(--rp-accent);
+  font-weight: 600;
+}
+
+.weq-report-year-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--rp-hair);
 }
 
 .weq-report-brand-year {
@@ -497,11 +628,15 @@ html[data-theme='dark'] .weq-report-root {
   color: var(--rp-accent);
 }
 
-/* 全屏播放：根节点被提进 fullscreen 层，由浏览器撑满视口；这里只兜住尺寸，
-   免得 100% 高度在某些窗口形态下解析成 0。 */
+/* 全屏播放：根节点被提进 fullscreen 层，由浏览器撑满视口；顶部留出 macOS
+   全屏菜单栏与红绿灯的安全避让，避免遮挡左上角退出全屏按钮。 */
 .weq-report-root:fullscreen {
   width: 100vw;
   height: 100vh;
+}
+
+.weq-report-root:fullscreen .weq-report-chrome {
+  padding-top: max(38px, calc(var(--weq-safe-top, env(safe-area-inset-top, 0px)) + 22px));
 }
 
 /* 报告内的浮层宿主（目前是 QQ 空间分享灯箱）。零尺寸不占位，但要自带一个
@@ -521,6 +656,12 @@ html[data-theme='dark'] .weq-report-root {
   overflow: hidden;
   outline: none;
   touch-action: none;
+}
+
+/* 演示舞台支持直接拖拽翻页，关闭文字选择避免触发 isCollapsed===false 守卫导致翻页失效。 */
+.weq-report-stage-host[data-layout='presentation'] {
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .weq-report-stage {
@@ -555,6 +696,11 @@ html[data-theme='dark'] .weq-report-root {
   pointer-events: auto;
   opacity: 1;
   animation: rp-slide-in 350ms var(--rp-ease-epic) both;
+}
+
+/* 两个未就绪加载页之间直接就地切换文案，避免淡出淡入造成短暂全白闪烁。 */
+.weq-report-slide.is-active.is-instant-status {
+  animation: none;
 }
 
 .weq-report-slide:not(.is-active) :is(.weq-report-page, .weq-report-entry-wrap),
@@ -690,20 +836,31 @@ html[data-theme='dark'] .weq-report-root {
 
 .weq-report-rail {
   position: absolute;
-  right: 22px;
+  right: 20px;
   top: 50%;
   z-index: 30;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 12px;
+  gap: 10px;
   transform: translateY(-50%);
   animation: rp-fade-in 1200ms 400ms ease both;
 }
 
+.weq-report-rail-current {
+  display: none;
+}
+
+.weq-report-rail-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
 .weq-report-rail-arrow {
   display: inline-flex;
-  padding: 4px;
+  padding: 5px;
   border: 0;
   background: none;
   color: var(--rp-ink-faint);
@@ -727,14 +884,17 @@ html[data-theme='dark'] .weq-report-root {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 11px;
+  gap: 0;
 }
 
 .weq-report-tick {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 9px;
-  padding: 3px 0;
+  min-width: 34px;
+  min-height: 18px;
+  padding: 8px 4px 8px 12px;
   border: 0;
   background: none;
   cursor: pointer;
@@ -1752,7 +1912,10 @@ html[data-theme='dark'] .weq-report-root {
   line-height: 1.55;
   letter-spacing: 0.06em;
   white-space: normal;
+  text-align: center;
   text-wrap: balance;
+  overflow-wrap: break-word;
+  word-break: break-word;
   filter: drop-shadow(0 8px 22px rgb(0 0 0 / 0.14));
 }
 
@@ -1888,9 +2051,9 @@ html[data-theme='dark'] .weq-report-root {
   display: grid;
   width: 100%;
   min-width: 0;
-  grid-template-columns: minmax(246px, 0.78fr) minmax(0, 1.22fr);
+  grid-template-columns: minmax(270px, 0.82fr) minmax(0, 1.18fr);
   align-items: center;
-  gap: 36px;
+  gap: 28px;
   /* 橱窗整体晚于抬头一点点进来；三类展柜再靠内部分隔自然展开。 */
   opacity: 0;
   transform: translateY(16px);
@@ -1934,25 +2097,29 @@ html[data-theme='dark'] .weq-report-root {
 }
 
 .weq-dress-hero-col .weq-dress-punch {
-  margin-top: 13px;
-  gap: 12px;
+  margin-top: 12px;
+  gap: 4px 10px;
 }
 
-/* 巨数在左栏的体量：按消息量给三档，再多位数也不顶破橱窗。 */
+/* 巨数在左栏的体量：按位数平滑降档，与「条消息穿这身」保持紧凑协调。 */
 .weq-dress-hero-col .weq-dress-hero-num {
-  font-size: 78px;
+  font-size: 68px;
+}
+
+.weq-dress-hero-col .weq-dress-hero-num.is-med {
+  font-size: 56px;
 }
 
 .weq-dress-hero-col .weq-dress-hero-num.is-long {
-  font-size: 62px;
+  font-size: 48px;
 }
 
 .weq-dress-hero-col .weq-dress-hero-num.is-xl {
-  font-size: 50px;
+  font-size: 42px;
 }
 
 .weq-dress-hero-col .weq-dress-hero-unit {
-  font-size: 16px;
+  font-size: 15px;
   white-space: nowrap;
 }
 
@@ -2130,17 +2297,34 @@ html[data-theme='dark'] .weq-report-root {
   border-radius: 9px 9px 9px 2px;
 }
 
-/* 字体单品：款名自己写自己，不写真消息。 */
+/* 字体单品：款名自己写自己，5 字款名自动收一档避免被截成「焦糖…」。 */
 .weq-dress-item-sample {
   display: block;
   max-width: 100%;
   overflow: hidden;
   color: var(--rp-ink);
-  font-size: 19px;
-  line-height: 1.1;
-  letter-spacing: 0.03em;
+  font-size: 18px;
+  line-height: 1.15;
+  letter-spacing: 0.02em;
+  text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.weq-dress-item-sample.is-compact {
+  font-size: 13.5px;
+  letter-spacing: 0;
+}
+
+.weq-dress-item-sample.is-tight {
+  display: -webkit-box;
+  font-size: 12px;
+  line-height: 1.25;
+  letter-spacing: 0;
+  white-space: normal;
+  text-wrap: balance;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
 
 /* 挂件单品：只挂挂件不挂头像，底下放一条很轻的「展台影」。 */
@@ -2198,9 +2382,13 @@ html[data-theme='dark'] .weq-report-root {
   color: var(--rp-ink-muted);
   font-size: 9px;
   font-style: normal;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.04em;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.weq-dress-item-meta em.is-unnamed {
+  color: var(--rp-ink-faint);
 }
 
 .weq-dress-item-meta i {
@@ -2451,9 +2639,17 @@ html[data-theme='dark'] .weq-report-root {
   width: 11px;
   height: 11px;
   border-radius: 2px;
-  background: color-mix(in srgb, var(--rp-leaf) 0%, transparent);
+  background: color-mix(in srgb, var(--rp-ink) 4.5%, transparent);
   outline: 1px solid var(--rp-hair);
   outline-offset: -1px;
+}
+
+/* 年初/年末非当年（或窗口外）占位格：保留网格对齐但完全隐去，与「当天未发消息 is-0」区分。 */
+.weq-sp-wall-cell.is-pad {
+  visibility: hidden;
+  background: transparent;
+  outline: none;
+  pointer-events: none;
 }
 
 .weq-sp-wall-cell.is-1 {
@@ -2710,16 +2906,43 @@ html[data-theme='dark'] .weq-report-root {
 /* ── 头像 ─────────────────────────────────────────────────────────── */
 
 .weq-fr-face {
+  position: relative;
   display: grid;
   flex: 0 0 auto;
   width: 22px;
   height: 22px;
   place-items: center;
+  overflow: hidden;
   border-radius: 50%;
   object-fit: cover;
-  background: var(--rp-ghost);
+  color: var(--rp-ink-soft);
+  background: color-mix(in srgb, var(--rp-ink) 7%, transparent);
   outline: 1px solid var(--rp-hair);
   outline-offset: -1px;
+}
+
+.weq-fr-face > .weq-avatar-picture-image {
+  z-index: 1;
+}
+
+.weq-fr-face[data-initial][data-avatar-fallback] > .weq-avatar-picture-glyph {
+  display: none;
+}
+
+.weq-fr-face[data-initial][data-avatar-fallback]::before,
+.weq-fr-face[data-initial]:has(> .weq-avatar-picture-image[style*='hidden'])::before {
+  content: attr(data-initial);
+  font-family: var(--rp-serif);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--rp-ink-soft);
+}
+
+.weq-fr-face.is-champion[data-initial][data-avatar-fallback]::before,
+.weq-fr-face.is-champion[data-initial]:has(> .weq-avatar-picture-image[style*='hidden'])::before {
+  font-size: 24px;
+  color: var(--fr-tone);
 }
 
 .weq-fr-face[data-avatar-fallback] {
@@ -3469,16 +3692,37 @@ html[data-theme='dark'] .weq-report-root {
 }
 
 .weq-op-face {
+  position: relative;
   display: grid;
   flex: 0 0 auto;
   width: 21px;
   height: 21px;
   place-items: center;
+  overflow: hidden;
   border-radius: 50%;
   object-fit: cover;
-  background: var(--rp-ghost);
+  color: var(--rp-open);
+  background: color-mix(in srgb, var(--rp-open) 10%, transparent);
   outline: 1px solid var(--rp-hair);
   outline-offset: -1px;
+}
+
+.weq-op-face > .weq-avatar-picture-image {
+  z-index: 1;
+}
+
+.weq-op-face[data-initial][data-avatar-fallback] > .weq-avatar-picture-glyph {
+  display: none;
+}
+
+.weq-op-face[data-initial][data-avatar-fallback]::before,
+.weq-op-face[data-initial]:has(> .weq-avatar-picture-image[style*='hidden'])::before {
+  content: attr(data-initial);
+  font-family: var(--rp-serif);
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--rp-open);
 }
 
 .weq-op-face[data-avatar-fallback] {
@@ -3705,21 +3949,21 @@ html[data-theme='dark'] .weq-rh[data-kind='dusk'] {
   letter-spacing: 0.08em;
 }
 
-/* 人设巨字：墨色、衬线、不描边 —— 它本身就是这一页要说的话。 */
+/* 人设巨字：墨色、衬线、不描边 —— 保持单行不拆出孤字（如「夜猫子」）。 */
 .weq-rh-word {
   margin: 8px 0 0;
   color: var(--rp-ink);
   font-family: var(--rp-serif);
-  font-size: 126px;
+  font-size: 104px;
   font-weight: 600;
-  line-height: 0.98;
+  line-height: 1.02;
   letter-spacing: 0.01em;
-  text-wrap: balance;
+  white-space: nowrap;
 }
 
 .weq-rh-word.is-long {
-  font-size: 78px;
-  letter-spacing: 0.04em;
+  font-size: 74px;
+  letter-spacing: 0.03em;
 }
 
 .weq-rh-badge {
@@ -4225,9 +4469,9 @@ html[data-theme='dark'] .weq-report-root {
   letter-spacing: 0.02em;
 }
 
-/* 盖章只在页面真正进场时播：翻回来重播，翻走时静默收回去。 */
+/* 盖章只在页面真正进场时播：加快落定，避免快翻时短暂中央空洞。 */
 .weq-report-page[data-enter='in'] .weq-vc-word {
-  animation: weq-vc-stamp 1250ms var(--rp-ease-epic) 260ms both;
+  animation: weq-vc-stamp 680ms var(--rp-ease-drop) 60ms both;
 }
 
 @keyframes weq-vc-stamp {
@@ -4295,20 +4539,21 @@ html[data-theme='dark'] .weq-report-root {
   margin-top: 14px;
 }
 
-/* 系统表情榜：左边一枚竖排小签，右边按名次递减排开的贴图。 */
+/* 系统表情榜：与自定义表情统一为顶部横排标签 + 下方内容，排布方向一致。 */
 .weq-vc-faceband {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 24px;
+  gap: 10px;
 }
 
 .weq-vc-faceband-tag {
-  writing-mode: vertical-rl;
   color: var(--rp-voice);
   font-family: var(--rp-sans);
   font-size: 9px;
   font-weight: 600;
-  letter-spacing: 0.36em;
+  letter-spacing: 0.34em;
+  text-indent: 0.34em;
 }
 
 .weq-vc-face-tiles {
@@ -4360,7 +4605,17 @@ html[data-theme='dark'] .weq-report-root {
   width: 74px;
   height: 74px;
   object-fit: contain;
+  border-radius: 8px;
   filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.12));
+}
+
+/* 深色纸面上白底自定义表情容易刺眼，轻微柔化亮度并加极轻圆角承托。 */
+html[data-theme='dark'] .weq-vc-pic-img {
+  padding: 4px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: rgba(244, 240, 230, 0.08);
+  filter: brightness(0.9) contrast(0.96) drop-shadow(0 6px 14px rgba(0, 0, 0, 0.42));
 }
 
 .weq-vc-pic-broken {
@@ -4591,6 +4846,8 @@ html[data-theme='dark'] .weq-report-root {
   margin: 4px 0 0;
   overflow: hidden;
   touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .weq-home-wheel-track {
@@ -4912,22 +5169,47 @@ html[data-theme='dark'] .weq-report-root {
 .weq-home-wheel-dots {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 2px;
 }
 
-.weq-home-wheel-dots i {
-  width: 5px;
-  height: 5px;
+.weq-home-wheel-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 3px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.weq-home-wheel-dot::before {
+  content: '';
+  display: block;
+  width: 6px;
+  height: 6px;
   border-radius: 999px;
-  background: var(--rp-hair);
+  background: var(--rp-ink-faint);
+  opacity: 0.55;
   transition:
-    width 360ms var(--rp-ease-drop),
-    background 240ms ease;
+    width 320ms var(--rp-ease-drop),
+    background 220ms ease,
+    opacity 220ms ease;
 }
 
-.weq-home-wheel-dots i[data-on='yes'] {
-  width: 18px;
+.weq-home-wheel-dot:hover::before {
+  opacity: 0.9;
+}
+
+.weq-home-wheel-dot[data-on='yes']::before {
+  width: 20px;
   background: var(--rp-warm);
+  opacity: 1;
+}
+
+.weq-home-wheel-dot:focus-visible {
+  outline: 2px solid var(--rp-accent);
+  outline-offset: 1px;
+  border-radius: 999px;
 }
 
 .weq-home-wheel-hint {
@@ -5132,13 +5414,46 @@ html[data-theme='dark'] .weq-call {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
+  gap: 16px;
 }
 
 .weq-call-arcs-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   font-family: var(--rp-sans);
   font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.2em;
+  letter-spacing: 0.16em;
+  white-space: nowrap;
+}
+
+.weq-call-arcs-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 2px;
+  border-radius: 999px;
+}
+
+.weq-call-arcs-swatch.is-mine {
+  background: var(--call);
+}
+
+.weq-call-arcs-swatch.is-theirs {
+  background: color-mix(in srgb, var(--rp-ink) 44%, transparent);
+}
+
+.weq-call-arcs-sub {
+  color: var(--rp-ink-faint);
+  font-family: var(--rp-serif);
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+}
+
+.weq-call-arcs-sub em {
+  color: var(--call);
+  font-style: normal;
+  font-weight: 600;
 }
 
 .weq-call-arcs-name.is-mine {
@@ -5146,7 +5461,7 @@ html[data-theme='dark'] .weq-call {
 }
 
 .weq-call-arcs-name.is-theirs {
-  color: var(--rp-ink-faint);
+  color: var(--rp-ink-muted);
 }
 
 .weq-call-arcs-svg {
@@ -5661,6 +5976,7 @@ html[data-theme='dark'] .weq-poke {
   display: flex;
   height: 100%;
   min-height: 0;
+  overflow: hidden;
   flex-direction: column;
   justify-content: center;
 }
@@ -5698,13 +6014,17 @@ html[data-theme='dark'] .weq-echo {
 }
 
 .weq-echo-line {
+  max-width: 100%;
   margin: 0;
+  overflow: hidden;
   color: var(--echo);
   font-family: var(--rp-serif);
-  font-size: calc(68px - var(--e, 0) * 9px);
+  font-size: calc(62px - var(--e, 0) * 8px);
   font-weight: 600;
   line-height: 1.1;
   letter-spacing: 0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   opacity: 0;
   transform: translateY(-14px) scale(0.98);
   transform-origin: left center;
@@ -5712,6 +6032,14 @@ html[data-theme='dark'] .weq-echo {
     opacity 700ms ease,
     transform 900ms var(--rp-ease-drop);
   transition-delay: calc(200ms + var(--e, 0) * 150ms);
+}
+
+.weq-echo-stack.is-long .weq-echo-line {
+  font-size: calc(46px - var(--e, 0) * 5px);
+}
+
+.weq-echo-stack.is-xl .weq-echo-line {
+  font-size: calc(36px - var(--e, 0) * 4px);
 }
 
 .weq-echo-stack[data-drawn='yes'] .weq-echo-line {
@@ -5974,6 +6302,20 @@ html[data-theme='dark'] .weq-echo {
   stroke-width: 2;
 }
 
+/* 0/N 时让细光弧轻柔绕圈，避免进度环看起来完全卡死静止。 */
+.weq-report-page-ring-orbit {
+  fill: none;
+  stroke: color-mix(in srgb, var(--rp-accent) 44%, transparent);
+  stroke-linecap: round;
+  stroke-width: 2.5;
+  transform-origin: 52px 52px;
+  animation: rp-spin 2.2s linear infinite;
+}
+
+.weq-report-page-ring.is-queued .weq-report-page-ring-orbit {
+  animation: rp-ring-breathe 2.4s ease-in-out infinite;
+}
+
 .weq-report-page-ring-bar {
   fill: none;
   stroke: var(--rp-accent);
@@ -6018,11 +6360,12 @@ html[data-theme='dark'] .weq-echo {
 }
 
 .weq-report-page-status-desc {
-  max-width: 48ch;
+  max-width: 52ch;
   color: var(--rp-ink-soft);
   font-size: 12px;
   letter-spacing: 0.04em;
   line-height: 1.8;
+  text-wrap: balance;
 }
 
 .weq-report-unknown code {
@@ -6040,6 +6383,16 @@ html[data-theme='dark'] .weq-echo {
 @keyframes rp-spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+@keyframes rp-ring-breathe {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 0.72;
   }
 }
 
@@ -6080,7 +6433,7 @@ html[data-theme='dark'] .weq-echo {
 @keyframes rp-year-drop {
   0% {
     opacity: 0;
-    transform: translateY(-42px) scale(1.1);
+    transform: translateY(-18px) scale(1.04);
   }
   100% {
     opacity: 1;
@@ -7611,6 +7964,8 @@ html[data-theme='dark'] .weq-report-root {
   margin-top: 4px;
   padding-top: 4px;
   border-top: 1px solid var(--rp-hair);
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .weq-qz-reel-in {
