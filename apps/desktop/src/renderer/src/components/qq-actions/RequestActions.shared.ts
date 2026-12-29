@@ -37,7 +37,7 @@ export function useNoticeOperations(group: boolean, open: boolean) {
   return { operations, error: normal.error?.message || filtered.error?.message };
 }
 
-const DOUBT_FRIEND_STALE_MS = 5 * 60_000;
+const FRIEND_INBOX_STALE_MS = 5 * 60_000;
 
 /** 导航和面板共用在线快照，由本地通知与实时推送驱动更新，不再定时后台轮询在线接口。 */
 export function useOnlineNoticeInbox(
@@ -46,6 +46,7 @@ export function useOnlineNoticeInbox(
   foreground: boolean,
 ) {
   const activity = useQQReadActivity(enabled && Boolean(binding));
+  const utils = trpc.useUtils();
   const uin = binding?.expectedAccountUin;
   const source = binding?.expectedAccountConfigId;
   const [settled, setSettled] = useState<{
@@ -59,19 +60,10 @@ export function useOnlineNoticeInbox(
     return scheduleBackgroundLoad(() => setSettled({ uin, source }), 600);
   }, [active, foreground, uin, source, settled?.uin, settled?.source]);
   const ready = active && (foreground || (settled?.uin === uin && settled?.source === source));
-  const localOptions = {
-    enabled: ready,
-    retry: false,
-    staleTime: 15_000,
-    refetchOnWindowFocus: foreground,
-    refetchOnReconnect: foreground,
-    refetchOnMount: true,
-    refetchInterval: false,
-  } as const;
   const onlineOptions = {
     enabled: ready,
     retry: false,
-    staleTime: DOUBT_FRIEND_STALE_MS,
+    staleTime: FRIEND_INBOX_STALE_MS,
     refetchOnWindowFocus: false,
     refetchOnReconnect: foreground,
     refetchOnMount: foreground,
@@ -79,7 +71,7 @@ export function useOnlineNoticeInbox(
   } as const;
   const normal = trpc.account.qqActions.requestInbox.useQuery(
     { ...binding!, kind: 'friend' },
-    localOptions,
+    onlineOptions,
   );
   const filtered = trpc.account.qqActions.requestInbox.useQuery(
     { ...binding!, kind: 'doubtFriend' },
@@ -89,9 +81,40 @@ export function useOnlineNoticeInbox(
   useEffect(() => {
     const entered = foreground && !wasForeground.current;
     wasForeground.current = foreground;
-    if (entered && ready && filtered.isStale && !filtered.isFetching)
-      void filtered.refetch({ cancelRefetch: false });
-  }, [foreground, ready, filtered.isStale, filtered.isFetching, filtered.refetch]);
+    if (!entered || !ready) return;
+    if (normal.isStale && !normal.isFetching) void normal.refetch({ cancelRefetch: false });
+    if (filtered.isStale && !filtered.isFetching) void filtered.refetch({ cancelRefetch: false });
+  }, [
+    foreground,
+    ready,
+    normal.isStale,
+    normal.isFetching,
+    normal.refetch,
+    filtered.isStale,
+    filtered.isFetching,
+    filtered.refetch,
+  ]);
+  const action = useMutation(async ({ account }: { account: QQWriteBinding }) => {
+    const errors: unknown[] = [];
+    for (const kind of ['friend', 'doubtFriend'] as const) {
+      const key = { ...account, kind };
+      try {
+        const data = await client.account.qqActions.requestInbox.query({
+          ...key,
+          manual: true,
+        });
+        utils.account.qqActions.requestInbox.setData(key, data);
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    void utils.account.listBuddyRequests.invalidate();
+    if (errors.length) throw errors[0];
+  });
+  const actionHere =
+    action.variables?.account.expectedAccountUin === binding?.expectedAccountUin &&
+    action.variables?.account.expectedAccountConfigId === binding?.expectedAccountConfigId;
+  const actionError = actionHere ? action.error : undefined;
   const operations = useMemo<NoticeOperation[]>(
     () => [
       ...(normal.data?.operations ?? []).map((r): NoticeOperation => ({ ...r, kind: 'friend' })),
@@ -101,12 +124,25 @@ export function useOnlineNoticeInbox(
     ],
     [normal.data?.operations, filtered.data?.operations],
   );
+  const onRefresh =
+    active && binding
+      ? () => {
+          if (!(actionHere && action.isLoading)) action.mutate({ account: binding });
+        }
+      : undefined;
   return {
     operations,
-    error: normal.error?.message || filtered.error?.message,
+    buddyRequests: normal.data?.buddyRequests,
+    error:
+      actionError instanceof Error
+        ? actionError.message
+        : normal.error?.message || normal.data?.error || filtered.error?.message,
     ready: normal.isSuccess || filtered.isSuccess,
+    settled: normal.isFetched && filtered.isFetched,
     readSequence: normal.data?.readSequence,
     canReportRead: enabled && normal.data?.canReportRead === true,
+    loading: normal.isFetching || filtered.isFetching || (actionHere && action.isLoading),
+    onRefresh,
   };
 }
 

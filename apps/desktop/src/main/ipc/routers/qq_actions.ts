@@ -30,8 +30,11 @@ import { invalidateContactSpecialCare } from './contact_special_care';
 import {
   invalidateDoubtFriendCache,
   readCachedDoubtFriendInbox,
+  readCachedOnlineFriendRequests,
   readStaleDoubtFriendSnapshot,
+  readStaleOnlineFriendRequests,
 } from './doubt_friend_cache';
+import { buddyRequestToWire, type BuddyRequestWire } from '../serde';
 import { exportSavePolicyInput } from './export_save';
 import { AlbumVideoStaging, StagedUploadUnavailable } from './album_video_staging';
 import { backgroundTasks, taskError } from '../../background_tasks';
@@ -444,31 +447,116 @@ export function createQQActionsRouter(
     return true;
   }
 
+  function mergeBuddyRequests(
+    local: readonly BuddyRequestWire[],
+    online: readonly BuddyRequestWire[],
+  ): BuddyRequestWire[] {
+    const byKey = new Map<string, BuddyRequestWire>();
+    for (const row of local) {
+      byKey.set(`${row.peerUid}:${row.timestamp}`, row);
+    }
+    for (const row of online) {
+      const key = `${row.peerUid}:${row.timestamp}`;
+      const existing = byKey.get(key);
+      if (!existing) {
+        byKey.set(key, row);
+        continue;
+      }
+      const keepLocalDecided = existing.initiator === 1 && row.initiator === 0;
+      byKey.set(key, {
+        ...row,
+        ...(keepLocalDecided
+          ? {
+              status: existing.status,
+              isAccepted: existing.isAccepted,
+              initiator: existing.initiator,
+            }
+          : {}),
+        nick: existing.nick || row.nick,
+        verifyMsg: row.verifyMsg || existing.verifyMsg,
+        source: row.source || existing.source,
+        sourceGroupCode:
+          row.sourceGroupCode && row.sourceGroupCode !== '0'
+            ? row.sourceGroupCode
+            : existing.sourceGroupCode,
+      });
+    }
+    return [...byKey.values()].sort((a, b) => b.timestamp - a.timestamp);
+  }
+
+  async function readOnlineFriendRequests(
+    s: QQActionServices,
+    isManual: boolean,
+  ): Promise<BuddyRequestWire[]> {
+    const fetchList = s.profile.listOnlineBuddyRequests;
+    if (typeof fetchList !== 'function') return [];
+    const record = s.accountConfig.getRecord();
+    const pid = record?.qqPid ?? null;
+    const uin = record?.uin ?? s.accountWrite.selfIdentity().uin;
+    const fetchNormalFriends = async (): Promise<BuddyRequestWire[]> =>
+      (await fetchList.call(s.profile)).map(buddyRequestToWire);
+    try {
+      return await readCachedOnlineFriendRequests(
+        s,
+        { pid, uin: uin || undefined, forceRefresh: isManual },
+        () =>
+          isManual ? fetchNormalFriends() : runWithOnlineRequestOrigin('auto', fetchNormalFriends),
+      );
+    } catch (error) {
+      if (!isManual && error instanceof AutoOnlineCircuitOpenError) {
+        return readStaleOnlineFriendRequests(s, { pid, uin: uin || undefined }) ?? [];
+      }
+      throw error;
+    }
+  }
+
   async function loadRequestInbox(
     s: QQActionServices,
     kind: z.infer<typeof requestInboxBinding>['kind'],
     options: { cursor?: string; maxPages?: number; manual?: boolean } = {},
   ): Promise<{
     operations: NoticeOperationWire[];
+    buddyRequests?: BuddyRequestWire[];
+    error?: string;
     readSequence: string | null;
     nextCursor?: string;
   }> {
-    if (kind === 'friend')
+    if (kind === 'friend') {
+      let local: BuddyRequestWire[] = [];
+      let localError: unknown;
+      try {
+        local = (await s.profile.listBuddyRequests(2000)).map(buddyRequestToWire);
+      } catch (error) {
+        localError = error;
+      }
+      let online: BuddyRequestWire[] = [];
+      let onlineError: unknown;
+      try {
+        online = await readOnlineFriendRequests(s, options.manual === true);
+      } catch (error) {
+        onlineError = error;
+      }
+      if (localError && onlineError) throw localError;
+      const merged = mergeBuddyRequests(local, online);
+      const degraded = onlineError ?? localError;
+      const errorMessage =
+        degraded instanceof Error ? degraded.message : degraded ? String(degraded) : undefined;
       return {
-        operations: (await s.profile.listBuddyRequests(2000))
-          .filter(isIncomingPendingBuddyRequest)
-          .map((r) => ({
-            token: r.peerUid,
-            noticeId: r.timestamp > 0 ? `buddy-request:${r.peerUid}:${r.timestamp}` : undefined,
-            uid: r.peerUid,
-            uin: '',
-            groupId: '',
-            name: r.nick || r.peerUid,
-            message: r.verifyMsg,
-            groupName: '',
-          })),
+        operations: merged.filter(isIncomingPendingBuddyRequest).map((r) => ({
+          token: r.peerUid,
+          noticeId: r.timestamp > 0 ? `buddy-request:${r.peerUid}:${r.timestamp}` : undefined,
+          uid: r.peerUid,
+          uin: '',
+          groupId: '',
+          name: r.nick || r.peerUid,
+          message: r.verifyMsg,
+          groupName: '',
+        })),
+        buddyRequests: merged,
+        ...(errorMessage ? { error: errorMessage } : {}),
         readSequence: null,
       };
+    }
     if (kind === 'doubtFriend') {
       const record = s.accountConfig.getRecord();
       const pid = record?.qqPid ?? null;
@@ -1889,20 +1977,36 @@ export function createQQActionsRouter(
           if (i.kind === 'friend' || i.kind === 'doubtFriend') {
             uid.parse(i.token);
             if (i.kind === 'friend') {
-              const rows = await s.profile.listBuddyRequests(2000);
+              const localRows = (await s.profile.listBuddyRequests(2000)).map(buddyRequestToWire);
               current();
-              if (!rows.some((r) => r.peerUid === i.token && isIncomingPendingBuddyRequest(r)))
-                throw new Error('申请已变化，请刷新');
-              await s.profile.handleFriendRequest(i.token, i.approve);
+              let pendingFound = localRows.some(
+                (r) => r.peerUid === i.token && isIncomingPendingBuddyRequest(r),
+              );
+              if (!pendingFound && typeof s.profile.listOnlineBuddyRequests === 'function') {
+                const onlineRows = await readOnlineFriendRequests(s, true);
+                current();
+                pendingFound = mergeBuddyRequests(localRows, onlineRows).some(
+                  (r) => r.peerUid === i.token && isIncomingPendingBuddyRequest(r),
+                );
+              }
+              if (!pendingFound) throw new Error('申请已变化，请刷新');
+              try {
+                await s.profile.handleFriendRequest(i.token, i.approve);
+              } finally {
+                invalidateDoubtFriendCache(s);
+              }
             } else {
               const rows = await s.profile.listDoubtFriendRequests();
               current();
               if (!rows.some((r) => r.uid === i.token)) throw new Error('申请已变化，请刷新');
-              await (i.approve
-                ? s.profile.approveDoubtFriendRequest(i.token)
-                : s.profile.rejectDoubtFriendRequest(i.token));
+              try {
+                await (i.approve
+                  ? s.profile.approveDoubtFriendRequest(i.token)
+                  : s.profile.rejectDoubtFriendRequest(i.token));
+              } finally {
+                invalidateDoubtFriendCache(s);
+              }
             }
-            invalidateDoubtFriendCache(s);
             current();
             if (!i.approve) return;
             await applyBuddyApprovalFollowup(

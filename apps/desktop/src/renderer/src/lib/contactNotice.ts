@@ -88,15 +88,67 @@ export type NoticeOperation = NoticeOperationWire & {
   kind: 'friend' | 'doubtFriend' | 'group' | 'filteredGroup';
 };
 
-export type NoticeInbox = { operations: NoticeOperation[]; error?: string };
+export type NoticeInbox = {
+  operations: NoticeOperation[];
+  error?: string | null;
+  loading?: boolean;
+  onRefresh?: () => void;
+};
 
 export type GroupNoticeInbox = NoticeInbox & {
   loading: boolean;
-  onRefresh?: () => void;
   loadMoreNormal?: () => void;
   loadMoreFiltered?: () => void;
   nextCursorKey?: string;
 };
+
+/** 合并本地与在线普通好友申请（按 peerUid + timestamp 去重，保留本地昵称并防止过期在线快照回退本地已处理状态）。 */
+export function mergeBuddyRequestWires<
+  T extends {
+    peerUid: string;
+    timestamp: number;
+    nick: string;
+    verifyMsg: string;
+    source: string;
+    sourceGroupCode: string;
+    status: number;
+    isAccepted: number;
+    initiator: number;
+  },
+>(local: readonly T[], online?: readonly T[]): T[] {
+  if (!online?.length) return [...local];
+  const byKey = new Map<string, T>();
+  for (const row of local) {
+    byKey.set(`${row.peerUid}:${row.timestamp}`, row);
+  }
+  for (const row of online) {
+    const key = `${row.peerUid}:${row.timestamp}`;
+    const existing = byKey.get(key);
+    if (!existing) {
+      byKey.set(key, row);
+      continue;
+    }
+    const keepLocalDecided = existing.initiator === 1 && row.initiator === 0;
+    byKey.set(key, {
+      ...row,
+      ...(keepLocalDecided
+        ? {
+            status: existing.status,
+            isAccepted: existing.isAccepted,
+            initiator: existing.initiator,
+          }
+        : {}),
+      nick: existing.nick || row.nick,
+      verifyMsg: row.verifyMsg || existing.verifyMsg,
+      source: row.source || existing.source,
+      sourceGroupCode:
+        row.sourceGroupCode && row.sourceGroupCode !== '0'
+          ? row.sourceGroupCode
+          : existing.sourceGroupCode,
+    });
+  }
+  return [...byKey.values()].sort((a, b) => b.timestamp - a.timestamp);
+}
 
 export function groupNoticeReadId(notice: Pick<GroupJoinRequest, 'id' | 'sequence' | 'isDoubt'>) {
   return notice.sequence && /^[1-9]\d{0,19}$/.test(notice.sequence)

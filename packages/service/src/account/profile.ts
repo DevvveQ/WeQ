@@ -23,6 +23,7 @@ import type {
 import {
   ApproveDoubtFriendRequest,
   FetchDoubtFriendRequests,
+  FetchFriendRequests,
   HandleFriendRequest,
   RejectDoubtFriendRequest,
   SetProfile,
@@ -453,6 +454,28 @@ export class ProfileService {
   async rejectDoubtFriendRequest(targetUid: string): Promise<void> {
     const { nt, resolvePid } = this.requireOnline();
     await RejectDoubtFriendRequest.invoke(nt, resolvePid(), { uid: targetUid });
+  }
+
+  /** 拉取普通好友申请列表（OIDB 0x5CF_11，op=6）。回包不含昵称与头像，仅含 peerUid。 */
+  async listOnlineBuddyRequests(
+    options: { count?: number; startTime?: number } = {},
+  ): Promise<BuddyRequest[]> {
+    const { nt, resolvePid } = this.requireOnline();
+    const page = await FetchFriendRequests.invoke(nt, resolvePid(), {
+      selfUid: this.session.selfUid,
+      ...options,
+    });
+    return page.requests.map((item) => ({
+      timestamp: item.timestamp,
+      peerUid: item.peerUid,
+      nick: '',
+      isAccepted: item.isInitiator,
+      verifyMsg: item.verifyMsg,
+      source: item.source,
+      status: item.status,
+      sourceGroupCode: item.sourceGroupCode,
+      initiator: item.isDecide,
+    }));
   }
 
   /** 拉取可疑好友申请列表（OIDB 0xD69_0，op=1）。 */

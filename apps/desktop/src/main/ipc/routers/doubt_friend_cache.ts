@@ -1,8 +1,10 @@
 import { readFileSync, unlinkSync } from 'node:fs';
 import { writeFileAtomicSync } from '@weq/service';
 import type { NoticeOperationWire } from '../../../shared/contact_notices';
+import type { BuddyRequestWire } from '../serde';
 
 export const DOUBT_FRIEND_CACHE_TTL_MS = 15 * 60 * 1000;
+export const ONLINE_FRIEND_REQUEST_CACHE_TTL_MS = DOUBT_FRIEND_CACHE_TTL_MS;
 
 export interface DoubtFriendCacheConfig {
   uin: string;
@@ -35,8 +37,155 @@ interface PersistedDoubtFriendSnapshot {
   operations: NoticeOperationWire[];
 }
 
+interface OnlineFriendRequestCacheEntry {
+  generation: number;
+  pid: number | null;
+  cacheFilePath?: string;
+  requests?: BuddyRequestWire[];
+  expiresAt?: number;
+  inflight?: Promise<BuddyRequestWire[]>;
+}
+
+interface PersistedOnlineFriendRequestSnapshot {
+  version: 1;
+  uin: string;
+  pid: number;
+  fetchedAt: number;
+  requests: BuddyRequestWire[];
+}
+
 const doubtFriendCache = new WeakMap<object, DoubtFriendCacheEntry>();
 const doubtFriendCacheConfig = new WeakMap<object, DoubtFriendCacheConfig>();
+const onlineFriendRequestCache = new WeakMap<object, OnlineFriendRequestCacheEntry>();
+
+function deriveOnlineFriendCachePath(doubtCacheFilePath: string | undefined): string | undefined {
+  if (!doubtCacheFilePath) return undefined;
+  return doubtCacheFilePath.endsWith('-doubt-friend.json')
+    ? doubtCacheFilePath.replace(/-doubt-friend\.json$/, '-online-friend-requests.json')
+    : `${doubtCacheFilePath}.online-friend-requests.json`;
+}
+
+function sanitizeBuddyRequestWire(raw: unknown): BuddyRequestWire | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const row = raw as Record<string, unknown>;
+  if (
+    typeof row.timestamp !== 'number' ||
+    !Number.isFinite(row.timestamp) ||
+    typeof row.peerUid !== 'string' ||
+    typeof row.nick !== 'string' ||
+    typeof row.isAccepted !== 'number' ||
+    !Number.isFinite(row.isAccepted) ||
+    typeof row.verifyMsg !== 'string' ||
+    typeof row.source !== 'string' ||
+    typeof row.status !== 'number' ||
+    !Number.isFinite(row.status) ||
+    typeof row.sourceGroupCode !== 'string' ||
+    typeof row.initiator !== 'number' ||
+    !Number.isFinite(row.initiator)
+  ) {
+    return null;
+  }
+  return {
+    timestamp: row.timestamp,
+    peerUid: row.peerUid,
+    nick: row.nick,
+    isAccepted: row.isAccepted,
+    verifyMsg: row.verifyMsg,
+    source: row.source,
+    status: row.status,
+    sourceGroupCode: row.sourceGroupCode,
+    initiator: row.initiator,
+  };
+}
+
+function parseOnlineFriendDiskSnapshot(
+  raw: string,
+  expectedUin: string,
+  expectedPid: number,
+  now: number,
+  ttlMs: number,
+  allowExpired: boolean,
+): { requests: BuddyRequestWire[]; expiresAt: number } | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const record = parsed as Record<string, unknown>;
+  if (record.version !== 1 || record.uin !== expectedUin) return null;
+  if (
+    typeof record.pid !== 'number' ||
+    !Number.isFinite(record.pid) ||
+    Math.floor(record.pid) !== Math.floor(expectedPid)
+  ) {
+    return null;
+  }
+  if (
+    typeof record.fetchedAt !== 'number' ||
+    !Number.isFinite(record.fetchedAt) ||
+    record.fetchedAt <= 0
+  ) {
+    return null;
+  }
+  if (!Array.isArray(record.requests)) return null;
+  const requests: BuddyRequestWire[] = [];
+  for (const item of record.requests) {
+    const clean = sanitizeBuddyRequestWire(item);
+    if (!clean) return null;
+    requests.push(clean);
+  }
+  if (!allowExpired) {
+    const elapsed = now - record.fetchedAt;
+    if (elapsed < 0 || elapsed >= ttlMs) return null;
+  }
+  return { requests, expiresAt: record.fetchedAt + ttlMs };
+}
+
+function readOnlineFriendDiskSnapshot(
+  cacheFilePath: string | undefined,
+  uin: string | undefined,
+  pid: number | null,
+  now: number,
+  ttlMs: number,
+  allowExpired: boolean,
+): { requests: BuddyRequestWire[]; expiresAt: number } | null {
+  if (!cacheFilePath || !uin || !isValidPid(pid)) return null;
+  try {
+    const raw = readFileSync(cacheFilePath, 'utf-8');
+    return parseOnlineFriendDiskSnapshot(raw, uin, pid, now, ttlMs, allowExpired);
+  } catch {
+    return null;
+  }
+}
+
+function writeOnlineFriendDiskSnapshot(
+  cacheFilePath: string | undefined,
+  uin: string | undefined,
+  pid: number | null,
+  fetchedAt: number,
+  requests: BuddyRequestWire[],
+): void {
+  if (!cacheFilePath || !uin || !isValidPid(pid)) return;
+  const cleanRows: BuddyRequestWire[] = [];
+  for (const item of requests) {
+    const clean = sanitizeBuddyRequestWire(item);
+    if (clean) cleanRows.push(clean);
+  }
+  const payload: PersistedOnlineFriendRequestSnapshot = {
+    version: 1,
+    uin,
+    pid: Math.floor(pid),
+    fetchedAt,
+    requests: cleanRows,
+  };
+  try {
+    writeFileAtomicSync(cacheFilePath, JSON.stringify(payload));
+  } catch {
+    // 磁盘快照落盘失败不影响主流程返回。
+  }
+}
 
 function isValidPid(pid: number | null | undefined): pid is number {
   return typeof pid === 'number' && Number.isFinite(pid) && pid > 0;
@@ -272,6 +421,109 @@ export async function readCachedDoubtFriendInbox(
   return inflight;
 }
 
+/** 读取普通好友申请同 `uin + pid` 的已有快照（允许过期，用于后台熔断降级回退）。 */
+export function readStaleOnlineFriendRequests(
+  services: object,
+  options: {
+    pid?: number | null;
+    uin?: string;
+    cacheFilePath?: string;
+    now?: () => number;
+  } = {},
+): BuddyRequestWire[] | null {
+  const pid = options.pid ?? null;
+  const entry = onlineFriendRequestCache.get(services);
+  if (entry && entry.pid === pid && entry.requests) {
+    return entry.requests;
+  }
+  const registered = doubtFriendCacheConfig.get(services);
+  const cacheFilePath =
+    options.cacheFilePath ??
+    deriveOnlineFriendCachePath(registered?.cacheFilePath) ??
+    entry?.cacheFilePath;
+  const uin = options.uin ?? registered?.uin;
+  const disk = readOnlineFriendDiskSnapshot(
+    cacheFilePath,
+    uin,
+    pid,
+    (options.now ?? Date.now)(),
+    ONLINE_FRIEND_REQUEST_CACHE_TTL_MS,
+    true,
+  );
+  return disk?.requests ?? null;
+}
+
+/** 服务端按 `uin + pid` 缓存普通好友在线申请列表并合并并发请求，跨同 PID 重启复用磁盘快照。 */
+export async function readCachedOnlineFriendRequests(
+  services: object,
+  options: ReadCachedDoubtFriendOptions,
+  fetchFn: () => Promise<BuddyRequestWire[]>,
+): Promise<BuddyRequestWire[]> {
+  const pid = options.pid ?? null;
+  const now = options.now ?? Date.now;
+  const ttlMs =
+    options.ttlMs !== undefined && Number.isFinite(options.ttlMs) && options.ttlMs > 0
+      ? Math.floor(options.ttlMs)
+      : ONLINE_FRIEND_REQUEST_CACHE_TTL_MS;
+  const registered = doubtFriendCacheConfig.get(services);
+  const cacheFilePath =
+    options.cacheFilePath ?? deriveOnlineFriendCachePath(registered?.cacheFilePath);
+  const uin = options.uin ?? registered?.uin;
+
+  let entry = onlineFriendRequestCache.get(services);
+  if (!entry) {
+    entry = { generation: 0, pid, cacheFilePath };
+    onlineFriendRequestCache.set(services, entry);
+  } else if (cacheFilePath) {
+    entry.cacheFilePath = cacheFilePath;
+  }
+  if (entry.pid !== pid) {
+    entry.generation += 1;
+    entry.pid = pid;
+    entry.requests = undefined;
+    entry.expiresAt = undefined;
+    entry.inflight = undefined;
+  }
+
+  if (!options.forceRefresh) {
+    if (entry.requests && entry.expiresAt !== undefined && now() < entry.expiresAt) {
+      return entry.requests;
+    }
+    if (entry.inflight) return entry.inflight;
+    const diskHit = readOnlineFriendDiskSnapshot(cacheFilePath, uin, pid, now(), ttlMs, false);
+    if (diskHit) {
+      entry.requests = diskHit.requests;
+      entry.expiresAt = diskHit.expiresAt;
+      return diskHit.requests;
+    }
+  } else {
+    entry.generation += 1;
+    entry.inflight = undefined;
+  }
+
+  const generation = entry.generation;
+  const inflight = fetchFn().then(
+    (requests) => {
+      if (entry.generation === generation && entry.pid === pid) {
+        const fetchedAt = now();
+        entry.requests = requests;
+        entry.expiresAt = fetchedAt + ttlMs;
+        entry.inflight = undefined;
+        writeOnlineFriendDiskSnapshot(cacheFilePath, uin, pid, fetchedAt, requests);
+      }
+      return requests;
+    },
+    (error) => {
+      if (entry.generation === generation && entry.inflight === inflight) {
+        entry.inflight = undefined;
+      }
+      throw error;
+    },
+  );
+  entry.inflight = inflight;
+  return inflight;
+}
+
 export function invalidateDoubtFriendCache(
   services: object,
   options?: { cacheFilePath?: string },
@@ -283,13 +535,25 @@ export function invalidateDoubtFriendCache(
     entry.expiresAt = undefined;
     entry.inflight = undefined;
   }
+  const onlineEntry = onlineFriendRequestCache.get(services);
+  if (onlineEntry) {
+    onlineEntry.generation += 1;
+    onlineEntry.requests = undefined;
+    onlineEntry.expiresAt = undefined;
+    onlineEntry.inflight = undefined;
+  }
   const filePath =
     options?.cacheFilePath ??
     doubtFriendCacheConfig.get(services)?.cacheFilePath ??
     entry?.cacheFilePath;
-  if (filePath) {
+  const onlineFilePath =
+    deriveOnlineFriendCachePath(
+      options?.cacheFilePath ?? doubtFriendCacheConfig.get(services)?.cacheFilePath,
+    ) ?? onlineEntry?.cacheFilePath;
+  for (const target of [filePath, onlineFilePath]) {
+    if (!target) continue;
     try {
-      unlinkSync(filePath);
+      unlinkSync(target);
     } catch {
       // 文件不存在或已清理时静默忽略。
     }

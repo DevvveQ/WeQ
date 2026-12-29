@@ -326,4 +326,105 @@ describe('可疑好友申请同 pid 磁盘快照缓存', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('普通好友申请支持在线 0x5cf_11 补齐本地空表、同 pid 缓存与未落库直接审批', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'weq-online-friend-req-'));
+    try {
+      const cacheFilePath = join(dir, 'source-a-doubt-friend.json');
+      const f = routerFixture({ pid: 900, cacheFilePath });
+      const origins: Array<string | undefined> = [];
+      const listOnlineBuddyRequests = vi.fn(async () => {
+        origins.push(currentOnlineRequestOrigin());
+        return [
+          {
+            timestamp: 300,
+            peerUid: 'u_online_only',
+            nick: '',
+            isAccepted: 0,
+            verifyMsg: '线上新申请',
+            source: 'QQ群',
+            status: 1,
+            sourceGroupCode: 66666n,
+            initiator: 0,
+          },
+          {
+            timestamp: 100,
+            peerUid: 'u_friend',
+            nick: '',
+            isAccepted: 0,
+            verifyMsg: '你好',
+            source: '搜索账号',
+            status: 3,
+            sourceGroupCode: 0n,
+            initiator: 1,
+          },
+        ];
+      });
+      (f.s.profile as Record<string, unknown>).listOnlineBuddyRequests = listOnlineBuddyRequests;
+      // 本地库只有一条旧待处理记录；在线返回一条本地没有的新待处理 + 旧记录已变为已同意。
+      const first = await f.caller.requestInbox({ ...f.binding, kind: 'friend' });
+      expect(listOnlineBuddyRequests).toHaveBeenCalledTimes(1);
+      expect(origins).toEqual(['auto']);
+      expect(first.buddyRequests?.map((r) => [r.peerUid, r.nick, r.status])).toEqual([
+        ['u_online_only', '', 1],
+        ['u_friend', '申请人', 3],
+      ]);
+      // 旧记录在线已同意，只剩 u_online_only 待审批。
+      expect(first.operations.map((op) => op.uid)).toEqual(['u_online_only']);
+
+      // 同 pid 重复自动读取命中缓存，不重复发包。
+      const cached = await f.caller.requestInbox({ ...f.binding, kind: 'friend' });
+      expect(listOnlineBuddyRequests).toHaveBeenCalledTimes(1);
+      expect(cached.buddyRequests).toHaveLength(2);
+
+      // 手动刷新穿透缓存且标记为 user（非 auto）。
+      await f.caller.requestInbox({ ...f.binding, kind: 'friend', manual: true });
+      expect(listOnlineBuddyRequests).toHaveBeenCalledTimes(2);
+      expect(origins).toEqual(['auto', 'user']);
+
+      // 本地库清空后，仍可直接审批尚未落库的在线普通好友申请，并触发缓存失效。
+      f.s.profile.listBuddyRequests.mockResolvedValueOnce([]);
+      await expect(
+        f.caller.request({
+          ...f.binding,
+          kind: 'friend',
+          token: 'u_online_only',
+          approve: true,
+        }),
+      ).resolves.toEqual({ state: 'accepted' });
+      expect(f.s.profile.handleFriendRequest).toHaveBeenCalledWith('u_online_only', true);
+      expect(listOnlineBuddyRequests).toHaveBeenCalledTimes(3);
+
+      // 后台自动熔断时静默回退到已有快照，不报错。
+      listOnlineBuddyRequests.mockRejectedValueOnce(
+        new AutoOnlineCircuitOpenError('sendOidbPacket', 18, 18, 60_000),
+      );
+      f.s.profile.listBuddyRequests.mockResolvedValueOnce([]);
+      const fallback = await f.caller.requestInbox({ ...f.binding, kind: 'friend' });
+      expect(fallback.buddyRequests).toEqual([]);
+
+      // 在线 0x5cf_11 非熔断报错时，仍保留本地待处理好友申请的操作入口并透出错误。
+      listOnlineBuddyRequests.mockRejectedValueOnce(new Error('网络波动'));
+      const degraded = await f.caller.requestInbox({ ...f.binding, kind: 'friend', manual: true });
+      expect(degraded.error).toBe('网络波动');
+      expect(degraded.operations.map((op) => op.uid)).toEqual(['u_friend']);
+
+      // 审批发包超时/失败时仍清理审批前缓存，避免后续读回命中旧快照。
+      f.s.profile.listBuddyRequests.mockResolvedValueOnce([]);
+      f.s.profile.handleFriendRequest.mockRejectedValueOnce(new Error('请求超时'));
+      await expect(
+        f.caller.request({
+          ...f.binding,
+          kind: 'friend',
+          token: 'u_online_only',
+          approve: true,
+        }),
+      ).rejects.toThrow('请求超时');
+      const callsBeforeReadback = listOnlineBuddyRequests.mock.calls.length;
+      await f.caller.requestInbox({ ...f.binding, kind: 'friend' });
+      expect(listOnlineBuddyRequests).toHaveBeenCalledTimes(callsBeforeReadback + 1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

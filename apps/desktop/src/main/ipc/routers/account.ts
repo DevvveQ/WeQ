@@ -14,11 +14,13 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { databaseRequestSignal } from '@weq/db';
 import { serialize } from 'node:v8';
 import {
+  AutoOnlineCircuitOpenError,
   CONVERSATION_RECORD_TYPES,
   MESSAGE_CATEGORIES,
   OperationError,
   developmentDressToolsEnabled,
   fetchQqUrlInfo,
+  runWithOnlineRequestOrigin,
 } from '@weq/service';
 import { MESSAGE_REGEX_MAX_LENGTH } from '@weq/service/regex-search-pattern';
 import { chatFileThumbnailCacheKey } from '@weq/service/file-image';
@@ -5356,23 +5358,51 @@ export const accountRouter = router({
       };
     }),
 
-  /** 通知中的陌生人可能只有 UID，按可见项补全头像。 */
+  /** 通知中的陌生人可能只有 UID，按可见项补全头像（以及缺失的昵称）。 */
   getNoticeAvatar: procedure
     .input(
       z
-        .object({ uid: z.string().regex(/^u_[A-Za-z0-9_-]+$/) })
+        .object({
+          uid: z.string().regex(/^u_[A-Za-z0-9_-]+$/),
+          needNick: z.boolean().optional(),
+        })
         .merge(exportAccountBindingInput.required()),
     )
     .query(async ({ input }) => {
       const { services, check } = groupAlbumReadScope(input);
       const mapped = getAppContext().account?.uidMap.uinByUid(input.uid);
-      if (mapped && mapped > 0n) return { uin: String(mapped), avatarUrl: '' };
+      const mappedUin = mapped && mapped > 0n ? String(mapped) : '';
+      if (mappedUin && !input.needNick) {
+        return { uin: mappedUin, avatarUrl: '', nick: '' };
+      }
+      if (mappedUin && input.needNick) {
+        const localProfile = await services.profile.getProfile(input.uid);
+        check();
+        const localNick = localProfile?.remark?.trim() || localProfile?.nick?.trim() || '';
+        if (localNick) {
+          return {
+            uin: mappedUin,
+            avatarUrl: localProfile?.avatarUrl || '',
+            nick: localNick,
+          };
+        }
+      }
       const access = albumAccessState(services);
-      const { uin, avatarUrl } = await services.profile.getIdentity(input.uid, {
-        online: Boolean(access.qqOnline && access.attachEnabled),
+      const online = Boolean(access.qqOnline && access.attachEnabled);
+      const identity = await runWithOnlineRequestOrigin('auto', () =>
+        services.profile.getIdentity(input.uid, { online }),
+      ).catch((error) => {
+        if (error instanceof AutoOnlineCircuitOpenError) {
+          return services.profile.getIdentity(input.uid, { online: false });
+        }
+        throw error;
       });
       check();
-      return { uin, avatarUrl };
+      return {
+        uin: identity.uin || mappedUin,
+        avatarUrl: identity.avatarUrl,
+        nick: identity.remark || identity.nick,
+      };
     }),
 
   /** 标签设置者只补全指定人物，不为一个来源读取整群成员。 */

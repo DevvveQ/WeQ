@@ -381,4 +381,48 @@ describe('通知头像名片入口', () => {
     );
     expect(onViewedGroup).toHaveBeenCalledWith('9981');
   });
+  it('统一通知面板按当前标签提供刷新按钮，并透出本地好友通知读取报错', () => {
+    const refreshFriend = vi.fn();
+    const refreshGroup = vi.fn();
+    const friendHost = fixture(
+      h(ContactNoticesPanel, {
+        open: true,
+        tab: 'friend',
+        onTabChange: vi.fn(),
+        friendRequests: [],
+        groupRequests: [],
+        friendInbox: { operations: [], loading: false, onRefresh: refreshFriend },
+        groupInbox: { operations: [], loading: false, onRefresh: refreshGroup },
+        friendError: '资料库读取失败',
+        onClose: vi.fn(),
+      }),
+    );
+    expect(friendHost.querySelector('[role="alert"]')?.textContent).toBe('资料库读取失败');
+    expect(friendHost.textContent).toContain('暂无本地好友通知');
+    const friendRefreshBtn = friendHost.querySelector<HTMLButtonElement>(
+      'button[aria-label="刷新好友通知"]',
+    );
+    expect(friendRefreshBtn).not.toBeNull();
+    act(() => friendRefreshBtn!.click());
+    expect(refreshFriend).toHaveBeenCalledTimes(1);
+    expect(refreshGroup).not.toHaveBeenCalled();
+
+    const allHost = fixture(
+      h(ContactNoticesPanel, {
+        open: true,
+        tab: 'all',
+        onTabChange: vi.fn(),
+        friendRequests: [friend],
+        groupRequests: [group],
+        friendInbox: { operations: [], loading: false, onRefresh: refreshFriend },
+        groupInbox: { operations: [], loading: false, onRefresh: refreshGroup },
+        onClose: vi.fn(),
+      }),
+    );
+    const allRefreshBtn = allHost.querySelector<HTMLButtonElement>('button[aria-label="刷新通知"]');
+    expect(allRefreshBtn).not.toBeNull();
+    act(() => allRefreshBtn!.click());
+    expect(refreshFriend).toHaveBeenCalledTimes(2);
+    expect(refreshGroup).toHaveBeenCalledTimes(1);
+  });
 });

@@ -49,6 +49,7 @@ import {
   chatTypeKind,
   currentUser,
   buddyToContact,
+  buddyRequestToContactRequest,
   groupMemberWireToMember,
 } from './workspace/identity';
 import type {
@@ -259,6 +260,7 @@ import {
   friendNoticeCopy,
   groupNoticeCopy,
   groupNoticeReadId,
+  mergeBuddyRequestWires,
   noticeBadgeList,
 } from '../lib/contactNotice';
 import {
@@ -3653,6 +3655,29 @@ function MainWorkspace(): ReactElement {
     pinSession.binding,
     viewingFriendNotices,
   );
+  const mergedBuddyRequests = useMemo(
+    () =>
+      mergeBuddyRequestWires(
+        (buddyRequests.data ?? []) as BuddyRequestWire[],
+        friendNoticeInbox.buddyRequests,
+      ),
+    [buddyRequests.data, friendNoticeInbox.buddyRequests],
+  );
+  const effectiveContactRequests = useMemo(
+    () =>
+      friendNoticeInbox.buddyRequests?.length
+        ? mergedBuddyRequests.map((request) =>
+            buddyRequestToContactRequest(request, profileByUid, groupNameByCode),
+          )
+        : contactRequests,
+    [
+      friendNoticeInbox.buddyRequests?.length,
+      mergedBuddyRequests,
+      profileByUid,
+      groupNameByCode,
+      contactRequests,
+    ],
+  );
   const groupNoticeInbox = useGroupNoticeInbox(
     pinSession.available && viewingGroupNotices,
     pinSession.binding,
@@ -3660,8 +3685,8 @@ function MainWorkspace(): ReactElement {
     user?.uid,
   );
   const { ids: friendNoticeIds } = useMemo(
-    () => noticeBadgeList(contactRequests, friendNoticeInbox.operations),
-    [contactRequests, friendNoticeInbox.operations],
+    () => noticeBadgeList(effectiveContactRequests, friendNoticeInbox.operations),
+    [effectiveContactRequests, friendNoticeInbox.operations],
   );
   const { ids: groupNoticeIds, legacyIds: legacyGroupNoticeIds } = useMemo(
     () => noticeBadgeList(groupRequests, groupNoticeInbox.operations, user),
@@ -3697,13 +3722,13 @@ function MainWorkspace(): ReactElement {
   const handledFriendNotices = useMemo(
     () =>
       new Set(
-        contactRequests.flatMap(({ id, direction, status }) =>
+        effectiveContactRequests.flatMap(({ id, direction, status }) =>
           direction === 'incoming' && ['accepted', 'rejected', 'cancelled'].includes(status)
             ? [id]
             : [],
         ),
       ),
-    [contactRequests],
+    [effectiveContactRequests],
   );
   const handledGroupNotices = useMemo(
     () =>
@@ -3719,7 +3744,7 @@ function MainWorkspace(): ReactElement {
   const openFriendNotice = useStableCallback(() => shell.openContactNotice('friend'));
   const openGroupNotice = useStableCallback(() => shell.openContactNotice('group'));
   const describeFriendNotice = useStableCallback((id: string) => {
-    const notice = contactRequests.find((item) => item.id === id);
+    const notice = effectiveContactRequests.find((item) => item.id === id);
     return notice && friendNoticeCopy(notice);
   });
   const describeGroupNotice = useStableCallback((id: string) => {
@@ -3747,12 +3772,16 @@ function MainWorkspace(): ReactElement {
       });
     },
   );
+  const friendNoticeReady = pinSession.available
+    ? (buddyRequests.isFetched && friendNoticeInbox.settled) ||
+      (!buddyRequests.isSuccess && friendNoticeInbox.ready)
+    : buddyRequests.isSuccess;
   const friendNoticeCount = useAccountNoticeUnread(
     noticeAccountKey,
     'friend',
     friendNoticeIds,
     viewingContactNotices && (shell.contactNotice === 'all' || shell.contactNotice === 'friend'),
-    buddyRequests.isSuccess || friendNoticeInbox.ready,
+    friendNoticeReady,
     {
       title: '好友通知',
       onOpen: openFriendNotice,
@@ -6036,8 +6065,7 @@ function MainWorkspace(): ReactElement {
     if (!profiles.isFetched) return;
     const uids: string[] = [];
     for (const buddy of effectiveBuddies.buddies ?? []) uids.push(buddy.uid);
-    for (const request of (buddyRequests.data ?? []) as BuddyRequestWire[])
-      uids.push(request.peerUid);
+    for (const request of mergedBuddyRequests) uids.push(request.peerUid);
     for (const notify of (groupNotifies.data ?? []) as GroupNotifyWire[]) {
       if (notify.operatedUid) uids.push(notify.operatedUid);
       if (notify.operatorUid) uids.push(notify.operatorUid);
@@ -6055,7 +6083,7 @@ function MainWorkspace(): ReactElement {
     resolveProfiles(uids);
   }, [
     effectiveBuddies.buddies,
-    buddyRequests.data,
+    mergedBuddyRequests,
     groupNotifies.data,
     hiddenSessions.data,
     deletedSessions.data,
@@ -14618,10 +14646,24 @@ function MainWorkspace(): ReactElement {
                           open
                           tab={shell.contactNotice}
                           onTabChange={shell.openContactNotice}
-                          friendRequests={contactRequests}
+                          friendRequests={effectiveContactRequests}
                           groupRequests={groupRequests}
                           friendInbox={friendNoticeInbox}
                           groupInbox={groupNoticeInbox}
+                          friendError={
+                            buddyRequests.isError
+                              ? buddyRequests.error instanceof Error
+                                ? buddyRequests.error.message
+                                : String(buddyRequests.error ?? '读取好友通知失败')
+                              : undefined
+                          }
+                          groupError={
+                            groupNotifies.isError
+                              ? groupNotifies.error instanceof Error
+                                ? groupNotifies.error.message
+                                : String(groupNotifies.error ?? '读取群通知失败')
+                              : undefined
+                          }
                           friendUnreadCount={unreadMarkers.requests ? friendNoticeCount : 0}
                           groupUnreadCount={unreadMarkers.requests ? groupNoticeCount : 0}
                           onViewedGroup={

@@ -881,15 +881,15 @@ export function categoryToWire(c: Category): CategoryWire {
 
 export function buddyRequestToWire(r: BuddyRequest): BuddyRequestWire {
   return {
-    timestamp: r.timestamp,
-    peerUid: r.peerUid,
-    nick: r.nick,
-    isAccepted: r.isAccepted,
-    verifyMsg: r.verifyMsg,
-    source: r.source,
-    status: r.status,
-    sourceGroupCode: r.sourceGroupCode.toString(),
-    initiator: r.initiator,
+    timestamp: r.timestamp ?? 0,
+    peerUid: r.peerUid ?? '',
+    nick: r.nick ?? '',
+    isAccepted: r.isAccepted ?? 0,
+    verifyMsg: r.verifyMsg ?? '',
+    source: r.source ?? '',
+    status: r.status ?? 0,
+    sourceGroupCode: (r.sourceGroupCode ?? 0n).toString(),
+    initiator: r.initiator ?? 0,
   };
 }
 

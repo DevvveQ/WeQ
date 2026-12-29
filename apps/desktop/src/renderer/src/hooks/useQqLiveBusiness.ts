@@ -120,6 +120,14 @@ export function useQqLiveBusiness(
               queueRefresh('friend-directory', () => {
                 void utils.account.listBuddies.invalidate();
                 void utils.account.listBuddyRequests.invalidate();
+                void utils.account.qqActions.requestInbox.invalidate({
+                  ...binding,
+                  kind: 'friend',
+                });
+                void utils.account.qqActions.requestInbox.invalidate({
+                  ...binding,
+                  kind: 'doubtFriend',
+                });
                 void utils.account.listProfiles.invalidate();
                 void utils.account.listRecentContacts.invalidate();
               });
