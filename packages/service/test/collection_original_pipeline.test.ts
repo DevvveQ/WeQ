@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -134,5 +134,44 @@ describe('collection original acquisition service', () => {
       stopRequests: true,
     });
     expect(forbidden).not.toHaveBeenCalled();
+  });
+  it('listDisplayMedia 去重返回附件并在批量保存目录时自动避让已有同名文件', async () => {
+    const { service, bytes, root } = setup(false, true);
+    const fetch = vi.fn(
+      async () => new Response(bytes, { headers: { 'content-length': String(bytes.length) } }),
+    );
+    vi.stubGlobal('fetch', fetch);
+
+    const before = await service.listDisplayMedia('cid');
+    expect(before).toHaveLength(1);
+    expect(before[0]).toMatchObject({
+      kind: 'image',
+      name: 'picture.png',
+      cached: false,
+      available: true,
+      needsOnlineQq: false,
+    });
+
+    const outDir = join(root, 'saved');
+    const existing = join(outDir, 'picture.png');
+    const { mkdirSync } = await import('node:fs');
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(existing, 'keep-existing');
+
+    const used = new Set<string>();
+    const saved = await service.saveMediaItemToDirectory('cid', before[0]!.id, outDir, used);
+    expect(saved.name).toBe('picture (2).png');
+    expect(readFileSync(existing, 'utf8')).toBe('keep-existing');
+    expect(readFileSync(saved.path)).toEqual(bytes);
+
+    const after = await service.listDisplayMedia('cid');
+    expect(after[0]?.cached).toBe(true);
+
+    const archive = await service.resolveCachedMediaArchiveEntries('cid', [
+      { id: before[0]!.id },
+      { id: before[0]!.id },
+      { id: 'f'.repeat(64) },
+    ]);
+    expect(archive.map((entry) => entry.name)).toEqual(['picture.png', 'picture (2).png']);
   });
 });

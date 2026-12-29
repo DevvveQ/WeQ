@@ -9,6 +9,19 @@ import {
 import { collectionImageUrl } from '../lib/resourceUrl';
 import { useDataSaver } from '../lib/dataSaver';
 
+const MAX_DIMENSION_CACHE = 500;
+const cachedImageDimensions = new Map<string, { width: number; height: number }>();
+
+function rememberImageDimensions(src: string, width: number, height: number): void {
+  if (!width || !height) return;
+  if (cachedImageDimensions.has(src)) cachedImageDimensions.delete(src);
+  cachedImageDimensions.set(src, { width, height });
+  if (cachedImageDimensions.size > MAX_DIMENSION_CACHE) {
+    const oldest = cachedImageDimensions.keys().next().value;
+    if (oldest !== undefined) cachedImageDimensions.delete(oldest);
+  }
+}
+
 /** 离屏移除 src；列表和正文只解码小图，原图由灯箱单独取得。 */
 export function CollectionImage({
   originalSrc,
@@ -24,12 +37,22 @@ export function CollectionImage({
     src: string;
     width: number;
     height: number;
-  } | null>(null);
-  const measured = dimensions?.src === originalSrc ? dimensions : null;
+  } | null>(() => {
+    const known = cachedImageDimensions.get(originalSrc);
+    return known ? { src: originalSrc, ...known } : null;
+  });
+  const effectiveDimensions =
+    dimensions?.src === originalSrc ? dimensions : (cachedImageDimensions.get(originalSrc) ?? null);
   const src = visible ? collectionImageUrl(originalSrc, true) : undefined;
   useLayoutEffect(() => {
-    setReady(Boolean(src && ref.current?.complete && ref.current.naturalWidth));
-  }, [src]);
+    const image = ref.current;
+    const isComplete = Boolean(src && image?.complete && image.naturalWidth);
+    setReady(isComplete);
+    if (isComplete && image?.naturalWidth && image.naturalHeight) {
+      rememberImageDimensions(originalSrc, image.naturalWidth, image.naturalHeight);
+      setDimensions({ src: originalSrc, width: image.naturalWidth, height: image.naturalHeight });
+    }
+  }, [src, originalSrc]);
   useEffect(() => {
     const image = ref.current;
     if (!image) return;
@@ -60,9 +83,10 @@ export function CollectionImage({
   const propHeight = Number(props.height);
   const hasPropDimensions =
     Number.isFinite(propWidth) && propWidth > 0 && Number.isFinite(propHeight) && propHeight > 0;
-  const resolvedWidth = measured?.width ?? (hasPropDimensions ? Math.round(propWidth) : undefined);
+  const resolvedWidth =
+    effectiveDimensions?.width ?? (hasPropDimensions ? Math.round(propWidth) : undefined);
   const resolvedHeight =
-    measured?.height ?? (hasPropDimensions ? Math.round(propHeight) : undefined);
+    effectiveDimensions?.height ?? (hasPropDimensions ? Math.round(propHeight) : undefined);
   const dimensionStyle =
     resolvedWidth && resolvedHeight
       ? ({
@@ -95,12 +119,14 @@ export function CollectionImage({
       onLoad={(event) => {
         const image = event.currentTarget;
         if (src) setReady(true);
-        if (image.naturalWidth && image.naturalHeight)
+        if (image.naturalWidth && image.naturalHeight) {
+          rememberImageDimensions(originalSrc, image.naturalWidth, image.naturalHeight);
           setDimensions({
             src: originalSrc,
             width: image.naturalWidth,
             height: image.naturalHeight,
           });
+        }
         onLoad?.(event);
       }}
     />

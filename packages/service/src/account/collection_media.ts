@@ -75,6 +75,32 @@ export interface CollectionMediaExportEntry {
   file: string | null;
 }
 
+/** 面向界面的去重附件条目，与底层导出审计用的 CollectionMediaReference 解耦。 */
+export interface CollectionDisplayMediaItem {
+  id: string;
+  /** 同组去重归并的其他引用 ID，便于详情同步补齐时稳定迁移前端状态。 */
+  aliasIds?: string[];
+  kind: CollectionMediaKind;
+  name: string;
+  bytes: number | null;
+  previewUri: string | null;
+  cached: boolean;
+  available: boolean;
+  needsOnlineQq: boolean;
+  /** 宿主机当前未启用 QQ 在线能力（只读/静态/安全模式）时为 true。 */
+  onlineQqBlocked?: boolean;
+  role: 'original' | 'preview' | 'unverified';
+  integrityWarning: boolean;
+  integrityDetail: string | null;
+}
+
+export interface CollectionDisplayMediaCandidate {
+  reference: CollectionMediaReference;
+  members: CollectionMediaReference[];
+  displayName: string;
+  previewUri: string | null;
+}
+
 const DOMAINS = ['qq.com', 'qpic.cn', 'gtimg.cn', 'gtimg.com', 'tencent.com', 'weiyun.com'];
 
 /** No arbitrary redirects, local URLs, credentials or account cookies. */
@@ -259,6 +285,213 @@ export function collectionMediaReferences(
   return result;
 }
 
+function normalizedMediaUri(uri: string | null): string | null {
+  if (!uri) return null;
+  try {
+    return collectionMediaUrl(uri);
+  } catch {
+    return uri.trim() || null;
+  }
+}
+
+function referencePriority(ref: CollectionMediaReference): number {
+  let score = 0;
+  if (ref.uri || ref.embeddedSha256 || ref.storedFile) score += 1000;
+  if (ref.pointer === 'summary/file') score += 200;
+  if (ref.pointer === 'summary/sourceFile') score -= 100;
+  if (ref.sourceRole === 'original-candidate') score += 100;
+  else if (ref.sourceRole === 'unknown') score += 20;
+  if (ref.expectedMd5 && ref.expectedSize !== null) score += 30;
+  if (ref.name.trim()) score += 10;
+  return score;
+}
+
+function isSameDisplayAttachment(
+  a: CollectionMediaReference,
+  b: CollectionMediaReference,
+): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.embeddedSha256 && b.embeddedSha256 && a.embeddedSha256 === b.embeddedSha256) return true;
+  if (a.storedFile?.fid && b.storedFile?.fid && a.storedFile.fid === b.storedFile.fid) return true;
+  if (a.storedFile?.sha1 && b.storedFile?.sha1 && a.storedFile.sha1 === b.storedFile.sha1)
+    return true;
+  if (
+    a.expectedMd5 &&
+    b.expectedMd5 &&
+    a.expectedSize !== null &&
+    b.expectedSize !== null &&
+    a.expectedMd5 === b.expectedMd5 &&
+    a.expectedSize === b.expectedSize
+  )
+    return true;
+  const uriA = normalizedMediaUri(a.uri);
+  const uriB = normalizedMediaUri(b.uri);
+  if (uriA && uriB && uriA === uriB) return true;
+  const pair = new Set([a.pointer, b.pointer]);
+  if (pair.has('summary/file') && pair.has('summary/sourceFile')) {
+    const nameA = a.name.trim();
+    const nameB = b.name.trim();
+    if (nameA && nameB && nameA === nameB) return true;
+    if (a.expectedSize !== null && b.expectedSize !== null && a.expectedSize === b.expectedSize)
+      return true;
+  }
+  return false;
+}
+
+const DEFAULT_KIND_NAME: Record<CollectionMediaKind, { base: string; ext: string }> = {
+  image: { base: '图片', ext: '' },
+  video: { base: '视频', ext: '' },
+  audio: { base: '语音', ext: '.silk' },
+  file: { base: '文件', ext: '' },
+};
+
+/**
+ * 将底层全量审计引用去重归并为面向 UI 的附件清单：
+ * - 视频存在本体时不把封面图单独混作一条附件；
+ * - 内嵌语音存在时跳过未解析语音占位；
+ * - 同一文件（summary/file 与 summary/sourceFile）和同一图片的多处引用合并为一条。
+ */
+export function buildDisplayMediaCandidates(
+  refs: readonly CollectionMediaReference[],
+): CollectionDisplayMediaCandidate[] {
+  const hasVideoFile = refs.some((ref) => ref.pointer === 'summary/video/file');
+  const hasEmbeddedAudio = refs.some((ref) => Boolean(ref.embeddedSha256));
+  const filtered = refs.filter((ref) => {
+    if (hasVideoFile && ref.pointer === 'summary/video/cover') return false;
+    if (hasEmbeddedAudio && ref.pointer === 'detail/audio/unresolved') return false;
+    return true;
+  });
+
+  const groups: Array<{
+    primary: CollectionMediaReference;
+    members: CollectionMediaReference[];
+  }> = [];
+
+  for (const ref of filtered) {
+    const existing = groups.find((group) =>
+      group.members.some((member) => isSameDisplayAttachment(member, ref)),
+    );
+    if (!existing) {
+      groups.push({ primary: ref, members: [ref] });
+      continue;
+    }
+    existing.members.push(ref);
+    if (referencePriority(ref) > referencePriority(existing.primary)) {
+      existing.primary = ref;
+    }
+  }
+
+  const unnamedTotals: Record<CollectionMediaKind, number> = {
+    image: 0,
+    video: 0,
+    audio: 0,
+    file: 0,
+  };
+  const resolvedNames = groups.map((group) => {
+    const explicit =
+      group.primary.name.trim() ||
+      group.members.map((member) => member.name.trim()).find(Boolean) ||
+      '';
+    if (!explicit) unnamedTotals[group.primary.kind] += 1;
+    return explicit;
+  });
+
+  const unnamedIndex: Record<CollectionMediaKind, number> = {
+    image: 0,
+    video: 0,
+    audio: 0,
+    file: 0,
+  };
+
+  return groups.map((group, index) => {
+    const primary = group.primary;
+    let displayName = resolvedNames[index]!;
+    if (!displayName) {
+      unnamedIndex[primary.kind] += 1;
+      const spec = DEFAULT_KIND_NAME[primary.kind];
+      const suffix = unnamedTotals[primary.kind] > 1 ? ` ${unnamedIndex[primary.kind]}` : '';
+      displayName = `${spec.base}${suffix}${spec.ext}`;
+    }
+    const previewUri =
+      primary.kind === 'image'
+        ? (primary.uri ?? group.members.map((member) => member.uri).find(Boolean) ?? null)
+        : null;
+    return { reference: primary, members: group.members, displayName, previewUri };
+  });
+}
+
+export function summarizeMediaIntegrity(receipt: CollectionMediaReceipt | null): {
+  integrityWarning: boolean;
+  integrityDetail: string | null;
+} {
+  if (receipt?.state !== 'downloaded') {
+    return { integrityWarning: false, integrityDetail: null };
+  }
+  const md5Bad = receipt.md5Matches === false;
+  const sizeBad = receipt.sizeMatches === false;
+  if (md5Bad && sizeBad) {
+    return { integrityWarning: true, integrityDetail: '下载内容的大小与 MD5 均与原件记录不符' };
+  }
+  if (md5Bad) {
+    return { integrityWarning: true, integrityDetail: '下载内容的 MD5 与原件记录不符' };
+  }
+  if (sizeBad) {
+    return { integrityWarning: true, integrityDetail: '下载内容的大小与原件记录不符' };
+  }
+  return { integrityWarning: false, integrityDetail: null };
+}
+
+function sniffExtensionFromHeader(header: Buffer): string {
+  if (header.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return '.png';
+  if (header[0] === 255 && header[1] === 216) return '.jpg';
+  if (header.subarray(0, 3).toString('ascii') === 'GIF') return '.gif';
+  if (
+    header.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    header.subarray(8, 12).toString('ascii') === 'WEBP'
+  )
+    return '.webp';
+  if (header.subarray(0, 2).toString('ascii') === 'BM') return '.bmp';
+  if (header.subarray(4, 8).toString('ascii') === 'ftyp') return '.mp4';
+  if (
+    header.subarray(0, 9).toString('ascii') === '#!SILK_V3' ||
+    (header[0] === 2 && header.subarray(1, 10).toString('ascii') === '#!SILK_V3')
+  )
+    return '.silk';
+  if (header.subarray(0, 5).toString('ascii') === '%PDF-') return '.pdf';
+  if (header.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) return '.zip';
+  return '.bin';
+}
+
+const VALID_FILENAME_EXT_RE = /^\.[a-z0-9]{1,8}$/i;
+
+export function validMediaExtension(name: string): string {
+  const ext = extname(name);
+  return VALID_FILENAME_EXT_RE.test(ext) ? ext : '';
+}
+
+export function extensionFromUri(uri: string | null): string {
+  if (!uri) return '';
+  try {
+    return validMediaExtension(new URL(uri).pathname).toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+export function suggestDefaultMediaFilename(
+  reference: CollectionMediaReference,
+  fallbackName?: string,
+): string {
+  const raw = sanitizeSegment(basename(reference.name || fallbackName || ''), '收藏附件');
+  if (validMediaExtension(raw)) return raw;
+  const fromUri = extensionFromUri(reference.uri);
+  if (fromUri) return `${raw}${fromUri}`;
+  if (reference.kind === 'image') return `${raw}.jpg`;
+  if (reference.kind === 'video') return `${raw}.mp4`;
+  if (reference.kind === 'audio') return `${raw}.silk`;
+  return raw;
+}
+
 async function hashFile(
   path: string,
   signal?: AbortSignal,
@@ -312,6 +545,30 @@ export class CollectionMediaStore {
     return join(this.root, 'receipts', `${id}.json`);
   }
 
+  /** 轻量检查本地是否已有可用缓存（仅校验 receipt 与文件大小，不重算大文件哈希）。 */
+  async peekCached(reference: CollectionMediaReference): Promise<CollectionMediaReceipt | null> {
+    const value = readJsonFile(this.receiptPath(reference.id)) as CollectionMediaReceipt | null;
+    if (
+      value?.version !== 1 ||
+      value.state !== 'downloaded' ||
+      value.reference?.id !== reference.id ||
+      JSON.stringify(value.reference) !== JSON.stringify(reference) ||
+      (reference.storedFile &&
+        (value.role !== 'original' ||
+          value.md5 !== reference.expectedMd5 ||
+          String(value.bytes) !== reference.expectedSize)) ||
+      !value.file ||
+      !/^files\/[a-f0-9]{64}\.bin$/.test(value.file)
+    )
+      return null;
+    try {
+      const info = await lstat(join(this.root, value.file));
+      return info.isFile() && info.size === value.bytes ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
   async cached(
     reference: CollectionMediaReference,
     signal?: AbortSignal,
@@ -346,14 +603,17 @@ export class CollectionMediaStore {
 
   async savedFile(
     id: string,
+    fallbackName?: string,
+    signal?: AbortSignal,
   ): Promise<{ path: string; name: string; receipt: CollectionMediaReceipt }> {
+    signal?.throwIfAborted();
     const value = readJsonFile(this.receiptPath(id)) as CollectionMediaReceipt | null;
     if (!value?.reference || value.reference.id !== id) throw new Error('未找到这个附件。');
-    const receipt = await this.cached(value.reference);
+    const receipt = await this.cached(value.reference, signal);
     if (!receipt?.file) throw new Error('附件缓存已丢失或校验不符。');
     const path = join(this.root, receipt.file);
-    let name = sanitizeSegment(basename(value.reference.name || ''), '收藏附件');
-    if (!extname(name)) {
+    let name = sanitizeSegment(basename(value.reference.name || fallbackName || ''), '收藏附件');
+    if (!validMediaExtension(name)) {
       const handle = await open(path, 'r');
       const header = Buffer.alloc(16);
       try {
@@ -361,33 +621,37 @@ export class CollectionMediaStore {
       } finally {
         await handle.close();
       }
-      const extension = header.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
-        ? '.png'
-        : header[0] === 255 && header[1] === 216
-          ? '.jpg'
-          : header.subarray(0, 3).toString() === 'GIF'
-            ? '.gif'
-            : header.subarray(8, 12).toString() === 'WEBP'
-              ? '.webp'
-              : '.bin';
-      name += extension;
+      name += sniffExtensionFromHeader(header);
     }
     return { path, name, receipt };
   }
 
-  async saveAs(id: string, destination: string): Promise<void> {
-    const { path, receipt } = await this.savedFile(id);
+  async copyVerifiedToDestination(
+    sourcePath: string,
+    receipt: CollectionMediaReceipt,
+    destination: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    signal?.throwIfAborted();
     const temp = join(dirname(destination), `.${randomUUID()}.partial`);
     try {
-      await copyFile(path, temp);
-      const actual = await hashFile(temp);
+      await copyFile(sourcePath, temp);
+      signal?.throwIfAborted();
+      const actual = await hashFile(temp, signal);
       if (actual.sha256 !== receipt.sha256 || actual.bytes !== receipt.bytes)
         throw new Error('附件保存校验失败。');
+      signal?.throwIfAborted();
       await syncFile(temp);
+      signal?.throwIfAborted();
       await rename(temp, destination);
     } finally {
       await unlink(temp).catch(() => {});
     }
+  }
+
+  async saveAs(id: string, destination: string, signal?: AbortSignal): Promise<void> {
+    const { path, receipt } = await this.savedFile(id, undefined, signal);
+    await this.copyVerifiedToDestination(path, receipt, destination, signal);
   }
 
   async exportCached(

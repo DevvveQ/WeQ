@@ -21,27 +21,50 @@ html[data-theme='dark'] .weq-content-collection > .weq-collection-dialog {
 .weq-collection-dialog > .weq-collection-head {
   flex: none;
   flex-direction: row;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
+  gap: 12px;
 }
 
 .weq-collection-head > .weq-collection-title-row {
-  flex: 0 1 auto;
-  flex-wrap: wrap;
+  flex: none;
   min-width: 0;
-  max-width: 100%;
 }
 
 .weq-collection-head > .weq-collection-search {
-  flex: 1 1 180px;
-  min-width: 0;
+  box-sizing: border-box;
+  flex: 0 1 260px;
+  width: 260px;
+  min-width: 140px;
   max-width: none;
+  height: 32px;
   margin-left: auto;
-  padding: 5px 10px;
+  padding: 0 10px;
+}
+
+.weq-collection-head > .weq-collection-title-row + .weq-collection-actions {
+  margin-left: auto;
 }
 
 .weq-collection-head > .weq-collection-search input {
   width: 0;
+}
+
+@media (max-width: 650px) {
+  .weq-collection-dialog > .weq-collection-head {
+    flex-wrap: wrap;
+  }
+
+  .weq-collection-head > .weq-collection-search {
+    order: 3;
+    flex: 1 1 100%;
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .weq-collection-head > .weq-collection-actions {
+    margin-left: auto;
+  }
 }
 
 .weq-collection-search > svg,

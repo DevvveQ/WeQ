@@ -8,14 +8,29 @@ import { SearchDropdown } from '../src/renderer/src/components/search/SearchDrop
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-const rpc = vi.hoisted(() => ({ item: vi.fn(), detail: vi.fn(), sync: vi.fn() }));
+const rpc = vi.hoisted(() => ({
+  item: vi.fn(),
+  list: vi.fn(),
+  detail: vi.fn(),
+  sync: vi.fn(),
+  listMedia: vi.fn(),
+}));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   client: {
     account: {
       localCollectionItem: { query: rpc.item },
-      listCollections: { query: async () => ({ items: [], hasMore: false }) },
+      listCollections: {
+        query: (...args: unknown[]) =>
+          rpc.list.getMockImplementation()
+            ? rpc.list(...args)
+            : Promise.resolve({ items: [], hasMore: false }),
+      },
       collectionDetail: { query: rpc.detail },
       syncCollectionDetails: { mutate: rpc.sync },
+      listCollectionMedia: {
+        query: (...args: unknown[]) =>
+          rpc.listMedia.getMockImplementation() ? rpc.listMedia(...args) : Promise.resolve([]),
+      },
     },
   },
 }));
@@ -412,6 +427,205 @@ describe('收藏全局搜索定位', () => {
     } finally {
       f.close();
       sheet.remove();
+    }
+  });
+
+  it('进入已缓存收藏详情不插入加载占位也不复查详情接口，并重置与恢复列表滚动位置', async () => {
+    rpc.list.mockResolvedValue({ items: [item], hasMore: false });
+    const f = mount();
+    try {
+      await act(async () =>
+        f.root.render(
+          createElement(CollectionDialog, { open: true, embedded: true, onClose: vi.fn() }),
+        ),
+      );
+      const body = f.host.querySelector<HTMLElement>('.weq-collection-body')!;
+      body.scrollTop = 260;
+
+      await act(async () => {
+        f.host.querySelector<HTMLButtonElement>('.weq-col-detail-open')!.click();
+      });
+
+      expect(f.host.textContent).toContain('收藏详情');
+      expect(f.host.textContent).toContain(item.fullContent);
+      expect(f.host.querySelector('.weq-col-detail .weq-collection-state')).toBeNull();
+      expect(f.host.querySelector('button[title="下载附件"]')).toBeNull();
+      expect(f.host.querySelector('.weq-col-attachments')).toBeNull();
+      expect(rpc.detail).not.toHaveBeenCalled();
+      expect(rpc.sync).not.toHaveBeenCalled();
+      expect(body.scrollTop).toBe(0);
+
+      await act(async () => {
+        f.host.querySelector<HTMLButtonElement>('[title="返回收藏"]')!.click();
+      });
+      expect(f.host.textContent).not.toContain('收藏详情');
+      expect(body.scrollTop).toBe(260);
+    } finally {
+      f.close();
+    }
+  });
+
+  it('进入未缓存收藏详情首帧不闪现失败文案也不在正文上方顶出加载块，完成后原地更新正文', async () => {
+    vi.useFakeTimers();
+    const uncached = {
+      ...item,
+      cid: 'cid-uncached',
+      text: '摘要预览文本',
+      contentStatus: 'truncated' as const,
+      fullContent: '',
+      fullContentFormat: null,
+    };
+    let resolveSync!: (value: unknown) => void;
+    rpc.list.mockResolvedValue({ items: [uncached], hasMore: false });
+    rpc.detail.mockResolvedValue(null);
+    rpc.sync.mockReturnValue(
+      new Promise((done) => {
+        resolveSync = done;
+      }),
+    );
+    const f = mount();
+    try {
+      await act(async () =>
+        f.root.render(
+          createElement(CollectionDialog, { open: true, embedded: true, onClose: vi.fn() }),
+        ),
+      );
+      await act(async () => {
+        f.host.querySelector<HTMLButtonElement>('.weq-col-detail-open')!.click();
+      });
+
+      expect(f.host.querySelector('.weq-col-detail .weq-collection-state')).toBeNull();
+      expect(f.host.textContent).toContain('摘要预览文本');
+      expect(f.host.textContent).not.toContain('未能获取完整内容');
+      expect(f.host.textContent).not.toContain('同步详情中');
+
+      await act(async () => {
+        vi.advanceTimersByTime(150);
+      });
+      expect(f.host.querySelector('.weq-collection-head .weq-collection-syncing')).not.toBeNull();
+      expect(f.host.querySelector('.weq-col-detail .weq-collection-state')).toBeNull();
+
+      await act(async () => {
+        resolveSync([
+          {
+            cid: uncached.cid,
+            contentStatus: 'cached',
+            fullContent: '同步完成的完整正文',
+            fullContentFormat: 'text',
+          },
+        ]);
+      });
+      expect(f.host.textContent).toContain('同步完成的完整正文');
+      expect(f.host.querySelector('.weq-collection-head .weq-collection-syncing')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      f.close();
+    }
+  });
+
+  it('搜索定位命中已加载列表项时直接进入详情，不闪现定位条也不重复查单条接口', async () => {
+    rpc.list.mockResolvedValue({ items: [item], hasMore: false });
+    const f = mount();
+    try {
+      await act(async () =>
+        f.root.render(
+          createElement(CollectionDialog, { open: true, embedded: true, onClose: vi.fn() }),
+        ),
+      );
+      await act(async () =>
+        f.root.render(
+          createElement(CollectionDialog, {
+            open: true,
+            embedded: true,
+            onClose: vi.fn(),
+            searchTarget: { cid: item.cid, revision: 20 },
+          }),
+        ),
+      );
+      expect(f.host.textContent).toContain('收藏详情');
+      expect(f.host.textContent).toContain(item.fullContent);
+      expect(f.host.querySelector('.weq-col-search-status')).toBeNull();
+      expect(rpc.item).not.toHaveBeenCalled();
+    } finally {
+      f.close();
+    }
+  });
+
+  it('已全缓存收藏不显示同步详情按钮，未缓存项同步完成后原地反馈不与按钮并排', async () => {
+    vi.useFakeTimers();
+    const uncached = {
+      ...item,
+      cid: 'cid-sync-1',
+      contentStatus: 'summary' as const,
+      fullContent: '',
+      fullContentFormat: null,
+    };
+    rpc.list.mockResolvedValue({ items: [item, uncached], hasMore: false });
+    rpc.sync.mockResolvedValue([
+      {
+        cid: uncached.cid,
+        contentStatus: 'cached',
+        fullContent: '补全后的详情正文',
+        fullContentFormat: 'text',
+      },
+    ]);
+    const f = mount();
+    try {
+      await act(async () =>
+        f.root.render(
+          createElement(CollectionDialog, { open: true, embedded: true, onClose: vi.fn() }),
+        ),
+      );
+      const syncBtn = f.host.querySelector<HTMLButtonElement>('[aria-label="同步详情"]');
+      expect(syncBtn).not.toBeNull();
+      expect(syncBtn?.textContent).toContain('1');
+      expect(f.host.textContent).not.toContain('详情已同步');
+
+      await act(async () => {
+        syncBtn!.click();
+      });
+      expect(f.host.querySelector('[aria-label="同步详情"]')).toBeNull();
+      expect(f.host.textContent).toContain('详情已同步');
+
+      await act(async () => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(f.host.textContent).not.toContain('详情已同步');
+      expect(f.host.querySelector('[aria-label="同步详情"]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      f.close();
+    }
+  });
+
+  it('多选操作下沉至次栏，支持全选、反选与退出且不挤占顶栏', async () => {
+    const second = { ...item, cid: 'cid-second', text: '第二条收藏' };
+    rpc.list.mockResolvedValue({ items: [item, second], hasMore: false });
+    const f = mount();
+    try {
+      await act(async () =>
+        f.root.render(
+          createElement(CollectionDialog, { open: true, embedded: true, onClose: vi.fn() }),
+        ),
+      );
+      const head = f.host.querySelector<HTMLElement>('.weq-collection-head')!;
+      act(() => f.host.querySelector<HTMLButtonElement>('[aria-label="多选收藏"]')!.click());
+
+      expect(head.textContent).not.toContain('已选');
+      const bar = f.host.querySelector<HTMLElement>('.weq-collection-filters.is-selecting')!;
+      expect(bar).not.toBeNull();
+      expect(bar.textContent).toContain('已选 0 条收藏');
+
+      act(() => bar.querySelector<HTMLButtonElement>('[title="全选筛选结果"]')!.click());
+      expect(bar.textContent).toContain('已选 2 条收藏');
+
+      act(() => bar.querySelector<HTMLButtonElement>('[title="反选筛选结果"]')!.click());
+      expect(bar.textContent).toContain('已选 0 条收藏');
+
+      act(() => bar.querySelector<HTMLButtonElement>('[title="退出多选"]')!.click());
+      expect(f.host.querySelector('.weq-collection-filters.is-selecting')).toBeNull();
+    } finally {
+      f.close();
     }
   });
 

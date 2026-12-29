@@ -11,7 +11,8 @@
  * page, `listBefore` to page up, `listFrom` to re-read the loaded window live.
  */
 import { setTimeout as delay } from 'node:timers/promises';
-import { databaseRequestSignal } from '@weq/db';
+import { assertQqFileWriteAllowed, databaseRequestSignal } from '@weq/db';
+import { accountRuntimeState, onAccountClosing } from '../../context/account_runtime';
 import { serialize } from 'node:v8';
 import {
   AutoOnlineCircuitOpenError,
@@ -547,49 +548,82 @@ const agentLabModels = z.object({
 
 /** In-flight collection detail syncs, cancelled by their explicit stop endpoint. */
 const activeCollectionDetailSyncs = new Map<string, AbortController>();
-const activeCollectionMediaOps = new Map<string, AbortController>();
 const COLLECTION_MEDIA_TOKEN_TTL_MS = 30 * 60 * 1000;
 const MAX_COLLECTION_MEDIA_TOKENS = 512;
-const savedCollectionMediaTargets = new Map<
-  string,
-  { path: string; isDirectory: boolean; uin: string; expiresAt: number }
->();
-const collectionMediaBatchDirs = new Map<
-  string,
-  { directory: string; uin: string; usedNames: Set<string>; revealToken: string; expiresAt: number }
->();
 
-function pruneCollectionMediaTokens(now = Date.now()): void {
-  for (const [token, entry] of savedCollectionMediaTargets) {
-    if (entry.expiresAt <= now) savedCollectionMediaTargets.delete(token);
+interface CollectionMediaRuntimeState {
+  activeOps: Map<string, { controller: AbortController; services: AccountServices }>;
+  savedTargets: Map<
+    string,
+    { path: string; isDirectory: boolean; services: AccountServices; expiresAt: number }
+  >;
+  batchDirs: Map<
+    string,
+    {
+      directory: string;
+      services: AccountServices;
+      usedNames: Set<string>;
+      revealToken: string;
+      expiresAt: number;
+    }
+  >;
+}
+
+const collectionMediaState = accountRuntimeState<CollectionMediaRuntimeState>(() => ({
+  activeOps: new Map(),
+  savedTargets: new Map(),
+  batchDirs: new Map(),
+}));
+
+onAccountClosing(() => {
+  const state = collectionMediaState();
+  for (const entry of state.activeOps.values()) {
+    if (!entry.controller.signal.aborted) {
+      entry.controller.abort(new DOMException('账号会话已关闭，附件下载已中止。', 'AbortError'));
+    }
   }
-  while (savedCollectionMediaTargets.size >= MAX_COLLECTION_MEDIA_TOKENS) {
-    const oldest = savedCollectionMediaTargets.keys().next().value;
-    if (oldest !== undefined) savedCollectionMediaTargets.delete(oldest);
+  state.activeOps.clear();
+  state.savedTargets.clear();
+  state.batchDirs.clear();
+});
+
+function pruneCollectionMediaTokens(state: CollectionMediaRuntimeState, now = Date.now()): void {
+  for (const [token, entry] of state.savedTargets) {
+    if (entry.expiresAt <= now) state.savedTargets.delete(token);
   }
-  for (const [token, entry] of collectionMediaBatchDirs) {
-    if (entry.expiresAt <= now) collectionMediaBatchDirs.delete(token);
+  while (state.savedTargets.size >= MAX_COLLECTION_MEDIA_TOKENS) {
+    const oldest = state.savedTargets.keys().next().value;
+    if (oldest !== undefined) state.savedTargets.delete(oldest);
   }
-  while (collectionMediaBatchDirs.size >= MAX_COLLECTION_MEDIA_TOKENS) {
-    const oldest = collectionMediaBatchDirs.keys().next().value;
-    if (oldest !== undefined) collectionMediaBatchDirs.delete(oldest);
+  for (const [token, entry] of state.batchDirs) {
+    if (entry.expiresAt <= now) state.batchDirs.delete(token);
+  }
+  while (state.batchDirs.size >= MAX_COLLECTION_MEDIA_TOKENS) {
+    const oldest = state.batchDirs.keys().next().value;
+    if (oldest !== undefined) state.batchDirs.delete(oldest);
   }
 }
 
 function registerSavedCollectionMediaTarget(
+  state: CollectionMediaRuntimeState,
   path: string,
   isDirectory: boolean,
-  uin: string,
+  services: AccountServices,
 ): string {
-  pruneCollectionMediaTokens();
+  pruneCollectionMediaTokens(state);
   const token = randomUUID();
-  savedCollectionMediaTargets.set(token, {
+  state.savedTargets.set(token, {
     path,
     isDirectory,
-    uin,
+    services,
     expiresAt: Date.now() + COLLECTION_MEDIA_TOKEN_TTL_MS,
   });
   return token;
+}
+
+function validSaveDialogExtension(name: string): string | undefined {
+  const ext = extname(name).slice(1);
+  return /^[a-z0-9]{1,8}$/i.test(ext) ? ext : undefined;
 }
 
 function safeCollectionZipName(raw: string | undefined): string {
@@ -10791,33 +10825,48 @@ export const accountRouter = router({
   listCollectionMedia: procedure
     .input(z.object({ cid: z.string().min(1).max(256) }))
     .query(async ({ input }) => {
-      return requireServices().collection.listDisplayMedia(input.cid);
+      const onlineQqEnabled = fullModeAllowed(getAppContext());
+      const items = await requireServices().collection.listDisplayMedia(input.cid);
+      return items.map((item) => ({
+        ...item,
+        onlineQqBlocked: Boolean(item.needsOnlineQq && !item.cached && !onlineQqEnabled),
+      }));
     }),
 
   cancelCollectionMedia: procedure
     .input(z.object({ requestId: z.string().min(1).max(128) }))
-    .mutation(({ input }) => ({
-      cancelled: abortTrackedRequest(
-        activeCollectionMediaOps,
-        input.requestId,
-        '收藏附件下载已取消。',
-      ),
-    })),
+    .mutation(({ input }) => {
+      const services = requireServices();
+      const entry = collectionMediaState().activeOps.get(input.requestId);
+      if (!entry || entry.services !== services || entry.controller.signal.aborted) {
+        return { cancelled: false };
+      }
+      entry.controller.abort(new DOMException('收藏附件下载已取消。', 'AbortError'));
+      return { cancelled: true };
+    }),
 
   pickCollectionMediaSaveDirectory: procedure.mutation(async () => {
-    requireServices();
-    const uin = String(getAppContext().account?.context.uin ?? '');
-    const directory = await getHost().pickDirectory({
+    const host = getHost();
+    if (host.exportRoot || host.remoteClient) {
+      throw new Error('当前环境不支持选择宿主机保存文件夹。');
+    }
+    const services = requireServices();
+    const state = collectionMediaState();
+    const directory = await host.pickDirectory({
       title: '选择附件保存文件夹',
       locationKey: 'collection-media-dir',
     });
     if (!directory) return null;
-    pruneCollectionMediaTokens();
-    const revealToken = registerSavedCollectionMediaTarget(directory, true, uin);
+    if (getAppContext().services !== services) {
+      throw new Error('账号或数据源已切换，请重新操作。');
+    }
+    assertQqFileWriteAllowed(directory);
+    pruneCollectionMediaTokens(state);
+    const revealToken = registerSavedCollectionMediaTarget(state, directory, true, services);
     const dirToken = randomUUID();
-    collectionMediaBatchDirs.set(dirToken, {
+    state.batchDirs.set(dirToken, {
       directory,
-      uin,
+      services,
       usedNames: new Set<string>(),
       revealToken,
       expiresAt: Date.now() + COLLECTION_MEDIA_TOKEN_TTL_MS,
@@ -10837,12 +10886,12 @@ export const accountRouter = router({
       }),
     )
     .mutation(async ({ input }) => {
-      if (activeCollectionMediaOps.has(input.requestId)) {
+      const services = requireServices();
+      const state = collectionMediaState();
+      if (state.activeOps.has(input.requestId)) {
         throw new Error('该附件正在下载中。');
       }
-      const services = requireServices();
       const collection = services.collection;
-      const uin = String(getAppContext().account?.context.uin ?? '');
       const host = getHost();
       const inspectImage = host.inspectCollectionImage?.bind(host);
       const assertSameSession = () => {
@@ -10851,7 +10900,10 @@ export const accountRouter = router({
         }
       };
 
-      return withTrackedAbort(activeCollectionMediaOps, input.requestId, async (signal) => {
+      const controller = new AbortController();
+      state.activeOps.set(input.requestId, { controller, services });
+      const signal = controller.signal;
+      try {
         if (input.prepareOnly) {
           const ensured = await collection.ensureMediaItem(input.cid, input.id, {
             signal,
@@ -10892,10 +10944,11 @@ export const accountRouter = router({
         }
 
         if (input.dirToken) {
-          const batch = collectionMediaBatchDirs.get(input.dirToken);
-          if (!batch || batch.expiresAt <= Date.now() || batch.uin !== uin) {
+          const batch = state.batchDirs.get(input.dirToken);
+          if (!batch || batch.expiresAt <= Date.now() || batch.services !== services) {
             throw new Error('批量保存目录已失效，请重新选择保存位置。');
           }
+          assertQqFileWriteAllowed(batch.directory);
           const saved = await withQqFileWrite(batch.directory, () =>
             collection.saveMediaItemToDirectory(
               input.cid,
@@ -10910,7 +10963,12 @@ export const accountRouter = router({
             ),
           );
           assertSameSession();
-          const revealToken = registerSavedCollectionMediaTarget(saved.path, false, uin);
+          const revealToken = registerSavedCollectionMediaTarget(
+            state,
+            saved.path,
+            false,
+            services,
+          );
           return {
             cancelled: false as const,
             downloadUrl: null as string | null,
@@ -10928,11 +10986,11 @@ export const accountRouter = router({
           input.id,
           input.fallbackName,
         );
-        signal?.throwIfAborted();
+        signal.throwIfAborted();
         const target = await host.pickSaveTarget({
           locationKey: 'collection-media',
           defaultName: suggestedName,
-          extension: extname(suggestedName).slice(1) || undefined,
+          extension: validSaveDialogExtension(suggestedName),
         });
         if (!target) {
           return {
@@ -10947,7 +11005,7 @@ export const accountRouter = router({
           };
         }
         assertSameSession();
-        signal?.throwIfAborted();
+        signal.throwIfAborted();
         const saved = await withQqFileWrite(target.path, () =>
           collection.saveMediaItemAs(input.cid, input.id, target.path, {
             signal,
@@ -10958,7 +11016,7 @@ export const accountRouter = router({
         assertSameSession();
         const revealToken = target.downloadId
           ? null
-          : registerSavedCollectionMediaTarget(target.path, false, uin);
+          : registerSavedCollectionMediaTarget(state, target.path, false, services);
         return {
           cancelled: false as const,
           downloadUrl: target.downloadId
@@ -10971,7 +11029,11 @@ export const accountRouter = router({
           integrityWarning: saved.integrityWarning,
           integrityDetail: saved.integrityDetail,
         };
-      });
+      } finally {
+        if (state.activeOps.get(input.requestId)?.controller === controller) {
+          state.activeOps.delete(input.requestId);
+        }
+      }
     }),
 
   archiveCollectionMedia: procedure
@@ -10995,10 +11057,14 @@ export const accountRouter = router({
       if (!host.registerArchiveDownload) {
         throw new Error('当前环境不支持打包下载。');
       }
-      const files = await requireServices().collection.resolveCachedMediaArchiveEntries(
+      const services = requireServices();
+      const files = await services.collection.resolveCachedMediaArchiveEntries(
         input.cid,
         input.items,
       );
+      if (getAppContext().services !== services) {
+        throw new Error('账号或数据源已切换，请重新操作。');
+      }
       const name = safeCollectionZipName(input.archiveName);
       const { url } = host.registerArchiveDownload(files, name);
       return { downloadUrl: url, name };
@@ -11007,14 +11073,17 @@ export const accountRouter = router({
   revealSavedCollectionMedia: procedure
     .input(z.object({ token: z.string().min(1).max(128) }))
     .mutation(async ({ input }) => {
-      requireServices();
-      const uin = String(getAppContext().account?.context.uin ?? '');
-      const entry = savedCollectionMediaTargets.get(input.token);
-      if (!entry || entry.expiresAt <= Date.now() || entry.uin !== uin) {
+      const host = getHost();
+      if (!host.canReveal || host.remoteClient) {
+        throw new Error('当前环境不支持打开宿主机文件夹。');
+      }
+      const services = requireServices();
+      const entry = collectionMediaState().savedTargets.get(input.token);
+      if (!entry || entry.expiresAt <= Date.now() || entry.services !== services) {
         throw new Error('保存位置记录已过期，请重新保存或手动打开目标文件夹。');
       }
-      if (entry.isDirectory) await getHost().revealPath(entry.path);
-      else await getHost().revealInFolder(entry.path);
+      if (entry.isDirectory) await host.revealPath(entry.path);
+      else await host.revealInFolder(entry.path);
       return { ok: true };
     }),
 

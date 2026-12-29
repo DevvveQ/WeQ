@@ -539,7 +539,11 @@ export type {
 } from './account/favorite_emoji_import';
 export type { MarketEmoticonPackage } from '@weq/db';
 export { FileAssistantService } from './account/file_assistant';
-export { CollectionService, type CollectionPage } from './account/collection';
+export {
+  CollectionService,
+  type CollectionDisplayMediaItem,
+  type CollectionPage,
+} from './account/collection';
 export {
   CollectionHistoryStore,
   type CollectionHistorySummary,

@@ -9,9 +9,11 @@
 import type { AccountSession } from '@weq/account';
 import type { CollectionCachedContent, CollectionItem } from '@weq/db';
 import { searchCollectionItems } from './collection_search';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { QqRuntimeModulesMissingError, isErrnoPathMissing } from '@weq/platform';
 import { statSync } from 'node:fs';
+import { lstat } from 'node:fs/promises';
+import { sanitizeSegment } from '../common/path_sanitize';
 import type { NtHelperBinding } from '@weq/native';
 import { applyCollectionFileDownload } from './web/collection_download';
 import { writeFileAtomicSync } from '../common/atomic_write';
@@ -35,12 +37,61 @@ import { CollectionHistoryStore, type CollectionHistorySummary } from './collect
 import { CollectionDetailStore } from './collection_detail_store';
 import {
   CollectionMediaStore,
+  buildDisplayMediaCandidates,
   collectionMediaReferences,
   collectionEmbeddedAudio,
+  suggestDefaultMediaFilename,
+  summarizeMediaIntegrity,
+  validMediaExtension,
+  type CollectionDisplayMediaItem,
   type CollectionMediaOptions,
   type CollectionMediaReceipt,
   type CollectionMediaExportEntry,
 } from './collection_media';
+
+export type { CollectionDisplayMediaItem };
+
+function splitFilenameParts(rawName: string): { stem: string; ext: string } {
+  const safe = sanitizeSegment(basename(rawName || ''), '收藏附件');
+  const ext = validMediaExtension(safe);
+  const stem = ext && ext.length < safe.length ? safe.slice(0, -ext.length) : safe;
+  return { stem: stem || '收藏附件', ext: ext && ext.length < safe.length ? ext : '' };
+}
+
+function pickUniqueArchiveName(rawName: string, usedNames: Set<string>): string {
+  const { stem, ext } = splitFilenameParts(rawName);
+  for (let index = 1; index < 10_000; index++) {
+    const candidate = index === 1 ? `${stem}${ext}` : `${stem} (${index})${ext}`;
+    const key = candidate.toLowerCase();
+    if (!usedNames.has(key)) {
+      usedNames.add(key);
+      return candidate;
+    }
+  }
+  throw new Error('附件重名过多，无法生成打包文件名。');
+}
+
+async function pickUniqueDirectoryName(
+  directory: string,
+  rawName: string,
+  usedNames: Set<string>,
+): Promise<string> {
+  const { stem, ext } = splitFilenameParts(rawName);
+  for (let index = 1; index < 10_000; index++) {
+    const candidate = index === 1 ? `${stem}${ext}` : `${stem} (${index})${ext}`;
+    const key = candidate.toLowerCase();
+    if (usedNames.has(key)) continue;
+    try {
+      await lstat(join(directory, candidate));
+      continue;
+    } catch (error) {
+      if (!isErrnoPathMissing(error)) throw error;
+    }
+    usedNames.add(key);
+    return candidate;
+  }
+  throw new Error('目标目录中同名文件过多，无法保存附件。');
+}
 
 const WEIYUN_DOMAIN = 'weiyun.com';
 const NETWORK_SNAPSHOT_TTL_MS = 15_000;
@@ -395,6 +446,217 @@ export class CollectionService {
   async saveMediaAs(id: string, path: string): Promise<void> {
     if (!this.media) throw new Error('收藏附件缓存未配置。');
     await this.media.saveAs(id, path);
+  }
+
+  /**
+   * 面向详情界面的去重附件清单：只读本地元数据与缓存状态，不发网络请求。
+   */
+  async listDisplayMedia(cid: string): Promise<CollectionDisplayMediaItem[]> {
+    const content = await this.readCachedContent(cid);
+    const item = await this.cachedListItem(cid);
+    if (!content && !item) return [];
+    const refs = collectionMediaReferences(cid, content, item);
+    const candidates = buildDisplayMediaCandidates(refs);
+    const result: CollectionDisplayMediaItem[] = [];
+    for (const candidate of candidates) {
+      let activeRef = candidate.reference;
+      let cached = this.media ? await this.media.peekCached(activeRef) : null;
+      if (!cached && this.media) {
+        for (const member of candidate.members) {
+          if (member.id === activeRef.id) continue;
+          const memberCached = await this.media.peekCached(member);
+          if (memberCached) {
+            cached = memberCached;
+            activeRef = member;
+            break;
+          }
+        }
+      }
+      const aliasIds = candidate.members
+        .map((member) => member.id)
+        .filter((memberId) => memberId !== activeRef.id);
+      const expectedBytes =
+        activeRef.expectedSize && /^\d+$/.test(activeRef.expectedSize)
+          ? Number(activeRef.expectedSize)
+          : null;
+      const bytes = cached
+        ? cached.bytes
+        : expectedBytes !== null && Number.isSafeInteger(expectedBytes) && expectedBytes > 0
+          ? expectedBytes
+          : null;
+      const available = Boolean(activeRef.uri || activeRef.embeddedSha256 || activeRef.storedFile);
+      const needsOnlineQq = Boolean(
+        !cached && !activeRef.uri && !activeRef.embeddedSha256 && activeRef.storedFile,
+      );
+      const role = cached
+        ? cached.role
+        : activeRef.sourceRole === 'preview'
+          ? 'preview'
+          : activeRef.sourceRole === 'original-candidate'
+            ? 'original'
+            : 'unverified';
+      const { integrityWarning, integrityDetail } = summarizeMediaIntegrity(cached);
+      result.push({
+        id: activeRef.id,
+        ...(aliasIds.length > 0 ? { aliasIds } : {}),
+        kind: activeRef.kind,
+        name: candidate.displayName,
+        bytes,
+        previewUri: candidate.previewUri,
+        cached: Boolean(cached),
+        available,
+        needsOnlineQq,
+        role,
+        integrityWarning,
+        integrityDetail,
+      });
+    }
+    return result;
+  }
+
+  async suggestMediaSaveName(cid: string, id: string, fallbackName?: string): Promise<string> {
+    if (!this.media) throw new Error('收藏附件缓存未配置。');
+    const content = await this.readCachedContent(cid);
+    const item = await this.cachedListItem(cid);
+    if (!content && !item) throw new Error('未找到这条收藏。');
+    const refs = collectionMediaReferences(cid, content, item);
+    const ref = refs.find((entry) => entry.id === id);
+    if (!ref) throw new Error('未找到对应的收藏附件。');
+    const peeked = await this.media.peekCached(ref);
+    if (peeked) {
+      try {
+        return (await this.media.savedFile(ref.id, fallbackName)).name;
+      } catch {
+        /* 缓存不可读时回退元数据建议文件名 */
+      }
+    }
+    return suggestDefaultMediaFilename(ref, fallbackName);
+  }
+
+  /** 拉取或复用单条附件缓存，返回已校验缓存文件路径、推荐文件名与完整性摘要。 */
+  async ensureMediaItem(
+    cid: string,
+    id: string,
+    options: CollectionMediaOptions & { fallbackName?: string } = {},
+  ): Promise<{
+    receipt: CollectionMediaReceipt;
+    path: string;
+    name: string;
+    integrityWarning: boolean;
+    integrityDetail: string | null;
+  }> {
+    if (!this.media) throw new Error('收藏附件缓存未配置。');
+    options.signal?.throwIfAborted();
+    const content = await this.readCachedContent(cid);
+    const item = await this.cachedListItem(cid);
+    if (!content && !item) throw new Error('未找到这条收藏。');
+    const refs = collectionMediaReferences(cid, content, item);
+    const ref = refs.find((entry) => entry.id === id);
+    if (!ref) throw new Error('未找到对应的收藏附件。');
+    const receipt = await this.media.download(ref, {
+      ...options,
+      resolveDownload: (reference, signal) => this.resolveFileDownload(reference, signal),
+      embeddedBytes: ref.embeddedSha256
+        ? (collectionEmbeddedAudio(content) ?? undefined)
+        : undefined,
+    });
+    if (receipt.state !== 'downloaded') {
+      throw new Error(receipt.error || '收藏附件下载失败。');
+    }
+    const saved = await this.media.savedFile(ref.id, options.fallbackName, options.signal);
+    const { integrityWarning, integrityDetail } = summarizeMediaIntegrity(saved.receipt);
+    return {
+      receipt: saved.receipt,
+      path: saved.path,
+      name: saved.name,
+      integrityWarning,
+      integrityDetail,
+    };
+  }
+
+  /** 确保单条附件已缓存并原子写入指定目标文件；中途失败不在目标位置留残文件。 */
+  async saveMediaItemAs(
+    cid: string,
+    id: string,
+    destination: string,
+    options: CollectionMediaOptions & { fallbackName?: string } = {},
+  ): Promise<{
+    receipt: CollectionMediaReceipt;
+    name: string;
+    integrityWarning: boolean;
+    integrityDetail: string | null;
+  }> {
+    if (!this.media) throw new Error('收藏附件缓存未配置。');
+    const ensured = await this.ensureMediaItem(cid, id, options);
+    options.signal?.throwIfAborted();
+    await this.media.copyVerifiedToDestination(
+      ensured.path,
+      ensured.receipt,
+      destination,
+      options.signal,
+    );
+    return {
+      receipt: ensured.receipt,
+      name: basename(destination) || ensured.name,
+      integrityWarning: ensured.integrityWarning,
+      integrityDetail: ensured.integrityDetail,
+    };
+  }
+
+  /** 将单条附件以不重名的真实文件名写入指定目录（批量保存用，不覆盖已有文件）。 */
+  async saveMediaItemToDirectory(
+    cid: string,
+    id: string,
+    directory: string,
+    usedNames: Set<string>,
+    options: CollectionMediaOptions & { fallbackName?: string } = {},
+  ): Promise<{
+    receipt: CollectionMediaReceipt;
+    path: string;
+    name: string;
+    integrityWarning: boolean;
+    integrityDetail: string | null;
+  }> {
+    if (!this.media) throw new Error('收藏附件缓存未配置。');
+    const ensured = await this.ensureMediaItem(cid, id, options);
+    options.signal?.throwIfAborted();
+    const fileName = await pickUniqueDirectoryName(directory, ensured.name, usedNames);
+    const destination = join(directory, fileName);
+    await this.media.copyVerifiedToDestination(
+      ensured.path,
+      ensured.receipt,
+      destination,
+      options.signal,
+    );
+    return {
+      receipt: ensured.receipt,
+      path: destination,
+      name: fileName,
+      integrityWarning: ensured.integrityWarning,
+      integrityDetail: ensured.integrityDetail,
+    };
+  }
+
+  /** 收集指定收藏下已缓存好的多个附件，用于 Web/Remote 实时流式打包 ZIP。 */
+  async resolveCachedMediaArchiveEntries(
+    cid: string,
+    entries: readonly { id: string; fallbackName?: string }[],
+  ): Promise<Array<{ path: string; name: string }>> {
+    if (!this.media) throw new Error('收藏附件缓存未配置。');
+    const content = await this.readCachedContent(cid);
+    const item = await this.cachedListItem(cid);
+    if (!content && !item) throw new Error('未找到这条收藏。');
+    const allowedIds = new Set(collectionMediaReferences(cid, content, item).map((ref) => ref.id));
+    const usedNames = new Set<string>();
+    const files: Array<{ path: string; name: string }> = [];
+    for (const entry of entries) {
+      if (!allowedIds.has(entry.id)) continue;
+      const saved = await this.media.savedFile(entry.id, entry.fallbackName);
+      const uniqueName = pickUniqueArchiveName(saved.name, usedNames);
+      files.push({ path: saved.path, name: uniqueName });
+    }
+    if (!files.length) throw new Error('没有可打包下载的已缓存附件。');
+    return files;
   }
 
   async exportCachedMedia(

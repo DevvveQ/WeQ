@@ -1,7 +1,6 @@
 import { useTabPanelMotion } from '../hooks/useTabPanelMotion';
 import { useMobileBack } from '../hooks/useMobileNavigation';
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
-import { accountGatewayPath } from '../lib/accountGateway';
 import { filterByName } from '../lib/nameSearch';
 import { ToolbarLabel } from './CompactToolbar';
 import { observeCompactToolbar } from './CompactToolbar.shared';
@@ -24,22 +23,27 @@ import { eventTimeFormatter } from '@weq/time';
  * always render even when name/address are empty.
  */
 
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { useDebouncedLoading } from '../hooks/useDebouncedLoading';
 import { isRecentPageRead } from '../lib/pageDataCache';
 import { usePageDataCache, usePageState } from './PageSnapshots.shared';
 import { pageValue } from '../lib/pageSnapshots';
 import { APP_NAVIGATION } from '../lib/appNavigation';
+
+const CollectionHeaderIcon = APP_NAVIGATION.collections.icon;
 import {
   Bookmark,
+  Check,
   CheckCheck,
   CircleAlert,
   ChevronLeft,
   ChevronRight,
+  CloudDownload,
   Download,
   ExternalLink,
   FileText,
   Film,
-  FolderOpen,
+  FlipHorizontal2,
   Image as ImageIcon,
   Layers,
   Link2,
@@ -51,8 +55,6 @@ import {
   RefreshCw,
   Search,
   SearchX,
-  Save,
-  Square,
   X,
 } from 'lucide-react';
 import { client } from '../trpc/client';
@@ -61,15 +63,15 @@ import { ProfileAvatar } from './ProfileAvatar';
 import { openMediaPreview } from './mediaPreviewStore.shared';
 import { collectionImageUrl } from '../lib/resourceUrl';
 import { closeFromScrim, useEscapeToClose } from '../im-template/template/modalUtils';
+import { CollectionAttachments } from './CollectionAttachments';
 import { CollectionContent } from './CollectionContent';
 import { collectionContentText } from './CollectionContent.shared';
 import { CollectionImage } from './CollectionImage';
 import { useDataSaver } from '../lib/dataSaver';
-import { IS_WEB } from '../lib/target.shared';
 import { CollectionExportDialog } from '../views/export/CollectionExportDialog';
 import { EmptyState } from './EmptyState';
 import { useMultiSelection, type MultiSelectionItemProps } from '../hooks/useMultiSelection';
-import { useContentMultiSelect } from '../state/contentSelection.shared';
+import { useContentMultiSelect, useRequestContentExport } from '../state/contentSelection.shared';
 import { useQQReadActivity } from '../hooks/useQQAutoRefresh';
 import '../styles/collection-dialog.css';
 import '../styles/collection-search.css';
@@ -135,19 +137,6 @@ interface CollectionDetailPatch {
   contentStatus: 'cached';
   fullContent: string;
   fullContentFormat: 'text' | 'html' | 'binary' | null;
-}
-
-interface CollectionMediaResult {
-  id: string;
-  name: string;
-  kind: string;
-  state: 'downloaded' | 'failed' | 'unavailable';
-  role: 'original' | 'preview' | 'unverified';
-  bytes: number;
-  md5Matches: boolean | null;
-  sizeMatches: boolean | null;
-  imageDecoded: boolean | null;
-  error: string | null;
 }
 
 interface DetailSyncProgress {
@@ -501,6 +490,7 @@ function CardBody({
           <button
             type="button"
             className="weq-col-video-cover"
+            title={src ? (detail ? '查看视频封面' : '查看封面') : undefined}
             onClick={() =>
               src &&
               openMediaPreview({
@@ -523,9 +513,11 @@ function CardBody({
             ) : (
               <Film size={26} strokeWidth={1.4} />
             )}
-            <span className="weq-col-video-play">
-              <Play size={18} strokeWidth={1.8} fill="currentColor" />
-            </span>
+            {!detail ? (
+              <span className="weq-col-video-play">
+                <Play size={18} strokeWidth={1.8} fill="currentColor" />
+              </span>
+            ) : null}
             {humanSeconds(v.duration) ? (
               <span className="weq-col-video-dur">
                 <span className="weq-number weq-number-inherit">{humanSeconds(v.duration)}</span>
@@ -715,6 +707,7 @@ export function CollectionDialog({
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const multiSelect = useContentMultiSelect({ kind: 'collections', container: 'all' });
+  const requestExport = useRequestContentExport();
   const [loaded, setLoaded] = useState(Boolean(cached));
   const loadedRef = useRef(loaded);
   loadedRef.current = loaded;
@@ -743,12 +736,51 @@ export function CollectionDialog({
   const [selectedItem, setSelected] = useState<CollectionItemWire | null>(
     () => cached?.items.find((item) => item.cid === detailId) ?? null,
   );
-  const selected = selectedItem?.cid === detailId ? selectedItem : null;
+  const selected = useMemo(
+    () =>
+      detailId
+        ? selectedItem?.cid === detailId
+          ? selectedItem
+          : (items.find((item) => item.cid === detailId) ?? null)
+        : null,
+    [detailId, selectedItem, items],
+  );
   const selectedCid = selected?.cid;
+  const listScrollTop = useRef(0);
+  const wasInDetail = useRef(Boolean(selectedCid));
+  const [detailErrorState, setDetailErrorState] = useState<{ cid: string; message: string } | null>(
+    null,
+  );
+  const detailError =
+    selectedCid && detailErrorState?.cid === selectedCid ? detailErrorState.message : null;
+  const [forcedDetailReload, setForcedDetailReload] = useState<{ cid: string; seq: number } | null>(
+    null,
+  );
+  const [settledDetailKey, setSettledDetailKey] = useState<string | null>(null);
   const openDetail = (item: CollectionItemWire | null) => {
+    if (!selectedCid && item && kindPanel.current) {
+      listScrollTop.current = kindPanel.current.scrollTop;
+    }
+    if (item?.cid !== selectedCid) {
+      setForcedDetailReload(null);
+      setSettledDetailKey(null);
+      setDetailErrorState(null);
+    }
     setSelected(item);
     setDetailId(item?.cid ?? null);
   };
+  useLayoutEffect(() => {
+    const container = kindPanel.current;
+    if (selectedCid) {
+      wasInDetail.current = true;
+      if (container) container.scrollTop = 0;
+      return;
+    }
+    if (wasInDetail.current) {
+      wasInDetail.current = false;
+      if (container) container.scrollTop = listScrollTop.current;
+    }
+  }, [selectedCid, kindPanel]);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchRetry, setSearchRetry] = useState(0);
   const [searchLoading, setSearchLoading] = useState(false);
@@ -795,16 +827,17 @@ export function CollectionDialog({
     30,
     () => collectionSurface.current,
   );
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
-  const [detailReload, setDetailReload] = useState(0);
+  const isForcedDetail = Boolean(selectedCid && forcedDetailReload?.cid === selectedCid);
+  const detailRequestKey = selectedCid
+    ? `${selectedCid}:${isForcedDetail ? forcedDetailReload!.seq : 0}:${activity.revision}:${networkActivity.enabled ? 1 : 0}`
+    : null;
+  const shouldFetchDetail = Boolean(
+    activity.enabled && selected && (selected.contentStatus !== 'cached' || isForcedDetail),
+  );
+  const detailPending = Boolean(shouldFetchDetail && detailRequestKey !== settledDetailKey);
+  const showDetailSyncing = useDebouncedLoading(detailPending, 120);
   const [detailSync, setDetailSync] = useState<DetailSyncProgress | null>(null);
-  const [mediaLoading, setMediaLoading] = useState(false);
-  const [mediaResults, setMediaResults] = useState<CollectionMediaResult[] | null>(null);
-  const [mediaError, setMediaError] = useState<string | null>(null);
-  const mediaRun = useRef<{ requestId: string; cid: string } | null>(null);
   const detailGeneration = useRef(0);
-  const forceDetailRefresh = useRef(false);
   const detailSyncRun = useRef<{ requestId: string; cancelled: boolean } | null>(null);
   const selectedContentStatus = useRef<CollectionItemWire['contentStatus']>(undefined);
   selectedContentStatus.current = selected?.contentStatus;
@@ -832,6 +865,9 @@ export function CollectionDialog({
       }
       setSelected(null);
       setDetailId(null);
+      setForcedDetailReload(null);
+      setSettledDetailKey(null);
+      setDetailErrorState(null);
       setExportSelection(null);
       return;
     }
@@ -948,68 +984,17 @@ export function CollectionDialog({
   }, [open, networkActivity.enabled]);
 
   useEffect(() => {
-    setMediaResults(null);
-    setMediaError(null);
-    setMediaLoading(false);
-    return () => {
-      const run = mediaRun.current;
-      if (run) {
-        mediaRun.current = null;
-        void client.account.cancelCollectionDetailSync
-          .mutate({ requestId: run.requestId })
-          .catch(() => {});
-      }
-    };
-  }, [selectedCid, open]);
-
-  const downloadAttachments = async (): Promise<void> => {
-    if (!selectedCid || mediaRun.current) return;
-    const run = { requestId: collectionRequestId('collection-media'), cid: selectedCid };
-    mediaRun.current = run;
-    setMediaLoading(true);
-    setMediaError(null);
-    try {
-      const results = await client.account.downloadCollectionMedia.mutate(run);
-      if (mediaRun.current === run) setMediaResults(results);
-    } catch (error) {
-      if (mediaRun.current === run) setMediaError(detailErrorText(error));
-    } finally {
-      if (mediaRun.current === run) {
-        mediaRun.current = null;
-        setMediaLoading(false);
-      }
-    }
-  };
-
-  const saveAttachment = async (id: string): Promise<void> => {
-    try {
-      const result = await client.account.saveCollectionMedia.mutate({ id });
-      if (result?.downloadId) {
-        const link = document.createElement('a');
-        link.href = accountGatewayPath(`/_download/${encodeURIComponent(result.downloadId)}`);
-        link.download = result.name;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-      }
-    } catch (error) {
-      setMediaError(detailErrorText(error));
-    }
-  };
-  useEffect(() => {
-    if (!activity.enabled || !selectedCid) {
-      setDetailLoading(false);
-      return;
-    }
+    if (!shouldFetchDetail || !selectedCid || !detailRequestKey) return;
+    if (settledDetailKey === detailRequestKey) return;
     let cancelled = false;
     let syncing = false;
     const requestId = collectionRequestId('collection-detail');
     const generation = ++detailGeneration.current;
     const cid = selectedCid;
-    const force = forceDetailRefresh.current;
-    forceDetailRefresh.current = false;
-    setDetailLoading(true);
-    setDetailError(null);
+    const requestKey = detailRequestKey;
+    const force = isForcedDetail;
+    const forcedSeq = forcedDetailReload?.seq;
+    setDetailErrorState((current) => (current?.cid === cid ? null : current));
     void (async () => {
       try {
         const local = (await client.account.collectionDetail.query({
@@ -1024,9 +1009,11 @@ export function CollectionDialog({
             fullContent: local.fullContent,
             fullContentFormat: local.fullContentFormat,
           };
-          setSelected((current) =>
-            current?.cid === cid ? { ...current, ...detailFields } : current,
-          );
+          setSelected((current) => {
+            const base =
+              current?.cid === cid ? current : itemsRef.current.find((item) => item.cid === cid);
+            return base ? { ...base, ...detailFields } : current;
+          });
           setItems((current) =>
             current.map((item) => (item.cid === cid ? { ...item, ...detailFields } : item)),
           );
@@ -1043,15 +1030,26 @@ export function CollectionDialog({
         if (cancelled || generation !== detailGeneration.current) return;
         const patch = patches[0];
         if (!patch) throw new Error('收藏详情响应为空');
-        setSelected((current) => (current ? applyDetailPatch(current, patch) : current));
+        setSelected((current) => {
+          const base =
+            current?.cid === cid ? current : itemsRef.current.find((item) => item.cid === cid);
+          return base ? applyDetailPatch(base, patch) : current;
+        });
         setItems((current) => current.map((item) => applyDetailPatch(item, patch)));
+        if (force) {
+          setForcedDetailReload((current) =>
+            current?.cid === cid && current.seq === forcedSeq ? null : current,
+          );
+        }
       } catch (error) {
         if (!cancelled && generation === detailGeneration.current) {
-          setDetailError(detailErrorText(error));
+          setDetailErrorState({ cid, message: detailErrorText(error) });
         }
       } finally {
         syncing = false;
-        if (!cancelled && generation === detailGeneration.current) setDetailLoading(false);
+        if (!cancelled && generation === detailGeneration.current) {
+          setSettledDetailKey(requestKey);
+        }
       }
     })();
     return () => {
@@ -1059,7 +1057,15 @@ export function CollectionDialog({
       if (syncing)
         void client.account.cancelCollectionDetailSync.mutate({ requestId }).catch(() => {});
     };
-  }, [activity.enabled, activity.revision, networkActivity.enabled, selectedCid, detailReload]);
+  }, [
+    shouldFetchDetail,
+    selectedCid,
+    detailRequestKey,
+    settledDetailKey,
+    isForcedDetail,
+    forcedDetailReload?.seq,
+    networkActivity.enabled,
+  ]);
 
   const syncAllDetails = async (): Promise<void> => {
     if (detailSyncRun.current) return;
@@ -1114,7 +1120,10 @@ export function CollectionDialog({
           const message = detailErrorText(error);
           failureMessage = message;
           if (run.cancelled || /取消/.test(message)) break;
-          if (message === '需要登录中的 QQ 才能同步详情') {
+          if (
+            message === '需要当前账号在本机 QQ 在线才能同步详情' ||
+            message === '需要登录中的 QQ 才能同步详情'
+          ) {
             failed += targets.length - done;
             done = targets.length;
             setDetailSync({
@@ -1171,6 +1180,35 @@ export function CollectionDialog({
     void client.account.cancelCollectionDetailSync.mutate({ requestId: run.requestId });
   };
 
+  const detailSyncRunning = Boolean(detailSyncRun.current);
+  const detailSyncSucceeded = Boolean(
+    !detailSyncRunning &&
+      detailSync &&
+      !detailSync.cancelled &&
+      !detailSync.failed &&
+      !detailSync.message,
+  );
+  useEffect(() => {
+    if (!detailSyncSucceeded) return;
+    const timer = window.setTimeout(() => setDetailSync(null), 2800);
+    return () => window.clearTimeout(timer);
+  }, [detailSyncSucceeded, detailSync]);
+
+  const uncachedCount = useMemo(
+    () => items.reduce((total, item) => total + (item.contentStatus === 'cached' ? 0 : 1), 0),
+    [items],
+  );
+
+  const detailSyncNotice = useMemo(() => {
+    if (!detailSync || detailSyncRunning || detailSyncSucceeded) return null;
+    if (detailSync.cancelled) return '已停止同步收藏详情';
+    if (detailSync.message) return detailSync.message;
+    if (detailSync.failed) {
+      return `已同步 ${detailSync.done - detailSync.failed}/${detailSync.total} 条详情，其余暂时无法读取`;
+    }
+    return null;
+  }, [detailSync, detailSyncRunning, detailSyncSucceeded]);
+
   // Search-filtered set (kind ignored) — drives the per-kind chip counts.
   const bySearch = useMemo(() => {
     return filterByName(
@@ -1202,6 +1240,40 @@ export function CollectionDialog({
     () => (kind === 'all' ? bySearch : bySearch.filter((it) => it.kind === kind)),
     [bySearch, kind],
   );
+  const allFilteredSelected =
+    filtered.length > 0 && filtered.every((item) => multiSelect.selectedIds.has(item.cid));
+  const toggleSelectFiltered = () => {
+    multiSelect.setSelectedIds((previous) => {
+      const next = new Set(previous);
+      for (const item of filtered) {
+        if (allFilteredSelected) next.delete(item.cid);
+        else next.add(item.cid);
+      }
+      return next;
+    });
+  };
+  const invertFilteredSelection = () => {
+    multiSelect.setSelectedIds((previous) => {
+      const next = new Set(previous);
+      for (const item of filtered) {
+        if (next.has(item.cid)) next.delete(item.cid);
+        else next.add(item.cid);
+      }
+      return next;
+    });
+  };
+  const exportSelectedCollections = () => {
+    const ids = [...multiSelect.selectedIds];
+    if (!ids.length) return;
+    if (embedded && requestExport) {
+      requestExport({
+        owner: { kind: 'collections', container: 'all' },
+        scope: { type: 'items', ids },
+      });
+      return;
+    }
+    setExportSelection({ cids: ids });
+  };
 
   useEffect(() => {
     if (previousFilter.current.query === query && previousFilter.current.kind === kind) return;
@@ -1264,198 +1336,26 @@ export function CollectionDialog({
           </button>
         ) : null}
         <header className="weq-collection-head">
-          <div ref={observeCompactToolbar} className="weq-collection-title-row">
+          <div className="weq-collection-title-row">
             {selected ? (
               <button
                 type="button"
-                className="weq-col-detail-back"
+                className="weq-collection-icon-btn"
                 onClick={closeDetail}
                 title="返回收藏"
+                aria-label="返回收藏"
               >
-                <ChevronLeft size={18} />
+                <ChevronLeft size={18} aria-hidden />
               </button>
             ) : null}
-            <Bookmark size={18} strokeWidth={1.9} />
+            <CollectionHeaderIcon size={20} strokeWidth={1.9} aria-hidden />
             <h2 id="weq-collection-title">
               {selected ? '收藏详情' : APP_NAVIGATION.collections.label}
             </h2>
-            {!selected ? (
-              <button
-                type="button"
-                className="weq-col-detail-back"
-                title={multiSelect.selectionMode ? '退出多选' : '多选收藏'}
-                aria-label={multiSelect.selectionMode ? '退出多选' : '多选收藏'}
-                aria-pressed={multiSelect.selectionMode}
-                onClick={() => multiSelect.setSelectionMode(!multiSelect.selectionMode)}
-              >
-                <ListChecks size={17} />
-              </button>
-            ) : null}
-            {multiSelect.selectionMode && !selected ? (
-              <>
-                <span>
-                  已选{' '}
-                  <span className="weq-number weq-number-inherit">
-                    {multiSelect.selectedIds.size}
-                  </span>{' '}
-                  条收藏
-                </span>
-                <button
-                  title="全选筛选结果"
-                  type="button"
-                  onClick={() =>
-                    multiSelect.setSelectedIds(new Set(filtered.map((item) => item.cid)))
-                  }
-                >
-                  <CheckCheck size={14} aria-hidden="true" />
-                  <ToolbarLabel>全选筛选结果</ToolbarLabel>
-                </button>
-              </>
-            ) : null}
-            {!embedded ? (
-              <button
-                type="button"
-                className="weq-col-detail-back"
-                title={selected ? '导出当前收藏' : '导出收藏'}
-                aria-label={selected ? '导出当前收藏' : '导出收藏'}
-                disabled={loading || (Boolean(query || kind !== 'all') && !filtered.length)}
-                onClick={() =>
-                  setExportSelection(
-                    selected
-                      ? { cids: [selected.cid] }
-                      : query || kind !== 'all'
-                        ? { cids: filtered.map((item) => item.cid) }
-                        : {},
-                  )
-                }
-              >
-                <Download size={17} />
-              </button>
-            ) : null}
-            {loaded && !selected ? (
-              <span className="weq-collection-total">
-                <span className="weq-number weq-number-inherit">{items.length}</span>
-              </span>
-            ) : null}
-            {selected ? (
-              <>
-                {detailError && (
-                  <button
-                    type="button"
-                    className="weq-col-detail-back"
-                    title="重试读取详情"
-                    aria-label="重试读取详情"
-                    disabled={detailLoading || mediaLoading}
-                    onClick={() => {
-                      setMediaResults(null);
-                      setMediaError(null);
-                      forceDetailRefresh.current = true;
-                      setDetailReload((n) => n + 1);
-                    }}
-                  >
-                    <RefreshCw size={14} />
-                  </button>
-                )}
-                <button
-                  title={mediaLoading ? '下载中' : '下载附件'}
-                  type="button"
-                  className="weq-collection-sync-button"
-                  disabled={detailLoading || mediaLoading}
-                  onClick={() => void downloadAttachments()}
-                >
-                  <Download size={13} />
-                  <ToolbarLabel>{mediaLoading ? '下载中' : '下载附件'}</ToolbarLabel>
-                </button>
-                {mediaLoading ? (
-                  <button
-                    title="停止"
-                    type="button"
-                    className="weq-collection-sync-button"
-                    onClick={() => {
-                      const run = mediaRun.current;
-                      if (run)
-                        void client.account.cancelCollectionDetailSync
-                          .mutate({ requestId: run.requestId })
-                          .catch(() => {});
-                    }}
-                  >
-                    <Square size={10} />
-                    <ToolbarLabel>停止</ToolbarLabel>
-                  </button>
-                ) : null}
-              </>
-            ) : (
-              <>
-                {!detailSyncRun.current && (
-                  <button
-                    type="button"
-                    className="weq-col-detail-back"
-                    title={error ? '重试读取收藏' : '刷新收藏'}
-                    aria-label={error ? '重试读取收藏' : '刷新收藏'}
-                    disabled={loading || refreshing || !activity.enabled}
-                    onClick={() => {
-                      setDetailSync(null);
-                      setReload((n) => n + 1);
-                    }}
-                  >
-                    <RefreshCw size={14} />
-                  </button>
-                )}
-                {detailSyncRun.current ? (
-                  <button
-                    title={detailSync?.cancelling ? '正在取消' : '停止'}
-                    type="button"
-                    className="weq-collection-sync-button"
-                    onClick={cancelDetailSync}
-                    disabled={detailSync?.cancelling}
-                  >
-                    <Square size={10} fill="currentColor" />
-                    <ToolbarLabel>{detailSync?.cancelling ? '正在取消' : '停止'}</ToolbarLabel>
-                  </button>
-                ) : (
-                  <button
-                    title="同步详情"
-                    type="button"
-                    className="weq-collection-sync-button"
-                    onClick={() => void syncAllDetails()}
-                    disabled={loading || refreshing || items.length === 0}
-                  >
-                    <Download size={13} />
-                    <ToolbarLabel>同步详情</ToolbarLabel>
-                  </button>
-                )}
-              </>
-            )}
-            {refreshing && !selected ? (
-              <span className="weq-collection-syncing" title="正在同步最新收藏">
-                <Loader2 size={13} className="weq-spin" />
-                同步中
-              </span>
-            ) : null}
-            {detailSync && !selected ? (
-              <span className="weq-collection-syncing" role="status">
-                {detailSyncRun.current ? (
-                  <Loader2 size={13} className="weq-spin" />
-                ) : (
-                  <Download size={13} />
-                )}
-                {detailSyncRun.current ? (
-                  <NumericText>{`${detailSync.done}/${detailSync.total}`}</NumericText>
-                ) : detailSync.cancelled ? (
-                  '已停止'
-                ) : detailSync.message === '需要登录中的 QQ 才能同步详情' ? (
-                  '需要登录 QQ'
-                ) : detailSync.failed ? (
-                  <NumericText>{`完成 ${detailSync.done - detailSync.failed}/${detailSync.total}`}</NumericText>
-                ) : (
-                  '详情已同步'
-                )}
-              </span>
-            ) : null}
           </div>
           {!selected ? (
             <div className="weq-collection-search">
-              <Search size={15} strokeWidth={1.8} />
+              <Search size={15} strokeWidth={1.8} aria-hidden />
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -1471,38 +1371,245 @@ export function CollectionDialog({
                   aria-label="清空搜索"
                   onClick={() => setQuery('')}
                 >
-                  <X size={13} strokeWidth={2} />
+                  <X size={13} strokeWidth={2} aria-hidden />
                 </button>
               ) : null}
             </div>
           ) : null}
+          <div
+            key={selected ? 'detail' : 'list'}
+            ref={observeCompactToolbar}
+            className="weq-collection-actions"
+            data-toolbar-group=""
+          >
+            {selected ? (
+              <>
+                {showDetailSyncing ? (
+                  <span
+                    className="weq-collection-sync-done weq-collection-syncing"
+                    role="status"
+                    title="正在同步收藏详情"
+                  >
+                    <Loader2 size={13} className="weq-spin" aria-hidden />
+                    同步详情中
+                  </span>
+                ) : null}
+                {detailError ? (
+                  <button
+                    type="button"
+                    className="weq-collection-icon-btn"
+                    title="重试读取详情"
+                    aria-label="重试读取详情"
+                    disabled={detailPending}
+                    onClick={() => {
+                      setForcedDetailReload((current) => ({
+                        cid: selected.cid,
+                        seq: (current?.seq ?? 0) + 1,
+                      }));
+                    }}
+                  >
+                    <RefreshCw size={16} aria-hidden />
+                  </button>
+                ) : null}
+                {!embedded ? (
+                  <button
+                    type="button"
+                    className="weq-collection-icon-btn"
+                    title="导出当前收藏"
+                    aria-label="导出当前收藏"
+                    disabled={loading}
+                    onClick={() => setExportSelection({ cids: [selected.cid] })}
+                  >
+                    <Download size={16} aria-hidden />
+                  </button>
+                ) : null}
+              </>
+            ) : (
+              <>
+                {detailSyncRunning && detailSync ? (
+                  <button
+                    title={detailSync.cancelling ? '正在取消同步' : '停止同步详情'}
+                    aria-label={detailSync.cancelling ? '正在取消同步' : '停止同步详情'}
+                    type="button"
+                    className="weq-collection-action-btn is-syncing"
+                    onClick={cancelDetailSync}
+                    disabled={detailSync.cancelling}
+                  >
+                    <Loader2 size={14} className="weq-spin" aria-hidden />
+                    <NumericText>{`${detailSync.done}/${detailSync.total}`}</NumericText>
+                    <ToolbarLabel>{detailSync.cancelling ? '正在取消' : '停止'}</ToolbarLabel>
+                  </button>
+                ) : detailSyncSucceeded ? (
+                  <span className="weq-collection-sync-done" role="status">
+                    <Check size={14} aria-hidden />
+                    详情已同步
+                  </span>
+                ) : loaded && uncachedCount > 0 ? (
+                  <button
+                    title={`同步 ${uncachedCount} 条未缓存详情`}
+                    aria-label="同步详情"
+                    type="button"
+                    className="weq-collection-action-btn"
+                    onClick={() => void syncAllDetails()}
+                    disabled={loading || refreshing}
+                  >
+                    <CloudDownload size={15} aria-hidden />
+                    <ToolbarLabel>同步详情</ToolbarLabel>
+                    <span className="weq-collection-action-count">
+                      <span className="weq-number weq-number-inherit">{uncachedCount}</span>
+                    </span>
+                  </button>
+                ) : null}
+                {!detailSyncRunning ? (
+                  <button
+                    type="button"
+                    className="weq-collection-icon-btn"
+                    title={refreshing ? '正在同步最新收藏' : error ? '重试读取收藏' : '刷新收藏'}
+                    aria-label={error ? '重试读取收藏' : '刷新收藏'}
+                    aria-busy={refreshing}
+                    disabled={loading || refreshing || !activity.enabled}
+                    onClick={() => {
+                      setDetailSync(null);
+                      setReload((n) => n + 1);
+                    }}
+                  >
+                    <span className={refreshing ? 'weq-spin' : undefined}>
+                      <RefreshCw size={16} aria-hidden />
+                    </span>
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className={`weq-collection-icon-btn${multiSelect.selectionMode ? ' is-active' : ''}`}
+                  title={multiSelect.selectionMode ? '退出多选' : '多选收藏'}
+                  aria-label={multiSelect.selectionMode ? '退出多选' : '多选收藏'}
+                  aria-pressed={multiSelect.selectionMode}
+                  onClick={() => multiSelect.setSelectionMode(!multiSelect.selectionMode)}
+                >
+                  <ListChecks size={16} aria-hidden />
+                </button>
+                {!embedded ? (
+                  <button
+                    type="button"
+                    className="weq-collection-icon-btn"
+                    title="导出收藏"
+                    aria-label="导出收藏"
+                    disabled={loading || (Boolean(query || kind !== 'all') && !filtered.length)}
+                    onClick={() =>
+                      setExportSelection(
+                        query || kind !== 'all' ? { cids: filtered.map((item) => item.cid) } : {},
+                      )
+                    }
+                  >
+                    <Download size={16} aria-hidden />
+                  </button>
+                ) : null}
+              </>
+            )}
+          </div>
         </header>
         {!selected && error && items.length > 0 ? (
-          <p role="alert" className="weq-col-detail-unavailable">
+          <p role="alert" className="weq-col-detail-unavailable weq-collection-banner">
             {error}
           </p>
         ) : null}
-        {!selected ? (
-          <div className="weq-collection-filters" role="tablist" aria-label="收藏类型">
-            {KIND_FILTERS.filter((k) => k.id === 'all' || (counts[k.id] ?? 0) > 0).map((k) => (
-              <button
-                key={k.id}
-                type="button"
-                role="tab"
-                aria-selected={kind === k.id}
-                className={`weq-collection-chip${kind === k.id ? ' is-active' : ''}`}
-                onClick={() => {
-                  rememberKindScroll();
-                  setKind(k.id);
-                }}
-              >
-                {k.label}
-                <span className="weq-collection-chip-n">
-                  <span className="weq-number weq-number-inherit">{counts[k.id] ?? 0}</span>
-                </span>
-              </button>
-            ))}
+        {!selected && detailSyncNotice ? (
+          <div role="status" className="weq-collection-banner">
+            <span>{detailSyncNotice}</span>
+            <button
+              type="button"
+              className="weq-collection-banner-close"
+              title="关闭提示"
+              aria-label="关闭提示"
+              onClick={() => setDetailSync(null)}
+            >
+              <X size={13} aria-hidden />
+            </button>
           </div>
+        ) : null}
+        {!selected ? (
+          multiSelect.selectionMode ? (
+            <div
+              className="weq-collection-filters is-selecting"
+              role="region"
+              aria-label="收藏多选操作"
+            >
+              <span className="weq-collection-selection-info" aria-live="polite">
+                <ListChecks size={15} aria-hidden />
+                <span>
+                  已选{' '}
+                  <span className="weq-number weq-number-inherit">
+                    {multiSelect.selectedIds.size}
+                  </span>{' '}
+                  条收藏
+                </span>
+              </span>
+              <div className="weq-collection-selection-actions">
+                <button
+                  type="button"
+                  className="weq-collection-chip"
+                  title={allFilteredSelected ? '取消全选筛选结果' : '全选筛选结果'}
+                  disabled={!filtered.length}
+                  onClick={toggleSelectFiltered}
+                >
+                  <CheckCheck size={14} aria-hidden />
+                  <span>{allFilteredSelected ? '取消全选' : '全选筛选结果'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="weq-collection-chip"
+                  title="反选筛选结果"
+                  disabled={!filtered.length}
+                  onClick={invertFilteredSelection}
+                >
+                  <FlipHorizontal2 size={14} aria-hidden />
+                  <span>反选</span>
+                </button>
+                {!embedded || requestExport ? (
+                  <button
+                    type="button"
+                    className="weq-collection-chip"
+                    title="导出所选收藏"
+                    disabled={multiSelect.selectedIds.size === 0}
+                    onClick={exportSelectedCollections}
+                  >
+                    <Download size={14} aria-hidden />
+                    <span>导出</span>
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="weq-collection-chip"
+                  title="退出多选"
+                  onClick={() => multiSelect.setSelectionMode(false)}
+                >
+                  <X size={14} aria-hidden />
+                  <span>完成</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="weq-collection-filters" role="tablist" aria-label="收藏类型">
+              {KIND_FILTERS.filter((k) => k.id === 'all' || (counts[k.id] ?? 0) > 0).map((k) => (
+                <button
+                  key={k.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={kind === k.id}
+                  className={`weq-collection-chip${kind === k.id ? ' is-active' : ''}`}
+                  onClick={() => {
+                    rememberKindScroll();
+                    setKind(k.id);
+                  }}
+                >
+                  {k.label}
+                  <span className="weq-collection-chip-n">
+                    <span className="weq-number weq-number-inherit">{counts[k.id] ?? 0}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )
         ) : null}
         {exportSelection ? (
           <CollectionExportDialog
@@ -1524,82 +1631,27 @@ export function CollectionDialog({
                 {selected.groupName ? <span>{selected.groupName}</span> : null}
                 <TimeLabel value={selected.collectTime} precision="millisecond" />
               </div>
-              {detailLoading ? (
-                <div className="weq-collection-state">
-                  <Loader2 size={20} className="weq-spin" />
-                  正在加载…
-                </div>
-              ) : null}
-              {detailError ? (
-                <p className="weq-col-detail-unavailable" role="status">
-                  {detailError}
-                </p>
-              ) : null}
-              {mediaError ? (
-                <p className="weq-col-detail-unavailable" role="status">
-                  {mediaError}
-                </p>
-              ) : null}
-              {mediaResults ? (
-                <div className="weq-col-media-results">
-                  <div className="weq-col-media-results-head">
-                    <span>
-                      {mediaResults.length ? (
-                        <NumericText>{`附件 ${mediaResults.length}`}</NumericText>
-                      ) : (
-                        '暂无可下载附件'
-                      )}
-                    </span>
-                    {!IS_WEB && mediaResults.some((result) => result.state === 'downloaded') ? (
-                      <button
-                        type="button"
-                        className="weq-col-detail-open"
-                        onClick={() => void client.account.revealCollectionMedia.mutate()}
-                      >
-                        <FolderOpen size={13} aria-hidden="true" />
-                        打开文件夹
-                      </button>
-                    ) : null}
-                  </div>
-                  {mediaResults.map((result, index) => (
-                    <div className="weq-col-media-result" key={result.id}>
-                      <span>{result.name || <NumericText>{`附件 ${index + 1}`}</NumericText>}</span>
-                      {result.state === 'downloaded' ? (
-                        <button
-                          type="button"
-                          className="weq-col-detail-open"
-                          onClick={() => void saveAttachment(result.id)}
-                        >
-                          <Save size={13} aria-hidden="true" />
-                          另存为
-                        </button>
-                      ) : null}
-                      <span title={result.error ?? undefined}>
-                        {result.state !== 'downloaded'
-                          ? result.error || '暂时无法下载'
-                          : result.role === 'original'
-                            ? '原件已校验'
-                            : result.role === 'preview'
-                              ? '预览图已下载'
-                              : result.md5Matches === false
-                                ? '已下载，原件校验不符'
-                                : result.sizeMatches === false
-                                  ? '已下载，大小与记录不符'
-                                  : '已下载，原件未核验'}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
               {selected.fullContentFormat === 'text' || selected.fullContentFormat === 'html' ? (
-                <CollectionContent
-                  content={selected.fullContent}
-                  format={selected.fullContentFormat}
-                />
+                <>
+                  <CollectionContent
+                    content={selected.fullContent}
+                    format={selected.fullContentFormat}
+                    pics={selected.richMedia?.pics ?? selected.gallery?.pics ?? selected.link?.pics}
+                  />
+                  {detailError ? (
+                    <p className="weq-col-detail-unavailable" role="status">
+                      {detailError}
+                    </p>
+                  ) : null}
+                </>
               ) : (
                 <>
                   <CardBody it={selected} detail />
-                  {!detailLoading ? (
+                  {detailError ? (
+                    <p className="weq-col-detail-unavailable" role="status">
+                      {detailError}
+                    </p>
+                  ) : !detailPending ? (
                     <p className="weq-col-detail-unavailable">
                       {selected.fullContentFormat === 'binary'
                         ? '详情已同步，当前类型暂不支持直接预览。'
@@ -1610,8 +1662,28 @@ export function CollectionDialog({
                   ) : null}
                 </>
               )}
+              <CollectionAttachments
+                cid={selected.cid}
+                contentRevision={`${selected.contentStatus ?? ''}:${selected.fullContentFormat ?? ''}:${selected.fullContent.length}:${settledDetailKey ?? ''}`}
+                archiveTitle={
+                  selected.richMedia?.title ||
+                  selected.link?.title ||
+                  selected.video?.title ||
+                  selected.file?.name ||
+                  '收藏附件'
+                }
+                networkEnabled={networkActivity.enabled}
+                detailPending={detailPending}
+                detailError={detailError}
+                onRetryDetail={() =>
+                  setForcedDetailReload((current) => ({
+                    cid: selected.cid,
+                    seq: (current?.seq ?? 0) + 1,
+                  }))
+                }
+              />
             </section>
-          ) : loading && !loaded ? (
+          ) : !loaded && (loading || (!error && open && activity.enabled)) ? (
             <div className="weq-collection-state">
               <Loader2 size={22} className="weq-spin" />
               <span>正在加载收藏…</span>

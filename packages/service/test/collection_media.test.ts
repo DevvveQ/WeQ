@@ -5,8 +5,11 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CollectionMediaStore,
+  buildDisplayMediaCandidates,
   collectionMediaReferences,
   collectionMediaUrl,
+  suggestDefaultMediaFilename,
+  summarizeMediaIntegrity,
   type CollectionMediaReference,
 } from '../src/account/collection_media';
 
@@ -497,4 +500,113 @@ it('does not reuse a collector copy whose bytes failed original identity checks'
   });
   await expect(store.savedFile(stored!.id)).rejects.toThrow('校验不符');
   expect(await store.download(source!)).toMatchObject({ state: 'unavailable', role: 'unverified' });
+});
+
+describe('展示层附件去重与轻量缓存探测', () => {
+  it('合并重复图片指针、文件与 sourceFile，并在存在视频本体时隐藏独立封面条目', () => {
+    const uri = 'https://shp.qpic.cn/collector/dup/0';
+    const fileMeta = {
+      fid: 'file-fid-1',
+      name: '报告.pdf',
+      size: 2048n,
+      md5: Buffer.from(md5, 'hex'),
+    };
+    const refs = collectionMediaReferences(
+      'cid-dup',
+      {
+        recordTime: 0,
+        richMediaContent: {
+          rawData: `<p><img src="${uri}" /></p>`,
+          picList: [{ uri, name: '', md5: Buffer.from(md5, 'hex'), size: bytes.length }],
+        },
+      },
+      {
+        summary: {
+          gallerySummary: {
+            picList: [{ uri, name: '', md5: Buffer.from(md5, 'hex'), size: bytes.length }],
+          },
+          richMediaSummary: { picList: [{ uri }] },
+          fileSummary: {
+            fileInfo: fileMeta,
+            srcFileInfo: { ...fileMeta, fid: 'origin-fid-2' },
+          },
+          videoSummary: {
+            previewPicInfo: { uri: 'https://shp.qpic.cn/collector/video/cover' },
+            storeFileInfo: {
+              fid: 'video-fid',
+              name: 'clip.mp4',
+              size: 1024n,
+              md5: Buffer.from(md5, 'hex'),
+            },
+          },
+        },
+      } as never,
+    );
+
+    const display = buildDisplayMediaCandidates(refs);
+    expect(display).toHaveLength(3);
+    expect(display.map((d) => d.reference.kind)).toEqual(['image', 'video', 'file']);
+    expect(display[0]!.displayName).toBe('图片');
+    expect(display[0]!.previewUri).toBe(uri);
+    expect(display[1]!.displayName).toBe('clip.mp4');
+    expect(display[2]!.displayName).toBe('报告.pdf');
+    expect(display[2]!.reference.pointer).toBe('summary/file');
+  });
+
+  it('多张无名图片按顺序自动编号，peekCached 校验文件大小并识别魔数扩展名', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'weq-display-peek-'));
+    roots.push(root);
+    const store = new CollectionMediaStore(root);
+    const pngHeader = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82]);
+    const refs = collectionMediaReferences('cid-pics', {
+      recordTime: 0,
+      richMediaContent: {
+        picList: [
+          { uri: 'https://shp.qpic.cn/collector/a/1' },
+          { uri: 'https://shp.qpic.cn/collector/a/2' },
+        ],
+      },
+    });
+    const display = buildDisplayMediaCandidates(refs);
+    expect(display.map((d) => d.displayName)).toEqual(['图片 1', '图片 2']);
+    expect(suggestDefaultMediaFilename(display[0]!.reference, display[0]!.displayName)).toBe(
+      '图片 1.jpg',
+    );
+
+    expect(await store.peekCached(display[0]!.reference)).toBeNull();
+    const receipt = await store.download(display[0]!.reference, {
+      fetch: async () =>
+        new Response(pngHeader, { headers: { 'content-length': String(pngHeader.length) } }),
+    });
+    expect(receipt.state).toBe('downloaded');
+    expect((await store.peekCached(display[0]!.reference))?.bytes).toBe(pngHeader.length);
+
+    const saved = await store.savedFile(display[0]!.reference.id, display[0]!.displayName);
+    expect(saved.name).toBe('图片 1.png');
+    expect(summarizeMediaIntegrity(receipt)).toEqual({
+      integrityWarning: false,
+      integrityDetail: null,
+    });
+  });
+
+  it('校验不符时汇总出面向用户的完整性告警详情', () => {
+    const warning = summarizeMediaIntegrity({
+      version: 1,
+      reference: setup().ref,
+      state: 'downloaded',
+      role: 'unverified',
+      file: 'files/abc.bin',
+      bytes: 10,
+      md5: '0'.repeat(32),
+      sha256: '1'.repeat(64),
+      md5Matches: false,
+      sizeMatches: true,
+      imageDecoded: null,
+      imageSize: null,
+      error: null,
+      checkedAt: Date.now(),
+    });
+    expect(warning.integrityWarning).toBe(true);
+    expect(warning.integrityDetail).toContain('MD5');
+  });
 });
