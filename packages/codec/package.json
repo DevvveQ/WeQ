@@ -13,6 +13,7 @@
     "./qq-client-builds": "./src/qq_client_builds.ts",
     "./client-cluster": "./src/client_cluster.ts",
     "./bot-source": "./src/bot_source.ts",
+    "./group-honor": "./src/group_honor.ts",
     "./proto/*": "./src/proto/*.ts"
   },
   "scripts": {

@@ -37,6 +37,26 @@ export type BotSourceKind =
 
 export type ConfirmedBotSourceKind = Exclude<BotSourceKind, 'human'>;
 export type SpecificBotSourceKind = 'third-party' | 'xiaoq' | 'ai-agent' | 'official-other';
+export type BotSourceCountMap = Record<ConfirmedBotSourceKind, number>;
+
+/** `group_member3.64022`（`memberTitleId`）官方机器人固定枚举值。 */
+export const OFFICIAL_BOT_TITLE_DISPLAY = 310 as const;
+
+/** 判断 `group_member3.64022` 是否命中官方机器人徽标枚举（310）。 */
+export function isOfficialBotTitleDisplay(titleDisplay?: number | null): boolean {
+  return titleDisplay === OFFICIAL_BOT_TITLE_DISPLAY;
+}
+
+/** 构造全零的 5 键机器人来源计数映射（单源定义，替代各处手写字面量）。 */
+export function createEmptyBotSourceCounts(): BotSourceCountMap {
+  return {
+    'third-party': 0,
+    xiaoq: 0,
+    'ai-agent': 0,
+    'official-other': 0,
+    'unknown-bot': 0,
+  };
+}
 
 export type BotProvenanceLayer = 'profile' | 'uin' | 'group' | 'message-live' | 'message-offline';
 
@@ -906,7 +926,7 @@ export function classifyBotAccount(input: BotAccountClassificationInput): BotSou
 
     for (const [groupCode, row] of byGroup) {
       const title = row.titleDisplay;
-      if (title === 310) {
+      if (isOfficialBotTitleDisplay(title)) {
         officialBotGroups.push(groupCode);
         const titleId = `group:${groupCode}:64022=310`;
         const titleItem: BotEvidenceItem = {
@@ -1043,7 +1063,9 @@ export function classifyBotMessage(input: BotMessageClassificationInput): BotSou
   return reconcileClassification(evidence, sender?.crossGroup);
 }
 
-interface GroupBotSignals {
+export type GroupBotEvidenceKind = 'profile' | 'group' | 'message' | 'range' | 'app' | 'untyped';
+
+export interface GroupBotSignals {
   /** 资料 21000.29100.29101。null 表示只有空标记，不推定类型。 */
   profileType?: number | null;
   /** 当前消息 40801.52346.29101。 */
@@ -1051,60 +1073,126 @@ interface GroupBotSignals {
   /** 仅限当前群的 64022。 */
   titleDisplay?: number | null;
   fromAppId?: number;
-  uin?: bigint | string;
+  uin?: bigint | number | string | null;
   /** 同一身份出现多个互斥资料或 UID 与 UIN 明确不符。 */
   identityConflict?: boolean;
 }
 
-interface GroupBotDecision {
+export interface GroupBotDecision {
   source?: SpecificBotSourceKind;
   conflict: boolean;
-  evidence: Array<'profile' | 'group' | 'message' | 'range' | 'app' | 'untyped'>;
+  evidence: GroupBotEvidenceKind[];
 }
 
-// 强证据只有「资料类型 × 消息类型 × 本群 310 × 是否小Q 固定号」36 种组合。仅复用与用户身份无关的归类结论。
-const groupSources = new Map<string, Pick<GroupBotDecision, 'source' | 'conflict'>>();
-
-/** 历史群消息只归并同一条消息、对应资料和本群已核实的强证据。号段和应用号仅供解释。 */
+/**
+ * 历史群消息只归并同一条消息、对应资料和本群已核实的强证据（纯无状态判定）。
+ * 号段和应用号仅供解释，不单独作为排除依据。
+ */
 export function groupBotDecision(input: GroupBotSignals): GroupBotDecision {
   const { profileType, messageType, titleDisplay } = input;
-  const evidence: GroupBotDecision['evidence'] = [];
+  const evidence: GroupBotEvidenceKind[] = [];
   const profile = profileType === 1 || profileType === 2;
+  const officialBotTitle = isOfficialBotTitleDisplay(titleDisplay);
   if (profile) evidence.push('profile');
   else if (profileType !== undefined) evidence.push('untyped');
   if (messageType !== undefined) evidence.push('message');
-  if (titleDisplay === 310) evidence.push('group');
+  if (officialBotTitle) evidence.push('group');
   if (input.fromAppId === 3091) evidence.push('app');
   if (isKnownBotUin(input.uin)) evidence.push('range');
   if (input.identityConflict || messageType === 'conflict') return { conflict: true, evidence };
-  if (!profile && !messageType && titleDisplay !== 310) return { conflict: false, evidence };
+  if (!profile && !messageType && !officialBotTitle) return { conflict: false, evidence };
+
   const isXiaoqUin = parseUinBigInt(input.uin) === 66600000n;
-  const key = `${profile ? profileType : 0}:${messageType ?? 0}:${titleDisplay === 310}:${isXiaoqUin}`;
-  let decision = groupSources.get(key);
-  if (!decision) {
-    const { source, conflicts } = classifyBotAccount({
-      profile:
-        profile || isXiaoqUin
-          ? {
-              ...(profile ? { botMarkPresent: true, rawBotType: profileType } : {}),
-              ...(isXiaoqUin ? { uin: 66600000n } : {}),
-            }
-          : undefined,
-      groupMembers: titleDisplay === 310 ? [{ groupCode: 'current', titleDisplay }] : undefined,
-      messages: messageType
-        ? [{ scope: 'group', offlineBotExt: { present: true, rawBotType: messageType } }]
+  const { source, conflicts } = classifyBotAccount({
+    profile:
+      profile || isXiaoqUin
+        ? {
+            ...(profile ? { botMarkPresent: true, rawBotType: profileType } : {}),
+            ...(isXiaoqUin ? { uin: 66600000n } : {}),
+          }
         : undefined,
-    });
-    decision = {
-      source: source !== 'human' && isSpecificBotSource(source) ? source : undefined,
-      conflict: conflicts.length > 0,
-    };
-    groupSources.set(key, decision);
-  }
-  return { ...decision, evidence };
+    groupMembers: officialBotTitle
+      ? [{ groupCode: 'current', titleDisplay: OFFICIAL_BOT_TITLE_DISPLAY }]
+      : undefined,
+    messages: messageType
+      ? [{ scope: 'group', offlineBotExt: { present: true, rawBotType: messageType } }]
+      : undefined,
+  });
+
+  return {
+    source: source !== 'human' && isSpecificBotSource(source) ? source : undefined,
+    conflict: conflicts.length > 0,
+    evidence,
+  };
 }
 
-const EVIDENCE_LABELS: Record<GroupBotDecision['evidence'][number], string> = {
+export interface GroupBotPresentationInput extends GroupBotSignals {
+  /** 兼容调用方已判定的发送者机器人态（如 `sender.kind === 'bot'`）。 */
+  markedBot?: boolean;
+}
+
+export interface GroupBotPresentation {
+  /** 是否具备本群官方机器人徽标身份（`64022 === 310`）。 */
+  isOfficialBotTitle: boolean;
+  /** 是否应按机器人呈现（命中有效强证据且无冲突，或调用方显式标记为机器人）。 */
+  isBot: boolean;
+  /** 解析出的具体机器人来源（冲突或依据不足时为 `undefined`）。 */
+  source?: SpecificBotSourceKind;
+  /** 是否存在证据冲突。 */
+  conflict: boolean;
+  /** 结构化证据渠道列表。 */
+  evidence: GroupBotEvidenceKind[];
+  /**
+   * 群内徽标推荐展示标签（仅在需要覆盖默认头衔时有值：
+   * 冲突→`'来源未确认'`、`xiaoq`→`'小Q'`、`ai-agent`→`'AI 智能体'`）。
+   */
+  badgeLabel?: string;
+  /** 对应来源的短标签与完整标签（未确认时均为 `undefined`）。 */
+  shortLabel?: string;
+  label?: string;
+  /** 官方机器人无真实群等级，不应渲染 Lv0。 */
+  suppressGroupLevel: boolean;
+  /** 供时间线等场景使用的稳定缓存签名片段（非机器人且非 310 时为 `''`）。 */
+  cacheKey: string;
+}
+
+/**
+ * 群内机器人展示语义单源解析器（供服务层与渲染层共用，消除分散的 `titleDisplay === 310` 魔数判断）。
+ */
+export function resolveGroupBotPresentation(
+  input: GroupBotPresentationInput,
+): GroupBotPresentation {
+  const isOfficialBotTitle = isOfficialBotTitleDisplay(input.titleDisplay);
+  const decision = groupBotDecision(input);
+  const isBot = Boolean(
+    !decision.conflict && (decision.source !== undefined || input.markedBot === true),
+  );
+  const meta = decision.source ? BOT_SOURCE_META[decision.source] : undefined;
+  const badgeLabel = decision.conflict
+    ? '来源未确认'
+    : decision.source === 'xiaoq'
+      ? BOT_SOURCE_META.xiaoq.shortLabel
+      : decision.source === 'ai-agent'
+        ? BOT_SOURCE_META['ai-agent'].shortLabel
+        : undefined;
+  const cacheKey =
+    isOfficialBotTitle || isBot
+      ? `${isOfficialBotTitle ? String(OFFICIAL_BOT_TITLE_DISPLAY) : 'bot'}:${input.profileType ?? ''}`
+      : '';
+  return {
+    isOfficialBotTitle,
+    isBot,
+    source: decision.source,
+    conflict: decision.conflict,
+    evidence: decision.evidence,
+    ...(badgeLabel ? { badgeLabel } : {}),
+    ...(meta ? { shortLabel: meta.shortLabel, label: meta.label } : {}),
+    suppressGroupLevel: isOfficialBotTitle,
+    cacheKey,
+  };
+}
+
+const EVIDENCE_LABELS: Record<GroupBotEvidenceKind, string> = {
   profile: '资料中的机器人类型',
   group: '本群的官方机器人身份',
   message: '本条消息的机器人标记',
@@ -1113,6 +1201,10 @@ const EVIDENCE_LABELS: Record<GroupBotDecision['evidence'][number], string> = {
   untyped: '资料中的机器人类型缺失或未知',
 };
 
+/**
+ * @deprecated 兼容薄层，待 Wave 2 `group_bot_filter.ts` 与 `GroupMessageBadge.tsx`
+ * 改用结构化 `resolveGroupBotPresentation` / `GroupBotDecision` 后移除。
+ */
 export function describeGroupBotDecision(result: GroupBotDecision): string {
   const basis = result.evidence.map((source) => EVIDENCE_LABELS[source]);
   if (result.conflict) basis.push('证据有冲突，保留消息');

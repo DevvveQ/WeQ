@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  OFFICIAL_BOT_TITLE_DISPLAY,
   analyzeOfflineClientClusterFromBlob,
   classifyBotAccount,
   classifyBotMessage,
+  createEmptyBotSourceCounts,
   parse40801MergedFields,
   groupBotDecision,
   describeGroupBotDecision,
   isKnownBotUin,
+  isOfficialBotTitleDisplay,
   messageBotType,
+  resolveGroupBotPresentation,
   type BotAccountClassificationInput,
   type BotSourceKind,
 } from '../src/index';
@@ -605,5 +609,64 @@ describe('机器人来源与排除依据', () => {
     ).toBe('conflict');
     expect(messageBotType(msg(1).subarray(4))).toBeUndefined();
     expect(messageBotType(msg(1).subarray(0, 10))).toBeUndefined();
+  });
+
+  it('单源 createEmptyBotSourceCounts 与 resolveGroupBotPresentation 覆盖 310 与来源语义', () => {
+    const a = createEmptyBotSourceCounts();
+    const b = createEmptyBotSourceCounts();
+    expect(a).toEqual({
+      'third-party': 0,
+      xiaoq: 0,
+      'ai-agent': 0,
+      'official-other': 0,
+      'unknown-bot': 0,
+    });
+    a.xiaoq = 3;
+    expect(b.xiaoq).toBe(0);
+
+    expect(OFFICIAL_BOT_TITLE_DISPLAY).toBe(310);
+    expect(isOfficialBotTitleDisplay(310)).toBe(true);
+    expect(isOfficialBotTitleDisplay(10315)).toBe(false);
+    expect(isOfficialBotTitleDisplay(null)).toBe(false);
+
+    const xiaoq = resolveGroupBotPresentation({
+      titleDisplay: OFFICIAL_BOT_TITLE_DISPLAY,
+      profileType: 2,
+      uin: 66600000n,
+    });
+    expect(xiaoq).toMatchObject({
+      isOfficialBotTitle: true,
+      isBot: true,
+      source: 'xiaoq',
+      conflict: false,
+      badgeLabel: '小Q',
+      shortLabel: '小Q',
+      suppressGroupLevel: true,
+      cacheKey: '310:2',
+    });
+
+    const conflict = resolveGroupBotPresentation({
+      titleDisplay: OFFICIAL_BOT_TITLE_DISPLAY,
+      profileType: 1,
+    });
+    expect(conflict).toMatchObject({
+      isOfficialBotTitle: true,
+      isBot: false,
+      source: undefined,
+      conflict: true,
+      badgeLabel: '来源未确认',
+      suppressGroupLevel: true,
+      cacheKey: '310:1',
+    });
+
+    const human = resolveGroupBotPresentation({ titleDisplay: 10315 });
+    expect(human).toMatchObject({
+      isOfficialBotTitle: false,
+      isBot: false,
+      source: undefined,
+      conflict: false,
+      suppressGroupLevel: false,
+      cacheKey: '',
+    });
   });
 });

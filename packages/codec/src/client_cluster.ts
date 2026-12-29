@@ -1,5 +1,6 @@
 import { specialFallbackKind } from '@weqbot/protocol/message-fallbacks';
 import type { ConfirmedBotSourceKind } from './bot_source';
+import { BOT_MSG_EXT_WIRE_KEY, containsWireBytes } from './wire_prescan';
 
 export type OfflineClientClusterKind = 'android-main' | 'desktop' | 'ios-ipad' | 'bot';
 
@@ -446,12 +447,9 @@ export function parse40801MergedFields(bytes: Uint8Array): Merged40801Fields {
 /** 分析轻量页不推断设备。先筛选 52346 的 wire key，再按完整结构核实。 */
 export function messageBotType(blob: unknown): MessageBotType | undefined {
   if (!(blob instanceof Uint8Array)) return undefined;
-  for (let i = blob.indexOf(0xd2); i >= 0; i = blob.indexOf(0xd2, i + 1)) {
-    if (blob[i + 1] !== 0xc7 || blob[i + 2] !== 0x19) continue;
-    const parsed = parse40801MergedFields(blob);
-    return parsed.botConflict ? 'conflict' : parsed.botType;
-  }
-  return undefined;
+  if (!containsWireBytes(blob, BOT_MSG_EXT_WIRE_KEY)) return undefined;
+  const parsed = parse40801MergedFields(blob);
+  return parsed.botConflict ? 'conflict' : parsed.botType;
 }
 
 // 群纯文本的同一组属性有线上和落库两种编号。显式零也算出现。
