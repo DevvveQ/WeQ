@@ -734,6 +734,9 @@ importers:
       '@streamparser/json':
         specifier: ^0.0.26
         version: 0.0.26
+      '@weqbot/common':
+        specifier: workspace:*
+        version: link:../../vendor/weqbot/packages/common
       '@weq/account':
         specifier: workspace:*
         version: link:../account

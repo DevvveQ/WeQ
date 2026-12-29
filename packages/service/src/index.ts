@@ -209,6 +209,33 @@ export type {
   SignerWarmupResult,
   SignerNative,
 } from './bootstrap/signer_cache';
+export {
+  bindPidSignPolicy,
+  bindSignPolicyKey,
+  configuredSignTarget,
+  configureSignPolicyRuntime,
+  describeSignPolicyCacheSync,
+  describeSignPolicyStatus,
+  getSignPolicyBinding,
+  getSignPolicyRegistry,
+  getSignPolicyRuntime,
+  prefetchSignPolicy,
+  refreshPidSignPolicy,
+  refreshSignPolicyPath,
+  resetSignPolicyRuntimeForTests,
+  resolverForPidSignPolicy,
+  resolverForSignPolicyKey,
+  signTargetForWeqRuntime,
+  unbindPidSignPolicy,
+  unbindSignPolicyKey,
+  viewForPidSignPolicy,
+  viewForSignPolicyKey,
+} from './bootstrap/sign_policy_runtime';
+export type {
+  ConfigureSignPolicyRuntimeOptions,
+  SignPolicyStatus,
+  SignPolicySyncSummary,
+} from './bootstrap/sign_policy_runtime';
 
 // ---- account ----
 export {

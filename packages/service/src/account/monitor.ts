@@ -34,6 +34,7 @@ import type { AccountConfig, AccountConfigService, ClientKey, DownloadRkey } fro
 import { rkeyExpiryMs } from './user_config';
 import { createDirectAttachHook, type AttachHook } from '../bootstrap/attach';
 import { registerSsoSessionInTurn, resolveSsoClientSnapshot } from './sso_session';
+import { unbindPidSignPolicy } from '../bootstrap/sign_policy_runtime';
 import { queueSsoWork, ssoWorkState, type SsoWorkState } from './sso_lifecycle';
 import { fetchHomeDress, type HomeDressSnapshot } from './home_dress';
 import type { WebCredentialProvider } from './web/credential';
@@ -1086,9 +1087,14 @@ export class AccountMonitorService {
       const state = this.ssoState(pid);
       // A closing monitor must not clear a replacement monitor's registration.
       if (state.owner !== undefined && state.owner !== owner) return;
-      await this.nt.clearSsoSession(pid);
-      state.signingMode = undefined;
-      if (state.owner === owner) state.owner = undefined;
+      try {
+        await this.nt.clearSsoSession(pid);
+      } finally {
+        // 释放绑定：PID 复用/重新登记时会重新同步绑到内置策略再补齐摘要。
+        unbindPidSignPolicy(pid);
+        state.signingMode = undefined;
+        if (state.owner === owner) state.owner = undefined;
+      }
     }).catch((error) => {
       this.logger.warn('failed to clear the native sso session (non-fatal)', {
         event: 'clear-sso-session-failed',

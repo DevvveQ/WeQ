@@ -286,6 +286,10 @@ import {
   TokenUsageStore,
   warmupSigner,
   primeSignerHints,
+  bindPidSignPolicy,
+  configureSignPolicyRuntime,
+  prefetchSignPolicy,
+  signTargetForWeqRuntime,
   type SignerWarmupResult,
   ConversationStore,
   DeletedMsgStore,
@@ -525,6 +529,19 @@ function warmupSelectedSigner(
   return resolveSignerWrapper(platform, uin)
     .then((wrapperPath) => {
       if (!isCurrent()) return null;
+      if (wrapperPath) {
+        // 命令表扫描独立于 VM RVA 预热：新包先以内置表发包，后台补扫；
+        // 已有绑定到同一 PID 的会话也会在原绑定升温时原子切到扫描表。
+        prefetchSignPolicy(wrapperPath);
+        if (uin) {
+          try {
+            const pid = platform.resolveQqPid(uin);
+            if (pid !== null && isCurrent()) bindPidSignPolicy(pid, wrapperPath);
+          } catch {
+            /* 进程探测失败时仍让 VM 预热按原路径继续。 */
+          }
+        }
+      }
       return warmupSigner(
         platform.native.ntHelper,
         platform.appDataRoot(),
@@ -2206,6 +2223,26 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
   };
   const qqSyncRoot = hostRoot ?? files.root;
   const logger = getLogger().child({ scope: 'app-context' });
+  try {
+    const signTarget = signTargetForWeqRuntime(platform.kind, process.arch);
+    const ntHelper = bundle.ntHelper;
+    configureSignPolicyRuntime({
+      appDataRoot: platform.appDataRoot(),
+      target: signTarget,
+      ...(typeof ntHelper.scanSignList === 'function'
+        ? {
+            scanSignList: (wrapperPath: string, target: string) =>
+              ntHelper.scanSignList!(wrapperPath, target),
+          }
+        : {}),
+      logger: getLogger().child({ scope: 'sign-policy-runtime' }),
+    });
+  } catch (error) {
+    logger.warn('签名策略运行时未启用（不支持的平台目标）', {
+      event: 'sign-policy-runtime-disabled',
+      ...logErrorContext(error),
+    });
+  }
   logger.info('initializing app context', {
     event: 'init-app-context',
     appDataRoot: platform.appDataRoot(),

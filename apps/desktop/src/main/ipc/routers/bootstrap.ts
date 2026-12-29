@@ -74,6 +74,7 @@ import {
   type AppAutostartStatus,
   createOtherDeviceKeyContext,
   describeSignerCache,
+  describeSignPolicyStatus,
 } from '@weq/service';
 import {
   QqRuntimeModulesMissingError,
@@ -755,14 +756,20 @@ export const bootstrapRouter = router({
       }
     }
     const warmup = runtimeIssue ? null : await awaitSignerWarmup();
+    const currentCtx = getAppContext();
+    const pid = currentCtx.services?.accountConfig.getRecord()?.qqPid ?? null;
     return {
       safeMode,
       runtimeIssue,
       ...describeSignerCache(platform.appDataRoot(), wrapperPath, readQqVersion(wrapperPath)),
+      /** 动态命令表来源与计数（扫描表 / 内置表、缓存与失败状态）。 */
+      signPolicy: await describeSignPolicyStatus({ wrapperPath, pid }),
       /** 只展示同一模块的预热结果，不混入旧账号／安装版本。 */
       warmup: warmup?.wrapperPath === wrapperPath ? warmup : null,
       /** 本次运行里实际走过的签名路径（来自预热/自检）。 */
       supported: typeof platform.native.ntHelper.warmupSigner === 'function',
+      /** 新 native 扫描能力；缺失时命令表固定回落同端内置全表。 */
+      signListScanSupported: typeof platform.native.ntHelper.scanSignList === 'function',
     };
   }),
 
@@ -771,10 +778,14 @@ export const bootstrapRouter = router({
     const platform = requirePlatform();
     const result = await rescanSignerImpl();
     const wrapperPath = result?.wrapperPath ?? null;
+    const currentCtx = getAppContext();
+    const pid = currentCtx.services?.accountConfig.getRecord()?.qqPid ?? null;
     return {
       ...describeSignerCache(platform.appDataRoot(), wrapperPath, readQqVersion(wrapperPath)),
+      signPolicy: await describeSignPolicyStatus({ wrapperPath, pid }),
       warmup: result,
       supported: typeof platform.native.ntHelper.warmupSigner === 'function',
+      signListScanSupported: typeof platform.native.ntHelper.scanSignList === 'function',
     };
   }),
 

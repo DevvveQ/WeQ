@@ -169,6 +169,26 @@ export interface SignerRvas {
   describe?: string;
 }
 
+/** 统一签名目标；与 A/B 五端表及 `@weqbot/protocol` 的 `SignTarget` 对齐。 */
+export type SignScanTarget =
+  | 'win32-x64'
+  | 'darwin-x64'
+  | 'darwin-arm64'
+  | 'linux-x64'
+  | 'linux-arm64';
+
+/** `scanSignList` 的返回：只含签名命令元数据与摘要，不执行 wrapper。 */
+export interface SignListScanResult {
+  schemaVersion: number;
+  target: string;
+  wrapperSha256: string;
+  mode2: string[];
+  mode3: string[];
+  scannerVersion: string;
+  selfCheck: boolean;
+  elapsedMs: number;
+}
+
 /** 签名器自检结果，镜像 `nt_helper` 的 `SignCheckReport`。 */
 export interface SignCheckReport {
   /** 命中的切片描述，例如 `Mach-O 64 (x86-64)`。 */
@@ -1088,6 +1108,15 @@ export interface NtHelperBinding {
    * **可选**：老产物没有这个能力。
    */
   checkSigner?(wrapperPath: string, repeat?: number | null): SignCheckReport;
+  /**
+   * 异步只读扫描 `wrapper.node` 内的签名命令元数据（五端静态切片）。
+   *
+   * 不加载/执行目标文件，也不计算实际签名；失败时 reject，错误消息以
+   * `[UNSUPPORTED_TARGET]` / `[FILE_CHANGED]` / `[PARSE_FAILED]` /
+   * `[SELF_CHECK_FAILED]` 开头。**可选**：旧版 nt_helper 没有该导出，调用方
+   * 必须回退到同端内置完整表。
+   */
+  scanSignList?(wrapperPath: string, target: SignScanTarget | string): Promise<SignListScanResult>;
   /**
    * 预热签名器：在后台 dlopen `wrapper.node` 并把 sign core / VM 定位做完。
    *
