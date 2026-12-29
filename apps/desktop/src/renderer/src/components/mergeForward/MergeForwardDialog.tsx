@@ -19,6 +19,7 @@ import { ArrowLeft, Pencil, Save, Share2, X } from 'lucide-react';
 import { Modal } from '../Dialog';
 import { AvatarPicture } from '../AvatarPicture';
 import { useToast } from '../Toast.shared';
+import { APP_NAVIGATION } from '../../lib/appNavigation';
 import { isSingleColumnLayout } from '../../lib/responsiveLayout';
 import { runMergeForwardTask, type SendMergeForward } from './mergeForwardTask';
 import { accountBinding } from '../../lib/clientPreferences';
@@ -74,7 +75,7 @@ export function MergeForwardDialog({
     const menu = isSingleColumnLayout() ? '更多' : '菜单';
     pushToast({
       tone: 'success',
-      title: `已保存，请在「${menu} → 合成聊天记录 → 合成记录」中打开`,
+      title: `已保存，请在「${menu} → ${APP_NAVIGATION.composition.label} → 合成记录」中打开`,
     });
   }
 

@@ -88,7 +88,7 @@ try {
 async function checkMoreTools(page, { chrome, swipeBack, output, url }) {
   await page.goto(url);
   await page.waitForSelector('.weq-mobile-more');
-  const names = ['任务', '分析', '导出', '合成聊天记录'];
+  const names = ['任务', '分析', '导出', '合成'];
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 844 });
     for (const theme of ['light', 'dark']) {
