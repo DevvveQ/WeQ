@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { brotliCompressSync, constants } from 'node:zlib';
@@ -1450,5 +1450,55 @@ describe('CONTACT_HISTORY_CAPTURE 覆盖扩展与群成员入群方式缓存复�
     const hResume = await open({ minFreeBytesForCompaction: 0 }, abortRoot);
     expect((await hResume.status()).schemaVersion).toBe(2);
     expect((await hResume.status()).versions).toBe(1200);
+  });
+
+  it('已迁 V2 存在未 checkpoint 的 WAL 且缺失 -shm 时可自动恢复启动并保留 WAL 帧', async () => {
+    const h = await open();
+    await h.observe({
+      entity: 'friend:u_wal_rec',
+      category: 'profile',
+      source: 'local',
+      value: { nick: '已落盘' },
+      at: 100,
+    });
+    const root = h.root;
+    const dbPath = join(root, 'history.v2.sqlite');
+    await h.dispose();
+    opened.pop();
+
+    // 模拟异常掉电：在持有读快照下写入 WAL 帧，将未 checkpoint 的主文件与 -wal 一起快照到新目录（无 -shm）
+    const recoveredRoot = await mkdtemp(join(tmpdir(), 'weq-contact-wal-recover-'));
+    roots.push(recoveredRoot);
+    const writer = new DatabaseSync(dbPath);
+    const reader = new DatabaseSync(dbPath);
+    try {
+      reader.exec('BEGIN DEFERRED');
+      reader.prepare('SELECT COUNT(*) FROM versions').get();
+      writer
+        .prepare(
+          "INSERT INTO aliases(alias, entity) VALUES('friend:wal_recovery_alias', 'friend:u_wal_rec')",
+        )
+        .run();
+      await writeFile(join(recoveredRoot, 'history.v2.sqlite'), await readFile(dbPath));
+      const walBytes = await readFile(`${dbPath}-wal`);
+      expect(walBytes.length).toBeGreaterThan(0);
+      await writeFile(join(recoveredRoot, 'history.v2.sqlite-wal'), walBytes);
+    } finally {
+      reader.exec('ROLLBACK');
+      reader.close();
+      writer.close();
+    }
+
+    const recovered = await open(undefined, recoveredRoot);
+    expect((await recovered.status()).schemaVersion).toBe(2);
+    expect(
+      (
+        await recovered.latest({
+          entity: 'friend:wal_recovery_alias',
+          category: 'profile',
+          source: 'local',
+        })
+      )?.value,
+    ).toEqual({ nick: '已落盘' });
   });
 });

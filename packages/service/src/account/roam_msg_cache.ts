@@ -1814,8 +1814,40 @@ export class RoamMsgCacheDb {
       } catch {
         /* ignore */
       }
-      legacyDb = new DatabaseSync(legacyPath, { readOnly: true });
-      legacyDb.exec('PRAGMA busy_timeout = 3000; PRAGMA query_only = ON;');
+      const openLegacyRo = () => {
+        const handle = new DatabaseSync(legacyPath, { readOnly: true });
+        try {
+          handle.exec('PRAGMA busy_timeout = 3000; PRAGMA query_only = ON;');
+          handle.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get();
+          return handle;
+        } catch (err) {
+          try {
+            handle.close();
+          } catch {
+            /* ignore */
+          }
+          throw err;
+        }
+      };
+      try {
+        legacyDb = openLegacyRo();
+      } catch (err) {
+        const errcode = (err as { errcode?: unknown } | null)?.errcode;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (errcode !== 264 && !/SQLITE_READONLY_RECOVERY/i.test(msg)) throw err;
+        const rw = new DatabaseSync(legacyPath);
+        try {
+          rw.exec('PRAGMA busy_timeout = 3000;');
+          rw.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get();
+        } finally {
+          try {
+            rw.close();
+          } catch {
+            /* ignore */
+          }
+        }
+        legacyDb = openLegacyRo();
+      }
 
       tmpDb = new DatabaseSync(tmpPath);
       tmpDb.exec(`

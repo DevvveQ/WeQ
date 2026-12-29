@@ -3465,6 +3465,57 @@ export function contactHistoryWorker(
     return !cols.some((c) => c.name === 'id');
   }
 
+  function isV2Database(candidate: DatabaseInstance): boolean {
+    const cols = candidate.prepare('PRAGMA table_info(content)').all() as Array<{ name: string }>;
+    return cols.some((c) => c.name === 'id');
+  }
+
+  function isReadOnlyWalRecoveryError(err: unknown): boolean {
+    const errcode = (err as { errcode?: unknown } | null)?.errcode;
+    if (errcode === 264) return true;
+    const msg = err instanceof Error ? err.message : String(err);
+    return /SQLITE_READONLY_RECOVERY/i.test(msg);
+  }
+
+  /**
+   * WAL 模式库在异常退出或缺失 `-shm` 时，SQLite 只读打开可能触发 `SQLITE_READONLY_RECOVERY`（264）；
+   * 先以只读探测，仅命中该恢复错误时短暂读写打开让 SQLite 完成 WAL 恢复后再切回只读句柄。
+   */
+  function openReadOnlyRecoverable(filePath: string): DatabaseInstance {
+    const openRo = () => {
+      const handle = new DatabaseSync(filePath, { readOnly: true });
+      try {
+        handle.exec(`${defaultBusyTimeout}; PRAGMA query_only=ON;`);
+        handle.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get();
+        return handle;
+      } catch (err) {
+        try {
+          handle.close();
+        } catch {
+          // ignore
+        }
+        throw err;
+      }
+    };
+    try {
+      return openRo();
+    } catch (err) {
+      if (!isReadOnlyWalRecoveryError(err)) throw err;
+      const rw = new DatabaseSync(filePath);
+      try {
+        rw.exec(defaultBusyTimeout);
+        rw.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get();
+      } finally {
+        try {
+          rw.close();
+        } catch {
+          // ignore
+        }
+      }
+      return openRo();
+    }
+  }
+
   function readV1Blob(getV1Content: StatementInstance, hash: string): unknown {
     const row = getV1Content.get(hash) as { codec: number; data: Uint8Array } | undefined;
     if (!row?.data) throw new Error(`V1 历史内容缺失: ${hash}`);
@@ -4705,8 +4756,7 @@ export function contactHistoryWorker(
   }
 
   function openV1ReadOnly(sourcePath: string) {
-    db = new DatabaseSync(sourcePath, { readOnly: true });
-    db.exec(`${defaultBusyTimeout}; PRAGMA query_only=ON;`);
+    db = openReadOnlyRecoverable(sourcePath);
     v1Fallback = true;
     v1FallbackReadOnly = true;
     v1FallbackPath = sourcePath;
@@ -4714,9 +4764,19 @@ export function contactHistoryWorker(
 
   // 启动阶段只做轻量探测并以 V1 只读兜底立即就绪，不阻塞消息循环；真正迁移由 migrateV1 分片推进。
   if (existsSync(dbPath)) {
-    const probe = new DatabaseSync(dbPath, { readOnly: true });
-    probe.exec(`${defaultBusyTimeout}; PRAGMA query_only=ON;`);
-    if (isV1Database(probe)) {
+    const probe = openReadOnlyRecoverable(dbPath);
+    let isV1 = false;
+    try {
+      isV1 = isV1Database(probe);
+    } catch (err) {
+      try {
+        probe.close();
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+    if (isV1) {
       db = probe;
       v1Fallback = true;
       v1FallbackReadOnly = true;
@@ -4727,23 +4787,40 @@ export function contactHistoryWorker(
       openV2();
     }
   } else if (legacyPath !== dbPath && existsSync(legacyPath) && dbTotalBytes(legacyPath) > 0) {
-    const probe = new DatabaseSync(legacyPath, { readOnly: true });
-    probe.exec(`${defaultBusyTimeout}; PRAGMA query_only=ON;`);
-    if (isV1Database(probe)) {
+    const probe = openReadOnlyRecoverable(legacyPath);
+    let isV1 = false;
+    let isV2 = false;
+    try {
+      isV1 = isV1Database(probe);
+      if (!isV1) isV2 = isV2Database(probe);
+    } catch (err) {
+      try {
+        probe.close();
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+    if (isV1) {
       db = probe;
       v1Fallback = true;
       v1FallbackReadOnly = true;
       v1FallbackPath = legacyPath;
       pendingV1Migration = { sourcePath: legacyPath, migratingFromLegacyFile: true };
-    } else {
-      // 兼容早期过渡版本已在 `history.sqlite` 落盘的 V2 库：刷盘并原子改名至 `history.v2.sqlite`
+    } else if (isV2) {
+      // 兼容早期过渡版本已在 `history.sqlite` 落盘的 V2 库：刷盘并原子改名至 `history.v2.sqlite`；
+      // 若刷盘或改名失败必须暴露错误，绝不可静默新建空的 `history.v2.sqlite` 覆盖旧库入口。
       probe.close();
       const rwLegacy = new DatabaseSync(legacyPath);
       try {
         rwLegacy.exec(defaultBusyTimeout);
         checkpointTruncateStrict(rwLegacy, 'V2 文件迁移检查点');
       } finally {
-        rwLegacy.close();
+        try {
+          rwLegacy.close();
+        } catch {
+          // ignore
+        }
       }
       const parentDir = dirname(dbPath);
       fsyncFile(legacyPath);
@@ -4751,6 +4828,9 @@ export function contactHistoryWorker(
       unlinkQuiet(`${legacyPath}-wal`);
       unlinkQuiet(`${legacyPath}-shm`);
       fsyncDir(parentDir);
+      openV2();
+    } else {
+      probe.close();
       openV2();
     }
   } else {
@@ -4993,8 +5073,7 @@ export function contactHistoryWorker(
               if (!plan.migratingFromLegacyFile) {
                 ensureSamePathWritable(plan.sourcePath, 'v1-migration', beforeBytes);
               }
-              reader = new DatabaseSync(plan.sourcePath, { readOnly: true });
-              reader.exec(`${defaultBusyTimeout}; PRAGMA query_only=ON;`);
+              reader = openReadOnlyRecoverable(plan.sourcePath);
               await migrateV1FileToV2Async(
                 reader,
                 'v1-migration',
@@ -5119,8 +5198,7 @@ export function contactHistoryWorker(
                   if (sourcePath === dbPath) {
                     ensureSamePathWritable(sourcePath, 'reclaim', beforeBytes);
                   }
-                  reader = new DatabaseSync(sourcePath, { readOnly: true });
-                  reader.exec(`${defaultBusyTimeout}; PRAGMA query_only=ON;`);
+                  reader = openReadOnlyRecoverable(sourcePath);
                   await migrateV1FileToV2Async(
                     reader,
                     'reclaim',

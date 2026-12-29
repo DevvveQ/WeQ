@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, renameSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -120,8 +120,40 @@ export function migrateLegacySenderNameFileToV2(
   let expectedHistNames = 0;
 
   try {
-    legacyDb = new DatabaseSync(legacyPath, { readOnly: true });
-    legacyDb.exec('PRAGMA busy_timeout=5000; PRAGMA query_only=ON;');
+    const openLegacyRo = () => {
+      const handle = new DatabaseSync(legacyPath, { readOnly: true });
+      try {
+        handle.exec('PRAGMA busy_timeout=5000; PRAGMA query_only=ON;');
+        handle.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get();
+        return handle;
+      } catch (err) {
+        try {
+          handle.close();
+        } catch {
+          /* ignore */
+        }
+        throw err;
+      }
+    };
+    try {
+      legacyDb = openLegacyRo();
+    } catch (err) {
+      const errcode = (err as { errcode?: unknown } | null)?.errcode;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (errcode !== 264 && !/SQLITE_READONLY_RECOVERY/i.test(msg)) throw err;
+      const rw = new DatabaseSync(legacyPath);
+      try {
+        rw.exec('PRAGMA busy_timeout=5000;');
+        rw.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get();
+      } finally {
+        try {
+          rw.close();
+        } catch {
+          /* ignore */
+        }
+      }
+      legacyDb = openLegacyRo();
+    }
 
     tmpDb = new DatabaseSync(tmpPath);
     tmpDb.exec(`
@@ -623,8 +655,13 @@ export function migrateLegacySenderNameFileToV2(
     const parentDir = dirname(v2Path);
     fsyncFileSync(tmpPath);
     renameSync(tmpPath, v2Path);
-    removeSqliteFiles(`${tmpPath}-wal`);
-    removeSqliteFiles(`${tmpPath}-shm`);
+    for (const sidecar of [`${tmpPath}-wal`, `${tmpPath}-shm`]) {
+      try {
+        rmSync(sidecar, { force: true });
+      } catch {
+        /* ignore */
+      }
+    }
     fsyncDirSync(parentDir);
 
     let verified: DatabaseSync | undefined;
