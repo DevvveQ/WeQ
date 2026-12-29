@@ -2,13 +2,14 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { resolveDaemonPaths } from '../src/main/bot_runtime/paths';
 
 let root: string | undefined;
 afterEach(() => {
   if (root) rmSync(root, { recursive: true, force: true });
   root = undefined;
+  vi.unstubAllEnvs();
 });
 
 it('打包态只接受固定宿主，缺证明/入口直接报安装不完整', () => {
@@ -36,4 +37,20 @@ it('打包态只接受固定宿主，缺证明/入口直接报安装不完整', 
   expect(paths.nodeArgs).toEqual([]);
   expect(paths.entry).toBe(join(hostRoot, 'packages', 'node', 'src', 'daemon.mjs'));
   expect(paths.nativeDir).toBe(nativeDir);
+});
+
+it('内置 daemon 默认共享 platform.appDataRoot 缓存，支持带空格路径与不同账号', () => {
+  root = mkdtempSync(join(tmpdir(), 'weq-bot-paths-'));
+  const dataRoot = join(root, 'WeQ Data Root With Spaces');
+  vi.stubEnv('WEQ_DEV_DATA_ROOT', dataRoot);
+  const nativeDir = join(root, 'native', process.platform, process.arch);
+  mkdirSync(nativeDir, { recursive: true });
+  writeFileSync(join(nativeDir, 'nt_helper.node'), 'fixture');
+  const entry = join(root, 'daemon.mjs');
+  writeFileSync(entry, 'export {};\n');
+  const first = resolveDaemonPaths({ uin: '10002', entry, nativeDir });
+  const second = resolveDaemonPaths({ uin: '10003', entry, nativeDir });
+  expect(first.cacheDir).toBe(dataRoot);
+  expect(second.cacheDir).toBe(dataRoot);
+  expect(first.cacheDir).toBe(second.cacheDir);
 });

@@ -16,6 +16,7 @@ import { existsSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defaultControlSocketPath } from '@weqbot/control';
+import { weqAppDataRoot } from '@weq/platform';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PACKAGED_HOST_DIR = join('resources', 'weqbot');
@@ -36,6 +37,8 @@ export interface DaemonPaths {
   entry: string;
   /** native 目录（`<root>/<platform>/<arch>`）。 */
   nativeDir: string;
+  /** 与 WeQ 动态签名策略运行时共享的缓存根（platform.appDataRoot()）。 */
+  cacheDir?: string;
   /** 控制通道 socket。 */
   socketPath: string;
   /** 正式打包的固定宿主：spawn 时直接执行 node 且不追加 entry 参数。 */
@@ -51,6 +54,8 @@ export interface ResolveDaemonPathsOptions {
   nativeDir?: string;
   /** 覆盖 Electron resources 根（测试）。 */
   resourcesPath?: string;
+  /** 覆盖共享缓存根（测试）。 */
+  cacheDir?: string;
 }
 
 function isFile(path: string): boolean {
@@ -70,6 +75,7 @@ function isFile(path: string): boolean {
 export function resolveDaemonPaths(options: ResolveDaemonPathsOptions): DaemonPaths {
   const socketPath = options.socketPath ?? defaultControlSocketPath(options.uin);
   const nativeDir = options.nativeDir ?? resolveNativePlatformDir(options.resourcesPath);
+  const cacheDir = options.cacheDir ?? weqAppDataRoot();
 
   if (options.entry) {
     return {
@@ -77,6 +83,7 @@ export function resolveDaemonPaths(options: ResolveDaemonPathsOptions): DaemonPa
       nodeArgs: options.entry.endsWith('.ts') ? ['--import', 'tsx'] : [],
       entry: options.entry,
       nativeDir,
+      cacheDir,
       socketPath,
     };
   }
@@ -93,13 +100,13 @@ export function resolveDaemonPaths(options: ResolveDaemonPathsOptions): DaemonPa
         `固定 WeqBot daemon 宿主不完整：需要 ${host}、${proof} 与 ${entry}；请重新安装完整安装包。`,
       );
     }
-    return { node: host, nodeArgs: [], entry, nativeDir, socketPath, fixedHost: true };
+    return { node: host, nodeArgs: [], entry, nativeDir, cacheDir, socketPath, fixedHost: true };
   }
 
   /** 构建好的单文件产物：dev 在仓库的 `resources/`。 */
   const bundled = (candidate: string): DaemonPaths | null =>
     existsSync(candidate)
-      ? { node: process.execPath, nodeArgs: [], entry: candidate, nativeDir, socketPath }
+      ? { node: process.execPath, nodeArgs: [], entry: candidate, nativeDir, cacheDir, socketPath }
       : null;
 
   if (packaged) {
@@ -121,6 +128,7 @@ export function resolveDaemonPaths(options: ResolveDaemonPathsOptions): DaemonPa
         nodeArgs: ['--import', 'tsx'],
         entry: candidate,
         nativeDir,
+        cacheDir,
         socketPath,
       };
     }

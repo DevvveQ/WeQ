@@ -386,15 +386,16 @@ it('独立模式旧 daemon 不自动重启，保留在线会话', async () => {
   }
 });
 
-it('固定宿主模式直接执行宿主且不继承 Node/native 覆盖环境', async () => {
+it('固定宿主模式直接执行宿主且不继承 Node/native 覆盖环境，并传递共享缓存目录', async () => {
   if (process.platform === 'win32') return;
   const launcher = join(dir, 'weq-bot');
   const envLog = join(dir, 'fixed-host-env.json');
+  const cacheDir = join(dir, 'WeQ Cache With Spaces');
   await writeFile(
     launcher,
     `#!/bin/sh\n` +
       `${JSON.stringify(process.execPath)} --import tsx -e ` +
-      `"require('node:fs').writeFileSync(process.argv[1], JSON.stringify({args:process.argv.slice(2),native:process.env.WEQBOT_NATIVE_DIR||null,electron:process.env.ELECTRON_RUN_AS_NODE||null,nodeOptions:process.env.NODE_OPTIONS||null}))" ` +
+      `"require('node:fs').writeFileSync(process.argv[1], JSON.stringify({args:process.argv.slice(2),native:process.env.WEQBOT_NATIVE_DIR||null,electron:process.env.ELECTRON_RUN_AS_NODE||null,nodeOptions:process.env.NODE_OPTIONS||null,cache:process.env.WEQBOT_CACHE_DIR||null}))" ` +
       `${JSON.stringify(envLog)} "$@"\n` +
       `exec ${JSON.stringify(process.execPath)} --import tsx ${JSON.stringify(FAKE_DAEMON)} "$@"\n`,
   );
@@ -407,6 +408,7 @@ it('固定宿主模式直接执行宿主且不继承 Node/native 覆盖环境', 
       nodeArgs: [],
       entry: dummyEntry,
       nativeDir: dir,
+      cacheDir,
       socketPath: socketOf(uin),
       fixedHost: true,
     }),
@@ -420,9 +422,44 @@ it('固定宿主模式直接执行宿主且不继承 Node/native 覆盖环境', 
     expect(logged.native).toBeNull();
     expect(logged.electron).toBeNull();
     expect(logged.nodeOptions).toBeNull();
+    expect(logged.cache).toBe(cacheDir);
     await fixed.shutdown('10002', 'test');
   } finally {
     fixed.disconnectAll();
+  }
+});
+
+it('dev 入口同样显式传递 WEQBOT_CACHE_DIR 并保留原 Node 环境', async () => {
+  const entry = join(dir, 'dev-env-entry.mjs');
+  const envLog = join(dir, 'dev-env.json');
+  const cacheDir = join(dir, 'Dev Cache With Spaces');
+  const fakeUrl = new URL('./fixtures/fake-weqbot-daemon.mjs', import.meta.url).href;
+  await writeFile(
+    entry,
+    `import { writeFileSync } from 'node:fs';\n` +
+      `writeFileSync(${JSON.stringify(envLog)}, JSON.stringify({cache:process.env.WEQBOT_CACHE_DIR||null,native:process.env.WEQBOT_NATIVE_DIR||null,electron:process.env.ELECTRON_RUN_AS_NODE||null,nodeOptions:process.env.NODE_OPTIONS||null}));\n` +
+      `await import(${JSON.stringify(fakeUrl)});\n`,
+  );
+  const dev = new BotRuntime({
+    resolvePaths: ({ uin }) => ({
+      node: process.execPath,
+      nodeArgs: ['--import', 'tsx'],
+      entry,
+      nativeDir: dir,
+      cacheDir,
+      socketPath: socketOf(uin),
+    }),
+    connectTimeoutMs: 15_000,
+  });
+  try {
+    await dev.ensure('10002');
+    const logged = JSON.parse(await readFile(envLog, 'utf8'));
+    expect(logged.cache).toBe(cacheDir);
+    expect(logged.native).toBe(dir);
+    expect(logged.electron).toBe('1');
+    await dev.shutdown('10002', 'test');
+  } finally {
+    dev.disconnectAll();
   }
 });
 

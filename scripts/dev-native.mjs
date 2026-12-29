@@ -262,6 +262,8 @@ function repoDaemonEntries(repoRoots) {
     join(dir, 'resources/weqbot/weqbot-daemon.mjs'),
     join(dir, 'resources/weqbot/weq-bot.exe'),
     join(dir, 'resources/weqbot/weq-bot'),
+    join(dir, 'resources/resources/weqbot/weq-bot.exe'),
+    join(dir, 'resources/resources/weqbot/weq-bot'),
     join(dir, 'vendor/weqbot/packages/node/src/daemon-entry.ts'),
   ]);
 }

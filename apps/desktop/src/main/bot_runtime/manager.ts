@@ -22,6 +22,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, existsSync, lstatSync, openSync, readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { weqAppDataRoot } from '@weq/platform';
 import { getLogDir, getLogger, OperationError } from '@weq/service';
 import {
   connectControlSocket,
@@ -464,9 +465,13 @@ export class BotRuntime {
     const args = paths.fixedHost
       ? ['--serve', '--account', uin, '--socket', paths.socketPath]
       : [...paths.nodeArgs, paths.entry, '--serve', '--account', uin, '--socket', paths.socketPath];
+    const cacheDir = paths.cacheDir ?? weqAppDataRoot();
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       WEQBOT_NATIVE_DIR: paths.nativeDir,
+      // 与 WeQ 动态签名策略 runtime 的 appDataRoot 共用 sign-policy-cache.json；
+      // 独立安装直接运行时仍由 WeqBot 使用自己的 ~/.weqbot/cache 默认值。
+      WEQBOT_CACHE_DIR: cacheDir,
       // Electron 里 `process.execPath` 是 GUI 程序；daemon 要当 Node 跑。
       // 固定宿主自身校验证明并设置 native 目录，不继承父进程环境覆盖。
       ELECTRON_RUN_AS_NODE: '1',
@@ -490,6 +495,7 @@ export class BotRuntime {
       socket: paths.socketPath,
       nativeDir: paths.nativeDir,
       ...(paths.fixedHost ? { fixedHost: true } : {}),
+      ...(cacheDir ? { cacheDir } : {}),
       ...(logPath && output !== undefined ? { logPath } : {}),
     });
     let child: ChildProcess;

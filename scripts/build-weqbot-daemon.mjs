@@ -125,6 +125,10 @@ export async function buildWeqbotHost({
   pinFile = resolve(root, 'native', 'pinned.json'),
   webuiDist,
   skipExecutable = false,
+  seaNode,
+  hostPublicKeys,
+  manifestRootPubkey,
+  allowUnsealedHost = false,
 } = {}) {
   const hostKeys = JSON.parse(
     await readFile(join(vendorRoot, 'packages', 'node', 'src', 'host-keys.json'), 'utf8'),
@@ -144,8 +148,10 @@ export async function buildWeqbotHost({
     logLevel: 'warning',
     define: {
       'process.env.WEQBOT_VERSION': JSON.stringify(resolvedVersion),
-      __WEQBOT_MANIFEST_ROOT_PUBKEY__: JSON.stringify(hostKeys.manifestRootPubkey),
-      __WEQBOT_ALLOW_UNSEALED_HOST__: 'false',
+      __WEQBOT_MANIFEST_ROOT_PUBKEY__: JSON.stringify(
+        manifestRootPubkey ?? hostKeys.manifestRootPubkey,
+      ),
+      __WEQBOT_ALLOW_UNSEALED_HOST__: String(Boolean(allowUnsealedHost)),
     },
     banner: {
       js: "import { createRequire as __weqbotCreateRequire } from 'node:module'; const require = __weqbotCreateRequire(import.meta.url);",
@@ -188,10 +194,11 @@ export async function buildWeqbotHost({
     markerFile,
     pinFile,
     layout,
-    hostPublicKeys: hostKeys.hostPublicKeys,
-    manifestRootPubkey: hostKeys.manifestRootPubkey,
-    allowUnsealedHost: false,
+    hostPublicKeys: hostPublicKeys ?? hostKeys.hostPublicKeys,
+    manifestRootPubkey: manifestRootPubkey ?? hostKeys.manifestRootPubkey,
+    allowUnsealedHost,
     ...(skipExecutable ? { skipExecutable: true } : {}),
+    ...(seaNode ? { seaNode } : {}),
   });
   return {
     ...result,
