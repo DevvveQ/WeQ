@@ -3,16 +3,23 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ExportSavePolicy, ReportPageManifest } from '@weq/service';
 import { EndPage } from '../src/renderer/src/views/annual-report/pages/EndPage';
+import { QzoneShareLightbox } from '../src/renderer/src/views/annual-report/QzoneShareLightbox';
+import type { ExportSlide } from '../src/renderer/src/views/annual-report/exportHtml';
 import { annualReportExportOutput } from '../src/shared/annual_report_export';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+
 const state = vi.hoisted(() => ({
   year: 2025,
   web: false,
   accountGateway: false,
   albumAccess: vi.fn(async () => ({ qqOnline: false })),
   configId: 'source-a',
-  slides: [] as unknown[],
+  slides: [] as ExportSlide[],
+  reportFontId: 0,
+  deckSummary: undefined as
+    | { total: number; ready: number; pending: number; failed: number }
+    | undefined,
   scope: { expectedAccountUin: '10001', expectedAccountConfigId: 'source-a' },
   overlay: { current: null as HTMLDivElement | null },
   prepare: vi.fn(
@@ -24,8 +31,18 @@ const state = vi.hoisted(() => ({
   html: vi.fn(async (_input: unknown): Promise<string | null> => 'html-task'),
   pdf: vi.fn(async (_input: unknown): Promise<string | null> => 'pdf-task'),
   png: vi.fn(async (_input: unknown): Promise<string | null> => 'png-task'),
+  shareQzone: vi.fn(async (_input: unknown) => ({ taskId: 'share-task' })),
   preload: vi.fn(
-    async (_slides: unknown[], _resolve: (url: string) => Promise<string | null>) => {},
+    async (
+      _slides: unknown[],
+      _resolve: (url: string) => Promise<string | null>,
+      _isCurrent?: () => boolean,
+      _options?: unknown,
+    ) => new Map<string, string>(),
+  ),
+  buildHtml: vi.fn(
+    (year: number, _slides?: unknown, _assets?: unknown, _options?: unknown) =>
+      `<html>report-${year}</html>`,
   ),
   toast: vi.fn(),
 }));
@@ -43,6 +60,16 @@ vi.mock('../src/renderer/src/lib/accountGateway', () => ({
   get isAccountGateway() {
     return state.accountGateway;
   },
+}));
+vi.mock('../src/renderer/src/lib/clientPreferences', async (original) => ({
+  ...(await original<typeof import('../src/renderer/src/lib/clientPreferences')>()),
+  accountBinding: () => ({
+    expectedAccountUin: '10001',
+    expectedAccountConfigId: state.configId,
+  }),
+}));
+vi.mock('../src/renderer/src/views/annual-report/useSelfFace', () => ({
+  useSelfFace: () => ({ avatarUrl: '', pendantUrl: '', nick: '测试用户' }),
 }));
 vi.mock('../src/renderer/src/hooks/useExportSavePolicy', () => ({
   useExportSavePolicy: () => {
@@ -62,11 +89,13 @@ vi.mock('../src/renderer/src/views/annual-report/reportContext', () => ({
     slides: state.slides,
     readScope: state.scope,
     overlayHostRef: state.overlay,
+    reportFontId: state.reportFontId,
+    deckSummary: state.deckSummary,
   }),
 }));
 vi.mock('../src/renderer/src/views/annual-report/exportHtml', () => ({
   preloadReportAssets: state.preload,
-  buildReportHtml: (year: number) => `<html>report-${year}</html>`,
+  buildReportHtml: state.buildHtml,
 }));
 vi.mock('../src/renderer/src/components/Toast', () => ({
   useToastApi: () => ({ push: state.toast }),
@@ -84,6 +113,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
         exportHtml: { mutate: state.html },
         exportPdf: { mutate: state.pdf },
         exportLongImage: { mutate: state.png },
+        shareQzone: { mutate: state.shareQzone },
       },
     },
   },
@@ -98,6 +128,21 @@ const page: ReportPageManifest = {
   category: 'end',
   enabledByDefault: true,
 };
+function makeSlide(id: string, title: string, data: unknown = {}): ExportSlide {
+  return {
+    page: {
+      id,
+      title,
+      description: `${title}摘要`,
+      order: 1,
+      version: '1',
+      apiVersion: 1,
+      category: id.toUpperCase(),
+      enabledByDefault: true,
+    },
+    data,
+  };
+}
 const cleanup: Array<() => void> = [];
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -106,12 +151,17 @@ beforeEach(() => {
   state.accountGateway = false;
   state.albumAccess.mockReset().mockResolvedValue({ qqOnline: false });
   state.configId = 'source-a';
+  state.slides = [];
+  state.reportFontId = 0;
+  state.deckSummary = undefined;
   state.prepare.mockReset().mockResolvedValue({ mode: 'before', directory: '/fixture/export' });
   state.html.mockClear();
   state.pdf.mockClear();
   state.png.mockClear();
+  state.shareQzone.mockClear();
   state.toast.mockClear();
-  state.preload.mockReset().mockResolvedValue();
+  state.preload.mockReset().mockResolvedValue(new Map());
+  state.buildHtml.mockClear();
 });
 afterEach(() => {
   for (const fn of cleanup.splice(0)) fn();
@@ -164,7 +214,7 @@ it.each([
   ['HTML', 'html'],
   ['PDF', 'pdf'],
   ['长图', 'png'],
-] as const)('%s 使用真实单文件形态与公共保存，排队不冒称已导出', async (label, format) => {
+] as const)('%s 使用真实单文件形态与公共保存，提交后给非阻塞任务提示', async (label, format) => {
   const view = await mount();
   await exportClick(view.host, label);
   const output = annualReportExportOutput(2025, format);
@@ -179,7 +229,13 @@ it.each([
     html: '<html>report-2025</html>',
     savePolicy: { mode: 'before', directory: '/fixture/export' },
   });
-  expect(state.toast).not.toHaveBeenCalled();
+  expect(state.toast).toHaveBeenCalledWith(
+    expect.objectContaining({
+      tone: 'info',
+      title: `已提交 ${label} 导出任务`,
+      action: expect.objectContaining({ label: '查看任务' }),
+    }),
+  );
 });
 it('报告只保留保存按钮，取消位置选择不创建任务', async () => {
   const view = await mount();
@@ -205,13 +261,13 @@ it('准备位置期间切换来源，不提交旧报告，也不把晚到结果�
 it('观看结尾页不读导出图片，换年份后丢弃正在准备的旧导出', async () => {
   const view = await mount();
   expect(state.preload).not.toHaveBeenCalled();
-  const oldExport = Promise.withResolvers<void>();
+  const oldExport = Promise.withResolvers<Map<string, string>>();
   state.preload.mockReturnValueOnce(oldExport.promise);
   await exportClick(view.host, 'HTML');
   expect(state.preload).toHaveBeenCalledOnce();
   state.year = 2024;
   await view.render();
-  await act(async () => oldExport.resolve());
+  await act(async () => oldExport.resolve(new Map()));
   expect(state.html).not.toHaveBeenCalled();
   await exportClick(view.host, 'HTML');
   expect(state.html).toHaveBeenCalledWith(
@@ -269,4 +325,141 @@ it('末页内容过高时优先保留原生滚动，到边缘后再交给报告�
     .querySelector('.weq-end')!
     .dispatchEvent(new WheelEvent('wheel', { deltaY: 20, bubbles: true, cancelable: true }));
   expect(stage).toHaveBeenCalledOnce();
+});
+
+it('历史以来（year=0）使用自然中文文案，且透传 reportFontId 与超长图轻提示', async () => {
+  state.year = 0;
+  state.reportFontId = 55;
+  state.slides = Array.from({ length: 14 }, (_, i) => makeSlide(`p${i}`, `第${i + 1}页`));
+  const view = await mount();
+  expect(view.host.querySelector('.weq-end-take-label')?.textContent).toBe('把这份历史回忆带走');
+  await exportClick(view.host, '长图');
+  expect(state.preload).toHaveBeenCalledWith(
+    expect.any(Array),
+    expect.any(Function),
+    expect.any(Function),
+    expect.objectContaining({ reportFontId: 55 }),
+  );
+  expect(state.buildHtml).toHaveBeenCalledWith(
+    0,
+    expect.any(Array),
+    expect.any(Map),
+    expect.objectContaining({ reportFontId: 55 }),
+  );
+  expect(state.toast).toHaveBeenCalledWith(
+    expect.objectContaining({
+      tone: 'info',
+      summary: expect.stringContaining('预计高约'),
+    }),
+  );
+});
+
+it('报告未全部就绪时先弹明确确认，点再等等不导出，点仍要导出再继续', async () => {
+  state.deckSummary = { total: 16, ready: 3, pending: 10, failed: 3 };
+  const view = await mount();
+  expect(view.host.querySelector('.weq-end-deck-notice')?.textContent).toContain('3 / 16');
+  await exportClick(view.host, 'PDF');
+  expect(state.prepare).not.toHaveBeenCalled();
+  const dialog = document.querySelector('.weq-end-incomplete-dialog');
+  expect(dialog?.textContent).toContain('报告尚未全部就绪');
+  expect(dialog?.textContent).toContain('3 / 16');
+
+  const cancelBtn = [
+    ...document.querySelectorAll<HTMLButtonElement>('.weq-end-incomplete-actions button'),
+  ].find((btn) => btn.textContent === '再等等')!;
+  await act(async () => cancelBtn.click());
+  expect(state.pdf).not.toHaveBeenCalled();
+
+  await exportClick(view.host, 'PDF');
+  const confirmBtn = [
+    ...document.querySelectorAll<HTMLButtonElement>('.weq-end-incomplete-actions button'),
+  ].find((btn) => btn.textContent === '仍要导出')!;
+  await act(async () => confirmBtn.click());
+  expect(state.pdf).toHaveBeenCalledOnce();
+});
+
+it('QzoneShareLightbox：默认仅自己可见、排除 end、实时同步新页、可视化九宫格、继承自定义字体与 WeQ 文案', async () => {
+  state.reportFontId = 88;
+  state.deckSummary = { total: 16, ready: 2, pending: 14, failed: 0 };
+  const initialSlides: ExportSlide[] = [
+    makeSlide('overview', '年度总览', {
+      year: 2026,
+      totalSent: 12345,
+      c2cSent: 7000,
+      groupSent: 5345,
+    }),
+    makeSlide('end', '结尾', { year: 2026 }),
+  ];
+  const onClose = vi.fn();
+  const getHtml = vi.fn(async () => '<html>share</html>');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  cleanup.push(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  await act(async () =>
+    root.render(h(QzoneShareLightbox, { year: 2026, slides: initialSlides, getHtml, onClose })),
+  );
+
+  // 非全屏挂在 body 时继承自定义字体上下文
+  const scrim = document.querySelector<HTMLElement>('.weq-qzshare-scrim')!;
+  expect(scrim.dataset.reportFont).toBe('yes');
+  expect(scrim.style.getPropertyValue('--rp-serif')).toContain('weq-report-dress-88');
+
+  // 未全就绪提醒
+  expect(document.querySelector('.weq-qzshare-notice')?.textContent).toContain('2 / 16');
+
+  // 默认文案统一 WeQ 大小写
+  const textarea = document.querySelector<HTMLTextAreaElement>('.weq-qzshare-text')!;
+  expect(textarea.value).toContain('WeQ');
+  expect(textarea.value).not.toContain('WEQ');
+
+  // 默认权限为「仅自己可见」（ugcRight = 64）
+  const activeRight = document.querySelector<HTMLButtonElement>('.weq-qzshare-right.is-active');
+  expect(activeRight?.textContent).toContain('仅自己可见');
+
+  // 默认勾选排除 end 页，且九宫格呈现真实页面缩略图（含页名与主数据）
+  const filledCells = document.querySelectorAll('.weq-qzshare-grid-cell.is-filled');
+  expect(filledCells.length).toBe(1);
+  expect(filledCells[0]?.textContent).toContain('年度总览');
+  expect(filledCells[0]?.textContent).toContain('12,345');
+
+  // 实时同步新就绪页面：自动补选非 end 页
+  const updatedSlides: ExportSlide[] = [
+    ...initialSlides.slice(0, 1),
+    makeSlide('rhythm', '我的作息', {
+      year: 2026,
+      label: { word: '夜猫子' },
+      peakHour: 23,
+      hourly: [1, 2, 3],
+    }),
+    initialSlides[1]!,
+  ];
+  await act(async () =>
+    root.render(h(QzoneShareLightbox, { year: 2026, slides: updatedSlides, getHtml, onClose })),
+  );
+  const syncedCells = document.querySelectorAll('.weq-qzshare-grid-cell.is-filled');
+  expect(syncedCells.length).toBe(2);
+  expect(syncedCells[1]?.textContent).toContain('夜猫子');
+
+  // 提交发表：立即给 Toast「已提交到任务列表」且传递 ugcRight = 64 与同步后的索引 [0, 1]
+  const sendBtn = document.querySelector<HTMLButtonElement>('.weq-qzshare-send')!;
+  await act(async () => sendBtn.click());
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(state.toast).toHaveBeenCalledWith(
+    expect.objectContaining({
+      tone: 'info',
+      title: '已提交到任务列表',
+    }),
+  );
+  expect(state.shareQzone).toHaveBeenCalledWith(
+    expect.objectContaining({
+      ugcRight: 64,
+      slideIndexes: [0, 1],
+      content: expect.stringContaining('WeQ'),
+    }),
+  );
 });

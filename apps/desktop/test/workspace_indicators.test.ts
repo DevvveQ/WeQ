@@ -100,4 +100,21 @@ describe('工作菜单状态汇总', () => {
     expect(workspaceIndicator(0, 0)).toBeNull();
     expect(summarizeWorkspaceTasks({})).toMatchObject({ running: 0, finished: 0, failed: 0 });
   });
+
+  it('年度报告单文件导出不自动弹起全屏任务弹窗，由非阻塞提示承接', () => {
+    const summary = summarizeWorkspaceTasks({
+      exports: [
+        {
+          id: 'report-1',
+          status: 'running',
+          resource: {
+            kind: 'annual-report',
+            name: 'QQ年度报告_2026',
+            output: { kind: 'file', name: 'QQ年度报告_2026', extension: 'pdf' },
+          },
+        },
+      ],
+    });
+    expect(summary.items[0]?.autoOpenTaskList).toBe(false);
+  });
 });

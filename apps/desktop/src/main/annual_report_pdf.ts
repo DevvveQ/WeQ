@@ -34,9 +34,24 @@ export async function renderPdfFromHtml(html: string): Promise<Buffer> {
     const loaded = loadIsolatedHtml(win, html, { offline: true });
     await Promise.race([loaded, new Promise((resolve) => setTimeout(resolve, 8000))]);
     if (win.isDestroyed()) throw new Error('窗口已销毁');
-    // 等字体/布局落定，避免首帧缺字。
+    // 等字体与内联图片落定，避免首帧缺字或头像/气泡空白。
     await win.webContents
-      .executeJavaScript('document.fonts.ready.then(() => true)')
+      .executeJavaScript(
+        `Promise.race([
+          Promise.all([
+            document.fonts.ready,
+            Promise.all(Array.from(document.images).map(function (img) {
+              return img.complete
+                ? true
+                : new Promise(function (r) {
+                    img.addEventListener('load', r, { once: true });
+                    img.addEventListener('error', r, { once: true });
+                  });
+            })),
+          ]),
+          new Promise(function (r) { setTimeout(r, 5000); }),
+        ]).then(function () { return true; })`,
+      )
       .catch(() => true);
     const pdf = await win.webContents.printToPDF({
       printBackground: true,
