@@ -471,11 +471,17 @@ import {
   SpecialConversationPreview,
   GroupProfileDialog,
   GroupTodos,
+  MutualMarkDialog,
 } from '../components/lazyMainPanels';
 import { HistoryTaskResult } from '../components/contactProfile/PersonHistory';
 import type { CalendarPreviewContext } from '../components/CalendarDayPreview.shared';
 import { GroupAlbumCardNavigationProvider } from '../components/GroupAlbumCardNavigation';
 import type { GroupBulletinWire } from '../components/GroupAnnouncementsDialog';
+import {
+  GrayTipLinkNavigationContext,
+  type GrayTipEssenceTarget,
+  type GrayTipMutualMarkTarget,
+} from '../lib/grayTipLinkNavigation';
 import {
   GroupNoticeCardNavigationContext,
   type GroupNoticeCardTarget,
@@ -2153,6 +2159,13 @@ function MainWorkspace(): ReactElement {
     anchor: HTMLElement;
     ownerKey: string;
     noticeId?: string;
+    initialMsgSeq?: number;
+  } | null>(null);
+  const [mutualMarkDialog, setMutualMarkDialog] = useState<{
+    uin: string;
+    name: string;
+    markId?: string;
+    ownerKey: string;
   } | null>(null);
   const toggleGroupSidebarPopover = useCallback(
     (
@@ -3834,11 +3847,69 @@ function MainWorkspace(): ReactElement {
       });
     },
   );
+  const openGrayTipEssence = useStableCallback(
+    ({ groupCode, seq }: GrayTipEssenceTarget, anchor: HTMLElement) => {
+      if (!messagesTabActive || !messageScope || selectedUid !== groupCode) return false;
+      const groupName =
+        selectedConversation?.type === 'group' && selectedConversation.id === groupCode
+          ? displayGroupName(selectedConversation.group, groupCode)
+          : groupNameByCode.get(groupCode) || groupCode;
+      const parsedSeq = seq ? Number(seq) : undefined;
+      const initialMsgSeq =
+        parsedSeq !== undefined && Number.isSafeInteger(parsedSeq) && parsedSeq > 0
+          ? parsedSeq
+          : undefined;
+      setGroupSidebarPopover({
+        kind: 'essence',
+        groupCode,
+        groupName,
+        conversationId: selectedUid,
+        anchor,
+        ownerKey: messageScope,
+        initialMsgSeq,
+      });
+      return true;
+    },
+  );
+  const openGrayTipMutualMark = useStableCallback(
+    ({ uin, name, markId }: GrayTipMutualMarkTarget) => {
+      if (!messageScope || !openedUin) return false;
+      const resolvedName =
+        name?.trim() ||
+        previewDisplayNames.get(uin) ||
+        profileContacts.find(
+          (person) => person.identityLabel === 'QQ' && person.identityValue === uin,
+        )?.displayName ||
+        uin;
+      setMutualMarkDialog({
+        uin,
+        name: resolvedName,
+        markId,
+        ownerKey: messageScope,
+      });
+      return true;
+    },
+  );
+  const grayTipLinkNavigation = useMemo(
+    () =>
+      messageScope
+        ? {
+            openGroupEssence: messagesTabActive ? openGrayTipEssence : undefined,
+            openMutualMark: openedUin ? openGrayTipMutualMark : undefined,
+          }
+        : null,
+    [messageScope, messagesTabActive, openedUin, openGrayTipEssence, openGrayTipMutualMark],
+  );
   useEffect(() => {
     if (!messagesTabActive || (deletedConv && deletedConv.id !== selectedUid)) deletions.close();
     if (!messagesTabActive || (recalledConv && recalledConv.id !== selectedUid))
       recalls.close('conversation');
   }, [messagesTabActive, selectedUid, deletedConv, recalledConv, deletions.close, recalls.close]);
+  useEffect(() => {
+    setMutualMarkDialog((current) =>
+      current && current.ownerKey !== messageScope ? null : current,
+    );
+  }, [messageScope]);
   useEffect(() => {
     setGroupSidebarPopover((current) =>
       current &&
@@ -15285,6 +15356,7 @@ function MainWorkspace(): ReactElement {
               anchor={essenceDialog.anchor}
               groupCode={essenceDialog.groupCode}
               groupName={groupNameByCode.get(essenceDialog.groupCode) || essenceDialog.groupName}
+              initialMsgSeq={essenceDialog.initialMsgSeq}
               essenceMessages={(() => {
                 const essence = (
                   selectedUid === essenceDialog.groupCode ? (groupEssence.data ?? []) : []
@@ -15315,6 +15387,14 @@ function MainWorkspace(): ReactElement {
                 }
                 jumpToSeq({ seq });
               }}
+            />
+          ) : null}
+          {mutualMarkDialog && mutualMarkDialog.ownerKey === messageScope ? (
+            <MutualMarkDialog
+              uin={mutualMarkDialog.uin}
+              name={mutualMarkDialog.name}
+              initialMarkId={mutualMarkDialog.markId}
+              onClose={() => setMutualMarkDialog(null)}
             />
           ) : null}
           {numberGroupCard && numberGroupCard.accountUin === openedUin ? (
@@ -16410,10 +16490,12 @@ function MainWorkspace(): ReactElement {
                   messagesTabActive && selectedUid && messageScope ? openGroupNoticeCard : null
                 }
               >
-                <CalendarPreviewContextProvider.Provider value={calendarPreviewContext}>
-                  {workspace}
-                  <PhoneBackupWindowHost onOpenRecord={openPhoneBackupRecord} />
-                </CalendarPreviewContextProvider.Provider>
+                <GrayTipLinkNavigationContext.Provider value={grayTipLinkNavigation}>
+                  <CalendarPreviewContextProvider.Provider value={calendarPreviewContext}>
+                    {workspace}
+                    <PhoneBackupWindowHost onOpenRecord={openPhoneBackupRecord} />
+                  </CalendarPreviewContextProvider.Provider>
+                </GrayTipLinkNavigationContext.Provider>
               </GroupNoticeCardNavigationContext.Provider>
             </GroupHistoryNavigationContext.Provider>
           </FileTransferTipScopeContext.Provider>

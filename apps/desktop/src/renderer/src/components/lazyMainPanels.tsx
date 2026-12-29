@@ -860,3 +860,14 @@ export const ConversationOverviewCalendar = lazyPanel<
     className: 'weq-overview-calendar-modal',
   }),
 );
+export const MutualMarkDialog = lazyPanel<
+  ComponentProps<typeof import('./MutualMarkDialog').MutualMarkDialog>
+>(
+  () => import('./MutualMarkDialog').then((m) => ({ default: m.MutualMarkDialog })),
+  surfaceLoading('互动标识', {
+    presentation: 'popover',
+    width: 560,
+    minHeight: 280,
+    className: 'weq-mutual-layer',
+  }),
+);

@@ -7,7 +7,12 @@
   font: inherit;
   vertical-align: baseline;
   overflow-wrap: anywhere;
+  text-decoration: none;
   cursor: pointer;
+}
+
+a.weq-graytip-message-link:visited {
+  color: var(--weq-accent-ink, var(--weq-fg-primary));
 }
 
 .weq-graytip-message-link:hover {
