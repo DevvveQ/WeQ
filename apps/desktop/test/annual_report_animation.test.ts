@@ -69,6 +69,13 @@ const echoManifest: ReportPageManifest = {
 
 const deckMock = vi.hoisted(() => ({
   pages: [] as ReportPageManifest[],
+  manifestOverride: null as
+    | ((input: { year?: number }) => {
+        data?: { year: number; availableYears: number[]; pages: ReportPageManifest[] };
+        isLoading?: boolean;
+        isFetching?: boolean;
+      })
+    | null,
   query: vi.fn<(_input: { year: number; pageId: string }) => Promise<unknown>>(),
 }));
 
@@ -77,9 +84,15 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
     account: {
       annualReport: {
         getManifest: {
-          useQuery: ({ year = 2025 }: { year?: number }) => ({
-            data: { year, availableYears: [2025], pages: deckMock.pages },
-          }),
+          useQuery: (input: { year?: number }) => {
+            if (deckMock.manifestOverride) return deckMock.manifestOverride(input);
+            const year = input.year ?? 2025;
+            return {
+              data: { year, availableYears: [2024, 2025], pages: deckMock.pages },
+              isLoading: false,
+              isFetching: false,
+            };
+          },
         },
       },
     },
@@ -138,6 +151,7 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('localStorage', new Storage());
   installMatchMedia(false);
+  deckMock.manifestOverride = null;
   deckMock.pages = [overviewManifest, echoManifest];
   deckMock.query.mockImplementation(async ({ pageId }) => {
     if (pageId === 'overview') return { status: 'ok', data: overviewData };
@@ -392,4 +406,219 @@ it('静态导出 HTML 直接渲染完整终值，不依赖滚轮动画也不卡�
   expect(html).toContain('1,234');
   expect(html).toContain('<b>42</b>');
   expect(html).not.toContain('weq-od-reel');
+});
+
+it('两张未就绪状态页之间切页后，360ms 到期、旧页后台完成或当前页就绪都不撤掉 is-instant-status 也不复现退场页', async () => {
+  vi.useFakeTimers();
+  let resolveOverview!: (value: unknown) => void;
+  let resolveEcho!: (value: unknown) => void;
+  deckMock.query.mockImplementation(({ pageId }) => {
+    if (pageId === 'overview') {
+      return new Promise((resolve) => {
+        resolveOverview = resolve;
+      });
+    }
+    if (pageId === 'echo') {
+      return new Promise((resolve) => {
+        resolveEcho = resolve;
+      });
+    }
+    return Promise.resolve({ status: 'unavailable', data: null });
+  });
+
+  const view = mount(
+    h(
+      PageSnapshots,
+      { scope: 'report-status-transition-test' },
+      h(AnnualReportView, { configuredYear: 2025 }),
+    ),
+  );
+
+  // 首屏停在加载中的 overview
+  expect(view.host.querySelectorAll('.weq-report-slide')).toHaveLength(1);
+  expect(view.host.querySelector('.weq-report-page-status')).not.toBeNull();
+
+  // 从加载中的 overview 切到未就绪的 echo：直接无过渡切换，无退场层，带 is-instant-status
+  await act(async () => {
+    view.host.querySelector<HTMLButtonElement>('[aria-label="第 2 页：复读"]')!.click();
+    await Promise.resolve();
+  });
+  let slides = [...view.host.querySelectorAll<HTMLElement>('.weq-report-slide')];
+  expect(slides).toHaveLength(1);
+  expect(slides[0]!.classList.contains('is-active')).toBe(true);
+  expect(slides[0]!.classList.contains('is-instant-status')).toBe(true);
+
+  // 100ms 时后台降权的 overview 先加载完成：已卸载的 overview 绝不能诈尸重现，echo 也不能去掉 is-instant-status
+  await act(async () => {
+    vi.advanceTimersByTime(100);
+    resolveOverview({ status: 'ok', data: overviewData });
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  slides = [...view.host.querySelectorAll<HTMLElement>('.weq-report-slide')];
+  expect(slides).toHaveLength(1);
+  expect(slides[0]!.classList.contains('is-instant-status')).toBe(true);
+
+  // 超过 360ms 后：echo 仍保留 is-instant-status，不因退场计时到期突然重播 rp-slide-in
+  await act(async () => {
+    vi.advanceTimersByTime(300);
+    await Promise.resolve();
+  });
+  slides = [...view.host.querySelectorAll<HTMLElement>('.weq-report-slide')];
+  expect(slides).toHaveLength(1);
+  expect(slides[0]!.classList.contains('is-instant-status')).toBe(true);
+
+  // echo 加载完成进入正文后：外层 slide 仍保留 is-instant-status，避免跳变重播 rp-slide-in
+  await act(async () => {
+    resolveEcho({ status: 'ok', data: echoData });
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  slides = [...view.host.querySelectorAll<HTMLElement>('.weq-report-slide')];
+  expect(slides).toHaveLength(1);
+  expect(slides[0]!.classList.contains('is-instant-status')).toBe(true);
+  expect(slides[0]!.querySelector('.weq-echo')).not.toBeNull();
+
+  // 下一次真正切页（已就绪 echo → 已就绪 overview）恢复正常双向退场/进场过渡
+  await act(async () => {
+    view.host.querySelector<HTMLButtonElement>('[aria-label="第 1 页：年度总览"]')!.click();
+    await Promise.resolve();
+  });
+  slides = [...view.host.querySelectorAll<HTMLElement>('.weq-report-slide')];
+  expect(slides).toHaveLength(2);
+  expect(slides.every((slide) => !slide.classList.contains('is-instant-status'))).toBe(true);
+});
+
+it('翻页过渡期内前置候选页被摘除时，不反转滑入方向也不重置退场计时器', async () => {
+  vi.useFakeTimers();
+  const thirdManifest: ReportPageManifest = {
+    ...echoManifest,
+    id: 'poke',
+    title: '戳一戳',
+    order: 3,
+  };
+  deckMock.pages = [overviewManifest, echoManifest, thirdManifest];
+  let resolveOverview!: (value: unknown) => void;
+  deckMock.query.mockImplementation(({ pageId }) => {
+    if (pageId === 'overview') {
+      return new Promise((resolve) => {
+        resolveOverview = resolve;
+      });
+    }
+    if (pageId === 'echo') return Promise.resolve({ status: 'ok', data: echoData });
+    return Promise.resolve({
+      status: 'ok',
+      data: { year: 2025, pokeTotal: 3, pokeTop: null, pokeMeTotal: 2, pokeMeTop: null },
+    });
+  });
+
+  const view = mount(
+    h(
+      PageSnapshots,
+      { scope: 'report-drop-direction-test' },
+      h(AnnualReportView, { configuredYear: 2025 }),
+    ),
+  );
+
+  // 先切到已就绪的第 2 页（echo），再往下切到第 3 页（poke），建立 direction=1 的正常过渡
+  await act(async () => {
+    view.host.querySelector<HTMLButtonElement>('[aria-label="第 2 页：复读"]')!.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    vi.advanceTimersByTime(400);
+  });
+  await act(async () => {
+    view.host.querySelector<HTMLButtonElement>('[aria-label="第 3 页：戳一戳"]')!.click();
+    await Promise.resolve();
+  });
+
+  let slides = [...view.host.querySelectorAll<HTMLElement>('.weq-report-slide')];
+  expect(slides).toHaveLength(2);
+  expect(slides.every((slide) => slide.getAttribute('data-slide-direction') === '1')).toBe(true);
+
+  // 过渡进行到 200ms 时，第 1 页 overview 返回 unavailable 被摘除：当前页序号从 2 降到 1，但方向与退场计时均不受干扰
+  await act(async () => {
+    vi.advanceTimersByTime(200);
+    resolveOverview({ status: 'unavailable', data: null });
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  slides = [...view.host.querySelectorAll<HTMLElement>('.weq-report-slide')];
+  expect(slides).toHaveLength(2);
+  expect(slides.every((slide) => slide.getAttribute('data-slide-direction') === '1')).toBe(true);
+
+  // 再过 160ms（累计 360ms）原退场页应按时卸载，不能被重置重新等满 360ms
+  await act(async () => {
+    vi.advanceTimersByTime(160);
+    await Promise.resolve();
+  });
+  expect(view.host.querySelectorAll('.weq-report-slide')).toHaveLength(1);
+});
+
+it('正文内顶栏切换年份等待新目录期间不闪回封面，新目录就绪后直接落到第 1 页且无残留退场页', async () => {
+  vi.useFakeTimers();
+  let manifestState = {
+    data: { year: 2025, availableYears: [2024, 2025], pages: [overviewManifest, echoManifest] },
+    isLoading: false,
+    isFetching: false,
+  };
+  deckMock.manifestOverride = () => manifestState;
+
+  const view = mount(
+    h(PageSnapshots, { scope: 'report-year-switch-no-cover-flash' }, h(AnnualReportView)),
+  );
+
+  // 从封面进入 2025 正文第 2 页
+  await act(async () => {
+    view.host.querySelector<HTMLButtonElement>('.weq-entry-cta')!.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    vi.advanceTimersByTime(400);
+  });
+  await act(async () => {
+    view.host.querySelector<HTMLButtonElement>('[aria-label="第 2 页：复读"]')!.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    vi.advanceTimersByTime(400);
+  });
+  expect(view.host.querySelector('.weq-report-root')?.getAttribute('data-entry')).toBe('no');
+
+  // 模拟 keepPreviousData：点击切换到 2024 年时 manifest 仍暂持 2025 且 isFetching=true
+  manifestState = {
+    data: { year: 2025, availableYears: [2024, 2025], pages: [overviewManifest, echoManifest] },
+    isLoading: false,
+    isFetching: true,
+  };
+  await act(async () => {
+    view.host.querySelector<HTMLButtonElement>('.weq-report-year-trigger')!.click();
+  });
+  await act(async () => {
+    const year2024Btn = [
+      ...view.host.querySelectorAll<HTMLButtonElement>('.weq-report-year-option'),
+    ].find((btn) => btn.textContent?.includes('2024'))!;
+    year2024Btn.click();
+    await Promise.resolve();
+  });
+
+  // 等待 2024 目录返回期间绝不能闪回封面（data-entry="yes"）
+  expect(view.host.querySelector('.weq-report-root')?.getAttribute('data-entry')).toBe('no');
+
+  // 2024 目录就绪后直接落到正文第 1 页，不带旧年退场残影
+  manifestState = {
+    data: { year: 2024, availableYears: [2024, 2025], pages: [overviewManifest, echoManifest] },
+    isLoading: false,
+    isFetching: false,
+  };
+  view.rerender(
+    h(PageSnapshots, { scope: 'report-year-switch-no-cover-flash' }, h(AnnualReportView)),
+  );
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(view.host.querySelector('.weq-report-root')?.getAttribute('data-entry')).toBe('no');
+  expect(view.host.querySelectorAll('.weq-report-slide')).toHaveLength(1);
+  expect(
+    view.host.querySelector('[aria-label="第 1 页：年度总览"]')?.getAttribute('aria-current'),
+  ).toBe('true');
 });

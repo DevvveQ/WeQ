@@ -468,6 +468,7 @@ function ReportDeckView({
     [entry, pages, pageOffset, year, setSavedSlide],
   );
   const [states, setStates] = useState<Record<string, PageState>>(() => restoreSnapshot().states);
+  const [deckVersion, setDeckVersion] = useState(0);
   const appliedDeckKeyRef = useRef(deckKey);
   const generationRef = useRef(0);
   const fontRequest = useRef(0);
@@ -564,6 +565,12 @@ function ReportDeckView({
 
   useLayoutEffect(() => {
     if (appliedDeckKeyRef.current === deckKey) return;
+    // 正文内通过顶栏切换年份时，等待新目录返回的过渡期不把 deck 清回封面，避免先闪回封面再跳正文第 1 页。
+    if (pendingDeckYearRef.current === year && !manifestCurrent && manifestFetching) {
+      cancelAllInFlight();
+      generationRef.current += 1;
+      return;
+    }
     appliedDeckKeyRef.current = deckKey;
     cancelAllInFlight();
     suppressedPrefetchRef.current.clear();
@@ -585,6 +592,7 @@ function ReportDeckView({
       setSavedSlide(firstPageId ? { year, pageId: firstPageId } : null);
     }
     setStates(restored.states);
+    setDeckVersion((version) => version + 1);
     pageScroll.current.clear();
     homeCardIndex.current = 0;
     generationRef.current += 1;
@@ -597,6 +605,7 @@ function ReportDeckView({
     cancelAllInFlight,
     entry,
     manifestCurrent,
+    manifestFetching,
     year,
     pageOffset,
     setSavedSlide,
@@ -654,7 +663,10 @@ function ReportDeckView({
   }, [entry]);
 
   /** 回到第 0 页（年份选择海报）。错误/空态用它兜底：海报是常驻的第 0 页。 */
-  const backToEntry = useCallback(() => setIndex(0), [setIndex]);
+  const backToEntry = useCallback(() => {
+    pendingDeckYearRef.current = null;
+    setIndex(0);
+  }, [setIndex]);
 
   /** 本页今年没有数据：把它从 deck 摘掉，并保持“当前正在看的内容”不跳变。 */
   const dropUnavailablePage = useCallback(
@@ -795,32 +807,63 @@ function ReportDeckView({
   const currentPage = pages[index - pageOffset];
   const currentSlide = onEntry ? ENTRY_SLIDE : currentPage?.id;
   currentSlideRef.current = currentSlide;
+  const isStatusSlide = (pageId: string | undefined) => {
+    if (!pageId || pageId === ENTRY_SLIDE) return false;
+    return states[pageId]?.status !== 'ok';
+  };
   const [navigation, setNavigation] = useState({
+    deckVersion,
     current: currentSlide,
     index,
     leaving: undefined as string | undefined,
     direction: 1,
+    /** 两张未就绪状态页之间跳切时固化无动画切入标记，直到下次真正切页才清除，
+     * 避免退场计时结束或页面加载完成时移除 .is-instant-status 凭空重播 rp-slide-in。 */
+    instantSlide: undefined as string | undefined,
+    transitionId: 0,
   });
-  // 同一页因前面的候选页被摘掉而改变序号时，保留页面和滚动位置。
-  if (navigation.current !== currentSlide || navigation.index !== index) {
-    setNavigation({
+  if (navigation.deckVersion !== deckVersion) {
+    // 切换年份或重置目录时直接落到新首帧，不拖带旧目录的退场层或状态页切入标记。
+    setNavigation((nav) => ({
+      deckVersion,
       current: currentSlide,
       index,
-      leaving: navigation.current !== currentSlide ? navigation.current : navigation.leaving,
-      direction: index >= navigation.index ? 1 : -1,
-    });
+      leaving: undefined,
+      direction: 1,
+      instantSlide: undefined,
+      transitionId: nav.transitionId + 1,
+    }));
+  } else if (navigation.current !== currentSlide) {
+    // 两张未就绪的加载/状态页之间跳切时直接不挂退场层，避免中段闪白或后续退场层诈尸重现。
+    const suppressTransition = isStatusSlide(navigation.current) && isStatusSlide(currentSlide);
+    setNavigation((nav) => ({
+      deckVersion,
+      current: currentSlide,
+      index,
+      leaving: suppressTransition ? undefined : nav.current,
+      direction: index >= nav.index ? 1 : -1,
+      instantSlide: suppressTransition ? currentSlide : undefined,
+      transitionId: nav.transitionId + 1,
+    }));
+  } else if (navigation.index !== index) {
+    // 同一页因前面的候选页被摘掉而改变序号时，只同步 index，不翻转方向也不重置退场计时。
+    setNavigation((nav) => ({ ...nav, index }));
   }
   const leaving = tabActive && !reduceMotion ? navigation.leaving : undefined;
+  const transitionId = navigation.transitionId;
   useEffect(() => {
     if (!navigation.leaving) return;
-    const finish = () => setNavigation((nav) => ({ ...nav, leaving: undefined }));
+    const finish = () =>
+      setNavigation((nav) =>
+        nav.transitionId === transitionId ? { ...nav, leaving: undefined } : nav,
+      );
     if (!leaving) {
       finish();
       return;
     }
     const timer = window.setTimeout(finish, SLIDE_EXIT_MS);
     return () => window.clearTimeout(timer);
-  }, [leaving, navigation]);
+  }, [leaving, navigation.leaving, transitionId]);
 
   const currentStatus = currentPage ? states[currentPage.id]?.status : undefined;
   const cancelPage = useCallback((pageId: string) => {
@@ -1063,18 +1106,7 @@ function ReportDeckView({
   }
 
   const readyCount = readyPages.length;
-  const isStatusSlide = (pageId: string | undefined) => {
-    if (!pageId || pageId === ENTRY_SLIDE) return false;
-    const status = states[pageId]?.status;
-    return status !== 'ok';
-  };
-  // 两张未就绪的加载/状态页之间跳切时，不再叠放退场淡出层，避免中段短暂闪白。
-  const suppressStatusTransition =
-    Boolean(leaving) && isStatusSlide(currentSlide) && isStatusSlide(leaving);
-  const effectiveLeaving = suppressStatusTransition ? undefined : leaving;
-  const visiblePages = pages.filter(
-    (page) => page.id === currentSlide || page.id === effectiveLeaving,
-  );
+  const visiblePages = pages.filter((page) => page.id === currentSlide || page.id === leaving);
   const availableYears = manifest.availableYears ?? [];
   const canSwitchYear = entry && !onEntry;
 
@@ -1197,7 +1229,7 @@ function ReportDeckView({
         onIndexChange={moveTo}
         guard={runPageGuard}
       >
-        {entry && (onEntry || effectiveLeaving === ENTRY_SLIDE) && (
+        {entry && (onEntry || leaving === ENTRY_SLIDE) && (
           <div
             className={`weq-report-slide${onEntry ? ' is-active' : ''}`}
             data-slide-direction={navigation.direction}
@@ -1229,14 +1261,14 @@ function ReportDeckView({
           const interactive = current && tabActive;
           // 退场页在 rp-slide-out 期间冻结离开前的渲染态（不立刻翻 active=false），
           // 避免销毁里程表滚轮或触发 data-enter="out" 反向过渡与退场动画打架。
-          const pageActive = (current || page.id === effectiveLeaving) && tabActive;
-          const isStatus = state.status !== 'ok';
+          const pageActive = (current || page.id === leaving) && tabActive;
+          const isInstantSlide = current && navigation.instantSlide === page.id;
           return (
             <div
               className={`weq-report-slide${current ? ' is-active' : ''}${
-                isStatus && suppressStatusTransition ? ' is-instant-status' : ''
+                isInstantSlide ? ' is-instant-status' : ''
               }`}
-              key={page.id}
+              key={`${deckVersion}:${page.id}`}
               data-slide-direction={navigation.direction}
               aria-hidden={!interactive}
               inert={!interactive}

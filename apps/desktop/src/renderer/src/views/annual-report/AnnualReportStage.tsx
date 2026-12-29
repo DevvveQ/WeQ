@@ -1,6 +1,7 @@
 import {
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactElement,
@@ -77,7 +78,7 @@ export function AnnualReportStage({
   };
   const move = useEffectEvent(movePage);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!tabActive) return;
     const host = hostRef.current;
     if (!host) return undefined;
