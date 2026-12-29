@@ -15,7 +15,7 @@
 import { OperationError } from '@weq/service';
 
 import { z } from 'zod/v3';
-import { GIFT_MALL_SUBTABS, GIFT_MALL_TABS } from '@weqbot/protocol';
+import { getDefaultAndroidIdentity, GIFT_MALL_SUBTABS, GIFT_MALL_TABS } from '@weqbot/protocol';
 import { getAppContext, type AccountServices } from '../../context/app_context';
 import { fullModeAllowed } from '../../context/full_mode';
 import { procedure, router } from '../trpc';
@@ -208,7 +208,7 @@ export const giftMallRouter = router({
           mapExt: {
             ios_iap: '0',
             client_ver: '1',
-            qua: 'V1_AND_SQ_9.3.75_16580_YYB_D',
+            qua: `V1_AND_SQ_${getDefaultAndroidIdentity().qqQua}`,
             source: '',
             bag_id: '',
             custom_msg: '',

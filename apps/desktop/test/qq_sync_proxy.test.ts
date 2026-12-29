@@ -1332,3 +1332,136 @@ it('停用或应用退出关闭期间，并发 ensureQqSyncProxy 与 qqSyncReque
     await stopWorker();
   }
 }, 20000);
+
+it('慢分片超时先透传前段、尾段抵达后无重复且仍完成观察并恢复下一帧拦截', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'recall-fragment-timeout-'));
+  roots.push(root);
+  const journal = new RecallJournal(root);
+  const proxy = new QqSyncProxy(journal, 40);
+  proxies.push(proxy);
+  let upstream!: Socket;
+  const remote = createServer((socket) => {
+    upstream = socket;
+    sockets.push(socket);
+  });
+  servers.push(remote);
+  remote.listen(0, '127.0.0.1');
+  await once(remote, 'listening');
+  await proxy.start(0);
+  const port = ((proxy as unknown as { server: Server }).server.address() as { port: number }).port;
+  proxy.setCredential({
+    uin: '10001',
+    selfUid: 'u_self',
+    key: Buffer.alloc(16, 7).toString('hex'),
+    generation: 'first',
+  });
+  const policy = { owner: 'source-timeout', enabled: true, block: true, all: true, targets: [] };
+  proxy.setRecallPolicy('10001', 'first', policy);
+
+  const client = connect(port, '127.0.0.1');
+  sockets.push(client);
+  const take = reader(client);
+  await once(client, 'connect');
+  client.write(`CONNECT 127.0.0.1:${(remote.address() as { port: number }).port} HTTP/1.1\r\n\r\n`);
+  await take(Buffer.byteLength('HTTP/1.1 200 Connection Established\r\n\r\n'));
+
+  const template = frame();
+  upstream.write(template);
+  expect(await take(template.length)).toEqual(template);
+
+  // 发送慢分片前段，等待超时触发透传
+  const slowRecall = frame(privateRecall());
+  const head = slowRecall.subarray(0, 17);
+  const tail = slowRecall.subarray(17);
+  upstream.write(head);
+  expect(await take(head.length)).toEqual(head);
+  expect(proxy.status().recallError).toBe('推送分片等待超时，本帧已正常转发');
+
+  // 尾段到达后走直通无重复，且 framer 保留缓冲仍能完成整帧观察与边界对齐
+  upstream.write(tail);
+  expect(await take(tail.length)).toEqual(tail);
+  await vi.waitFor(() => {
+    expect(new RecallJournal(root).take('source-timeout')).toHaveLength(1);
+  });
+
+  // 边界恢复后，下一条撤回帧重新回到完整帧拦截模式
+  const nextRecall = frame(privateRecall());
+  upstream.write(nextRecall);
+  const lenHeader = await take(4);
+  const filtered = Buffer.concat([lenHeader, await take(lenHeader.readUInt32BE() - 4)]);
+  const decoded = parseServerPlain(parseServerFrame(filtered, Buffer.alloc(16, 7)).plain);
+  expect(decoded.body.length).toBe(0);
+});
+
+it('上游半关闭在分片超时前清理定时器，超时后半关闭也不重复刷出缓冲', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'recall-fragment-end-'));
+  roots.push(root);
+  const journal = new RecallJournal(root);
+  const proxy = new QqSyncProxy(journal, 50);
+  proxies.push(proxy);
+  const upstreams: Socket[] = [];
+  const remote = createServer((socket) => {
+    upstreams.push(socket);
+    sockets.push(socket);
+  });
+  servers.push(remote);
+  remote.listen(0, '127.0.0.1');
+  await once(remote, 'listening');
+  await proxy.start(0);
+  const port = ((proxy as unknown as { server: Server }).server.address() as { port: number }).port;
+  proxy.setCredential({
+    uin: '10001',
+    selfUid: 'u_self',
+    key: Buffer.alloc(16, 7).toString('hex'),
+    generation: 'first',
+  });
+  const policy = { owner: 'source-end', enabled: true, block: true, all: true, targets: [] };
+  proxy.setRecallPolicy('10001', 'first', policy);
+
+  async function openTunnel() {
+    const client = connect(port, '127.0.0.1', { allowHalfOpen: true });
+    sockets.push(client);
+    const chunks: Buffer[] = [];
+    client.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+    await once(client, 'connect');
+    const prevCount = upstreams.length;
+    client.write(
+      `CONNECT 127.0.0.1:${(remote.address() as { port: number }).port} HTTP/1.1\r\n\r\n`,
+    );
+    await vi.waitFor(() => expect(upstreams.length).toBeGreaterThan(prevCount));
+    const upstream = upstreams[upstreams.length - 1]!;
+    const reply = Buffer.from('HTTP/1.1 200 Connection Established\r\n\r\n');
+    await vi.waitFor(() =>
+      expect(Buffer.concat(chunks).length).toBeGreaterThanOrEqual(reply.length),
+    );
+    const template = frame();
+    upstream.write(template);
+    await vi.waitFor(() =>
+      expect(Buffer.concat(chunks).length).toBeGreaterThanOrEqual(reply.length + template.length),
+    );
+    return { client, upstream, chunks, baseLen: reply.length + template.length };
+  }
+
+  // 场景 1：分片未超时前上游半关闭 -> 仅刷出一次，且后续不再触发分片超时写入已关闭连接
+  const partial = frame(privateRecall()).subarray(0, 17);
+  const c1 = await openTunnel();
+  const c1Ended = once(c1.client, 'end');
+  c1.upstream.write(partial);
+  c1.upstream.end();
+  await c1Ended;
+  await new Promise((resolve) => setTimeout(resolve, 90));
+  expect(Buffer.concat(c1.chunks).subarray(c1.baseLen)).toEqual(partial);
+  expect(proxy.status().recallError).toBe('');
+
+  // 场景 2：分片先超时透传，随后上游半关闭 -> 不重复写出同一批缓冲字节
+  const c2 = await openTunnel();
+  c2.upstream.write(partial);
+  await vi.waitFor(() =>
+    expect(Buffer.concat(c2.chunks).length).toBeGreaterThanOrEqual(c2.baseLen + partial.length),
+  );
+  expect(proxy.status().recallError).toBe('推送分片等待超时，本帧已正常转发');
+  const c2Ended = once(c2.client, 'end');
+  c2.upstream.end();
+  await c2Ended;
+  expect(Buffer.concat(c2.chunks).subarray(c2.baseLen)).toEqual(partial);
+});

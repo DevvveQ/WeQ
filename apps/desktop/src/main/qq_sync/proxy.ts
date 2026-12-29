@@ -127,7 +127,10 @@ export class QqSyncProxy {
   private filteredRecalls = 0;
   private filteredDatalineEchoes = 0;
   private queuedLiveFrames = 0;
-  constructor(private readonly journal?: RecallJournal) {}
+  constructor(
+    private readonly journal?: RecallJournal,
+    private readonly fragmentTimeoutMs = 2000,
+  ) {}
 
   setRecallPolicy(uin: string, generation: string, value: RecallPolicy) {
     if (this.credentials.get(uin)?.generation !== generation) throw new Error('QQ 会话已变化');
@@ -352,6 +355,7 @@ export class QqSyncProxy {
     const cleanup = () => {
       clearTimeout(timeout);
       clearTimeout(tunnel.fragmentTimer);
+      tunnel.fragmentTimer = undefined;
       this.tunnels.delete(tunnel.id);
       tunnel.upstream?.destroy();
       for (const wake of tunnel.waiting) wake();
@@ -400,7 +404,10 @@ export class QqSyncProxy {
         client.resume();
       });
       upstream.on('data', (data: Buffer) => {
-        clearTimeout(tunnel.fragmentTimer);
+        if (tunnel.fragmentTimer) {
+          clearTimeout(tunnel.fragmentTimer);
+          tunnel.fragmentTimer = undefined;
+        }
         if (tunnel.framer.atBoundary) {
           const activeUin = tunnel.template?.outer.uin ?? tunnel.observedAccount?.uin;
           tunnel.filtering = Boolean(
@@ -420,18 +427,26 @@ export class QqSyncProxy {
         }
         if (tunnel.filtering && !tunnel.framer.atBoundary && tunnel.framer.pending.length) {
           tunnel.fragmentTimer = setTimeout(() => {
-            // 无完整帧时保留观察缓冲并先透传已收字节，避免异常/慢分片堵住 QQ 连接。
+            tunnel.fragmentTimer = undefined;
+            if (client.destroyed || client.writableEnded || !tunnel.filtering) return;
+            // 无完整帧时保留观察缓冲并先透传已收字节，避免异常/慢分片堵住 QQ 连接；
+            // 后续字节改走直通分支，在 framer.feed 中继续拼齐当前帧并恢复 atBoundary。
             tunnel.filtering = false;
-            if (!client.write(tunnel.framer.pending)) upstream.pause();
+            const pending = tunnel.framer.pending;
+            if (pending.length && !client.write(pending)) upstream.pause();
             this.lastRecallError = '推送分片等待超时，本帧已正常转发';
-          }, 2000);
+          }, this.fragmentTimeoutMs);
         }
         if (tunnel.framer.atBoundary) for (const wake of tunnel.waiting) wake();
       });
       client.on('drain', () => upstream.resume());
-      upstream.on('end', () =>
-        client.end(tunnel.filtering ? tunnel.framer.flush() : Buffer.alloc(0)),
-      );
+      upstream.on('end', () => {
+        if (tunnel.fragmentTimer) {
+          clearTimeout(tunnel.fragmentTimer);
+          tunnel.fragmentTimer = undefined;
+        }
+        client.end(tunnel.filtering ? tunnel.framer.flush() : Buffer.alloc(0));
+      });
     };
     const handshake = (data: Buffer) => {
       buffer = Buffer.concat([buffer, data]);
