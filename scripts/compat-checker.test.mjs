@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   createHash,
   createPrivateKey,
@@ -13,15 +14,17 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import {
+  COMPAT_TARGETS,
   compatHostName,
   compatTargetForRuntime,
   platformForTarget,
@@ -45,7 +48,9 @@ import {
   verifyCheckerArtifacts,
   validateChildEnvelope,
   createSkippedCompatResult,
+  createControlledRunDir,
   executeCompatCheck,
+  runCompatCli,
 } from './run-compat-check.mjs';
 import {
   validateVersionReport,
@@ -76,6 +81,39 @@ const tempDir = (t, prefix = 'weq-compat-test-') => {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 };
+
+function makeAnchor({ status = 'released', checkerVersion = '0.1.0', targetOverrides = {} } = {}) {
+  const pending = status === 'pending-controlled-release';
+  return {
+    schemaVersion: 1,
+    checkerVersion,
+    status,
+    compatibility: {
+      hostApiVersion: 1,
+      role: 'compat',
+      selfCheckCapability: 'compat.selfcheck',
+      checkSignerRepeat: 3,
+      requiredSucceeded: 3,
+      requiredFailures: 0,
+    },
+    release: {
+      repository: 'DevvveQ/WeQ',
+      tag: `compat-checker-v${checkerVersion}`,
+      targets: Object.fromEntries(
+        Object.entries(COMPAT_TARGETS).map(([target, spec], index) => [
+          target,
+          {
+            asset: spec.releaseAsset,
+            proofAsset: spec.proofAsset,
+            sha256: pending ? null : String((index % 9) + 1).repeat(64),
+            proofSha256: pending ? null : String(((index + 3) % 9) + 1).repeat(64),
+            ...(targetOverrides[target] ?? {}),
+          },
+        ]),
+      ),
+    },
+  };
+}
 
 function imageMagic(os) {
   if (os === 'win32') return Buffer.from(`MZ${'0'.repeat(64)}`);
@@ -582,28 +620,9 @@ test('受控 checker 锚/成品核对拒绝未发布、缺证明与摘要错配'
     privateKey,
   );
   const proofSha = shaHex(proof);
-  const anchor = {
-    schemaVersion: 1,
-    checkerVersion: '0.1.0',
-    compatibility: {
-      hostApiVersion: 1,
-      role: 'compat',
-      selfCheckCapability: 'compat.selfcheck',
-      checkSignerRepeat: 3,
-    },
-    release: {
-      repository: 'DevvveQ/WeQ',
-      tag: 'compat-checker-v0.1.0',
-      targets: {
-        [target]: {
-          asset: 'weq-compat-linux-x64',
-          proofAsset: 'weq-compat-linux-x64.sig',
-          sha256: imageSha,
-          proofSha256: proofSha,
-        },
-      },
-    },
-  };
+  const anchor = makeAnchor({
+    targetOverrides: { [target]: { sha256: imageSha, proofSha256: proofSha } },
+  });
   assert.throws(
     () =>
       validateCheckerAnchor(JSON.parse(readFileSync('compat/checker.json', 'utf8')), 'linux-x64'),
@@ -756,31 +775,11 @@ function fixtureMergeEnv(now) {
       TARGETS.map((target, index) => [target, { sha256: String(index + 1).repeat(64) }]),
     ),
   };
-  const anchor = {
-    schemaVersion: 1,
-    checkerVersion: '0.1.0',
-    compatibility: {
-      hostApiVersion: 1,
-      role: 'compat',
-      selfCheckCapability: 'compat.selfcheck',
-      checkSignerRepeat: 3,
-    },
-    release: {
-      repository: 'DevvveQ/WeQ',
-      tag: 'compat-checker-v0.1.0',
-      targets: Object.fromEntries(
-        TARGETS.map((target, index) => [
-          target,
-          {
-            asset: `asset-${target}`,
-            proofAsset: `proof-${target}`,
-            sha256: String(index + 6).repeat(64),
-            proofSha256: String(index + 7).repeat(64),
-          },
-        ]),
-      ),
-    },
-  };
+  const anchor = makeAnchor();
+  for (const [index, target] of TARGETS.entries()) {
+    anchor.release.targets[target].sha256 = String(((index + 2) % 9) + 1).repeat(64);
+    anchor.release.targets[target].proofSha256 = String(((index + 4) % 9) + 1).repeat(64);
+  }
   const supported = {
     platforms: {
       'linux-x64': [
@@ -1185,7 +1184,7 @@ test('历史 mergeSupportedEntry/mergeDesktopBuilds 行为保持兼容', () => {
   assert.equal(lstatSync.length >= 1, true);
 });
 
-test('受控执行器隔离环境并将成功/VM 回退/拒绝/缺产物/超时/崩溃/格式异常分类', (t) => {
+test('受控执行器隔离环境并将成功/VM 回退/拒绝/缺产物/超时/崩溃/格式异常分类', async (t) => {
   const dir = tempDir(t);
   const target = compatTargetForRuntime(process.platform, process.arch);
   const nativeDir = join(dir, 'native');
@@ -1203,28 +1202,14 @@ test('受控执行器隔离环境并将成功/VM 回退/拒绝/缺产物/超时/
   const proofAsset = `${asset}.sig`;
   writeFileSync(join(checkerDir, asset), checkerImage);
   writeFileSync(join(checkerDir, proofAsset), checkerProof);
-  const anchor = {
-    schemaVersion: 1,
-    checkerVersion: '0.1.0',
-    compatibility: {
-      hostApiVersion: 1,
-      role: 'compat',
-      selfCheckCapability: 'compat.selfcheck',
-      checkSignerRepeat: 3,
-    },
-    release: {
-      repository: 'DevvveQ/WeQ',
-      tag: 'compat-checker-v0.1.0',
-      targets: {
-        [target]: {
-          asset,
-          proofAsset,
-          sha256: shaHex(checkerImage),
-          proofSha256: shaHex(checkerProof),
-        },
+  const anchor = makeAnchor({
+    targetOverrides: {
+      [target]: {
+        sha256: shaHex(checkerImage),
+        proofSha256: shaHex(checkerProof),
       },
     },
-  };
+  });
   const pinPath = join(dir, 'pinned.json');
   const anchorPath = join(dir, 'checker.json');
   writeFileSync(pinPath, JSON.stringify(nativeFixture.pin));
@@ -1303,7 +1288,7 @@ test('受控执行器隔离环境并将成功/VM 回退/拒绝/缺产物/超时/
     checkerDir,
     pinPath,
     anchorPath,
-    workRoot: dir,
+    workRoot: join(dir, 'compat-run'),
     now,
     timeoutMs: 1000,
     publicKeys: [publicKey],
@@ -1354,6 +1339,7 @@ test('受控执行器隔离环境并将成功/VM 回退/拒绝/缺产物/超时/
         result.error,
         new RegExp(wrapperPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
       );
+    assert.equal(readdirSync(baseOptions.workRoot).length, 0, `${scenario} 清理临时目录`);
   }
   const missing = executeCompatCheck({
     ...baseOptions,
@@ -1365,4 +1351,526 @@ test('受控执行器隔离环境并将成功/VM 回退/拒绝/缺产物/超时/
   });
   assert.equal(missing.ok, false);
   assert.equal(missing.classification, 'missing-artifact');
+  assert.equal(readdirSync(baseOptions.workRoot).length, 0);
+  const notDir = join(dir, 'work-root-is-file');
+  writeFileSync(notDir, 'not a directory');
+  const badWorkRoot = executeCompatCheck({
+    ...baseOptions,
+    workRoot: notDir,
+    outputPath: join(dir, 'out', 'workdir-error.json'),
+    spawn: () => {
+      throw new Error('工作目录错误不应启动子进程');
+    },
+  });
+  assert.equal(badWorkRoot.ok, false);
+  assert.equal(badWorkRoot.classification, 'workdir-error');
+  assert.equal(badWorkRoot.errorCode, 'WORKDIR_ERROR');
 });
+
+test('受控工作目录：自动创建缺失父目录、容忍已有目录、拒绝不可写/非目录并支持并发清理', async (t) => {
+  const root = tempDir(t);
+  const fresh = join(root, 'runner.temp', 'compat-run');
+  const first = createControlledRunDir(fresh);
+  assert.equal(lstatSync(fresh).isDirectory(), true);
+  assert.equal(dirname(first), fresh);
+  const second = createControlledRunDir(fresh);
+  assert.notEqual(first, second);
+  rmSync(first, { recursive: true, force: true });
+  rmSync(second, { recursive: true, force: true });
+  assert.equal(readdirSync(fresh).length, 0);
+
+  const existing = join(root, 'existing');
+  mkdirSync(existing);
+  writeFileSync(join(existing, 'sentinel.txt'), 'keep');
+  const runDir = createControlledRunDir(existing);
+  assert.deepEqual(readdirSync(existing).sort(), [basename(runDir), 'sentinel.txt'].sort());
+  rmSync(runDir, { recursive: true, force: true });
+  assert.deepEqual(readdirSync(existing), ['sentinel.txt']);
+
+  const notDir = join(root, 'not-a-dir');
+  writeFileSync(notDir, 'file');
+  assert.throws(
+    () => createControlledRunDir(notDir),
+    (error) =>
+      error.code === 'WORKDIR_ERROR' &&
+      classifyCompatError(error).classification === 'workdir-error',
+  );
+  if (process.platform !== 'win32') {
+    const link = join(root, 'linked-work');
+    symlinkSync(existing, link);
+    assert.throws(
+      () => createControlledRunDir(link),
+      (error) => error.code === 'WORKDIR_ERROR',
+    );
+  }
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    const locked = join(root, 'locked');
+    mkdirSync(locked, { mode: 0o500 });
+    chmodSync(locked, 0o500);
+    try {
+      assert.throws(
+        () => createControlledRunDir(locked),
+        (error) => error.code === 'WORKDIR_ERROR',
+      );
+    } finally {
+      chmodSync(locked, 0o700);
+    }
+  }
+
+  // 两个并发子进程共享同一个尚未创建的 WORK_ROOT，各自拿到不同隔离目录并清理。
+  const concurrentRoot = join(root, 'concurrent', 'compat-run');
+  const worker = (url) =>
+    new Promise((resolvePromise, rejectPromise) => {
+      const child = spawn(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `import { createControlledRunDir } from ${JSON.stringify(url)};
+           import { rmSync } from 'node:fs';
+           const dir = createControlledRunDir(process.env.WORK_ROOT);
+           console.log(dir);
+           setTimeout(() => { rmSync(dir, { recursive: true, force: true }); }, 150);`,
+        ],
+        {
+          env: { ...process.env, WORK_ROOT: concurrentRoot },
+          stdio: ['ignore', 'pipe', 'inherit'],
+        },
+      );
+      let out = '';
+      child.stdout.on('data', (chunk) => {
+        out += chunk;
+      });
+      child.on('error', rejectPromise);
+      child.on('exit', (code) => {
+        if (code !== 0) rejectPromise(new Error(`worker exit ${code}`));
+        else resolvePromise(out.trim());
+      });
+    });
+  const moduleUrl = new URL('./run-compat-check.mjs', import.meta.url).href;
+  const [a, b] = await Promise.all([worker(moduleUrl), worker(moduleUrl)]);
+  assert.notEqual(a, b);
+  assert.equal(a.startsWith(concurrentRoot), true);
+  assert.equal(b.startsWith(concurrentRoot), true);
+  assert.equal(readdirSync(concurrentRoot).length, 0);
+});
+
+test('版本锚生命周期：pending/未知/部分摘要/版本不一致拒绝，released 五端可执行', () => {
+  const pending = makeAnchor({ status: 'pending-controlled-release' });
+  assert.throws(
+    () => validateCheckerAnchor(pending, 'linux-x64'),
+    (error) => classifyCompatError(error).classification === 'missing-artifact',
+  );
+  const pendingInfo = validateCheckerAnchor(pending, 'linux-x64', { requireReleased: false });
+  assert.equal(pendingInfo.pending, true);
+  const filledPending = structuredClone(pending);
+  filledPending.release.targets['linux-x64'].sha256 = 'a'.repeat(64);
+  assert.throws(
+    () => validateCheckerAnchor(filledPending, 'linux-x64', { requireReleased: false }),
+    (error) => error.code === 'HOST_CONTRACT_MISMATCH',
+  );
+  const unknown = structuredClone(pending);
+  unknown.status = 'preview';
+  assert.throws(
+    () => validateCheckerAnchor(unknown, 'linux-x64', { requireReleased: false }),
+    (error) => error.code === 'HOST_CONTRACT_MISMATCH',
+  );
+  const released = makeAnchor();
+  const valid = validateCheckerAnchor(released, 'linux-x64');
+  assert.equal(valid.checkerVersion, '0.1.0');
+  assert.equal(valid.release.target.asset, COMPAT_TARGETS['linux-x64'].releaseAsset);
+  const partial = structuredClone(released);
+  partial.release.targets['darwin-arm64'].proofSha256 = null;
+  assert.throws(
+    () => validateCheckerAnchor(partial, 'linux-x64'),
+    (error) => classifyCompatError(error).classification === 'missing-artifact',
+  );
+  const missingTarget = structuredClone(released);
+  delete missingTarget.release.targets['win32-x64'];
+  assert.throws(
+    () => validateCheckerAnchor(missingTarget, 'linux-x64'),
+    (error) => classifyCompatError(error).classification === 'missing-artifact',
+  );
+  const wrongTag = structuredClone(released);
+  wrongTag.release.tag = 'compat-checker-v9.9.9';
+  assert.throws(
+    () => validateCheckerAnchor(wrongTag, 'linux-x64'),
+    (error) => error.code === 'HOST_CONTRACT_MISMATCH',
+  );
+  const wrongAsset = structuredClone(released);
+  wrongAsset.release.targets['linux-x64'].asset = 'weq-compat-other';
+  assert.throws(
+    () => validateCheckerAnchor(wrongAsset, 'linux-x64'),
+    (error) => error.code === 'HOST_CONTRACT_MISMATCH',
+  );
+
+  const product = JSON.parse(readFileSync('compat/checker.json', 'utf8'));
+  assert.ok(['pending-controlled-release', 'released'].includes(product.status));
+  for (const [target, entry] of Object.entries(product.release.targets)) {
+    assert.equal(entry.asset, COMPAT_TARGETS[target].releaseAsset);
+    assert.equal(entry.proofAsset, COMPAT_TARGETS[target].proofAsset);
+  }
+  if (product.status === 'pending-controlled-release') {
+    for (const entry of Object.values(product.release.targets)) {
+      assert.equal(entry.sha256, null);
+      assert.equal(entry.proofSha256, null);
+    }
+    assert.equal(
+      validateCheckerAnchor(product, 'linux-x64', { requireReleased: false }).pending,
+      true,
+    );
+    assert.throws(
+      () => validateCheckerAnchor(product, 'linux-x64'),
+      (error) => error.code === 'MISSING_ARTIFACT',
+    );
+  } else {
+    for (const entry of Object.values(product.release.targets)) {
+      assert.match(entry.sha256, /^[a-f0-9]{64}$/i);
+      assert.match(entry.proofSha256, /^[a-f0-9]{64}$/i);
+    }
+    assert.doesNotThrow(() => validateCheckerAnchor(product, 'linux-x64'));
+  }
+});
+
+test('合并校验拒绝 pending/未知状态/部分摘要/版本不一致的 checker 锚', () => {
+  const now = Date.UTC(2026, 11, 30, 12, 0, 0);
+  const env = fixtureMergeEnv(now);
+  const validateWith = (anchor) =>
+    validateVersionReport(env.reportFor('linux-x64'), {
+      directory: 'signcheck-linux-x64',
+      latest: env.latest,
+      pin: env.pin,
+      anchor,
+      now,
+    });
+  const pending = makeAnchor({ status: 'pending-controlled-release' });
+  assert.throws(() => validateWith(pending), /版本锚不可用/);
+  const unknown = structuredClone(env.anchor);
+  unknown.status = 'unknown-state';
+  assert.throws(() => validateWith(unknown), /版本锚不可用/);
+  const partial = structuredClone(env.anchor);
+  partial.release.targets['darwin-arm64'].sha256 = null;
+  assert.throws(() => validateWith(partial), /版本锚不可用/);
+  const versionMismatch = structuredClone(env.anchor);
+  versionMismatch.release.tag = 'compat-checker-v9.9.9';
+  assert.throws(() => validateWith(versionMismatch), /版本锚不可用/);
+  assert.equal(validateWith(env.anchor).kind, 'verified');
+});
+
+test('工作流环境变量驱动 CLI：pending/released 预检、native 缺件前置报告、skip 与隔离执行', (t) => {
+  const dir = tempDir(t);
+  const target = 'linux-x64';
+  const platform = 'linux-x64';
+  const nativeDir = join(dir, 'native');
+  const checkerDir = join(dir, 'checker');
+  mkdirSync(nativeDir);
+  mkdirSync(checkerDir);
+  const nativeFixture = makeP256ManifestFixture(nativeDir, target);
+  const { privateKey, publicKey } = makeEdKeyPair();
+  const spec = COMPAT_TARGETS[target];
+  const checkerImage = Buffer.concat([imageMagic('linux'), Buffer.from('cli-checker')]);
+  const checkerProof = signEd25519(
+    Buffer.concat([Buffer.from('WEQ-COMPAT-HOST-V1:'), sha256(checkerImage)]),
+    privateKey,
+  );
+  writeFileSync(join(checkerDir, spec.releaseAsset), checkerImage);
+  writeFileSync(join(checkerDir, spec.proofAsset), checkerProof);
+  const releasedAnchor = makeAnchor({
+    targetOverrides: {
+      [target]: {
+        sha256: shaHex(checkerImage),
+        proofSha256: shaHex(checkerProof),
+      },
+    },
+  });
+  const pendingAnchor = makeAnchor({ status: 'pending-controlled-release' });
+  const pinPath = join(dir, 'pinned.json');
+  const pendingPath = join(dir, 'pending.json');
+  const releasedPath = join(dir, 'released.json');
+  writeFileSync(pinPath, JSON.stringify(nativeFixture.pin));
+  writeFileSync(pendingPath, JSON.stringify(pendingAnchor));
+  writeFileSync(releasedPath, JSON.stringify(releasedAnchor));
+
+  const runnerTemp = join(dir, 'runner.temp');
+  const workRoot = join(runnerTemp, 'compat-run');
+  const baseEnv = {
+    PLATFORM: platform,
+    TARGET: target,
+    VERSION: '9.9.38',
+    URL: 'https://qqdl.gtimg.cn/QQ.exe?sign=temp&t=1',
+    PIN_FILE: pinPath,
+    ANCHOR_FILE: releasedPath,
+    NATIVE_DIR: nativeDir,
+    CHECKER_DIR: checkerDir,
+    OUTPUT_PATH: join(runnerTemp, 'qq', 'result.json'),
+    GITHUB_OUTPUT: join(dir, 'gh-output.txt'),
+    WORK_ROOT: workRoot,
+    TIMEOUT_MS: '4321',
+    GH_TOKEN: 'secret-token',
+    NODE_OPTIONS: '--require evil.js',
+  };
+
+  // pending 锚：预检提前失败并写报告，输出路径父目录自动创建，不涉及 QQ 安装包。
+  let run = runCompatCli(['--preflight'], {
+    ...baseEnv,
+    ANCHOR_FILE: pendingPath,
+  });
+  assert.equal(run.exitCode, 1);
+  assert.equal(run.result.ok, false);
+  assert.equal(run.result.classification, 'missing-artifact');
+  assert.match(run.result.error, /pending-controlled-release|尚未发布/);
+  assert.equal(run.result.url, 'https://qqdl.gtimg.cn/QQ.exe');
+  assert.doesNotMatch(
+    JSON.stringify(run.result),
+    new RegExp(dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+  );
+  assert.equal(
+    JSON.parse(readFileSync(baseEnv.OUTPUT_PATH, 'utf8')).classification,
+    'missing-artifact',
+  );
+  assert.match(readFileSync(baseEnv.GITHUB_OUTPUT, 'utf8'), /ready=false/);
+
+  // pending 误填摘要、未知状态、版本标签不一致都不能通过预检。
+  for (const [source, mutate] of [
+    [
+      pendingAnchor,
+      (anchor) => {
+        anchor.release.targets[target].sha256 = 'a'.repeat(64);
+      },
+    ],
+    [
+      releasedAnchor,
+      (anchor) => {
+        anchor.status = 'unknown-status';
+      },
+    ],
+    [
+      releasedAnchor,
+      (anchor) => {
+        anchor.release.tag = 'compat-checker-v9.9.9';
+      },
+    ],
+    [
+      releasedAnchor,
+      (anchor) => {
+        anchor.release.targets['darwin-arm64'].proofSha256 = null;
+      },
+    ],
+  ]) {
+    const bad = structuredClone(source);
+    mutate(bad);
+    const path = join(dir, `bad-anchor-${Math.random().toString(16).slice(2)}.json`);
+    writeFileSync(path, JSON.stringify(bad));
+    const res = runCompatCli(['--preflight'], {
+      ...baseEnv,
+      ANCHOR_FILE: path,
+      OUTPUT_PATH: join(runnerTemp, 'qq', 'bad-anchor-result.json'),
+    });
+    assert.equal(res.exitCode, 1);
+    assert.equal(res.result.ok, false);
+    assert.notEqual(res.result.classification, 'ok');
+  }
+
+  // 已发布五端锚：预检通过并输出下载所需字段。
+  const ghOutput = join(dir, 'gh-ready.txt');
+  run = runCompatCli(['--preflight'], {
+    ...baseEnv,
+    OUTPUT_PATH: join(runnerTemp, 'qq', 'ready-result.json'),
+    GITHUB_OUTPUT: ghOutput,
+  });
+  assert.equal(run.exitCode, 0);
+  assert.equal(run.result, null);
+  const outputs = readFileSync(ghOutput, 'utf8');
+  assert.match(outputs, /ready=true/);
+  assert.match(outputs, new RegExp(`native_tag=${nativeFixture.pin.tag}`));
+  assert.match(outputs, /checker_version=0\.1\.0/);
+  assert.match(outputs, /tag=compat-checker-v0\.1\.0/);
+  assert.match(
+    outputs,
+    new RegExp(`asset=${spec.releaseAsset.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
+  );
+  assert.match(
+    outputs,
+    new RegExp(`proof_asset=${spec.proofAsset.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
+  );
+
+  // native 下载缺件：--verify-inputs 在 QQ 下载前写脱敏失败报告，不能误判 CDN。
+  const missingNativeDir = join(dir, 'missing-native');
+  mkdirSync(missingNativeDir);
+  const missingOutput = join(runnerTemp, 'qq', 'missing-native-result.json');
+  run = runCompatCli(['--verify-inputs'], {
+    ...baseEnv,
+    NATIVE_DIR: missingNativeDir,
+    OUTPUT_PATH: missingOutput,
+  });
+  assert.equal(run.exitCode, 1);
+  assert.equal(run.result.ok, false);
+  assert.equal(run.result.classification, 'missing-artifact');
+  assert.equal(run.result.skipped, undefined);
+  assert.equal(run.result.classification === 'cdn-not-ready', false);
+  assert.match(run.result.error, /native|清单|缺失/);
+  assert.doesNotMatch(
+    JSON.stringify(run.result),
+    new RegExp(dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+  );
+  assert.equal(fsExists(missingOutput), true);
+  assert.equal(fsExists(workRoot), false);
+
+  // 用真实子进程 CLI + 工作流实际 env/output 路径复核缺件前置失败。
+  const subprocessOutput = join(runnerTemp, 'qq', 'subprocess-missing.json');
+  const subprocessEnv = {
+    ...process.env,
+    ...baseEnv,
+    NATIVE_DIR: missingNativeDir,
+    OUTPUT_PATH: subprocessOutput,
+  };
+  delete subprocessEnv.NODE_OPTIONS;
+  const child = spawnSync(process.execPath, ['scripts/run-compat-check.mjs', '--verify-inputs'], {
+    encoding: 'utf8',
+    env: subprocessEnv,
+  });
+  assert.equal(child.status, 1, `${child.stderr}\n${child.stdout}`);
+  const childReport = JSON.parse(readFileSync(subprocessOutput, 'utf8'));
+  assert.equal(childReport.classification, 'missing-artifact');
+  assert.equal(childReport.skipped, undefined);
+
+  // checker 缺失也在前置阶段报告缺产物。
+  const missingCheckerDir = join(dir, 'missing-checker');
+  mkdirSync(missingCheckerDir);
+  run = runCompatCli(
+    ['--verify-inputs'],
+    {
+      ...baseEnv,
+      CHECKER_DIR: missingCheckerDir,
+      OUTPUT_PATH: join(runnerTemp, 'qq', 'missing-checker-result.json'),
+    },
+    { publicKeys: [publicKey], nativePublicKey: nativeFixture.compressed },
+  );
+  assert.equal(run.exitCode, 1);
+  assert.equal(run.result.classification, 'missing-artifact');
+  assert.match(run.result.error, /checker/);
+
+  // 输入齐全时 --verify-inputs 通过（使用本地测试密钥/公钥注入）。
+  run = runCompatCli(['--verify-inputs'], baseEnv, {
+    publicKeys: [publicKey],
+    nativePublicKey: nativeFixture.compressed,
+  });
+  assert.equal(run.exitCode, 0);
+  assert.equal(run.result, null);
+  assert.equal(fsExists(workRoot), false);
+
+  // CDN 跳过语义保持。
+  run = runCompatCli(
+    [],
+    {
+      ...baseEnv,
+      COMPAT_SKIP_CDN: '1',
+      OUTPUT_PATH: join(runnerTemp, 'qq', 'skipped.json'),
+      GITHUB_OUTPUT: join(dir, 'gh-skip.txt'),
+    },
+    { now: Date.UTC(2026, 11, 30, 12, 0, 0) },
+  );
+  assert.equal(run.exitCode, 0);
+  assert.equal(run.result.skipped, 'cdn-not-ready');
+  assert.equal(run.result.url, 'https://qqdl.gtimg.cn/QQ.exe');
+  assert.equal(run.result.generatedAt, '2026-12-30T12:00:00.000Z');
+
+  const installerPath = join(dir, 'QQ.bin');
+  writeFileSync(installerPath, Buffer.alloc(10_000_000, 3));
+  const wrapperPath = join(dir, 'wrapper.node');
+  writeFileSync(wrapperPath, Buffer.concat([imageMagic('linux'), Buffer.from('wrapper')]));
+  writeFileSync(
+    join(dir, 'major.node'),
+    Buffer.from('QQAppId/537410808 V1_LNX_NQ_9.9.38_55723_GW_B'),
+  );
+  const host = {
+    apiVersion: 1,
+    role: 'compat',
+    authenticated: true,
+    hostAuthorization: 'verified',
+    capabilities: ['compat.selfcheck'],
+  };
+  const spawnForCli = (scenario, seen) => (command, args, options) => {
+    seen.push({ command, args, options });
+    const output = args[args.indexOf('--output') + 1];
+    if (scenario === 'timeout')
+      return { error: { code: 'ETIMEDOUT' }, status: null, signal: 'SIGKILL' };
+    writeFileSync(
+      output,
+      JSON.stringify({
+        schemaVersion: 1,
+        target,
+        checkerVersion: '0.1.0',
+        checkerSha256: shaHex(checkerImage),
+        ok: true,
+        classification: 'ok',
+        host,
+        report: makeCompatReport(),
+        vmDirect: true,
+        wrapperSha256: shaHex(readFileSync(wrapperPath)),
+      }),
+    );
+    return { status: 0, signal: null, error: null };
+  };
+  const seen = [];
+  run = runCompatCli(
+    [],
+    {
+      ...baseEnv,
+      INSTALLER_PATH: installerPath,
+      WRAPPER_PATH: wrapperPath,
+      OUTPUT_PATH: join(runnerTemp, 'qq', 'run-success.json'),
+    },
+    {
+      publicKeys: [publicKey],
+      nativePublicKey: nativeFixture.compressed,
+      spawn: spawnForCli('success', seen),
+      now: Date.UTC(2026, 11, 30, 12, 0, 0),
+    },
+  );
+  assert.equal(run.exitCode, 0);
+  assert.equal(run.result.ok, true);
+  assert.equal(run.result.classification, 'ok');
+  assert.equal(run.result.report.succeeded, 3);
+  assert.equal(run.result.desktopBuild.subAppId, '537410808');
+  assert.equal(run.result.desktopBuild.version, '9.9.38-55723');
+  assert.equal(fsExists(workRoot), true);
+  assert.equal(readdirSync(workRoot).length, 0);
+  assert.equal(seen[0].options.timeout, 4321);
+  assert.equal('GH_TOKEN' in seen[0].options.env, false);
+  assert.equal('NODE_OPTIONS' in seen[0].options.env, false);
+  assert.doesNotMatch(JSON.stringify(run.result), /sampleSign|signLengths|secret-token|\?sign=/);
+
+  run = runCompatCli(
+    [],
+    {
+      ...baseEnv,
+      INSTALLER_PATH: installerPath,
+      WRAPPER_PATH: wrapperPath,
+      OUTPUT_PATH: join(runnerTemp, 'qq', 'run-timeout.json'),
+    },
+    {
+      publicKeys: [publicKey],
+      nativePublicKey: nativeFixture.compressed,
+      spawn: spawnForCli('timeout', []),
+    },
+  );
+  assert.equal(run.exitCode, 1);
+  assert.equal(run.result.classification, 'timeout');
+  assert.equal(readdirSync(workRoot).length, 0);
+  assert.equal(
+    classify({ ok: false, classification: 'workdir-error' }, 'failure').text.includes(
+      '隔离工作目录异常',
+    ),
+    true,
+  );
+});
+
+function fsExists(file) {
+  try {
+    lstatSync(file);
+    return true;
+  } catch {
+    return false;
+  }
+}

@@ -59,6 +59,9 @@ function main() {
   const anchor = JSON.parse(readFileSync(join(repoRoot, COMPAT_CHECKER_ANCHOR), 'utf8'));
   if (typeof anchor.checkerVersion !== 'string' || !anchor.checkerVersion)
     throw new Error('compat 版本锚缺少 checkerVersion');
+  const sourceCommit = (process.env.SOURCE_COMMIT ?? '').trim();
+  if (!/^[a-f0-9]{40}$/i.test(sourceCommit))
+    throw new Error('签名步骤需要明确的 40 位 SOURCE_COMMIT（已审阅的 main 提交）');
   const input = resolve(args['--input']);
   const metaPath = join(input, 'build-meta.json');
   const meta = JSON.parse(readFileSync(metaPath, 'utf8'));
@@ -67,6 +70,7 @@ function main() {
     meta.target !== target ||
     meta.checkerVersion !== anchor.checkerVersion ||
     meta.executable !== compatHostName(target) ||
+    String(meta.sourceCommit).toLowerCase() !== sourceCommit.toLowerCase() ||
     !isSha256Hex(meta.sha256) ||
     !Number.isInteger(meta.size) ||
     meta.size <= 0
@@ -94,6 +98,7 @@ function main() {
     proof: basename(COMPAT_PROOF_FILE),
     sha256: meta.sha256.toLowerCase(),
     proofSha256: sha256File(proofPath),
+    sourceCommit: sourceCommit.toLowerCase(),
     releaseAsset: spec.releaseAsset,
     proofAsset: spec.proofAsset,
   };

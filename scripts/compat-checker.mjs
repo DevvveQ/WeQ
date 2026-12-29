@@ -14,8 +14,11 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import keys from '../packages/network/src/release_keys.json' with { type: 'json' };
 import {
+  COMPAT_ANCHOR_PENDING,
+  COMPAT_ANCHOR_STATUSES,
   COMPAT_PROOF_FILE,
   COMPAT_TARGETS,
+  compatCheckerReleaseTag,
   compatHostName,
   compatTargetForRuntime,
   extractHostErrorCode,
@@ -33,6 +36,7 @@ export const COMPAT_CLASSIFICATIONS = Object.freeze([
   'timeout',
   'crash',
   'format-error',
+  'workdir-error',
 ]);
 
 export function createCompatError(code, message, cause) {
@@ -63,6 +67,8 @@ export function classifyCompatError(error) {
     classification = 'missing-artifact';
   } else if (rawCode === 'FORMAT_ERROR') {
     classification = 'format-error';
+  } else if (rawCode === 'WORKDIR_ERROR') {
+    classification = 'workdir-error';
   } else if (rawCode === 'TIMEOUT' || rawCode === 'ETIMEDOUT') {
     classification = 'timeout';
   } else if (REJECTED_CODES.has(rawCode) || hostCode) {
@@ -178,6 +184,135 @@ function hasExecutableMagic(bytes, target) {
     );
   }
   return false;
+}
+
+/**
+ * 校验 compat checker 版本锚的生命周期与版本约定。
+ *
+ * 只有显式 `status: released` 且五端资产名、版本标签和全部摘要一致的锚才能
+ * 被下载判定、执行器和写仓合并当作可发布锚使用。pending、未知状态、缺目标、
+ * 部分摘要缺失、标签与 checkerVersion 不一致一律拒绝；pending 锚即使误填摘要
+ * 也属于状态不一致，不得绕过。
+ */
+export function validateCheckerAnchor(anchor, target, { requireReleased = true } = {}) {
+  if (anchor?.schemaVersion !== 1)
+    throw createCompatError('HOST_CONTRACT_MISMATCH', 'compat checker 版本锚格式不受支持');
+  if (typeof anchor.checkerVersion !== 'string' || !anchor.checkerVersion)
+    throw createCompatError('HOST_CONTRACT_MISMATCH', 'compat checker 版本锚缺少版本');
+  const status = anchor.status;
+  if (!COMPAT_ANCHOR_STATUSES.includes(status))
+    throw createCompatError('HOST_CONTRACT_MISMATCH', `compat checker 版本锚状态未知：${status}`);
+  const compatibility = anchor.compatibility;
+  if (
+    compatibility?.hostApiVersion !== 1 ||
+    compatibility?.role !== 'compat' ||
+    compatibility?.selfCheckCapability !== 'compat.selfcheck' ||
+    compatibility?.checkSignerRepeat !== 3 ||
+    compatibility?.requiredSucceeded !== 3 ||
+    compatibility?.requiredFailures !== 0
+  )
+    throw createCompatError('HOST_CONTRACT_MISMATCH', 'compat checker 兼容性约定不匹配');
+  const release = anchor.release;
+  if (
+    typeof release?.repository !== 'string' ||
+    !release.repository ||
+    typeof release?.tag !== 'string' ||
+    !release.tag
+  )
+    throw createCompatError('HOST_CONTRACT_MISMATCH', 'compat checker 版本锚缺少发布仓库或标签');
+  const expectedTag = compatCheckerReleaseTag(anchor.checkerVersion);
+  if (release.tag !== expectedTag)
+    throw createCompatError(
+      'HOST_CONTRACT_MISMATCH',
+      `compat checker 发布标签 ${release.tag} 与版本 ${anchor.checkerVersion} 不一致`,
+    );
+  if (!release.targets || typeof release.targets !== 'object')
+    throw createCompatError('HOST_CONTRACT_MISMATCH', 'compat checker 版本锚缺少目标表');
+  let incompleteDigest = false;
+  for (const [name, spec] of Object.entries(COMPAT_TARGETS)) {
+    const entry = release.targets[name];
+    if (!entry || typeof entry !== 'object')
+      throw createCompatError('MISSING_ARTIFACT', `compat checker 版本锚缺少目标 ${name}`);
+    if (entry.asset !== spec.releaseAsset || entry.proofAsset !== spec.proofAsset)
+      throw createCompatError(
+        'HOST_CONTRACT_MISMATCH',
+        `compat checker 版本锚的 ${name} 资产名与约定不一致`,
+      );
+    const hasSha = entry.sha256 !== null && entry.sha256 !== undefined && entry.sha256 !== '';
+    const hasProofSha =
+      entry.proofSha256 !== null && entry.proofSha256 !== undefined && entry.proofSha256 !== '';
+    if (status === COMPAT_ANCHOR_PENDING) {
+      if (hasSha || hasProofSha)
+        throw createCompatError(
+          'HOST_CONTRACT_MISMATCH',
+          `pending compat checker 版本锚的 ${name} 不得预填发布摘要`,
+        );
+      continue;
+    }
+    if (!hasSha || !hasProofSha) {
+      incompleteDigest = true;
+      continue;
+    }
+    if (!isSha256Hex(entry.sha256) || !isSha256Hex(entry.proofSha256))
+      throw createCompatError(
+        'HOST_CONTRACT_MISMATCH',
+        `compat checker 版本锚的 ${name} 摘要格式异常`,
+      );
+  }
+  if (status === COMPAT_ANCHOR_PENDING) {
+    if (requireReleased)
+      throw createCompatError(
+        'MISSING_ARTIFACT',
+        `compat checker 版本锚状态为 ${COMPAT_ANCHOR_PENDING}，尚未发布`,
+      );
+    return {
+      status,
+      pending: true,
+      checkerVersion: anchor.checkerVersion,
+      compatibility,
+      release: { repository: release.repository, tag: release.tag, target: null },
+    };
+  }
+  if (incompleteDigest)
+    throw createCompatError(
+      'MISSING_ARTIFACT',
+      `released compat checker 版本锚缺少部分目标摘要（${target} 需要完整五端）`,
+    );
+  const properties = Object.keys(release.targets);
+  if (properties.length !== Object.keys(COMPAT_TARGETS).length)
+    throw createCompatError('HOST_CONTRACT_MISMATCH', 'compat checker 版本锚包含未知目标');
+  const targetSpec = release.targets[target];
+  if (!targetSpec) throw createCompatError('MISSING_ARTIFACT', `版本锚缺少目标 ${target}`);
+  return {
+    status,
+    pending: false,
+    checkerVersion: anchor.checkerVersion,
+    compatibility,
+    release: {
+      repository: release.repository,
+      tag: release.tag,
+      target: {
+        asset: targetSpec.asset,
+        proofAsset: targetSpec.proofAsset,
+        sha256: targetSpec.sha256.toLowerCase(),
+        proofSha256: targetSpec.proofSha256.toLowerCase(),
+      },
+    },
+  };
+}
+
+/** 核对 native/pinned.json，供预检与输入验证共用。 */
+export function validateNativePin(pin, target) {
+  if (!pin || typeof pin !== 'object' || Array.isArray(pin))
+    throw createCompatError('HOST_CONTRACT_MISMATCH', 'native 版本锚格式异常');
+  if (typeof pin.tag !== 'string' || !pin.tag)
+    throw createCompatError('MISSING_ARTIFACT', 'native 版本锚缺少 tag');
+  if (typeof pin.commit !== 'string' || !/^[a-f0-9]{40}$/i.test(pin.commit))
+    throw createCompatError('MISSING_ARTIFACT', 'native 版本锚缺少 commit');
+  const meta = pin.platforms?.[target];
+  if (!meta || !isSha256Hex(meta.sha256))
+    throw createCompatError('MISSING_ARTIFACT', `native 版本锚缺少 ${target} 摘要`);
+  return { tag: pin.tag, commit: pin.commit, sha256: meta.sha256.toLowerCase() };
 }
 
 /** 核对固定 checker 自身的目标、文件名、来源证明与摘要。 */

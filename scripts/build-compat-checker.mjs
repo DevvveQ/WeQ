@@ -36,7 +36,11 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 2) {
     const flag = argv[i];
     const value = argv[i + 1];
-    if (!['--target', '--out', '--version'].includes(flag) || !value || options[flag])
+    if (
+      !['--target', '--out', '--version', '--source-commit'].includes(flag) ||
+      !value ||
+      options[flag]
+    )
       throw new Error(`未知或重复参数：${flag ?? ''}`);
     options[flag] = value;
   }
@@ -64,6 +68,11 @@ async function main() {
     throw new Error('构建版本必须与 compat/checker.json 一致');
   if (!args['--out']) throw new Error('缺少 --out 输出目录');
 
+  const rawSourceCommit =
+    args['--source-commit'] ?? process.env.SOURCE_COMMIT ?? process.env.GITHUB_SHA ?? '';
+  if (rawSourceCommit && !/^[a-f0-9]{40}$/i.test(rawSourceCommit))
+    throw new Error('--source-commit 必须是 40 位提交 SHA');
+  const sourceCommit = rawSourceCommit ? rawSourceCommit.toLowerCase() : null;
   const out = resolve(args['--out']);
   mkdirSync(out, { recursive: true });
   const temp = mkdtempSync(join(tmpdir(), 'weq-compat-build-'));
@@ -123,6 +132,7 @@ async function main() {
       executable,
       sha256: sha256File(output),
       size: statSync(output).size,
+      sourceCommit,
       entry: 'scripts/compat-checker-entry.mjs',
       writtenAt: new Date().toISOString(),
     };

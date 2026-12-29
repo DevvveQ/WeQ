@@ -13,6 +13,13 @@ export const NATIVE_PIN_FILE = 'native/pinned.json';
 export const COMPAT_REPORT_SCHEMA = 2;
 /** record job 只接受本次运行附近生成的报告，防止手工塞入陈旧 artifact。 */
 export const COMPAT_REPORT_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+export const COMPAT_ANCHOR_PENDING = 'pending-controlled-release';
+export const COMPAT_ANCHOR_RELEASED = 'released';
+export const COMPAT_ANCHOR_STATUSES = [COMPAT_ANCHOR_PENDING, COMPAT_ANCHOR_RELEASED];
+
+export function compatCheckerReleaseTag(checkerVersion) {
+  return `compat-checker-v${checkerVersion}`;
+}
 
 export const COMPAT_TARGETS = Object.freeze({
   'win32-x64': {

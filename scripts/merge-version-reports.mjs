@@ -26,7 +26,12 @@ import {
   sanitizeUrl,
   targetForPlatform,
 } from './compat-contract.mjs';
-import { isCompatCompatible, isVmDirect, normalizeCompatReport } from './compat-checker.mjs';
+import {
+  isCompatCompatible,
+  isVmDirect,
+  normalizeCompatReport,
+  validateCheckerAnchor,
+} from './compat-checker.mjs';
 
 const SUPPORTED = 'versions/supported.json';
 const REPORTS = 'reports';
@@ -150,6 +155,7 @@ export function validateVersionReport(
         'timeout',
         'crash',
         'format-error',
+        'workdir-error',
       ].includes(classification)
     )
       throw invalid(reportPath, `失败报告缺少明确分类（${classification ?? '空'}）`);
@@ -173,13 +179,19 @@ export function validateVersionReport(
     throw invalid(reportPath, '报告 native 关联与当前版本锚不符');
   if (!anchor || typeof anchor !== 'object')
     throw invalid(reportPath, '缺少 compat checker 版本锚');
-  const anchorTarget = anchor.release?.targets?.[target];
+  let anchorConfig;
+  try {
+    anchorConfig = validateCheckerAnchor(anchor, target);
+  } catch (error) {
+    throw invalid(
+      reportPath,
+      `compat checker 版本锚不可用：${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
   if (
     !report.checker ||
-    report.checker.version !== anchor.checkerVersion ||
-    !anchorTarget ||
-    !isSha256Hex(anchorTarget.sha256) ||
-    String(report.checker.sha256).toLowerCase() !== anchorTarget.sha256.toLowerCase()
+    report.checker.version !== anchorConfig.checkerVersion ||
+    String(report.checker.sha256).toLowerCase() !== anchorConfig.release.target.sha256
   )
     throw invalid(reportPath, '报告 checker 关联与当前版本锚不符');
   let normalized;

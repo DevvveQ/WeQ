@@ -101,6 +101,8 @@ export function classify(report, compatResult) {
       return { kind: 'fail', text: `❌ 执行崩溃${reason}` };
     case 'format-error':
       return { kind: 'fail', text: `❌ 报告格式异常${reason}` };
+    case 'workdir-error':
+      return { kind: 'fail', text: `❌ 隔离工作目录异常${reason}` };
     default:
       return { kind: 'fail', text: `❌ 验证失败${reason}` };
   }

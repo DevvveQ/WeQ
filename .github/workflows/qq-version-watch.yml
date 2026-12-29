@@ -216,94 +216,78 @@ jobs:
             console.log(lines.join("\n"));
           '
 
-      - name: Resolve native pin
-        id: pin
+      - name: Run compat preflight
+        id: preflight
         shell: bash
         env:
+          PLATFORM: ${{ matrix.platform }}
           TARGET: ${{ matrix.target }}
-        run: |
-          set -euo pipefail
-          node --input-type=module -e '
-            import fs from "node:fs";
-            const pin = JSON.parse(fs.readFileSync("native/pinned.json", "utf8"));
-            const target = process.env.TARGET;
-            const meta = pin.platforms?.[target];
-            if (!pin.tag || !/^[a-f0-9]{64}$/i.test(meta?.sha256 ?? "")) {
-              console.error("native/pinned.json 缺少目标 " + target + " 的固定版本锚");
-              process.exit(1);
-            }
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, "tag=" + pin.tag + "\n");
-            console.log("pinned native tag:", pin.tag);
-          '
+          VERSION: ${{ steps.target.outputs.version }}
+          URL: ${{ steps.target.outputs.url }}
+          OUTPUT_PATH: ${{ runner.temp }}/qq/result.json
+          PIN_FILE: native/pinned.json
+          ANCHOR_FILE: compat/checker.json
+        run: node scripts/run-compat-check.mjs --preflight
 
       # 只下载 native/pinned.json 锚定的固定组件及签名清单，不在普通 Node 里 require。
       - name: Fetch pinned nt_helper artifacts
+        id: fetch_native
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          tag="${{ steps.pin.outputs.tag }}"
+          set -uo pipefail
+          tag="${{ steps.preflight.outputs.native_tag }}"
           dir="$RUNNER_TEMP/compat-inputs/native"
+          rm -rf "$dir"
           mkdir -p "$dir"
-          gh release download "$tag" --repo "${{ github.repository_owner }}/nt_helper_release" \
+          if ! gh release download "$tag" --repo "${{ github.repository_owner }}/nt_helper_release" \
             --pattern manifest.json --pattern manifest.json.sig \
-            --pattern "${{ matrix.native }}" --dir "$dir"
+            --pattern "${{ matrix.native }}" --dir "$dir"; then
+            echo "fetch_ok=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::pinned nt_helper 下载失败，将由输入校验生成失败报告"
+            exit 0
+          fi
+          echo "fetch_ok=true" >> "$GITHUB_OUTPUT"
           ls -lh "$dir"
 
-      - name: Resolve compat checker anchor
-        id: checker
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          set -euo pipefail
-          node --input-type=module -e '
-            import fs from "node:fs";
-            const anchor = JSON.parse(fs.readFileSync("compat/checker.json", "utf8"));
-            const target = process.env.TARGET;
-            const spec = anchor.release?.targets?.[target];
-            const sha = spec?.sha256 ?? "";
-            const proofSha = spec?.proofSha256 ?? "";
-            const configured = Boolean(
-              anchor.checkerVersion &&
-              anchor.release?.repository &&
-              anchor.release?.tag &&
-              spec?.asset &&
-              spec?.proofAsset &&
-              /^[a-f0-9]{64}$/i.test(sha) &&
-              /^[a-f0-9]{64}$/i.test(proofSha),
-            );
-            fs.appendFileSync(
-              process.env.GITHUB_OUTPUT,
-              [
-                "configured=" + configured,
-                "version=" + (anchor.checkerVersion ?? ""),
-                "repository=" + (anchor.release?.repository ?? ""),
-                "tag=" + (anchor.release?.tag ?? ""),
-                "asset=" + (spec?.asset ?? ""),
-                "proof_asset=" + (spec?.proofAsset ?? ""),
-              ].join("\n") + "\n",
-            );
-            console.log("compat checker anchor configured:", configured);
-          '
-
       - name: Fetch signed compat checker
-        if: steps.checker.outputs.configured == 'true'
+        id: fetch_checker
+        if: steps.fetch_native.outputs.fetch_ok == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -u
+          set -uo pipefail
           dir="$RUNNER_TEMP/compat-inputs/checker"
+          rm -rf "$dir"
           mkdir -p "$dir"
-          if ! gh release download "${{ steps.checker.outputs.tag }}" \
-            --repo "${{ steps.checker.outputs.repository }}" \
-            --pattern "${{ steps.checker.outputs.asset }}" \
-            --pattern "${{ steps.checker.outputs.proof_asset }}" --dir "$dir"; then
-            echo "::warning::受控 compat checker 下载失败，将按缺产物处理"
+          if ! gh release download "${{ steps.preflight.outputs.tag }}" \
+            --repo "${{ steps.preflight.outputs.repository }}" \
+            --pattern "${{ steps.preflight.outputs.asset }}" \
+            --pattern "${{ steps.preflight.outputs.proof_asset }}" --dir "$dir"; then
+            echo "fetch_ok=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::受控 compat checker 下载失败，将由输入校验生成失败报告"
+            exit 0
           fi
-          ls -lh "$dir" || true
+          echo "fetch_ok=true" >> "$GITHUB_OUTPUT"
+          ls -lh "$dir"
+
+      # 在下载 QQ 安装包之前先验 checker/native；缺件、下载失败或摘要错配立即产出脱敏报告。
+      - name: Verify compat inputs
+        id: verify_inputs
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ steps.target.outputs.version }}
+          URL: ${{ steps.target.outputs.url }}
+          NATIVE_DIR: ${{ runner.temp }}/compat-inputs/native
+          CHECKER_DIR: ${{ runner.temp }}/compat-inputs/checker
+          OUTPUT_PATH: ${{ runner.temp }}/qq/result.json
+          PIN_FILE: native/pinned.json
+          ANCHOR_FILE: compat/checker.json
+        run: node scripts/run-compat-check.mjs --verify-inputs
 
       - name: Download QQ installer
         id: download
@@ -438,6 +422,8 @@ jobs:
           NATIVE_DIR: ${{ runner.temp }}/compat-inputs/native
           CHECKER_DIR: ${{ runner.temp }}/compat-inputs/checker
           OUTPUT_PATH: ${{ runner.temp }}/qq/result.json
+          PIN_FILE: native/pinned.json
+          ANCHOR_FILE: compat/checker.json
           WORK_ROOT: ${{ runner.temp }}/compat-run
           TIMEOUT_MS: '300000'
         run: node scripts/run-compat-check.mjs
@@ -468,7 +454,7 @@ jobs:
       # 没产生报告（CDN 还没放开）时也要留个可追踪的标记：否则 artifact 里
       # 什么都没有，record job 又按空目录处理，看起来像「跑完了没问题」。
       - name: Mark skipped
-        if: steps.download.outputs.available != 'true'
+        if: success() && steps.preflight.outputs.ready == 'true' && steps.download.outputs.available != 'true'
         shell: bash
         env:
           PLATFORM: ${{ matrix.platform }}

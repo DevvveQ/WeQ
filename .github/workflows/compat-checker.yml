@@ -42,7 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
           submodules: false
 
@@ -63,6 +63,7 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
+          SOURCE_COMMIT: ${{ github.sha }}
           OUT_DIR: ${{ runner.temp }}/compat-checker
         run: node scripts/build-compat-checker.mjs --target "$TARGET" --out "$OUT_DIR"
 
@@ -88,7 +89,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
           submodules: false
 
@@ -110,6 +111,7 @@ jobs:
         env:
           WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
           TARGET: ${{ matrix.target }}
+          SOURCE_COMMIT: ${{ github.sha }}
           CHECKER_DIR: ${{ runner.temp }}/compat-checker
         run: node scripts/sign-compat-checker.mjs --target "$TARGET" --input "$CHECKER_DIR"
 
@@ -131,7 +133,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
           submodules: false
 
@@ -151,4 +153,5 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          SOURCE_COMMIT: ${{ github.sha }}
         run: node scripts/publish-compat-checker.mjs --input signed

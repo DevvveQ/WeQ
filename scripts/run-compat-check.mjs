@@ -11,8 +11,10 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  accessSync,
   chmodSync,
   closeSync,
+  constants as fsConstants,
   copyFileSync,
   existsSync,
   lstatSync,
@@ -26,7 +28,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import releaseRoot from '../packages/native/src/release-root.json' with { type: 'json' };
 import {
@@ -49,12 +51,14 @@ import {
   isCompatCompatible,
   isVmDirect,
   normalizeCompatReport,
+  validateCheckerAnchor,
+  validateNativePin,
   verifyNativeBundle,
 } from './compat-checker.mjs';
 import { verifyHostBytes } from './compat-host.mjs';
 import { extractDesktopBuildFromBuffer } from './extract-qq-desktop-build.mjs';
 
-export { COMPAT_REPORT_MAX_AGE_MS };
+export { COMPAT_REPORT_MAX_AGE_MS, validateCheckerAnchor };
 
 function readJson(file, label) {
   let raw;
@@ -103,53 +107,8 @@ function sha256FileHex(file) {
   }
 }
 
-export function validateCheckerAnchor(anchor, target) {
-  if (anchor?.schemaVersion !== 1)
-    throw createCompatError('HOST_CONTRACT_MISMATCH', 'compat checker 版本锚格式不受支持');
-  if (typeof anchor.checkerVersion !== 'string' || !anchor.checkerVersion)
-    throw createCompatError('HOST_CONTRACT_MISMATCH', 'compat checker 版本锚缺少版本');
-  const compatibility = anchor.compatibility;
-  if (
-    compatibility?.hostApiVersion !== 1 ||
-    compatibility?.role !== 'compat' ||
-    compatibility?.selfCheckCapability !== 'compat.selfcheck' ||
-    compatibility?.checkSignerRepeat !== 3
-  )
-    throw createCompatError('HOST_CONTRACT_MISMATCH', 'compat checker 兼容性约定不匹配');
-  const release = anchor.release;
-  const targetSpec = release?.targets?.[target];
-  if (
-    typeof release?.repository !== 'string' ||
-    !release.repository ||
-    typeof release?.tag !== 'string' ||
-    !release.tag ||
-    !targetSpec ||
-    typeof targetSpec.asset !== 'string' ||
-    typeof targetSpec.proofAsset !== 'string' ||
-    !isSha256Hex(targetSpec.sha256) ||
-    !isSha256Hex(targetSpec.proofSha256) ||
-    basename(targetSpec.asset) !== targetSpec.asset ||
-    basename(targetSpec.proofAsset) !== targetSpec.proofAsset
-  )
-    throw createCompatError(
-      'MISSING_ARTIFACT',
-      `缺少已发布的 compat checker 受控产物锚（${target}）`,
-    );
-  return {
-    checkerVersion: anchor.checkerVersion,
-    compatibility,
-    release: {
-      repository: release.repository,
-      tag: release.tag,
-      target: targetSpec,
-    },
-  };
-}
-
 export function verifyCheckerArtifacts({ anchor, target, checkerDir, publicKeys }) {
   const config = validateCheckerAnchor(anchor, target);
-  if (platformForTarget(target) !== targetSpecPlatform(target))
-    throw createCompatError('HOST_CONTRACT_MISMATCH', '目标映射异常');
   const imagePath = join(checkerDir, config.release.target.asset);
   const proofPath = join(checkerDir, config.release.target.proofAsset);
   const imageStat = assertRegular(imagePath, 'compat checker 可执行文件');
@@ -176,8 +135,80 @@ export function verifyCheckerArtifacts({ anchor, target, checkerDir, publicKeys 
   };
 }
 
-function targetSpecPlatform(target) {
-  return COMPAT_TARGETS[target]?.platform;
+/**
+ * 创建受控隔离工作目录：按需创建 WORK_ROOT 父目录（包括 runner.temp 下尚未存在的
+ * compat-run），校验已有路径是普通可写目录，再在下面 mkdtemp。路径错误/不可写/非目录
+ * 明确归为 workdir-error，不误判为缺产物。
+ */
+export function createControlledRunDir(workRoot) {
+  if (typeof workRoot !== 'string' || !workRoot)
+    throw createCompatError('WORKDIR_ERROR', '缺少隔离工作目录参数');
+  try {
+    let stat;
+    try {
+      stat = lstatSync(workRoot);
+    } catch (error) {
+      if (error?.code === 'ENOENT') stat = null;
+      else throw error;
+    }
+    if (!stat) {
+      mkdirSync(workRoot, { recursive: true, mode: 0o700 });
+      stat = lstatSync(workRoot);
+    }
+    if (stat.isSymbolicLink() || !stat.isDirectory())
+      throw createCompatError('WORKDIR_ERROR', '隔离工作目录路径不是普通目录');
+    accessSync(workRoot, fsConstants.W_OK | fsConstants.X_OK);
+    return mkdtempSync(join(workRoot, 'weq-compat-run-'));
+  } catch (error) {
+    if (error?.code === 'WORKDIR_ERROR') throw error;
+    throw createCompatError(
+      'WORKDIR_ERROR',
+      `无法创建隔离工作目录（${error?.code ?? 'ERROR'}）`,
+      error,
+    );
+  }
+}
+
+/** 校验 checker 与 native 输入，供 --verify-inputs 与正式执行共用。 */
+export function prepareCompatInputs({
+  target,
+  pinPath,
+  anchorPath,
+  nativeDir,
+  checkerDir,
+  publicKeys,
+  nativePublicKey = releaseRoot.compressedP256,
+  pin: pinInput,
+  anchor: anchorInput,
+}) {
+  const spec = COMPAT_TARGETS[target];
+  if (!spec) throw createCompatError('HOST_CONTRACT_MISMATCH', `未知目标 ${target}`);
+  const pin = pinInput ?? readJson(pinPath ?? NATIVE_PIN_FILE, 'native 版本锚');
+  const anchor =
+    anchorInput ?? readJson(anchorPath ?? COMPAT_CHECKER_ANCHOR, 'compat checker 版本锚');
+  const pinMeta = validateNativePin(pin, target);
+  const nativePath = join(nativeDir, spec.nativeAsset);
+  const manifestPath = join(nativeDir, 'manifest.json');
+  const manifestSigPath = join(nativeDir, 'manifest.json.sig');
+  const native = verifyNativeBundle({
+    nativePath,
+    manifestPath,
+    manifestSigPath,
+    target,
+    pin,
+    publicKey: nativePublicKey,
+  });
+  const checker = verifyCheckerArtifacts({ anchor, target, checkerDir, publicKeys });
+  return {
+    pin,
+    pinMeta,
+    anchor,
+    checker,
+    native,
+    nativePath,
+    manifestPath,
+    manifestSigPath,
+  };
 }
 
 function cleanChildEnv(baseEnv, isolatedRoot) {
@@ -388,11 +419,24 @@ export function executeCompatCheck(options) {
   };
   let isolatedRoot;
   try {
-    const pin = readJson(pinPath ?? NATIVE_PIN_FILE, 'native 版本锚');
-    const anchor = readJson(anchorPath ?? COMPAT_CHECKER_ANCHOR, 'compat checker 版本锚');
-    const pinMeta = pin?.platforms?.[target];
-    if (!pinMeta || !isSha256Hex(pinMeta.sha256))
-      throw createCompatError('MISSING_ARTIFACT', `native 版本锚缺少 ${target} 摘要`);
+    const inputs = prepareCompatInputs({
+      target,
+      pinPath,
+      anchorPath,
+      nativeDir,
+      checkerDir,
+      publicKeys,
+      nativePublicKey,
+    });
+    const {
+      pin,
+      pinMeta,
+      checker,
+      native: nativeInfo,
+      nativePath,
+      manifestPath,
+      manifestSigPath,
+    } = inputs;
     Object.assign(base, {
       native: {
         tag: pin.tag,
@@ -401,21 +445,8 @@ export function executeCompatCheck(options) {
         sha256: pinMeta.sha256,
       },
     });
-    const checker = verifyCheckerArtifacts({ anchor, target, checkerDir, publicKeys });
     base.checker = { version: checker.checkerVersion, sha256: checker.imageSha256 };
-
     const nativeSpec = COMPAT_TARGETS[target];
-    const nativePath = join(nativeDir, nativeSpec.nativeAsset);
-    const manifestPath = join(nativeDir, 'manifest.json');
-    const manifestSigPath = join(nativeDir, 'manifest.json.sig');
-    const nativeInfo = verifyNativeBundle({
-      nativePath,
-      manifestPath,
-      manifestSigPath,
-      target,
-      pin,
-      publicKey: nativePublicKey,
-    });
     const installerStat = assertRegular(installerPath, 'QQ 安装包');
     if (installerStat.size < 10_000_000)
       throw createCompatError('MISSING_ARTIFACT', 'QQ 安装包体积异常');
@@ -425,7 +456,7 @@ export function executeCompatCheck(options) {
     const wrapperSha256 = sha256FileHex(wrapperPath);
     base.wrapperSha256 = wrapperSha256;
 
-    isolatedRoot = mkdtempSync(join(workRoot, 'weq-compat-run-'));
+    isolatedRoot = createControlledRunDir(workRoot);
     const checkerImage = join(isolatedRoot, compatHostName(process.platform));
     const checkerProof = join(isolatedRoot, 'weq-compat.sig');
     const nativeCopy = join(isolatedRoot, nativeSpec.nativeAsset);
@@ -556,19 +587,129 @@ export function executeCompatCheck(options) {
   }
 }
 
-function main() {
-  const env = process.env;
+function appendGitHubOutput(env, values) {
+  const file = env.GITHUB_OUTPUT;
+  if (!file) return;
+  const lines = Object.entries(values).map(([key, value]) => `${key}=${value}`);
+  writeFileSync(file, `${lines.join('\n')}\n`, { flag: 'a' });
+}
+
+function reportBase({ platform, target, version, url, now = Date.now() }) {
+  return {
+    schemaVersion: COMPAT_REPORT_SCHEMA,
+    platform,
+    target,
+    version,
+    url: sanitizeUrl(url),
+    generatedAt: new Date(now).toISOString(),
+  };
+}
+
+function prefillNative(base, pin, target) {
+  const meta = pin?.platforms?.[target];
+  if (pin && typeof pin.tag === 'string' && meta?.sha256 && isSha256Hex(meta.sha256)) {
+    base.native = {
+      tag: pin.tag,
+      commit: pin.commit ?? null,
+      manifestSha256: pin.manifestSha256 ?? null,
+      sha256: meta.sha256.toLowerCase(),
+    };
+  }
+}
+
+/**
+ * 工作流驱动的离线 CLI 入口，支持：
+ *   --preflight      在下载任何 QQ/native/checker 前校验发布锚与版本约定；
+ *   --verify-inputs  在下载 QQ 安装包前校验已获取 checker/native 输入；
+ *   默认             执行隔离自检；COMPAT_SKIP_CDN=1 只写 CDN skipped 报告。
+ */
+export function runCompatCli(argv = [], env = process.env, deps = {}) {
+  const mode = argv.includes('--preflight')
+    ? 'preflight'
+    : argv.includes('--verify-inputs')
+      ? 'verify-inputs'
+      : 'run';
   const platform = env.PLATFORM;
   const target = env.TARGET || (platform ? targetForPlatform(platform) : '');
   const version = env.VERSION || '';
   const url = env.URL || '';
+  const now = deps.now ?? Date.now();
   const outputPath = env.OUTPUT_PATH || join(env.RUNNER_TEMP || tmpdir(), 'qq', 'result.json');
+  const pinPath = env.PIN_FILE || NATIVE_PIN_FILE;
+  const anchorPath = env.ANCHOR_FILE || COMPAT_CHECKER_ANCHOR;
+  const base = reportBase({ platform, target, version, url, now });
+
+  if (mode === 'preflight') {
+    let pin;
+    try {
+      pin = readJson(pinPath, 'native 版本锚');
+      prefillNative(base, pin, target);
+      validateNativePin(pin, target);
+      const anchor = readJson(anchorPath, 'compat checker 版本锚');
+      const config = validateCheckerAnchor(anchor, target);
+      appendGitHubOutput(env, {
+        ready: 'true',
+        native_tag: pin.tag,
+        checker_version: config.checkerVersion,
+        repository: config.release.repository,
+        tag: config.release.tag,
+        asset: config.release.target.asset,
+        proof_asset: config.release.target.proofAsset,
+      });
+      console.log(
+        `[compat] preflight ready ${platform} ${target} checker=${config.checkerVersion}`,
+      );
+      return { exitCode: 0, result: null };
+    } catch (error) {
+      const failure = sanitizeFailureResult(base, error, {
+        paths: [pinPath, anchorPath, env.WORK_ROOT, env.RUNNER_TEMP].filter(Boolean),
+      });
+      writeJsonFile(outputPath, failure);
+      appendGitHubOutput(env, { ready: 'false' });
+      console.log(
+        `[compat] preflight ${failure.classification}${failure.errorCode ? ` ${failure.errorCode}` : ''}`,
+      );
+      return { exitCode: 1, result: failure };
+    }
+  }
+
+  if (mode === 'verify-inputs') {
+    let pin;
+    try {
+      pin = readJson(pinPath, 'native 版本锚');
+      prefillNative(base, pin, target);
+      prepareCompatInputs({
+        target,
+        pin,
+        anchorPath,
+        nativeDir: env.NATIVE_DIR,
+        checkerDir: env.CHECKER_DIR,
+        publicKeys: deps.publicKeys,
+        nativePublicKey: deps.nativePublicKey,
+      });
+      console.log(`[compat] inputs verified ${platform} ${target}`);
+      return { exitCode: 0, result: null };
+    } catch (error) {
+      const failure = sanitizeFailureResult(base, error, {
+        paths: [env.NATIVE_DIR, env.CHECKER_DIR, pinPath, anchorPath, env.WORK_ROOT].filter(
+          Boolean,
+        ),
+      });
+      writeJsonFile(outputPath, failure);
+      console.log(
+        `[compat] verify-inputs ${failure.classification}${failure.errorCode ? ` ${failure.errorCode}` : ''}`,
+      );
+      return { exitCode: 1, result: failure };
+    }
+  }
+
   if (env.COMPAT_SKIP_CDN === '1') {
-    const result = createSkippedCompatResult({ platform, target, version, url });
+    const result = createSkippedCompatResult({ platform, target, version, url, now });
     writeJsonFile(outputPath, result);
     console.log(`[compat] ${platform} cdn-not-ready`);
-    return;
+    return { exitCode: 0, result };
   }
+
   const result = executeCompatCheck({
     target,
     platform,
@@ -578,23 +719,32 @@ function main() {
     wrapperPath: env.WRAPPER_PATH,
     nativeDir: env.NATIVE_DIR,
     checkerDir: env.CHECKER_DIR,
-    pinPath: env.PIN_FILE || NATIVE_PIN_FILE,
-    anchorPath: env.ANCHOR_FILE || COMPAT_CHECKER_ANCHOR,
+    pinPath,
+    anchorPath,
     outputPath,
     workRoot: env.WORK_ROOT || env.RUNNER_TEMP || tmpdir(),
     timeoutMs: Number(env.TIMEOUT_MS) > 0 ? Number(env.TIMEOUT_MS) : 300_000,
+    now,
+    publicKeys: deps.publicKeys,
+    nativePublicKey: deps.nativePublicKey,
+    spawn: deps.spawn,
   });
   console.log(
     `[compat] ${platform} ${result.classification}${result.errorCode ? ` ${result.errorCode}` : ''}`,
   );
-  process.exitCode = result.ok ? 0 : 1;
+  return { exitCode: result.ok ? 0 : 1, result };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+function main() {
   try {
-    main();
+    const { exitCode } = runCompatCli(process.argv.slice(2), process.env);
+    process.exitCode = exitCode;
   } catch (error) {
     process.stderr.write(`[compat] runner failed: ${sanitizeText(error?.message ?? error)}\n`);
     process.exitCode = 1;
   }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main();
 }
