@@ -33,8 +33,6 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       WEQ_STRESS_SCALE: ${{ inputs.scale || 'large' }}
       WEQ_STRESS_SEED: ${{ inputs.seed || '20261229' }}
-      WEQ_STRESS_REPORT: ${{ runner.temp }}/stress-report.json
-      WEQ_STRESS_STEP_SUMMARY: ${{ github.step_summary }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -53,7 +51,9 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Run large-DB stress suite
-        run: pnpm test:stress
+        env:
+          WEQ_STRESS_REPORT: ${{ runner.temp }}/stress-report.json
+        run: WEQ_STRESS_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" pnpm test:stress
 
       - name: Upload stress metrics report
         if: always()
