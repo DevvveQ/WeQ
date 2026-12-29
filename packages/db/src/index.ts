@@ -23,6 +23,7 @@ export { QqDb } from './qq_db';
 export { DatabaseReaderRefresh, sharedIndexIdentity } from './reader_refresh';
 export type { QqDbOptions } from './qq_db';
 export {
+  aliasDatabaseBinding,
   scheduleDatabase,
   configureDatabaseReadConcurrency,
   normalizeDatabaseReadConcurrency,

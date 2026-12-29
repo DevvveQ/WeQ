@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve } from 'node:path';
-import { databaseRequestSignal } from '@weq/db';
+import { aliasDatabaseBinding, databaseRequestSignal } from '@weq/db';
 import type { NtHelperBinding } from '@weq/native';
 import { OperationError } from '@weq/service';
 
@@ -15,7 +15,9 @@ export interface MsgDbReadBarrierHandle {
 /**
  * 为 `nt_msg.db` 绑定统一的消息库读前刷新屏障。
  *
- * - 仅拦截指向目标 `msgDbPath` 的 `executeSql` / `executeSqlWithKey`，其他数据库零开销透传；
+ * - 拦截指向目标 `msgDbPath` 的 `executeDatabaseRead` / `executeSqlBudgeted` / `executeSql` / `executeSqlWithKey`，
+ *   其他数据库零开销透传；可选方法（`executeDatabaseRead` / `executeSqlBudgeted`）仅在底层存在时暴露包装；
+ * - 调用 `aliasDatabaseBinding(wrapped, binding)` 与底层 `ntHelper` 共享 `query_schedule` 绑定标识；
  * - 正常监听期间 `barrier()` 同步返回 `true` 时零额外微任务开销；
  * - 通过 `AsyncLocalStorage` 防重入，避免 `DatabaseReaderRefresh.refreshed()` 补齐初始水位时递归自锁；
  * - 等待期间若请求已取消或读前屏障判定不可读，立即中断并返回可重试的 `OperationError('unavailable')`。
@@ -41,20 +43,33 @@ export function wrapBindingWithMsgDbReadBarrier(
     });
   };
 
-  const wrapped: NtHelperBinding = new Proxy(binding, {
-    get(target, prop) {
-      if (prop === 'executeSql') {
-        return (...args: Parameters<NtHelperBinding['executeSql']>) =>
-          guardCall(args[0], () => target.executeSql(...args));
-      }
-      if (prop === 'executeSqlWithKey') {
-        return (...args: Parameters<NtHelperBinding['executeSqlWithKey']>) =>
-          guardCall(args[0], () => target.executeSqlWithKey(...args));
-      }
-      const value = Reflect.get(target, prop, target);
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  });
+  const wrapped: NtHelperBinding = aliasDatabaseBinding(
+    new Proxy(binding, {
+      get(target, prop) {
+        if (prop === 'executeDatabaseRead') {
+          if (typeof target.executeDatabaseRead !== 'function') return undefined;
+          return (input: Parameters<NonNullable<NtHelperBinding['executeDatabaseRead']>>[0]) =>
+            guardCall(input.dbPath, () => target.executeDatabaseRead!(input));
+        }
+        if (prop === 'executeSqlBudgeted') {
+          if (typeof target.executeSqlBudgeted !== 'function') return undefined;
+          return (...args: Parameters<NonNullable<NtHelperBinding['executeSqlBudgeted']>>) =>
+            guardCall(args[0], () => target.executeSqlBudgeted!(...args));
+        }
+        if (prop === 'executeSql') {
+          return (...args: Parameters<NtHelperBinding['executeSql']>) =>
+            guardCall(args[0], () => target.executeSql(...args));
+        }
+        if (prop === 'executeSqlWithKey') {
+          return (...args: Parameters<NtHelperBinding['executeSqlWithKey']>) =>
+            guardCall(args[0], () => target.executeSqlWithKey(...args));
+        }
+        const value = Reflect.get(target, prop, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }),
+    binding,
+  );
 
   return {
     binding: wrapped,
