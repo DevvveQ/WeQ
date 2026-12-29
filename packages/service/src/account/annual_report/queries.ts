@@ -119,7 +119,7 @@ export function createReportQueries(
     >
   >();
   const interactionCache = new Map<string, SharedEntry<GroupInteractionTally>>();
-  const qzonePostsCache = new Map<string, Promise<ReportQzonePost[]>>();
+  const qzonePostsCache = new Map<string, SharedEntry<ReportQzonePost[]>>();
   const deviceClusterCache = new Map<
     string,
     SharedEntry<{ c2c: ClientClusterTally; group: ClientClusterTally }>
@@ -761,27 +761,20 @@ export function createReportQueries(
         return options.qzone.canQuery();
       },
       /**
-       * 按时间窗记忆化的空间说说拉取。availability 与 compute 问同一个窗口时
-       * 只真正翻页一次；失败时清缓存，页面重试可以重新拉。
+       * 按时间窗记忆化的空间说说拉取，复用共享取消信号：availability 与 compute
+       * 问同一个窗口时只真正拉一次；页面取消时中止底层空间分页。
        */
       posts(startTime: number, endTime: number) {
-        const key = `${startTime}:${endTime}`;
-        let running = qzonePostsCache.get(key);
-        if (!running) {
-          running = options.qzone
-            ? options.qzone.fetchPosts(startTime, endTime)
-            : Promise.resolve([]);
-          qzonePostsCache.set(key, running);
-          void running.catch(() => {
-            qzonePostsCache.delete(key);
-          });
-        }
-        return running;
+        return runShared(qzonePostsCache, `${startTime}:${endTime}`, (entrySignal) =>
+          options.qzone
+            ? options.qzone.fetchPosts(startTime, endTime, entrySignal)
+            : Promise.resolve([]),
+        );
       },
-      /** 单条权威赞数；宿主补拉失败返回 null。 */
+      /** 单条权威赞数；宿主补拉失败返回 null，取消信号随页面透传。 */
       likeCount(tid: string) {
         if (!options.qzone) return Promise.resolve(null);
-        return options.qzone.fetchLikeCount(tid);
+        return options.qzone.fetchLikeCount(tid, databaseRequestSignal());
       },
     },
     devices: {

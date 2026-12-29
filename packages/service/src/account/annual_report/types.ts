@@ -124,14 +124,14 @@ export type ReportQzoneCapability = {
   canQuery(): Promise<boolean> | boolean;
   /**
    * 拉取本账号在 [startSec, endSec)（unix 秒，0/0 = 不限）内的全部说说。
-   * 分页去重、倒序返回；宿主负责 600ms 翻页间隔与翻页上限（与好友空间导出同源）。
+   * 分页去重、倒序返回；宿主负责翻页间隔、上限、缓存与取消信号透传。
    */
-  fetchPosts(startSec: number, endSec: number): Promise<ReportQzonePost[]>;
+  fetchPosts(startSec: number, endSec: number, signal?: AbortSignal): Promise<ReportQzonePost[]>;
   /**
    * 读一条说说的权威点赞数（qz_opcnt2）。失败返回 null —— 点赞是增强项，
    * 补不齐时页面退回「评论最多」，不让整页因此失败。
    */
-  fetchLikeCount(tid: string): Promise<number | null>;
+  fetchLikeCount(tid: string, signal?: AbortSignal): Promise<number | null>;
 };
 
 export type ReportPageStatus = 'ok' | 'error' | 'unavailable';

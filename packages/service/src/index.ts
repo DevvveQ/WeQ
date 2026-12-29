@@ -1248,6 +1248,7 @@ export type { PeerStats } from './account/peer_stats';
 export { findChatVoiceRef, toOnlineVoiceRequest } from './account/export';
 export {
   fetchQzoneEmotionRange,
+  QzonePaginationError,
   exportGroupToJson,
   exportGroupToJsonl,
   exportGroupToTxt,

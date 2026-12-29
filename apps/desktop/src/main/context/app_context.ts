@@ -2977,10 +2977,21 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               endSec,
             );
           },
-          qzone: createReportQzoneCapability(webQuery, session.context.uin, () => {
-            const record = accountConfig.getRecord();
-            return fullModeAllowed(this, session) && Boolean(record?.qqOnline && record.qqPid);
-          }),
+          qzone: createReportQzoneCapability(
+            webQuery,
+            session.context.uin,
+            () => {
+              const record = accountConfig.getRecord();
+              return fullModeAllowed(this, session) && Boolean(record?.qqOnline && record.qqPid);
+            },
+            {
+              cacheFilePath: join(
+                userConfig.cacheDir('annual-report'),
+                exportConfigId,
+                'qzone-cache.json',
+              ),
+            },
+          ),
           resolveEmojiNames: async (ids) => {
             const entries = await emojiService.listSystemFaces();
             const byId = new Map(entries.map((entry) => [entry.id, entry.desc]));
@@ -4171,10 +4182,21 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               endSec,
             );
           },
-          qzone: createReportQzoneCapability(webQuery, session.context.uin, () => {
-            const record = accountConfig.getRecord();
-            return fullModeAllowed(this, session) && Boolean(record?.qqOnline && record.qqPid);
-          }),
+          qzone: createReportQzoneCapability(
+            webQuery,
+            session.context.uin,
+            () => {
+              const record = accountConfig.getRecord();
+              return fullModeAllowed(this, session) && Boolean(record?.qqOnline && record.qqPid);
+            },
+            {
+              cacheFilePath: join(
+                userConfig.cacheDir('annual-report'),
+                exportConfigId,
+                'qzone-cache.json',
+              ),
+            },
+          ),
           resolveEmojiNames: async (ids) => {
             const entries = await emojiService.listSystemFaces();
             const byId = new Map(entries.map((entry) => [entry.id, entry.desc]));
