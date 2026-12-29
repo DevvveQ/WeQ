@@ -112,3 +112,14 @@ export function contactPortraitTarget(uid: string, name?: string): ContactWorksp
 export const ContactWorkspaceNavigationContext = createContext<
   ((target: ContactWorkspaceTarget) => void) | null
 >(null);
+
+export interface MutualMarkTarget {
+  uin: string;
+  name?: string;
+  markId?: string;
+}
+
+/** 资料 / 关系域互动标识导航契约。 */
+export const MutualMarkNavigationContext = createContext<
+  ((target: MutualMarkTarget) => boolean) | null
+>(null);

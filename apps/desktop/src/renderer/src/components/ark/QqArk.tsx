@@ -34,7 +34,7 @@ import {
 } from 'react';
 import { QzoneCardNavigationContext, qzoneCardTarget } from '../../lib/qzoneNavigation';
 import { MailCardNavigationContext, mailCardId } from '../../lib/mailNavigation';
-import { GroupNoticeCardNavigationContext } from '../../lib/groupNoticeNavigation';
+import { GroupFeatureNavigationContext } from '../../lib/groupFeatureNavigation';
 import {
   GroupAlbumCardNavigationContext,
   inspectGroupAlbumArk,
@@ -1017,7 +1017,7 @@ function ArkAutoReply({ p, prompt }: { p: ArkPayload; prompt: string }): ReactEl
  * 群公告卡通过 gc 和 fid 定位，title/text 在 encode=1 时是 base64。
  */
 function ArkGroupAnnounce({ p }: { p: ArkPayload }): ReactElement {
-  const open = useContext(GroupNoticeCardNavigationContext);
+  const open = useContext(GroupFeatureNavigationContext)?.openNotice;
   const groupCode =
     typeof p.gc === 'number' && Number.isSafeInteger(p.gc) ? String(p.gc) : s(p, 'gc');
   const noticeId = s(p, 'fid').trim();

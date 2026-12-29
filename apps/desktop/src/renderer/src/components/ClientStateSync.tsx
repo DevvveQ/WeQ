@@ -14,17 +14,15 @@ import { isWebTransportError } from '../lib/webTransportError';
 import {
   acceptAccountState,
   acceptPreferences,
-  accountReadFailed,
   bindAccountState,
   initializePreferences,
   invalidateAccountNotifications,
   markAccountReadFailed,
   migrateAccountState,
-  RETRY_ACCOUNT_STATE,
   retryAccountRead,
   retryPreferences,
   startAccountRead,
-  subscribeAccountRecords,
+  useAccountStateStore,
   useClientPreferences,
 } from '../lib/clientPreferences';
 
@@ -187,7 +185,7 @@ export function ClientStateSync() {
   const uin = useViewState((state) => state.openedUin);
   const config = trpc.account.getAccountConfig.useQuery(undefined, { enabled: Boolean(uin) });
   const saveError = useClientPreferences((state) => state.error);
-  const accountUnavailable = useSyncExternalStore(subscribeAccountRecords, accountReadFailed);
+  const accountUnavailable = useAccountStateStore((state) => state.readFailed);
   const [readFailures, setReadFailures] = useState(0);
   const refreshPreferences = useRef<(() => void) | null>(null);
   const configId = config.data?.uin === uin ? config.data.configId : undefined;
@@ -257,12 +255,10 @@ export function ClientStateSync() {
     };
   }, [checkingWorkspace, utils]);
   useEffect(() => {
-    const refresh = () => {
+    return useAccountStateStore.subscribe(() => {
       const state = useWorkspaceMenu.getState();
       if (state.taskScope) state.syncTasks(state.taskScope, state.taskItems);
-    };
-    window.addEventListener('weq-shared-account-state', refresh);
-    return () => window.removeEventListener('weq-shared-account-state', refresh);
+    });
   }, []);
   useEffect(() => {
     if (!uin || !configId) {
@@ -289,7 +285,7 @@ export function ClientStateSync() {
         .catch(() => {});
     });
     snapshots.request();
-    window.addEventListener(RETRY_ACCOUNT_STATE, snapshots.request);
+    const unregisterRetry = useAccountStateStore.getState().registerRetryHandler(snapshots.request);
     const sub = client.clientState.accountChanged.subscribe(binding, {
       onStarted: snapshots.request,
       onData: (event) => {
@@ -367,7 +363,7 @@ export function ClientStateSync() {
     });
     return () => {
       active = false;
-      window.removeEventListener(RETRY_ACCOUNT_STATE, snapshots.request);
+      unregisterRetry();
       snapshots.dispose();
       sub.unsubscribe();
       bindAccountState(null);

@@ -33,9 +33,9 @@ import { PROFILE_LIKE_MAX_PER_REQUEST } from '@weqbot/protocol';
 import { GroupAnnouncementsDialog } from '../src/renderer/src/components/GroupAnnouncementsDialog';
 import { QqArk } from '../src/renderer/src/components/ark/QqArk';
 import {
-  GroupNoticeCardNavigationContext,
+  GroupFeatureNavigationContext,
   type GroupNoticeCardTarget,
-} from '../src/renderer/src/lib/groupNoticeNavigation';
+} from '../src/renderer/src/lib/groupFeatureNavigation';
 import { GroupInfoPanel } from '../src/renderer/src/im-template/template/groupInfoPanel';
 import { createTemplateDemoData } from './support/templateDemoData';
 import { GroupSignDialog } from '../src/renderer/src/components/GroupSignDialog';
@@ -1554,8 +1554,8 @@ describe('QQ 主动操作的实际界面', () => {
     function AnnouncementCard() {
       const [target, setTarget] = useState<GroupNoticeCardTarget | null>(null);
       return h(
-        GroupNoticeCardNavigationContext.Provider,
-        { value: (next) => setTarget(next) },
+        GroupFeatureNavigationContext.Provider,
+        { value: { openNotice: (next) => setTarget(next) } },
         h(QqArk, {
           arkData: {
             app: 'com.tencent.mannounce',

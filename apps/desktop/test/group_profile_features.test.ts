@@ -2,10 +2,8 @@ import { act, createElement as h, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { GroupProfileFeatures } from '../src/renderer/src/components/groupProfile/GroupProfileFeatures';
-import {
-  ConversationSettingsNavigationContext,
-  GroupResourceNavigationContext,
-} from '../src/renderer/src/lib/conversationSettingsNavigation';
+import { ConversationSettingsNavigationContext } from '../src/renderer/src/lib/conversationSettingsNavigation';
+import { GroupFeatureNavigationContext } from '../src/renderer/src/lib/groupFeatureNavigation';
 import type { GroupConversation } from '../src/renderer/src/im-template/template/types';
 import type { GroupWorkspaceTab } from '../src/renderer/src/lib/profileNavigation';
 
@@ -58,8 +56,8 @@ function mount(section?: GroupWorkspaceTab) {
         ConversationSettingsNavigationContext.Provider,
         { value: openSettings },
         h(
-          GroupResourceNavigationContext.Provider,
-          { value: openResource },
+          GroupFeatureNavigationContext.Provider,
+          { value: { openResource } },
           h(GroupProfileFeatures, {
             conversation,
             scope: 'account:source',

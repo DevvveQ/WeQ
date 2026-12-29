@@ -3,7 +3,6 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GrayTipPokeMessage } from '../src/renderer/src/components/GrayTipPokeMessage';
 import { GrayTipXmlMessage } from '../src/renderer/src/components/GrayTipXmlMessage';
-import { GroupResourceNavigationContext } from '../src/renderer/src/lib/conversationSettingsNavigation';
 import {
   extractGrayTipJsonMsgSeq,
   extractGrayTipJsonUrl,
@@ -11,12 +10,14 @@ import {
   parseGrayTipLink,
 } from '../src/renderer/src/lib/grayTipLink';
 import {
-  GrayTipLinkNavigationContext,
-  type GrayTipLinkNavigation,
-} from '../src/renderer/src/lib/grayTipLinkNavigation';
+  GroupFeatureNavigationContext,
+  type GroupFeatureNavigation,
+} from '../src/renderer/src/lib/groupFeatureNavigation';
 import { grayTipJsonPersonParam } from '../src/renderer/src/lib/grayTipProfile';
-import { GroupNoticeCardNavigationContext } from '../src/renderer/src/lib/groupNoticeNavigation';
-import { ProfileNavigationContext } from '../src/renderer/src/lib/profileNavigation';
+import {
+  MutualMarkNavigationContext,
+  ProfileNavigationContext,
+} from '../src/renderer/src/lib/profileNavigation';
 import { ReplyJumpContext } from '../src/renderer/src/state/messageContext';
 import type { GroupMember } from '../src/renderer/src/im-template/template/types';
 import { createTemplateDemoData } from './support/templateDemoData';
@@ -72,25 +73,24 @@ function mount(
   options: {
     openProfile?: ReturnType<typeof vi.fn> | null;
     jump?: ReturnType<typeof vi.fn>;
-    openGroupResource?: ReturnType<typeof vi.fn> | null;
-    openGroupNotice?: ReturnType<typeof vi.fn> | null;
-    grayTipNav?: GrayTipLinkNavigation | null;
+    groupFeatures?: GroupFeatureNavigation | null;
+    openMutualMark?: ReturnType<typeof vi.fn> | null;
   } = {},
 ) {
   const openProfile = options.openProfile === undefined ? vi.fn() : options.openProfile;
   const jump = options.jump ?? vi.fn();
-  const openGroupResource =
-    options.openGroupResource === undefined ? vi.fn(() => true) : options.openGroupResource;
-  const openGroupNotice = options.openGroupNotice === undefined ? vi.fn() : options.openGroupNotice;
-  const grayTipNav =
-    options.grayTipNav === undefined
+  const groupFeatures =
+    options.groupFeatures === undefined
       ? {
-          openGroupEssence: vi.fn(() => true),
-          openGroupSign: vi.fn(() => true),
-          openGroupNotifications: vi.fn(() => true),
-          openMutualMark: vi.fn(() => true),
+          openResource: vi.fn(() => true),
+          openNotice: vi.fn(),
+          openEssence: vi.fn(() => true),
+          openSign: vi.fn(() => true),
+          openNotifications: vi.fn(() => true),
         }
-      : options.grayTipNav;
+      : options.groupFeatures;
+  const openMutualMark =
+    options.openMutualMark === undefined ? vi.fn(() => true) : options.openMutualMark;
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -100,16 +100,12 @@ function mount(
         ProfileNavigationContext.Provider,
         { value: openProfile },
         h(
-          ReplyJumpContext.Provider,
-          { value: jump },
+          MutualMarkNavigationContext.Provider,
+          { value: openMutualMark },
           h(
-            GroupResourceNavigationContext.Provider,
-            { value: openGroupResource },
-            h(
-              GroupNoticeCardNavigationContext.Provider,
-              { value: openGroupNotice },
-              h(GrayTipLinkNavigationContext.Provider, { value: grayTipNav }, content),
-            ),
+            ReplyJumpContext.Provider,
+            { value: jump },
+            h(GroupFeatureNavigationContext.Provider, { value: groupFeatures }, content),
           ),
         ),
       ),
@@ -119,7 +115,7 @@ function mount(
     act(() => root.unmount());
     host.remove();
   });
-  return { host, openProfile, jump, openGroupResource, openGroupNotice, grayTipNav };
+  return { host, openProfile, jump, groupFeatures, openMutualMark };
 }
 
 describe('parseGrayTipLink', () => {
@@ -279,7 +275,7 @@ describe('灰条链接交互', () => {
     );
 
     act(() => buttons[1]!.click());
-    expect(f.grayTipNav?.openMutualMark).toHaveBeenCalledWith({
+    expect(f.openMutualMark).toHaveBeenCalledWith({
       uin: '10002',
       name: '好友备注',
       markId: '4',
@@ -320,7 +316,7 @@ describe('灰条链接交互', () => {
     expect(f.jump).toHaveBeenCalledWith({ seq: '174' });
 
     act(() => essenceBtn!.click());
-    expect(f.grayTipNav?.openGroupEssence).toHaveBeenCalledWith(
+    expect(f.groupFeatures?.openEssence).toHaveBeenCalledWith(
       { groupCode: '12345', seq: '174' },
       essenceBtn,
     );
@@ -372,7 +368,7 @@ describe('灰条链接交互', () => {
     );
     expect(friendBtn?.textContent).toBe('幸运字符');
     act(() => friendBtn!.click());
-    expect(friendTip.openGroupResource).toHaveBeenCalledWith({
+    expect(friendTip.groupFeatures?.openResource).toHaveBeenCalledWith({
       kind: 'friend-lucky-word',
       groupCode: '10002',
       groupName: '好友备注',
@@ -396,7 +392,7 @@ describe('灰条链接交互', () => {
     );
     expect(groupBtn?.textContent).toBe('查看详情');
     act(() => groupBtn!.click());
-    expect(groupTip.openGroupResource).toHaveBeenCalledWith({
+    expect(groupTip.groupFeatures?.openResource).toHaveBeenCalledWith({
       kind: 'lucky-word',
       groupCode: '12345',
       groupName: '测试群',
@@ -449,7 +445,7 @@ describe('灰条链接交互', () => {
           },
         },
       }),
-      { grayTipNav: null },
+      { openMutualMark: null },
     );
     const anchor = f.host.querySelector<HTMLAnchorElement>('a.weq-graytip-message-link');
     expect(anchor?.textContent).toBe('小幸运');
@@ -507,7 +503,7 @@ describe('灰条链接交互', () => {
     const signBtn = sign.host.querySelector<HTMLButtonElement>('button[title="打开群打卡"]');
     expect(signBtn?.textContent).toBe('我也要打卡');
     act(() => signBtn!.click());
-    expect(sign.grayTipNav?.openGroupSign).toHaveBeenCalledWith('12345', signBtn);
+    expect(sign.groupFeatures?.openSign).toHaveBeenCalledWith('12345', signBtn);
 
     const notice = mount(
       h(GrayTipXmlMessage, {
@@ -524,7 +520,7 @@ describe('灰条链接交互', () => {
     const noticeBtn = notice.host.querySelector<HTMLButtonElement>('button[title="查看群公告"]');
     expect(noticeBtn?.textContent).toBe('群公告');
     act(() => noticeBtn!.click());
-    expect(notice.openGroupNotice).toHaveBeenCalledWith(
+    expect(notice.groupFeatures?.openNotice).toHaveBeenCalledWith(
       { groupCode: '12345', noticeId: 'notice_1' },
       noticeBtn,
     );
@@ -544,7 +540,7 @@ describe('灰条链接交互', () => {
     const notifBtn = notif.host.querySelector<HTMLButtonElement>('button[title="查看群通知"]');
     expect(notifBtn?.textContent).toBe('去处理');
     act(() => notifBtn!.click());
-    expect(notif.grayTipNav?.openGroupNotifications).toHaveBeenCalledTimes(1);
+    expect(notif.groupFeatures?.openNotifications).toHaveBeenCalledTimes(1);
   });
 
   it('加好友与群机器人链接保留原按钮文案并打开对应名片', () => {

@@ -1,7 +1,6 @@
 import { create } from 'zustand';
-import { replaceEqualDeep } from '@tanstack/react-query';
 import { useShallow } from 'zustand/react/shallow';
-import { useCallback, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, type Dispatch, type SetStateAction } from 'react';
 import {
   legacyPreferenceKeys,
   displayPreferenceKeys,
@@ -17,12 +16,19 @@ import {
   type ClientStateSnapshot,
   type StateNamespace,
 } from '@weq/service/client-preferences';
+import {
+  EMPTY_ACCOUNT_RECORDS,
+  selectAccountRecords,
+  useAccountStateStore,
+  type AccountReadToken,
+  type AccountStateBinding,
+} from './accountStateStore';
 import { IS_WEB } from './target.shared';
 
+export { useAccountStateStore, type AccountReadToken, type AccountStateBinding };
+
 export const PREFERENCES_CHANGED = 'weq-shared-preferences';
-export const ACCOUNT_STATE_CHANGED = 'weq-shared-account-state';
-export const RETRY_ACCOUNT_STATE = 'weq-retry-account-state';
-type Binding = { expectedAccountUin: string; expectedAccountConfigId: string };
+type Binding = AccountStateBinding;
 type Pending = {
   key: PreferenceKey;
   value: PreferenceValues[PreferenceKey];
@@ -103,64 +109,36 @@ export function forgetClientRetry(key: string) {
   if (retryActions.delete(key) && !retryActions.size && !pending.size && !failedRecords.size)
     useClientPreferences.setState({ error: '' });
 }
-let binding: Binding | null = null;
-let accountScope = '';
-let account: ClientStateSnapshot = { revision: 0, values: {}, records: {} };
-let accountReady = false;
-let bindingRevision = 0;
-let notificationRevision = 0;
-let receivedAccountSnapshot = false;
-let accountVerified = false;
-let readFailed = false;
 /** 本地缓存可用于离线展示，发提醒和编辑成员设置须等本次账号读取完成。 */
 export function accountNotificationsReady() {
-  return accountVerified;
+  return useAccountStateStore.getState().accountVerified;
 }
 export function accountReadFailed() {
-  return readFailed;
+  return useAccountStateStore.getState().readFailed;
 }
 export function retryAccountRead() {
-  if (!binding) return;
-  readFailed = false;
-  window.dispatchEvent(new Event(ACCOUNT_STATE_CHANGED));
-  window.dispatchEvent(new Event(RETRY_ACCOUNT_STATE));
+  useAccountStateStore.getState().retryAccountRead();
 }
 /** 另一窗口已经落盘。读回完成前不能让正在解析的发送者名称触发旧提醒。 */
 export function invalidateAccountNotifications() {
-  notificationRevision++;
-  accountVerified = false;
-  window.dispatchEvent(new Event(ACCOUNT_STATE_CHANGED));
+  useAccountStateStore.getState().invalidateAccountNotifications();
 }
 export function startAccountRead(mutation = false) {
-  return {
-    bindingRevision,
-    notificationRevision,
-    mutation,
-    epoch: account.epoch,
-    revision: account.revision,
-  };
+  return useAccountStateStore.getState().startAccountRead(mutation);
 }
-type AccountRequest = ReturnType<typeof startAccountRead>;
+type AccountRequest = AccountReadToken;
 export function markAccountReadFailed(start: AccountRequest) {
-  if (
-    start.bindingRevision !== bindingRevision ||
-    start.notificationRevision !== notificationRevision ||
-    (accountVerified && (start.epoch !== account.epoch || start.revision !== account.revision))
-  )
-    return;
-  accountVerified = false;
-  readFailed = true;
-  window.dispatchEvent(new Event(ACCOUNT_STATE_CHANGED));
+  useAccountStateStore.getState().markAccountReadFailed(start);
 }
 const failedRecords = new Map<
   string,
   { binding: Binding; namespace: StateNamespace; values: Record<string, unknown> }
 >();
 export function isAccountStateReady() {
-  return accountReady;
+  return useAccountStateStore.getState().accountReady;
 }
 export function currentAccountScope() {
-  return accountScope;
+  return useAccountStateStore.getState().accountScope;
 }
 
 export const useClientPreferences = create<{ tick: number; error: string; ready: boolean }>(() => ({
@@ -340,8 +318,9 @@ export function retryPreferences() {
   for (const run of [...retryActions.values()])
     void Promise.resolve(run()).catch((error) => notify(`尚未保存：${String(error)}`));
   for (const { key, value } of [...pending.values()]) void changePreference(key, value);
+  const currentBinding = accountBinding();
   for (const [key, failed] of failedRecords) {
-    if (JSON.stringify(binding) !== JSON.stringify(failed.binding)) continue;
+    if (JSON.stringify(currentBinding) !== JSON.stringify(failed.binding)) continue;
     void patchAccountRecords(failed.namespace, failed.values)
       .then(() => {
         if (failedRecords.get(key) === failed) failedRecords.delete(key);
@@ -487,85 +466,48 @@ export function effectiveDisplaySettings<T extends object>(settings: T): T {
   return result;
 }
 export function accountBinding() {
-  return binding;
+  return useAccountStateStore.getState().binding;
 }
-const emptyAccountRecords: Readonly<Record<string, unknown>> = Object.freeze({});
 export function sharedAccountRecords(namespace: StateNamespace) {
-  return account.records[namespace] ?? emptyAccountRecords;
+  return useAccountStateStore.getState().account.records[namespace] ?? EMPTY_ACCOUNT_RECORDS;
 }
 export function subscribeAccountRecords(listener: () => void) {
-  window.addEventListener(ACCOUNT_STATE_CHANGED, listener);
-  return () => window.removeEventListener(ACCOUNT_STATE_CHANGED, listener);
+  return useAccountStateStore.subscribe(() => listener());
 }
 export function useAccountRecords(namespace: StateNamespace, scope: string) {
-  return useSyncExternalStore(subscribeAccountRecords, () =>
-    scope && scope === currentAccountScope()
-      ? sharedAccountRecords(namespace)
-      : emptyAccountRecords,
-  );
+  return useAccountStateStore((state) => selectAccountRecords(state, namespace, scope));
 }
 export function useShowHistoricalNames(conversationKey?: string) {
-  const scope = currentAccountScope();
-  return useAccountRecords('conversationDisplay', scope)[conversationKey ?? ''] === true;
+  return useAccountStateStore((state) =>
+    Boolean(
+      state.accountScope &&
+        conversationKey &&
+        state.account.records.conversationDisplay?.[conversationKey] === true,
+    ),
+  );
 }
 
 export function bindAccountState(next: Binding | null) {
-  bindingRevision++;
-  receivedAccountSnapshot = false;
-  accountVerified = false;
-  readFailed = false;
-  binding = next;
-  accountScope = next
+  const nextScope = next
     ? JSON.stringify([next.expectedAccountUin, next.expectedAccountConfigId])
     : '';
   const cached = next
-    ? read<ClientStateSnapshot | null>(
-        `${prefix}${serverId}:${currentAccountScope()}:account`,
-        null,
-      )
+    ? read<ClientStateSnapshot | null>(`${prefix}${serverId}:${nextScope}:account`, null)
     : null;
-  account = cached ?? { revision: 0, values: {}, records: {} };
-  accountReady = Boolean(cached);
-  window.dispatchEvent(new Event(ACCOUNT_STATE_CHANGED));
+  useAccountStateStore.getState().bindAccountState(next, cached);
 }
 export function acceptAccountState(
   snapshot: ClientStateSnapshot,
   expected: Binding,
   start?: AccountRequest,
 ) {
-  // 首次写入会从 empty 切到新的 epoch。较早发出的空快照、旧账号重绑前
-  // 的写回都不能覆盖当前值。新发起的读取仍可接纳真实的恢复或重置。
-  if (
-    binding?.expectedAccountUin !== expected.expectedAccountUin ||
-    binding.expectedAccountConfigId !== expected.expectedAccountConfigId ||
-    (start && start.bindingRevision !== bindingRevision) ||
-    (start && !start.mutation && start.notificationRevision !== notificationRevision) ||
-    (start && start.epoch !== account.epoch && snapshot.epoch !== account.epoch) ||
-    (receivedAccountSnapshot &&
-      snapshot.epoch === account.epoch &&
-      snapshot.revision < account.revision)
-  )
-    return false;
-  // 任务、已读等回写也会返回完整快照。提醒内容没变化时沿用索引，避免重扫所有群。
-  const previous = account.records.notifications;
-  account =
-    previous && replaceEqualDeep(previous, snapshot.records.notifications) === previous
-      ? { ...snapshot, records: { ...snapshot.records, notifications: previous } }
-      : snapshot;
-  accountReady = true;
-  receivedAccountSnapshot = true;
-  // 期间若又收到了通知设置变更，写回可更新展示，但须等下一轮读取再发提醒。
-  if (!start || start.notificationRevision === notificationRevision) {
-    accountVerified = true;
-    readFailed = false;
-  }
+  if (!useAccountStateStore.getState().acceptAccountState(snapshot, expected, start)) return false;
   try {
     write(`${prefix}${serverId}:${currentAccountScope()}:account`, snapshot);
   } catch {
     /* 账号状态已由电脑保存。 */
   }
   useClientPreferences.setState((state) => ({ tick: state.tick + 1 }));
-  window.dispatchEvent(new Event(ACCOUNT_STATE_CHANGED));
   return true;
 }
 export async function patchAccountRecords(
@@ -573,11 +515,12 @@ export async function patchAccountRecords(
   values: Record<string, unknown>,
   seed = false,
 ) {
-  const expected = binding;
+  const expected = accountBinding();
   if (!expected) return;
   const start = startAccountRead(true);
   const { client } = await import('../trpc/client');
-  if (start.bindingRevision !== bindingRevision) throw new Error('账号已切换，请返回原账号重试');
+  if (start.bindingRevision !== useAccountStateStore.getState().bindingRevision)
+    throw new Error('账号已切换，请返回原账号重试');
   const snapshot = await client.clientState.accountPatch.mutate({
     ...expected,
     namespace,
@@ -594,7 +537,7 @@ export function saveAccountRecords(namespace: StateNamespace, values: Record<str
     ),
   );
   if (!Object.keys(patch).length) return;
-  const expected = binding;
+  const expected = accountBinding();
   if (!expected) return;
   const key = `${JSON.stringify(expected)}:${namespace}`;
   void patchAccountRecords(namespace, patch).catch((error) => {
@@ -609,7 +552,7 @@ export function saveAccountRecords(namespace: StateNamespace, values: Record<str
 export async function migrateAccountState(expected: Binding) {
   const start = startAccountRead();
   const { client } = await import('../trpc/client');
-  if (start.bindingRevision !== bindingRevision) return;
+  if (start.bindingRevision !== useAccountStateStore.getState().bindingRevision) return;
   const scope = JSON.stringify([expected.expectedAccountUin, expected.expectedAccountConfigId]);
   const marker = `${prefix}${serverId}:${scope}:migrated`;
   if (read(marker, false)) return;
@@ -652,7 +595,7 @@ export async function migrateAccountState(expected: Binding) {
   }
   for (const [namespace, values] of Object.entries(patches)) {
     if (!Object.keys(values).length) continue;
-    if (start.bindingRevision !== bindingRevision) return;
+    if (start.bindingRevision !== useAccountStateStore.getState().bindingRevision) return;
     const request = startAccountRead();
     const snapshot = await client.clientState.accountPatch.mutate({
       ...expected,

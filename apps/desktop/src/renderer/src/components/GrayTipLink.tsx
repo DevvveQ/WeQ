@@ -1,12 +1,10 @@
 import { useContext } from 'react';
 import type { Conversation, Message, User } from '../im-template/template/types';
-import { GroupResourceNavigationContext } from '../lib/conversationSettingsNavigation';
 import { parseGrayTipLink } from '../lib/grayTipLink';
-import { GrayTipLinkNavigationContext } from '../lib/grayTipLinkNavigation';
 import { createGrayTipNameResolver, GrayTipNamesContext } from '../lib/grayTipProfile';
-import { GroupNoticeCardNavigationContext } from '../lib/groupNoticeNavigation';
+import { GroupFeatureNavigationContext } from '../lib/groupFeatureNavigation';
 import { openLink } from '../lib/linkify';
-import { ProfileNavigationContext } from '../lib/profileNavigation';
+import { MutualMarkNavigationContext, ProfileNavigationContext } from '../lib/profileNavigation';
 import { SELF_LABEL, isSelfIdentity, selfIdentityValues } from '../lib/selfIdentity';
 import { ReplyJumpContext } from '../state/messageContext';
 import { GrayTipPerson } from './GrayTipPerson';
@@ -52,10 +50,9 @@ export function GrayTipLink({
   selfAsYou = false,
 }: GrayTipLinkProps) {
   const jumpToMessage = useContext(ReplyJumpContext);
-  const openGroupResource = useContext(GroupResourceNavigationContext);
-  const openGroupNotice = useContext(GroupNoticeCardNavigationContext);
+  const groupFeatures = useContext(GroupFeatureNavigationContext);
   const openProfile = useContext(ProfileNavigationContext);
-  const grayTipNav = useContext(GrayTipLinkNavigationContext);
+  const openMutualMark = useContext(MutualMarkNavigationContext);
   const fallbackNames = useContext(GrayTipNamesContext);
 
   if (!text) return null;
@@ -113,7 +110,7 @@ export function GrayTipLink({
 
   if (target.kind === 'group-essence') {
     const canOpenLocal =
-      Boolean(grayTipNav?.openGroupEssence) &&
+      Boolean(groupFeatures?.openEssence) &&
       (!conversation || (conversation.type === 'group' && conversation.id === target.groupCode));
     if (canOpenLocal) {
       return (
@@ -123,7 +120,7 @@ export function GrayTipLink({
           title="查看群精华"
           onClick={(event) => {
             event.stopPropagation();
-            const opened = grayTipNav!.openGroupEssence!(
+            const opened = groupFeatures!.openEssence!(
               { groupCode: target.groupCode, seq: target.seq },
               event.currentTarget,
             );
@@ -138,7 +135,7 @@ export function GrayTipLink({
   }
 
   if (target.kind === 'group-notice') {
-    if (openGroupNotice) {
+    if (groupFeatures?.openNotice) {
       return (
         <button
           type="button"
@@ -146,7 +143,7 @@ export function GrayTipLink({
           title="查看群公告"
           onClick={(event) => {
             event.stopPropagation();
-            openGroupNotice(
+            groupFeatures.openNotice!(
               { groupCode: target.groupCode, noticeId: target.noticeId },
               event.currentTarget,
             );
@@ -161,7 +158,7 @@ export function GrayTipLink({
 
   if (target.kind === 'group-sign') {
     if (
-      grayTipNav?.openGroupSign &&
+      groupFeatures?.openSign &&
       conversation?.type === 'group' &&
       /^[1-9]\d{4,19}$/.test(conversation.id)
     ) {
@@ -172,7 +169,7 @@ export function GrayTipLink({
           title="打开群打卡"
           onClick={(event) => {
             event.stopPropagation();
-            grayTipNav.openGroupSign!(conversation.id, event.currentTarget);
+            groupFeatures.openSign!(conversation.id, event.currentTarget);
           }}
         >
           {text}
@@ -183,7 +180,7 @@ export function GrayTipLink({
   }
 
   if (target.kind === 'group-notifications') {
-    if (grayTipNav?.openGroupNotifications) {
+    if (groupFeatures?.openNotifications) {
       return (
         <button
           type="button"
@@ -191,7 +188,7 @@ export function GrayTipLink({
           title="查看群通知"
           onClick={(event) => {
             event.stopPropagation();
-            grayTipNav.openGroupNotifications!();
+            groupFeatures.openNotifications!();
           }}
         >
           {text}
@@ -202,7 +199,7 @@ export function GrayTipLink({
   }
 
   if (target.kind === 'mutual-mark') {
-    if (grayTipNav?.openMutualMark) {
+    if (openMutualMark) {
       const personName = createGrayTipNameResolver(conversation, message, user, fallbackNames);
       const name = personName([target.uin], []);
       return (
@@ -212,7 +209,7 @@ export function GrayTipLink({
           title="查看互动标识"
           onClick={(event) => {
             event.stopPropagation();
-            const opened = grayTipNav.openMutualMark!({
+            const opened = openMutualMark({
               uin: target.uin,
               name,
               markId: target.markId,
@@ -228,7 +225,7 @@ export function GrayTipLink({
   }
 
   if (target.kind === 'friend-lucky-word') {
-    if (openGroupResource) {
+    if (groupFeatures?.openResource) {
       const personName = createGrayTipNameResolver(conversation, message, user, fallbackNames);
       const name = personName([target.uin], [target.uin]);
       return (
@@ -238,7 +235,7 @@ export function GrayTipLink({
           title="查看私聊幸运字符"
           onClick={(event) => {
             event.stopPropagation();
-            const opened = openGroupResource({
+            const opened = groupFeatures.openResource!({
               kind: 'friend-lucky-word',
               groupCode: target.uin,
               groupName: name || target.uin,
@@ -254,7 +251,7 @@ export function GrayTipLink({
   }
 
   if (target.kind === 'group-lucky-word') {
-    if (openGroupResource) {
+    if (groupFeatures?.openResource) {
       const groupName =
         conversation?.type === 'group' && conversation.id === target.groupCode
           ? conversation.group.name || target.groupCode
@@ -266,7 +263,7 @@ export function GrayTipLink({
           title="查看群幸运字符"
           onClick={(event) => {
             event.stopPropagation();
-            const opened = openGroupResource({
+            const opened = groupFeatures.openResource!({
               kind: 'lucky-word',
               groupCode: target.groupCode,
               groupName,

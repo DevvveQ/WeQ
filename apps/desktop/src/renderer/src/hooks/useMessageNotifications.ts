@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { NEW_CONV_FRESH_SEC } from '@weq/service/live-message';
 import { displayGroupName } from '@weq/service/display-name';
 import type { PlainElement } from '@weq/service/message-plain-text';
@@ -13,6 +13,10 @@ import {
   subscribeAccountRecords,
   usePreferenceValue,
 } from '../lib/clientPreferences';
+import {
+  MessageDigestController,
+  type ConversationDigestEntry,
+} from '../lib/messageDigestController';
 import { useAppLock } from '../state/lock';
 import { IS_WEB } from '../lib/target.shared';
 import { defaultConversationPreference } from '../im-template/template/preferences';
@@ -25,7 +29,6 @@ import {
   incomingImportantEvents,
   isReplyToSelf,
   incomingMessageDigestCopy,
-  incomingNoticePriority,
   incomingPokeEvent,
   incomingPokeNoticeEligible,
 } from '../../../shared/message_notifications';
@@ -33,7 +36,6 @@ import {
   mergeMessageDigest,
   messageDigestKey,
   pickMessageDigest,
-  trimMessageDigestForRead,
   type MessageDigestEntry,
 } from '../../../shared/message_notification_digest';
 import {
@@ -47,7 +49,6 @@ import {
   inputNotificationKey,
   notificationInlineText,
   PRIVATE_INPUT_STATUS_NOTICE,
-  PRIVATE_MESSAGE_NOTICE,
   PRIVATE_POKE_NOTICE,
   PRIVATE_REACTION_NOTICE,
 } from '../../../shared/notification_copy';
@@ -71,25 +72,21 @@ import { useWebNotices } from '../state/webNotices';
 
 type IncomingMessage = NewMessagesWire['messages'][number];
 
-interface ConversationDigestEntry extends MessageDigestEntry {
+interface PokeDigestEntry extends MessageDigestEntry {
   message: IncomingMessage;
   elements: PlainElement[];
   pokeActor?: { actorId: string; actorName: string };
-  presented?: boolean;
-  senderName?: string;
 }
 
-interface ConversationDigest {
+interface PokeDigest {
   id: string;
   key: string;
   name: string;
-  entries: ConversationDigestEntry[];
+  entries: PokeDigestEntry[];
   revision: number;
-  presentedId?: string;
-  resumeDelivery?: () => void;
 }
 
-type ConversationDigests = Record<NotificationChannel, Map<string, ConversationDigest>>;
+type PokeDigests = Record<NotificationChannel, Map<string, PokeDigest>>;
 
 let digestSequence = 0;
 
@@ -204,15 +201,13 @@ export function useMessageNotifications(options: {
   );
   const policyRef = useRef(policies);
   policyRef.current = policies;
+  const scopeKeyRef = useRef(scopeKey);
+  scopeKeyRef.current = scopeKey;
   const seen = useRef(new Set<string>());
   const pending = useRef(
     new Map<string, { message: IncomingMessage; observedAt: number; queuedAt: number }>(),
   );
-  const digests = useRef<ConversationDigests>({
-    banner: new Map(),
-    system: new Map(),
-  });
-  const pokeDigests = useRef<ConversationDigests>({
+  const pokeDigests = useRef<PokeDigests>({
     banner: new Map(),
     system: new Map(),
   });
@@ -223,221 +218,83 @@ export function useMessageNotifications(options: {
   const generation = useRef(0);
   const channel = useRef<ReturnType<typeof browserNoticeChannel> | null>(null);
   if (!channel.current) channel.current = browserNoticeChannel();
-  const renderDigestRef = useRef<
-    (destination: NotificationChannel, conversationKey: string, trimmed?: boolean) => void
-  >(() => undefined);
-  renderDigestRef.current = (destination, conversationKey, trimmed = false) => {
-    const digest = digests.current[destination].get(conversationKey);
-    if (!digest) return;
-    const view = pickMessageDigest(digest.entries);
-    const scope = accountBinding();
-    if (!scope || currentAccountScope() !== scopeKey || !latest.current.enabled) return;
-    if (
-      !view ||
-      !currentNoticeEvents()[view.topEvent][destination] ||
-      (trimmed &&
-        notificationWindowFocused() &&
-        latest.current.foregroundConversation === view.topEntry.message.conv)
-    ) {
-      if (trimmed && digest.presentedId) {
-        if (destination === 'banner') useToast.getState().resolve(digest.key, { system: false });
-        else dismissNotificationSystem(digest.key);
-      }
-      return;
-    }
-    const currentGeneration = generation.current;
-    const currentRevision = digest.revision;
-    digest.resumeDelivery = undefined;
-    const topEvent = view.topEvent;
-    const anchor = view.topEntry.message;
-    const privacyAtStart = latest.current.privacy;
-    const latestIsDifferent = view.latestEntry.identity !== view.topEntry.identity;
-    const resolveGroupSenderName = latest.current.resolveGroupSenderName;
-    const senderNames = new Map<string, Promise<string>>();
-    const resolveSender = (entry: ConversationDigestEntry): Promise<string> => {
-      if (anchor.kind !== 'group' || privacyAtStart || !resolveGroupSenderName)
-        return Promise.resolve('');
-      const key = entry.message.senderUid || entry.message.senderUin;
-      let pendingName = senderNames.get(key);
-      if (!pendingName) {
-        pendingName = Promise.resolve()
-          .then(() => resolveGroupSenderName(entry.message))
-          .catch((error: unknown) => {
-            console.warn('[message-notifications] 发送者名称未补全', error);
-            return '';
-          });
-        senderNames.set(key, pendingName);
-      }
-      return pendingName;
-    };
-    const present = ([topSenderName, latestSenderName]: [string, string]): void => {
-      if (
-        generation.current !== currentGeneration ||
-        digest.revision !== currentRevision ||
-        digests.current[destination].get(conversationKey) !== digest ||
-        currentAccountScope() !== scopeKey ||
-        !latest.current.enabled ||
-        !currentNoticeEvents()[topEvent][destination] ||
-        (notificationWindowFocused() && latest.current.foregroundConversation === anchor.conv)
-      )
-        return;
-      if (anchor.kind === 'group' && !accountNotificationsReady()) {
-        // 已查到成员名。若只改了其他成员的设置，读回后沿用这次结果。
-        digest.resumeDelivery = () => {
-          digest.resumeDelivery = undefined;
-          present([topSenderName, latestSenderName]);
+  const digestController = useRef<MessageDigestController<IncomingMessage> | null>(null);
+  if (!digestController.current) {
+    digestController.current = new MessageDigestController<IncomingMessage>({
+      nextId: nextDigestId,
+      getContext: () => {
+        const scope = accountBinding();
+        return {
+          scope: scope && currentAccountScope() === scopeKeyRef.current ? scope : null,
+          enabled: latest.current.enabled,
+          privacy: latest.current.privacy,
+          selfUid: latest.current.selfUid,
+          windowFocused: notificationWindowFocused(),
+          foregroundConversation: latest.current.foregroundConversation,
+          accountNotificationsReady: accountNotificationsReady(),
+          events: currentNoticeEvents(),
+          getPolicy: (conversationKey) => policyRef.current.get(conversationKey),
         };
-        return;
-      }
-      const policy = policyRef.current.get(conversationKey);
-      const name =
-        digest.name.trim() ||
-        policy?.name.trim() ||
-        (anchor.kind === 'group' ? `群聊 ${anchor.conv}` : '私聊');
-      const senderName = (entry: ConversationDigestEntry, resolved: string) =>
-        entry.message.kind === 'group'
-          ? resolved.trim() ||
-            (/^[1-9]\d*$/.test(entry.message.senderUin) ? entry.message.senderUin : '群成员')
-          : '';
-      const latestEvent =
-        incomingNoticePriority.find((event) => view.latestEntry.reasons.includes(event)) ??
-        topEvent;
-      const hidden = latest.current.privacy;
-      const { title, body, detail } = hidden
-        ? { ...PRIVATE_MESSAGE_NOTICE, detail: undefined }
-        : incomingMessageDigestCopy({
-            name,
-            sender: senderName(view.topEntry, topSenderName),
-            elements: view.topEntry.elements,
-            event: topEvent,
-            count: view.count,
-            selfUid: latest.current.selfUid,
-            ...(latestIsDifferent
-              ? {
-                  latest: {
-                    sender: senderName(view.latestEntry, latestSenderName),
-                    elements: view.latestEntry.elements,
-                    event: latestEvent,
-                  },
-                }
-              : {}),
+      },
+      resolveGroupSenderName: (message) =>
+        latest.current.resolveGroupSenderName ? latest.current.resolveGroupSenderName(message) : '',
+      onResolveSenderError: (error) => {
+        console.warn('[message-notifications] 发送者名称未补全', error);
+      },
+      dismiss: (destination, digestKey) => {
+        if (destination === 'banner') useToast.getState().resolve(digestKey, { system: false });
+        else dismissNotificationSystem(digestKey);
+      },
+      deliver: (payload) => {
+        if (payload.destination === 'banner') {
+          useToast.getState().push({
+            event: payload.topEvent,
+            key: payload.digestKey,
+            title: payload.title,
+            summary: payload.body,
+            detail: payload.detail,
+            messageReadTarget: { binding: payload.scope, ...payload.readTarget },
+            messageDigest: { id: payload.id, replaces: payload.replaces },
+            onManualDismiss: payload.onManualDismiss,
+            action: {
+              label: '定位消息',
+              icon: 'conversation',
+              run: () =>
+                window.dispatchEvent(new CustomEvent(WEB_NOTICE_OPEN, { detail: payload.notice })),
+            },
           });
-      const target = {
-        kind: anchor.kind,
-        conv: anchor.conv,
-        seq: view.topEntry.seq,
-        msgId: anchor.live ? (anchor.noticeIdentity ?? anchor.msgId) : anchor.msgId,
-      };
-      const notice: WebNotice = {
-        uin: scope.expectedAccountUin,
-        configId: scope.expectedAccountConfigId,
-        kind: 'message',
-        title,
-        body,
-        ...(anchor.noticeIdentity ? { noticeIdentity: anchor.noticeIdentity } : {}),
-        target,
-      };
-      const readTarget = {
-        chatType: anchor.kind === 'group' ? (2 as const) : (1 as const),
-        uid: anchor.conv,
-        seq: view.latestEntry.seq,
-      };
-      // 只有剩余消息都已展示过，才属于原位修改。正在补全姓名的新 @我 仍应首次送达。
-      const replaces =
-        trimmed && digest.entries.every((entry) => entry.presented)
-          ? digest.presentedId
-          : undefined;
-      // 群摘要由多个窗口共享同一个版本，不能只按代表消息序号去重。
-      const groupDigestId = `digest:g:${view.topEntry.seq}:${view.latestEntry.seq}:${view.count}:${topEvent}`;
-      const id =
-        anchor.kind === 'group' && groupDigestId.length <= 128
-          ? groupDigestId
-          : `digest:${digest.id}:${digest.revision}`;
-      // 若只剔除了尚未完成资料补全的新消息，屏上仍是正确的上一版，不必撤下或重发。
-      if (id === replaces) return;
-      digest.presentedId = id;
-      for (const entry of digest.entries) {
-        entry.presented = true;
-        if (entry.identity === view.topEntry.identity) entry.senderName = topSenderName;
-        else if (entry.identity === view.latestEntry.identity) entry.senderName = latestSenderName;
-      }
-      if (destination === 'banner') {
-        useToast.getState().push({
-          event: topEvent,
-          key: digest.key,
-          title,
-          summary: body,
-          detail,
-          messageReadTarget: { binding: scope, ...readTarget },
-          messageDigest: { id, replaces },
-          onManualDismiss: () => {
-            if (digests.current.banner.get(conversationKey) === digest)
-              digests.current.banner.delete(conversationKey);
-          },
-          action: {
-            label: '定位消息',
-            icon: 'conversation',
-            run: () => window.dispatchEvent(new CustomEvent(WEB_NOTICE_OPEN, { detail: notice })),
-          },
-        });
-      } else if (IS_WEB) {
-        channel.current?.show(notice, {
-          key: digest.key,
-          messageReadTarget: readTarget,
-          messageDigest: { id, replaces },
-          containsPrivateContent: !hidden,
-          skipClaim: true,
-        });
-      } else {
-        markNotificationSystemActive(digest.key);
-        void client.account.messageNotifications.notify
-          .mutate({
-            ...scope,
-            messageId: id,
-            ...(replaces ? { replaceDigestId: replaces } : {}),
-            anchorId: target.msgId,
-            kind: anchor.kind,
-            conv: anchor.conv,
-            seq: view.topEntry.seq,
-            readSeq: view.latestEntry.seq,
-            dismissKey: digest.key,
-            skipGroupClaim: true,
-            title,
-            body,
-            private: hidden,
-            reasons: [topEvent],
-          })
-          .catch((error: unknown) => console.warn('[message-notifications] 通知未提交', error));
-      }
-    };
-    if (trimmed && digest.presentedId) {
-      // 先清除原摘要里的失效内容，不等待下一次资料查询。此前未作为预览的成员可用 QQ 号兜底。
-      present([view.topEntry.senderName ?? '', view.latestEntry.senderName ?? '']);
-      return;
-    }
-    void Promise.all([
-      resolveSender(view.topEntry),
-      latestIsDifferent ? resolveSender(view.latestEntry) : Promise.resolve(''),
-    ]).then(present);
-  };
-  // 已读与成员偏好变化共用更新路径，移除最后一条时只撤销已展示的摘要。
-  const trimDigest = useCallback(
-    (
-      channel: NotificationChannel,
-      key: string,
-      digest: ConversationDigest,
-      entries: ConversationDigestEntry[],
-    ) => {
-      digest.entries = entries;
-      digest.revision++;
-      if (entries.length) return renderDigestRef.current(channel, key, true);
-      digests.current[channel].delete(key);
-      if (!digest.presentedId) return;
-      if (channel === 'banner') useToast.getState().resolve(digest.key, { system: false });
-      else dismissNotificationSystem(digest.key);
-    },
-    [],
-  );
+        } else if (IS_WEB) {
+          channel.current?.show(payload.notice, {
+            key: payload.digestKey,
+            messageReadTarget: payload.readTarget,
+            messageDigest: { id: payload.id, replaces: payload.replaces },
+            containsPrivateContent: !payload.hidden,
+            skipClaim: true,
+          });
+        } else {
+          markNotificationSystemActive(payload.digestKey);
+          void client.account.messageNotifications.notify
+            .mutate({
+              ...payload.scope,
+              messageId: payload.id,
+              ...(payload.replaces ? { replaceDigestId: payload.replaces } : {}),
+              anchorId: payload.target.msgId,
+              kind: payload.target.kind,
+              conv: payload.target.conv,
+              seq: payload.target.seq,
+              readSeq: payload.readTarget.seq,
+              dismissKey: payload.digestKey,
+              skipGroupClaim: true,
+              title: payload.title,
+              body: payload.body,
+              private: payload.hidden,
+              reasons: [payload.topEvent],
+            })
+            .catch((error: unknown) => console.warn('[message-notifications] 通知未提交', error));
+        }
+      },
+    });
+  }
   const applyDigestReadsRef = useRef<
     (
       rows: readonly {
@@ -489,34 +346,13 @@ export function useMessageNotifications(options: {
         }
       }
     }
-    for (const destination of ['banner', 'system'] as const) {
-      const digestMap = digests.current[destination];
-      for (const row of rows) {
-        if (row.chatType !== 1 && row.chatType !== 2) continue;
-        const readRow =
-          row.chatType === 2 ? row : { readSeq: row.readSeq, readError: row.readError };
-        const kind = row.chatType === 2 ? 'group' : 'c2c';
-        const conversationKey = `${kind}:${row.uid}`;
-        const digest = digestMap.get(conversationKey);
-        if (digest) {
-          const entries = trimMessageDigestForRead(digest.entries, readRow);
-          if (entries.length !== digest.entries.length)
-            trimDigest(destination, conversationKey, digest, entries);
-        }
-        // 戳一戳没有独立的已读水位，沿用互动红点的确认结果收起，不能拿正文的
-        // readSeq 当作戳一戳已读；否则一条普通消息会误收起更晚的戳一戳。
-      }
-    }
+    // 戳一戳没有独立的已读水位，沿用互动红点的确认结果收起，不能拿正文的
+    // readSeq 当作戳一戳已读；否则一条普通消息会误收起更晚的戳一戳。
+    digestController.current?.applyReadRows(rows);
   };
   const dismissDigestByKeyRef = useRef<(key: string) => void>(() => undefined);
   dismissDigestByKeyRef.current = (key) => {
-    for (const entries of [digests.current.banner, digests.current.system]) {
-      for (const [conversationKey, digest] of entries) {
-        if (digest.key !== key) continue;
-        entries.delete(conversationKey);
-        return;
-      }
-    }
+    if (digestController.current?.dismissByKey(key)) return;
     for (const entries of [pokeDigests.current.banner, pokeDigests.current.system]) {
       for (const [conversationKey, digest] of entries) {
         if (digest.key !== key) continue;
@@ -755,25 +591,7 @@ export function useMessageNotifications(options: {
         if (eligible.some((item) => !item.reasons.includes('poke'))) {
           const messageItems = eligible.filter((item) => !item.reasons.includes('poke'));
           if (!messageItems.length) return;
-          const digestMap = digests.current[destination];
-          let digest = digestMap.get(conversationKey);
-          if (!digest) {
-            digest = {
-              id: nextDigestId(),
-              key: messageDigestKey(
-                destination,
-                scope.expectedAccountConfigId,
-                messageItems[0]!.message.kind,
-                messageItems[0]!.message.conv,
-              ),
-              name,
-              entries: [],
-              revision: 0,
-            };
-            digestMap.set(conversationKey, digest);
-          }
-          digest.name = name;
-          const additionsByIdentity = new Map<string, ConversationDigestEntry>();
+          const additionsByIdentity = new Map<string, ConversationDigestEntry<IncomingMessage>>();
           for (const item of messageItems) {
             const identity = noticeIdentity(item.message);
             const reasons = item.reasons.filter(selected);
@@ -790,24 +608,16 @@ export function useMessageNotifications(options: {
               });
             }
           }
-          const additions = [...additionsByIdentity.values()];
-          const entries = mergeMessageDigest(digest.entries, additions);
-          if (entries.length !== digest.entries.length) {
-            digest.entries = entries;
-            digest.revision += 1;
-            renderDigestRef.current(destination, conversationKey);
-          } else if (
-            additions.some((addition) => {
-              const previous = digest.entries.find((entry) => entry.identity === addition.identity);
-              return (
-                previous && addition.reasons.some((reason) => !previous.reasons.includes(reason))
-              );
-            })
-          ) {
-            digest.entries = mergeMessageDigest(digest.entries, additions);
-            digest.revision += 1;
-            renderDigestRef.current(destination, conversationKey);
-          }
+          digestController.current?.upsert(destination, conversationKey, {
+            key: messageDigestKey(
+              destination,
+              scope.expectedAccountConfigId,
+              messageItems[0]!.message.kind,
+              messageItems[0]!.message.conv,
+            ),
+            name,
+            additions: [...additionsByIdentity.values()],
+          });
         }
         // 戳一戳和普通消息共用批次时，两者必须各自处理，不能由优先级较高的一项
         // 返回后把另一种通知整批吞掉。
@@ -1006,8 +816,7 @@ export function useMessageNotifications(options: {
   useEffect(() => {
     seen.current.clear();
     pending.current.clear();
-    digests.current.banner.clear();
-    digests.current.system.clear();
+    digestController.current?.reset();
     pokeDigests.current.banner.clear();
     pokeDigests.current.system.clear();
     openedAt.current = Date.now() / 1000;
@@ -1020,6 +829,7 @@ export function useMessageNotifications(options: {
     });
     return () => {
       generation.current++;
+      digestController.current?.reset();
       subscription.unsubscribe();
     };
   }, [scopeKey, enabled]);
@@ -1034,53 +844,11 @@ export function useMessageNotifications(options: {
       const scopes = sharedAccountRecords('notifications');
       if (scopes === previous) return;
       previous = scopes;
-      for (const channel of ['banner', 'system'] as const) {
-        const groups = digests.current[channel];
-        for (const [key, digest] of groups) {
-          if (!key.startsWith('group:')) continue;
-          const policy = policyRef.current.get(key);
-          let includesFocus: boolean | undefined;
-          let changed = false;
-          const entries: ConversationDigestEntry[] = [];
-          for (const entry of digest.entries) {
-            const mode = groupMemberNotice(scopes, entry.message.conv, entry.message.senderUid);
-            const reasons = entry.reasons.filter((event) => {
-              if (event === 'groupMessage') return mode !== 'shield';
-              if (event !== 'groupMemberFocus') return true;
-              if (mode !== 'focus' || !policy) return false;
-              includesFocus ??= conversationNotificationIncluded(scopes, event, policy);
-              return includesFocus;
-            });
-            if (reasons.length === entry.reasons.length) entries.push(entry);
-            else {
-              changed = true;
-              if (reasons.length) entries.push({ ...entry, reasons });
-            }
-          }
-          if (!changed) {
-            digest.resumeDelivery?.();
-            continue;
-          }
-          // 仅撤掉部分提醒原因时，消息顺序和最新一条未变；独立 @我 等仍能沿用原提醒。
-          if (entries.length === digest.entries.length) {
-            const before = pickMessageDigest(digest.entries);
-            const after = pickMessageDigest(entries);
-            if (
-              before?.topEvent === after?.topEvent &&
-              before?.topEntry.identity === after?.topEntry.identity
-            ) {
-              digest.entries = entries;
-              digest.resumeDelivery?.();
-              continue;
-            }
-          }
-          trimDigest(channel, key, digest, entries);
-        }
-      }
+      digestController.current?.reconcileGroupMemberNotices(scopes);
       // 同一批 React 更新可能合并读取前后的就绪状态，不能只靠重新渲染排空。
       if (pending.current.size) process.current();
     });
-  }, [scopeKey, enabled, trimDigest]);
+  }, [scopeKey, enabled]);
   useEffect(() => {
     if (!scopeKey) return;
     return subscribeMessageNotificationRead((binding, rows) => {

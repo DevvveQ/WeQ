@@ -2,10 +2,8 @@ import { useContext, useEffect, useRef, useState } from 'react';
 import { displayGroupName } from '@weq/service/display-name';
 import type { GroupConversation } from '../../im-template/template/types';
 import type { GroupWorkspaceTab } from '../../lib/profileNavigation';
-import {
-  ConversationSettingsNavigationContext,
-  GroupResourceNavigationContext,
-} from '../../lib/conversationSettingsNavigation';
+import { ConversationSettingsNavigationContext } from '../../lib/conversationSettingsNavigation';
+import { GroupFeatureNavigationContext } from '../../lib/groupFeatureNavigation';
 import { useGroupResourceWindows } from '../../hooks/useGroupResourceWindows.shared';
 import { useTabActive } from '../RetainedTabs.shared';
 import { GroupAnnouncementsDialog } from '../GroupAnnouncementsDialog';
@@ -33,7 +31,7 @@ export function GroupProfileFeatures({
   folderId?: string;
   fileId?: string;
 }) {
-  const resources = useContext(GroupResourceNavigationContext);
+  const resources = useContext(GroupFeatureNavigationContext)?.openResource;
   const settings = useContext(ConversationSettingsNavigationContext);
   const fallback = useGroupResourceWindows({ ownerKey: scope });
   const active = useTabActive();

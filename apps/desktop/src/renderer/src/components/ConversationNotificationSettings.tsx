@@ -16,12 +16,10 @@ import {
 } from '@weq/service/notification-settings';
 import { NOTIFICATION_METHODS, notificationMethodOf } from '../../../shared/notification_method';
 import {
-  accountBinding,
   currentAccountScope,
-  isAccountStateReady,
   patchAccountRecords,
   useAccountRecords,
-  useClientPreferences,
+  useAccountStateStore,
 } from '../lib/clientPreferences';
 import { useGroupMemberNotices } from '../hooks/useGroupMemberNotices';
 import { useNotificationPolicy } from '../lib/notificationPolicy';
@@ -54,10 +52,10 @@ export function ConversationNotificationSettings({
     loading?: boolean;
   };
 }) {
-  const binding = accountBinding();
-  const accountScope = currentAccountScope();
+  const binding = useAccountStateStore((state) => state.binding);
+  const accountScope = useAccountStateStore((state) => state.accountScope);
   const records = useAccountRecords('notifications', accountScope);
-  const accountReady = useClientPreferences(isAccountStateReady);
+  const accountReady = useAccountStateStore((state) => state.accountReady);
   const ready = Boolean(binding) && accountReady;
   const policy = useNotificationPolicy();
   const [saving, setSaving] = useState<Partial<Record<ScopedNotificationEvent, boolean>>>({});

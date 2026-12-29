@@ -27,7 +27,7 @@ import {
 } from '../lib/conversationActions';
 import { ConversationDirectoryContext } from '../lib/conversationDirectory';
 import { ContactWorkspaceNavigationContext, contactPortraitTarget } from '../lib/profileNavigation';
-import { GroupResourceNavigationContext } from '../lib/conversationSettingsNavigation';
+import { GroupFeatureNavigationContext } from '../lib/groupFeatureNavigation';
 import { displayUserName } from '../im-template/template/user';
 import { useRequestContentExport } from '../state/contentSelection.shared';
 import { useTabActive } from './RetainedTabs.shared';
@@ -80,7 +80,7 @@ export function ConversationMessageActions({
 }) {
   const directory = useContext(ConversationDirectoryContext);
   const openWorkspace = useContext(ContactWorkspaceNavigationContext);
-  const openResource = useContext(GroupResourceNavigationContext);
+  const openResource = useContext(GroupFeatureNavigationContext)?.openResource;
   const requestExport = useRequestContentExport();
   const sourceLabel = conversationSourceLabel(conversation);
   const generated = Boolean(sourceLabel);

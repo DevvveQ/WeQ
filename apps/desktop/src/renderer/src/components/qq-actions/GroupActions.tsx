@@ -27,6 +27,7 @@ import {
 } from '../../lib/groupTodoHistory';
 import '../../styles/group-content-management.css';
 import { client, trpc } from '../../trpc/client';
+import { subscribeAccountRecords } from '../../lib/clientPreferences';
 import { useQQAutoRefresh, useQQReadActivity } from '../../hooks/useQQAutoRefresh';
 import { GroupCategorySettings } from './GroupCategorySettings';
 import { GroupManagementRules } from './GroupManagementRules';
@@ -143,8 +144,7 @@ function GroupTodosBody({
   const [historyError, setHistoryError] = useState('');
   useEffect(() => {
     const refresh = () => setHistory({ key, rows: readGroupTodoHistory(key) });
-    window.addEventListener('weq-shared-account-state', refresh);
-    return () => window.removeEventListener('weq-shared-account-state', refresh);
+    return subscribeAccountRecords(refresh);
   }, [key]);
   useEffect(() => {
     setHistory({ key, rows: readGroupTodoHistory(key) });
