@@ -12,6 +12,7 @@ import {
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { type UserConfig, writeFileAtomicSync } from '@weq/service';
+import type { QqCapabilityMode } from '@weq/service/qq-capability-mode';
 import { accountIsRunning, savedInstanceAccounts } from './account_instances';
 import { assertQqFileWriteAllowed } from '@weq/db';
 import { configureStartupQqFilePolicy } from './context/startup_qq_file_policy';
@@ -115,10 +116,13 @@ function addMissing(current: object, source: object): object {
 }
 
 /** 在打开账号和维护共享目录之前运行一次，保留原窗口目录。 */
-export function migrateAccountStorage(root: string): void {
+export function migrateAccountStorage(
+  root: string,
+  sessionCapabilityModeOverride: QqCapabilityMode | null = null,
+): void {
   const receipt = accountStorageMigrationPath(root);
   if (metadata(receipt)?.isFile()) return;
-  configureStartupQqFilePolicy(root);
+  configureStartupQqFilePolicy(root, sessionCapabilityModeOverride);
   const oldRoot = join(root, 'instances');
   const entries = metadata(oldRoot)?.isDirectory()
     ? readdirSync(oldRoot, { withFileTypes: true })

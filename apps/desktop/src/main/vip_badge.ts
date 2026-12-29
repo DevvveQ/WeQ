@@ -19,9 +19,13 @@
  */
 
 import {
+  AutoOnlineCircuitOpenError,
+  type AutoOnlineCooldownStore,
+  StabilityWindowScheduler,
   fetchAccountVipInfo,
   getLogger,
   logErrorContext,
+  runWithOnlineRequestOrigin,
   WebAuthError,
   VIP_PSKEY_DOMAIN,
   type AccountConfigService,
@@ -32,17 +36,32 @@ import {
 /** 会员信息变化后通知渲染层（由 ctx 接到 `accountEventBus`）。 */
 export type VipChangedHandler = () => void;
 
+export interface VipBadgeServiceOptions {
+  cooldownStore?: AutoOnlineCooldownStore;
+  stabilityWindowMs?: number;
+  now?: () => number;
+}
+
 /** 在线时的校正间隔：等级/年费变化不频繁，6 小时足够。 */
 const REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000;
 /** 两次刷新之间的最小间隔，防止「上线事件 + 定时器」叠在一起来回打接口。 */
 const MIN_REFRESH_GAP_MS = 60 * 1000;
 /** 失败后的重试间隔（网络抖动 / 票据刚失效）。 */
 const RETRY_DELAY_MS = 5 * 60 * 1000;
+const COOLDOWN_TASK_KEY = 'vip-badge';
+const STABILITY_TASK_KEY = 'vip-badge-refresh';
 
 type RefreshReason = 'start' | 'credentials-ready' | 'web-credentials-ready' | 'timer';
+type AccountRecordWithVipPid = NonNullable<ReturnType<AccountConfigService['getRecord']>> & {
+  vipCheckedPid?: number;
+};
 
 export class VipBadgeService {
   private readonly logger;
+  private readonly cooldownStore?: AutoOnlineCooldownStore;
+  private readonly stabilityWindowMs: number;
+  private readonly now: () => number;
+  private readonly stabilityScheduler = new StabilityWindowScheduler();
   private stopped = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** 正在跑的那一轮（同一时刻只允许一个请求在飞）。 */
@@ -64,8 +83,17 @@ export class VipBadgeService {
     private readonly onChanged: VipChangedHandler,
     private readonly allowOnline: () => boolean = () => true,
     private readonly credentialProvider?: WebCredentialProvider,
+    options?: VipBadgeServiceOptions,
   ) {
     this.logger = getLogger().child({ scope: 'vip-badge', accountUin: uin });
+    this.cooldownStore = options?.cooldownStore;
+    this.stabilityWindowMs =
+      options?.stabilityWindowMs !== undefined &&
+      Number.isFinite(options.stabilityWindowMs) &&
+      options.stabilityWindowMs > 0
+        ? Math.floor(options.stabilityWindowMs)
+        : 0;
+    this.now = options?.now ?? (() => Date.now());
     this.unsubscribe = onCredentialsReady(() => {
       void this.refresh('credentials-ready');
     });
@@ -82,6 +110,7 @@ export class VipBadgeService {
 
   stop(): void {
     this.stopped = true;
+    this.stabilityScheduler.cancelAll();
     this.unsubscribe?.();
     this.unsubscribe = null;
     if (this.timer) {
@@ -90,10 +119,41 @@ export class VipBadgeService {
     }
   }
 
+  private remainingRefreshCooldownMs(pid: number, now: number): number {
+    let remaining = 0;
+    const record = this.accountConfig.getRecord() as AccountRecordWithVipPid | null;
+    const checkedAt = record?.vipCheckedAt ?? record?.vip?.fetchedAt;
+    const checkedPid = record?.vipCheckedPid;
+    const pidMatches =
+      checkedPid === undefined || checkedPid <= 0 || pid <= 0 || checkedPid === pid;
+    if (
+      typeof checkedAt === 'number' &&
+      Number.isFinite(checkedAt) &&
+      checkedAt > 0 &&
+      pidMatches
+    ) {
+      const elapsed = now - checkedAt;
+      if (elapsed >= 0 && elapsed < REFRESH_INTERVAL_MS) {
+        remaining = Math.max(remaining, REFRESH_INTERVAL_MS - elapsed);
+      }
+    }
+    if (pid > 0 && this.cooldownStore?.isCoolingDown(pid, COOLDOWN_TASK_KEY, REFRESH_INTERVAL_MS)) {
+      remaining = Math.max(
+        remaining,
+        this.cooldownStore.remainingCooldownMs(pid, COOLDOWN_TASK_KEY, REFRESH_INTERVAL_MS),
+      );
+    }
+    return remaining;
+  }
+
   /** 刷新一次；最小间隔挡住短时间内重复触发，同一时刻只跑一个。 */
-  private async refresh(reason: RefreshReason): Promise<void> {
+  private async refresh(reason: RefreshReason, fromStabilityWindow = false): Promise<void> {
     // 就绪事件可能在离线票据请求期间到达，等它结束再决定是否补刷。
-    if ((reason === 'credentials-ready' || reason === 'web-credentials-ready') && this.inflight)
+    if (
+      !fromStabilityWindow &&
+      (reason === 'credentials-ready' || reason === 'web-credentials-ready') &&
+      this.inflight
+    )
       await this.inflight;
     if (this.stopped || !this.allowOnline() || this.inflight) return;
     const pid = this.getReadyPid() ?? 0;
@@ -102,7 +162,7 @@ export class VipBadgeService {
     if (!seed && !pid) return;
 
     const previous = this.lastAttempt;
-    const now = Date.now();
+    const now = this.now();
     if (
       previous &&
       (previous.pid === pid || (previous.pid === 0 && previous.succeeded)) &&
@@ -110,6 +170,23 @@ export class VipBadgeService {
       reason !== 'web-credentials-ready'
     ) {
       return;
+    }
+
+    const isStartupTrigger =
+      reason === 'start' || reason === 'credentials-ready' || reason === 'web-credentials-ready';
+    if (isStartupTrigger) {
+      const remainingMs = this.remainingRefreshCooldownMs(pid, now);
+      if (remainingMs > 0) {
+        this.stabilityScheduler.cancel(STABILITY_TASK_KEY);
+        this.scheduleNext(remainingMs);
+        return;
+      }
+      if (!fromStabilityWindow && this.stabilityWindowMs > 0) {
+        this.stabilityScheduler.schedule(STABILITY_TASK_KEY, this.stabilityWindowMs, () =>
+          this.refresh(reason, true),
+        );
+        return;
+      }
     }
 
     const attempt = { pid, at: now, succeeded: false };
@@ -127,19 +204,31 @@ export class VipBadgeService {
       !this.stopped && this.allowOnline() && (pid === 0 || this.getReadyPid() === pid);
     let vip: Awaited<ReturnType<typeof fetchAccountVipInfo>>;
     try {
-      vip = await fetchAccountVipInfo({
-        nt: this.nt,
-        uin: this.uin,
-        pid,
-        seedPskey: seed ? { [VIP_PSKEY_DOMAIN]: seed } : undefined,
-        credentialProvider: this.credentialProvider,
-        beforeRequest: () => {
-          if (!isCurrent()) throw new Error('QQ 会话已切换或当前来源未启用 QQ 在线能力');
-        },
-        onSeedInvalidated: (domain) => this.accountConfig.clearLoginPskey(domain),
-      });
+      vip = await runWithOnlineRequestOrigin('auto', () =>
+        fetchAccountVipInfo({
+          nt: this.nt,
+          uin: this.uin,
+          pid,
+          seedPskey: seed ? { [VIP_PSKEY_DOMAIN]: seed } : undefined,
+          credentialProvider: this.credentialProvider,
+          beforeRequest: () => {
+            if (!isCurrent()) throw new Error('QQ 会话已切换或当前来源未启用 QQ 在线能力');
+          },
+          onSeedInvalidated: (domain) => this.accountConfig.clearLoginPskey(domain),
+        }),
+      );
     } catch (error) {
       if (!isCurrent()) return false;
+      if (error instanceof AutoOnlineCircuitOpenError) {
+        this.logger.info('vip info fetch skipped by auto-online circuit breaker', {
+          event: 'vip-fetch-circuit-open',
+          reason,
+          pid,
+          retryAfterMs: error.retryAfterMs,
+        });
+        if (pid) this.scheduleNext(Math.max(RETRY_DELAY_MS, error.retryAfterMs));
+        return false;
+      }
       // 票据被服务端判失效时，落盘那份一并作废：否则下次开账号还会先白失败一轮。
       // `fetchAccountVipInfo` 在离线分支不会触发失效回调（换不出新票），这里补一刀；
       // 在线分支它自己会调，重复删是同值幂等操作。
@@ -163,7 +252,14 @@ export class VipBadgeService {
     }
 
     if (!isCurrent()) return false;
-    this.accountConfig.setVipInfo(vip);
+    const checkedAt = this.now();
+    const setVipInfo = this.accountConfig.setVipInfo as (
+      vip: Awaited<ReturnType<typeof fetchAccountVipInfo>>,
+      checkedAt?: number,
+      checkedPid?: number,
+    ) => void;
+    setVipInfo.call(this.accountConfig, vip, checkedAt, pid);
+    if (pid > 0) this.cooldownStore?.record(pid, COOLDOWN_TASK_KEY);
     this.logger.info('refreshed account vip info', {
       event: 'vip-fetched',
       reason,

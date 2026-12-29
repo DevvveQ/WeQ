@@ -14,10 +14,12 @@ import {
 } from '@weqbot/protocol';
 import { isIncomingPendingBuddyRequest } from '@weq/service/buddy-request';
 import {
+  AutoOnlineCircuitOpenError,
   FAVORITE_EMOJI_MAX_ARCHIVE_BYTES,
   FAVORITE_EMOJI_MAX_ITEMS,
   OperationError,
   runFavoriteEmojiImport,
+  runWithOnlineRequestOrigin,
   type PanelFavItem,
 } from '@weq/service';
 import { withDatabasePriority } from '@weq/db';
@@ -25,6 +27,11 @@ import { getAppContext, type AccountServices } from '../../context/app_context';
 import { procedure, router } from '../trpc';
 import type { QQWriteBinding } from './qq_write';
 import { invalidateContactSpecialCare } from './contact_special_care';
+import {
+  invalidateDoubtFriendCache,
+  readCachedDoubtFriendInbox,
+  readStaleDoubtFriendSnapshot,
+} from './doubt_friend_cache';
 import { exportSavePolicyInput } from './export_save';
 import { AlbumVideoStaging, StagedUploadUnavailable } from './album_video_staging';
 import { backgroundTasks, taskError } from '../../background_tasks';
@@ -462,9 +469,12 @@ export function createQQActionsRouter(
           })),
         readSequence: null,
       };
-    if (kind === 'doubtFriend')
-      return {
-        operations: (await s.profile.listDoubtFriendRequests()).map((r) => ({
+    if (kind === 'doubtFriend') {
+      const record = s.accountConfig.getRecord();
+      const pid = record?.qqPid ?? null;
+      const uin = record?.uin ?? s.accountWrite.selfIdentity().uin;
+      const fetchDoubtFriends = async (): Promise<NoticeOperationWire[]> =>
+        (await s.profile.listDoubtFriendRequests()).map((r) => ({
           token: r.uid,
           noticeId:
             r.requestTime > 0
@@ -476,9 +486,24 @@ export function createQQActionsRouter(
           name: r.nick || r.uid,
           message: `${r.message} ${r.reason}`,
           groupName: '',
-        })),
-        readSequence: null,
-      };
+        }));
+      const isManual = options.manual === true;
+      try {
+        const operations = await readCachedDoubtFriendInbox(
+          s,
+          { pid, uin: uin || undefined, forceRefresh: isManual },
+          () =>
+            isManual ? fetchDoubtFriends() : runWithOnlineRequestOrigin('auto', fetchDoubtFriends),
+        );
+        return { operations, readSequence: null };
+      } catch (error) {
+        if (!isManual && error instanceof AutoOnlineCircuitOpenError) {
+          const fallback = readStaleDoubtFriendSnapshot(s, { pid, uin: uin || undefined });
+          return { operations: fallback ?? [], readSequence: null };
+        }
+        throw error;
+      }
+    }
     const filtered = kind === 'filteredGroup';
     const pid = s.accountConfig.getRecord()?.qqPid;
     const inbox = await s.groupNotify.fetchOnlineInbox({
@@ -1877,6 +1902,7 @@ export function createQQActionsRouter(
                 ? s.profile.approveDoubtFriendRequest(i.token)
                 : s.profile.rejectDoubtFriendRequest(i.token));
             }
+            invalidateDoubtFriendCache(s);
             current();
             if (!i.approve) return;
             await applyBuddyApprovalFollowup(

@@ -99,6 +99,7 @@ import {
 import { hasRecallNotificationCandidates } from '@weq/service/notification-settings';
 import { clientStateStore } from '../client_state_store';
 import { initBackupContext, resetBackupContextForRecovery } from './backup_context';
+import { resolveStartupQqSyncProxyAction } from './startup_qq_file_policy';
 import { isStartupSafeMode } from '../startup_recovery';
 import { fullModeAllowed, retireFullModeSource } from './full_mode';
 import { resolveSignerWrapper } from './signer_target';
@@ -174,6 +175,12 @@ import { createLinuxAttachHook } from '../attach_elevation';
 import { tryLongTermAttach } from '../authorization/client';
 import {
   accountConfigId,
+  AutoOnlineCircuitBreaker,
+  AutoOnlineCooldownStore,
+  DEFAULT_STARTUP_STABILITY_WINDOW_MS,
+  StabilityWindowScheduler,
+  runWithOnlineRequestOrigin,
+  wrapNativeWithAutoCircuitBreaker,
   AnnualReportService,
   type UserConfigService,
   Win32DetectService,
@@ -321,6 +328,12 @@ import {
   type AccountSession,
 } from '@weq/account';
 import { collectionItemToWire, collectionDetailToWire } from '../ipc/serde';
+import { registerContactSpecialCareCachePath } from '../ipc/routers/contact_special_care';
+import {
+  createContactNoticeDoubtFriendInvalidator,
+  invalidateDoubtFriendCacheForLiveBusiness,
+  registerDoubtFriendCachePath,
+} from '../ipc/routers/doubt_friend_cache';
 import { hashGroupInfoSnapshotRow, mountGroupInfoWatch } from '../group_info_watch';
 import { mountProfileInfoWatch } from '../profile_info_watch';
 import { mountContactNoticeWatch } from '../contact_notice_watch';
@@ -429,6 +442,7 @@ const runtimeState = accountRuntimeState(() => {
     activeAntiRecall: null as AntiRecallService | null,
     accountMonitor: null as AccountMonitorService | null,
     vipBadge: null as VipBadgeService | null,
+    startupScheduler: null as StabilityWindowScheduler | null,
     dbHealthCheckSeq: 0,
     annualIndexWarmup: null as ReturnType<typeof setTimeout> | null,
     annualIndexController: null as AbortController | null,
@@ -798,6 +812,9 @@ function mountDbWatch(session: AccountSession): void {
   const isCurrent = () => getAppContext().account === session;
   let groupRoleNotices: Set<string> | undefined;
   getAppContext().services?.interactionBadges.requestScan();
+  const invalidateDoubtFriendOnNotice = createContactNoticeDoubtFriendInvalidator(
+    () => getAppContext().services,
+  );
   runtimeState().contactNoticeWatchHandles = [
     {
       kind: 'friend' as const,
@@ -847,6 +864,7 @@ function mountDbWatch(session: AccountSession): void {
     },
   ].map((source) =>
     mountContactNoticeWatch(state.dbWatch, source, isCurrent, (kind) => {
+      invalidateDoubtFriendOnNotice(kind);
       dbEventBus.emit('contact-notices-changed', { session, kind });
     }),
   );
@@ -1901,6 +1919,8 @@ export interface AppContext {
   onlineCredentialsIssue(): OnlineCredentialIssue | null;
   /** 等待当前账号的原生 SSO 登记，不刷新在线票据。 */
   ensureOnlineCredentials(): Promise<void>;
+  /** 同步落盘当前账号在线发包序号水位（供应用退出清理路径调用）。 */
+  flushPacketSequence(): void;
   /**
    * Transcribe a SILK file on disk with the globally selected model. Account
    * independent (the model is a global setting), so callers that already have a
@@ -1960,6 +1980,9 @@ function unavailableContext(nativeError: NativeInitError | null, reason: string)
     },
     async ensureOnlineCredentials(): Promise<void> {
       throw new Error(reason);
+    },
+    flushPacketSequence(): void {
+      /* no account monitor */
     },
     transcribeSilk(): Promise<TranscribeSilkResult> {
       return Promise.resolve({ ok: false, error: reason });
@@ -2085,19 +2108,29 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       return state.cached;
     }
   }
-  if (
-    !isStartupSafeMode() &&
-    (proxyEnabled || userConfig.getSetting('qqCapabilityMode') === 'complete')
-  ) {
+  const sessionOverride = userConfig.getSessionCapabilityModeOverride();
+  const effectiveMode = userConfig.getSetting('qqCapabilityMode');
+  const startupProxyAction = resolveStartupQqSyncProxyAction({
+    safeMode: isStartupSafeMode(),
+    effectiveMode,
+    sessionOverride,
+    proxyEnabled,
+  });
+  if (startupProxyAction === 'ensure' || startupProxyAction === 'enable-and-start') {
     void logRequest('qq-sync', 'qqSync.startProxy', 'operation', async () => {
       try {
-        if (proxyEnabled) await ensureQqSyncProxy(qqSyncRoot);
+        if (startupProxyAction === 'ensure') await ensureQqSyncProxy(qqSyncRoot);
         else await setQqSyncProxyEnabled(qqSyncRoot, true);
       } finally {
         await qqSyncStatus(qqSyncRoot);
       }
     }).catch(() => undefined);
   } else {
+    if (sessionOverride === 'complete' && !proxyEnabled && !isStartupSafeMode()) {
+      logger.info('临时覆盖为完整模式但磁盘 QQ 代理未开启，为避免改写磁盘配置已跳过自动开启代理', {
+        event: 'session-capability-override-skip-proxy-enable',
+      });
+    }
     void qqSyncStatus(qqSyncRoot);
   }
   // 词云 / 常用语的分词优先用 QQ 自带结巴词典，读不到时用随包的
@@ -2310,6 +2343,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         dataDir: metadata.dataDir ?? null,
       });
       state.dbHealthCheckSeq += 1;
+      state.startupScheduler?.cancelAll();
+      state.startupScheduler = null;
       state.accountMonitor?.stop();
       state.accountMonitor = null;
       stopVipBadge();
@@ -2391,6 +2426,26 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         }
         return record.qqPid;
       };
+      const autoOnlineDir = userConfig.cacheDir('auto-online');
+      const autoOnlineCooldown = new AutoOnlineCooldownStore({
+        filePath: join(autoOnlineDir, `${exportConfigId}-cooldown.json`),
+        uin: session.context.uin,
+      });
+      const autoOnlineBreaker = new AutoOnlineCircuitBreaker({
+        filePath: join(autoOnlineDir, `${exportConfigId}-breaker.json`),
+        uin: session.context.uin,
+      });
+      const startupScheduler = new StabilityWindowScheduler();
+      state.startupScheduler = startupScheduler;
+      const guardedNt = wrapNativeWithAutoCircuitBreaker(
+        platform.native.ntHelper,
+        autoOnlineBreaker,
+        () => accountConfig.getRecord()?.qqPid ?? null,
+      );
+      const guardedPlatform: Platform = {
+        ...platform,
+        native: { ...platform.native, ntHelper: guardedNt },
+      };
       // Shared media download service — also injected into the export manager so
       // 媒体补全 reuses the same rkey-backed CDN download + on-disk cache.
       const mediaDownload = new MediaDownloadService(
@@ -2408,18 +2463,18 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       const ocrCache = ocrCacheFor(userConfig.cacheDir('ocr'));
       // OIDB-backed video / file download URL resolver (needs the online QQ pid);
       // injected into the export manager for 视频 / 文件 媒体补全.
-      const mediaUrl = new MediaUrlService(platform.native.ntHelper, session, resolveOnlinePid);
+      const mediaUrl = new MediaUrlService(guardedNt, session, resolveOnlinePid);
       // 导出阶段的在线图片识字：同一个 0xe07_0 链路（服务端自己去取图），只是要
       // 批量复用一条 rkey，所以单独包一层（见 main/ocr/online.ts）。
       const onlineOcr = new OnlineImageOcr(
-        new ChatImageOcrService(platform.native.ntHelper, session, resolveOnlinePid),
+        new ChatImageOcrService(guardedNt, session, resolveOnlinePid),
       );
       // QQ 空间 Web 查询（说说 / 相册）—— 也注入进导出管理器，供「好友空间导出」
       // 翻页拉说说。需在线 QQ 凭证；离线时 fetchMsgList 会抛错（前端已先拦截）。
       // 登录时顺带收的 Web 票据（vip / qzone）直接 seed：第一次 cgi 不用等 hook；
       // cgi 判它失效时顺手把落盘那份删掉。
       const webQuery = new WebQueryService(
-        platform.native.ntHelper,
+        guardedNt,
         session,
         resolveOnlinePid,
         accountConfig.getRecord()?.loginPskey,
@@ -2432,12 +2487,13 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             const record = accountConfig.getRecord();
             return record?.qqOnline ? (record.qqPid ?? 0) : 0;
           },
+          circuitBreaker: autoOnlineBreaker,
         },
       );
       // Shared instances also fed to the export manager's ChatLab deps (name /
       // role / profile resolution), so they're built before the services object.
       const groupInfo = new GroupInfoService(session, {
-        nt: platform.native.ntHelper,
+        nt: guardedNt,
         resolvePid: resolveOnlinePid,
       });
       const confirmedOverlay = new ConfirmedFieldOverlay({
@@ -2456,7 +2512,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       const profile = new ProfileService(
         session,
         {
-          nt: platform.native.ntHelper,
+          nt: guardedNt,
           resolvePid: resolveOnlinePid,
         },
         { confirmedOverlay },
@@ -2464,7 +2520,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       // 收藏服务：网络优先(微云 collector)、拿不到 p_skey 回退 collection.db。
       // 既进 services，又喂给导出管理器的收藏拉取 dep（拍平投影）。
       const collectionSvc = new CollectionService(
-        platform.native.ntHelper,
+        guardedNt,
         session,
         resolveOnlinePid,
         userConfig.cacheDir(join('collection-history', exportConfigId)),
@@ -2472,7 +2528,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       );
       // 红包领取明细：查详情要在线注入（hook 发包），p_skey 按域缓存在服务里。
       const redbagSvc = new RedBagService(
-        platform.native.ntHelper,
+        guardedNt,
         session,
         resolveOnlinePid,
         webQuery.credentialProvider,
@@ -2490,8 +2546,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       userConfig.migrateSharedAccountPreferences(exportConfigId);
       // 2. 创建新的装扮服务。
       const dressInstall = createDressService(
-        platform.native.ntHelper,
-        platform.native.ntHelper,
+        guardedNt,
+        guardedNt,
         dressConfigDir,
         sharedDressCache,
         resolveOnlinePid,
@@ -2586,7 +2642,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         session,
         platform,
         {
-          nt: platform.native.ntHelper,
+          nt: guardedNt,
           resolvePid: resolveOnlinePid,
         },
         userConfig.cacheDir(join('favorite-emoji', exportConfigId)),
@@ -2614,13 +2670,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       );
       // 漫游消息缓存：聊天页「缺失消息」与导出「消息补全」共用同一实例 / 同一库，
       // 先建好再喂给 exportManager 的 messageBackfill dep（缓存命中 / 拉取复用）。
-      const forwardMsgs = new ForwardMsgService(
-        session,
-        platform.native.ntHelper,
-        resolveOnlinePid,
-      );
+      const forwardMsgs = new ForwardMsgService(session, guardedNt, resolveOnlinePid);
       const gapHistory = new GapHistoryService(
-        platform.native.ntHelper,
+        guardedNt,
         session,
         () => {
           if (!fullModeAllowed(this, session))
@@ -2668,7 +2720,11 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         ),
         session,
         nt: platform.native.ntHelper,
-        proxyEnabled: () => isQqSyncProxyEnabled(qqSyncRoot),
+        proxyEnabled: () => {
+          const override = userConfig.getSessionCapabilityModeOverride();
+          if (override !== null && override !== 'complete') return false;
+          return isQqSyncProxyEnabled(qqSyncRoot);
+        },
         enabled: () =>
           this.account === session && userConfig.getSetting('qqCapabilityMode') === 'complete',
         liveEnabled: () =>
@@ -2791,6 +2847,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             clientPrefs.showTypingBadge === true &&
             (clientPrefs.showInputStatusEvents === 'unsent' ||
               clientPrefs.showInputStatusEvents === 'all');
+          invalidateDoubtFriendCacheForLiveBusiness(this.services, business);
           for (const event of business) {
             if (event.kind === 'group-mute') {
               groupInfo.invalidateOperationState(event.groupCode);
@@ -2925,7 +2982,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         unreadInfo: new UnreadInfoService(
           session,
           {
-            nt: platform.native.ntHelper,
+            nt: guardedNt,
             onAcknowledged: (target) => qqClientSync.read(target),
             resolvePid: () => {
               if (
@@ -3013,7 +3070,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         groupInfo,
         buddyAnalytics: new BuddyAnalyticsService(session, gapHistory),
         groupNotify: new GroupNotifyService(session, {
-          nt: platform.native.ntHelper,
+          nt: guardedNt,
           resolvePid: resolveOnlinePid,
         }),
         profile,
@@ -3021,7 +3078,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         unifiedSearch,
         onlineStatus: new OnlineStatusService(
           session,
-          { nt: platform.native.ntHelper, resolvePid: resolveOnlinePid },
+          { nt: guardedNt, resolvePid: resolveOnlinePid },
           {
             uid: session.selfUid,
             uin: session.context.uin,
@@ -3031,6 +3088,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             },
           },
           platform,
+          {
+            cacheFilePath: join(autoOnlineDir, `${exportConfigId}-online-status.json`),
+            cooldownStore: autoOnlineCooldown,
+          },
         ),
         collection: collectionSvc,
         redbag: redbagSvc,
@@ -3344,14 +3405,14 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         marketEmoji: new MarketEmojiResourceService(session, platform),
         customEmoji: new CustomEmojiResourceService(session, platform),
         relatedEmoji: new RelatedEmojiResourceService(session, platform),
-        memeSuggest: new MemeSuggestService(platform.native.ntHelper, resolveOnlinePid),
+        memeSuggest: new MemeSuggestService(guardedNt, resolveOnlinePid),
         fileResource: favoriteImportFiles,
         mediaResource: new MediaResourceService(session, platform),
         composeImage: new ComposeImageService(session, platform),
         resourceCleanup: new ResourceCleanupService(session, platform),
         webQuery,
         mail: new QQMailService(
-          platform.native.ntHelper,
+          guardedNt,
           String(session.context.uin),
           () => {
             const record = accountConfig.getRecord();
@@ -3364,6 +3425,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               userConfig.getSetting('notificationEvents').mail.banner ||
               userConfig.getSetting('notificationEvents').mail.system,
             allowOnline: () => fullModeAllowed(this, session),
+            cooldownStore: autoOnlineCooldown,
+            circuitBreaker: autoOnlineBreaker,
+            stabilityWindowMs: DEFAULT_STARTUP_STABILITY_WINDOW_MS,
             onNotice: (notice) => notifyMail(session, notice),
             onRead: (mailIds) => webNotice(session, { kind: 'mail-read', mailIds }),
             onAllRead: async (confirm) => {
@@ -3372,14 +3436,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             },
           },
         ),
-        groupAlbumMedia: new GroupAlbumMediaService(
-          platform.native.ntHelper,
-          session,
-          resolveOnlinePid,
-        ),
+        groupAlbumMedia: new GroupAlbumMediaService(guardedNt, session, resolveOnlinePid),
         gapHistory,
         groupFile: new GroupFileService(
-          platform.native.ntHelper,
+          guardedNt,
           session,
           resolveOnlinePid,
           (groupId) => groupInfo.operationContext(groupId),
@@ -3391,10 +3451,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             'group-file-transfers.json',
           ),
         ),
-        peerStats: new PeerStatsService(platform.native.ntHelper, session, resolveOnlinePid),
-        peerDress: new PeerDressService(platform.native.ntHelper, resolveOnlinePid),
+        peerStats: new PeerStatsService(guardedNt, session, resolveOnlinePid),
+        peerDress: new PeerDressService(guardedNt, resolveOnlinePid),
         profileExtras: new ProfileExtrasService(
-          platform.native.ntHelper,
+          guardedNt,
           session.context.uin,
           () => {
             if (this.account !== session) throw new Error('账号已切换，请重新读取资料');
@@ -3417,9 +3477,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             return fullModeAllowed(this, session) && Boolean(record?.qqOnline && record.qqPid);
           },
           fetchShow: (uin) =>
-            new PeerStatsService(platform.native.ntHelper, session, resolveOnlinePid).getQqShow(
-              uin,
-            ),
+            new PeerStatsService(guardedNt, session, resolveOnlinePid).getQqShow(uin),
         }),
         showEmojiCatalog: createShowEmojiCatalog(),
         customEmojiRecent: new CustomEmojiRecentService({
@@ -3431,14 +3489,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             'custom_emoji_recent.json',
           ),
         }),
-        chatImageOcr: new ChatImageOcrService(platform.native.ntHelper, session, resolveOnlinePid),
-        flashTransfer: new FlashTransferService(
-          platform.native.ntHelper,
-          session,
-          resolveOnlinePid,
-        ),
+        chatImageOcr: new ChatImageOcrService(guardedNt, session, resolveOnlinePid),
+        flashTransfer: new FlashTransferService(guardedNt, session, resolveOnlinePid),
         messageSend: new MessageSendService(
-          platform.native.ntHelper,
+          guardedNt,
           session,
           () => {
             if (getAppContext().account !== session) throw new Error('账号已切换，请重新发送。');
@@ -3516,17 +3570,17 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           (entry) => gapHistory.retainSentFile(entry),
           (input) => extractHostVideoCover(input),
         ),
-        interaction: new InteractionService(platform.native.ntHelper, session, resolveOnlinePid),
+        interaction: new InteractionService(guardedNt, session, resolveOnlinePid),
         groupModeration: new GroupModerationService(
-          platform.native.ntHelper,
+          guardedNt,
           resolveOnlinePid,
           (action, groupId, uid, sequence, random) =>
             groupInfo.assertOperation(action, groupId, uid, sequence, random),
         ),
-        groupGift: new GroupGiftService(platform.native.ntHelper, resolveOnlinePid),
-        locationShare: new LocationShareService(platform.native.ntHelper, resolveOnlinePid),
+        groupGift: new GroupGiftService(guardedNt, resolveOnlinePid),
+        locationShare: new LocationShareService(guardedNt, resolveOnlinePid),
         accountWrite: new AccountWriteService(
-          platform.native.ntHelper,
+          guardedNt,
           {
             uin: session.context.uin,
             selfUid: session.selfUid,
@@ -3535,7 +3589,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             resolveRemarkGroupId: (uid) => resolveNonFriendRemarkGroupId(session, groupInfo, uid),
             clientVersion: async () => {
               const client = await resolveSsoClientSnapshot(
-                platform.native.ntHelper,
+                guardedNt,
                 platform,
                 resolveOnlinePid(),
                 {
@@ -3556,6 +3610,14 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         flashTransferFiles: new FlashTransferFilesService(userConfig.cacheDir('flash')),
         lbs: new LbsService(),
       };
+      registerContactSpecialCareCachePath(this.services, {
+        uin: session.context.uin,
+        cacheFilePath: join(autoOnlineDir, `${exportConfigId}-special-care.json`),
+      });
+      registerDoubtFriendCachePath(this.services, {
+        uin: session.context.uin,
+        cacheFilePath: join(autoOnlineDir, `${exportConfigId}-doubt-friend.json`),
+      });
       this.services.messageSend.setSendAttemptObserver(({ kind, conv, random }) => {
         const hostPlatform = nodeHostPlatform();
         const sendOrigin = currentSendOrigin();
@@ -3640,9 +3702,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
 
       // 后台登录/pid 监视器实时检查本来源有效运行态，包含自动策略和显式手动请求；
       // 凭据采集在下次轮询生效，不用重新打开账号，也不能复用已失活的会话。
+      let lastOnlinePid: number | null = null;
       state.accountMonitor = new AccountMonitorService(
         session,
-        platform,
+        guardedPlatform,
         accountConfig,
         () => fullModeAllowed(this, session),
         bootstrap.attachHook,
@@ -3660,12 +3723,21 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               () => this.account === session && fullModeAllowed(this, session),
             );
           }
-          void this.services?.onlineStatus.primeOnlineStatusList().catch((error) => {
-            logger.warn('批量在线状态预查询失败', {
-              event: 'online-status-list-prime-failed',
-              ...logErrorContext(error),
-            });
-          });
+          startupScheduler.schedule(
+            'online-status-prime',
+            DEFAULT_STARTUP_STABILITY_WINDOW_MS,
+            async () => {
+              if (this.account !== session || !fullModeAllowed(this, session)) return;
+              try {
+                await this.services?.onlineStatus.primeOnlineStatusList();
+              } catch (error) {
+                logger.warn('批量在线状态预查询失败', {
+                  event: 'online-status-list-prime-failed',
+                  ...logErrorContext(error),
+                });
+              }
+            },
+          );
           accountEventBus.emit('onlineCredentialsReady', { at: Date.now() });
           mail.credentialsAvailable();
           if (this.account === session) this.services?.unreadInfo.flushDeferredReports();
@@ -3673,7 +3745,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         },
         () => accountEventBus.emit('groupJoinEffectsChanged'),
         (pid, clientKey) =>
-          webQuery.primeSkey(pid, clientKey).then(() => state.vipBadge?.webCredentialsReady()),
+          runWithOnlineRequestOrigin('auto', () => webQuery.primeSkey(pid, clientKey)).then(() => {
+            if (this.account === session) state.vipBadge?.webCredentialsReady();
+          }),
         () => {
           const mode = userConfig.getSetting('qqCapabilityMode');
           return (
@@ -3681,8 +3755,22 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             userConfig.getSetting('ptLoginCredentialsEnabled')
           );
         },
-        (pid) => webQuery.primeSkey(pid).then(() => state.vipBadge?.webCredentialsReady()),
+        (pid) =>
+          runWithOnlineRequestOrigin('auto', () => webQuery.primeSkey(pid)).then(() => {
+            if (this.account === session) state.vipBadge?.webCredentialsReady();
+          }),
         webQuery.credentialProvider,
+        {
+          cooldownStore: autoOnlineCooldown,
+          stabilityWindowMs: DEFAULT_STARTUP_STABILITY_WINDOW_MS,
+          circuitBreaker: autoOnlineBreaker,
+          onOnlineChanged: (online, pid) => {
+            if (!online || (lastOnlinePid !== null && pid !== lastOnlinePid)) {
+              startupScheduler.cancelAll();
+            }
+            lastOnlinePid = online ? pid : null;
+          },
+        },
       );
       state.accountMonitor.start();
 
@@ -3691,7 +3779,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       // pid），由这里再换活票刷新。
       state.vipBadge = new VipBadgeService(
         String(session.context.uin),
-        platform.native.ntHelper,
+        guardedNt,
         accountConfig,
         () => {
           const readyPid = state.accountMonitor?.credentialsReadyPid;
@@ -3711,6 +3799,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         () => accountEventBus.emit('vipChanged', { at: Date.now() }),
         () => this.account === session,
         webQuery.credentialProvider,
+        {
+          cooldownStore: autoOnlineCooldown,
+          stabilityWindowMs: DEFAULT_STARTUP_STABILITY_WINDOW_MS,
+        },
       );
       state.vipBadge.start();
 
@@ -3815,6 +3907,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         dirPath,
       });
       state.dbHealthCheckSeq += 1;
+      state.startupScheduler?.cancelAll();
+      state.startupScheduler = null;
       state.accountMonitor?.stop();
       state.accountMonitor = null;
       stopVipBadge();
@@ -3905,6 +3999,26 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         }
         return pid;
       };
+      const autoOnlineDir = userConfig.cacheDir('auto-online');
+      const autoOnlineCooldown = new AutoOnlineCooldownStore({
+        filePath: join(autoOnlineDir, `${exportConfigId}-cooldown.json`),
+        uin: session.context.uin,
+      });
+      const autoOnlineBreaker = new AutoOnlineCircuitBreaker({
+        filePath: join(autoOnlineDir, `${exportConfigId}-breaker.json`),
+        uin: session.context.uin,
+      });
+      const startupScheduler = new StabilityWindowScheduler();
+      state.startupScheduler = startupScheduler;
+      const guardedNt = wrapNativeWithAutoCircuitBreaker(
+        platform.native.ntHelper,
+        autoOnlineBreaker,
+        () => accountConfig.getRecord()?.qqPid ?? null,
+      );
+      const guardedPlatform: Platform = {
+        ...platform,
+        native: { ...platform.native, ntHelper: guardedNt },
+      };
 
       const mediaDownload = new MediaDownloadService(
         accountConfig,
@@ -3914,11 +4028,11 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       );
       /** 识别结果缓存（同上：与灯箱 / MCP 共用一份，见 `common/ocr_cache.ts`）。 */
       const ocrCache = ocrCacheFor(userConfig.cacheDir('ocr'));
-      const mediaUrl = new MediaUrlService(platform.native.ntHelper, session, livePid);
+      const mediaUrl = new MediaUrlService(guardedNt, session, livePid);
       // 同账号 QQ 在线时「好友空间导出」可用；离线则 livePid 抛错，优雅失败。
       // 登录票据同 seed 流程（见上面的 WebQueryService 注释）。
       const webQuery = new WebQueryService(
-        platform.native.ntHelper,
+        guardedNt,
         session,
         livePid,
         accountConfig.getRecord()?.loginPskey,
@@ -3931,6 +4045,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             const record = accountConfig.getRecord();
             return record?.qqOnline ? (record.qqPid ?? 0) : 0;
           },
+          circuitBreaker: autoOnlineBreaker,
         },
       );
       // 静态账号默认离线：在线写操作会通过 `livePid` 抛错，读路径回退本地库。
@@ -3943,19 +4058,14 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       const profile = new ProfileService(session);
       // 收藏服务：离线时拿不到 p_skey → 自动回退 collection.db。
       const collectionSvc = new CollectionService(
-        platform.native.ntHelper,
+        guardedNt,
         session,
         livePid,
         userConfig.cacheDir(join('collection-history', exportConfigId)),
         webQuery.credentialProvider,
       );
       // 红包领取明细：静态账号下 onlinePid 会抛错，前端会先拦（需要在线注入）。
-      const redbagSvc = new RedBagService(
-        platform.native.ntHelper,
-        session,
-        livePid,
-        webQuery.credentialProvider,
-      );
+      const redbagSvc = new RedBagService(guardedNt, session, livePid, webQuery.credentialProvider);
       // 个性装扮：新架构（cache/config 分离），静态账号也走全局共享缓存。
       // 迁移旧数据（如果存在旧 manifest.json）。
       const legacyDressDir = userConfig.cacheDir(join('dress', exportConfigId));
@@ -3969,8 +4079,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       userConfig.migrateSharedAccountPreferences(exportConfigId);
       // 创建新的装扮服务。
       const dressInstall = createDressService(
-        platform.native.ntHelper,
-        platform.native.ntHelper,
+        guardedNt,
+        guardedNt,
         dressConfigDir,
         sharedDressCache,
         livePid,
@@ -4058,9 +4168,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       );
       // 漫游消息缓存：聊天页「缺失消息」与导出「消息补全」共用同一实例 / 同一库
       // （静态账号需要同一账号的 QQ 在线时才能拉取，与聊天页一致）。
-      const forwardMsgs = new ForwardMsgService(session, platform.native.ntHelper, livePid);
+      const forwardMsgs = new ForwardMsgService(session, guardedNt, livePid);
       const gapHistory = new GapHistoryService(
-        platform.native.ntHelper,
+        guardedNt,
         session,
         () => {
           if (!fullModeAllowed(this, session))
@@ -4218,7 +4328,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         groupInfo,
         buddyAnalytics: new BuddyAnalyticsService(session, gapHistory),
         groupNotify: new GroupNotifyService(session, {
-          nt: platform.native.ntHelper,
+          nt: guardedNt,
           resolvePid: livePid,
         }),
         profile,
@@ -4226,7 +4336,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         unifiedSearch,
         onlineStatus: new OnlineStatusService(
           session,
-          { nt: platform.native.ntHelper, resolvePid: livePid },
+          { nt: guardedNt, resolvePid: livePid },
           {
             uid: session.selfUid,
             uin: session.context.uin,
@@ -4236,6 +4346,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             },
           },
           staticPlatform,
+          {
+            cacheFilePath: join(autoOnlineDir, `${exportConfigId}-online-status.json`),
+            cooldownStore: autoOnlineCooldown,
+          },
         ),
         collection: collectionSvc,
         redbag: redbagSvc,
@@ -4526,14 +4640,14 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         marketEmoji: new MarketEmojiResourceService(session, staticPlatform),
         customEmoji: new CustomEmojiResourceService(session, staticPlatform),
         relatedEmoji: new RelatedEmojiResourceService(session, staticPlatform),
-        memeSuggest: new MemeSuggestService(platform.native.ntHelper, livePid),
+        memeSuggest: new MemeSuggestService(guardedNt, livePid),
         fileResource: favoriteImportFiles,
         mediaResource: new MediaResourceService(session, staticPlatform),
         composeImage: new ComposeImageService(session, staticPlatform),
         resourceCleanup: new ResourceCleanupService(session, staticPlatform),
         webQuery,
         mail: new QQMailService(
-          platform.native.ntHelper,
+          guardedNt,
           String(session.context.uin),
           () => {
             const record = accountConfig.getRecord();
@@ -4546,6 +4660,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               userConfig.getSetting('notificationEvents').mail.banner ||
               userConfig.getSetting('notificationEvents').mail.system,
             allowOnline: () => fullModeAllowed(this, session),
+            cooldownStore: autoOnlineCooldown,
+            circuitBreaker: autoOnlineBreaker,
+            stabilityWindowMs: DEFAULT_STARTUP_STABILITY_WINDOW_MS,
             onNotice: (notice) => notifyMail(session, notice),
             onRead: (mailIds) => webNotice(session, { kind: 'mail-read', mailIds }),
             onAllRead: async (confirm) => {
@@ -4554,10 +4671,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             },
           },
         ),
-        groupAlbumMedia: new GroupAlbumMediaService(platform.native.ntHelper, session, livePid),
+        groupAlbumMedia: new GroupAlbumMediaService(guardedNt, session, livePid),
         gapHistory,
         groupFile: new GroupFileService(
-          platform.native.ntHelper,
+          guardedNt,
           session,
           livePid,
           (groupId) => groupInfo.operationContext(groupId),
@@ -4569,10 +4686,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             'group-file-transfers.json',
           ),
         ),
-        peerStats: new PeerStatsService(platform.native.ntHelper, session, livePid),
-        peerDress: new PeerDressService(platform.native.ntHelper, livePid),
+        peerStats: new PeerStatsService(guardedNt, session, livePid),
+        peerDress: new PeerDressService(guardedNt, livePid),
         profileExtras: new ProfileExtrasService(
-          platform.native.ntHelper,
+          guardedNt,
           session.context.uin,
           () => {
             if (this.account !== session) throw new Error('账号已切换，请重新读取资料');
@@ -4594,8 +4711,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             const record = accountConfig.getRecord();
             return fullModeAllowed(this, session) && Boolean(record?.qqOnline && record.qqPid);
           },
-          fetchShow: (uin) =>
-            new PeerStatsService(platform.native.ntHelper, session, livePid).getQqShow(uin),
+          fetchShow: (uin) => new PeerStatsService(guardedNt, session, livePid).getQqShow(uin),
         }),
         showEmojiCatalog: createShowEmojiCatalog(),
         customEmojiRecent: new CustomEmojiRecentService({
@@ -4607,10 +4723,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             'custom_emoji_recent.json',
           ),
         }),
-        chatImageOcr: new ChatImageOcrService(platform.native.ntHelper, session, livePid),
-        flashTransfer: new FlashTransferService(platform.native.ntHelper, session, livePid),
+        chatImageOcr: new ChatImageOcrService(guardedNt, session, livePid),
+        flashTransfer: new FlashTransferService(guardedNt, session, livePid),
         messageSend: new MessageSendService(
-          platform.native.ntHelper,
+          guardedNt,
           session,
           () => {
             if (getAppContext().account !== session) throw new Error('账号已切换，请重新发送。');
@@ -4687,17 +4803,17 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           (entry) => gapHistory.retainSentFile(entry),
           (input) => extractHostVideoCover(input),
         ),
-        interaction: new InteractionService(platform.native.ntHelper, session, livePid),
+        interaction: new InteractionService(guardedNt, session, livePid),
         groupModeration: new GroupModerationService(
-          platform.native.ntHelper,
+          guardedNt,
           livePid,
           (action, groupId, uid, sequence, random) =>
             groupInfo.assertOperation(action, groupId, uid, sequence, random),
         ),
-        groupGift: new GroupGiftService(platform.native.ntHelper, livePid),
-        locationShare: new LocationShareService(platform.native.ntHelper, livePid),
+        groupGift: new GroupGiftService(guardedNt, livePid),
+        locationShare: new LocationShareService(guardedNt, livePid),
         accountWrite: new AccountWriteService(
-          platform.native.ntHelper,
+          guardedNt,
           {
             uin: session.context.uin,
             selfUid: session.selfUid,
@@ -4705,16 +4821,11 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             listCategories: () => session.categories.listCategories(),
             resolveRemarkGroupId: (uid) => resolveNonFriendRemarkGroupId(session, groupInfo, uid),
             clientVersion: async () => {
-              const client = await resolveSsoClientSnapshot(
-                platform.native.ntHelper,
-                platform,
-                livePid(),
-                {
-                  uin: session.context.uin,
-                  uid: session.selfUid,
-                  guid: accountConfig.getRecord()?.guid ?? '',
-                },
-              );
+              const client = await resolveSsoClientSnapshot(guardedNt, platform, livePid(), {
+                uin: session.context.uin,
+                uid: session.selfUid,
+                guid: accountConfig.getRecord()?.guid ?? '',
+              });
               if (!client.identity.clientVersion) throw new Error('当前 QQ 版本信息不完整');
               return client.identity.clientVersion;
             },
@@ -4727,6 +4838,14 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         flashTransferFiles: new FlashTransferFilesService(userConfig.cacheDir('flash')),
         lbs: new LbsService(),
       };
+      registerContactSpecialCareCachePath(this.services, {
+        uin: session.context.uin,
+        cacheFilePath: join(autoOnlineDir, `${exportConfigId}-special-care.json`),
+      });
+      registerDoubtFriendCachePath(this.services, {
+        uin: session.context.uin,
+        cacheFilePath: join(autoOnlineDir, `${exportConfigId}-doubt-friend.json`),
+      });
       this.services.contactDirectory = new ContactDirectoryRuntime(
         this.services,
         session,
@@ -4785,26 +4904,38 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       //
       // `onHomeDress` is deliberately omitted — syncing 装扮 from the live QQ
       // would overwrite what the user picked for this imported account.
+      let lastOnlinePid: number | null = null;
       state.accountMonitor = new AccountMonitorService(
         session,
-        platform,
+        guardedPlatform,
         accountConfig,
         () => fullModeAllowed(this, session),
         bootstrap.attachHook,
         undefined,
         () => {
-          void this.services?.onlineStatus.primeOnlineStatusList().catch((error) => {
-            logger.warn('批量在线状态预查询失败', {
-              event: 'online-status-list-prime-failed',
-              ...logErrorContext(error),
-            });
-          });
+          startupScheduler.schedule(
+            'online-status-prime',
+            DEFAULT_STARTUP_STABILITY_WINDOW_MS,
+            async () => {
+              if (this.account !== session || !fullModeAllowed(this, session)) return;
+              try {
+                await this.services?.onlineStatus.primeOnlineStatusList();
+              } catch (error) {
+                logger.warn('批量在线状态预查询失败', {
+                  event: 'online-status-list-prime-failed',
+                  ...logErrorContext(error),
+                });
+              }
+            },
+          );
           accountEventBus.emit('onlineCredentialsReady', { at: Date.now() });
           mail.credentialsAvailable();
         },
         () => accountEventBus.emit('groupJoinEffectsChanged'),
         (pid, clientKey) =>
-          webQuery.primeSkey(pid, clientKey).then(() => state.vipBadge?.webCredentialsReady()),
+          runWithOnlineRequestOrigin('auto', () => webQuery.primeSkey(pid, clientKey)).then(() => {
+            if (this.account === session) state.vipBadge?.webCredentialsReady();
+          }),
         () => {
           const mode = userConfig.getSetting('qqCapabilityMode');
           return (
@@ -4812,8 +4943,22 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             userConfig.getSetting('ptLoginCredentialsEnabled')
           );
         },
-        (pid) => webQuery.primeSkey(pid).then(() => state.vipBadge?.webCredentialsReady()),
+        (pid) =>
+          runWithOnlineRequestOrigin('auto', () => webQuery.primeSkey(pid)).then(() => {
+            if (this.account === session) state.vipBadge?.webCredentialsReady();
+          }),
         webQuery.credentialProvider,
+        {
+          cooldownStore: autoOnlineCooldown,
+          stabilityWindowMs: DEFAULT_STARTUP_STABILITY_WINDOW_MS,
+          circuitBreaker: autoOnlineBreaker,
+          onOnlineChanged: (online, pid) => {
+            if (!online || (lastOnlinePid !== null && pid !== lastOnlinePid)) {
+              startupScheduler.cancelAll();
+            }
+            lastOnlinePid = online ? pid : null;
+          },
+        },
       );
       state.accountMonitor.start();
 
@@ -4821,7 +4966,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       // 静态账号不写 homeDress，但会员身份属于账号本身，照常刷新。
       state.vipBadge = new VipBadgeService(
         String(session.context.uin),
-        platform.native.ntHelper,
+        guardedNt,
         accountConfig,
         () => {
           const readyPid = state.accountMonitor?.credentialsReadyPid;
@@ -4841,6 +4986,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         () => accountEventBus.emit('vipChanged', { at: Date.now() }),
         () => this.account === session,
         webQuery.credentialProvider,
+        {
+          cooldownStore: autoOnlineCooldown,
+          stabilityWindowMs: DEFAULT_STARTUP_STABILITY_WINDOW_MS,
+        },
       );
       state.vipBadge.start();
 
@@ -4895,6 +5044,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         accountUin: this.account?.context.uin ?? null,
       });
       state.dbHealthCheckSeq += 1;
+      state.startupScheduler?.cancelAll();
+      state.startupScheduler = null;
       state.accountMonitor?.stop();
       state.accountMonitor = null;
       stopVipBadge();
@@ -5188,6 +5339,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         throw new Error('账号已切换，请重新读取。');
       if (!fullModeAllowed(this)) throw new Error('本次运行尚未启用 QQ 在线能力。');
     },
+    flushPacketSequence(): void {
+      state.accountMonitor?.flushPacketSequence();
+    },
   };
 
   let onlineEnabled = userConfig.getSetting('autoAttachQq');
@@ -5238,6 +5392,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       if (enabled) return;
       ctx.services?.unreadInfo.cancelReports();
       ctx.services?.mail.suspendOnline();
+      state.startupScheduler?.cancelAll();
       // 取消旧凭据读取与授权等待，并继续监视 QQ 登录状态。
       state.accountMonitor?.stop();
       state.accountMonitor?.start();

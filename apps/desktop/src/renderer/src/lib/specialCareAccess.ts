@@ -12,3 +12,16 @@ export function specialCareBlocker(access: SpecialCareAccess | undefined): strin
     return access.credentialsPending ? '正在准备在线凭据…' : '在线凭据尚未就绪，特别关心未更新';
   return null;
 }
+
+export function shouldQuerySpecialCare(params: {
+  onlineReady: boolean;
+  openedUin: string | null | undefined;
+  specialCareUnavailable: string | null;
+  contactsPageOpen: boolean;
+}): boolean {
+  return (
+    params.onlineReady &&
+    Boolean(params.openedUin && params.specialCareUnavailable === null) &&
+    params.contactsPageOpen
+  );
+}

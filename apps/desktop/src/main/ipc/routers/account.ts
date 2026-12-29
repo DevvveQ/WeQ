@@ -5250,6 +5250,7 @@ export const accountRouter = router({
       const pid = services.accountConfig.getRecord()?.qqPid ?? null;
       const result = await readCachedContactSpecialCare(services, {
         pid,
+        uin: input.selfUin,
         forceRefresh: input.refresh,
       });
       if (getAppContext().services !== services)

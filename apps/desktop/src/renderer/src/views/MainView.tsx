@@ -195,7 +195,7 @@ import {
 } from '../lib/conversationReadingPosition';
 import { recordMessagePhase } from '../lib/messagePerformance';
 import { useReadingJumpPrompt } from './workspace/useReadingJumpPrompt';
-import { specialCareBlocker } from '../lib/specialCareAccess';
+import { shouldQuerySpecialCare, specialCareBlocker } from '../lib/specialCareAccess';
 import {
   loadGroupAssistantPins,
   saveGroupAssistantPins,
@@ -1469,7 +1469,12 @@ function MainWorkspace(): ReactElement {
   const specialCare = trpc.account.specialCare.useQuery(
     { selfUin: openedUin ?? '' },
     {
-      enabled: onlineReady && Boolean(openedUin && specialCareUnavailable === null),
+      enabled: shouldQuerySpecialCare({
+        onlineReady,
+        openedUin,
+        specialCareUnavailable,
+        contactsPageOpen,
+      }),
       staleTime: 30 * 60 * 1000,
       refetchOnWindowFocus: false,
       retry: false,

@@ -19,6 +19,7 @@ import {
   assertQqFileWriteAllowed,
   configureQqDatabaseReadOnly,
   configureQqFileWriteRoots,
+  qqDatabaseReadOnly,
   withQqFileWrite,
 } from '@weq/db';
 import type { AccountSession } from '@weq/account';
@@ -120,6 +121,35 @@ it('uses the WeQ cache on startup if the persisted read-only cache points into Q
   expect(config.cacheDir('media')).toBe(join(home, 'cache', 'media'));
   expect(config.getCacheDirInfo().override).toBe(join(qq, 'old-cache'));
   expect(existsSync(join(qq, 'old-cache'))).toBe(false);
+});
+
+it('startup QQ file policy honors session capability override immediately without mutating config.json', () => {
+  const qq = join(state.root, 'QQ');
+  const home = join(state.root, 'weq-override');
+  const configPath = join(home, 'config.json');
+  mkdirSync(home);
+  const persistedOnline = JSON.stringify({
+    tencentFilesRootOverride: qq,
+    settings: { qqCapabilityMode: 'online' },
+  });
+  writeFileSync(configPath, persistedOnline);
+
+  // --mode read-only 立即生效，不改写磁盘 config.json
+  configureStartupQqFilePolicy(home, 'read-only');
+  expect(qqDatabaseReadOnly()).toBe(true);
+  expect(() => assertQqFileWriteAllowed(join(qq, 'new.db'))).toThrow('只读模式');
+  expect(readFileSync(configPath, 'utf8')).toBe(persistedOnline);
+
+  // 磁盘为 read-only 时，--mode local 立即按本轮会话解除只读，同样不改写磁盘
+  const persistedReadOnly = JSON.stringify({
+    tencentFilesRootOverride: qq,
+    settings: { qqCapabilityMode: 'read-only' },
+  });
+  writeFileSync(configPath, persistedReadOnly);
+  configureStartupQqFilePolicy(home, 'local');
+  expect(qqDatabaseReadOnly()).toBe(false);
+  expect(() => assertQqFileWriteAllowed(join(qq, 'new.db'))).not.toThrow();
+  expect(readFileSync(configPath, 'utf8')).toBe(persistedReadOnly);
 });
 
 it('preserves the current tier until native protection is active', () => {

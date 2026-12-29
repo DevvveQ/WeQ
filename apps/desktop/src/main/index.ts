@@ -177,6 +177,7 @@ import {
   type ExportSavePolicy,
   type WindowCloseBehavior,
 } from '@weq/service';
+import { isQqCapabilityMode, type QqCapabilityMode } from '@weq/service/qq-capability-mode';
 import {
   cancelApplicationRestart,
   electronHost,
@@ -317,6 +318,45 @@ const { createIPCHandler } = requireFromHere(
 
 configureDevelopmentLogging(!app.isPackaged, 'desktop-main');
 const logger = getLogger().child({ scope: 'desktop-main' });
+
+const CAPABILITY_MODE_ARG_PREFIX = '--weq-capability-mode=';
+
+function resolveSessionCapabilityModeOverride(
+  argv: readonly string[],
+  env: NodeJS.ProcessEnv,
+): QqCapabilityMode | null {
+  let cliValue: string | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!arg) continue;
+    if (arg.startsWith(CAPABILITY_MODE_ARG_PREFIX)) {
+      cliValue = arg.slice(CAPABILITY_MODE_ARG_PREFIX.length);
+    } else if (arg === '--weq-capability-mode') {
+      cliValue = argv[i + 1] ?? '';
+      i++;
+    }
+  }
+  if (cliValue !== undefined) {
+    const trimmed = cliValue.trim();
+    if (isQqCapabilityMode(trimmed)) return trimmed;
+    logger.warn('忽略无效的临时能力档位覆盖参数', {
+      event: 'invalid-session-capability-mode-override',
+      source: 'argv',
+      value: cliValue,
+    });
+    return null;
+  }
+  const envValue = env.WEQ_CAPABILITY_MODE;
+  if (envValue === undefined || envValue.trim() === '') return null;
+  const trimmed = envValue.trim();
+  if (isQqCapabilityMode(trimmed)) return trimmed;
+  logger.warn('忽略无效的临时能力档位覆盖环境变量', {
+    event: 'invalid-session-capability-mode-override',
+    source: 'env',
+    value: envValue,
+  });
+  return null;
+}
 
 /** Created once; reopening attaches a window without registering IPC again. */
 let mainIpcHandler: { attachWindow(win: BrowserWindow): void } | null = null;
@@ -1311,14 +1351,25 @@ async function startDesktop(): Promise<void> {
   try {
     const storage = new DesktopStorage(defaultDataRoot);
     primaryWindow.storage = storage;
+    const sessionCapabilityMode = resolveSessionCapabilityModeOverride(process.argv, process.env);
     const migrate = !fs.existsSync(accountStorageMigrationPath(defaultDataRoot));
     if (migrate || hasPendingWeqBackupRestore(defaultDataRoot)) {
       storage.initialize(() => {
-        if (migrate) migrateAccountStorage(defaultDataRoot);
-        initBackupContext(defaultDataRoot, true);
+        if (migrate) migrateAccountStorage(defaultDataRoot, sessionCapabilityMode);
+        initBackupContext(defaultDataRoot, true, sessionCapabilityMode);
       });
     } else {
-      initBackupContext(defaultDataRoot, true);
+      initBackupContext(defaultDataRoot, true, sessionCapabilityMode);
+    }
+    if (sessionCapabilityMode) {
+      const files = getBackupContext();
+      if (files.ok) {
+        files.config.setSessionCapabilityModeOverride(sessionCapabilityMode);
+        logger.info('当前会话已临时覆盖 QQ 能力档位，不会改写用户配置', {
+          event: 'session-capability-mode-override',
+          mode: sessionCapabilityMode,
+        });
+      }
     }
     setDesktopStorage(storage);
   } catch (error) {
@@ -1847,6 +1898,7 @@ if (hasSingleInstanceLock) {
         const accountCleanup = runtimes.map((runtime) =>
           runtime.run(async () => {
             const ctx = getAppContext();
+            ctx.flushPacketSequence();
             await Promise.all([
               flushConversationCalendarResults(),
               ctx.services?.unreadInfo.dispose(),
@@ -1933,6 +1985,14 @@ app.on('will-quit', (event) => {
   }
   for (const runtime of accountWindows.keys())
     runtime.run(() => {
+      try {
+        getAppContext().flushPacketSequence();
+      } catch (error) {
+        logger.warn('failed to flush packet sequence on quit', {
+          event: 'packet-sequence-quit-checkpoint',
+          error: String(error),
+        });
+      }
       try {
         getAppContext().services?.roamingBackfill.dispose();
       } catch (error) {
