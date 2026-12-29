@@ -1466,7 +1466,7 @@ async function routeMediaRequest(
                   path,
                   currentRequest.getStore(),
                   check,
-                  q.get('ds') === '1',
+                  q.get('ds') === '1' || q.get('poster') === '1',
                   scope,
                   Boolean(scopedUrl),
                   thumbCacheDir,

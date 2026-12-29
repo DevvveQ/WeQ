@@ -4,9 +4,35 @@ import { dirname, join } from 'node:path';
 import { bounded } from '@weq/network';
 import { sniffImageExt } from '@weq/service';
 import { imageMetadata, imageProcessor } from './image_processor';
-import { createImagePreviewer } from './image_preview';
+import { createAnimatedImagePreviewer, createImagePreviewer } from './image_preview';
 import { fileResponse, mimeOf } from './file_response';
 import { matchesIfNoneMatch } from './protocol_response';
+
+export const ANIMATED_HEADER = 'X-WeQ-Animated';
+export const ANIMATED_TIER_HEADER = 'X-WeQ-Animated-Tier';
+export type AnimatedResponseTier = 'direct' | 'transcoded' | 'stream';
+
+export const ANIMATED_LIMITS = {
+  /** 轻量动图直接原样回传的上限，不回归普通 GIF 流畅度与延迟。 */
+  directMaxBytes: 8 * 1024 * 1024,
+  directMaxFramePixels: 4 * 1024 * 1024,
+  directMaxTotalPixels: 32 * 1024 * 1024,
+  directMaxFrames: 256,
+  /** 高耗 GIF/WebP 轻量转码为缩放/抽帧动图 WebP 的硬安全护栏（防解压炸弹与 OOM）。 */
+  hardMaxFramePixels: 16 * 1024 * 1024,
+  hardMaxFrames: 2048,
+  hardMaxInputPixels: 512 * 1024 * 1024,
+  maxTranscodedBytes: 8 * 1024 * 1024,
+  /** sharp 不支持多帧 APNG 写回；安全边界内的 APNG 直接流式交付，配合视口播放治理。 */
+  apngStreamMaxBytes: 12 * 1024 * 1024,
+  apngStreamMaxTotalPixels: 64 * 1024 * 1024,
+} as const;
+
+export type AnimatedDeliveryPlan =
+  | { kind: 'direct' }
+  | { kind: 'transcode' }
+  | { kind: 'stream' }
+  | { kind: 'static' };
 
 const preview = createImagePreviewer({
   preserveAnimation: true,
@@ -19,38 +45,187 @@ const reducedPreview = createImagePreviewer({
   maxCacheEntries: 128,
   maxCacheBytes: 16 * 1024 * 1024,
 });
-const MAX_ANIMATED_BYTES = 8 * 1024 * 1024;
-const MAX_ANIMATED_FRAME_PIXELS = 4 * 1024 * 1024;
-const MAX_ANIMATED_TOTAL_PIXELS = 32 * 1024 * 1024;
-const MAX_ANIMATED_FRAMES = 256;
+const animatedPreview = createAnimatedImagePreviewer({
+  maxConcurrent: 2,
+  maxPending: 32,
+  maxCacheEntries: 32,
+  maxCacheBytes: 16 * 1024 * 1024,
+  maxPixels: ANIMATED_LIMITS.hardMaxInputPixels,
+  maxFramePixels: ANIMATED_LIMITS.hardMaxFramePixels,
+});
 const MAX_FALLBACK_BYTES = 32 * 1024 * 1024;
 const MAX_FALLBACK_ANIMATED_BYTES = 8 * 1024 * 1024;
 const DISK_CACHE_MAX_ENTRIES = 2000;
 const DISK_CACHE_MAX_BYTES = 128 * 1024 * 1024;
+const DISK_CACHE_MAX_ITEM_BYTES = 8 * 1024 * 1024;
 const DISK_CACHE_PRUNE_INTERVAL = 64;
-const PREVIEW_REVISION = 2;
+const PREVIEW_REVISION = 3;
 let diskCacheWrites = 0;
 let diskCacheSeq = 0;
 let diskCachePruning = false;
 let diskCacheDirReady: string | undefined;
 
+/** 检验 WebP 二进制头是否带 VP8X 动画标志位，用于磁盘缓存命中时还原动画响应头。 */
+export function isAnimatedWebpBuffer(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 21) return false;
+  return (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50 &&
+    bytes[12] === 0x56 &&
+    bytes[13] === 0x50 &&
+    bytes[14] === 0x38 &&
+    bytes[15] === 0x58 &&
+    ((bytes[20] ?? 0) & 0x02) !== 0
+  );
+}
+
+/**
+ * 为多帧动图选择安全交付策略：
+ * - direct：轻量动图直接原样流式返回；
+ * - transcode：超出直接预算但在硬安全护栏内的 GIF/WebP，缩放与抽帧转为轻量动图 WebP；
+ * - stream：安全边界内的多帧 APNG 直接流式交付；
+ * - static：触发硬安全护栏（解压炸弹 / 异常帧数或像素）时降级静态首帧。
+ */
+export function planAnimatedDelivery(input: {
+  fileBytes: number;
+  width: number;
+  height: number;
+  pages: number;
+  format?: string;
+}): AnimatedDeliveryPlan {
+  const { fileBytes, width, height, pages, format } = input;
+  if (
+    !Number.isFinite(fileBytes) ||
+    fileBytes <= 0 ||
+    fileBytes > MAX_FALLBACK_BYTES ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    !Number.isFinite(pages) ||
+    width <= 0 ||
+    height <= 0 ||
+    pages <= 1
+  ) {
+    return { kind: 'static' };
+  }
+  const framePixels = width * height;
+  const totalPixels = framePixels * pages;
+  if (
+    fileBytes <= ANIMATED_LIMITS.directMaxBytes &&
+    framePixels <= ANIMATED_LIMITS.directMaxFramePixels &&
+    pages <= ANIMATED_LIMITS.directMaxFrames &&
+    totalPixels <= ANIMATED_LIMITS.directMaxTotalPixels
+  ) {
+    return { kind: 'direct' };
+  }
+  if (format === 'apng') {
+    if (
+      fileBytes <= ANIMATED_LIMITS.apngStreamMaxBytes &&
+      framePixels <= ANIMATED_LIMITS.directMaxFramePixels &&
+      pages <= ANIMATED_LIMITS.hardMaxFrames &&
+      totalPixels <= ANIMATED_LIMITS.apngStreamMaxTotalPixels
+    ) {
+      return { kind: 'stream' };
+    }
+    return { kind: 'static' };
+  }
+  if (
+    (format === 'gif' || format === 'webp') &&
+    framePixels <= ANIMATED_LIMITS.hardMaxFramePixels &&
+    pages <= ANIMATED_LIMITS.hardMaxFrames &&
+    totalPixels <= ANIMATED_LIMITS.hardMaxInputPixels
+  ) {
+    return { kind: 'transcode' };
+  }
+  return { kind: 'static' };
+}
+
 function unchangedImage(a: Awaited<ReturnType<typeof stat>>, b: Awaited<ReturnType<typeof stat>>) {
   return a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
 }
 
-function thumbnailResponse(output: Uint8Array, headers: Record<string, string>): Response {
-  return new Response(new Uint8Array(output), {
-    headers: {
-      ...headers,
-      'Content-Type': 'image/webp',
-      'Content-Length': String(output.byteLength),
-    },
+function mergeExposedHeaders(existing: string | null, names: string[]): string {
+  const seen = new Set(
+    (existing ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean),
+  );
+  for (const name of names) seen.add(name);
+  return [...seen].join(', ');
+}
+
+function withAnimatedHeaders(response: Response, tier: AnimatedResponseTier): Response {
+  const headers = new Headers(response.headers);
+  headers.set(ANIMATED_HEADER, '1');
+  headers.set(ANIMATED_TIER_HEADER, tier);
+  headers.set(
+    'Access-Control-Expose-Headers',
+    mergeExposedHeaders(headers.get('Access-Control-Expose-Headers'), [
+      ANIMATED_HEADER,
+      ANIMATED_TIER_HEADER,
+    ]),
+  );
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
   });
 }
 
-async function pruneDiskThumbCache(dir: string): Promise<void> {
+function thumbnailResponse(
+  output: Uint8Array,
+  headers: Record<string, string>,
+  animatedTier?: AnimatedResponseTier,
+): Response {
+  const responseHeaders: Record<string, string> = {
+    ...headers,
+    'Content-Type': 'image/webp',
+    'Content-Length': String(output.byteLength),
+  };
+  if (animatedTier) {
+    responseHeaders[ANIMATED_HEADER] = '1';
+    responseHeaders[ANIMATED_TIER_HEADER] = animatedTier;
+    responseHeaders['Access-Control-Expose-Headers'] = mergeExposedHeaders(
+      responseHeaders['Access-Control-Expose-Headers'] ?? null,
+      [ANIMATED_HEADER, ANIMATED_TIER_HEADER],
+    );
+  }
+  return new Response(new Uint8Array(output), { headers: responseHeaders });
+}
+
+async function sniffFormatFromFile(path: string, pages: number): Promise<string | undefined> {
+  try {
+    const handle = await open(path, 'r');
+    try {
+      const head = Buffer.alloc(16);
+      const { bytesRead } = await handle.read(head, 0, head.length, 0);
+      const ext = sniffImageExt(head.subarray(0, bytesRead));
+      if (ext === '.gif') return 'gif';
+      if (ext === '.webp') return 'webp';
+      if (ext === '.png') return pages > 1 ? 'apng' : 'png';
+      return undefined;
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+export async function pruneDiskThumbCache(
+  dir: string,
+  limits: { maxEntries?: number; maxBytes?: number } = {},
+): Promise<void> {
   if (diskCachePruning) return;
   diskCachePruning = true;
+  const maxEntries = limits.maxEntries ?? DISK_CACHE_MAX_ENTRIES;
+  const maxBytes = limits.maxBytes ?? DISK_CACHE_MAX_BYTES;
   try {
     const names = await readdir(dir);
     const files: Array<{ path: string; size: number; mtimeMs: number }> = [];
@@ -67,11 +242,11 @@ async function pruneDiskThumbCache(dir: string): Promise<void> {
         // 并发删除的文件忽略。
       }
     }
-    if (files.length <= DISK_CACHE_MAX_ENTRIES && totalBytes <= DISK_CACHE_MAX_BYTES) return;
+    if (files.length <= maxEntries && totalBytes <= maxBytes) return;
     files.sort((a, b) => a.mtimeMs - b.mtimeMs);
     let count = files.length;
     for (const file of files) {
-      if (count <= DISK_CACHE_MAX_ENTRIES && totalBytes <= DISK_CACHE_MAX_BYTES) break;
+      if (count <= maxEntries && totalBytes <= maxBytes) break;
       try {
         await unlink(file.path);
         count--;
@@ -88,6 +263,7 @@ async function pruneDiskThumbCache(dir: string): Promise<void> {
 }
 
 function writeDiskThumbCache(dir: string, file: string, data: Uint8Array): void {
+  if (data.byteLength === 0 || data.byteLength > DISK_CACHE_MAX_ITEM_BYTES) return;
   void (async () => {
     const tmp = `${file}.${process.pid}.${++diskCacheSeq}.tmp`;
     try {
@@ -221,13 +397,9 @@ export async function chatImageResponse(
         const cached = await readFile(cacheFile, { signal });
         currentRequest();
         if (cached.byteLength > 0) {
-          return new Response(new Uint8Array(cached), {
-            headers: {
-              ...headers,
-              'Content-Type': 'image/webp',
-              'Content-Length': String(cached.byteLength),
-            },
-          });
+          const animatedTier: AnimatedResponseTier | undefined =
+            !reduced && isAnimatedWebpBuffer(cached) ? 'transcoded' : undefined;
+          return thumbnailResponse(cached, headers, animatedTier);
         }
       } catch (cacheError) {
         if (signal?.aborted) throw cacheError;
@@ -260,29 +432,62 @@ export async function chatImageResponse(
       currentRequest();
       if (fallback) return fallback;
     }
-    // 原样播放须同时限制文件、单帧、总像素与帧数；超限用 worker 只解首帧，
-    // 不把高解码成本的原图塞进聊天列表，也不让正常 GIF 变成空占位。
+    // 动图分级交付：轻量动图原样流回；超出预算但在硬安全护栏内的 GIF/WebP 转码为
+    // 缩放/抽帧的轻量动图 WebP 并落盘缓存；APNG 在安全流式边界内原样流回；仅在触发
+    // 解压炸弹护栏或转码失败时退回静态首帧。
     if (!reduced && error instanceof Error && error.message === 'animated preview') {
-      let safeAnimation = false;
+      let plan: AnimatedDeliveryPlan = { kind: 'static' };
       try {
         const info = await stat(path);
-        if (info.size <= MAX_ANIMATED_BYTES) {
-          const metadata = await imageMetadata(path, MAX_ANIMATED_FRAME_PIXELS);
-          const framePixels = (metadata.width ?? 0) * (metadata.pageHeight || metadata.height || 0);
-          const pages = metadata.pages ?? 0;
-          safeAnimation =
-            framePixels > 0 &&
-            framePixels <= MAX_ANIMATED_FRAME_PIXELS &&
-            pages > 1 &&
-            pages <= MAX_ANIMATED_FRAMES &&
-            framePixels * pages <= MAX_ANIMATED_TOTAL_PIXELS;
-        }
+        const metadata = await imageMetadata(path, ANIMATED_LIMITS.hardMaxFramePixels);
+        const width = metadata.width ?? 0;
+        const height = metadata.pageHeight || metadata.height || 0;
+        const pages = metadata.pages ?? 0;
+        const format = metadata.format ?? (await sniffFormatFromFile(path, pages));
+        plan = planAnimatedDelivery({
+          fileBytes: info.size,
+          width,
+          height,
+          pages,
+          format,
+        });
       } catch {
-        // 元数据不可读时仍可尝试只解首帧，灯箱独立查看原图。
+        // 元数据不可读或单帧超出硬安全护栏时退回首帧，灯箱仍可独立查看原图。
       }
-      if (safeAnimation) {
+      if (plan.kind === 'direct' || plan.kind === 'stream') {
         currentRequest();
-        return fileResponse(path, request, { sniffImageType: true });
+        const streamed = await fileResponse(path, request, { sniffImageType: true });
+        currentRequest();
+        return streamed.ok ? withAnimatedHeaders(streamed, plan.kind) : streamed;
+      }
+      if (plan.kind === 'transcode') {
+        try {
+          const pending = animatedPreview(async () => {
+            currentRequest();
+            const current = await stat(path);
+            if (!current.isFile() || current.size === 0 || current.size > MAX_FALLBACK_BYTES)
+              throw new Error('preview input size');
+            return readFile(path, { signal });
+          }, signal);
+          const output = await (signal ? bounded(pending, signal) : pending);
+          currentRequest();
+          if (output.byteLength > 0 && output.byteLength <= ANIMATED_LIMITS.maxTranscodedBytes) {
+            const current = initial && cacheFile ? await stat(path) : initial;
+            currentRequest();
+            const unchanged = Boolean(current && initial && unchangedImage(current, initial));
+            if (unchanged && cacheFile) writeDiskThumbCache(dirname(cacheFile), cacheFile, output);
+            const animatedTier: AnimatedResponseTier | undefined = isAnimatedWebpBuffer(output)
+              ? 'transcoded'
+              : undefined;
+            return thumbnailResponse(
+              output,
+              unchanged ? headers : { 'Cache-Control': 'no-store' },
+              animatedTier,
+            );
+          }
+        } catch {
+          currentRequest();
+        }
       }
       try {
         const pending = reducedPreview(async () => {

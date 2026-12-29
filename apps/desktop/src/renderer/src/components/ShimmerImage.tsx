@@ -38,12 +38,24 @@ import {
   remoteCachedResource,
   remoteDataCacheStatus,
 } from '../lib/remoteDataCache';
-import { fetchChatThumbnail } from '../lib/chatThumbnail';
+import { fetchChatThumbnailWithMeta } from '../lib/chatThumbnail';
+import {
+  captureStaticPoster,
+  getAnimatedMediaGovernor,
+  getCachedPoster,
+  isHighCostAnimation,
+  lookupAnimatedSource,
+  posterUrlForChatThumb,
+  rememberAnimatedSource,
+  sniffAnimatedBlob,
+  type AnimatedMediaTier,
+} from '../lib/animatedMediaGovernance';
 import { MessageImageContext } from '../lib/messageImageContext';
 import { isRemoteClient } from '../lib/remoteClient';
 
 const noSubscription = () => () => {};
 const noBudget = () => 0;
+const noReducedMotion = () => false;
 
 export function ShimmerImage({
   className,
@@ -56,6 +68,7 @@ export function ShimmerImage({
   abortableThumbnail = false,
   onThumbnailError,
   reuseRemoteCache = false,
+  animatedTier: explicitAnimatedTier,
   hint,
   placeholderState,
   ...rest
@@ -66,6 +79,7 @@ export function ShimmerImage({
   abortableThumbnail?: boolean;
   onThumbnailError?: (state: 'deferred' | 'failed') => void;
   reuseRemoteCache?: boolean;
+  animatedTier?: AnimatedMediaTier;
   hint?: string;
   placeholderState?: 'deferred' | 'failed';
 }): ReactElement {
@@ -82,6 +96,22 @@ export function ShimmerImage({
   const [observed, setObserved] = useState(false);
   const decodeToken = useRef(0);
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null);
+  const [animationAllowed, setAnimationAllowed] = useState(true);
+  const [posterState, setPosterState] = useState<{ key: string; url: string }>();
+  const governReduced = suspendOffscreen && !messageImage;
+  const subscribeReduced = useCallback(
+    (listener: () => void) =>
+      governReduced
+        ? getAnimatedMediaGovernor(ownerDocument).subscribeReducedMotion(listener)
+        : noSubscription(),
+    [governReduced, ownerDocument],
+  );
+  const reducedMotion = useSyncExternalStore(
+    subscribeReduced,
+    governReduced
+      ? () => getAnimatedMediaGovernor(ownerDocument).getReducedMotion()
+      : noReducedMotion,
+  );
   const avatarSrc = useAvatarUrl(rest.src, false);
   const source = avatarSrc ?? rest.src;
   const request = source ? thumbnailPolicyRequest(source) : { src: source, policyKey: '' };
@@ -100,8 +130,22 @@ export function ShimmerImage({
     cacheSource !== request.src && cacheSource
       ? resourceForRenderDocument(remoteCachedResource(cacheSource), ownerDocument)
       : src;
+  const baseProxyUrl = abortableThumbnail && !rest.srcSet ? transportSrc : undefined;
+  const [preferInitialPoster, setPreferInitialPoster] = useState(
+    () => governReduced && reducedMotion,
+  );
+  useEffect(() => {
+    if (!reducedMotion && preferInitialPoster) setPreferInitialPoster(false);
+  }, [reducedMotion, preferInitialPoster]);
+  const reducedPosterProxy =
+    governReduced && reducedMotion && preferInitialPoster && baseProxyUrl
+      ? posterUrlForChatThumb(baseProxyUrl)
+      : null;
+  const proxyUrl = reducedPosterProxy ?? baseProxyUrl;
   const cache = useContext(ChatImageCacheContext);
-  const cacheKey = JSON.stringify([src, rest.srcSet]);
+  const cacheKey = reducedPosterProxy
+    ? JSON.stringify([src, rest.srcSet, 'poster'])
+    : JSON.stringify([src, rest.srcSet]);
   const imageCache = suspendOffscreen ? cache : null;
   const subscribeImage = useCallback(
     (listener: () => void) => imageCache?.subscribe(cacheKey, listener) ?? noSubscription(),
@@ -119,8 +163,7 @@ export function ShimmerImage({
   // 首次相交探测尚未回调前保持延迟占位，避免离屏暂停图第 1 帧先闪灰框、第 2 帧再瞬间变透明。
   const probingVisibility =
     suspendOffscreen && tabActive && !observed && retainedSource === undefined && !messageImage;
-  const directUrl = limited ? null : remoteImageSrc;
-  const proxyUrl = abortableThumbnail && !rest.srcSet ? transportSrc : undefined;
+  const directUrl = limited || reducedPosterProxy ? null : remoteImageSrc;
   const managed = Boolean(directUrl || proxyUrl || readLocal);
   const requestKey = JSON.stringify([cacheKey, directUrl, proxyUrl, readLocal]);
   const cachedSource = managed ? retainedSource : undefined;
@@ -128,6 +171,7 @@ export function ShimmerImage({
     key: string;
     blob: Blob | null;
     source?: 'local' | 'proxy' | 'error';
+    animatedTier?: AnimatedMediaTier;
   }>();
   const result = fetched?.key === requestKey ? fetched : undefined;
   const blob = result?.blob;
@@ -143,9 +187,12 @@ export function ShimmerImage({
     }
     const asset = createChatImageUrl(blob);
     const release = asset.retain();
+    if (result?.animatedTier) {
+      rememberAnimatedSource(asset.src, { tier: result.animatedTier, blobBytes: blob.size });
+    }
     setDirectImage({ blob, asset });
     return release;
-  }, [blob]);
+  }, [blob, result?.animatedTier]);
   const displayedSrc = managed
     ? result
       ? blob
@@ -155,6 +202,40 @@ export function ShimmerImage({
           : transportSrc
       : cachedSource
     : transportSrc;
+  const rememberedAnimated = lookupAnimatedSource(displayedSrc);
+  const servedStaticPoster = Boolean(reducedPosterProxy && result?.source === 'proxy');
+  const animatedMeta =
+    governReduced && !servedStaticPoster
+      ? result?.animatedTier
+        ? { tier: result.animatedTier, blobBytes: blob?.size }
+        : rememberedAnimated
+          ? rememberedAnimated
+          : explicitAnimatedTier
+            ? { tier: explicitAnimatedTier }
+            : undefined
+      : undefined;
+  const isAnimated = Boolean(animatedMeta && displayedSrc);
+  const highCostAnimation = Boolean(
+    animatedMeta &&
+      isHighCostAnimation({
+        tier: animatedMeta.tier,
+        blobBytes: animatedMeta.blobBytes,
+        width: dimensions?.width ?? (typeof rest.width === 'number' ? rest.width : undefined),
+        height: dimensions?.height ?? (typeof rest.height === 'number' ? rest.height : undefined),
+      }),
+  );
+  const posterKey = displayedSrc ?? cacheKey;
+  const cachedPoster =
+    isAnimated && posterState?.key === posterKey
+      ? posterState.url
+      : isAnimated
+        ? getCachedPoster(posterKey)
+        : undefined;
+  const fallbackPosterSrc = isAnimated ? posterUrlForChatThumb(transportSrc) : null;
+  const resolvedPosterSrc = cachedPoster ?? fallbackPosterSrc ?? undefined;
+  const shouldPlayAnimation = !isAnimated || (tabActive && animationAllowed);
+  const showingPoster = Boolean(isAnimated && !shouldPlayAnimation && resolvedPosterSrc);
+  const renderedSrc = showingPoster ? resolvedPosterSrc : displayedSrc;
   const showingBlob = Boolean(
     managed &&
       displayedSrc &&
@@ -190,19 +271,36 @@ export function ShimmerImage({
         void putRemoteCachedMedia(source, direct, status);
       if (signal.aborted) return;
       if (direct || !proxyUrl) {
-        setFetched({ key: requestKey, blob: direct, source: local ? 'local' : undefined });
+        const animated = direct && governReduced && (await sniffAnimatedBlob(direct));
+        if (signal.aborted) return;
+        setFetched({
+          key: requestKey,
+          blob: direct,
+          source: local ? 'local' : undefined,
+          ...(animated ? { animatedTier: 'direct' as const } : {}),
+        });
         return;
       }
       try {
         // Safari 移除图片节点后仍可继续读原响应，显式取消 fetch 才会释放电脑端队列。
-        const blob = await fetchChatThumbnail(proxyUrl, signal);
+        const reply = await fetchChatThumbnailWithMeta(proxyUrl, signal);
         if (signal.aborted) return;
-        if (!blob || blob === 'deferred') {
+        if (!reply || reply === 'deferred') {
           setFetched({ key: requestKey, blob: null, source: 'error' });
-          reportThumbnailError(blob === 'deferred' ? 'deferred' : 'failed');
+          reportThumbnailError(reply === 'deferred' ? 'deferred' : 'failed');
           return;
         }
-        setFetched({ key: requestKey, blob, source: 'proxy' });
+        const animatedTier =
+          !reducedPosterProxy && governReduced
+            ? (reply.animated ?? ((await sniffAnimatedBlob(reply.blob)) ? 'direct' : undefined))
+            : undefined;
+        if (signal.aborted) return;
+        setFetched({
+          key: requestKey,
+          blob: reply.blob,
+          source: 'proxy',
+          ...(animatedTier ? { animatedTier } : {}),
+        });
       } catch {
         if (!signal.aborted) setFetched({ key: requestKey, blob: null });
       }
@@ -219,6 +317,8 @@ export function ShimmerImage({
     cachedSource,
     enabled,
     result,
+    governReduced,
+    reducedPosterProxy,
   ]);
   const showRing =
     mediaLoading &&
@@ -241,11 +341,65 @@ export function ShimmerImage({
       budget > 0 &&
       suspendOffscreen &&
       active &&
+      !showingPoster &&
       image?.complete &&
       image.naturalWidth > 0
     )
       cache?.remember(cacheKey, image, asset);
-  }, [cache, cacheKey, budget, suspendOffscreen, active, image, asset, messageImage]);
+  }, [
+    cache,
+    cacheKey,
+    budget,
+    suspendOffscreen,
+    active,
+    showingPoster,
+    image,
+    asset,
+    messageImage,
+  ]);
+
+  const governorHandleRef = useRef<{
+    update(options: { highCost: boolean; prioritized: boolean }): void;
+    dispose(): void;
+  } | null>(null);
+  const highCostRef = useRef(highCostAnimation);
+  highCostRef.current = highCostAnimation;
+  const resolvedPosterRef = useRef(resolvedPosterSrc);
+  resolvedPosterRef.current = resolvedPosterSrc;
+  const capturePosterForPause = useEffectEvent(() => {
+    if (!image || !displayedSrc || showingPoster) return;
+    if (image.complete && image.naturalWidth > 0 && image.getAttribute('src') === displayedSrc) {
+      const captured = captureStaticPoster(posterKey, image);
+      if (captured) setPosterState({ key: posterKey, url: captured });
+    }
+  });
+
+  useEffect(() => {
+    if (!isAnimated || !enabled || !image) {
+      governorHandleRef.current?.dispose();
+      governorHandleRef.current = null;
+      setAnimationAllowed(true);
+      return;
+    }
+    const governor = getAnimatedMediaGovernor(image.ownerDocument);
+    const handle = governor.observe(
+      image,
+      { highCost: highCostRef.current, prioritized: false },
+      (allow) => {
+        if (!allow) capturePosterForPause();
+        setAnimationAllowed(allow);
+      },
+    );
+    governorHandleRef.current = handle;
+    return () => {
+      handle.dispose();
+      if (governorHandleRef.current === handle) governorHandleRef.current = null;
+    };
+  }, [isAnimated, enabled, image]);
+
+  useEffect(() => {
+    governorHandleRef.current?.update({ highCost: highCostAnimation, prioritized: false });
+  }, [highCostAnimation]);
 
   useEffect(() => {
     if (messageImage || (!suspendOffscreen && !observeLoading) || !image) return;
@@ -285,13 +439,15 @@ export function ShimmerImage({
   }, [suspendOffscreen, observeLoading, tabActive, ownerDocument, image, noPrefetch, messageImage]);
 
   // src 变化（首次挂载 / 失败回退换源）时重置；已缓存完成的直接显示，避免闪一下。
+  // 同一张动图在播放态与静态封面间切换时不重置 loaded，防止离屏/失焦/快滚切换闪灰框。
   useLayoutEffect(() => {
     decodeToken.current += 1;
     if (
       displayedSrc &&
       image?.complete &&
       image.naturalWidth > 0 &&
-      image.getAttribute('src') === displayedSrc
+      (image.getAttribute('src') === displayedSrc ||
+        image.getAttribute('src') === resolvedPosterRef.current)
     ) {
       setLoaded(true);
       setFailed(false);
@@ -343,13 +499,31 @@ export function ShimmerImage({
         className={className}
         alt={alt}
         aria-hidden={!enabled || !loaded ? true : undefined}
+        data-weq-animated-state={
+          isAnimated ? (shouldPlayAnimation ? 'playing' : 'paused') : undefined
+        }
+        data-weq-animated-tier={animatedMeta?.tier}
         onLoad={(event) => {
           if (!enabled) return;
           const current = event.currentTarget;
           // 保留固有比例，移除 src 后未知尺寸的图片也不能压塌时间线。
           if (suspendOffscreen && current.naturalWidth && current.naturalHeight)
             setDimensions({ width: current.naturalWidth, height: current.naturalHeight });
-          if (suspendOffscreen && !messageImage) cache?.remember(cacheKey, current, asset);
+          if (suspendOffscreen && !messageImage && !showingPoster) {
+            cache?.remember(cacheKey, current, asset);
+          }
+          // 高耗动图首次加载完成时预先截取一份轻量静态首帧，失焦或快滚时可零延迟切换。
+          if (
+            isAnimated &&
+            !showingPoster &&
+            highCostAnimation &&
+            current.naturalWidth > 0 &&
+            current.naturalHeight > 0 &&
+            !cachedPoster
+          ) {
+            const captured = captureStaticPoster(posterKey, current);
+            if (captured) setPosterState({ key: posterKey, url: captured });
+          }
           onLoad?.(event);
           // decoding="async" 在 load 触发时像素可能尚未栅格化，等 decode 完成再撤占位避免闪白帧。
           if (rest.decoding === 'async' && typeof current.decode === 'function') {
@@ -368,6 +542,10 @@ export function ShimmerImage({
         }}
         onError={(event) => {
           if (!enabled) return;
+          if (showingPoster) {
+            // 静态封面回退 URL 加载失败时不再把整张已加载的动图判成坏图。
+            return;
+          }
           if (
             showingBlob &&
             (result?.source === 'local' || (directUrl && result?.source !== 'proxy'))
@@ -391,8 +569,8 @@ export function ShimmerImage({
         height={
           rest.height ?? dimensions?.height ?? (suspendOffscreen && !enabled ? 96 : undefined)
         }
-        src={enabled ? displayedSrc : undefined}
-        srcSet={enabled ? rest.srcSet : undefined}
+        src={enabled ? renderedSrc : undefined}
+        srcSet={enabled && !showingPoster ? rest.srcSet : undefined}
       />
     </>
   );
