@@ -15,6 +15,7 @@ import {
   Compass,
   Flame,
   Hash,
+  LayoutList,
   Loader2,
   MessageCircle,
   MessagesSquare,
@@ -28,9 +29,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import type { inferRouterOutputs } from '@trpc/server';
 import { formatListTimestamp } from '@weq/time';
-import type { AppRouter } from '../../../shared/router';
 import { AutoPageSentinel } from '../components/AutoPageSentinel';
 import { EmptyState } from '../components/EmptyState';
 import { ShimmerImage } from '../components/ShimmerImage';
@@ -44,16 +43,30 @@ import { openMediaPreview } from '../components/mediaPreviewStore.shared';
 import { QqAvatar } from '../components/QqAvatar';
 import { TimeLabel } from '../components/TimeLabel';
 import { useToast } from '../components/Toast.shared';
+import { useMobileBack } from '../hooks/useMobileNavigation';
+import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import { useQQReadActivity } from '../hooks/useQQAutoRefresh';
 import type { QQWriteBinding } from '../hooks/useQQWriteSession';
 import { openExternalLink } from '../lib/openExternalLink';
 import { APP_NAVIGATION } from '../lib/appNavigation';
 import { client, trpc } from '../trpc/client';
 import { fadeInSurface } from '../lib/surfaceMotion';
+import {
+  PortraitChannelHeader,
+  PortraitGuildDirectory,
+  PortraitGuildSubchannels,
+} from './ChannelPortraitSections';
+import {
+  groupGuildSubchannels,
+  resolvePortraitScreen,
+  resolveSubchannelKind,
+  type GuildInfo,
+  type GuildOutput,
+  type PortraitGuildTab,
+  type PortraitRootTab,
+} from './channelView.shared';
 import '../styles/channel.css';
 
-type GuildOutput = inferRouterOutputs<AppRouter>['account']['guild'];
-type GuildInfo = GuildOutput['info'];
 type FeedCard = GuildOutput['feed']['items'][number];
 type FeedImage = FeedCard['images'][number];
 type SearchHit = GuildOutput['search']['items'][number];
@@ -331,19 +344,7 @@ function Subchannels({
   channelId: string | undefined;
   onSelect: (id: string | undefined) => void;
 }) {
-  const channels = new Map(info.channels.map((channel) => [channel.id, channel]));
-  const listed = new Set<string>();
-  const groups = info.categories.map((category) => ({
-    id: category.id,
-    name: category.name,
-    channels: category.channelIds.flatMap((id) => {
-      const channel = channels.get(id);
-      if (!channel || listed.has(id)) return [];
-      listed.add(id);
-      return [channel];
-    }),
-  }));
-  const remaining = info.channels.filter(({ id }) => !listed.has(id));
+  const groups = groupGuildSubchannels(info);
 
   return (
     <div className="weq-channel-subchannels" role="group" aria-label="子频道列表">
@@ -355,25 +356,23 @@ function Subchannels({
       >
         频道动态
       </button>
-      {[...groups, { id: 'remaining', name: '', channels: remaining }].map((group) =>
-        group.channels.length ? (
-          <div className="weq-channel-subchannel-group" key={group.id}>
-            {group.name && <h3>{group.name}</h3>}
-            {group.channels.map((channel) => (
-              <button
-                type="button"
-                className="weq-channel-subchannel-entry"
-                key={channel.id}
-                aria-pressed={channelId === channel.id}
-                onClick={() => onSelect(channel.id)}
-              >
-                <Hash size={14} aria-hidden />
-                {channel.name}
-              </button>
-            ))}
-          </div>
-        ) : null,
-      )}
+      {groups.map((group) => (
+        <div className="weq-channel-subchannel-group" key={group.id}>
+          {group.name && <h3>{group.name}</h3>}
+          {group.channels.map((channel) => (
+            <button
+              type="button"
+              className="weq-channel-subchannel-entry"
+              key={channel.id}
+              aria-pressed={channelId === channel.id}
+              onClick={() => onSelect(channel.id)}
+            >
+              <Hash size={14} aria-hidden />
+              {channel.name}
+            </button>
+          ))}
+        </div>
+      ))}
     </div>
   );
 }
@@ -398,9 +397,14 @@ export function ChannelView({
     if (active && initialDirectOpen) onOpenDirect();
   }, [active, initialDirectOpen, onOpenDirect]);
 
+  const isPortrait = useMobileWebLayout();
+  const workspaceRef = useRef<HTMLElement>(null);
   const [tab, setTab] = useState<'hot' | 'latest'>('hot');
   const [guild, setGuild] = useState<string>();
   const [channelId, setChannelId] = useState<string>();
+  const [portraitRootTab, setPortraitRootTab] = useState<PortraitRootTab>('feed');
+  const [portraitGuildTab, setPortraitGuildTab] = useState<PortraitGuildTab>('channels');
+  const [portraitSearchOpen, setPortraitSearchOpen] = useState(false);
   const [findGuild, setFindGuild] = useState(false);
   const [guildNumber, setGuildNumber] = useState('');
   const [guildNumberInvalid, setGuildNumberInvalid] = useState(false);
@@ -415,10 +419,19 @@ export function ChannelView({
       setCommentsTarget(null);
       setComposerOpen(false);
       setMembersOpen(false);
+      setPortraitSearchOpen(false);
     }
   }, [active]);
+  useEffect(() => {
+    if (!isPortrait) setPortraitSearchOpen(false);
+  }, [isPortrait]);
+  const portraitScreen = resolvePortraitScreen({ searchKeyword, guild, channelId });
   const contentRef = useRef<HTMLDivElement>(null);
-  const channelViewKey = guild && channelId ? `${guild}:${channelId}:${tab}` : '';
+  const channelViewKey = isPortrait
+    ? `${portraitScreen}:${portraitRootTab}:${portraitGuildTab}:${guild ?? ''}:${channelId ?? ''}:${tab}`
+    : guild && channelId
+      ? `${guild}:${channelId}:${tab}`
+      : '';
   const previousChannelViewKey = useRef(channelViewKey);
   useLayoutEffect(() => {
     const prev = previousChannelViewKey.current;
@@ -448,19 +461,12 @@ export function ChannelView({
   );
   const subchannel = info.data?.channels.find(({ id }) => id === channelId);
   const joinedGuild = memberships.data?.find(({ id }) => id === info.data?.id);
+  const effectivePortraitGuildTab: PortraitGuildTab =
+    info.data && info.data.channels.length === 0 ? 'feed' : portraitGuildTab;
   // 1 文字、2 语音、7 论坛都能在本地看；论坛走帖子列表，文字走消息流，语音走成员面板。
-  const subchannelKind =
-    channelId && subchannel
-      ? subchannel.type === 1
-        ? ('text' as const)
-        : subchannel.type === 2
-          ? ('voice' as const)
-          : subchannel.type === 7
-            ? ('forum' as const)
-            : ('other' as const)
-      : null;
+  const subchannelKind = channelId && subchannel ? resolveSubchannelKind(subchannel.type) : null;
   // 帖子、语音等视图从顶部开始；文字子频道停在最新消息（见下方消息列表）。
-  const viewKey = `${guild ?? ''}:${channelId ?? ''}:${tab}`;
+  const viewKey = `${guild ?? ''}:${channelId ?? ''}:${tab}:${isPortrait ? `${portraitScreen}:${portraitRootTab}:${effectivePortraitGuildTab}` : ''}`;
   const lastViewKey = useRef('');
   useEffect(() => {
     if (lastViewKey.current === viewKey) return;
@@ -649,16 +655,59 @@ export function ChannelView({
     };
   }, [autoPage, feed.data]);
 
-  function openGuild(id: string | undefined) {
+  function openGuild(id: string | undefined, options?: { portraitTab?: PortraitGuildTab }) {
     setGuild(id);
     setChannelId(undefined);
+    if (options?.portraitTab) setPortraitGuildTab(options.portraitTab);
     setFindGuild(false);
     setCommentsTarget(null);
     setComposerOpen(false);
     setMembersOpen(false);
     setKeyword('');
     setSearchKeyword('');
+    setPortraitSearchOpen(false);
   }
+
+  function closePortraitSearch() {
+    setKeyword('');
+    setSearchKeyword('');
+    setPortraitSearchOpen(false);
+  }
+
+  function backFromPortraitScreen() {
+    if (portraitScreen === 'subchannel') {
+      setChannelId(undefined);
+      return;
+    }
+    if (portraitScreen === 'guild') {
+      setGuild(undefined);
+      setChannelId(undefined);
+      setFindGuild(false);
+    }
+  }
+
+  useMobileBack(
+    active && isPortrait && (Boolean(searchKeyword) || portraitSearchOpen),
+    closePortraitSearch,
+    35,
+    () => workspaceRef.current,
+  );
+  useMobileBack(
+    active && isPortrait && Boolean(guild && channelId) && !searchKeyword,
+    () => setChannelId(undefined),
+    30,
+    () => workspaceRef.current,
+  );
+  useMobileBack(
+    active && isPortrait && Boolean(guild) && !channelId && !searchKeyword,
+    () => {
+      setGuild(undefined);
+      setChannelId(undefined);
+      setFindGuild(false);
+    },
+    25,
+    () => workspaceRef.current,
+  );
 
   function submitSearch(event: FormEvent) {
     event.preventDefault();
@@ -675,7 +724,7 @@ export function ChannelView({
   function openSearchHit(hit: SearchHit) {
     const target = hit.guildNumber || hit.guildId;
     if (!target) return;
-    openGuild(target);
+    openGuild(target, { portraitTab: 'channels' });
     if (hit.channelId) setChannelId(hit.channelId);
   }
 
@@ -709,6 +758,32 @@ export function ChannelView({
     void feed.refetch();
   }
 
+  function refreshFeed() {
+    void memberships.refetch();
+    if (guild) void info.refetch();
+    utils.account.guild.feed.setInfiniteData(
+      feedInput,
+      (data) =>
+        data && {
+          pages: data.pages.slice(0, 1),
+          pageParams: data.pageParams.slice(0, 1),
+        },
+    );
+    void feed.refetch();
+  }
+
+  function refreshCurrentSubchannel() {
+    if (subchannelKind === 'text') {
+      void messages.refetch();
+      return;
+    }
+    if (subchannelKind === 'voice') {
+      void voice.refetch();
+      return;
+    }
+    refreshFeed();
+  }
+
   function findChannel(event: FormEvent) {
     event.preventDefault();
     const value = guildNumber.trim();
@@ -716,86 +791,557 @@ export function ChannelView({
       setGuildNumberInvalid(true);
       return;
     }
-    openGuild(value);
+    openGuild(value, { portraitTab: 'channels' });
   }
 
-  return (
-    <section
-      className="weq-channel-workspace weq-channel-native"
-      aria-label="QQ 频道"
-      hidden={!active}
-    >
-      <header className="weq-channel-bar">
-        <div className="weq-channel-identity">
-          <ChannelHeaderIcon size={20} strokeWidth={1.9} aria-hidden />
-          <div>
-            <h1>{APP_NAVIGATION.channel.label}</h1>
-            <span>{nickname}</span>
-          </div>
-        </div>
-        <form className="weq-channel-search" role="search" onSubmit={submitSearch}>
-          <Search size={14} aria-hidden />
-          <input
-            aria-label="搜索频道内容"
-            placeholder="搜索频道内容"
-            maxLength={64}
-            disabled={!enabled}
-            value={keyword}
-            onChange={(event) => setKeyword(event.currentTarget.value)}
-          />
-          {keyword && (
-            <button
-              type="button"
-              className="weq-channel-search-clear"
-              title="清空搜索"
-              aria-label="清空搜索"
-              onClick={() => {
-                setKeyword('');
-                setSearchKeyword('');
-              }}
-            >
-              <X size={13} aria-hidden />
-            </button>
-          )}
-        </form>
-        <div className="weq-channel-account">
+  const subchannelRefreshing =
+    subchannelKind === 'text'
+      ? messages.isFetching
+      : subchannelKind === 'voice'
+        ? voice.isFetching
+        : feed.isFetching;
+
+  const statusContent =
+    online === 'error' ? (
+      <EmptyState title="暂时无法连接服务，请检查网络后重试" icon={<WifiOff />} role="status" />
+    ) : online === 'static' ? (
+      <EmptyState
+        title="静态备份不支持使用频道"
+        body="请切换到本机 QQ 账号后使用频道功能。"
+        icon={<WifiOff />}
+        role="status"
+      />
+    ) : online === 'safe-mode' ? (
+      <EmptyState
+        title="安全模式下已暂停在线能力"
+        body="请正常重启 WeQ 后使用频道功能。"
+        icon={<WifiOff />}
+        role="status"
+      />
+    ) : online === false ? (
+      <EmptyState
+        title="QQ 未在线，无法使用频道"
+        body="请在本机 QQ 登录当前账号，并在「QQ 能力档位」选择在线模式或完整模式。"
+        icon={<WifiOff />}
+        role="status"
+      />
+    ) : !settingsReady ? (
+      <EmptyState title="正在检查 QQ 在线状态…" role="status" />
+    ) : null;
+
+  const searchResultsContent = (
+    <section className="weq-channel-search-results" aria-label="频道搜索结果">
+      <div className="weq-channel-feed-tools">
+        <span className="weq-channel-subchannel-kind">
+          频道全局搜索{searchHits.length > 0 ? `（${searchHits.length} 条）` : ''}
+        </span>
+        {!isPortrait && (
           <button
             type="button"
             className="weq-channel-button"
-            aria-label="频道私聊"
-            disabled={online === 'error'}
-            onClick={onOpenDirect}
+            onClick={() => {
+              setKeyword('');
+              setSearchKeyword('');
+            }}
           >
-            <MessagesSquare size={15} aria-hidden /> 频道私聊
+            <X size={14} aria-hidden /> 退出搜索
+          </button>
+        )}
+      </div>
+      {search.isInitialLoading ? (
+        <EmptyState title="正在搜索…" role="status" />
+      ) : search.isError && searchHits.length === 0 ? (
+        <EmptyState
+          title="搜索失败"
+          body={search.error.message}
+          action={
+            <button
+              className="weq-channel-button"
+              type="button"
+              onClick={() => void search.refetch()}
+            >
+              重试
+            </button>
+          }
+        />
+      ) : search.isSuccess && searchHits.length === 0 ? (
+        <EmptyState
+          title="没有找到相关内容"
+          body={`换一个关键词，或在 QQ 网页搜索「${searchKeyword}」。`}
+        />
+      ) : (
+        searchHits.map((hit) => {
+          const target = hit.guildNumber || hit.guildId;
+          const webUrl = target
+            ? `${officialUrl(target)}${hit.feedId ? `/post/${encodeURIComponent(hit.feedId)}` : ''}${hit.channelId ? `?subc=${encodeURIComponent(hit.channelId)}` : ''}`
+            : '';
+          return (
+            <article className="weq-channel-search-hit" key={hit.id}>
+              {hit.image && (
+                <span className="weq-channel-search-hit-thumb weq-media-frame">
+                  <ShimmerImage
+                    src={hit.image}
+                    alt=""
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                  />
+                </span>
+              )}
+              <div className="weq-channel-search-hit-body">
+                <h3>{hit.title || hit.snippet || '未命名内容'}</h3>
+                {hit.title && hit.snippet && <p>{hit.snippet}</p>}
+                <footer>
+                  {hit.guildName && <span>{hit.guildName}</span>}
+                  {hit.author && <span>@{hit.author}</span>}
+                  {webUrl && (
+                    <button
+                      type="button"
+                      className="weq-channel-text-button"
+                      onClick={() => void openExternalLink(webUrl)}
+                    >
+                      在 QQ 网页查看
+                    </button>
+                  )}
+                </footer>
+              </div>
+              {target && (
+                <button
+                  type="button"
+                  className="weq-channel-button"
+                  onClick={() => openSearchHit(hit)}
+                >
+                  打开
+                </button>
+              )}
+            </article>
+          );
+        })
+      )}
+      <AutoPageSentinel
+        active={enabled && searchKeyword.length > 0 && searchCanContinueAutomatically}
+        hasMore={Boolean(search.hasNextPage)}
+        loading={search.isFetchingNextPage}
+        error={search.isError}
+        root={contentRef}
+        loadingText="正在加载…"
+        onLoad={() => void search.fetchNextPage({ cancelRefetch: false })}
+        onRetry={() => void search.fetchNextPage({ cancelRefetch: false })}
+        resetKey={search.data?.pages.length ?? 0}
+      />
+      {search.hasNextPage && !searchCanContinueAutomatically && !search.isError && (
+        <div className="weq-channel-pagination">
+          <button
+            type="button"
+            className="weq-channel-button"
+            disabled={search.isFetchingNextPage}
+            onClick={() => void search.fetchNextPage({ cancelRefetch: false })}
+          >
+            {search.isFetchingNextPage ? '正在加载…' : '加载更多结果'}
           </button>
         </div>
-      </header>
+      )}
+    </section>
+  );
 
-      {online === 'error' ? (
-        <EmptyState title="暂时无法连接服务，请检查网络后重试" icon={<WifiOff />} role="status" />
-      ) : online === 'static' ? (
-        <EmptyState
-          title="静态备份不支持使用频道"
-          body="请切换到本机 QQ 账号后使用频道功能。"
-          icon={<WifiOff />}
-          role="status"
+  const feedStreamContent = (
+    <>
+      {(!isPortrait || !channelId) && (
+        <div className="weq-channel-feed-tools">
+          {!channelId && (
+            <div className="weq-channel-tabs" aria-label="动态排序">
+              <button type="button" aria-pressed={tab === 'hot'} onClick={() => setTab('hot')}>
+                <Flame size={14} aria-hidden />
+                最热
+              </button>
+              <button
+                type="button"
+                aria-pressed={tab === 'latest'}
+                onClick={() => setTab('latest')}
+              >
+                <Clock size={14} aria-hidden />
+                最新
+              </button>
+            </div>
+          )}
+          {!isPortrait && guild && (
+            <button
+              type="button"
+              className="weq-channel-button weq-channel-compose-open"
+              disabled={!enabled || !info.data}
+              onClick={() => setComposerOpen(true)}
+            >
+              <PenLine size={14} aria-hidden /> 发帖
+            </button>
+          )}
+          <button
+            type="button"
+            className="weq-channel-icon-button"
+            title="刷新频道"
+            aria-label="刷新频道"
+            disabled={feed.isFetching || !enabled}
+            onClick={refreshFeed}
+          >
+            <RefreshCw size={15} aria-hidden className={feed.isFetching ? 'weq-spin' : undefined} />
+          </button>
+        </div>
+      )}
+      {posts.map((post) => (
+        <FeedPost
+          key={post.id}
+          post={post}
+          binding={enabled ? binding : null}
+          openGuild={guild ? undefined : (id) => openGuild(id, { portraitTab: 'feed' })}
+          onOpenComments={() => openComments(post)}
         />
-      ) : online === 'safe-mode' ? (
+      ))}
+      {feed.isInitialLoading && <EmptyState title="正在加载动态…" role="status" />}
+      {feed.isError && !feed.hasNextPage && (
+        <EmptyState title="动态加载失败" body={feed.error.message} role="status" />
+      )}
+      {feed.isSuccess && posts.length === 0 && !feed.hasNextPage && (
+        <EmptyState title="暂无动态" role="status" />
+      )}
+      {feed.hasNextPage && (
+        <div className="weq-channel-pagination">
+          {feed.isError && <small role="status">下一页加载失败</small>}
+          <button
+            ref={moreRef}
+            type="button"
+            className="weq-channel-button"
+            disabled={feed.isFetching || !enabled}
+            onClick={() => void feed.fetchNextPage({ cancelRefetch: false })}
+          >
+            {feed.isFetchingNextPage ? '正在加载…' : feed.isError ? '重试' : '加载更多'}
+          </button>
+        </div>
+      )}
+    </>
+  );
+
+  const textSubchannelContent = (
+    <>
+      {!isPortrait && (
+        <div className="weq-channel-feed-tools">
+          <span className="weq-channel-subchannel-kind">文字子频道（只读）</span>
+          <button
+            type="button"
+            className="weq-channel-icon-button"
+            title="刷新消息"
+            aria-label="刷新消息"
+            disabled={messages.isFetching}
+            onClick={() => void messages.refetch()}
+          >
+            <RefreshCw
+              size={15}
+              aria-hidden
+              className={messages.isFetching ? 'weq-spin' : undefined}
+            />
+          </button>
+        </div>
+      )}
+      {/* 顶部是更早的消息入口，底部是最新消息（和聊天窗口一致）。 */}
+      <div ref={olderRef} className="weq-channel-messages-top" aria-hidden />
+      {messageItems.length > 0 && messages.hasNextPage && (
+        <div className="weq-channel-pagination">
+          {messages.isError && <small role="status">更早的消息加载失败</small>}
+          <button
+            type="button"
+            className="weq-channel-button"
+            disabled={messages.isFetchingNextPage}
+            onClick={loadOlderMessages}
+          >
+            {messages.isFetchingNextPage ? '正在加载更早的消息…' : '加载更早的消息'}
+          </button>
+        </div>
+      )}
+      {messages.isInitialLoading ? (
+        <EmptyState title="正在加载消息…" role="status" />
+      ) : messages.isError && messageItems.length === 0 ? (
         <EmptyState
-          title="安全模式下已暂停在线能力"
-          body="请正常重启 WeQ 后使用频道功能。"
-          icon={<WifiOff />}
-          role="status"
+          title="消息加载失败"
+          body={messages.error.message}
+          action={
+            <button
+              className="weq-channel-button"
+              type="button"
+              onClick={() => void messages.refetch()}
+            >
+              重试
+            </button>
+          }
         />
-      ) : online === false ? (
-        <EmptyState
-          title="QQ 未在线，无法使用频道"
-          body="请在本机 QQ 登录当前账号，并在「QQ 能力档位」选择在线模式或完整模式。"
-          icon={<WifiOff />}
-          role="status"
+      ) : messageItems.length === 0 ? (
+        <EmptyState title="暂无消息" role="status" />
+      ) : (
+        <GuildMessageList messages={messageItems} />
+      )}
+    </>
+  );
+
+  const guildErrorOrLoading = info.isError ? (
+    <EmptyState
+      title="频道加载失败"
+      body={info.error.message}
+      action={
+        <div className="weq-channel-feed-tools">
+          <button className="weq-channel-button" type="button" onClick={() => void info.refetch()}>
+            重试
+          </button>
+          {guild && (
+            <button
+              className="weq-channel-button"
+              type="button"
+              onClick={() => void openExternalLink(officialUrl(guild))}
+            >
+              打开 QQ 网页
+            </button>
+          )}
+        </div>
+      }
+    />
+  ) : guild && !info.data ? (
+    <EmptyState title="正在加载频道…" role="status" />
+  ) : null;
+
+  const subchannelFallbackContent = (
+    <EmptyState
+      title={subchannel?.name ?? '子频道'}
+      body="可在 QQ 网页打开这个子频道。"
+      action={
+        <button
+          className="weq-channel-button"
+          type="button"
+          onClick={() =>
+            void openExternalLink(
+              `${officialUrl(info.data?.number ?? guild ?? '')}?subc=${channelId}`,
+            )
+          }
+        >
+          打开 QQ 网页
+        </button>
+      }
+    />
+  );
+
+  return (
+    <section
+      ref={workspaceRef}
+      className="weq-channel-workspace weq-channel-native"
+      data-portrait={isPortrait || undefined}
+      data-portrait-screen={isPortrait ? portraitScreen : undefined}
+      aria-label="QQ 频道"
+      hidden={!active}
+    >
+      {isPortrait ? (
+        <PortraitChannelHeader
+          screen={portraitScreen}
+          searchOpen={portraitSearchOpen}
+          keyword={keyword}
+          enabled={enabled}
+          onlineError={online === 'error'}
+          guild={guild}
+          guildInfo={info.data}
+          joinedGuild={joinedGuild}
+          subchannel={subchannel}
+          subchannelKind={subchannelKind}
+          refreshing={subchannelRefreshing}
+          onKeywordChange={setKeyword}
+          onSubmitSearch={submitSearch}
+          onOpenSearch={() => setPortraitSearchOpen(true)}
+          onCloseSearch={closePortraitSearch}
+          onClearSearch={() => {
+            setKeyword('');
+            setSearchKeyword('');
+          }}
+          onBack={backFromPortraitScreen}
+          onOpenDirect={onOpenDirect}
+          onOpenMembers={() => setMembersOpen(true)}
+          onOpenComposer={() => setComposerOpen(true)}
+          onRefreshSubchannel={refreshCurrentSubchannel}
         />
-      ) : !settingsReady ? (
-        <EmptyState title="正在检查 QQ 在线状态…" role="status" />
+      ) : (
+        <header className="weq-channel-bar">
+          <div className="weq-channel-identity">
+            <ChannelHeaderIcon size={20} strokeWidth={1.9} aria-hidden />
+            <div>
+              <h1>{APP_NAVIGATION.channel.label}</h1>
+              <span>{nickname}</span>
+            </div>
+          </div>
+          <form className="weq-channel-search" role="search" onSubmit={submitSearch}>
+            <Search size={14} aria-hidden />
+            <input
+              aria-label="搜索频道内容"
+              placeholder="搜索频道内容"
+              maxLength={64}
+              disabled={!enabled}
+              value={keyword}
+              onChange={(event) => setKeyword(event.currentTarget.value)}
+            />
+            {keyword && (
+              <button
+                type="button"
+                className="weq-channel-search-clear"
+                title="清空搜索"
+                aria-label="清空搜索"
+                onClick={() => {
+                  setKeyword('');
+                  setSearchKeyword('');
+                }}
+              >
+                <X size={13} aria-hidden />
+              </button>
+            )}
+          </form>
+          <div className="weq-channel-account">
+            <button
+              type="button"
+              className="weq-channel-button"
+              aria-label="频道私聊"
+              disabled={online === 'error'}
+              onClick={onOpenDirect}
+            >
+              <MessagesSquare size={15} aria-hidden /> 频道私聊
+            </button>
+          </div>
+        </header>
+      )}
+
+      {statusContent ? (
+        statusContent
+      ) : isPortrait ? (
+        <div className="weq-channel-portrait-shell">
+          {portraitScreen === 'root' && (
+            <nav className="weq-channel-portrait-nav" aria-label="频道视图切换">
+              <div className="weq-channel-tabs weq-channel-portrait-segment" role="group">
+                <button
+                  type="button"
+                  aria-pressed={portraitRootTab === 'feed'}
+                  onClick={() => setPortraitRootTab('feed')}
+                >
+                  <Compass size={14} aria-hidden />
+                  首页动态
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={portraitRootTab === 'guilds'}
+                  onClick={() => setPortraitRootTab('guilds')}
+                >
+                  <LayoutList size={14} aria-hidden />
+                  我的频道
+                  {memberships.data && memberships.data.length > 0 && (
+                    <span className="weq-channel-portrait-count">{memberships.data.length}</span>
+                  )}
+                </button>
+              </div>
+            </nav>
+          )}
+          {portraitScreen === 'guild' && info.data && info.data.channels.length > 0 && (
+            <nav className="weq-channel-portrait-nav" aria-label="频道内视图切换">
+              <div className="weq-channel-tabs weq-channel-portrait-segment" role="group">
+                <button
+                  type="button"
+                  aria-pressed={effectivePortraitGuildTab === 'channels'}
+                  onClick={() => setPortraitGuildTab('channels')}
+                >
+                  <Hash size={14} aria-hidden />
+                  子频道
+                  <span className="weq-channel-portrait-count">{info.data.channels.length}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={effectivePortraitGuildTab === 'feed'}
+                  onClick={() => setPortraitGuildTab('feed')}
+                >
+                  <Compass size={14} aria-hidden />
+                  频道动态
+                </button>
+              </div>
+            </nav>
+          )}
+          <div className="weq-channel-content" ref={contentRef}>
+            {searchKeyword ? (
+              searchResultsContent
+            ) : portraitScreen === 'root' ? (
+              portraitRootTab === 'guilds' ? (
+                <PortraitGuildDirectory
+                  memberships={memberships.data}
+                  loading={memberships.isInitialLoading}
+                  errorMessage={memberships.isError ? memberships.error.message : null}
+                  findGuild={findGuild}
+                  guildNumber={guildNumber}
+                  guildNumberInvalid={guildNumberInvalid}
+                  onToggleFindGuild={() => setFindGuild((prev) => !prev)}
+                  onGuildNumberChange={(value) => {
+                    setGuildNumber(value);
+                    setGuildNumberInvalid(false);
+                  }}
+                  onSubmitFindGuild={findChannel}
+                  onRetry={() => void memberships.refetch()}
+                  onSelectGuild={(number) => openGuild(number, { portraitTab: 'channels' })}
+                />
+              ) : (
+                feedStreamContent
+              )
+            ) : guildErrorOrLoading ? (
+              guildErrorOrLoading
+            ) : portraitScreen === 'guild' ? (
+              effectivePortraitGuildTab === 'channels' && info.data ? (
+                <PortraitGuildSubchannels
+                  info={info.data}
+                  joined={Boolean(joinedGuild)}
+                  avatarUrl={joinedGuild?.avatarUrl}
+                  onSelectChannel={(id) => setChannelId(id)}
+                  onSwitchToFeed={() => setPortraitGuildTab('feed')}
+                  onOpenOfficial={() => {
+                    if (info.data) void openExternalLink(officialUrl(info.data.number));
+                  }}
+                />
+              ) : (
+                <>
+                  {info.data && (!joinedGuild || info.data.channels.length === 0) && (
+                    <div className="weq-channel-portrait-card weq-channel-portrait-hero">
+                      <QqAvatar
+                        url={joinedGuild?.avatarUrl || info.data.avatarUrl}
+                        size={44}
+                        className="weq-channel-avatar weq-channel-guild-avatar"
+                      />
+                      <div className="weq-channel-portrait-hero-copy">
+                        <h2>{info.data.name}</h2>
+                        {info.data.profile && <p>{info.data.profile}</p>}
+                      </div>
+                      {!joinedGuild && (
+                        <button
+                          type="button"
+                          className="weq-set-btn weq-set-btn-primary weq-channel-portrait-web-join"
+                          onClick={() => {
+                            if (info.data) void openExternalLink(officialUrl(info.data.number));
+                          }}
+                        >
+                          加入
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {feedStreamContent}
+                </>
+              )
+            ) : subchannelKind === 'voice' ? (
+              <GuildVoiceRoomView
+                room={voice.data}
+                loading={voice.isInitialLoading || voice.isFetching}
+                failed={voice.isError}
+                onRetry={() => void voice.refetch()}
+              />
+            ) : subchannelKind === 'text' ? (
+              textSubchannelContent
+            ) : !canShowFeed ? (
+              subchannelFallbackContent
+            ) : (
+              feedStreamContent
+            )}
+          </div>
+        </div>
       ) : (
         <div className="weq-channel-layout">
           <aside className="weq-channel-sidebar">
@@ -948,142 +1494,9 @@ export function ChannelView({
               )}
             </div>
             {searchKeyword ? (
-              <section className="weq-channel-search-results" aria-label="频道搜索结果">
-                <div className="weq-channel-feed-tools">
-                  <span className="weq-channel-subchannel-kind">
-                    频道全局搜索{searchHits.length > 0 ? `（${searchHits.length} 条）` : ''}
-                  </span>
-                  <button
-                    type="button"
-                    className="weq-channel-button"
-                    onClick={() => {
-                      setKeyword('');
-                      setSearchKeyword('');
-                    }}
-                  >
-                    <X size={14} aria-hidden /> 退出搜索
-                  </button>
-                </div>
-                {search.isInitialLoading ? (
-                  <EmptyState title="正在搜索…" role="status" />
-                ) : search.isError && searchHits.length === 0 ? (
-                  <EmptyState
-                    title="搜索失败"
-                    body={search.error.message}
-                    action={
-                      <button
-                        className="weq-channel-button"
-                        type="button"
-                        onClick={() => void search.refetch()}
-                      >
-                        重试
-                      </button>
-                    }
-                  />
-                ) : search.isSuccess && searchHits.length === 0 ? (
-                  <EmptyState
-                    title="没有找到相关内容"
-                    body={`换一个关键词，或在 QQ 网页搜索「${searchKeyword}」。`}
-                  />
-                ) : (
-                  searchHits.map((hit) => {
-                    const target = hit.guildNumber || hit.guildId;
-                    const webUrl = target
-                      ? `${officialUrl(target)}${hit.feedId ? `/post/${encodeURIComponent(hit.feedId)}` : ''}${hit.channelId ? `?subc=${encodeURIComponent(hit.channelId)}` : ''}`
-                      : '';
-                    return (
-                      <article className="weq-channel-search-hit" key={hit.id}>
-                        {hit.image && (
-                          <span className="weq-channel-search-hit-thumb weq-media-frame">
-                            <ShimmerImage
-                              src={hit.image}
-                              alt=""
-                              loading="lazy"
-                              referrerPolicy="no-referrer"
-                            />
-                          </span>
-                        )}
-                        <div className="weq-channel-search-hit-body">
-                          <h3>{hit.title || hit.snippet || '未命名内容'}</h3>
-                          {hit.title && hit.snippet && <p>{hit.snippet}</p>}
-                          <footer>
-                            {hit.guildName && <span>{hit.guildName}</span>}
-                            {hit.author && <span>@{hit.author}</span>}
-                            {webUrl && (
-                              <button
-                                type="button"
-                                className="weq-channel-text-button"
-                                onClick={() => void openExternalLink(webUrl)}
-                              >
-                                在 QQ 网页查看
-                              </button>
-                            )}
-                          </footer>
-                        </div>
-                        {target && (
-                          <button
-                            type="button"
-                            className="weq-channel-button"
-                            onClick={() => openSearchHit(hit)}
-                          >
-                            打开
-                          </button>
-                        )}
-                      </article>
-                    );
-                  })
-                )}
-                <AutoPageSentinel
-                  active={enabled && searchKeyword.length > 0 && searchCanContinueAutomatically}
-                  hasMore={Boolean(search.hasNextPage)}
-                  loading={search.isFetchingNextPage}
-                  error={search.isError}
-                  root={contentRef}
-                  loadingText="正在加载…"
-                  onLoad={() => void search.fetchNextPage({ cancelRefetch: false })}
-                  onRetry={() => void search.fetchNextPage({ cancelRefetch: false })}
-                  resetKey={search.data?.pages.length ?? 0}
-                />
-                {search.hasNextPage && !searchCanContinueAutomatically && !search.isError && (
-                  <div className="weq-channel-pagination">
-                    <button
-                      type="button"
-                      className="weq-channel-button"
-                      disabled={search.isFetchingNextPage}
-                      onClick={() => void search.fetchNextPage({ cancelRefetch: false })}
-                    >
-                      {search.isFetchingNextPage ? '正在加载…' : '加载更多结果'}
-                    </button>
-                  </div>
-                )}
-              </section>
-            ) : info.isError ? (
-              <EmptyState
-                title="频道加载失败"
-                body={info.error.message}
-                action={
-                  <div className="weq-channel-feed-tools">
-                    <button
-                      className="weq-channel-button"
-                      type="button"
-                      onClick={() => void info.refetch()}
-                    >
-                      重试
-                    </button>
-                    {guild && (
-                      <button
-                        className="weq-channel-button"
-                        type="button"
-                        onClick={() => void openExternalLink(officialUrl(guild))}
-                      >
-                        打开 QQ 网页
-                      </button>
-                    )}
-                  </div>
-                }
-              />
-            ) : guild && !info.data ? (
-              <EmptyState title="正在加载频道…" role="status" />
+              searchResultsContent
+            ) : guildErrorOrLoading ? (
+              guildErrorOrLoading
             ) : subchannelKind === 'voice' ? (
               <GuildVoiceRoomView
                 room={voice.data}
@@ -1092,170 +1505,11 @@ export function ChannelView({
                 onRetry={() => void voice.refetch()}
               />
             ) : subchannelKind === 'text' ? (
-              <>
-                <div className="weq-channel-feed-tools">
-                  <span className="weq-channel-subchannel-kind">文字子频道（只读）</span>
-                  <button
-                    type="button"
-                    className="weq-channel-icon-button"
-                    title="刷新消息"
-                    aria-label="刷新消息"
-                    disabled={messages.isFetching}
-                    onClick={() => void messages.refetch()}
-                  >
-                    <RefreshCw
-                      size={15}
-                      aria-hidden
-                      className={messages.isFetching ? 'weq-spin' : undefined}
-                    />
-                  </button>
-                </div>
-                {/* 顶部是更早的消息入口，底部是最新消息（和聊天窗口一致）。 */}
-                <div ref={olderRef} className="weq-channel-messages-top" aria-hidden />
-                {messageItems.length > 0 && messages.hasNextPage && (
-                  <div className="weq-channel-pagination">
-                    {messages.isError && <small role="status">更早的消息加载失败</small>}
-                    <button
-                      type="button"
-                      className="weq-channel-button"
-                      disabled={messages.isFetchingNextPage}
-                      onClick={loadOlderMessages}
-                    >
-                      {messages.isFetchingNextPage ? '正在加载更早的消息…' : '加载更早的消息'}
-                    </button>
-                  </div>
-                )}
-                {messages.isInitialLoading ? (
-                  <EmptyState title="正在加载消息…" role="status" />
-                ) : messages.isError && messageItems.length === 0 ? (
-                  <EmptyState
-                    title="消息加载失败"
-                    body={messages.error.message}
-                    action={
-                      <button
-                        className="weq-channel-button"
-                        type="button"
-                        onClick={() => void messages.refetch()}
-                      >
-                        重试
-                      </button>
-                    }
-                  />
-                ) : messageItems.length === 0 ? (
-                  <EmptyState title="暂无消息" role="status" />
-                ) : (
-                  <GuildMessageList messages={messageItems} />
-                )}
-              </>
+              textSubchannelContent
             ) : !canShowFeed ? (
-              <EmptyState
-                title={subchannel?.name ?? '子频道'}
-                body="可在 QQ 网页打开这个子频道。"
-                action={
-                  <button
-                    className="weq-channel-button"
-                    type="button"
-                    onClick={() =>
-                      void openExternalLink(
-                        `${officialUrl(info.data?.number ?? guild ?? '')}?subc=${channelId}`,
-                      )
-                    }
-                  >
-                    打开 QQ 网页
-                  </button>
-                }
-              />
+              subchannelFallbackContent
             ) : (
-              <>
-                <div className="weq-channel-feed-tools">
-                  {!channelId && (
-                    <div className="weq-channel-tabs" aria-label="动态排序">
-                      <button
-                        type="button"
-                        aria-pressed={tab === 'hot'}
-                        onClick={() => setTab('hot')}
-                      >
-                        <Flame size={14} aria-hidden />
-                        最热
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={tab === 'latest'}
-                        onClick={() => setTab('latest')}
-                      >
-                        <Clock size={14} aria-hidden />
-                        最新
-                      </button>
-                    </div>
-                  )}
-                  {guild && (
-                    <button
-                      type="button"
-                      className="weq-channel-button weq-channel-compose-open"
-                      disabled={!enabled || !info.data}
-                      onClick={() => setComposerOpen(true)}
-                    >
-                      <PenLine size={14} aria-hidden /> 发帖
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="weq-channel-icon-button"
-                    title="刷新频道"
-                    aria-label="刷新频道"
-                    disabled={feed.isFetching || !enabled}
-                    onClick={() => {
-                      void memberships.refetch();
-                      if (guild) void info.refetch();
-                      utils.account.guild.feed.setInfiniteData(
-                        feedInput,
-                        (data) =>
-                          data && {
-                            pages: data.pages.slice(0, 1),
-                            pageParams: data.pageParams.slice(0, 1),
-                          },
-                      );
-                      void feed.refetch();
-                    }}
-                  >
-                    <RefreshCw
-                      size={15}
-                      aria-hidden
-                      className={feed.isFetching ? 'weq-spin' : undefined}
-                    />
-                  </button>
-                </div>
-                {posts.map((post) => (
-                  <FeedPost
-                    key={post.id}
-                    post={post}
-                    binding={enabled ? binding : null}
-                    openGuild={guild ? undefined : openGuild}
-                    onOpenComments={() => openComments(post)}
-                  />
-                ))}
-                {feed.isInitialLoading && <EmptyState title="正在加载动态…" role="status" />}
-                {feed.isError && !feed.hasNextPage && (
-                  <EmptyState title="动态加载失败" body={feed.error.message} role="status" />
-                )}
-                {feed.isSuccess && posts.length === 0 && !feed.hasNextPage && (
-                  <EmptyState title="暂无动态" role="status" />
-                )}
-                {feed.hasNextPage && (
-                  <div className="weq-channel-pagination">
-                    {feed.isError && <small role="status">下一页加载失败</small>}
-                    <button
-                      ref={moreRef}
-                      type="button"
-                      className="weq-channel-button"
-                      disabled={feed.isFetching || !enabled}
-                      onClick={() => void feed.fetchNextPage({ cancelRefetch: false })}
-                    >
-                      {feed.isFetchingNextPage ? '正在加载…' : feed.isError ? '重试' : '加载更多'}
-                    </button>
-                  </div>
-                )}
-              </>
+              feedStreamContent
             )}
           </div>
         </div>

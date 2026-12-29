@@ -87,14 +87,14 @@ export const APP_NAVIGATION = {
     icon: FEATURE_ICONS.mail,
     target: { kind: 'view', view: 'mail' },
     workspace: 'mail',
-    placements: { rail: 4, 'mobile-more': 2, search: 5 },
+    placements: { rail: 4, 'mobile-more': 3, search: 5 },
   },
   channel: {
     ...navigationMetadata('channel'),
     icon: Hash,
     target: { kind: 'view', view: 'channel' },
     workspace: 'channel',
-    placements: { rail: 3, search: 6 },
+    placements: { rail: 3, 'mobile-more': 2, search: 6 },
   },
   'guild-direct': {
     ...navigationMetadata('guild-direct'),

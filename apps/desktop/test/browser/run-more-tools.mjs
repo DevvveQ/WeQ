@@ -109,7 +109,14 @@ async function checkMoreTools(page, { chrome, swipeBack, output, url }) {
       if (output)
         await page.screenshot({ path: resolve(output, `more-list-${width}-${theme}.png`) });
       assert.equal(await page.locator('.weq-mobile-more .weq-workspace-menu-trigger').count(), 0);
-      for (const name of ['QQ 频道', '频道私聊', 'WeQ 助手'])
+      assert.equal(
+        await page
+          .locator('.weq-mobile-more')
+          .getByRole('button', { name: 'QQ 频道', exact: true })
+          .count(),
+        1,
+      );
+      for (const name of ['频道私聊', 'WeQ 助手'])
         assert.equal(
           await page.locator('.weq-mobile-more').getByRole('button', { name, exact: true }).count(),
           0,
