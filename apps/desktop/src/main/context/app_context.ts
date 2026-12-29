@@ -2782,14 +2782,20 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             void recordLiveReaction(session, this.services, reaction);
           }
           const at = Date.now();
-          for (const { groupCode, directory } of groups)
+          for (const { groupCode, directory } of groups) {
+            groupInfo.invalidateOperationState(groupCode);
             dbEventBus.emit('group-info-changed', { at, groupCode, directory });
+          }
           const clientPrefs = userConfig.getSharedPreference('client');
           const recordBadge =
             clientPrefs.showTypingBadge === true &&
             (clientPrefs.showInputStatusEvents === 'unsent' ||
               clientPrefs.showInputStatusEvents === 'all');
           for (const event of business) {
+            if (event.kind === 'group-mute') {
+              groupInfo.invalidateOperationState(event.groupCode);
+              continue;
+            }
             if (event.kind !== 'input-status') continue;
             try {
               this.services?.inputStatus.observe(event, at, recordBadge);

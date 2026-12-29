@@ -112,6 +112,7 @@ export interface QQWriteServices {
   > & {
     recordConfirmedGroupField?: AccountServices['groupInfo']['recordConfirmedGroupField'];
     getGroupRemarkOnline?: AccountServices['groupInfo']['getGroupRemarkOnline'];
+    invalidateOperationState?: AccountServices['groupInfo']['invalidateOperationState'];
   };
   recentContacts: Pick<AccountServices['recentContacts'], 'getTopContacts' | 'getByTargetUids'>;
   onlineStatus: Pick<
@@ -749,7 +750,9 @@ export function createQQWriteRouter(
     groupMemberMute: procedure
       .input(binding.extend({ groupId, targetUid: uid, duration: uint32 }))
       .mutation(async ({ input }) => {
-        await resolve(input).groupModeration.muteMember(input);
+        const services = resolve(input);
+        await services.groupModeration.muteMember(input);
+        services.groupInfo.invalidateOperationState?.(input.groupId);
         return { state: 'accepted' as const };
       }),
     groupSpecialTitle: procedure

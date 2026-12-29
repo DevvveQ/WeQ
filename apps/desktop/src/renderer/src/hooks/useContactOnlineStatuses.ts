@@ -27,7 +27,11 @@ export function useContactOnlineStatuses(
         const batch = await Promise.all(
           targets.slice(index, index + 12).map(async ({ uid }) => {
             try {
-              return { uid, status: await client.account.getOnlineStatus.query({ uid }) };
+              // 联系人批量列表仅读本地 misc.db，避免打开联系人页触发 N+1 签名 0x116c_1 突发查询。
+              return {
+                uid,
+                status: await client.account.getOnlineStatus.query({ uid, localOnly: true }),
+              };
             } catch {
               return null;
             }

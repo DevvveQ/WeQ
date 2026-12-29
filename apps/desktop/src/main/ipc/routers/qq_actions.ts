@@ -1199,6 +1199,7 @@ export function createQQActionsRouter(
             ...(i.kickMember === undefined ? {} : { kickMember: i.kickMember }),
             ...(i.kickMemberPerDay === undefined ? {} : { kickMemberPerDay: i.kickMemberPerDay }),
           });
+          s.groupInfo.invalidateOperationState?.(i.groupId);
         });
       }),
     groupAdminReceiveVerify: procedure
@@ -1259,9 +1260,11 @@ export function createQQActionsRouter(
         }),
       )
       .mutation(({ input: i }) =>
-        write(i, (s, current) =>
-          s.groupModeration.setAdvancedSetting(i.groupId, i.change, current),
-        ),
+        write(i, async (s, current) => {
+          const result = await s.groupModeration.setAdvancedSetting(i.groupId, i.change, current);
+          s.groupInfo.invalidateOperationState?.(i.groupId);
+          return result;
+        }),
       ),
     extendedStatuses: procedure
       .input(binding)

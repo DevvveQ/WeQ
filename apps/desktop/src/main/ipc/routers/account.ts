@@ -6293,9 +6293,12 @@ export const accountRouter = router({
 
   /** Get formatted online status for a user. */
   getOnlineStatus: procedure
-    .input(z.object({ uid: z.string().min(1) }))
+    .input(z.object({ uid: z.string().min(1), localOnly: z.boolean().optional() }))
     .query(async ({ input }) => {
-      const status = await requireServices().onlineStatus.getOnlineStatus(input.uid);
+      const status = await requireServices().onlineStatus.getOnlineStatus(
+        input.uid,
+        input.localOnly ? { localOnly: true } : undefined,
+      );
       return status ? onlineStatusToWire(status) : null;
     }),
 
@@ -7526,11 +7529,13 @@ export const accountRouter = router({
     )
     .mutation(async ({ input }) => {
       requireQqOnlineForAlbum();
-      await requireServices().groupModeration.muteMember({
+      const services = requireServices();
+      await services.groupModeration.muteMember({
         groupId: input.groupId,
         targetUid: input.targetUid,
         duration: input.duration,
       });
+      services.groupInfo.invalidateOperationState(input.groupId);
       return { ok: true };
     }),
 
@@ -7556,6 +7561,7 @@ export const accountRouter = router({
           targetUid: input.targetUid,
           enable: input.enable,
         });
+        services.groupInfo.invalidateOperationState(groupId);
       } catch (error) {
         if (
           !input.enable ||

@@ -92,7 +92,12 @@ export function OnlineStatus({
   const activePollInterval = IS_WEB && webStatus !== 'connected' ? false : refetchInterval;
   const { data: status } = trpc.account.getOnlineStatus.useQuery(
     { uid },
-    { refetchInterval: activePollInterval, refetchOnMount: 'always' },
+    {
+      staleTime: 15_000,
+      refetchInterval: activePollInterval,
+      refetchOnMount: true,
+      refetchOnWindowFocus: false,
+    },
   );
   const showSameScreen = Boolean(sameScreenBadge && !ownUin && uid);
   const sameScreenNode = showSameScreen ? <SameScreenBadge uid={uid} /> : null;

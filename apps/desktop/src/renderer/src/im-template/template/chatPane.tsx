@@ -1707,8 +1707,9 @@ function ChatPaneContent({
     {
       enabled:
         conversation?.type === 'group' && Boolean(recallBinding) && sendAvailable && tabActive,
-      staleTime: 15_000,
-      refetchInterval: tabActive ? 15_000 : false,
+      staleTime: 5 * 60_000,
+      refetchInterval: false,
+      refetchOnWindowFocus: false,
       retry: false,
     },
   );
@@ -9099,7 +9100,7 @@ function ChatPaneContent({
                   : undefined
               }
               showBaseStatus
-              refetchInterval={15_000}
+              refetchInterval={60_000}
               sameScreenBadge={Boolean(onOpenOnlineOverview)}
               onClick={onOpenOnlineOverview}
             />

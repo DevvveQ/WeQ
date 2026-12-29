@@ -522,3 +522,51 @@ it('批量在线状态：离线或无有效快照时整表回退 misc.db，不�
   expect(fallback.entries.map((entry) => entry.uid)).toEqual(['u_db', 'u_db2']);
   await expect(service.getContactOnlineStatusMeta('u_peer')).resolves.toBeNull();
 });
+
+it('好友自定义状态补查缓存 15 分钟且换 PID 失效，localOnly 跳过线上 0x116c_1', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date('2026-12-29T06:00:00Z'));
+    let pid = 2;
+    const sendOidbPacket = vi.fn(async () =>
+      Buffer.from('0a06755f70656572100b50d00f720512036e6577', 'hex'),
+    );
+    const service = new OnlineStatusService(
+      {
+        misc: {
+          getUserOnlineStatus: async (uid) => ({
+            uid,
+            uin: '2',
+            type: 10,
+            subType: 2000,
+            statusName: '在线 -',
+          }),
+        },
+      },
+      { nt: { sendOidbPacket, sendPacket: vi.fn() }, resolvePid: () => pid },
+      { uid: 'u_self', uin: '1', isOnline: () => true },
+    );
+
+    const localOnly = await service.getOnlineStatus('u_peer', { localOnly: true });
+    expect(localOnly?.displayStatus).toBe('在线');
+    expect(sendOidbPacket).not.toHaveBeenCalled();
+
+    const first = await service.getOnlineStatus('u_peer');
+    expect(first?.displayStatus).toBe('在线 - new');
+    expect(sendOidbPacket).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(14 * 60_000 + 59_000);
+    await service.getOnlineStatus('u_peer');
+    expect(sendOidbPacket).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(1_000);
+    await service.getOnlineStatus('u_peer');
+    expect(sendOidbPacket).toHaveBeenCalledTimes(2);
+
+    pid = 3;
+    await service.getOnlineStatus('u_peer');
+    expect(sendOidbPacket).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -174,7 +174,12 @@ describe('标题栏在线状态', () => {
     expect(identity.nextElementSibling?.nextElementSibling?.textContent).toBe('个性签名');
     expect(state.query).toHaveBeenCalledWith(
       { uid: 'u_self' },
-      expect.objectContaining({ refetchInterval: 15_000, refetchOnMount: 'always' }),
+      expect.objectContaining({
+        staleTime: 15_000,
+        refetchInterval: 15_000,
+        refetchOnMount: true,
+        refetchOnWindowFocus: false,
+      }),
     );
   });
   it('扩展状态沿用现有图标和完整文案，更新后同步显示', () => {

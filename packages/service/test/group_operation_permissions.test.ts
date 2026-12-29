@@ -218,4 +218,72 @@ describe('群操作提交前以真实目标重新核对', () => {
       vi.useRealTimers();
     }
   });
+  it('群权限查询成功后缓存 5 分钟，写操作主动失效后立即重查', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-29T06:00:00Z'));
+      const f = fixture();
+      const reply = Buffer.from(
+        '0a2a087b10001a2430f909e802c4b4e5d70ef00200c003c081a420f80400b00500c00500e00604ea06020804',
+        'hex',
+      );
+      const sendOidbPacket = vi.fn(async () => reply);
+      const service = new GroupInfoService(f.session, {
+        nt: { sendOidbPacket },
+        resolvePid: () => 9,
+      });
+
+      await service.operationContext(123);
+      expect(sendOidbPacket).toHaveBeenCalledTimes(1);
+
+      // 4 分 59 秒内重复读取全部命中缓存，不重复发 0x88d_0。
+      vi.advanceTimersByTime(4 * 60_000 + 59_000);
+      await service.operationContext(123);
+      expect(sendOidbPacket).toHaveBeenCalledTimes(1);
+
+      // 写操作主动失效后立即重新拉取。
+      service.invalidateOperationState(123);
+      await service.operationContext(123);
+      expect(sendOidbPacket).toHaveBeenCalledTimes(2);
+
+      // 满 5 分钟后自动过期重拉。
+      vi.advanceTimersByTime(5 * 60_000);
+      await service.operationContext(123);
+      expect(sendOidbPacket).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('在途 0x88d_0 读取期间触发 invalidateOperationState 时不回写陈旧快照', async () => {
+    const f = fixture();
+    const reply = Buffer.from(
+      '0a2a087b10001a2430f909e802c4b4e5d70ef00200c003c081a420f80400b00500c00500e00604ea06020804',
+      'hex',
+    );
+    let releaseFirst!: () => void;
+    const sendOidbPacket = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Buffer>((resolve) => {
+            releaseFirst = () => resolve(reply);
+          }),
+      )
+      .mockResolvedValueOnce(reply);
+    const service = new GroupInfoService(f.session, {
+      nt: { sendOidbPacket },
+      resolvePid: () => 9,
+    });
+
+    const first = service.operationContext(123);
+    await vi.waitFor(() => expect(releaseFirst).toBeTypeOf('function'));
+    // 写操作或实时推送在旧读取未完成时失效缓存。
+    service.invalidateOperationState(123);
+    releaseFirst();
+    await first;
+
+    // 失效后的下一次查询不得命中陈旧缓存，必须重新发起 0x88d_0。
+    await service.operationContext(123);
+    expect(sendOidbPacket).toHaveBeenCalledTimes(2);
+  });
 });

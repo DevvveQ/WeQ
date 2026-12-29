@@ -371,6 +371,9 @@ const MIN_SHARED_GROUPS = 2;
 
 type MemberJoin = { groupCode: string; uid: string; at: number; method: 'invite' | 'approve' };
 
+const GROUP_OPERATION_STATE_TTL_MS = 5 * 60_000;
+const OWN_ADMIN_PERMISSION_TTL_MS = 5 * 60_000;
+
 export class GroupInfoService {
   private joins?: JsonStore<MemberJoin[]>;
 
@@ -1447,6 +1450,13 @@ export class GroupInfoService {
     });
   }
 
+  private operationRevision = 0;
+  private readonly groupOperationRevisions = new Map<string, number>();
+
+  private operationStateVersion(key: string): number {
+    return this.operationRevision + (this.groupOperationRevisions.get(key) ?? 0);
+  }
+
   private async operationState(
     groupId: string | number,
     refresh: boolean,
@@ -1464,24 +1474,54 @@ export class GroupInfoService {
     const readKey = `${pid}:${key}`;
     const previous = this.operationReads.get(readKey);
     if (previous) return previous;
+    const version = this.operationStateVersion(key);
     const task = GetGroupOperationInfo.invoke(this.online.nt, pid, { groupId: Number(groupId) })
       .then((value) => ({ ok: true as const, value }))
       .catch(() => ({ ok: false as const, value: null }))
       .then(({ ok, value }) => {
         this.operationGuard?.();
         if (this.online!.resolvePid() !== pid) throw new Error('QQ 运行时已切换');
-        const now = Date.now();
-        const priorFailures = cached?.pid === pid ? cached.failures : 0;
-        const failures = ok ? 0 : priorFailures + 1;
-        const ttlMs = ok ? 15_000 : Math.min(300_000, 30_000 * 2 ** (failures - 1));
-        this.operationStates.set(key, { pid, value, at: now, failures, expiresAt: now + ttlMs });
-        if (this.operationStates.size > 64)
-          this.operationStates.delete(this.operationStates.keys().next().value!);
+        // 仅在读期间未发生写操作或实时推送失效时落盘缓存，避免陈旧快照覆盖新状态。
+        if (this.operationStateVersion(key) === version) {
+          const now = Date.now();
+          const priorFailures = cached?.pid === pid ? cached.failures : 0;
+          const failures = ok ? 0 : priorFailures + 1;
+          const ttlMs = ok
+            ? GROUP_OPERATION_STATE_TTL_MS
+            : Math.min(300_000, 30_000 * 2 ** (failures - 1));
+          this.operationStates.set(key, { pid, value, at: now, failures, expiresAt: now + ttlMs });
+          if (this.operationStates.size > 64)
+            this.operationStates.delete(this.operationStates.keys().next().value!);
+        }
         return value;
       })
-      .finally(() => this.operationReads.delete(readKey));
+      .finally(() => {
+        if (this.operationReads.get(readKey) === task) this.operationReads.delete(readKey);
+      });
     this.operationReads.set(readKey, task);
     return task;
+  }
+
+  /** 群禁言、管理员权限等写操作或实时推送到达后主动失效缓存，并隔离在途旧读取。 */
+  invalidateOperationState(groupId?: string | number): void {
+    if (groupId === undefined) {
+      this.operationRevision += 1;
+      this.operationStates.clear();
+      this.operationReads.clear();
+      this.ownAdminPermissionCache.clear();
+      return;
+    }
+    const key = String(groupId);
+    this.groupOperationRevisions.set(key, (this.groupOperationRevisions.get(key) ?? 0) + 1);
+    if (this.groupOperationRevisions.size > 256)
+      this.groupOperationRevisions.delete(this.groupOperationRevisions.keys().next().value!);
+    this.operationStates.delete(key);
+    const suffix = `:${key}`;
+    for (const readKey of this.operationReads.keys()) {
+      if (readKey.endsWith(suffix)) this.operationReads.delete(readKey);
+    }
+    const numeric = Number(groupId);
+    if (Number.isSafeInteger(numeric)) this.ownAdminPermissionCache.delete(numeric);
   }
 
   async adminPermissions(groupId: number, userId: number) {
@@ -1513,12 +1553,19 @@ export class GroupInfoService {
     } catch {
       return {};
     }
+    const key = String(groupId);
+    const version = this.operationStateVersion(key);
     const cached = this.ownAdminPermissionCache.get(groupId);
     const permissions =
-      !fresh && cached && cached.pid === pid && Date.now() - cached.at < 60_000
+      !fresh && cached && cached.pid === pid && Date.now() - cached.at < OWN_ADMIN_PERMISSION_TTL_MS
         ? cached.value
         : await this.adminPermissions(groupId, userId).catch(() => null);
-    if (permissions && pid !== undefined && permissions !== cached?.value) {
+    if (
+      permissions &&
+      pid !== undefined &&
+      permissions !== cached?.value &&
+      this.operationStateVersion(key) === version
+    ) {
       this.ownAdminPermissionCache.set(groupId, { pid, at: Date.now(), value: permissions });
       if (this.ownAdminPermissionCache.size > 64)
         this.ownAdminPermissionCache.delete(this.ownAdminPermissionCache.keys().next().value!);

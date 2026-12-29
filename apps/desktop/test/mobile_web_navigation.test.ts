@@ -565,7 +565,12 @@ it.each([
   expect(host.querySelector('.weq-mobile-online-status')?.textContent).toBe(expected);
   expect(onlineStatusQuery).toHaveBeenCalledWith(
     { uid: 'u_fixture' },
-    { refetchInterval: 15_000, refetchOnMount: 'always' },
+    {
+      staleTime: 15_000,
+      refetchInterval: 15_000,
+      refetchOnMount: true,
+      refetchOnWindowFocus: false,
+    },
   );
 });
 
@@ -679,7 +684,12 @@ it.each(['self', 'peer'])('%s 状态变化后更新实际文案，缺失时不�
   }
   expect(onlineStatusQuery).toHaveBeenCalledWith(
     { uid },
-    { refetchInterval: 15_000, refetchOnMount: 'always' },
+    {
+      staleTime: 15_000,
+      refetchInterval: 15_000,
+      refetchOnMount: true,
+      refetchOnWindowFocus: false,
+    },
   );
 });
 

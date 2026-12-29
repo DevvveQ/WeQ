@@ -112,6 +112,10 @@ interface OnlineStatusListSnapshot {
 }
 
 const STEPS_STATUS = 2017;
+/** 好友自定义在线状态文案补查缓存时长（15 分钟），避免频繁触发 0x116c_1 签名查询。 */
+const PEER_DETAIL_CACHE_TTL_MS = 15 * 60_000;
+/** 单次瞬时查询失败时的较短负缓存（2 分钟），避免短暂超时遮蔽状态 15 分钟。 */
+const PEER_DETAIL_ERROR_CACHE_TTL_MS = 2 * 60_000;
 
 type OnlineStatusRecord = OnlineStatusData & { source: OnlineStatusSource };
 
@@ -200,13 +204,19 @@ export class OnlineStatusService {
     const pid = this.onlinePid();
     if (!this.online || !pid || !this.selfPresence?.isOnline() || !uid) return;
     const key = JSON.stringify([pid, uid]);
+    const now = Date.now();
     const previous = this.peerDetails.get(key);
-    if (previous && previous.until > Date.now()) return previous.result;
+    if (previous && previous.until > now) return previous.result;
+    const pidPrefix = `[${pid},`;
     for (const [id, entry] of this.peerDetails)
-      if (entry.until <= Date.now()) this.peerDetails.delete(id);
+      if (entry.until <= now || !id.startsWith(pidPrefix)) this.peerDetails.delete(id);
     // 仅为本地标注自定义但缺少正文的联系人补查，合并并发读取及失败重试。
     if (this.peerDetails.size >= 64) return;
-    const result = GetContactOnlineStatus.invoke(this.online.nt, pid, uid)
+    const entry = {
+      until: now + PEER_DETAIL_CACHE_TTL_MS,
+      result: Promise.resolve(undefined) as Promise<OnlineStatusData['customStatus']>,
+    };
+    entry.result = GetContactOnlineStatus.invoke(this.online.nt, pid, uid)
       .then((peer) =>
         peer?.uid === uid &&
         peer.status === 10 &&
@@ -215,9 +225,14 @@ export class OnlineStatusService {
           ? peer.customStatus
           : undefined,
       )
-      .catch(() => undefined);
-    this.peerDetails.set(key, { until: Date.now() + 60_000, result });
-    return result;
+      .catch(() => {
+        if (this.peerDetails.get(key) === entry) {
+          entry.until = Date.now() + PEER_DETAIL_ERROR_CACHE_TTL_MS;
+        }
+        return undefined;
+      });
+    this.peerDetails.set(key, entry);
+    return entry.result;
   }
 
   private confirmedSelf?: { pid: number; status: OnlineStatusRecord; previousLocal: string };
@@ -285,8 +300,12 @@ export class OnlineStatusService {
 
   /**
    * Get formatted online status for a user.
+   * Pass `{ localOnly: true }` for bulk list rendering to avoid N+1 `0x116c_1` online queries.
    */
-  async getOnlineStatus(uid: string): Promise<FormattedOnlineStatus | null> {
+  async getOnlineStatus(
+    uid: string,
+    options?: { localOnly?: boolean },
+  ): Promise<FormattedOnlineStatus | null> {
     const self = uid === this.selfPresence?.uid ? this.selfPresence : undefined;
     let raw: OnlineStatusRecord | null;
     try {
@@ -340,7 +359,7 @@ export class OnlineStatusService {
     let customStatus = isCustom ? raw.customStatus : undefined;
     const name = statusText(raw.statusName);
     if (isCustom) {
-      if (!self && raw.uid === uid && !statusText(customStatus?.text)) {
+      if (!options?.localOnly && !self && raw.uid === uid && !statusText(customStatus?.text)) {
         const detail = await this.missingPeerDetail(uid);
         if (detail && statusText(detail.text)) customStatus = detail;
       }
