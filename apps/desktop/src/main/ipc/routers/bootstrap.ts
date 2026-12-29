@@ -15,8 +15,10 @@
 import {
   COMPOSER_FONT_SIZES,
   OperationError,
+  canEnableDevelopmentDressTools,
   developmentDressToolsEnabled,
   developmentPacketToolsEnabled,
+  dismissDevelopmentDressCliFlag,
   MAX_LOG_RETENTION_DAYS,
 } from '@weq/service';
 import { isHistoryCapacityMiB, type HistoryCapacityMiB } from '@weq/service/settings-catalog';
@@ -989,8 +991,30 @@ export const bootstrapRouter = router({
 
   getDevelopmentFeatures: procedure.query(() => ({
     dressTools: developmentDressToolsEnabled(),
+    dressToolsCanEnable: canEnableDevelopmentDressTools(),
     packetTools: developmentPacketToolsEnabled(),
   })),
+
+  setDressToolsEnabled: procedure
+    .input(z.object({ enabled: z.boolean() }))
+    .mutation(({ input }) => {
+      if (getHost().remoteClient) {
+        throw new Error('远程客户端不支持修改宿主机高级装扮工具开关');
+      }
+      if (input.enabled && !canEnableDevelopmentDressTools()) {
+        throw new Error('正式版不支持开启高级装扮工具');
+      }
+      dismissDevelopmentDressCliFlag(!input.enabled);
+      const saved = requireBootstrap().userConfig.setSettings({
+        dressToolsEnabled: input.enabled,
+      }).dressToolsEnabled;
+      emitSettingsChanged({ fields: ['dressToolsEnabled'], groups: [], clientFields: [] });
+      return {
+        enabled: saved,
+        dressTools: developmentDressToolsEnabled(),
+        dressToolsCanEnable: canEnableDevelopmentDressTools(),
+      };
+    }),
 
   /**
    * 内置 native 组件的构建信息（构建时间 / 过期时间 / 有效期长度）。
@@ -1879,9 +1903,12 @@ export const bootstrapRouter = router({
     .mutation(({ input }) => {
       const { userConfig } = requireBootstrap();
       if (typeof input.choice === 'number') {
-        if (!developmentDressToolsEnabled()) throw new Error('当前未开启个性装扮功能');
+        if (!developmentDressToolsEnabled()) throw new Error('当前未启用高级装扮工具');
         if (!userConfig.getSharedPreference('dress').installedFonts?.includes(input.choice))
           throw new Error('这款字体已移除，请重新选择。');
+      }
+      if (input.size !== undefined && input.size !== 'none' && !developmentDressToolsEnabled()) {
+        throw new Error('当前未启用高级装扮工具');
       }
       return userConfig.setSettings({ composerFont: input }).composerFont;
     }),

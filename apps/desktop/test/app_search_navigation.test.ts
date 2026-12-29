@@ -416,15 +416,18 @@ describe('功能搜索实际导航', () => {
     expect(context.setDressUpTarget).toHaveBeenCalledWith({ kind, revision: expect.any(Number) });
     expect(context.shell.openPage).toHaveBeenCalledWith('dressup');
   });
-  it('装扮工具关闭时搜索直达不会打开页面或重置装扮目标', () => {
+  it('普通模式下搜索直达也会打开个性装扮并定位目标页签', () => {
     const context = {
       ...navigationContext(),
       developmentDressTools: false,
       setDressUpTarget: vi.fn(),
     };
-    searchHandler(context)(searchAppEntries('商城表情', true)[0]!);
-    expect(context.setDressUpTarget).not.toHaveBeenCalled();
-    expect(context.shell.openPage).not.toHaveBeenCalled();
+    searchHandler(context)(searchAppEntries('商城表情', false)[0]!);
+    expect(context.setDressUpTarget).toHaveBeenCalledWith({
+      kind: 'emoji',
+      revision: expect.any(Number),
+    });
+    expect(context.shell.openPage).toHaveBeenCalledWith('dressup');
   });
   it('设置搜索定位具体设置并打开设置主视图', () => {
     const context = {

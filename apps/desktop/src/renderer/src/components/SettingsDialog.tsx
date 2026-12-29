@@ -74,6 +74,7 @@ import {
   MainNavigationSettings,
 } from './settings/UnreadBadgeSettings';
 import { useRemoteClient } from '../lib/remoteClient';
+import { useDevelopmentDressToolsState } from '../hooks/useDevelopmentDressTools';
 import { useDevelopmentPacketTools } from '../hooks/useDevelopmentPacketTools';
 import { OverviewSettingsSection } from './settings/OverviewSettingsSection';
 import {
@@ -382,6 +383,59 @@ export function SettingsPageContent({
   );
 }
 
+function DressToolsSettingCard(): ReactElement | null {
+  const { enabled, canEnable, isLoading } = useDevelopmentDressToolsState();
+  const utils = trpc.useUtils();
+  const save = trpc.bootstrap.setDressToolsEnabled.useMutation({
+    onSuccess: async (result) => {
+      utils.bootstrap.getDevelopmentFeatures.setData(undefined, (current) =>
+        current
+          ? {
+              ...current,
+              dressTools: result.dressTools,
+              dressToolsCanEnable: result.dressToolsCanEnable,
+            }
+          : current,
+      );
+      utils.bootstrap.getSettings.setData(undefined, (current) =>
+        current ? { ...current, dressToolsEnabled: result.enabled } : current,
+      );
+      await Promise.all([
+        utils.bootstrap.getDevelopmentFeatures.invalidate(),
+        utils.bootstrap.getSettings.invalidate(),
+      ]);
+    },
+  });
+  if (!canEnable && !enabled) return null;
+  return (
+    <Card
+      title="高级装扮工具"
+      icon={<Palette size={15} strokeWidth={1.8} />}
+      settingId="dress-tools"
+    >
+      <Row
+        desc={
+          canEnable
+            ? '集中控制群聊任意字体与大小字、合并转发编辑装扮、装扮与表情下载及密钥工具。仅保存为本机配置，不同步到跨端偏好或配置备份。'
+            : '当前本机配置已启用群聊任意字体与大小字、合并转发编辑装扮、装扮与表情下载及密钥工具；正式版仅允许关闭，关闭后不再显示此项。'
+        }
+        control={
+          <Toggle
+            label="启用高级装扮工具"
+            checked={enabled}
+            disabled={isLoading || save.isLoading || (!canEnable && !enabled)}
+            onChange={(next) => {
+              if (next && !canEnable) return;
+              save.mutate({ enabled: next });
+            }}
+          />
+        }
+      />
+      {save.error ? <p role="alert">{save.error.message}</p> : null}
+    </Card>
+  );
+}
+
 function DiagnosticsSettingsSection({
   onOpen,
 }: {
@@ -431,6 +485,7 @@ function DiagnosticsSettingsSection({
       <LazySignerStatusCard />
       <LazyAccountEnvExport disabled={beforeLogin} />
       <LazyClearReadRecordsSetting disabled={beforeLogin} />
+      {!remote ? <DressToolsSettingCard /> : null}
       {!remote && packetTools ? (
         <Card
           title="协议发包调试（开发版）"

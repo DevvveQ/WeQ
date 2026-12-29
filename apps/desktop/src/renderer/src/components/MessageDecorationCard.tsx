@@ -8,7 +8,6 @@ import { useEffect, useRef, useState } from 'react';
 import { OverlayLayer } from './OverlayLayer';
 import { trpc } from '../trpc/client';
 import { useAppDialog } from '../lib/dialogUtils';
-import { useDevelopmentDressTools } from '../hooks/useDevelopmentDressTools';
 import { dressPreviewUrl } from '../../../shared/dress_item';
 import { dressFontUrl } from '../lib/resourceUrl';
 import { fontFaces } from '../lib/fontFaces';
@@ -175,14 +174,13 @@ function DecorationItem({ type, id, label, icon, onPreviewLoaded }: DecorationIt
 export function MessageDecorationCard({ decoration, onClose }: MessageDecorationCardProps) {
   const cardRef = useRef<HTMLElement>(null);
   const save = useDecorationSave();
-  const dressTools = useDevelopmentDressTools();
   const dialog = useAppDialog();
   const utils = trpc.useUtils();
 
   const hasDecoration =
     decoration && (decoration.fontId || decoration.bubbleId || decoration.widgetId);
   const state = trpc.account.dressup.getState.useQuery(undefined, {
-    enabled: dressTools && Boolean(hasDecoration),
+    enabled: Boolean(hasDecoration),
   });
   const installOptions = { onSuccess: () => utils.account.dressup.getState.invalidate() };
   const bubble = trpc.account.dressup.installBubble.useMutation(installOptions);
@@ -321,26 +319,19 @@ export function MessageDecorationCard({ decoration, onClose }: MessageDecoration
                   )
                 }
               />
-              {dressTools ? (
-                <div className="weq-decoration-card-actions">
-                  {renderAddButton(item)}
-                  <DecorationSaveControls
-                    className="weq-decoration-card-save"
-                    title={`保存${item.label}资源`}
-                    busy={save.savingKey === item.type}
-                    disabled={save.disabled}
-                    onSave={(intent, browser) => {
-                      if (decoration)
-                        void save.run(
-                          { ...decoration, kind: item.type },
-                          item.type,
-                          intent,
-                          browser,
-                        );
-                    }}
-                  />
-                </div>
-              ) : null}
+              <div className="weq-decoration-card-actions">
+                {renderAddButton(item)}
+                <DecorationSaveControls
+                  className="weq-decoration-card-save"
+                  title={`保存${item.label}资源`}
+                  busy={save.savingKey === item.type}
+                  disabled={save.disabled}
+                  onSave={(intent, browser) => {
+                    if (decoration)
+                      void save.run({ ...decoration, kind: item.type }, item.type, intent, browser);
+                  }}
+                />
+              </div>
             </div>
           ))}
         </div>

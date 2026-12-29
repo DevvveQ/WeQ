@@ -17,6 +17,7 @@ import {
   CONVERSATION_RECORD_TYPES,
   MESSAGE_CATEGORIES,
   OperationError,
+  developmentDressToolsEnabled,
   fetchQqUrlInfo,
 } from '@weq/service';
 import { MESSAGE_REGEX_MAX_LENGTH } from '@weq/service/regex-search-pattern';
@@ -8546,6 +8547,21 @@ export const accountRouter = router({
         },
       );
       checkCurrent();
+      if (!developmentDressToolsEnabled() && input.preparedChatFont) {
+        const font = input.preparedChatFont;
+        if (font.fontId2Raw >>> 24 === 1 || font.fontSizeRaw === 2000) {
+          throw new Error('当前未启用高级装扮工具');
+        }
+        const ownFontId = services.accountConfig.getRecord()?.homeDress?.fontId;
+        const defaultFont = getAppContext().bootstrap?.userConfig.getSetting('defaultMessageFont');
+        if (
+          font.fontId > 0 &&
+          (defaultFont !== 'account' || !ownFontId || font.fontId !== ownFontId)
+        ) {
+          throw new Error('当前未启用高级装扮工具');
+        }
+      }
+      const allowedDress = developmentDressToolsEnabled() ? input.dress : undefined;
       return observeUpload(services, input.transferId, (update) =>
         services.messageSend.sendElements({
           peerType: input.peerType,
@@ -8558,7 +8574,7 @@ export const accountRouter = router({
             ? { preparedChatFont: input.preparedChatFont }
             : {}),
           ...(input.allowBareReply ? { allowBareReply: true } : {}),
-          ...(input.dress ? { dress: input.dress as never } : {}),
+          ...(allowedDress ? { dress: allowedDress as never } : {}),
           beforeSend: checkCurrent,
           ...(input.transferId
             ? {

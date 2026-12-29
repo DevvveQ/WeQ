@@ -27,7 +27,6 @@ import { OnlineStatus } from './OnlineStatus';
 import { useWorkspaceMobilePage } from './WorkspacePages.shared';
 import { useWorkspaceMenu } from '../state/workspaceMenu';
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
-import { useDevelopmentDressTools } from '../hooks/useDevelopmentDressTools';
 import { preloadMobilePages } from '../lib/mobilePageLoading';
 import { mobileMorePageLoaders, preloadWorkspace } from './lazyWorkspaces.shared';
 import { useDataSaver } from '../lib/dataSaver';
@@ -101,7 +100,6 @@ export function MobileWebNavigation({
   const mobilePage = useWorkspaceMobilePage();
   const entryBadges = useWorkspaceEntryBadges();
   const mobile = useMobileWebLayout();
-  const developmentDressTools = useDevelopmentDressTools();
   const dataSaver = useDataSaver((state) => state.enabled);
   const viewChange = useRef(onViewChange);
   viewChange.current = onViewChange;
@@ -172,12 +170,10 @@ export function MobileWebNavigation({
       navigationBadge('unread', mailBadgeCount, `${mailBadgeCount} 封未读邮件`) ??
       navigationBadge('notice', Number(mailBadgePending), '有新邮件'),
   };
-  const moreEntries = navigationEntries('mobile-more', developmentDressTools, showHome).map(
-    (entry) => ({
-      ...entry,
-      badge: moreBadges[entry.id],
-    }),
-  );
+  const moreEntries = navigationEntries('mobile-more', true, showHome).map((entry) => ({
+    ...entry,
+    badge: moreBadges[entry.id],
+  }));
   const { badge: moreBadge, description: moreBadgeDescription } = summarizeNavigationBadges(
     moreEntries.map(({ badge }) => badge),
   );

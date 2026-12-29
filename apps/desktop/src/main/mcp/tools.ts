@@ -1154,7 +1154,9 @@ function dressFromArgs(args: {
   if (args.dressBubbleId !== undefined) dress.bubbleId = args.dressBubbleId;
   if (args.dressFontId !== undefined) dress.fontId = args.dressFontId;
   if (args.dressWidgetId !== undefined) dress.widgetId = args.dressWidgetId;
-  return Object.keys(dress).length > 0 ? dress : undefined;
+  if (Object.keys(dress).length === 0) return undefined;
+  requireDevelopmentDressTools();
+  return dress;
 }
 
 function antiRecallHint(status: AntiRecallStatus): string {
@@ -8223,7 +8225,6 @@ export const AI_TOOLS: AiTool[] = [
         .describe(`每页条数（默认 20，最多 ${MCP_QZONE_LIMIT_MAX}）`),
     }),
     run: async ({ kind, mode, keyword, pageIndex, pageSize }): Promise<unknown> => {
-      requireDevelopmentDressTools();
       const appId =
         kind === 'bubble'
           ? DressAppId.Bubble
@@ -8314,6 +8315,7 @@ export const AI_TOOLS: AiTool[] = [
       outputPath: z.string().min(1).describe('输出 TTF 的绝对路径'),
     }),
     run: async ({ inputPath, outputPath }) => {
+      requireDevelopmentDressTools();
       const message = await convertNativeFont(ntHelper(), inputPath.trim(), outputPath.trim());
       return { ok: true, inputPath, outputPath, message };
     },
@@ -8342,7 +8344,6 @@ export const AI_TOOLS: AiTool[] = [
       cursor: z.string().default('').describe('翻页游标（上一页返回的 nextCursor）'),
     }),
     run: async ({ keyword, feeTypes, limit, cursor }) => {
-      requireDevelopmentDressTools();
       const page = searchCatalog({
         keyword,
         ...(feeTypes.length ? { feeTypes } : {}),

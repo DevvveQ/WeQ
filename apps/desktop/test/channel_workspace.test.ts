@@ -504,6 +504,7 @@ describe('主聊天区域的频道私聊', () => {
         '收藏',
         '群交集',
         '年度报告',
+        '个性装扮',
         '应用',
       ]);
       const settingsButton = f.host.querySelector<HTMLButtonElement>(
@@ -520,8 +521,8 @@ describe('主聊天区域的频道私聊', () => {
       expect(f.host.querySelector('.rail-mobile-settings')).not.toBeNull();
       act(() => f.host.querySelector<HTMLButtonElement>('[title="收藏"]')!.click());
       expect(collection).toHaveBeenCalledOnce();
-      expect(dress).not.toHaveBeenCalled();
-      expect(f.host.querySelector('[title="个性装扮"]')).toBeNull();
+      act(() => f.host.querySelector<HTMLButtonElement>('[title="个性装扮"]')!.click());
+      expect(dress).toHaveBeenCalledOnce();
       const mail = f.host.querySelector<HTMLButtonElement>('[title="QQ 邮箱"]')!;
       expect(mail.querySelector('.rail-badge')?.textContent).toBe('2');
       act(() => mail.click());

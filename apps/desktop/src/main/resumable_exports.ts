@@ -40,6 +40,7 @@ export async function runResumableExport(
         );
   }
   if (request.type === 'annual-report' || request.type === 'decoration') {
+    if (request.type === 'decoration') requireDevelopmentDressTools();
     const { directory, signal, checkpoint, stagedInput } = context;
     const { fileName } = request;
     if (!stagedInput || basename(fileName) !== fileName || ['', '.', '..'].includes(fileName))

@@ -390,6 +390,7 @@ import { GroupRosterPanel } from '../../components/groupProfile/GroupRosterPanel
 import { EmojiPanel } from './emojiPanel';
 import { ComposerFontPanel } from './composerFontPanel';
 import { useComposerFont } from './composerFontPanel.shared';
+import { useDevelopmentDressTools } from '../../hooks/useDevelopmentDressTools';
 import { useTabActive } from '../../components/RetainedTabs.shared';
 import { loadHiddenMessageIds, saveHiddenMessageIds } from './hiddenMessages';
 import { MessageRow } from './messageRow';
@@ -1314,9 +1315,13 @@ function ChatPaneContent({
   const [conversationActionsVisible, setConversationActionsVisible] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [fontOpen, setFontOpen] = useState(false);
+  const developmentDressTools = useDevelopmentDressTools();
   const composerFontAvailable = Boolean(
-    conversation?.type === 'group' && composerVisible && !restrictedSource,
+    developmentDressTools && conversation?.type === 'group' && composerVisible && !restrictedSource,
   );
+  useEffect(() => {
+    if (!composerFontAvailable) setFontOpen(false);
+  }, [composerFontAvailable]);
   const composerFont = useComposerFont(composerFontAvailable && tabActive, fontOpen);
   const canInsertCustomEmoji = conversation?.type === 'group' || conversation?.type === 'direct';
   const [composerMenu, setComposerMenu] = useState<{

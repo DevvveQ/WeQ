@@ -34,7 +34,6 @@ const FEE_META: Record<MarketPackFeeType, { label: string; tone: string }> = {
 
 /** 浏览已由用户主动打开；不让整包预览依赖密钥恢复完成。 */
 function usePackImage(packId: string, hash: string, key?: string) {
-  const developmentDressTools = useDevelopmentDressTools();
   const [encrypted, setEncrypted] = useState(false);
   const [broken, setBroken] = useState(false);
   const src = mediaUrl('mface', {
@@ -52,7 +51,7 @@ function usePackImage(packId: string, hash: string, key?: string) {
     src,
     broken,
     encrypted,
-    onError: () => (!developmentDressTools || encrypted ? setBroken(true) : setEncrypted(true)),
+    onError: () => (encrypted ? setBroken(true) : setEncrypted(true)),
     retry: () => {
       setEncrypted(false);
       setBroken(false);
@@ -135,6 +134,7 @@ export function MarketFacePackView({
   embedded?: boolean;
 }): ReactElement {
   const detail = trpc.account.marketEmoji.getPackDetail.useQuery({ packId });
+  const developmentDressTools = useDevelopmentDressTools();
   const fee = FEE_META[detail.data?.feeType ?? 'unknown'];
   const items = detail.data?.items ?? [];
   const index = items.findIndex((item) => item.hash === detailHash);
@@ -168,7 +168,9 @@ export function MarketFacePackView({
           </span>
         ) : null}
         {embedded ? null : (
-          <span className="weq-mface-lb-hint">点击任意表情查看大图与解密参数</span>
+          <span className="weq-mface-lb-hint">
+            {developmentDressTools ? '点击任意表情查看大图与解密参数' : '点击任意表情查看大图'}
+          </span>
         )}
       </div>
 
@@ -282,9 +284,11 @@ export function MarketFaceDetail({
     () => [
       { label: 'pack', value: packId },
       { label: 'hash', value: item.hash },
-      { label: 'enc', value: encrypted ? 'tea' : '无（缓存／明文）' },
       ...(developmentDressTools
-        ? [{ label: 'key', value: key || (keyInfo.isLoading ? '恢复中…' : '未恢复') }]
+        ? [
+            { label: 'enc', value: encrypted ? 'tea' : '无（缓存／明文）' },
+            { label: 'key', value: key || (keyInfo.isLoading ? '恢复中…' : '未恢复') },
+          ]
         : []),
     ],
     [packId, item.hash, key, keyInfo.isLoading, encrypted, developmentDressTools],
@@ -400,10 +404,12 @@ export function MarketFaceDetail({
               <Copy size={12} />
             </button>
           </div>
-          <p className="weq-mface-detail-hint">
-            key = md5(str(时间戳))[:16]，时间戳由表情包元数据恢复；拿不到时可在 「本地资源 →
-            商城表情包 → 密钥计算器」手输时间戳派生。
-          </p>
+          {developmentDressTools ? (
+            <p className="weq-mface-detail-hint">
+              key = md5(str(时间戳))[:16]，时间戳由表情包元数据恢复；拿不到时可在 「本地资源 →
+              商城表情包 → 密钥计算器」手输时间戳派生。
+            </p>
+          ) : null}
         </div>
       </div>
     </div>

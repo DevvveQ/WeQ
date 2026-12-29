@@ -192,6 +192,7 @@ function PackDetailPane({
   description,
   busy,
   onDownload,
+  canDownload,
   composerAdd,
   preferPackImage,
 }: {
@@ -199,6 +200,7 @@ function PackDetailPane({
   name: string;
   description: string;
   busy: boolean;
+  canDownload: boolean;
   composerAdd?: ComposerPackActions;
   preferPackImage: boolean;
   onDownload: (packs: { id: string; name: string }[], intent?: ExportSavePolicy) => Promise<void>;
@@ -266,18 +268,18 @@ function PackDetailPane({
             name={detail.data?.name || name || `表情包 ${packId}`}
             unavailable={!items.length}
           />
-        ) : (
+        ) : canDownload ? (
           <button
             type="button"
             className="weq-emb-download"
             disabled={saving || busy || !detail.data}
             onClick={() => void runAction()}
-            title="解密下载这一整套到本地文件夹"
+            title="下载这一整套到本地文件夹"
           >
             {saving ? <Loader2 size={14} className="weq-emb-spin" /> : <Download size={14} />}
             <ToolbarLabel>一键下载</ToolbarLabel>
           </button>
-        )}
+        ) : null}
       </div>
       {description ? <p className="weq-market-description">{description}</p> : null}
       {addError ? (
@@ -467,17 +469,8 @@ interface MarketEmojiBrowserProps {
 }
 
 export function MarketEmojiBrowserLightbox(props: MarketEmojiBrowserProps): ReactElement {
-  const enabled = useDevelopmentDressTools();
-  if (enabled || props.composerAdd)
-    return <MarketEmojiBrowser {...props} preferPackImage={enabled} />;
-  const empty = <EmptyState icon={<Store />} title="商城表情浏览不可用" />;
-  return props.embedded ? (
-    empty
-  ) : (
-    <WorkspacePage title="商城表情" onClose={props.onClose} standalone>
-      {empty}
-    </WorkspacePage>
-  );
+  const canDownload = useDevelopmentDressTools();
+  return <MarketEmojiBrowser {...props} canDownload={canDownload} preferPackImage />;
 }
 
 function MarketEmojiBrowser({
@@ -487,8 +480,9 @@ function MarketEmojiBrowser({
   embedded = false,
   embeddedSearch,
   composerAdd,
+  canDownload,
   preferPackImage,
-}: MarketEmojiBrowserProps & { preferPackImage: boolean }): ReactElement {
+}: MarketEmojiBrowserProps & { canDownload: boolean; preferPackImage: boolean }): ReactElement {
   const utils = trpc.useUtils();
   const { data: installedCatalogVersion } = trpc.bootstrap.enhancementPacks.useQuery(undefined, {
     select: ({ packs }) =>
@@ -553,11 +547,16 @@ function MarketEmojiBrowser({
     selected: selection.selectedIds,
     onChange: selection.setSelectedIds,
     anchorRef: selection.anchorRef,
-    enabled: !composerAdd && selection.selectionMode,
+    enabled: canDownload && !composerAdd && selection.selectionMode,
     disabled: downloading,
-    onStart: () => selection.setSelectionMode(true),
+    onStart: () => {
+      if (canDownload) selection.setSelectionMode(true);
+    },
     onExit: () => selection.setSelectionMode(false),
   });
+  useEffect(() => {
+    if (!canDownload && selection.selectionMode) selection.setSelectionMode(false);
+  }, [canDownload, selection]);
   async function download(packs: { id: string; name: string }[], intent?: ExportSavePolicy) {
     if (pending.current || !packs.length || packs.length > MARKET_DOWNLOAD_MAX_PACKS) return;
     const targets = packs.map((pack) => ({ ...pack }));
@@ -736,7 +735,7 @@ function MarketEmojiBrowser({
     ) : (
       <NumericText>{`共 ${total.toLocaleString('en-US')} 套${query || feeSel.size || latest ? '（已过滤）' : ''}`}</NumericText>
     );
-  const selectionTools = !composerAdd && (
+  const selectionTools = !composerAdd && canDownload && (
     <DirectoryToolbar
       searchEnabled={!embeddedSearch}
       noun="表情包"
@@ -862,7 +861,7 @@ function MarketEmojiBrowser({
               </div>
             ) : null}
           </div>
-          {!composerAdd && selection.selectionMode ? (
+          {canDownload && !composerAdd && selection.selectionMode ? (
             <div ref={observeCompactToolbar} className="weq-market-selection-actions">
               <span>
                 <span className="weq-number weq-number-inherit">{selection.selectedIds.size}</span>{' '}
@@ -929,11 +928,13 @@ function MarketEmojiBrowser({
                       key={entry.id}
                       entry={entry}
                       selected={
-                        !composerAdd && selection.selectionMode
+                        canDownload && !composerAdd && selection.selectionMode
                           ? selection.selectedIds.has(entry.id)
                           : selectedId === entry.id
                       }
-                      selectionProps={composerAdd ? undefined : packMulti.itemProps(entry.id)}
+                      selectionProps={
+                        canDownload && !composerAdd ? packMulti.itemProps(entry.id) : undefined
+                      }
                       composerAdd={composerAdd}
                       preferPackImage={preferPackImage}
                       onSelect={() => setSelectedId(entry.id)}
@@ -963,6 +964,7 @@ function MarketEmojiBrowser({
               }
               description={entries.find((entry) => entry.id === selectedId)?.mark ?? ''}
               busy={!composerAdd && (downloading || save.picking || save.settings.isLoading)}
+              canDownload={canDownload}
               onDownload={download}
               composerAdd={composerAdd}
               preferPackImage={preferPackImage}

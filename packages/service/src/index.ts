@@ -1532,8 +1532,13 @@ export { OperationError } from './common/operation_error';
 export type { Logger, LoggerContext, LogLevel } from './common/logger';
 export { getHost, setHost, tryGetHost, withHost } from './common/host';
 export {
+  DEVELOPMENT_DRESS_FLAG,
+  canEnableDevelopmentDressTools,
+  configureDevelopmentDressTools,
   developmentDressToolsEnabled,
+  dismissDevelopmentDressCliFlag,
   requireDevelopmentDressTools,
+  resolveDevelopmentDressTools,
 } from './common/development_dress';
 export type {
   AppAutostartStatus,

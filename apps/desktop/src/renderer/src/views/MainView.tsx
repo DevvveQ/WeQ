@@ -3473,12 +3473,9 @@ function MainWorkspace(): ReactElement {
     captureMobileReturn,
   });
   const settingsOpen = shell.view === 'settings';
-  const dressUpOpen = developmentDressTools && shell.view === 'dressup';
+  const dressUpOpen = shell.view === 'dressup';
   const openShellPage = useStableCallback((page: 'settings' | 'dressup') => shell.openPage(page));
   const backShellPage = useStableCallback(() => shell.backPage(defaultMainView));
-  useEffect(() => {
-    if (!developmentDressTools && shell.view === 'dressup') shell.switchView(defaultMainView);
-  }, [developmentDressTools, shell, defaultMainView]);
   useEffect(() => {
     if (!showHome && shell.view === 'home') shell.switchView('messages');
   }, [showHome, shell]);
@@ -9774,7 +9771,8 @@ function MainWorkspace(): ReactElement {
     const settings = utils.bootstrap.getSettings.getData();
     if (settings?.showMessageFont === false) return;
     const fontSize = settings?.composerFont?.size;
-    if (target.peerType === 'group' && fontSize === 'mixed') return 'configured';
+    if (target.peerType === 'group' && developmentDressTools && fontSize === 'mixed')
+      return 'configured';
     if (target.peerType === 'group' && developmentDressTools) {
       const choice = settings?.composerFont?.choice;
       if (typeof choice === 'number') {
@@ -13463,7 +13461,6 @@ function MainWorkspace(): ReactElement {
       leaveTransientPage();
       openAnnouncements();
     } else if (target.kind === 'dressup') {
-      if (!developmentDressTools) return;
       if (shell.view === 'messages') flushAllDirtyDrafts();
       setDressUpTarget(target.dressKind ? { kind: target.dressKind, revision: Date.now() } : null);
       shell.openPage('dressup');

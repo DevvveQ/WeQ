@@ -197,7 +197,9 @@ import { activeQqDataRoots, applyNativeQqReadOnly } from '../qq_output_path';
 import type { VoiceTagDisplay } from '../transcribe/tags';
 import { onlineTranscriber } from '../online_transcribe';
 import {
+  configureDevelopmentDressTools,
   developmentDressToolsEnabled,
+  requireDevelopmentDressTools,
   type IntentLocalEnginePort,
   type OnlineCredentialIssue,
 } from '@weq/service';
@@ -2157,6 +2159,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
     logger.warn('QQ 能力档位迁移未保存，下次启动时重试', logErrorContext(error));
   }
   configureQqDatabaseReadOnly(() => userConfig.getSetting('qqCapabilityMode') === 'read-only');
+  configureDevelopmentDressTools(() => userConfig.getSetting('dressToolsEnabled'));
   configureQqFileWriteRoots(() => activeQqDataRoots(platform, userConfig, state.cached));
   if (qqDatabaseReadOnly()) {
     try {
@@ -3445,9 +3448,18 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             },
             // 商城表情批量下载：桥接 EmojiService 的解密链（详情 / 密钥 / 解密图片路径）。
             marketpack: {
-              getPackDetail: (id) => emojiService.getMarketPackDetail(id),
-              getPackKey: (id) => emojiService.getMarketPackKey(id),
-              getPackImagePath: (id, hash, key) => emojiService.getMarketPackImage(id, hash, key),
+              getPackDetail: (id) => {
+                requireDevelopmentDressTools();
+                return emojiService.getMarketPackDetail(id);
+              },
+              getPackKey: (id) => {
+                requireDevelopmentDressTools();
+                return emojiService.getMarketPackKey(id);
+              },
+              getPackImagePath: (id, hash, key) => {
+                requireDevelopmentDressTools();
+                return emojiService.getMarketPackImage(id, hash, key);
+              },
             },
             // 导出表情包：桥接 EmojiService（收藏表）+ 平台表情目录（本地扫描）+
             // 通用流式下载（CDN 补全缺失的原图）。两条来源策略在 service 层区分。
@@ -3687,7 +3699,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           },
           () => emojiService.listSystemFaces(),
           (identity) => overviewStatistics()?.send(exportConfigId, identity),
-          () => (userConfig.getSetting('composerFont').size === 'mixed' ? 'mixed' : 'none'),
+          () =>
+            developmentDressToolsEnabled() && userConfig.getSetting('composerFont').size === 'mixed'
+              ? 'mixed'
+              : 'none',
           (token, name, size, path) =>
             favoriteImportFiles.rememberSentFile(token, name, size, path),
           (entry) => gapHistory.retainSentFile(entry),
@@ -4976,7 +4991,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           },
           () => emojiService.listSystemFaces(),
           undefined,
-          () => (userConfig.getSetting('composerFont').size === 'mixed' ? 'mixed' : 'none'),
+          () =>
+            developmentDressToolsEnabled() && userConfig.getSetting('composerFont').size === 'mixed'
+              ? 'mixed'
+              : 'none',
           (token, name, size, path) =>
             favoriteImportFiles.rememberSentFile(token, name, size, path),
           (entry) => gapHistory.retainSentFile(entry),

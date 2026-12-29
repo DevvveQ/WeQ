@@ -110,6 +110,10 @@ describe('feature_search', () => {
       });
       expect(searchAppEntries('商城表情').map((entry) => entry.target)).toEqual([
         {
+          kind: 'dressup',
+          dressKind: 'emoji',
+        },
+        {
           kind: 'setting',
           section: 'chat-interaction',
           settingId: 'sticker-click-wide',
@@ -122,12 +126,7 @@ describe('feature_search', () => {
           item: '窄屏点击收藏与商城表情',
         },
       ]);
-      expect(searchAppEntries('商城表情', true)[0]?.target).toEqual({
-        kind: 'dressup',
-        dressKind: 'emoji',
-      });
-      expect(searchAppEntries('通话背景')).toEqual([]);
-      expect(searchAppEntries('通话背景', true)[0]?.target).toEqual({
+      expect(searchAppEntries('通话背景')[0]?.target).toEqual({
         kind: 'dressup',
         dressKind: 'callbg',
       });

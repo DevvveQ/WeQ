@@ -21,7 +21,6 @@ import { useWorkspaceMainPageOpen } from '../../components/WorkspacePages.shared
 import { preloadWorkspace } from '../../components/lazyWorkspaces.shared';
 import { ReminderCount, ReminderDot } from '../../components/ReminderBadge';
 import { useWorkspaceSettingsBadge } from '../../hooks/useWorkspaceEntryBadges';
-import { useDevelopmentDressTools } from '../../hooks/useDevelopmentDressTools';
 import { APP_NAVIGATION, activateNavigation, navigationEntries } from '../../lib/appNavigation';
 
 const QZONE_STAR_PATH =
@@ -153,7 +152,6 @@ export function AppRail({
   const activeView = view;
   const reselectMessages =
     activeView === 'messages' && !mainPageOpen ? onMessageBadgeClick : undefined;
-  const developmentDressTools = useDevelopmentDressTools();
   const settingsBadge = useWorkspaceSettingsBadge();
   const settingsButton = (mobile = false) => (
     <button
@@ -278,102 +276,100 @@ export function AppRail({
           aria-label="主导航"
           onMouseDown={(event) => event.stopPropagation()}
         >
-          {navigationEntries('rail', developmentDressTools).map(
-            ({ id, label, icon: Icon, target, workspace }) => {
-              if (id === 'settings') return <Fragment key={id}>{settingsButton(true)}</Fragment>;
-              const Glyph = yunli && railGlyphs[id];
-              const weight = activeView === id ? 'fill' : 'regular';
-              const button = (
-                <button
-                  key={id}
-                  type="button"
-                  className={cn(
-                    railButtonClass(activeView === id),
-                    'rail-tab',
-                    `rail-tab-${id === 'collections' ? 'collection' : id}`,
-                    id === 'tools' && 'rail-mobile-tool',
-                    id === 'tools' && !showTools && 'rail-desktop-hidden',
+          {navigationEntries('rail').map(({ id, label, icon: Icon, target, workspace }) => {
+            if (id === 'settings') return <Fragment key={id}>{settingsButton(true)}</Fragment>;
+            const Glyph = yunli && railGlyphs[id];
+            const weight = activeView === id ? 'fill' : 'regular';
+            const button = (
+              <button
+                key={id}
+                type="button"
+                className={cn(
+                  railButtonClass(activeView === id),
+                  'rail-tab',
+                  `rail-tab-${id === 'collections' ? 'collection' : id}`,
+                  id === 'tools' && 'rail-mobile-tool',
+                  id === 'tools' && !showTools && 'rail-desktop-hidden',
+                )}
+                title={label}
+                aria-label={label}
+                aria-current={activeView === id ? 'page' : undefined}
+                onPointerEnter={() => {
+                  if (workspace) preloadWorkspace(workspace);
+                }}
+                onFocus={() => {
+                  if (workspace) preloadWorkspace(workspace);
+                }}
+                onClick={() => {
+                  if (id === 'messages') return selectMessages();
+                  setProfileOpen(false);
+                  activateNavigation(target, {
+                    onViewChange: selectView,
+                    onOpenCollection,
+                    onOpenDressUp,
+                    onOpenSettings,
+                    onOpenTool: () => {},
+                    onOpenNotice: () => {},
+                  });
+                }}
+              >
+                <span className="rail-tab-icon">
+                  {Glyph ? (
+                    <Glyph size={24} weight={weight} data-rail-weight={weight} aria-hidden />
+                  ) : id === 'qzone' ? (
+                    <QzoneRailIcon size={22} weight="regular" strokeWidth={1.75} aria-hidden />
+                  ) : (
+                    <Icon size={yunli ? 24 : 22} strokeWidth={1.5} aria-hidden />
                   )}
-                  title={label}
-                  aria-label={label}
-                  aria-current={activeView === id ? 'page' : undefined}
-                  onPointerEnter={() => {
-                    if (workspace) preloadWorkspace(workspace);
-                  }}
-                  onFocus={() => {
-                    if (workspace) preloadWorkspace(workspace);
-                  }}
-                  onClick={() => {
-                    if (id === 'messages') return selectMessages();
-                    setProfileOpen(false);
-                    activateNavigation(target, {
-                      onViewChange: selectView,
-                      onOpenCollection,
-                      onOpenDressUp,
-                      onOpenSettings,
-                      onOpenTool: () => {},
-                      onOpenNotice: () => {},
-                    });
-                  }}
-                >
-                  <span className="rail-tab-icon">
-                    {Glyph ? (
-                      <Glyph size={24} weight={weight} data-rail-weight={weight} aria-hidden />
-                    ) : id === 'qzone' ? (
-                      <QzoneRailIcon size={22} weight="regular" strokeWidth={1.75} aria-hidden />
-                    ) : (
-                      <Icon size={yunli ? 24 : 22} strokeWidth={1.5} aria-hidden />
-                    )}
-                  </span>
-                  <span className="rail-label">{label}</span>
-                  {id === 'contacts' && contactBadgeCount > 0 && (
-                    <ReminderDot
-                      overlay
-                      className="rail-badge rail-badge-dot"
-                      role="status"
-                      aria-label="有新的好友或群通知"
-                    />
-                  )}
-                  {id === 'mail' && mailBadgeCount > 0 && (
-                    <ReminderCount
-                      count={mailBadgeCount}
-                      overlay
-                      className="rail-badge rail-badge-mail"
-                      role="status"
-                      aria-label={`${mailBadgeCount} 封未读邮件`}
-                      title={`${mailBadgeCount} 封未读邮件`}
-                    />
-                  )}
-                  {id === 'mail' && mailBadgeCount === 0 && mailBadgePending && (
-                    <ReminderDot
-                      overlay
-                      className="rail-badge rail-badge-dot"
-                      role="status"
-                      aria-label="有新邮件"
-                    />
-                  )}
-                </button>
-              );
-              return id === 'messages' ? (
-                <div key={id} className="rail-message-entry">
-                  {button}
-                  {messageBadgeCount > 0 && (
-                    <ReminderCount
-                      as="button"
-                      count={messageBadgeCount}
-                      overlay
-                      className="rail-badge rail-message-badge"
-                      title={reselectMessages ? messageBadgeActionLabel : label}
-                      aria-label={`${reselectMessages ? messageBadgeActionLabel : label}，共 ${messageBadgeCount} 条未读消息`}
-                      onClick={selectMessages}
-                    />
-                  )}
-                </div>
-              ) : (
-                <Fragment key={id}>{button}</Fragment>
-              );
-            },
-          )}
+                </span>
+                <span className="rail-label">{label}</span>
+                {id === 'contacts' && contactBadgeCount > 0 && (
+                  <ReminderDot
+                    overlay
+                    className="rail-badge rail-badge-dot"
+                    role="status"
+                    aria-label="有新的好友或群通知"
+                  />
+                )}
+                {id === 'mail' && mailBadgeCount > 0 && (
+                  <ReminderCount
+                    count={mailBadgeCount}
+                    overlay
+                    className="rail-badge rail-badge-mail"
+                    role="status"
+                    aria-label={`${mailBadgeCount} 封未读邮件`}
+                    title={`${mailBadgeCount} 封未读邮件`}
+                  />
+                )}
+                {id === 'mail' && mailBadgeCount === 0 && mailBadgePending && (
+                  <ReminderDot
+                    overlay
+                    className="rail-badge rail-badge-dot"
+                    role="status"
+                    aria-label="有新邮件"
+                  />
+                )}
+              </button>
+            );
+            return id === 'messages' ? (
+              <div key={id} className="rail-message-entry">
+                {button}
+                {messageBadgeCount > 0 && (
+                  <ReminderCount
+                    as="button"
+                    count={messageBadgeCount}
+                    overlay
+                    className="rail-badge rail-message-badge"
+                    title={reselectMessages ? messageBadgeActionLabel : label}
+                    aria-label={`${reselectMessages ? messageBadgeActionLabel : label}，共 ${messageBadgeCount} 条未读消息`}
+                    onClick={selectMessages}
+                  />
+                )}
+              </div>
+            ) : (
+              <Fragment key={id}>{button}</Fragment>
+            );
+          })}
         </nav>
       </div>
       <div className={cn('rail-footer')}>

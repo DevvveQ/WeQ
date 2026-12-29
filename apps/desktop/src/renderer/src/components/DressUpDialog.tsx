@@ -353,15 +353,22 @@ export function DressUpDialog({
   const [selecting, setSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
   function setSelectionMode(enabled: boolean) {
+    if (enabled && !developmentDressTools) return;
     setSelecting(enabled);
     if (!enabled) setSelectedIds(new Set());
   }
+  useEffect(() => {
+    if (!developmentDressTools) {
+      setSelecting(false);
+      setSelectedIds(new Set());
+    }
+  }, [developmentDressTools]);
   function setKind(next: DressKind) {
     if (next === kind) return;
     setSelectionMode(false);
     setSelectedKind(next);
   }
-  const kind = developmentDressTools ? (explicitKind.current ?? selectedKind) : 'background';
+  const kind = explicitKind.current ?? selectedKind;
   const { panel: dressPanel } = useTabPanelMotion(kind);
   const [mallBrowsing, setMallBrowsing] = usePageState('dress-up:mall', {}, mallBrowseSchema);
   const [emojiDraft, setEmojiDraft] = usePageState('dress-up:emoji-draft', '', pageValue.string);
@@ -807,7 +814,7 @@ export function DressUpDialog({
     ids: downloadIds,
     selected: selectedIds,
     onChange: setSelectedIds,
-    enabled: isMall && selecting,
+    enabled: developmentDressTools && isMall && selecting,
     onStart: () => setSelectionMode(true),
     onExit: () => setSelectionMode(false),
   });
@@ -892,21 +899,23 @@ export function DressUpDialog({
               )}
               <span>{isActive ? '使用中' : busy ? '装扮中' : '使用'}</span>
             </button>
-            <button
-              type="button"
-              className="weq-dress-save"
-              title="创建下载任务"
-              aria-label={`下载 ${name}`}
-              disabled={applying || download.disabled || !target}
-              onClick={() => target && void download.run(mallKind, [target], key)}
-            >
-              {downloading ? (
-                <Loader2 size={14} className="weq-dress-spin" />
-              ) : (
-                <Download size={14} />
-              )}
-              <ToolbarLabel>下载</ToolbarLabel>
-            </button>
+            {developmentDressTools ? (
+              <button
+                type="button"
+                className="weq-dress-save"
+                title="创建下载任务"
+                aria-label={`下载 ${name}`}
+                disabled={applying || download.disabled || !target}
+                onClick={() => target && void download.run(mallKind, [target], key)}
+              >
+                {downloading ? (
+                  <Loader2 size={14} className="weq-dress-spin" />
+                ) : (
+                  <Download size={14} />
+                )}
+                <ToolbarLabel>下载</ToolbarLabel>
+              </button>
+            ) : null}
           </div>
         )}
       </div>
@@ -1392,7 +1401,7 @@ export function DressUpDialog({
           </div>
 
           <div className="weq-dress-kinds" role="tablist" aria-label="装扮类别">
-            {KINDS.filter((k) => developmentDressTools || k.id === 'background').map((k) => (
+            {KINDS.map((k) => (
               <button
                 key={k.id}
                 type="button"
@@ -1453,17 +1462,19 @@ export function DressUpDialog({
                 </button>
               </div>
               <div className="weq-dress-toolbar-controls">
-                <DirectoryToolbar
-                  searchEnabled={false}
-                  noun="装扮"
-                  query=""
-                  onQuery={() => {}}
-                  selecting={selecting}
-                  onSelecting={setSelectionMode}
-                  count={selectedDownloads.length}
-                  allSelected={allSelected}
-                  onSelectAll={() => setSelectedIds(new Set(allSelected ? [] : downloadIds))}
-                />
+                {developmentDressTools ? (
+                  <DirectoryToolbar
+                    searchEnabled={false}
+                    noun="装扮"
+                    query=""
+                    onQuery={() => {}}
+                    selecting={selecting}
+                    onSelecting={setSelectionMode}
+                    count={selectedDownloads.length}
+                    allSelected={allSelected}
+                    onSelectAll={() => setSelectedIds(new Set(allSelected ? [] : downloadIds))}
+                  />
+                ) : null}
                 <DressSearchForm
                   label={mineOnly ? '搜索已装装扮' : '搜索装扮'}
                   placeholder="搜索名称或 ID"
@@ -1473,7 +1484,7 @@ export function DressUpDialog({
                   maxLength={50}
                 />
               </div>
-              {selecting ? (
+              {developmentDressTools && selecting ? (
                 <button
                   title="下载选中"
                   type="button"

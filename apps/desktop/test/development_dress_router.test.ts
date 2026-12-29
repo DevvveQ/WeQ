@@ -1,7 +1,12 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AccountConfig, HostBridge, UserConfig } from '@weq/service';
-import { DEVELOPMENT_DRESS_FLAG } from '../../../packages/service/src/common/development_dress';
+import {
+  DEVELOPMENT_DRESS_FLAG,
+  configureDevelopmentDressTools,
+  dismissDevelopmentDressCliFlag,
+} from '../../../packages/service/src/common/development_dress';
+import { bootstrapRouter } from '../src/main/ipc/routers/bootstrap';
 import { dressupRouter } from '../src/main/ipc/routers/dressup';
 import { emojiPanelRouter } from '../src/main/ipc/routers/emoji_panel';
 import { marketEmojiRouter } from '../src/main/ipc/routers/market_emoji';
@@ -22,6 +27,10 @@ const state = vi.hoisted(() => ({
     backgroundOpacity: 0.7,
   },
   active: vi.fn(),
+  scope: vi.fn(),
+  installBubble: vi.fn(async () => ({ itemId: 11 })),
+  installFont: vi.fn(async () => ({ itemId: 22 })),
+  installWidget: vi.fn(async () => ({ itemId: 33 })),
   homeDress: undefined as AccountConfig['homeDress'],
   online: false,
   bubble: vi.fn(() => ({ itemId: 99 })),
@@ -33,6 +42,7 @@ const state = vi.hoisted(() => ({
   key: vi.fn(async () => ({ key: 'synthetic-key' })),
   start: vi.fn(),
   userConfig: {} as UserConfig,
+  dressToolsEnabled: false,
 }));
 vi.mock('../src/main/context/app_context', () => {
   const services = {
@@ -55,7 +65,11 @@ vi.mock('../src/main/context/app_context', () => {
       fetchBubble: state.fetchBubble,
       fetchFont: state.fetchFont,
       resolvePendantAnimation: state.resolvePendantAnimation,
+      installBubble: state.installBubble,
+      installFont: state.installFont,
+      installWidget: state.installWidget,
       setActive: state.active,
+      setScope: state.scope,
     },
     webQuery: { searchDress: state.searchDress },
     msgDecoration: { resolve: state.resolve },
@@ -94,9 +108,32 @@ vi.mock('../src/main/context/app_context', () => {
           write: (patch: Partial<UserConfig>) => {
             state.userConfig = { ...state.userConfig, ...patch };
           },
+          getSetting: (key: string) =>
+            key === 'dressToolsEnabled' ? state.dressToolsEnabled : undefined,
+          setSettings: (patch: Record<string, unknown>) => {
+            if (typeof patch.dressToolsEnabled === 'boolean')
+              state.dressToolsEnabled = patch.dressToolsEnabled;
+            return { dressToolsEnabled: state.dressToolsEnabled };
+          },
         },
       },
     }),
+    requireBootstrap: () => ({
+      userConfig: {
+        getSetting: (key: string) =>
+          key === 'dressToolsEnabled' ? state.dressToolsEnabled : undefined,
+        getSharedPreference: () => ({ installedFonts: [8915] }),
+        setSettings: (patch: Record<string, unknown>) => {
+          if (typeof patch.dressToolsEnabled === 'boolean')
+            state.dressToolsEnabled = patch.dressToolsEnabled;
+          return {
+            dressToolsEnabled: state.dressToolsEnabled,
+            composerFont: patch.composerFont ?? { choice: 'default', size: 'none' },
+          };
+        },
+      },
+    }),
+    accountEventBus: { emit: vi.fn(), on: vi.fn(), off: vi.fn() },
   };
 });
 const argv = process.argv;
@@ -105,46 +142,64 @@ beforeEach(() => {
   state.homeDress = undefined;
   state.online = false;
   state.userConfig = {};
+  state.dressToolsEnabled = false;
+  configureDevelopmentDressTools(() => state.dressToolsEnabled);
+  dismissDevelopmentDressCliFlag(false);
   vi.stubEnv('NODE_ENV', 'development');
   process.argv = [...argv, DEVELOPMENT_DRESS_FLAG];
 });
 afterEach(() => {
   process.argv = argv;
+  configureDevelopmentDressTools(null);
+  dismissDevelopmentDressCliFlag(false);
   setMarketCatalogReader(() => null);
   vi.unstubAllEnvs();
 });
 function callers(packaged: boolean) {
   const host = { isPackaged: () => packaged } as HostBridge;
   return {
+    bootstrap: bootstrapRouter.createCaller({ host }),
     dress: dressupRouter.createCaller({ host }),
     market: marketEmojiRouter.createCaller({ host }),
     emojiPanel: emojiPanelRouter.createCaller({ host }),
   };
 }
 
-it('正式宿主即使带开发参数也拒绝装扮商城、安装、覆盖和素材保存', async () => {
+it('正式宿主未启用高级装扮工具时，放开本地换肤与目录浏览，仅拒绝下载、密钥与群字体工具', async () => {
   const { dress, market } = callers(true);
-  const operations = [
-    () => dress.rank({ kind: 'bubble' }),
-    () => dress.search({ kind: 'font', keyword: 'synthetic' }),
-    () => dress.search({ kind: 'font', keyword: '#59500' }),
-    () => dress.installBubble({ itemId: 11 }),
-    () => dress.installFont({ itemId: 22 }),
-    () => dress.installWidget({ itemId: 33 }),
-    () => dress.setActive({ kind: 'bubble', itemId: 11 }),
-    () => dress.setScope({ scope: 'all' }),
-    () => dress.setCallBackground({ itemId: 44 }),
+  setMarketCatalogReader(() => ({
+    version: 'fixture',
+    entries: [{ id: '123', name: '商城表情包', mark: '', feeType: 'free' }],
+  }));
+
+  // 本地换肤与只读目录在普通模式可用
+  expect((await dress.rank({ kind: 'bubble' })).items.length).toBeGreaterThan(0);
+  await dress.installBubble({ itemId: 11 });
+  await dress.installFont({ itemId: 22 });
+  await dress.installWidget({ itemId: 33 });
+  await dress.setActive({ kind: 'bubble', itemId: 11 });
+  await dress.setScope({ scope: 'all' });
+  await dress.setCallBackground({ itemId: 44 });
+  expect((await market.searchCatalog({ keyword: '商城' })).entries).toHaveLength(1);
+  expect(state.active).toHaveBeenCalledWith('bubble', 11);
+
+  // 下载、显式密钥查询与群字体移除受开关保护
+  const blocked = [
+    () => dress.removeComposerFont({ itemId: 22 }),
     () => dress.saveMsgDecoration({ bubbleId: 11 }),
+    () =>
+      dress.download({
+        kind: 'bubble',
+        items: [{ itemId: 11, name: 'synthetic' }],
+      }),
     () => market.getPackKey({ packId: '123', timestamp: 123456 }),
-    () => market.searchCatalog({ keyword: 'synthetic' }),
     () => market.downloadPackToLocal({ packId: '123' }),
     () => market.startDownload({ packs: [{ id: '123', name: 'synthetic' }] }),
     () => market.downloadImage({ packId: '123', hash: 'abcdef123456', name: 'synthetic' }),
   ];
-  for (const operation of operations) await expect(operation()).rejects.toThrow('未启用');
+  for (const operation of blocked) await expect(operation()).rejects.toThrow('未启用');
   expect(state.key).not.toHaveBeenCalled();
   expect(state.start).not.toHaveBeenCalled();
-  expect(state.active).not.toHaveBeenCalled();
 });
 
 it('离线精确查找装扮 ID，也能解析榜单外素材，但不启用装扮', async () => {
@@ -230,17 +285,16 @@ it('普通模式可查目录、删除 QQ 来源的表情包并重新添加到输
   expect(state.userConfig.composerMarketPacks).toEqual([]);
 });
 
-it('普通模式保留消息装扮与背景读取，只屏蔽任意覆盖且不改写原配置', async () => {
+it('普通模式保留已生效的本地装扮与背景状态，不再强制清零', async () => {
   const { dress } = callers(true);
   const result = await dress.getState();
   expect(result.manifest).toMatchObject({
-    activeBubble: 0,
-    activeFont: 0,
-    activeWidget: 0,
+    activeBubble: 11,
+    activeFont: 22,
+    activeWidget: 33,
     background: 'custom',
     backgroundOpacity: 0.7,
   });
-  expect(state.manifest.activeBubble).toBe(11);
   expect(await dress.resolveMsgDecoration({ bubbleId: 99, localOnly: true })).toEqual({
     bubble: { itemId: 99 },
     font: null,
@@ -249,7 +303,17 @@ it('普通模式保留消息装扮与背景读取，只屏蔽任意覆盖且不�
   expect(state.resolve).not.toHaveBeenCalled();
 });
 
-it('开发宿主必须再携带参数；开启后保留原覆盖与密钥工具', async () => {
+it('本机配置为 true 时正式版也放行密钥工具，关闭后立即拦截', async () => {
+  const { market } = callers(true);
+  await expect(market.getPackKey({ packId: '123' })).rejects.toThrow('未启用');
+  state.dressToolsEnabled = true;
+  expect(await market.getPackKey({ packId: '123' })).toEqual({ key: 'synthetic-key' });
+  expect(state.key).toHaveBeenCalledWith('123', undefined);
+  state.dressToolsEnabled = false;
+  await expect(market.getPackKey({ packId: '123' })).rejects.toThrow('未启用');
+});
+
+it('开发宿主携带参数开启密钥工具，未携带且未配置时拦截', async () => {
   const { dress, market } = callers(false);
   process.argv = argv;
   await expect(market.getPackKey({ packId: '123' })).rejects.toThrow('未启用');
@@ -277,4 +341,60 @@ it('未取得 QQ 装扮快照时仍可用目录里的通话背景', async () => 
     callBgUrl: '',
     callBgVideoUrl: '',
   });
+});
+
+it('聚合开关在正式版只能关不能开，且同时拦截群聊任意字体与大小字', async () => {
+  const { bootstrap } = callers(true);
+  expect(await bootstrap.getDevelopmentFeatures()).toMatchObject({
+    dressTools: false,
+    dressToolsCanEnable: false,
+  });
+  await expect(bootstrap.setDressToolsEnabled({ enabled: true })).rejects.toThrow(
+    '正式版不支持开启',
+  );
+  await expect(bootstrap.setComposerFont({ choice: 8915 })).rejects.toThrow('未启用');
+  await expect(bootstrap.setComposerFont({ size: 'mixed' })).rejects.toThrow('未启用');
+
+  // 本机配置已开启时，正式版放行并允许通过接口关闭
+  state.dressToolsEnabled = true;
+  expect(await bootstrap.getDevelopmentFeatures()).toMatchObject({
+    dressTools: true,
+    dressToolsCanEnable: false,
+  });
+  expect(await bootstrap.setComposerFont({ size: 'mixed' })).toMatchObject({ size: 'mixed' });
+  expect(await bootstrap.setComposerFont({ choice: 8915 })).toMatchObject({ choice: 8915 });
+  expect(await bootstrap.setDressToolsEnabled({ enabled: false })).toMatchObject({
+    enabled: false,
+    dressTools: false,
+    dressToolsCanEnable: false,
+  });
+  await expect(bootstrap.setComposerFont({ size: 'mixed' })).rejects.toThrow('未启用');
+});
+
+it('开发态可自由开关高级装扮工具，显式关闭后会立即覆盖开发启动参数', async () => {
+  const { bootstrap } = callers(false);
+  expect(await bootstrap.getDevelopmentFeatures()).toMatchObject({
+    dressTools: true,
+    dressToolsCanEnable: true,
+  });
+  expect(await bootstrap.setDressToolsEnabled({ enabled: false })).toMatchObject({
+    enabled: false,
+    dressTools: false,
+    dressToolsCanEnable: true,
+  });
+  expect(await bootstrap.setDressToolsEnabled({ enabled: true })).toMatchObject({
+    enabled: true,
+    dressTools: true,
+    dressToolsCanEnable: true,
+  });
+
+  const remoteBootstrap = bootstrapRouter.createCaller({
+    host: { isPackaged: () => false, remoteClient: true } as HostBridge,
+  });
+  expect(await remoteBootstrap.getDevelopmentFeatures()).toMatchObject({
+    dressToolsCanEnable: false,
+  });
+  await expect(remoteBootstrap.setDressToolsEnabled({ enabled: false })).rejects.toThrow(
+    '远程客户端不支持修改',
+  );
 });

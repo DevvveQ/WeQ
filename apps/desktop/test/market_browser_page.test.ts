@@ -186,7 +186,7 @@ it('商城表情在页签内离线搜索和清空，切换页签保留独立关�
   }
 });
 
-it('普通模式的商城直达不挂载目录、不发起在线详情与密钥请求', async () => {
+it('普通模式可浏览商城表情目录与详情，但隐藏一键下载与多选批量下载', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   saveState.developmentTools = false;
   const search = vi.mocked(client.account.marketEmoji.searchCatalog.query);
@@ -194,10 +194,13 @@ it('普通模式的商城直达不挂载目录、不发起在线详情与密钥�
   const host = document.createElement('div');
   const root = createRoot(host);
   try {
-    await act(async () => root.render(h(MarketEmojiBrowserLightbox, { embedded: true })));
-    expect(host.textContent).toContain('商城表情浏览不可用');
-    expect(search).not.toHaveBeenCalled();
-    expect(host.querySelector('button[title="下载"]')).toBeNull();
+    await act(async () =>
+      root.render(h(MarketEmojiBrowserLightbox, { embedded: true, initialPackId: 'test-pack' })),
+    );
+    expect(search).toHaveBeenCalledOnce();
+    expect(host.querySelector('.weq-mface-lb-title')?.textContent).toBe('测试表情包');
+    expect(host.querySelector('.weq-emb-download')).toBeNull();
+    expect(host.querySelector('[aria-label="多选表情包"]')).toBeNull();
   } finally {
     saveState.developmentTools = true;
     act(() => root.unmount());

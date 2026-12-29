@@ -12,20 +12,14 @@ import {
 } from '../src/renderer/src/components/search/appSearchCatalog';
 
 describe('共用功能导航', () => {
-  it('装扮导航和搜索仅在显式开放开发工具时展示', () => {
+  it('装扮导航和搜索在默认普通模式下可见', () => {
     for (const surface of ['rail', 'mobile-more', 'search'] as const) {
       expect(navigationEntries(surface).some((entry) => entry.target.kind === 'dressup')).toBe(
-        false,
-      );
-      expect(
-        navigationEntries(surface, true).some((entry) => entry.target.kind === 'dressup'),
-      ).toBe(true);
-    }
-    for (const query of ['个性装扮', '商城表情', '聊天背景']) {
-      expect(searchAppEntries(query).some((entry) => entry.target.kind === 'dressup')).toBe(false);
-      expect(searchAppEntries(query, true).some((entry) => entry.target.kind === 'dressup')).toBe(
         true,
       );
+    }
+    for (const query of ['个性装扮', '商城表情', '聊天背景']) {
+      expect(searchAppEntries(query).some((entry) => entry.target.kind === 'dressup')).toBe(true);
     }
   });
   it('各导航位置使用同一份名称、图标、目标和预加载配置', () => {

@@ -62,6 +62,9 @@ function invalidateModelSettings(utils: SettingsUtils) {
 function invalidateSettingsChange(utils: SettingsUtils, change?: SettingsChange) {
   void utils.bootstrap.getSettings.invalidate();
   void utils.settingsReset.presetMatch.invalidate();
+  if (!change || change.fields.includes('dressToolsEnabled')) {
+    void utils.bootstrap.getDevelopmentFeatures.invalidate();
+  }
   if (
     !change ||
     change.fields.includes('qqCapabilityMode') ||
@@ -218,6 +221,7 @@ export function ClientStateSync() {
       snapshots.request();
       if (invalidate) {
         void utils.bootstrap.getSettings.invalidate();
+        void utils.bootstrap.getDevelopmentFeatures.invalidate();
         void utils.settingsReset.presetMatch.invalidate();
         invalidateModelSettings(utils);
       }

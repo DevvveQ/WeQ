@@ -1222,6 +1222,12 @@ export interface AppSettings {
    * 媒体只发 GCS。代价是所有流量都过腾讯服务器，延迟略高、且占用服务端带宽。
    */
   callDisableP2P: boolean;
+  /**
+   * 本机高级装扮工具开关（默认 `false`）：控制群聊任意字体与大小字、合并转发编辑装扮、
+   * 装扮与表情独立下载、显式密钥工具及高敏 MCP 工具。
+   * 仅存本机宿主配置，不写入跨端共享偏好、不随配置备份导入导出；正式版只允许关闭。
+   */
+  dressToolsEnabled: boolean;
 }
 
 /**
@@ -1532,6 +1538,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   callRecording: { mode: 'mixed', systemAudio: false, dir: null, udpTrace: false },
   // 默认允许 P2P 直连；禁用是排障开关，见 AppSettings.callDisableP2P。
   callDisableP2P: false,
+  dressToolsEnabled: false,
 };
 
 import {
@@ -2637,6 +2644,8 @@ export class UserConfigService {
       aiPrivacy: normalizeAiPrivacySettings(s?.aiPrivacy, d.aiPrivacy),
       callRecording: normalizeCallRecording(s?.callRecording, d.callRecording),
       callDisableP2P: typeof s?.callDisableP2P === 'boolean' ? s.callDisableP2P : d.callDisableP2P,
+      dressToolsEnabled:
+        typeof s?.dressToolsEnabled === 'boolean' ? s.dressToolsEnabled : d.dressToolsEnabled,
       linkPreview: {
         enabled: s?.linkPreview?.enabled ?? d.linkPreview.enabled,
         autoFetch: s?.linkPreview?.autoFetch ?? d.linkPreview.autoFetch,
@@ -2960,6 +2969,10 @@ export class UserConfigService {
       ),
       callDisableP2P:
         typeof patch.callDisableP2P === 'boolean' ? patch.callDisableP2P : current.callDisableP2P,
+      dressToolsEnabled:
+        typeof patch.dressToolsEnabled === 'boolean'
+          ? patch.dressToolsEnabled
+          : current.dressToolsEnabled,
       linkPreview: {
         enabled: patch.linkPreview?.enabled ?? current.linkPreview.enabled,
         autoFetch: patch.linkPreview?.autoFetch ?? current.linkPreview.autoFetch,

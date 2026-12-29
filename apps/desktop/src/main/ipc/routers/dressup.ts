@@ -17,11 +17,7 @@ import { withQqFileWrite } from '@weq/db';
  * 聊天背景与浮屏挂件则**一律离线可用**:QQ 同款背景的直链 bootstrap 时已存进 config,
  * 自定义背景是本地图片 / 视频,浮屏挂件是仓库里 bundle 的 Lottie。
  */
-import {
-  OperationError,
-  developmentDressToolsEnabled,
-  requireDevelopmentDressTools,
-} from '@weq/service';
+import { OperationError, requireDevelopmentDressTools } from '@weq/service';
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { pickedBrowserFiles } from '../../browser_files';
@@ -317,11 +313,7 @@ export const dressupRouter = router({
 
   getState: procedure.query(() => {
     const services = requireServices();
-    const savedManifest = services.dressInstall.read();
-    // 保留已装清单与用户选择，普通模式仅停止任意装扮覆盖，不删除缓存和配置。
-    const manifest = developmentDressToolsEnabled()
-      ? savedManifest
-      : { ...savedManifest, activeBubble: 0, activeFont: 0, activeWidget: 0 };
+    const manifest = services.dressInstall.read();
     const record = services.accountConfig.getRecord();
     return {
       qqOnline: qqOnline(services),
@@ -372,7 +364,6 @@ export const dressupRouter = router({
   rank: procedure
     .input(z.object({ kind: kindInput, pageIndex: z.number().int().min(1).optional() }))
     .query(async ({ input }) => {
-      requireDevelopmentDressTools();
       const services = requireServices();
       if (!STATIC_ONLY_KINDS.has(input.kind) && webQqOnline(services)) {
         try {
@@ -399,7 +390,6 @@ export const dressupRouter = router({
       }),
     )
     .query(async ({ input }) => {
-      requireDevelopmentDressTools();
       const services = requireServices();
       const idQuery = dressIdQuery(input.keyword);
       if (idQuery) {
@@ -435,7 +425,6 @@ export const dressupRouter = router({
       }),
     )
     .mutation(async ({ input }) => {
-      requireDevelopmentDressTools();
       const skin = await requireServices().dressInstall.installBubble(input.itemId, {
         name: input.name,
         previewUrl: input.previewUrl,
@@ -463,7 +452,6 @@ export const dressupRouter = router({
       }),
     )
     .mutation(async ({ input }) => {
-      requireDevelopmentDressTools();
       return requireServices().dressInstall.installFont(input.itemId, input.name, input.previewUrl);
     }),
 
@@ -495,7 +483,6 @@ export const dressupRouter = router({
       }),
     )
     .mutation(async ({ input }) => {
-      requireDevelopmentDressTools();
       return requireServices().dressInstall.installWidget(
         input.itemId,
         input.name,
@@ -513,7 +500,6 @@ export const dressupRouter = router({
       z.object({ kind: z.enum(['bubble', 'font', 'widget']), itemId: z.number().int().min(0) }),
     )
     .mutation(({ input }) => {
-      if (input.itemId) requireDevelopmentDressTools();
       return requireServices().dressInstall.setActive(input.kind, input.itemId);
     }),
 
@@ -526,7 +512,6 @@ export const dressupRouter = router({
       }),
     )
     .mutation(({ input }) => {
-      requireDevelopmentDressTools();
       const manifest = requireServices().dressInstall.setScope(input.scope, input.kind);
       emitAppearanceChanged();
       return manifest;
@@ -538,7 +523,6 @@ export const dressupRouter = router({
       const { slot, value } = input;
       const services = requireServices(input);
       if (slot === 'callbg') {
-        requireDevelopmentDressTools();
         if (input.kind !== 'c2c') throw new Error('通话背景适用于私聊');
       } else if (slot === 'background' && value && value !== 'off') {
         if (!services.accountConfig.getRecord()?.homeDress?.chatBgUrl)
@@ -631,7 +615,6 @@ export const dressupRouter = router({
       }),
     )
     .mutation(({ input }) => {
-      if (input.itemId) requireDevelopmentDressTools();
       const services = requireServices();
       const record = services.accountConfig.getRecord();
       if (!record) throw new Error('账号配置不可用，请重新打开账号');
