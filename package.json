@@ -30,6 +30,7 @@
     "format:check": "biome format .",
     "check": "biome check .",
     "test:export-schema": "node --test schemas/export/v1/contract.test.mjs",
+    "test:stress": "node --expose-gc stress/run.mjs",
     "ci:fast": "node scripts/ci-fast.mjs",
     "ci:local": "node scripts/ci-local.mjs",
     "prepare": "node scripts/install-git-hooks.mjs --if-possible --quiet",
