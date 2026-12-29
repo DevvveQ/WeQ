@@ -9444,9 +9444,6 @@ function ChatPaneContent({
                   ? (anchor) => onOpenGroupEssence(conversation, anchor)
                   : undefined
               }
-              onOpenLuckyWord={
-                onOpenGroupLuckyWord ? () => onOpenGroupLuckyWord(conversation) : undefined
-              }
               onOpenAlbums={onOpenGroupAlbums ? () => onOpenGroupAlbums(conversation) : undefined}
               onOpenFiles={onOpenGroupFiles ? () => onOpenGroupFiles(conversation) : undefined}
               onClose={mobileGroupInfoVisible ? closeMobileGroupInfo : undefined}

@@ -174,7 +174,7 @@ function buildShareOverlay(nick: string, avatar?: Buffer): string {
     }
   </style>
   <div class="weq-shot-share">${face}${name}</div>
-  <div class="weq-shot-sign">来自 WEQ - github.com/DevvveQ/WeQ</div>`;
+  <div class="weq-shot-sign">来自 WeQ - github.com/DevvveQ/WeQ</div>`;
 }
 
 const reportExportInput = z.object({

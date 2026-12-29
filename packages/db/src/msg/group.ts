@@ -1196,15 +1196,18 @@ export class GroupMsgDb {
   async *rawSentSpeechBatches(
     opts: { startTime?: number; endTime?: number; selfUin?: bigint; senderUid?: string } = {},
   ): AsyncGenerator<RawSentSpeechRow[]> {
-    const mine = opts.senderUid
-      ? { clause: `"40020" = ? AND "40020" != ''`, value: opts.senderUid as SqlValue }
-      : opts.selfUin !== undefined && opts.selfUin > 0n
-        ? { clause: `"40033" = ?`, value: opts.selfUin as SqlValue }
-        : null;
+    const hasSendType = await this.hasSendTypeColumn();
+    const mine = hasSendType
+      ? { clause: `"40013" IN (1, 2, 4, 5)`, params: [] as SqlValue[] }
+      : opts.senderUid
+        ? { clause: `"40020" = ? AND "40020" != ''`, params: [opts.senderUid as SqlValue] }
+        : opts.selfUin !== undefined && opts.selfUin > 0n
+          ? { clause: `"40033" = ?`, params: [opts.selfUin as SqlValue] }
+          : null;
     if (!mine) return;
 
     const conditions: string[] = [`"40050" > 0`, mine.clause, `length("40800") > 0`];
-    const params: SqlValue[] = [mine.value];
+    const params: SqlValue[] = [...mine.params];
     if (opts.startTime != null && opts.startTime > 0) {
       conditions.push(`"40050" >= ?`);
       params.push(BigInt(opts.startTime));
@@ -1427,22 +1430,8 @@ export class GroupMsgDb {
         if (batch.length === 0) return;
         for (const row of batch) pending.push(row);
         while (pending.length >= INTERACTION_FLUSH_ROWS) {
-          let cut = INTERACTION_FLUSH_ROWS;
-          // 尽量不在连续相同文本的复读回合中间切分；超出硬上限后强制冲刷保证内存安全。
-          if (cut < pending.length) {
-            const boundarySig = interactionVisibleText(pending[cut - 1]!.body);
-            if (boundarySig) {
-              while (
-                cut < pending.length &&
-                cut < INTERACTION_MAX_FLUSH_ROWS &&
-                interactionVisibleText(pending[cut]!.body) === boundarySig
-              ) {
-                cut += 1;
-              }
-            }
-          }
-          yield { groupCode, rows: pending.slice(0, cut) };
-          pending = pending.slice(cut);
+          yield { groupCode, rows: pending.slice(0, INTERACTION_FLUSH_ROWS) };
+          pending = pending.slice(INTERACTION_FLUSH_ROWS);
         }
       };
 
@@ -1725,7 +1714,7 @@ export class GroupMsgDb {
         const hit = await probeAtOrAfter(mid);
         if (!hit || hit.time <= 0) break;
         if (hit.time < startTime) left = hit.seq + 1n;
-        else right = hit.seq;
+        else right = mid;
       }
       loSeq = left > minSeq + seqPad ? left - seqPad : minSeq;
     }
@@ -1738,7 +1727,7 @@ export class GroupMsgDb {
         const hit = await probeAtOrAfter(mid);
         if (!hit || hit.time <= 0) break;
         if (hit.time < endTime) left = hit.seq + 1n;
-        else right = hit.seq;
+        else right = mid;
       }
       hiSeq = right + seqPad < maxSeq ? right + seqPad : maxSeq;
     }
@@ -2002,10 +1991,10 @@ export class GroupMsgDb {
       timeParams.push(BigInt(opts.endTime));
     }
 
-    const timeIndex =
-      timeConditions.length > 0
-        ? await this.qq.findIndexPrefix('group_msg_table', ['40050'])
-        : undefined;
+    const hasStartBound = opts.startTime != null && opts.startTime > 0;
+    const timeIndex = hasStartBound
+      ? await this.qq.findIndexPrefix('group_msg_table', ['40050'])
+      : undefined;
     const indexClause = timeIndex ? ` INDEXED BY "${timeIndex.replaceAll('"', '""')}"` : '';
     const mainWhere = timeConditions.length > 0 ? ` WHERE ${timeConditions.join(' AND ')}` : '';
 
@@ -2454,7 +2443,6 @@ const NATIVE_INTERACTION_MAX_ROWS = 1_000_000;
 const INTERACTION_SQL_BATCH_SIZE = 2000;
 const INTERACTION_MIN_SQL_BATCH_SIZE = 128;
 const INTERACTION_FLUSH_ROWS = 4096;
-const INTERACTION_MAX_FLUSH_ROWS = 8192;
 
 function isQueryExecutionTimeout(error: unknown): boolean {
   return error instanceof Error && error.message.includes('database_query_execution_timeout');
@@ -2478,16 +2466,6 @@ function buildConditionalBodyParams(
   if (startTime !== undefined) params.push(BigInt(startTime));
   if (endTime !== undefined) params.push(BigInt(endTime));
   return params;
-}
-
-function interactionVisibleText(body: Uint8Array): string {
-  let text = '';
-  for (const element of decodeBody(body)) {
-    if (element.kind === 'text' || element.kind === 'at') {
-      text += element.textContent ?? '';
-    }
-  }
-  return text.replace(/\s+/g, ' ').trim();
 }
 
 /** unix 秒所在周的周一 00:00:00+08:00（北京时间），给周序号整数 SQL 做固定锚点。 */

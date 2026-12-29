@@ -13,7 +13,6 @@ import {
   ListFilter,
   MoreHorizontal,
   Search,
-  Sparkles,
   RefreshCw,
   UserMinus,
   UserPlus,
@@ -255,7 +254,6 @@ export function GroupInfoPanel({
   onOpenAlbums,
   onOpenFiles,
   onOpenSign,
-  onOpenLuckyWord,
   activeFeature,
   onClose,
   onSidebarHoverChange,
@@ -327,8 +325,6 @@ export function GroupInfoPanel({
   onOpenAlbums?: (anchor: HTMLElement) => void;
   onOpenFiles?: (anchor: HTMLElement) => void;
   onOpenSign?: (anchor: HTMLElement) => void;
-  /** 群幸运字符：独立窗口，不需要锚点。 */
-  onOpenLuckyWord?: () => void;
   activeFeature?: GroupSidebarFeature;
   onClose?: () => void;
   /** 侧栏悬停时通知外层 .chat-pane 显隐切换把手，避免 :has(> .weq-group-sections:hover)。 */
@@ -688,9 +684,9 @@ export function GroupInfoPanel({
         </button>
       </section>
     ) : null;
-  // QQ 原生群内容拆开单行平铺（精华/相册/文件/打卡/幸运字符），不再收进「更多」，也不重复放「资料」。
+  // 群聊侧栏保留 4 个高频原生入口单行等宽平铺（精华/相册/文件/打卡）；低频「幸运字符」收纳进顶栏「工具」菜单并与顶栏徽标联动。
   const contentActions =
-    onOpenEssence || onOpenAlbums || onOpenFiles || onOpenSign || onOpenLuckyWord ? (
+    onOpenEssence || onOpenAlbums || onOpenFiles || onOpenSign ? (
       <nav className="weq-group-content-actions" aria-label="群内容">
         {onOpenEssence ? (
           <button
@@ -732,12 +728,6 @@ export function GroupInfoPanel({
           >
             <CalendarCheck size={17} aria-hidden />
             <span>打卡</span>
-          </button>
-        ) : null}
-        {onOpenLuckyWord ? (
-          <button type="button" onClick={() => onOpenLuckyWord()} title="群幸运字符">
-            <Sparkles size={17} aria-hidden />
-            <span>幸运字符</span>
           </button>
         ) : null}
       </nav>

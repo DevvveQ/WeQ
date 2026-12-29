@@ -6,7 +6,7 @@
  * 这里，避免三份拷贝慢慢跑偏。
  */
 import type { PageComputeCtx } from '../types';
-import { resolveContactDisplayName } from './contact-name';
+import { resolveContactDisplayName, resolveGroupDisplayName } from './contact-name';
 
 /** 被戳/被 @ 最多的人。名字已由 compute 解析为最终展示名。 */
 export type InteractionsPerson = {
@@ -76,7 +76,7 @@ export async function personWithName(
     uin: top.targetUin,
     name,
     groupCode: top.groupCode,
-    groupName: groupNameOf.get(top.groupCode) ?? top.groupCode,
+    groupName: resolveGroupDisplayName(groupNameOf.get(top.groupCode), top.groupCode),
     count: top.count,
   };
 }
@@ -88,7 +88,7 @@ export function groupTop(
   if (!top) return null;
   return {
     groupCode: top.groupCode,
-    groupName: groupNameOf.get(top.groupCode) ?? top.groupCode,
+    groupName: resolveGroupDisplayName(groupNameOf.get(top.groupCode), top.groupCode),
     count: top.count,
   };
 }
@@ -100,7 +100,7 @@ export function echoWithGroup(
   if (!top) return null;
   return {
     groupCode: top.groupCode,
-    groupName: groupNameOf.get(top.groupCode) ?? top.groupCode,
+    groupName: resolveGroupDisplayName(groupNameOf.get(top.groupCode), top.groupCode),
     count: top.count,
     text: top.text,
   };

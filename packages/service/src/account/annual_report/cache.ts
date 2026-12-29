@@ -202,6 +202,9 @@ export class AnnualReportCache {
   }
 
   clear(): void {
+    for (const entry of this.inFlight.values()) {
+      entry.controller.abort();
+    }
     this.pages.clear();
     this.inFlight.clear();
     this.availability.clear();

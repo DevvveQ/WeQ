@@ -62,9 +62,10 @@
 }
 
 .weq-group-sections > .weq-group-content-actions {
-  display: flex;
+  display: grid;
   flex: 0 0 auto;
-  align-items: stretch;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 2px;
   height: auto;
   margin: 0 8px;
@@ -72,7 +73,6 @@
 }
 
 .weq-group-sections > .weq-group-content-actions button {
-  flex: 1 0 auto;
   flex-direction: column;
   gap: 3px;
   min-height: 42px;
@@ -323,6 +323,7 @@ html[data-theme][data-component-style='yunli']:not(
   & > .weq-group-content-actions {
     flex: 0 0 auto;
     height: auto;
+    grid-auto-rows: 46px;
     margin: 0 6px;
     padding: 0;
     gap: 2px;
@@ -343,7 +344,6 @@ html[data-theme][data-component-style='yunli']:not(
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    min-height: 46px;
     padding: 4px;
     gap: 4px;
     border-radius: var(--weq-group-panel-inner-radius);

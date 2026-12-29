@@ -56,9 +56,11 @@ export const qzonePage: ReportPageDefinition<QzoneMemoriesPageData> = {
       reason: posts.length > 0 ? undefined : `${reportTimePhrase(year)}你没有在 QQ 空间发表过说说`,
     };
   },
-  compute: async ({ year, q }): Promise<QzoneMemoriesPageData> => {
+  compute: async ({ year, q, signal }): Promise<QzoneMemoriesPageData> => {
+    signal?.throwIfAborted();
     const { startSec, endSec } = reportYearUnixRange(year);
     const shared = await q.qzone.posts(startSec, endSec);
+    signal?.throwIfAborted();
     // q.posts 的数组是共享只读的；点赞补拉要原位记数，先逐条浅拷贝再写。
     const posts = shared
       .map((post) => ({ ...post, likeCount: post.likeCount ?? null }))
@@ -80,11 +82,14 @@ export const qzonePage: ReportPageDefinition<QzoneMemoriesPageData> = {
     if (posts.length <= LIKE_FETCH_LIMIT) {
       let failed = false;
       const counts = await mapWithConcurrency(posts, LIKE_CONCURRENCY, async (post) => {
+        signal?.throwIfAborted();
         if (failed) return null;
         const count = await q.qzone.likeCount(post.tid);
+        signal?.throwIfAborted();
         if (count === null) failed = true;
         return count;
       });
+      signal?.throwIfAborted();
       const allKnown = !failed && counts.every((count): count is number => count !== null);
       if (allKnown) {
         posts.forEach((post, index) => {

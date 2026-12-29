@@ -824,16 +824,36 @@ function ReportDeckView({
 
   const currentStatus = currentPage ? states[currentPage.id]?.status : undefined;
   const cancelPage = useCallback((pageId: string) => {
-    for (const sibling of sharedHeavySiblings(pageId)) {
+    const siblings = sharedHeavySiblings(pageId);
+    const toCancel = new Set<string>([pageId]);
+    for (const sibling of siblings) {
       suppressedPrefetchRef.current.add(sibling);
+      if (sibling !== pageId && inFlight.current.get(sibling)?.demoted) {
+        toCancel.add(sibling);
+      }
     }
-    const pending = inFlight.current.get(pageId);
-    if (!pending) return;
-    inFlight.current.delete(pageId);
-    setStates((current) => ({ ...current, [pageId]: { status: 'cancelled' } }));
-    void client.account.annualReport.cancelPageData
-      .mutate({ requestId: pending.requestId })
-      .catch(() => undefined);
+    const cancelledIds: string[] = [];
+    for (const id of toCancel) {
+      const pending = inFlight.current.get(id);
+      if (!pending) continue;
+      inFlight.current.delete(id);
+      cancelledIds.push(id);
+      void client.account.annualReport.cancelPageData
+        .mutate({ requestId: pending.requestId })
+        .catch(() => undefined);
+    }
+    if (cancelledIds.length === 0) return;
+    setStates((current) => {
+      const next = { ...current };
+      for (const id of cancelledIds) {
+        if (id === pageId) {
+          next[id] = { status: 'cancelled' };
+        } else {
+          delete next[id];
+        }
+      }
+      return next;
+    });
   }, []);
 
   const demotePage = useCallback((pageId: string) => {

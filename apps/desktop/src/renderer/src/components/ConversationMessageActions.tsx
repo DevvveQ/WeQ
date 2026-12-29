@@ -149,6 +149,16 @@ export function ConversationMessageActions({
     peer && !(peer.friendshipKnown && !peer.isFriend) && /^[1-9]\d{4,11}$/.test(peer.identityValue)
       ? peer
       : null;
+  const luckyGroup =
+    conversation.type === 'group' && target?.kind === 'group'
+      ? {
+          groupCode: conversation.group.id,
+          groupName: target.name,
+          initialWordId: conversation.group.luckyChar
+            ? String(conversation.group.luckyChar.id)
+            : undefined,
+        }
+      : null;
   const tools: ConversationMenuAction[] = [
     ...(target && onRoaming && !generated
       ? [
@@ -173,7 +183,22 @@ export function ConversationMessageActions({
             },
           },
         ]
-      : []),
+      : luckyGroup
+        ? [
+            {
+              label: '幸运字符',
+              icon: <Sparkles size={16} />,
+              action: () => {
+                openResource?.({
+                  kind: 'lucky-word',
+                  groupCode: luckyGroup.groupCode,
+                  groupName: luckyGroup.groupName,
+                  ...(luckyGroup.initialWordId ? { initialWordId: luckyGroup.initialWordId } : {}),
+                });
+              },
+            },
+          ]
+        : []),
     ...(!generated && directory?.onAnalyze && conversationAnalysisTarget(conversation)
       ? [
           {

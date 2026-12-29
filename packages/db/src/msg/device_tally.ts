@@ -327,12 +327,17 @@ export async function readRawClientClusterGroups(
     }
   };
 
-  const hasWindow = startTime !== undefined || endTime !== undefined;
-  const timeIndex = hasWindow ? await db.findIndexPrefix(table, ['40050']) : undefined;
+  const hasStartBound = startTime !== undefined;
+  const coveringTimeIndex = hasStartBound
+    ? await db.findIndexPrefix(table, ['40050', '40013'])
+    : undefined;
+  const timeIndex = hasStartBound
+    ? (coveringTimeIndex ?? (await db.findIndexPrefix(table, ['40050'])))
+    : undefined;
 
   if (timeIndex) {
     const indexClause = indexedByClause(timeIndex);
-    const hasSrcIndex = (await db.findIndexPrefix(table, ['40050', '40013'])) === timeIndex;
+    const hasSrcIndex = coveringTimeIndex === timeIndex;
     const countConds: string[] = [];
     const countParams: SqlValue[] = [];
     if (startTime !== undefined) {

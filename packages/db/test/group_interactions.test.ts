@@ -20,6 +20,7 @@ import { encodeElement, GrayTipSubType, ProtoMsg, type Element } from '@weq/code
 import { MsgBody } from '@weq/codec/proto/msg/40800';
 import { MsgEmoji } from '@weq/codec/proto/msg/40062';
 import { GroupMsgDb, withDatabaseSignal } from '@weq/db';
+import { createGroupInteractionAggregator } from '../src/msg/group_interactions_agg';
 import { closeAllFixtureDbs, createSqliteStub, fixtureDb } from '@weq/testkit';
 
 const GROUP = '777';
@@ -366,5 +367,31 @@ describe('GroupMsgDb.tallyInteractions (offline fixture)', () => {
     } finally {
       allDb.close();
     }
+  });
+
+  it('跨批次分块与中间空文本行不会截断或重复计入同一群的复读回合', () => {
+    const agg = createGroupInteractionAggregator({ senderUid: SELF_UID });
+    const echoBody = encodeBody(text('确实'));
+    const emptyBody = encodeBody(text('   '));
+    // 同一群分两批传入 3 + 3（中间夹一条空白文本），必须合并为 1 场 6 条，而非漏算或算 2 场。
+    agg.processGroup('999', [
+      { senderUid: 'u_a', senderUin: 1n, body: echoBody },
+      { senderUid: SELF_UID, senderUin: 2n, body: echoBody },
+      { senderUid: 'u_b', senderUin: 3n, body: echoBody },
+    ]);
+    agg.processGroup('999', [
+      { senderUid: 'u_c', senderUin: 4n, body: emptyBody },
+      { senderUid: 'u_a', senderUin: 1n, body: echoBody },
+      { senderUid: 'u_b', senderUin: 3n, body: echoBody },
+      { senderUid: SELF_UID, senderUin: 2n, body: echoBody },
+    ]);
+    // 切群后自动结算上一群，不串群。
+    agg.processGroup('1000', [{ senderUid: 'u_d', senderUin: 5n, body: echoBody }]);
+    const tally = agg.finish();
+    expect(tally.echo.runs).toBe(1);
+    expect(tally.echo.messages).toBe(6);
+    expect(tally.echo.participatedRuns).toBe(1);
+    expect(tally.echo.longest).toEqual({ groupCode: '999', count: 6, text: '确实' });
+    expect(tally.echo.mineLongest).toEqual({ groupCode: '999', count: 6, text: '确实' });
   });
 });

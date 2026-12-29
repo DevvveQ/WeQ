@@ -532,7 +532,7 @@ it('历史以来口径下导出 HTML 全部页面与标题不残留「这一年 
   expect(html).not.toContain('历史以来 年度报告');
   expect(html).not.toMatch(FORBIDDEN_ALL_TIME);
   expect(html).toContain('累计 <b>20%</b> 的发言带着装扮');
-  expect(html).toContain('有记录以来，这里的人都在聊');
+  expect(html).toContain('历史以来 / 我的主场');
   expect(html).toContain('历史以来还没有足够多的双向私聊');
 });
 

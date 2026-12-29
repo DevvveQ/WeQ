@@ -546,19 +546,12 @@ describe('群资料面板', () => {
       onOpenEssence: vi.fn(),
       onOpenAlbums: vi.fn(),
       onOpenFiles: vi.fn(),
-      onOpenLuckyWord: vi.fn(),
       onOpenGroupEvents: openEvents,
     });
     const buttons = [
       ...document.querySelectorAll<HTMLButtonElement>('.weq-group-content-actions button'),
     ];
-    expect(buttons.map((button) => button.textContent)).toEqual([
-      '精华',
-      '相册',
-      '文件',
-      '打卡',
-      '幸运字符',
-    ]);
+    expect(buttons.map((button) => button.textContent)).toEqual(['精华', '相册', '文件', '打卡']);
     act(() => buttons[3]!.click());
     expect(openSign).toHaveBeenCalledOnce();
     expect(openSign).toHaveBeenLastCalledWith(buttons[3]);

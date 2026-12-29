@@ -230,29 +230,39 @@ export function createGroupInteractionAggregator(opts: { senderUid?: string; sel
     longest: null as GroupEchoLongest | null,
   };
 
-  function processGroup(groupCode: string, rows: readonly RawInteractionRow[]): void {
-    let current: EchoRun | null = null;
-    const finalize = (): void => {
-      if (!current || current.count < ECHO_AT_LEAST_COUNT) return;
-      if (current.participants.size < 2) return;
-      echo.runs += 1;
-      echo.messages += current.count;
-      const entry = {
-        groupCode,
-        count: current.count,
-        text: current.sig.slice(0, ECHO_TEXT_KEEP),
-      };
-      const beats = (champion: GroupEchoLongest | null): boolean =>
-        !champion ||
-        current!.count > champion.count ||
-        (current!.count === champion.count &&
-          `${groupCode}:${current!.sig}` < `${champion.groupCode}:${champion.text}`);
-      if (beats(echo.longest)) echo.longest = entry;
-      if (current.mine) {
-        echo.participatedRuns += 1;
-        if (beats(echo.mineLongest)) echo.mineLongest = entry;
-      }
+  let currentGroupCode: string | null = null;
+  let current: EchoRun | null = null;
+
+  const finalizeCurrent = (): void => {
+    const groupCode = currentGroupCode;
+    const run = current;
+    current = null;
+    if (!groupCode || !run || run.count < ECHO_AT_LEAST_COUNT) return;
+    if (run.participants.size < 2) return;
+    echo.runs += 1;
+    echo.messages += run.count;
+    const entry = {
+      groupCode,
+      count: run.count,
+      text: run.sig.slice(0, ECHO_TEXT_KEEP),
     };
+    const beats = (champion: GroupEchoLongest | null): boolean =>
+      !champion ||
+      run.count > champion.count ||
+      (run.count === champion.count &&
+        `${groupCode}:${run.sig}` < `${champion.groupCode}:${champion.text}`);
+    if (beats(echo.longest)) echo.longest = entry;
+    if (run.mine) {
+      echo.participatedRuns += 1;
+      if (beats(echo.mineLongest)) echo.mineLongest = entry;
+    }
+  };
+
+  function processGroup(groupCode: string, rows: readonly RawInteractionRow[]): void {
+    if (currentGroupCode !== null && currentGroupCode !== groupCode) {
+      finalizeCurrent();
+    }
+    currentGroupCode = groupCode;
 
     for (const row of rows) {
       const { senderUid, senderUin, body } = row;
@@ -338,7 +348,7 @@ export function createGroupInteractionAggregator(opts: { senderUid?: string; sel
         if (mine) current.mine = true;
         continue;
       }
-      finalize();
+      finalizeCurrent();
       current = {
         sig,
         count: 1,
@@ -346,10 +356,11 @@ export function createGroupInteractionAggregator(opts: { senderUid?: string; sel
         mine,
       };
     }
-    finalize();
   }
 
   function finish(): GroupInteractionTally {
+    finalizeCurrent();
+    currentGroupCode = null;
     return {
       poke: { total: pokeTotal, top: pickTargetTop(pokeTargets) },
       pokeMe: { total: pokeMeTotal, top: pickTargetTop(pokeMeTargets) },

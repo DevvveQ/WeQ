@@ -461,11 +461,11 @@ try {
         };
       }),
     );
-    assert.equal(slots.length, 5);
+    assert.equal(slots.length, 4);
     assert.ok(
-      slots.every((slot) => slot.centered && slot.stacked) &&
-        slots.slice(0, 4).every((slot) => Math.abs(slot.width - slots[0].width) < 1) &&
-        slots[4].width >= slots[0].width,
+      slots.every(
+        (slot) => slot.centered && slot.stacked && Math.abs(slot.width - slots[0].width) < 1,
+      ),
       JSON.stringify(slots),
     );
     await page.locator('.weq-group-weq-card').getByText('5 条、2 漫画').waitFor();

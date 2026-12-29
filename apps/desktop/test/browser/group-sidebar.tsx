@@ -181,7 +181,6 @@ function App() {
                   resourceWindows.open({ kind: 'files', groupCode, groupName: current.group.name })
                 }
                 onOpenSign={(anchor) => open('sign', anchor)}
-                onOpenLuckyWord={() => undefined}
                 onOpenGroupEvents={() => undefined}
                 onOpenLeftMembers={() => undefined}
                 onAddMember={() => undefined}

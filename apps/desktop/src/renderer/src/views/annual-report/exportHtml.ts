@@ -146,9 +146,9 @@ const CSS = `
       --paper-deep: #060505;
       --ink: #f4f0e6;
       --ink-soft: rgba(244,240,230,0.76);
-      --ink-muted: rgba(244,240,230,0.46);
-      --ink-faint: rgba(244,240,230,0.20);
-      --hair: rgba(244,240,230,0.13);
+      --ink-muted: rgba(244,240,230,0.66);
+      --ink-faint: rgba(244,240,230,0.48);
+      --hair: rgba(244,240,230,0.18);
       --accent: #c9a227;
       --ghost-stroke: rgba(201,162,39,0.14);
       --leaf: #3fae70;
@@ -1038,12 +1038,19 @@ function exportBubbleStyle(
     if (isCase) {
       parts.push('width:auto');
     }
-    if (skin.textColor) parts.push(`color:${skin.textColor}`);
+    if (skin.textColor && isSafeCssColor(skin.textColor)) parts.push(`color:${skin.textColor}`);
   }
   if (extraFontFamily) {
     parts.push(`font-family:"${extraFontFamily}", var(--serif)`);
   }
   return parts.join(';');
+}
+
+function isSafeCssColor(color: string): boolean {
+  const trimmed = color.trim();
+  return /^#[0-9a-fA-F]{3,8}$|^rgba?\(\s*[\d.,\s%]+\)$|^hsla?\(\s*[\d.,\s%a-zA-Z]+\)$/.test(
+    trimmed,
+  );
 }
 
 /**
@@ -1147,7 +1154,7 @@ function dressSlide(
             ? ` style="font-family:'${exportFontFamily(itemId)}', var(--serif-base)"`
             : '';
           art = `<div class="dr-item-art"><span class="dr-font-sample"${fontStyle}>${escapeHtml(
-            item.name || '这款字',
+            item.name || '岁岁安暖',
           )}</span></div>`;
         } else {
           const uri =
@@ -1719,12 +1726,14 @@ function exportPulse(hourly: number[], peakHour: number): string {
   const top = 14;
   const bottom = 12;
   const max = Math.max(1, ...hourly);
-  const xs = (hour: number): number => (hour / 23) * W;
+  const xs = (hour: number): number => ((hour + 0.5) / 24) * W;
   const ys = (count: number): number => H - bottom - (count / max) * (H - top - bottom);
   const points = hourly.map((count, hour) => [xs(hour), ys(count)] as const);
   const smooth = smoothExportPath(points);
   const line = `M ${smooth}`;
-  const area = `M 0 ${H - bottom} L 0 ${ys(hourly[0] ?? 0)} ${smooth} L ${W} ${H - bottom} Z`;
+  const firstX = xs(0);
+  const lastX = xs(Math.max(0, hourly.length - 1));
+  const area = `M ${firstX} ${H - bottom} L ${firstX} ${ys(hourly[0] ?? 0)} ${smooth} L ${lastX} ${H - bottom} Z`;
   const peakX = xs(peakHour);
   const peakY = ys(hourly[peakHour] ?? 0);
   return `<svg class="rh-pulse-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="一天 24 小时发出的消息曲线">
