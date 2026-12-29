@@ -21,8 +21,10 @@ import type {
 import type { ProtoDecodeStructType } from '@weq/codec';
 import type { CollectorRespBody } from '@weq/codec/proto/collection/index';
 import {
+  isCollectorAuthFailure as isProtocolCollectorAuthFailure,
   readCollectionDetails,
   readCollectionPage,
+  WebAuthError,
   WebRequestError as ProtocolWebRequestError,
   type CollectionHttpRequest,
   type CollectionNetworkCursor,
@@ -33,6 +35,27 @@ import { WEB_READ_RETRY, webRequestBytes, WebRequestError } from './http';
 
 export { encodeCollectionEnvelope as encodeEnvelope } from '@weqbot/protocol';
 export type { CollectionHttpRequest, CollectionNetworkCursor, CollectionTransport };
+
+/** 判断微云 collector 响应码或错误文案是否属于凭据/鉴权失效（单源委派至 `@weqbot/protocol`）。 */
+export function isCollectorAuthFailure(retCode: number | undefined, detail?: string): boolean {
+  return isProtocolCollectorAuthFailure(retCode ?? 0, detail ?? '');
+}
+
+/** 将协议层尚未升级或旧版抛出的 collector 鉴权错误统一规整为 `WebAuthError`。 */
+export function normalizeCollectorAuthError(error: unknown): unknown {
+  if (error instanceof WebAuthError) return error;
+  if (error instanceof Error) {
+    const match = /^collection service error (-?\d+):\s*(.*)$/i.exec(error.message);
+    if (match) {
+      const retCode = Number(match[1]);
+      const detail = match[2] ?? '';
+      if (isCollectorAuthFailure(retCode, detail)) {
+        return new WebAuthError(error.message, retCode);
+      }
+    }
+  }
+  return error;
+}
 
 const MAX_PAGES = 100;
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -54,6 +77,10 @@ const KIND_BY_TYPE: Record<number, CollectionKind> = {
 export interface NetworkCollectionPage {
   items: CollectionItem[];
   hasMore: boolean;
+  /** 服务端本身是否还有下一页（区别于 `items.length > wanted` 导致的窗口截断）。 */
+  serverHasMore?: boolean;
+  /** 若服务端仍有下一页，返回可续拉游标；到底时为 null。 */
+  nextCursor?: CollectionNetworkCursor | null;
 }
 
 export interface CollectionNetworkOptions {
@@ -65,6 +92,13 @@ export interface CollectionNetworkOptions {
     sequence: number;
     requestTimeStamp: string;
     response: Uint8Array;
+  }) => void | Promise<void>;
+  /** 渐进分页回调：每拉完一页触发一次，供上层按页合并并落盘。 */
+  onPage?: (page: {
+    items: CollectionItem[];
+    pageItems: CollectionItem[];
+    hasMore: boolean;
+    nextCursor: CollectionNetworkCursor | null;
   }) => void | Promise<void>;
 }
 
@@ -303,7 +337,7 @@ export async function withCollectionTransport<T>(
   } catch (error) {
     if (error instanceof ProtocolWebRequestError)
       throw new WebRequestError(error.kind, error.message, error.options);
-    throw error;
+    throw normalizeCollectorAuthError(error);
   }
 }
 
@@ -380,8 +414,19 @@ export async function getCollectionListNetwork(
       seen.add(cid);
       items.push(item);
     }
+    await opts.onPage?.({
+      items: [...items],
+      pageItems: page.items,
+      hasMore: serverHasMore,
+      nextCursor: cursor,
+    });
     if (items.length >= target || !serverHasMore) break;
   }
 
-  return { items, hasMore: serverHasMore || items.length > target };
+  return {
+    items,
+    hasMore: serverHasMore || items.length > target,
+    serverHasMore,
+    nextCursor: serverHasMore ? cursor : null,
+  };
 }

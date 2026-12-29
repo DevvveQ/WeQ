@@ -75,10 +75,11 @@ describe('concludeCheckup', () => {
     expect(result.summary).toContain('msg_1、msg_2');
   });
 
-  it('整体损坏（定位不到表）→ corrupted，但不说"没有损坏"', () => {
+  it('结构异常但未定位到表时保留异常结论，不推断整个数据库都已损坏', () => {
     const result = concludeCheckup(healthyIntegrity, okPages);
     expect(result.verdict).toBe('corrupted');
-    expect(result.summary).toContain('整体损坏');
+    expect(result.summary).toContain('影响范围尚未确定');
+    expect(result.summary).not.toContain('整体损坏');
   });
 
   it('扫出坏页 → pages-bad，摘要里有坏页数、总页数与波及对象数', () => {
@@ -153,7 +154,7 @@ describe('concludeCheckup', () => {
 
   it('两格都没跑成 → error，且摘要里带原因（而不是空白）', () => {
     const result = concludeCheckup(
-      { ran: false, error: '账号配置里没有密钥' },
+      { ran: false, error: '账号配置里没有密钥', errorKind: 'unrecognized' },
       { ran: false, error: '账号配置里没有密钥' },
     );
     expect(result.verdict).toBe('error');

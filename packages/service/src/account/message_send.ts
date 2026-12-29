@@ -33,10 +33,12 @@ import { basename, join } from 'node:path';
 import type { AccountSession } from '@weq/account';
 import type { NtHelperBinding } from '@weq/native';
 import {
+  type ChatRouteHints,
   DATALINE_SELF_UID,
   datalineDevice,
   encodeSelectedDressFont,
   isDatalineUid,
+  isTemporaryChatRoute,
 } from '@weq/codec';
 import type { ComposerFontSize } from '../bootstrap/user_config';
 import {
@@ -178,6 +180,11 @@ export type SendPeerType = 'c2c' | 'group';
  */
 export type GroupTempSource = string | number;
 
+function assertTemporarySource(params: ChatRouteHints) {
+  if (params.tempGroupCode === undefined && isTemporaryChatRoute(params))
+    throw new Error('临时会话缺少有效来源群，请从群成员资料重新发起会话。');
+}
+
 /**
  * 群临时会话的目标解析结果。
  *
@@ -207,7 +214,7 @@ export interface ResolvedSendTarget {
   targetId: string;
 }
 
-export interface SendTextParams {
+export interface SendTextParams extends ChatRouteHints {
   peerType: SendPeerType;
   /** 群号 / QQ 号 / uid（字符串或数字）。 */
   targetId: string | number;
@@ -280,7 +287,7 @@ export interface SendAiVoiceOutcome {
   hint?: string;
 }
 
-export interface SendMediaParams {
+export interface SendMediaParams extends ChatRouteHints {
   beforeSend?: (command?: string) => void;
   peerType: SendPeerType;
   targetId: string | number;
@@ -322,7 +329,7 @@ export interface SendMediaParams {
   showEmoji?: { type: number; pack: Uint8Array };
 }
 
-export interface SendElementsParams {
+export interface SendElementsParams extends ChatRouteHints {
   beforeSend?: (command?: string) => void;
   /** 宿主暂存由调用方持有读取租期，可以直接保留同一个磁盘文件。 */
   isStagedSource?: (path: string) => boolean;
@@ -380,7 +387,7 @@ function applyComposerFontSize(
 //   - {@link MessageSendService.sendLocationCard} 位置卡片 → trpc LocationArk.SsoSendMessage。
 
 /** 任意 ark 卡片（`{ kind:'ark', arkData }` 元素）的发送参数。 */
-export interface SendArkCardParams {
+export interface SendArkCardParams extends ChatRouteHints {
   beforeSend?: (command?: string) => void;
   peerType: SendPeerType;
   /** 群号 / QQ 号（或 uid）。 */
@@ -403,7 +410,7 @@ export interface GetContactCardArkParams {
 }
 
 /** 推荐好友 / 推荐群的发送参数。 */
-export interface SendContactCardParams {
+export interface SendContactCardParams extends ChatRouteHints {
   beforeSend?: (command?: string) => void;
   /** 卡片发到哪。 */
   peerType: SendPeerType;
@@ -451,7 +458,7 @@ export interface SendContactCardOutcome {
 }
 
 /** 位置卡片的发送参数。 */
-export interface SendLocationCardParams {
+export interface SendLocationCardParams extends ChatRouteHints {
   beforeSend?: (command?: string) => void;
   peerType: SendPeerType;
   targetId: string | number;
@@ -515,7 +522,7 @@ export interface SendForwardNodeInput {
 }
 
 /** 发「合并转发 / 聊天记录」的参数。 */
-export interface SendForwardMessageParams {
+export interface SendForwardMessageParams extends ChatRouteHints {
   beforeSend?: (command?: string) => void;
   peerType: SendPeerType;
   /** 群号（群聊）或 QQ 号 / uid（私聊）。 */
@@ -552,7 +559,7 @@ export interface SendForwardOutcome {
  * highway 95 → finalize 0xE37_800 → PbSendMsg（`trans0x211` 路由）。所以它不是
  * `sendMedia` 的一个 kind，而是独立入口，也不需要 `source` 的字节形式（一律按路径流式读）。
  */
-export interface SendFileParams {
+export interface SendFileParams extends ChatRouteHints {
   peerType: SendPeerType;
   targetId: string | number;
   /** 群临时会话的来源群号（会话行的 `60001`）；给了就走 grpTmp 路由。 */
@@ -1480,6 +1487,7 @@ export class MessageSendService {
 
   /** 文本消息（可带 @ / 引用回复 / 群临时会话来源群号）。 */
   async sendText(params: SendTextParams): Promise<SendMessageOutcome> {
+    assertTemporarySource(params);
     return this.sendElements({
       peerType: params.peerType,
       targetId: params.targetId,
@@ -1552,6 +1560,7 @@ export class MessageSendService {
 
   /** 图片 / 语音 / 视频（普通会话上传 NTV2；设备会话的视频 / 图片改走设备文件 FTN）。 */
   async sendMedia(params: SendMediaParams): Promise<SendMessageOutcome> {
+    assertTemporarySource(params);
     const deviceUid = String(params.targetId).trim();
     const device = params.peerType === 'c2c' ? datalineDevice(deviceUid) : null;
     if (device) {
@@ -1634,6 +1643,7 @@ export class MessageSendService {
    * 与媒体消息同一套理由。
    */
   async sendFile(params: SendFileParams): Promise<SendFileOutcome> {
+    assertTemporarySource(params);
     this.assertWritable();
     const filePath = params.path?.trim();
     if (!filePath) throw new Error('文件路径不能为空。');
@@ -1734,7 +1744,7 @@ export class MessageSendService {
               {
                 type: 'file',
                 data: {
-                  elementId: 0n,
+                  elementId: '0',
                   isSender: true,
                   subType: 0,
                   fileName: result.fileName,
@@ -2018,7 +2028,7 @@ export class MessageSendService {
               {
                 type: 'file',
                 data: {
-                  elementId: 0n,
+                  elementId: '0',
                   isSender: true,
                   subType: 0,
                   fileName: result.fileName,
@@ -2073,13 +2083,16 @@ export class MessageSendService {
     };
   }
 
-  async prepareFileForward(params: {
-    peerType: SendPeerType;
-    targetId: string;
-    tempGroupCode?: GroupTempSource;
-    source: ForwardFileSource;
-    beforeSend: (command?: string) => void;
-  }): Promise<ForwardedFile> {
+  async prepareFileForward(
+    params: ChatRouteHints & {
+      peerType: SendPeerType;
+      targetId: string;
+      tempGroupCode?: GroupTempSource;
+      source: ForwardFileSource;
+      beforeSend: (command?: string) => void;
+    },
+  ): Promise<ForwardedFile> {
+    assertTemporarySource(params);
     this.assertWritable();
     const groupTemp =
       params.tempGroupCode === undefined
@@ -2111,13 +2124,16 @@ export class MessageSendService {
     );
   }
 
-  async sendPreparedFileForward(params: {
-    peerType: SendPeerType;
-    targetId: string;
-    tempGroupCode?: GroupTempSource;
-    file: ForwardedFile;
-    beforeSend: (command?: string) => void;
-  }) {
+  async sendPreparedFileForward(
+    params: ChatRouteHints & {
+      peerType: SendPeerType;
+      targetId: string;
+      tempGroupCode?: GroupTempSource;
+      file: ForwardedFile;
+      beforeSend: (command?: string) => void;
+    },
+  ) {
+    assertTemporarySource(params);
     this.assertWritable();
     const groupTemp =
       params.tempGroupCode === undefined
@@ -2209,7 +2225,7 @@ export class MessageSendService {
                 {
                   type: 'file',
                   data: {
-                    elementId: 0n,
+                    elementId: '0',
                     isSender: true,
                     subType: 0,
                     fileName: params.file.fileName,
@@ -2245,6 +2261,7 @@ export class MessageSendService {
    * 组装（nt / pid / 自己 uin），调用方不用管。
    */
   async sendElements(params: SendElementsParams): Promise<SendMessageOutcome> {
+    assertTemporarySource(params);
     this.assertWritable();
     if (!Array.isArray(params.elements) || params.elements.length === 0) {
       throw new Error('消息至少需要一个元素。');
@@ -2280,13 +2297,14 @@ export class MessageSendService {
     await this.checkGroupTarget(target);
     const pid = this.resolvePid();
     const previewBubbleId = device ? 0 : this.readCurrentBubbleId();
+    // 所有入口都按「引用 → 正文」组装，保留组内原序，不修改草稿或嵌套引用。
+    const replies = params.elements.filter((element) => element.kind === 'reply');
+    const content: SendElement[] = replies.length
+      ? [...replies, ...params.elements.filter((element) => element.kind !== 'reply')]
+      : params.elements;
+    if (replies.length === content.length && !params.allowBareReply)
+      content.push({ kind: 'text', textContent: ' ' });
     // 商城表情：把空 encryptKey 用包密钥补上（同包只查一次）。
-    // 引用本身不算消息正文；默认补一个普通空格兼容全端，允许裸引用时原样发出。
-    const replyOnly = params.elements.every((element) => element.kind === 'reply');
-    const content: SendElement[] =
-      replyOnly && !params.allowBareReply
-        ? [...params.elements, { kind: 'text', textContent: ' ' }]
-        : params.elements;
     let elements = device ? content : await this.fillMarketFaceKeys(content);
     if (!device && elements.some(needsFaceText)) {
       elements = await this.fillSystemFaceText(elements);
@@ -2301,8 +2319,12 @@ export class MessageSendService {
       (prepared !== undefined
         ? prepared !== null
         : groupFont && (this.sendWithQqFont() || dressFontControlsFont));
-    const hasText =
-      !replyOnly && elements.some((element) => element.kind === 'text' || element.kind === 'at');
+    // 裸引用与兼容占位空白不触发账号字体读取，也不透传调用方的旧字体快照。
+    const hasText = elements.some(
+      (element) =>
+        element.kind === 'at' ||
+        (element.kind === 'text' && (!replies.length || element.textContent.trim().length > 0)),
+    );
     const size =
       groupFont && prepared === undefined && hasText ? this.composerFontSize() : undefined;
     const font =
@@ -2318,6 +2340,7 @@ export class MessageSendService {
       : null;
     const dress =
       groupFont &&
+      (!replies.length || hasText) &&
       useFont &&
       prepared === undefined &&
       currentFontId === undefined &&
@@ -2482,6 +2505,13 @@ export class MessageSendService {
         if (voice && voice.type === 'ptt') voice.data.pttTranscript = params.voiceTranscript;
         await retainMessage({
           ...message,
+          // 本机回执快照没有服务端的 msgType / forward，保留这次实际使用的来源。
+          ...(target.peerType === 'c2c' &&
+          message.elements.some(
+            (item) => item.type === 'ptt' || item.type === 'video' || item.type === 'bubbleVideo',
+          )
+            ? { mediaTempGroupId: groupTemp?.groupUin ?? null }
+            : {}),
           ...(previewBubbleId || (currentFontId !== undefined && fontRaw !== undefined)
             ? {
                 decoration: {
@@ -2532,6 +2562,7 @@ export class MessageSendService {
    * 这类服务端生成的卡与自定义卡片都用它。
    */
   async sendArkCard(params: SendArkCardParams): Promise<SendMessageOutcome> {
+    assertTemporarySource(params);
     return this.sendElements({
       beforeSend: params.beforeSend,
       peerType: params.peerType,
@@ -2571,6 +2602,7 @@ export class MessageSendService {
    * 如实放进 `result` / `errMsg`，调用方必须检查 `ok`。
    */
   async sendContactCard(params: SendContactCardParams): Promise<SendContactCardOutcome> {
+    assertTemporarySource(params);
     this.assertWritable();
     const phoneNumber = params.phoneNumber?.trim();
     if (params.tempGroupCode !== undefined) {
@@ -2658,6 +2690,7 @@ export class MessageSendService {
    * 提供（前端可让用户自己写了改），这里只做非空与范围校验。
    */
   async sendLocationCard(params: SendLocationCardParams): Promise<SendLocationCardOutcome> {
+    if (isTemporaryChatRoute(params)) throw new Error('临时会话暂不支持发送位置卡片。');
     this.assertWritable();
     const address = params.address?.trim() ?? '';
     const region = params.region?.trim() ?? '';
@@ -2709,6 +2742,7 @@ export class MessageSendService {
    * 还需要对方的 uid（上传场景），本地目录查不到就如实报错。
    */
   async sendForward(params: SendForwardMessageParams): Promise<SendForwardOutcome> {
+    assertTemporarySource(params);
     this.assertWritable();
     if (!Array.isArray(params.nodes) || params.nodes.length === 0) {
       throw new Error('合并转发至少需要一个节点（nodes 不能为空）。');
@@ -2971,19 +3005,20 @@ export function decimalCoordinate(value: string, what: string, limit: number): s
  *   - 私聊：被引用消息的**发送方本地 client sequence**（列 40005，wire
  *     `contentHead.sequence` tag 5）。会话级 seq（40003 / `ntMsgSeq`）是历史分页
  *     用的另一套编号，拿它当引用指针，收端只会显示一个定位不到原消息的引用框。
- * 所以这里优先 `replyToClientSeq`，没有（群聊 / 老调用方）才退回 `replyToMsgSeq`。
+ * 两种序号同时存在时按会话类型选取；兼容只传一个序号的旧调用方。
  */
 export function buildTextElements(params: SendTextParams): SendElement[] {
   const elements: SendElement[] = [];
-  const replyPointer =
-    params.replyToClientSeq !== undefined && params.replyToClientSeq > 0
-      ? params.replyToClientSeq
-      : params.replyToMsgSeq;
+  const validSequence = (value?: number) =>
+    value !== undefined && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+  const clientSeq = validSequence(params.replyToClientSeq);
+  const msgSeq = validSequence(params.replyToMsgSeq);
+  const useGroupSequence = params.peerType === 'group' && params.tempGroupCode === undefined;
+  const replyPointer = useGroupSequence ? (msgSeq ?? clientSeq) : (clientSeq ?? msgSeq);
+  if (replyPointer === undefined && params.replyToMsgSeq !== undefined)
+    throw new Error('引用消息缺少有效序号。');
   if (replyPointer !== undefined) {
-    const origMsgIndex =
-      params.peerType === 'c2c' && params.replyToMsgSeq !== undefined && params.replyToMsgSeq > 0
-        ? params.replyToMsgSeq
-        : undefined;
+    const origMsgIndex = useGroupSequence ? undefined : msgSeq;
     elements.push({
       kind: 'reply',
       origMsgSeq: replyPointer,

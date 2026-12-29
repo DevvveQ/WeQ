@@ -88,7 +88,7 @@ try {
 async function checkMoreTools(page, { chrome, swipeBack, output, url }) {
   await page.goto(url);
   await page.waitForSelector('.weq-mobile-more');
-  const names = ['任务', '分析', '导出', '合成聊天记录'];
+  const names = ['任务', '分析', '导出', '合成'];
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 844 });
     for (const theme of ['light', 'dark']) {
@@ -109,7 +109,14 @@ async function checkMoreTools(page, { chrome, swipeBack, output, url }) {
       if (output)
         await page.screenshot({ path: resolve(output, `more-list-${width}-${theme}.png`) });
       assert.equal(await page.locator('.weq-mobile-more .weq-workspace-menu-trigger').count(), 0);
-      for (const name of ['QQ 频道', '频道私聊', 'WeQ 助手'])
+      assert.equal(
+        await page
+          .locator('.weq-mobile-more')
+          .getByRole('button', { name: 'QQ 频道', exact: true })
+          .count(),
+        1,
+      );
+      for (const name of ['频道私聊', 'WeQ 助手'])
         assert.equal(
           await page.locator('.weq-mobile-more').getByRole('button', { name, exact: true }).count(),
           0,

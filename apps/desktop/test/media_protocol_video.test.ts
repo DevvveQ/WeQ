@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { withNetworkTransport } from '@weq/network';
 import { LARGE_TRANSFER_BYTES } from '@weq/service/data-saver';
 import { transferActivity } from '@weq/service/managed-download';
-import { handleMediaRequest } from '../src/main/media_protocol';
+import { findMediaElement, handleMediaRequest } from '../src/main/media_protocol';
 
 const state = vi.hoisted(() => ({
   root: '',
@@ -24,7 +24,7 @@ vi.mock('../src/main/context/app_context', () => {
     fileSearch: {
       findFile: async (_time: number, name: string) => ({
         source: state.source,
-        thumb: name === 'standalone.jpg' ? state.cover : null,
+        thumb: name === 'standalone.jpg' || name === 'ab'.repeat(16) ? state.cover : null,
       }),
     },
     mediaDownload: {
@@ -42,6 +42,13 @@ vi.mock('../src/main/context/app_context', () => {
             fileToken: 'synthetic-video',
             videoToken: 'synthetic-cover',
             ...(state.coverElement ?? {}),
+          },
+          {
+            kind: 'bubbleVideo',
+            fileName: 'bubble.mp4',
+            fileToken: 'bubble-main',
+            videoToken: 'bubble-cover',
+            coverFileName: 'bubble.jpg',
           },
           { kind: 'file', fileName: 'other.mov', fileToken: 'other-file' },
           { kind: 'file', fileName: 'clip.MOV', fileToken: 'synthetic-file' },
@@ -226,6 +233,100 @@ it('手机转发的封面与原片不同名时按独立封面名查找本地缩�
   );
   expect(Buffer.from(await response.arrayBuffer())).toEqual(jpeg);
   expect(state.sign).not.toHaveBeenCalled();
+});
+
+it('多段视频中明确标识不匹配时不回退首条，旧数据没传标识时仍可用', async () => {
+  expect(await findMediaElement('41', 'video', 'unknown')).toBeNull();
+  expect(await findMediaElement('41', 'file', 'unknown')).toBeNull();
+  expect(await findMediaElement('41', 'video', '')).toMatchObject({
+    element: { fileToken: 'synthetic-video' },
+  });
+  expect(await findMediaElement('41', 'video', 'bubble-main')).toMatchObject({
+    element: { kind: 'bubbleVideo' },
+  });
+  expect(await findMediaElement('41', 'video', 'bubble-cover')).toMatchObject({
+    element: { fileToken: 'bubble-main' },
+  });
+  state.coverElement = { videoToken: 'bubble-main' };
+  expect(
+    await findMediaElement(
+      '41',
+      'video',
+      'bubble-main',
+      '',
+      undefined,
+      undefined,
+      undefined,
+      'original',
+    ),
+  ).toMatchObject({
+    element: { kind: 'bubbleVideo', fileToken: 'bubble-main' },
+  });
+});
+
+it('旧版视频的本地缩略图按已匹配元素里的十六字节摘要查找，不采信地址栏里的文件名', async () => {
+  state.cover = join(state.root, 'legacy.jpg');
+  const jpeg = Buffer.from([255, 216, 255, 224]);
+  await writeFile(state.cover, jpeg);
+  state.coverElement = { fileName: 'old.mp4', channelParams: Buffer.alloc(16, 0xab) };
+  state.signCover.mockResolvedValue(null);
+  const request = () =>
+    new Request(
+      'weq-media://video?v=thumb&t=1&name=old.mp4&cover=standalone.jpg&msgId=41&conv=123&token=synthetic-cover',
+    );
+  const local = await handleMediaRequest(request());
+  expect(Buffer.from(await local.arrayBuffer())).toEqual(jpeg);
+  expect(state.signCover).not.toHaveBeenCalled();
+  state.coverElement = { fileName: 'old.mp4', channelParams: Buffer.alloc(15, 0xab) };
+  expect((await handleMediaRequest(request())).status).toBe(404);
+  expect(state.signCover).toHaveBeenCalledOnce();
+});
+
+it('有消息定位的封面请求不能借用同名缩略图或把本片标识当封面', async () => {
+  state.cover = join(state.root, 'standalone.jpg');
+  await writeFile(state.cover, Buffer.from([255, 216, 255, 224]));
+  const fetcher = vi.fn<typeof fetch>(async () => {
+    throw Error('禁止下载');
+  });
+  await withNetworkTransport(fetcher, async () => {
+    for (const token of ['foreign', 'synthetic-video', 'bubble-main']) {
+      const response = await handleMediaRequest(
+        new Request(
+          'weq-media://video?v=thumb&t=1&name=video.mp4&cover=standalone.jpg&msgId=41&conv=123&token=' +
+            token,
+        ),
+      );
+      expect(response.status).toBe(404);
+    }
+  });
+  expect(state.signCover).not.toHaveBeenCalled();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('优先按封面标识定位泡泡视频，即便前一段的原片标识相同', async () => {
+  state.coverElement = { fileToken: 'bubble-cover' };
+  const jpeg = Buffer.from([255, 216, 255, 224]);
+  const fetcher = vi.fn<typeof fetch>(async () => new Response(jpeg));
+  await withNetworkTransport(fetcher, async () => {
+    const response = await handleMediaRequest(
+      new Request(
+        'weq-media://video?v=thumb&t=1&name=bubble.mp4&token=bubble-cover&msgId=41&conv=123',
+      ),
+    );
+    expect(response.status).toBe(200);
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(jpeg);
+  });
+  expect(state.signCover).toHaveBeenCalledWith(
+    'group',
+    123,
+    expect.objectContaining({
+      kind: 'bubbleVideo',
+      fileToken: 'bubble-main',
+      videoToken: 'bubble-cover',
+    }),
+    undefined,
+  );
+  expect(fetcher).toHaveBeenCalledOnce();
 });
 
 it('视频封面本地缺失时按元素 videoToken 走封面 OIDB 现签并缓存', async () => {

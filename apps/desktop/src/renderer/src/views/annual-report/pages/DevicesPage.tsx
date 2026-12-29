@@ -58,7 +58,7 @@ export function DevicesPage({
   const heroLabel = liveTop?.label ?? clusterTop?.label ?? '暂无记录';
   const heroShare = liveTop ? liveTop.share : (clusterTop?.share ?? 0);
   const heroSub = liveTop
-    ? `完整模式实时记录（${fmt(data.live?.total ?? 0)} 条人类消息）`
+    ? `完整模式实时记录（${fmt(data.live?.total ?? 0)} 条参与统计）`
     : `私聊特征参考（${fmt(data.clusterTotal)} 条消息）`;
   const hasCluster = data.clusterTotal > 0;
   const visibleClusters = data.clusters.filter((item) => item.count > 0);
@@ -95,7 +95,7 @@ export function DevicesPage({
               <span className="weq-dev-sub">{heroSub}</span>
             </p>
             <p className="weq-dev-note">
-              {data.live
+              {liveTop
                 ? '实时记录与私聊推测分开计算。群聊线索不计入私聊占比。'
                 : '根据收到的私聊纯文本推测平台。群聊线索不计入占比。'}
             </p>
@@ -110,7 +110,9 @@ export function DevicesPage({
                     {fmt(data.live.total)} 条
                     {data.live.botCount > 0 || data.live.officialCount > 0
                       ? `，另含 ${[
-                          data.live.botCount > 0 ? `${fmt(data.live.botCount)} 条机器人` : '',
+                          data.live.botCount > 0
+                            ? `${fmt(data.live.botCount)} 条机器人候选（来源 3091）`
+                            : '',
                           data.live.officialCount > 0
                             ? `${fmt(data.live.officialCount)} 条公众号`
                             : '',
@@ -193,7 +195,7 @@ export function DevicesPage({
             ) : null}
             {data.botTotal > 0 ? (
               <div className="weq-dev-band-cell">
-                <span className="weq-dev-band-dt">已单列机器人消息</span>
+                <span className="weq-dev-band-dt">离线标记的机器人消息</span>
                 <span className="weq-dev-band-dd">
                   <b className="weq-number">{fmt(data.botTotal)}</b>
                   <i>条</i>
@@ -205,6 +207,9 @@ export function DevicesPage({
                         ? `第三方 ${fmt(data.botBySource['third-party'])}`
                         : '',
                       data.botBySource.xiaoq > 0 ? `小Q ${fmt(data.botBySource.xiaoq)}` : '',
+                      data.botBySource['ai-agent'] > 0
+                        ? `AI 智能体 ${fmt(data.botBySource['ai-agent'])}`
+                        : '',
                       data.botBySource['official-other'] > 0
                         ? `其他官方 ${fmt(data.botBySource['official-other'])}`
                         : '',

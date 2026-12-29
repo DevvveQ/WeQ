@@ -15,6 +15,8 @@ export type User = {
    * `GrayTipPokeMessage.isSelfPerson`），光靠下面那个 uin 比不出来「我」。
    */
   uid?: string;
+  /** 可选数字 QQ 号（供群内固定官方号如小Q `66600000` 判别）。 */
+  uin?: string;
   identityLabel: string;
   identityValue: string;
   username: string;
@@ -22,6 +24,7 @@ export type User = {
   avatarUrl: string | null;
   signature?: string | null;
   kind?: 'human' | 'bot';
+  botProfileType?: number;
   /** 群成员头衔展示配置（`group_member3.64022`），只对群内成员有意义。 */
   titleDisplay?: number | null;
   /** 本地克隆身份，只影响展示，不代表 QQ 机器人。 */
@@ -46,6 +49,7 @@ export type ProfileInteractMark = {
 
 /** profile_info_v6 21000 列解出的资料扩展信息（特权/互动标识/教育/所在地/兴趣/空间相册）。 */
 export type ProfileExtInfo = {
+  botType?: number;
   isEnterprise?: boolean;
   interactMarks: ProfileInteractMark[];
   privileges: Array<{
@@ -139,6 +143,8 @@ export type GroupMember = User & {
   titleDisplay?: number | null;
   customTitle?: string | null;
   memberLevel?: number;
+  specialConcerned?: number;
+  specialShield?: number;
   levelName?: string | null;
   /** `group_member3.64004` 群荣誉 ID 列表。 */
   honorIds?: number[];

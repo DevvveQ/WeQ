@@ -98,7 +98,7 @@ export const privateDeviceBody = `CASE WHEN "40011" = 2 THEN CASE
   WHEN "40012" = 1 THEN ${promptBody} END END`;
 
 export function emptyBotSourceCounts(): BotSourceCounts {
-  return { 'third-party': 0, xiaoq: 0, 'official-other': 0, 'unknown-bot': 0 };
+  return { 'third-party': 0, xiaoq: 0, 'ai-agent': 0, 'official-other': 0, 'unknown-bot': 0 };
 }
 
 export function emptyClientClusterCounts(): ClientClusterCounts {

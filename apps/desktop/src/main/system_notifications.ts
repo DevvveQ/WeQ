@@ -104,6 +104,29 @@ export class SystemNotificationCenter {
     return this.factory.isSupported();
   }
 
+  /** 修改设置或推进已读不能再弹一次。只允许更新尚未展示的摘要。
+   * Electron 的 silent 只控制声音，已展示的旧摘要需撤下，不能重新 show。 */
+  prepareMessageDigest(meta?: SystemNotificationMeta): boolean {
+    const replaces = meta?.messageDigest?.replaces;
+    if (!replaces) return true;
+    const account = meta.account;
+    if (!account || !meta.key) return false;
+    const matches = (current: SystemNotificationMeta) =>
+      current.key === meta.key &&
+      current.messageDigest?.id === replaces &&
+      sameAccount(current.account, account);
+    for (const entry of this.pending) {
+      if (matches(entry.meta)) return true;
+    }
+    for (const entry of this.active) {
+      if (matches(entry.meta)) {
+        this.closeEntry(entry);
+        break;
+      }
+    }
+    return false;
+  }
+
   /** 为需要异步准备头像的系统通知占位；若在展示前已被收起，则 commit 不会再弹出。 */
   reserve(meta: SystemNotificationMeta = {}): PendingSystemNotification {
     if (meta.key) this.dismissByKey(meta.key);
@@ -139,10 +162,10 @@ export class SystemNotificationCenter {
     const entry: ActiveEntry = { notification, meta: { ...meta } };
     this.active.add(entry);
     notification.on('close', (details) => {
-      const wasActive = this.active.delete(entry);
-      if (!wasActive) return;
-      // 只是通知横幅自动收起（仍在通知中心）不算用户结束本轮摘要。
-      if (details?.reason === 'timedOut' || details?.reason === 'applicationHidden') return;
+      // Windows 横幅超时后仍会留在通知中心。保留句柄供已读、屏蔽和锁定时撤下，
+      // 与活动横幅共用数量上限。主动关闭前已从集合移除，迟到的关闭事件无需再处理。
+      if (details?.reason === 'timedOut') return;
+      if (!this.active.delete(entry) || details?.reason === 'applicationHidden') return;
       if (entry.meta.key && entry.meta.account)
         messageNoticeDismissals.emit('dismissed', {
           key: entry.meta.key,

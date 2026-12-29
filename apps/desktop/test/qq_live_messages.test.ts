@@ -1,6 +1,18 @@
 // @vitest-environment node
 import { expect, it, vi } from 'vitest';
-import { ELEM, encode, MSG_PUSH_ENVELOPE, PIC_COMMON_PB, PTT_COMMON_PB } from '@weqbot/protocol';
+import {
+  ELEM,
+  encode,
+  encodePttWaveform,
+  MSG_PUSH_ENVELOPE,
+  PIC_COMMON_PB,
+  PTT_COMMON_PB,
+  UPLOAD_MSG_INFO,
+  PUSH_MSG_BODY,
+  decodeMessage,
+} from '@weqbot/protocol';
+import { toGapMessage } from '@weq/service/gap-history';
+import { liveVideoUpload, legacyVideo } from './support/live-media-fixture';
 import { buildClientReadNotify } from '@weqbot/protocol/qq-sync';
 import { MSG_CONTENT } from '../../../vendor/weqbot/packages/protocol/src/msg/schemas';
 import {
@@ -22,7 +34,7 @@ import { mergeRoamingTimeline } from '@weq/service/roaming-timeline';
 import { INPUT_STATUS_MS } from '../src/shared/qq_live_business';
 import { decodeLivePush, LiveMessages } from '../src/main/qq_sync/live_messages';
 import { coalesceLiveDbWatch, createLiveMessageObservers } from '../src/main/qq_sync/live_db_watch';
-import { createNtMsgDbHook, setProxyMessageReadSharing, type DbWatchTask } from '@weq/service';
+import { createNtMsgDbHook, type DbWatchTask } from '@weq/service';
 import type { AccountSession } from '@weq/account';
 import { GroupReactionWatch } from '../src/main/qq_sync/group_reaction_watch';
 
@@ -219,6 +231,62 @@ it('将临时会话、跨端本人消息和私聊文件路由到正确会话', (
   ]);
 });
 
+it.each([82, 166, 141])('单条有效裸引用 %i 与历史投影一致，仍拒绝空白或损坏的引用', (msgType) => {
+  const group = msgType === 82;
+  const original = { text: { str: '被引用的原文' } };
+  const reply = {
+    origMsgSeq: [90],
+    origSenderUin: 10001,
+    origMsgTime: now / 1000 - 4,
+    origElementsRaw: [encode(ELEM, original)],
+  };
+  const source = group ? rawGroup : rawPrivate;
+  const raw = {
+    ...source,
+    contentHead: { ...source.contentHead, msgType },
+    responseHead: {
+      ...source.responseHead,
+      ...(msgType === 141 ? { forward: { tempGroupUin: 70001 } } : {}),
+    },
+    body: { richText: { elems: [{ replyElement: reply }] } },
+  };
+  const live = decodeLivePush(body(raw), self, account, now).rows;
+  const history = toGapMessage(
+    group ? 'group' : 'c2c',
+    group ? '70001' : 'u_peer',
+    decodeMessage(encode(PUSH_MSG_BODY, raw)),
+  );
+  expect(live).toHaveLength(1);
+  expect(live[0]!.elements).toEqual(history.elements);
+  expect(live[0]!.elements).toMatchObject([
+    {
+      type: 'reply',
+      data: {
+        origMsgSeq: 90,
+        origElements: [{ type: 'text', data: { textContent: '被引用的原文' } }],
+      },
+    },
+  ]);
+  for (const patch of [
+    { origMsgSeq: [0] },
+    { origSenderUin: 0 },
+    { origElementsRaw: [] },
+    { origElementsRaw: [encode(ELEM, { text: { str: '  \n ' } })] },
+    { origElementsRaw: [encode(ELEM, { replyElement: reply })] },
+  ]) {
+    const bad = {
+      ...raw,
+      body: { richText: { elems: [{ replyElement: { ...reply, ...patch } }] } },
+    };
+    expect(decodeLivePush(body(bad), self, account, now).rows).toHaveLength(0);
+  }
+  const twice = {
+    ...raw,
+    body: { richText: { elems: [{ replyElement: reply }, { replyElement: reply }] } },
+  };
+  expect(decodeLivePush(body(twice), self, account, now).rows).toHaveLength(0);
+});
+
 it('提前投影引用、多图、表情和可定位语音，缺字段和无法解码的媒体留给落库', () => {
   const reply = {
     replyElement: {
@@ -295,6 +363,125 @@ it('提前投影引用、多图、表情和可定位语音，缺字段和无法�
     [{ type: 'pic' }, { type: 'pic' }],
     [{ type: 'pic' }, { type: 'face' }],
     [{ type: 'text' }],
+  ]);
+});
+
+it('同一私聊的实时媒体逐条保留来源，正式会话忽略残留临时群号', () => {
+  const messages = [141, 166, 141].map((msgType, index) => ({
+    ...rawPrivate,
+    contentHead: { ...rawPrivate.contentHead, msgType, msgId: 10 + index, ntMsgSeq: 111 + index },
+    responseHead: { ...rawPrivate.responseHead, forward: { tempGroupUin: 70001 + index } },
+    body: { richText: { elems: [liveVideoUpload(11)] } },
+  }));
+  const rows = decodeLivePush(body(...messages), self, account, now).rows;
+  expect(rows.map((row) => row.mediaTempGroupId)).toEqual([70001, null, 70003]);
+});
+
+it.each([11, 21] as const)(
+  '实时视频 %i 与漫游一致，双形态只保留新版的原片和封面',
+  (businessType) => {
+    const source = businessType === 11 ? rawPrivate : rawGroup;
+    const kind = businessType === 11 ? 'c2c' : 'group';
+    const conv = businessType === 11 ? 'u_peer' : '70001';
+    const video = liveVideoUpload(businessType);
+    for (const elems of [[video], [legacyVideo, video], [video, legacyVideo]]) {
+      const raw = { ...source, body: { richText: { elems } } };
+      const rows = decodeLivePush(body(raw), self, account, now).rows;
+      const history = toGapMessage(kind, conv, decodeMessage(encode(PUSH_MSG_BODY, raw)));
+      expect(rows).toMatchObject([
+        {
+          kind,
+          conv,
+          msgSeq: businessType === 11 ? '110' : '100',
+          elements: [
+            {
+              type: 'video',
+              data: {
+                fileToken: 'movie-token',
+                fileName: 'movie.mp4',
+                videoDuration: 2,
+                videoWidth: 320,
+                videoHeight: 180,
+                videoToken: 'cover-token',
+                coverFileName: 'cover.jpg',
+              },
+            },
+          ],
+        },
+      ]);
+      expect(rows[0]?.elements).toEqual(history.elements);
+    }
+  },
+);
+
+it('老视频可单独显示，摘要不同的相邻视频不能被误合并', () => {
+  const distinct = {
+    videoFile: { ...legacyVideo.videoFile, fileMd5: new Uint8Array(16).fill(0xef) },
+  };
+  for (const elems of [
+    [legacyVideo],
+    [{ videoFile: { ...legacyVideo.videoFile, fileMd5: undefined } }],
+    [distinct, liveVideoUpload(11)],
+  ]) {
+    const raw = { ...rawPrivate, body: { richText: { elems } } };
+    const row = decodeLivePush(body(raw), self, account, now).rows[0];
+    expect(row?.elements).toHaveLength(elems.length);
+    expect(row?.elements[0]).toMatchObject({
+      type: 'video',
+      data: { fileToken: 'legacy-token', videoWidth: 160, videoHeight: 90 },
+    });
+    if (elems.length === 2)
+      expect(row?.elements[1]).toMatchObject({ type: 'video', data: { fileToken: 'movie-token' } });
+  }
+});
+
+it('缺少定位字段、非视频混入、无从判断是否同一条的双形态交给落库，不吞同包的下一条', () => {
+  const modern = liveVideoUpload(11);
+  const old = legacyVideo.videoFile;
+  const unsupported = [
+    [{ videoFile: { ...old, fileUuid: ' ' } }, modern],
+    [{ videoFile: { ...old, fileName: '' } }, modern],
+    [{ videoFile: { ...old, fileTime: -1 } }],
+    [{ videoFile: { ...old, fileMd5: Uint8Array.of(1) } }, modern],
+    [{ videoFile: { ...old, fileMd5: undefined } }, modern],
+    [modern, { videoFile: { ...old, fileMd5: undefined } }],
+    [{ text: { str: '不可截断' }, ...modern }],
+    [{ text: { str: '不可截断' }, ...legacyVideo }, modern],
+    [modern, { commonElem: { ...modern.commonElem, businessType: 99 } }],
+    [modern, { notOnlineImage: { filePath: 'unknown.jpg' } }],
+    [{ commonElem: { ...modern.commonElem, pbElem: Uint8Array.of(10, 9) } }],
+    [liveVideoUpload(11, 12345, ' ')],
+  ].map((elems) => ({ ...rawPrivate, body: { richText: { elems } } }));
+  const wrongTarget = {
+    ...rawPrivate,
+    responseHead: { ...rawPrivate.responseHead, toUid: 'u_different' },
+    body: { richText: { elems: [modern] } },
+  };
+  expect(
+    decodeLivePush(body(...unsupported, wrongTarget, rawGroup), self, account, now).rows,
+  ).toMatchObject([{ kind: 'group', elements: [{ type: 'text' }] }]);
+});
+
+it.each([12, 22] as const)('实时语音 %i 保留实际振幅，时长取自文件信息', (businessType) => {
+  const waveform = [1, 7, 23, 90, 46, 5];
+  const pbElem = encode(UPLOAD_MSG_INFO, {
+    msgInfoBody: [{ index: { fileUuid: 'voice-token', info: { fileName: 'clip.amr', time: 5 } } }],
+    extBizInfo: { ptt: { waveform: encodePttWaveform(Uint8Array.from(waveform)) } },
+  });
+  const source = businessType === 12 ? rawPrivate : rawGroup;
+  const raw = {
+    ...source,
+    body: { richText: { elems: [{ commonElem: { serviceType: 48, businessType, pbElem } }] } },
+  };
+  expect(decodeLivePush(body(raw), self, account, now).rows).toMatchObject([
+    {
+      elements: [
+        {
+          type: 'ptt',
+          data: { fileToken: 'voice-token', pttDuration: 5, waveform, livePending: true },
+        },
+      ],
+    },
   ]);
 });
 
@@ -541,15 +728,17 @@ it('有下游消费时桌面同步读取同一观测，保持独立交付且只�
     },
     groupMsgs: { listAfter },
   } as unknown as AccountSession;
-  setProxyMessageReadSharing(session, () => true);
+  const hookOptions = { proxyReadSharing: () => true };
   let readerEnabled = true;
   const desktop = vi.fn();
   const external = vi.fn();
   const downstream = coordinator
     .consumer(session, () => readerEnabled)
-    .mount(createNtMsgDbHook(session, { onDbChanged: () => {}, onNewMessages: external }));
+    .mount(
+      createNtMsgDbHook(session, { onDbChanged: () => {}, onNewMessages: external }, hookOptions),
+    );
   const primary = coalesceLiveDbWatch(
-    createNtMsgDbHook(session, { onDbChanged: () => {}, onNewMessages: desktop }),
+    createNtMsgDbHook(session, { onDbChanged: () => {}, onNewMessages: desktop }, hookOptions),
     () => !coordinator.hasConsumer(session),
   );
   watches.add(primary);

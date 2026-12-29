@@ -15,23 +15,24 @@ import type { AccountSession } from '@weq/account';
 import {
   classifyBotAccount,
   classifyBotMessage,
+  createEmptyBotSourceCounts,
   type BotGroupMemberObservation,
   type BotMessageObservation,
   type BotSourceClassification,
+  type BotSourceCountMap,
   type ConfirmedBotSourceKind,
 } from '@weq/codec';
 import type { BotProfile, GroupMemberBotSignal, ProfileBotCandidate, UserProfile } from '@weq/db';
 
-export type BotSourceCountMap = Record<ConfirmedBotSourceKind, number>;
+export { createEmptyBotSourceCounts, type BotSourceCountMap };
 
-export function createEmptyBotSourceCounts(): BotSourceCountMap {
-  return {
-    'third-party': 0,
-    xiaoq: 0,
-    'official-other': 0,
-    'unknown-bot': 0,
-  };
-}
+export const BOT_SOURCE_KINDS: readonly ConfirmedBotSourceKind[] = [
+  'third-party',
+  'xiaoq',
+  'ai-agent',
+  'official-other',
+  'unknown-bot',
+];
 
 export interface ExcludedBotProvenanceEntry {
   senderKey: string;
@@ -63,7 +64,7 @@ export interface MessageExclusionStats {
   retainedMessages: number;
   /** 被主动排除的机器人发送者去重人数。 */
   excludedBotAccountCount: number;
-  /** 被主动排除的机器人发送者及判断依据摘要（按排除条数降序）。 */
+  /** 按发送者和来源分别汇总判断依据，同一发送者可占多行。 */
   excludedBotProvenance: ExcludedBotProvenanceEntry[];
 }
 
@@ -92,14 +93,16 @@ export class MessageExclusionTracker {
     this.scanned += 1;
     this.excludedBots += 1;
     this.bySource[source] += 1;
-    const key = senderKey || `source:${source}`;
+    // 单条消息可以提供和其他时期不同的确证，不能把后续消息全部算在首条来源下。
+    const sender = senderKey || `source:${source}`;
+    const key = `${source}:${sender}`;
     const prev = this.provenance.get(key);
     if (prev) {
       prev.count += 1;
       if (classification.conflicts.length > 0) prev.hasConflict = true;
     } else {
       this.provenance.set(key, {
-        senderKey: key,
+        senderKey: sender,
         source,
         label: classification.label,
         count: 1,
@@ -123,7 +126,10 @@ export class MessageExclusionTracker {
 
   snapshot(): MessageExclusionStats {
     const excludedBotProvenance = [...this.provenance.values()].sort(
-      (a, b) => b.count - a.count || a.senderKey.localeCompare(b.senderKey),
+      (a, b) =>
+        b.count - a.count ||
+        a.senderKey.localeCompare(b.senderKey) ||
+        a.source.localeCompare(b.source),
     );
     return {
       scannedMessages: this.scanned,
@@ -132,7 +138,7 @@ export class MessageExclusionTracker {
       excludedBotBySource: { ...this.bySource },
       excludedOtherMessages: this.excludedOthers,
       retainedMessages: this.retained,
-      excludedBotAccountCount: excludedBotProvenance.length,
+      excludedBotAccountCount: new Set(excludedBotProvenance.map((item) => item.senderKey)).size,
       excludedBotProvenance,
     };
   }
@@ -394,6 +400,11 @@ export class BotDetectionService {
     const clearedHumanUids = new Set<string>();
     for (const uid of allUids) {
       const cand = candidateByUid.get(uid);
+      // 同 UID 出现互斥号码或类型，不能把任意一行升级为全局身份，也不能再用纯号码兜底。
+      if (cand?.identityConflict) {
+        clearedHumanUids.add(uid);
+        continue;
+      }
       const extra = extraProfileByUid.get(uid);
       const adelie = adelieByUid.get(uid);
       const messages = this.messageEvidenceProvider

@@ -1,6 +1,7 @@
 import type { Element } from '@weq/codec';
 import { toGapMessage, type GapFetchedMessage } from '@weq/service/gap-history';
 import {
+  assessLiveMessageCompleteness,
   createMsgPushRegistry,
   decodeMessageBodies,
   decodePushEnvelope,
@@ -25,20 +26,6 @@ const pushRegistry = createMsgPushRegistry();
 const uidPattern = /^u_[A-Za-z0-9_-]+$/;
 const CHAT_PUSH_TYPES = new Set([82, 141, 166, 9, 208, 529]);
 const PRIVATE_CONTROL_COMMANDS = new Set([1, 73, 75, 129, 131, 133, 135, 192]);
-const LIVE_ELEMENT_FIELDS = new Set([
-  'text',
-  'bubble',
-  'generalFlags',
-  'replyElement',
-  'extraInfo',
-  'face',
-  'marketFace',
-  'commonElem',
-  'transElem',
-  'richMsg',
-  'lightApp',
-  'wallet',
-]);
 
 function businessEvent(
   event: PushEvent | null,
@@ -112,27 +99,33 @@ function businessEvent(
   }
 }
 
-function isLiveWireElement(element: Record<string, unknown>): boolean {
-  const keys = Object.keys(element);
-  if (!keys.length || keys.some((key) => !LIVE_ELEMENT_FIELDS.has(key))) return false;
-  const common = element.commonElem as
-    | {
-        serviceType?: number;
-        businessType?: number;
-        pbElem?: Uint8Array;
-      }
-    | undefined;
-  if (common?.serviceType === 48)
-    return [10, 12, 14, 20, 21, 22].includes(common.businessType ?? 0) && !!common.pbElem?.length;
-  if (common)
-    return (
-      common.serviceType === 2 ||
-      ([3, 23, 33, 37, 45, 46].includes(common.serviceType ?? 0) && !!common.pbElem?.length)
-    );
-  const transfer = element.transElem as { elemType?: number; elemValue?: Uint8Array } | undefined;
-  if (transfer) return transfer.elemType === 24 && !!transfer.elemValue?.length;
-  const rich = element.richMsg as { serviceId?: number; template1?: Uint8Array } | undefined;
-  return !rich || (rich.serviceId === 35 && !!rich.template1?.length);
+function hasMediaText(value: unknown) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+/** 裸回复没有正文，只有在原消息本身足以显示时才提前投影；嵌套引用仍等落库。 */
+function hasLiveReplyPreview(reply: Record<string, unknown>): boolean {
+  const { origElements, origSenderUid } = reply;
+  const seq = Number(reply.origMsgSeq);
+  const uin = Number(reply.origSenderUin);
+  if (!Number.isInteger(seq) || seq <= 0 || seq > 0xffffffff) return false;
+  if (
+    !(Number.isSafeInteger(uin) && uin > 0) &&
+    !(typeof origSenderUid === 'string' && uidPattern.test(origSenderUid))
+  )
+    return false;
+  return (
+    Array.isArray(origElements) &&
+    origElements.some((entry) => {
+      if (!entry || typeof entry !== 'object') return false;
+      if (entry.kind === 'text' || entry.kind === 'at') return hasMediaText(entry.textContent);
+      return (
+        ['pic', 'face', 'mface', 'ptt', 'video', 'bubbleVideo', 'file'].includes(entry.kind) &&
+        hasRenderableLiveElements([entry])
+      );
+    }) &&
+    origElements.every((entry) => entry?.kind !== 'reply')
+  );
 }
 
 function hasRenderableLiveElements(elements: readonly Record<string, unknown>[]): boolean {
@@ -165,6 +158,7 @@ function hasRenderableLiveElements(elements: readonly Record<string, unknown>[])
           return Boolean(element.marketEmoticonId);
         case 'video':
         case 'bubbleVideo':
+          return hasMediaText(element.fileName) && hasMediaText(element.fileToken);
         case 'file':
           return Boolean(element.fileName && element.fileToken);
         case 'ark':
@@ -183,7 +177,7 @@ function hasRenderableLiveElements(elements: readonly Record<string, unknown>[])
           return false;
       }
     }) &&
-    replies < elements.length
+    (replies < elements.length || hasLiveReplyPreview(elements[0]!))
   );
 }
 
@@ -423,18 +417,20 @@ export function decodeLivePush(body: Uint8Array, selfUid: string, selfUin: strin
       !validMsgRoute ||
       age < -5000 ||
       age > LIVE_WINDOW_MS ||
-      raw.body?.richText?.elems?.some((element) => !isLiveWireElement(element))
+      !assessLiveMessageCompleteness(raw).complete
     )
       continue;
     try {
       const event = decodeMessageBodies([raw])[0];
-      if (!event || !hasRenderableLiveElements(event.message.elements)) continue;
       if (
-        raw.body?.msgContent?.length &&
-        !event.message.elements.some((element) => element.kind === 'file')
+        !event?.message.liveCompleteness.complete ||
+        !hasRenderableLiveElements(event.message.elements)
       )
         continue;
-      const row = toGapMessage(group ? 'group' : 'c2c', conv, event.message);
+      const tempSourceGroupCode = temporary
+        ? (peers.forward as { tempGroupUin?: number } | undefined)?.tempGroupUin
+        : undefined;
+      const row = toGapMessage(group ? 'group' : 'c2c', conv, event.message, tempSourceGroupCode);
       const elements = row.elements.map((element) =>
         element.type === 'ptt'
           ? { ...element, data: { ...element.data, livePending: true } }
@@ -450,9 +446,7 @@ export function decodeLivePush(body: Uint8Array, selfUid: string, selfUin: strin
               ...(temporary
                 ? {
                     temporary: true,
-                    tempSourceGroupCode: String(
-                      (peers.forward as { tempGroupUin?: number } | undefined)?.tempGroupUin ?? '',
-                    ),
+                    tempSourceGroupCode: String(tempSourceGroupCode ?? ''),
                   }
                 : {}),
             },

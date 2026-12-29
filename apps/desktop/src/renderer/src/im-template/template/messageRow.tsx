@@ -4,7 +4,10 @@
  */
 
 import type { ReactElement, ReactNode, MouseEvent as ReactMouseEvent } from 'react';
-import { memo, useMemo } from 'react';
+import { memo, useMemo, useState } from 'react';
+import { ChevronDown, ChevronUp, EyeOff } from 'lucide-react';
+import '../../styles/gray-tip-message.css';
+import '../../styles/group-member-notices.css';
 import { recordMessageCounter } from '../../lib/messagePerformance';
 import type { ProfileShortcut } from '../../lib/profileClick';
 import { MessageSelectionMark } from '../../components/MessageSelectionMark';
@@ -146,6 +149,8 @@ export function GrayTipLine({
  */
 export const MessageRow = memo(function MessageRow({
   message,
+  memberShielded,
+  memberShieldScope,
   groupPosition,
   conversation,
   user,
@@ -198,6 +203,8 @@ export const MessageRow = memo(function MessageRow({
   grayTipClassName,
 }: {
   message: Message;
+  memberShielded?: boolean;
+  memberShieldScope?: string;
   groupPosition?: MessageGroupPosition;
   conversation: Conversation;
   user: User;
@@ -336,65 +343,212 @@ export const MessageRow = memo(function MessageRow({
       </div>
     );
   }
-  // 只读列表可在外层接管长按和右键。
-  const noopContextMenu = onContextMenu ?? (() => {});
-  const noopLongPress = onLongPress ?? (() => {});
-  const author = sender ?? resolveMessageSender(message, conversation, user);
+  const mine = isSelfIdentity(new Set(selfIdentityValues(user)), message.senderId);
+  const renderBubble = () => {
+    // 只读列表可在外层接管长按和右键。
+    const noopContextMenu = onContextMenu ?? (() => {});
+    const noopLongPress = onLongPress ?? (() => {});
+    const author = sender ?? resolveMessageSender(message, conversation, user);
+    return (
+      <MessageBubble
+        message={message}
+        groupPosition={groupPosition}
+        conversation={conversation}
+        sender={author}
+        mine={mine}
+        senderName={message.historicalSenderName || displayNameOf(author)}
+        senderAvatarUrl={author.avatarUrl}
+        senderSeed={author.identityValue}
+        senderKind={author.kind}
+        avatarBadge={author.clone ? <VirtualConversationBadge /> : undefined}
+        showSenderName={showSenderName || Boolean(message.historicalSenderName)}
+        alwaysShowSenderName={alwaysShowSenderName}
+        alwaysShowTime={alwaysShowTime}
+        alwaysShowDate={alwaysShowDate}
+        surface={surface}
+        align={align}
+        variant={variant}
+        embeddedInItem={embeddedInItem}
+        profileTarget={profileTarget}
+        avatarOverride={avatarOverride}
+        headingExtra={headingExtra}
+        rowClassName={rowClassName}
+        intentEnabled={intentEnabled}
+        intentAnalyzable={intentAnalyzable}
+        active={active}
+        renderers={renderers}
+        deleted={deleted}
+        deletedKind={deletedKind ?? message.deletedKind}
+        recallRevokerName={recallRevokerName ?? message.recallRevokerName}
+        hideRecallTag={hideRecallTag}
+        onRestore={onRestore}
+        onContextMenu={noopContextMenu}
+        onLongPress={noopLongPress}
+        onSwipeReply={onSwipeReply}
+        onAction={onAction}
+        onReedit={onReedit}
+        onDismissUnsent={onDismissUnsent}
+        onStartOutgoing={onStartOutgoing}
+        onOpenDeviceDetails={onOpenDeviceDetails}
+        onAvatarClick={onAvatarClick}
+        getAvatarChatShortcut={getAvatarChatShortcut}
+        onAvatarContextMenu={onAvatarContextMenu}
+        selectionMode={selectionMode}
+        selected={selected}
+        onToggleSelect={onToggleSelect}
+        reactionInteraction={reactions}
+        repeatAction={repeatAction}
+        pendingAction={pendingAction}
+        textResult={textResult}
+        textResultRevision={textResultRevision}
+      />
+    );
+  };
+  if (!memberShielded || mine || conversation.type !== 'group' || conversation.generated)
+    return renderBubble();
+  // 切入多选时仍然折叠正文，选择标记对齐整行左侧选择列并保留拖选定位。
+  if (selectionMode)
+    return (
+      <div
+        className={[
+          'weq-system-message-row',
+          'weq-graytip-fold-row',
+          'is-shielded',
+          'weq-member-shielded',
+          'weq-message-selectable',
+          'selection-mode',
+          selected ? 'is-selected' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        data-message-id={message.id}
+        data-weq-select-id={message.id}
+        data-weq-selection-id={message.id}
+        onContextMenu={onContextMenu ? (event) => onContextMenu(event, message) : undefined}
+        onClick={(event) => {
+          event.stopPropagation();
+          onToggleSelect?.(message, event);
+        }}
+      >
+        <MessageSelectionMark selected={selected} />
+        <button
+          type="button"
+          className="weq-graytip text-center text-xs weq-graytip-fold-line weq-graytip-fold-pill is-shielded"
+          data-weq-select-id={message.id}
+          data-weq-selection-id={message.id}
+          aria-pressed={selected}
+          disabled={!onToggleSelect}
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggleSelect?.(message, event);
+          }}
+        >
+          <EyeOff
+            className="weq-graytip-fold-shield-icon"
+            size={12}
+            strokeWidth={1.85}
+            aria-hidden
+          />
+          <span className="weq-graytip-fold-summary">已屏蔽成员的消息</span>
+        </button>
+      </div>
+    );
   return (
-    <MessageBubble
+    <ShieldedMessage
+      key={`${memberShieldScope ?? ''}\0${user.id}\0${conversation.id}\0${message.senderUid ?? ''}\0${message.id}`}
       message={message}
-      groupPosition={groupPosition}
-      conversation={conversation}
-      sender={author}
-      mine={isSelfIdentity(new Set(selfIdentityValues(user)), message.senderId)}
-      senderName={message.historicalSenderName || displayNameOf(author)}
-      senderAvatarUrl={author.avatarUrl}
-      senderSeed={author.identityValue}
-      senderKind={author.kind}
-      avatarBadge={author.clone ? <VirtualConversationBadge /> : undefined}
-      showSenderName={showSenderName || Boolean(message.historicalSenderName)}
-      alwaysShowSenderName={alwaysShowSenderName}
-      alwaysShowTime={alwaysShowTime}
-      alwaysShowDate={alwaysShowDate}
-      surface={surface}
-      align={align}
-      variant={variant}
-      embeddedInItem={embeddedInItem}
-      profileTarget={profileTarget}
-      avatarOverride={avatarOverride}
-      headingExtra={headingExtra}
-      rowClassName={rowClassName}
-      intentEnabled={intentEnabled}
-      intentAnalyzable={intentAnalyzable}
-      active={active}
-      renderers={renderers}
-      deleted={deleted}
-      deletedKind={deletedKind ?? message.deletedKind}
-      recallRevokerName={recallRevokerName ?? message.recallRevokerName}
-      hideRecallTag={hideRecallTag}
-      onRestore={onRestore}
-      onContextMenu={noopContextMenu}
-      onLongPress={noopLongPress}
-      onSwipeReply={onSwipeReply}
-      onAction={onAction}
-      onReedit={onReedit}
-      onDismissUnsent={onDismissUnsent}
-      onStartOutgoing={onStartOutgoing}
-      onOpenDeviceDetails={onOpenDeviceDetails}
-      onAvatarClick={onAvatarClick}
-      getAvatarChatShortcut={getAvatarChatShortcut}
-      onAvatarContextMenu={onAvatarContextMenu}
-      selectionMode={selectionMode}
-      selected={selected}
-      onToggleSelect={onToggleSelect}
-      reactionInteraction={reactions}
-      repeatAction={repeatAction}
-      pendingAction={pendingAction}
-      textResult={textResult}
-      textResultRevision={textResultRevision}
+      onContextMenu={onContextMenu}
+      renderBubble={renderBubble}
     />
   );
 });
+
+/** 保留原消息的列表位置和定位锚点；独立渲染且未走时间线折叠投影时兜底逐条展开。 */
+function ShieldedMessage({
+  message,
+  onContextMenu,
+  renderBubble,
+}: {
+  message: Message;
+  onContextMenu?: (event: ReactMouseEvent, message: Message) => void;
+  renderBubble: () => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <div
+        className={[
+          'weq-system-message-row',
+          'weq-graytip-fold-row',
+          'is-shielded',
+          'weq-member-shielded',
+          open ? 'weq-member-shielded-expanded' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        data-message-id={open ? undefined : message.id}
+        data-weq-fold-kind="shielded-member"
+        data-weq-fold-role={open ? 'header' : 'collapsed'}
+        onContextMenu={onContextMenu ? (event) => onContextMenu(event, message) : undefined}
+        onClick={
+          open
+            ? undefined
+            : (event) => {
+                if ((event.target as Element | null)?.closest?.('button')) return;
+                setOpen(true);
+              }
+        }
+      >
+        {open ? (
+          <div className="weq-graytip text-xs weq-graytip-fold-line weq-graytip-fold-divider is-shielded">
+            <div className="weq-graytip-fold-divider-inner">
+              <span className="weq-graytip-fold-divider-label">已展开已屏蔽成员的消息</span>
+              <button
+                type="button"
+                className="weq-graytip-fold-action is-collapse"
+                aria-expanded={true}
+                onClick={() => setOpen(false)}
+              >
+                <span>收起</span>
+                <ChevronUp
+                  className="weq-graytip-fold-chevron"
+                  size={12}
+                  strokeWidth={2}
+                  aria-hidden
+                />
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="weq-graytip text-center text-xs weq-graytip-fold-line weq-graytip-fold-pill is-shielded">
+            <EyeOff
+              className="weq-graytip-fold-shield-icon"
+              size={12}
+              strokeWidth={1.85}
+              aria-hidden
+            />
+            <span className="weq-graytip-fold-summary">已屏蔽成员的消息</span>
+            <button
+              type="button"
+              className="weq-graytip-fold-action is-expand"
+              aria-expanded={false}
+              onClick={() => setOpen(true)}
+            >
+              <span>查看</span>
+              <ChevronDown
+                className="weq-graytip-fold-chevron"
+                size={12}
+                strokeWidth={2}
+                aria-hidden
+              />
+            </button>
+          </div>
+        )}
+      </div>
+      {open ? renderBubble() : null}
+    </>
+  );
+}
 
 function displayNameOf(user: User): string {
   return user.displayName || user.username || '';

@@ -6,7 +6,7 @@ import {
   withDatabasePriority,
   type GroupMsg,
 } from '@weq/db';
-import { createNtMsgDbHook, setProxyMessageReadSharing } from '../src/account/nt_msg_hook';
+import { createInitialMessageReadController, createNtMsgDbHook } from '../src/account/nt_msg_hook';
 import { toObservedRenderElements } from '../src/account/msg_view';
 import type { DbChange, DbWatchTask } from '../src/account/db_watch';
 
@@ -27,7 +27,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
-function fixture() {
+function fixture(prepare?: () => boolean | Promise<boolean>) {
   const binding = {};
   let watermark = 0n;
   const readWatermarks = vi.fn(async () => [
@@ -36,19 +36,26 @@ function fixture() {
   const listAfter = vi.fn(async (): Promise<GroupMsg[]> => []);
   const boundary = vi.fn(async (): Promise<GroupMsg[]> => []);
   const notify = vi.fn();
+  const session = {
+    msgDbPath: change.dbPath,
+    recentContacts: {
+      listSeqWatermarks: () => scheduleDatabase(change.dbPath, readWatermarks, binding),
+    },
+    groupMsgs: { listAfter, listBySeqsInPartition: boundary },
+  } as unknown as AccountSession;
+  const initialRead = prepare ? createInitialMessageReadController(prepare) : undefined;
+  const resume = initialRead ? () => initialRead.resume() : undefined;
   const hook = createNtMsgDbHook(
-    {
-      msgDbPath: change.dbPath,
-      recentContacts: {
-        listSeqWatermarks: () => scheduleDatabase(change.dbPath, readWatermarks, binding),
-      },
-      groupMsgs: { listAfter, listBySeqsInPartition: boundary },
-    } as unknown as AccountSession,
+    session,
     { onDbChanged: () => {}, onNewMessages: notify },
+    initialRead ? { initialRead } : undefined,
   );
   hooks.push(hook);
   return {
     hook,
+    session,
+    initialRead,
+    resume,
     binding,
     readWatermarks,
     listAfter,
@@ -61,6 +68,104 @@ function fixture() {
 }
 afterEach(() => {
   for (const hook of hooks.splice(0)) hook.dispose?.();
+});
+
+for (const ready of [true, false]) {
+  it(`初次挂载等连接就绪再对齐，只交付随后新增的消息（首次就绪 ${ready}）`, async () => {
+    const gate = deferred<boolean>();
+    const prepare = vi.fn(() => gate.promise);
+    const f = fixture(prepare);
+    await turn();
+    expect(f.readWatermarks).not.toHaveBeenCalled();
+    f.setWatermark(2n);
+    gate.resolve(ready);
+    await turn();
+    expect(f.readWatermarks).toHaveBeenCalledTimes(ready ? 1 : 0);
+    await f.hook.onDbFileChangeHook(change);
+    expect(f.listAfter).not.toHaveBeenCalled();
+    expect(f.notify).not.toHaveBeenCalled();
+    f.setWatermark(3n);
+    const fresh = { msgId: 3n, msgSeq: 3n, sendTime: 2n } as GroupMsg;
+    f.listAfter.mockResolvedValue([fresh]);
+    await f.hook.onDbFileChangeHook({ ...change, observation: {} });
+    await f.hook.onDbFileChangeHook({ ...change, observation: {} });
+    expect(f.notify).toHaveBeenCalledOnce();
+    expect(f.notify).toHaveBeenCalledWith(expect.objectContaining({ group: [fresh] }));
+    expect(prepare).toHaveBeenCalledOnce();
+  });
+}
+
+it('首次连接被占用，手动打开聊天先恢复时不吞掉下一轮之前到的第一条新消息', async () => {
+  const f = fixture(() => false);
+  f.setWatermark(100n);
+  await turn();
+  expect(f.readWatermarks).not.toHaveBeenCalled();
+  await f.resume?.();
+  const first = { msgId: 101n, msgSeq: 101n, sendTime: 2n } as GroupMsg;
+  f.listAfter.mockResolvedValue([first]);
+  f.setWatermark(101n);
+  await f.hook.onDbFileChangeHook(change);
+  expect(f.notify).toHaveBeenCalledWith(expect.objectContaining({ group: [first] }));
+  await f.hook.onDbFileChangeHook({ ...change, observation: {} });
+  expect(f.notify).toHaveBeenCalledOnce();
+});
+
+it('补齐首读仅覆盖未对齐的监听，同账号复用一次查询，卸载后不读', async () => {
+  const f = fixture(() => false);
+  const notify = vi.fn();
+  const other = createNtMsgDbHook(
+    f.session,
+    { onDbChanged: () => {}, onNewMessages: notify },
+    f.initialRead ? { initialRead: f.initialRead } : undefined,
+  );
+  const cancelled = createNtMsgDbHook(
+    f.session,
+    { onDbChanged: () => {}, onNewMessages: vi.fn() },
+    f.initialRead ? { initialRead: f.initialRead } : undefined,
+  );
+  hooks.push(other, cancelled);
+  cancelled.dispose?.();
+  await turn();
+  f.setWatermark(10n);
+  await Promise.all([f.resume?.(), f.resume?.()]);
+  expect(f.readWatermarks).toHaveBeenCalledTimes(1);
+  expect(f.notify).not.toHaveBeenCalled();
+  expect(notify).not.toHaveBeenCalled();
+  f.setWatermark(11n);
+  const next = { msgId: 11n, msgSeq: 11n, sendTime: 2n } as GroupMsg;
+  f.listAfter.mockResolvedValue([next]);
+  await f.resume?.();
+  expect(f.readWatermarks).toHaveBeenCalledTimes(1);
+  const file = { ...change, observation: {} };
+  await Promise.all([f.hook.onDbFileChangeHook(file), other.onDbFileChangeHook(file)]);
+  expect(notify).toHaveBeenCalledWith(expect.objectContaining({ group: [next] }));
+  expect(f.notify).toHaveBeenCalledWith(expect.objectContaining({ group: [next] }));
+  const stopped = fixture(() => false);
+  await turn();
+  stopped.hook.dispose?.();
+  await stopped.resume?.();
+  expect(stopped.readWatermarks).not.toHaveBeenCalled();
+});
+
+it('修复连接时已建立水位的监听继续收到新消息，恢复动作不能覆盖原水位', async () => {
+  const f = fixture(() => true);
+  await turn();
+  f.setWatermark(1n);
+  f.listAfter.mockResolvedValue([{ msgId: 1n, msgSeq: 1n, sendTime: 2n } as GroupMsg]);
+  await f.resume?.();
+  expect(f.readWatermarks).toHaveBeenCalledTimes(1);
+  await f.hook.onDbFileChangeHook(change);
+  expect(f.notify).toHaveBeenCalledOnce();
+});
+
+it('等待初始连接期间卸载，旧账号不再读取水位', async () => {
+  const gate = deferred<boolean>();
+  const f = fixture(() => gate.promise);
+  f.hook.dispose?.();
+  gate.resolve(true);
+  await turn();
+  expect(f.readWatermarks).not.toHaveBeenCalled();
+  expect(f.notify).not.toHaveBeenCalled();
 });
 
 it('同账号同轮共用水位，退出一个监听器保留其他读取，下轮重新查询', async () => {
@@ -131,10 +236,13 @@ it('代理优化开启时同一观测只读一页正文，关闭后各订阅仍�
     },
     groupMsgs: { listAfter },
   } as unknown as AccountSession;
-  setProxyMessageReadSharing(session, () => enabled);
   const subscribers = Array.from({ length: 4 }, () => {
     const notify = vi.fn();
-    const hook = createNtMsgDbHook(session, { onDbChanged: () => {}, onNewMessages: notify });
+    const hook = createNtMsgDbHook(
+      session,
+      { onDbChanged: () => {}, onNewMessages: notify },
+      { proxyReadSharing: () => enabled },
+    );
     hooks.push(hook);
     return { hook, notify };
   });
@@ -291,4 +399,46 @@ it('整页读取途中退出，返回后不继续同序号边界补查和后续�
   await pending;
   expect(f.boundary).not.toHaveBeenCalled();
   expect(f.notify).not.toHaveBeenCalled();
+});
+
+it('支持通过显式 options 注入 initialRead 控制器与 proxyReadSharing，不依赖全局 WeakMap', async () => {
+  let seq = 0n;
+  const readWatermarks = vi.fn(async () => [
+    { chatType: 2, targetUid: '100', msgSeq: seq, sendTime: 1n },
+  ]);
+  const listAfter = vi.fn(async () => [{ msgSeq: 1n, msgId: 1n, sendTime: 2n } as GroupMsg]);
+  const session = {
+    msgDbPath: change.dbPath,
+    recentContacts: { listSeqWatermarks: readWatermarks },
+    groupMsgs: { listAfter, listBySeqsInPartition: vi.fn(async () => []) },
+  } as unknown as AccountSession;
+
+  let ready = false;
+  const controller = createInitialMessageReadController(() => ready);
+  const firstNotify = vi.fn();
+  const secondNotify = vi.fn();
+  const first = createNtMsgDbHook(
+    session,
+    { onDbChanged: () => {}, onNewMessages: firstNotify },
+    { initialRead: controller, proxyReadSharing: () => true },
+  );
+  const second = createNtMsgDbHook(
+    session,
+    { onDbChanged: () => {}, onNewMessages: secondNotify },
+    { initialRead: controller, proxyReadSharing: () => true },
+  );
+  hooks.push(first, second);
+  await turn();
+  expect(readWatermarks).not.toHaveBeenCalled();
+
+  ready = true;
+  await controller.resume();
+  expect(readWatermarks).toHaveBeenCalledTimes(1);
+
+  seq = 1n;
+  const observed = { ...change, observation: {} };
+  await Promise.all([first.onDbFileChangeHook(observed), second.onDbFileChangeHook(observed)]);
+  expect(listAfter).toHaveBeenCalledTimes(1);
+  expect(firstNotify).toHaveBeenCalledTimes(1);
+  expect(secondNotify).toHaveBeenCalledTimes(1);
 });

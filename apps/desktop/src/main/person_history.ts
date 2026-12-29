@@ -151,17 +151,17 @@ function applyDevicePresentation(
   >,
   m: DeviceSourcePresentation | null | undefined,
 ): void {
-  if (m?.menuLabel === '机器人' || m?.iconKind === 'official') {
+  if (m?.entityKind) {
     row.platform = m.platformLabel;
     row.icon = m.iconKind ?? undefined;
-    row.inferred = m.matchKind !== 'app-id';
+    row.inferred = m.inferred;
   } else if (m?.iconKind && m.menuLabel) {
     const form = deviceFormOf(m);
     const channel = deviceChannelOf(m);
     row.icon = m.iconKind;
     row.form = form;
     row.channel = channel;
-    row.inferred = !['verified', 'override', 'host-platform', 'local-client'].includes(m.matchKind);
+    row.inferred = m.inferred;
     row.platform = m.iconKind === 'unknown' ? m.menuLabel : historyPlatformLabel(m, form, channel);
     row.version = m.versionLabel || '版本未知';
     row.verifiedVersion =

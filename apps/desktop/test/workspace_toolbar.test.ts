@@ -556,7 +556,7 @@ describe('工作菜单与内容工具范围', () => {
       expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
         '分析',
         '导出',
-        '合成聊天记录',
+        '合成',
       ]);
       openTool('分析');
       expect(analysis).not.toHaveBeenCalled();
@@ -571,7 +571,7 @@ describe('工作菜单与内容工具范围', () => {
       expect(document.querySelector('[aria-label="搜索分析报告"]')).not.toBeNull();
       expect(document.querySelector('[aria-label="报告类型"]')).toBeNull();
       act(() => document.querySelector<HTMLButtonElement>('[aria-label="关闭工具"]')!.click());
-      openTool('合成聊天记录');
+      openTool('合成');
       expect(composition).toHaveBeenCalledOnce();
       expect(
         [...document.querySelectorAll('[aria-modal="true"]')].every((element) =>

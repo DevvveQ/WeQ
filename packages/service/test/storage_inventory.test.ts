@@ -282,6 +282,8 @@ it('已知功能按所在数据根归类，保留原清理资格与未知文件'
   f.write(join(embedded, 'file'), 'host');
   const feedback = join(f.root, 'custom', 'db-damage-feedback-8123456-20261124-123456');
   f.write(join(feedback, 'report.md'), 'data');
+  const summary = join(f.root, 'custom', 'db-damage-feedback-20261124-123456-bU4z99');
+  f.write(join(summary, 'report.md'), 'data');
   f.write(join(f.root, 'custom', 'feedback-not-a-generated-name', 'file'), 'data');
   const items = await f.service.listStorageUsage([
     { path: embedded, label: '宿主资源', category: 'app-resources' },
@@ -302,6 +304,10 @@ it('已知功能按所在数据根归类，保留原清理资格与未知文件'
     label: '图片与视频缓存',
     category: 'media',
     bytes: 4,
+    clearable: false,
+  });
+  expect(items.find((item) => item.path === summary)).toMatchObject({
+    category: 'diagnostics',
     clearable: false,
   });
   expect(items.find((item) => item.path === feedback)).toMatchObject({

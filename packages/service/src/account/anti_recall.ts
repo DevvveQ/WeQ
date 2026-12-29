@@ -37,7 +37,7 @@ import { JsonStore } from '../common/json_store';
 import type { PreferencePersistence } from '../common/shared_preferences';
 import { DbWatchService, type DbWatchHandle, type DbWatchTask } from './db_watch';
 import { RecallArchive } from './recall_archive';
-import { createNtMsgDbHook } from './nt_msg_hook';
+import { createNtMsgDbHook, type NtMsgHookOptions } from './nt_msg_hook';
 import type { GapFetchedMessage } from './gap_history';
 import { getLogger, logErrorContext } from '../common/logger';
 import { DEFAULT_NOTIFICATION_EVENTS } from '../common/notification_settings';
@@ -133,6 +133,7 @@ export interface AntiRecallOptions {
   offline?: boolean;
   archivePath?: string;
   messageWatch?: Pick<DbWatchService, 'mount'>;
+  hookOptions?: NtMsgHookOptions;
   onArchiveChanged?: (message: GapFetchedMessage) => void;
   onStorageOptimization?: StorageOptimizationListener;
   preferences?: PreferencePersistence<AntiRecallConfig>;
@@ -752,17 +753,21 @@ export class AntiRecallService {
     const generation = ++this.monitorGeneration;
     this.monitor = this.opts.messageWatch ?? new DbWatchService();
     const snapshotHook = this.archive
-      ? createNtMsgDbHook(this.session, {
-          onDbChanged: () => this.requestSnapshotScan(),
-          onNewMessages: async (change) => {
-            await this.archive!.observeNative([
-              ...change.c2c,
-              ...change.group,
-              ...(change.dataline ?? []),
-            ]);
-            if (generation === this.monitorGeneration) this.requestSnapshotScan();
+      ? createNtMsgDbHook(
+          this.session,
+          {
+            onDbChanged: () => this.requestSnapshotScan(),
+            onNewMessages: async (change) => {
+              await this.archive!.observeNative([
+                ...change.c2c,
+                ...change.group,
+                ...(change.dataline ?? []),
+              ]);
+              if (generation === this.monitorGeneration) this.requestSnapshotScan();
+            },
           },
-        })
+          this.opts.hookOptions,
+        )
       : undefined;
     const task: DbWatchTask = {
       dbPath: this.session.msgDbPath,

@@ -12,7 +12,7 @@
  *     `contentHead.sequence` tag 5）。QQ 在私聊里按这套编号解析 `srcMsg.origSeqs[0]`，
  *     会话级 seq（40003 / `ntMsgSeq`）那套是历史分页用的 —— 拿 40003 去引用，收端
  *     只会显示一个定位不到原消息的引用框。
- * 所以 {@link composerQuoteElement} 优先用 `clientSeq`，没有（群聊 / 老数据）才退回 `msgSeq`。
+ * 群聊优先保留 `msgSeq`，私聊优先用 `clientSeq`。只有一种编号时沿用可用值。
  *
  * **允许嵌套引用**（引用的消息自己也是引用）：发送摘要时过滤原消息的 reply 元素，
  * 不把上一层引用再发一遍。{@link quotePreview} 同样跳过 reply，不把上一层引用
@@ -25,7 +25,7 @@
  */
 
 import { elementToToken } from './draftElements';
-import type { Message } from './types';
+import type { Conversation, Message } from './types';
 import { toReplyOrigElements } from '../../components/compose/composeModel';
 import { prefersReducedMotion, surfaceMotionTiming } from '../../lib/surfaceMotion';
 
@@ -142,7 +142,10 @@ function quotePreview(message: Message): string {
  * 把一条消息折成待发送的引用；不可引用时返回 null（调用方按
  * {@link quoteBlockReason} 给提示）。
  */
-export function quoteFromMessage(message: Message): ComposerQuote | null {
+export function quoteFromMessage(
+  message: Message,
+  type?: Conversation['type'],
+): ComposerQuote | null {
   if (quoteBlockReason(message)) return null;
 
   const senderUin = Number(message.sender?.identityValue ?? '');
@@ -152,9 +155,13 @@ export function quoteFromMessage(message: Message): ComposerQuote | null {
   const msgRandom = Number((message as { msgRandom?: unknown }).msgRandom);
   const seconds = Math.floor(Date.parse(message.createdAt ?? '') / 1000);
   const clientSeq = Number((message as { clientSeq?: unknown }).clientSeq);
+  const seq = Number(message.msgSeq);
+  const hasSeq = Number.isSafeInteger(seq) && seq > 0;
   return {
-    msgSeq: Number((message as { msgSeq?: unknown }).msgSeq),
-    ...(Number.isSafeInteger(clientSeq) && clientSeq > 0 ? { clientSeq } : {}),
+    msgSeq: hasSeq ? seq : 0,
+    ...(Number.isSafeInteger(clientSeq) && clientSeq > 0 && (type !== 'group' || !hasSeq)
+      ? { clientSeq }
+      : {}),
     ...(Number.isSafeInteger(senderUin) && senderUin > 0 ? { senderUin } : {}),
     ...(senderUid ? { senderUid } : {}),
     ...(Number.isSafeInteger(msgRandom) && msgRandom > 0 ? { msgRandom } : {}),
@@ -179,7 +186,7 @@ export function composerQuoteElement(quote: ComposerQuote): Record<string, unkno
     kind: 'reply',
     // 私聊发 client sequence，群聊发群内 seq —— 见文件头「填哪个号」那一段。
     origMsgSeq: quote.clientSeq && quote.clientSeq > 0 ? quote.clientSeq : quote.msgSeq,
-    origMsgIndex: quote.msgSeq,
+    ...(quote.msgSeq > 0 ? { origMsgIndex: quote.msgSeq } : {}),
     origElements: quote.origElements?.length
       ? quote.origElements
       : [{ kind: 'text', textContent: quote.preview }],

@@ -60,7 +60,7 @@ export interface KeyResult {
  * embedded browser; `pd.qq.com` is for QQ Channel.
  * All three are best-effort: a missing one never fails the login.
  */
-const PSKEY_DOMAINS = ['vip.qq.com', 'qzone.qq.com', 'pd.qq.com'];
+const PSKEY_DOMAINS = ['vip.qq.com', 'qzone.qq.com', 'pd.qq.com', 'weiyun.com'];
 
 /** Events surfaced during a streaming flow. */
 export type KeyEvent =

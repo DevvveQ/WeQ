@@ -18,14 +18,11 @@ import {
   CONVERSATION_RECORD_TYPES,
   MESSAGE_CATEGORIES,
   OperationError,
-  developmentDressToolsEnabled,
-  fetchQqUrlInfo,
   runWithOnlineRequestOrigin,
 } from '@weq/service';
 import { MESSAGE_REGEX_MAX_LENGTH } from '@weq/service/regex-search-pattern';
 import { chatFileThumbnailCacheKey } from '@weq/service/file-image';
 import { chatImageFileLocalPath } from '@weq/service/message-filter';
-import { qqActionUnavailableOn } from '../../../shared/qq_action_availability';
 import { MsgType } from '@weq/codec/proto/msg/40900';
 import { classifyBotMessage, type BotSourceClassification } from '@weq/codec';
 import { bundledQqClientBuildCatalog, resolveQqClientBuild } from '@weq/codec/qq-client-builds';
@@ -33,14 +30,6 @@ import { bundledQqClientBuildCatalog, resolveQqClientBuild } from '@weq/codec/qq
 import { z } from 'zod/v3';
 import { plainContentText } from '@weq/service/message-plain-text';
 import { setReactionWithRecent } from '../../recent_reactions';
-import { ChatFileForward } from '../../chat_file_forward';
-import { chatFileForwardInput } from '../../../shared/chat_file_forward';
-import { flashUploadImages, saveFlashCover } from '../../flash_cover';
-import {
-  FLASH_TRANSFER_DEFAULT_VALIDITY_DAYS,
-  FLASH_TRANSFER_MAX_FILES,
-  flashTransferValiditySeconds,
-} from '../../../shared/flash_transfer';
 import { forwardCacheKindInput } from '../../../shared/forward_cache';
 import {
   albumAccessState,
@@ -55,7 +44,6 @@ import {
   groupAlbumInput,
   requireFreshClientKeyForAlbum,
   requireOnlineQqForWeb,
-  requireQqOnlineForAlbum as assertQqOnlineForAlbum,
   resolveQzoneAlbumDownload,
   runResumableAlbumResource,
   runResumableQzoneAlbumMedia,
@@ -77,11 +65,9 @@ import { messageExportFormatInput } from '../../../shared/message_export_format'
 import { exportContentPolicyInput, exportExtraInput } from '../../../shared/export_content';
 import {
   withDatabaseRequest,
-  withQqFileWrite,
   assertDatabaseWritable,
   assertQqDatabaseWriteAllowed,
   qqDatabaseReadOnly,
-  measureDatabaseStartup,
 } from '@weq/db';
 import { networkScope } from '@weq/service/network-scope';
 import { hostDataSaver } from '../../data_saver';
@@ -94,15 +80,13 @@ import {
   registerFlashDownloadOutput,
   startFlashDownloads,
 } from './flash_save';
-import { FileUploadStaging, StagedUploadUnavailable } from './album_video_staging';
-import { accountUploadPersistence, pickedBrowserFiles } from '../../browser_files';
+import { pickedBrowserFiles } from '../../browser_files';
 import { saveAnalyticsFromWeb } from '../../analytics_save';
 import { webNotices, type WebNoticeEvent } from '../../web/notices';
 import { interactionBannerPrefix } from '../../../shared/conversation_interaction';
 import { inputNotificationKey } from '../../../shared/notification_copy';
 import {
   BROWSER_FILE_CHUNK_BYTES,
-  BROWSER_FILE_MAX_BYTES,
   PICKED_BROWSER_FILE_MAX_BYTES,
 } from '../../../shared/browser_file_upload';
 import {
@@ -127,26 +111,16 @@ import {
   saveCompletedExportTask,
   prepareExportDestination,
 } from './export_save';
-import {
-  mergeRoamingTimeline,
-  timelineRowKey,
-  voiceFileHash,
-} from '../../../shared/roaming_timeline';
+import { mergeRoamingTimeline, timelineRowKey } from '../../../shared/roaming_timeline';
 import { SPECIAL_MESSAGE_KINDS } from '@weqbot/protocol/message-fallbacks';
 import { PROJECT_GROUP_CODE } from '../../../shared/project_groups';
 import type { ContactNoticeKind } from '../../../shared/contact_notices';
 import { observable } from '@trpc/server/observable';
-import {
-  boundClientState,
-  trustSharedDraftMedia,
-  reportOfficialDirectoryReads,
-  setDirectoryReadState,
-} from './client_state';
-import { mkdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { reportOfficialDirectoryReads, setDirectoryReadState } from './client_state';
+import { stat, writeFile } from 'node:fs/promises';
 import { sampleHomeChatLines } from '../../home_chat_lines';
 import { randomUUID } from 'node:crypto';
-import { tmpdir } from 'node:os';
-import { basename, dirname, extname, join } from 'node:path';
+import { basename, extname, join } from 'node:path';
 import { requireChatApi } from './ai_api_status';
 import {
   boostLiveDbWatch,
@@ -186,15 +160,15 @@ import {
   withDatabaseWorkload,
   type DatabasePriority,
 } from '@weq/db';
-import { MessageReadWindows } from '../message_reads';
+import { MessageReadWindows, messageReadWindowInput, messageWindowsFor } from '../message_reads';
 import type {
   MessageDbNotice,
   MessagePageStage,
   MessageReadWindow,
 } from '../../../shared/message_read';
-import { classifyChatType, isDatalineUid, ProtoMsg } from '@weq/codec';
+import { isDatalineUid, ProtoMsg } from '@weq/codec';
 import { WalletFlag48417Wire } from '@weq/codec/proto/msg/element';
-import { buildShareLocationElements, type OcrBlock } from '@weqbot/protocol';
+import type { OcrBlock } from '@weqbot/protocol';
 
 /** 48417 的嵌套块解码器（红包定位：orderId + packetId）。 */
 const walletFlag48417Wire = new ProtoMsg(WalletFlag48417Wire);
@@ -204,18 +178,8 @@ import type { TranscribeResult } from '../../transcribe/engine';
 import { resolveLocalOcrModel, runLocalOcr, type LocalOcrModel } from '../../ocr/local';
 import { resolveResource } from '../../resource';
 import { procedure, router } from '../trpc';
-import {
-  outgoingProcedure,
-  outgoingRouter,
-  outgoingControls,
-  outgoingGuard,
-} from '../outgoing_receipts';
-import {
-  observeUpload,
-  transferIdInput,
-  transferProgressRouter,
-  updateFlashUpload,
-} from './transfer_progress';
+import { outgoingRouter, outgoingControls } from '../outgoing_receipts';
+import { transferProgressRouter } from './transfer_progress';
 import {
   groupBatchTransferTarget,
   qzoneBatchTransferTarget,
@@ -262,6 +226,7 @@ import { mediaSaveRouter } from './media_save';
 import { mediaPredownloadRouter } from './media_predownload';
 import { resourceCleanupRouter } from './resource_cleanup';
 import { conversationCalendarRouter } from './conversation_calendar';
+import { groupInvitationScanStatus, manageGroupInvitationTask } from '../../group_invitation_tasks';
 import { personHistoryRouter } from './person_history';
 import { refreshHistoryDeviceOverride } from '../../person_history';
 import { roamingMsgToWire } from '../roaming_message_wire';
@@ -318,12 +283,8 @@ import {
   getHost,
   tryGetHost,
   probeBotWebUi,
-  prepareFavoriteEmojiElements,
   checkAccountDatabaseHealth,
   collectDbDamageFeedback,
-  flushFileLogger,
-  findLatestDbHealthReport,
-  writeDbHealthReport,
   ocrCacheFor,
   localOcrBlocker,
   type NewMessages,
@@ -342,22 +303,13 @@ import {
   buddyToWire,
   categoryToWire,
   c2cMsgToWire,
-  collectionDetailToWire,
-  collectionItemToWire,
+  fetchedForwardRecordToWire,
   forwardRecordToWire,
   replyMediaToWire,
   groupBulletinToWire,
   groupTodoToWire,
   groupMsgToWire,
   groupNotifyToWire,
-  recentContactToWire,
-  recentContactTopToWire,
-  hiddenSessionToWire,
-  deletedSessionToWire,
-  officialAccountSummaryToWire,
-  serviceAccountSummaryToWire,
-  aiAssistantSessionToWire,
-  aiAssistantMessageToWire,
   userProfileToWire,
   groupDetailToWire,
   groupEssenceToWire,
@@ -378,36 +330,24 @@ import { archiveViewedTask, taskArchiveStore } from '../../task_archive';
 import { exportTaskResult } from '../../../shared/export_task_result';
 import { resolveFileTransferTip } from '../file_transfer_tip';
 
-function requireServices(): AccountServices {
-  const ctx = getAppContext();
-  if (!ctx.services) {
-    throw new OperationError(
-      'No account session open — call bootstrap.openAccount first.',
-      'expected',
-    );
-  }
-  return ctx.services;
-}
+import {
+  browserFileBinding,
+  currentDraftState,
+  directoryProcedure,
+  directoryReadPositions,
+  directoryUnread,
+  requireExpectedAccount,
+  requireQqOnlineSession,
+  requireServices,
+  resumeBrowserFileInput,
+  resumeBrowserUpload,
+  withAccountRead,
+} from './account_shared';
+import { accountSendProcedures } from './account_send';
+import { accountLocationProcedures } from './account_location';
+import { accountCollectionProcedures } from './account_collection';
+import { accountConversationProcedures } from './account_conversations';
 
-function requireQqOnlineForAlbum(services = requireServices()): void {
-  assertQqOnlineForAlbum(services);
-}
-function currentDraftState() {
-  const context = getAppContext();
-  const uin = context.account?.context.uin;
-  const configId = context.services?.accountConfig.getRecord()?.configId;
-  if (!uin || !configId) throw new Error('账号尚未就绪');
-  return boundClientState({ expectedAccountUin: uin, expectedAccountConfigId: configId });
-}
-
-function requireExpectedAccount(expected?: string, expectedConfigId?: string): AccountServices {
-  const ctx = getAppContext();
-  if (expected && String(ctx.account?.context.uin ?? '') !== expected)
-    throw new DOMException('账号已切换，已停止操作', 'AbortError');
-  if (expectedConfigId && ctx.services?.accountConfig.getRecord()?.configId !== expectedConfigId)
-    throw new DOMException('账号数据源已切换，已停止操作', 'AbortError');
-  return requireServices();
-}
 function assertCurrentAccountWritable(input: {
   expectedAccountUin: string;
   expectedAccountConfigId: string;
@@ -471,20 +411,7 @@ function groupAlbumReadScope(input: {
   return { services, check };
 }
 
-const messageWindows = new WeakMap<AccountServices, MessageReadWindows>();
-function messageWindowsFor(services: AccountServices): MessageReadWindows {
-  let windows = messageWindows.get(services);
-  if (!windows) {
-    windows = new MessageReadWindows();
-    messageWindows.set(services, windows);
-  }
-  return windows;
-}
-const directoryProcedure = procedure.use(({ next }) =>
-  withDatabasePriority('background', () => next()),
-);
-
-async function readMessageScope<T>(
+function readMessageScope<T>(
   input: {
     expectedAccountUin?: string;
     expectedAccountConfigId?: string;
@@ -493,19 +420,13 @@ async function readMessageScope<T>(
   read: () => Promise<T>,
   priority: DatabasePriority = 'interactive',
 ): Promise<T> {
-  const services = requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId);
-  const configId = services.accountConfig?.getRecord()?.configId;
-  const result = await withDatabaseRequest('message.window', () =>
-    input.readWindow
-      ? messageWindowsFor(services).run(input.readWindow, read, priority)
-      : withDatabasePriority(priority, read),
+  return withAccountRead(input, read, (services, run) =>
+    withDatabaseRequest('message.window', () =>
+      input.readWindow
+        ? messageWindowsFor(services).run(input.readWindow, run, priority)
+        : withDatabasePriority(priority, run),
+    ),
   );
-  if (
-    requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services ||
-    services.accountConfig?.getRecord()?.configId !== configId
-  )
-    throw new Error('账号数据源已切换，已丢弃旧消息窗口');
-  return result;
 }
 
 function requireScheduler(): import('@weq/service').ExportScheduler {
@@ -527,8 +448,6 @@ const agentLabModels = z.object({
   voiceClone: agentLabModelRef.optional(),
 });
 
-/** In-flight collection detail syncs, cancelled by their explicit stop endpoint. */
-const activeCollectionDetailSyncs = new Map<string, AbortController>();
 const activeOcrRequests = new Map<string, AbortController>();
 const activeTranscribeRequests = new Map<string, AbortController>();
 const activeGapFetchRequests = new Map<string, AbortController>();
@@ -633,17 +552,11 @@ const convInput = z.object({
   /** Conversation key: peer uid (c2c) or group code (group). */
   conv: z.string().min(1),
 });
-/** 群临时会话的来源群号（会话行 60001）；与 `MessageSendService` 的 `GroupTempSource` 一致。 */
-const tempGroupCodeInput = z.union([z.string().min(1), z.number()]).optional();
 const recordedSenderNamesInput = exportAccountBindingInput.required().extend({
   msgIds: z
     .array(z.string().regex(/^-?\d{1,20}$/))
     .min(1)
     .max(200),
-});
-const messageReadWindowInput = z.object({
-  owner: z.string().uuid(),
-  generation: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
 });
 const sidebarSearchWindowInput = messageReadWindowInput.extend({
   owner: z.string().regex(/^[a-f0-9]{32}$/),
@@ -718,6 +631,7 @@ function essenceContentToWire(
 
 const analyticsRangeInput = z
   .object({
+    excludeBots: z.boolean().optional(),
     messageIds: z
       .array(z.string().regex(/^(?:roaming:(?:(?:native|protocol):)?[1-9]\d*:)?-?\d+$/))
       .optional(),
@@ -1349,38 +1263,6 @@ function applyConversationRead(
   });
 }
 
-const browserFileBinding = z.object({
-  expectedAccountUin: z.string().min(1),
-  expectedAccountConfigId: z.string().min(1),
-});
-const browserFiles = new FileUploadStaging(30 * 60000, {
-  label: '附件',
-  minBytes: 1,
-  maxBytes: BROWSER_FILE_MAX_BYTES,
-  prefix: 'weq-browser-file-',
-  fileName: 'attachment',
-  persistence: accountUploadPersistence('outgoing-file-transfer'),
-});
-
-const resumeBrowserFileInput = browserFileBinding.extend({ uploadId: z.string().uuid() });
-
-async function resumeBrowserUpload(
-  staging: FileUploadStaging,
-  input: z.infer<typeof resumeBrowserFileInput>,
-) {
-  const current = () =>
-    requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId);
-  const services = current();
-  try {
-    const resumed = await staging.resume(services, input.uploadId);
-    if (current() !== services) throw new Error('账号已切换，请重新选择附件。');
-    return resumed;
-  } catch (error) {
-    if (error instanceof StagedUploadUnavailable) return null;
-    throw error;
-  }
-}
-
 async function importantGroupPreviews(
   account: NonNullable<ReturnType<typeof getAppContext>['account']>,
   groupCode: string,
@@ -1594,24 +1476,6 @@ const inputStatusPeer = inputStatusAccount.extend({
 function inputStatusStore(input: z.infer<typeof inputStatusAccount>) {
   return requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId)
     .inputStatus;
-}
-
-/** 未启用高级装扮工具时递归剥离合并转发节点里的 `dress`，保留普通聊天记录正常转发。 */
-function stripForwardNodeDress(items: readonly unknown[], depth = 0): unknown[] {
-  if (depth > 16) return [...items];
-  return items.map((item) => {
-    if (!item || typeof item !== 'object') return item;
-    const node = item as Record<string, unknown>;
-    const hasDress = 'dress' in node && node.dress !== undefined;
-    const hasInner = Array.isArray(node.innerForward);
-    if (!hasDress && !hasInner) return item;
-    const next: Record<string, unknown> = { ...node };
-    if (hasDress) delete next.dress;
-    if (hasInner) {
-      next.innerForward = stripForwardNodeDress(node.innerForward as unknown[], depth + 1);
-    }
-    return next;
-  });
 }
 
 export const accountRouter = router({
@@ -1954,7 +1818,7 @@ export const accountRouter = router({
         input.expectedAccountUin,
         input.expectedAccountConfigId,
       );
-      requireQqOnlineForAlbum(services);
+      requireQqOnlineSession(services);
       return services;
     },
     (input) => requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId),
@@ -1968,7 +1832,7 @@ export const accountRouter = router({
         input.expectedAccountUin,
         input.expectedAccountConfigId,
       );
-      requireQqOnlineForAlbum(services);
+      requireQqOnlineSession(services);
       return services;
     },
     (input) => requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId),
@@ -1994,7 +1858,7 @@ export const accountRouter = router({
       input.expectedAccountUin,
       input.expectedAccountConfigId,
     );
-    requireQqOnlineForAlbum(services);
+    requireQqOnlineSession(services);
     return services;
   }, assertCurrentAccountWritable),
   // ---- database explorer (SQLiteStudio-style browse / query / edit) ----
@@ -3366,467 +3230,7 @@ export const accountRouter = router({
     });
   }),
 
-  /**
-   * Recent conversations (recent_contact_v3_table), newest first, paginated.
-   * Official (103) / service (118) rows are excluded before the limit 鈥?they
-   * surface as separate merged entries, so they must not consume main-list
-   * window slots. `cursor` is the row offset; `nextCursor` is null at the end.
-   */
-  listRecentContacts: procedure
-    .input(
-      z
-        .object({
-          limit: z.union([z.literal(-1), z.number().int().min(1).max(500)]).default(200),
-          cursor: z.number().int().min(0).default(0),
-          summaryOnly: z.boolean().optional(),
-        })
-        .merge(exportAccountBindingInput)
-        .default({}),
-    )
-    .query(async ({ input }) => {
-      const services = requireExpectedAccount(
-        input.expectedAccountUin,
-        input.expectedAccountConfigId,
-      );
-      const svc = services.recentContacts;
-      // 103 = 公众号, 118 = 服务号 (see @weq/codec chat_kind).
-      const excludeChatTypes = [103, 118];
-      const [items, total] = await measureDatabaseStartup('recentContacts', () =>
-        withDatabasePriority(input.cursor > 0 ? 'background' : 'interactive', () =>
-          Promise.all([
-            svc.getRecentContact(input.limit, input.cursor, {
-              excludeChatTypes,
-              ...(input.summaryOnly ? { summaryOnly: true } : {}),
-            }),
-            svc.countRecentContact({ excludeChatTypes }),
-          ]),
-        ),
-      );
-      const next = input.cursor + items.length < total ? input.cursor + items.length : undefined;
-      if (
-        requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services
-      )
-        throw new Error('账号或数据源已切换');
-      return {
-        items: items.map((item) => {
-          const wire = recentContactToWire(item);
-          if (input.summaryOnly) wire.previewDeferred = true;
-          return wire;
-        }),
-        total,
-        nextCursor: next,
-      };
-    }),
-
-  /** 可见旧会话与实时变更的摘要，按目标批量读取，不受最新页大小限制。 */
-  listRecentContactTargets: procedure
-    .input(
-      z
-        .object({
-          targetUids: z.array(z.string().min(1).max(256)).max(256),
-          includeSentPreview: z.boolean().optional(),
-        })
-        .merge(exportAccountBindingInput),
-    )
-    .query(async ({ input }) => {
-      const services = requireExpectedAccount(
-        input.expectedAccountUin,
-        input.expectedAccountConfigId,
-      );
-      const rows = await withDatabasePriority('interactive', () =>
-        input.includeSentPreview
-          ? services.recentContacts.readPreviewTargets(input.targetUids)
-          : services.recentContacts.getByTargetUids(input.targetUids),
-      );
-      if (
-        requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services
-      )
-        throw new Error('账号或数据源已切换');
-      return rows.map(recentContactToWire);
-    }),
-
-  /** 置顶会话（recent_contact_top_table），最近置顶的在前。 */
-  listTopContacts: procedure
-    .input(exportAccountBindingInput.optional())
-    .query(async ({ input }) => {
-      const services = requireExpectedAccount(
-        input?.expectedAccountUin,
-        input?.expectedAccountConfigId,
-      );
-      const tops = await services.recentContacts.getTopContacts();
-      if (
-        requireExpectedAccount(input?.expectedAccountUin, input?.expectedAccountConfigId) !==
-        services
-      )
-        throw new Error('账号数据源已切换，已丢弃旧置顶结果');
-      return tops.map(recentContactTopToWire);
-    }),
-
-  /**
-   * 隐藏会话（hidden_session_storage_table_v1）—— 已解析出的最后消息时间/预览，
-   * 供前端并入会话列表统一渲染、排序。
-   */
-  listHiddenSessions: directoryProcedure.query(async () => {
-    const services = requireServices();
-    const hidden = await services.hiddenSessions.listHiddenSessions();
-    return Promise.all(
-      hidden.map(async (row) => ({
-        ...hiddenSessionToWire(row),
-        unreadCount: row.resolvable
-          ? await services.unreadInfo.directoryUnreadCount(
-              classifyChatType(row.chatType) === 'group' ? 2 : 1,
-              row.targetUid,
-              row.latestSeq,
-            )
-          : 0,
-      })),
-    );
-  }),
-
-  /**
-   * 会话草稿（draft_storage_table_v1）—— 整表读。这张表只有几行，无需分页。
-   * `elements` 是按 40800 全量解析的正文（文本 / @ / 表情 / 图片 / 视频 / 文件 /
-   * markdown / ark / 引用…… 都在里面），交给前端按模板的 message 结构渲染。
-   */
-  listDrafts: procedure.input(exportAccountBindingInput.optional()).query(async ({ input }) => {
-    const services = requireExpectedAccount(
-      input?.expectedAccountUin,
-      input?.expectedAccountConfigId,
-    );
-    const drafts = await services.drafts.listDrafts();
-    requireExpectedAccount(input?.expectedAccountUin, input?.expectedAccountConfigId);
-    if (!drafts.length) return [];
-    const state = currentDraftState();
-    return drafts.map((d) => {
-      const elements = elementsToEditable(d.elements);
-      state.relocateDraftImages(elements);
-      trustSharedDraftMedia(elements);
-      return {
-        storageKey: d.storageKey,
-        chatType: d.chatType,
-        targetUid: d.targetUid,
-        sendTime: d.sendTime.toString(),
-        elements,
-        version: state.observeDraft(
-          `chat:${d.chatType === 2 ? 'group' : 'c2c'}:${d.targetUid}`,
-          elements,
-        ).version,
-      };
-    });
-  }),
-
-  /**
-   * 有草稿的会话 → 草稿时间（`recent_contact_v3_table."41108"`，unix 秒）。
-   *
-   * 单独开一个轻量 query，是为了让**会话列表排序**在 `onDbChanged` 时能跟手：
-   * 输入框里的草稿正文由 `drafts` state 本地承载、不需要每次重读，但排序要在
-   * 每次库变化时都刷新。这里只跑一条几行的 SELECT，不去重读 / 重解整张草稿表
-   * （`listDrafts` 会解 `43002` 的 protobuf，代价大得多）。
-   */
-  listConversationDraftTimes: procedure
-    .input(exportAccountBindingInput.optional())
-    .query(async ({ input }) => {
-      const services = requireExpectedAccount(
-        input?.expectedAccountUin,
-        input?.expectedAccountConfigId,
-      );
-      const map = await services.recentContacts.listDraftTimes();
-      if (
-        requireExpectedAccount(input?.expectedAccountUin, input?.expectedAccountConfigId) !==
-        services
-      )
-        throw new Error('账号或数据源已切换');
-      return [...map].map(([targetUid, draftTime]) => ({
-        targetUid,
-        draftTime: draftTime.toString(),
-      }));
-    }),
-
-  /**
-   * 写/清一份草稿。**只在离开会话、离开消息页、应用退出这类时刻调用** ——
-   * 产品决定不做逐字写、也不做本地兜底：写不进 QQ 库就按没草稿处理。
-   *
-   * `elements` 为空 = 清掉该会话的草稿（QQ 清空输入框后也是这么做的）。
-   */
-  saveDraft: procedure
-    .input(
-      z.object({
-        kind: z.enum(['c2c', 'group']),
-        targetUid: z.string().min(1),
-        elements: z.array(z.any()),
-        expectedVersion: z.string().nullable().optional(),
-        expectedAccountUin: z.string().optional(),
-        expectedAccountConfigId: z.string().optional(),
-      }),
-    )
-    .mutation(async ({ input }) => {
-      const services = requireExpectedAccount(
-        input.expectedAccountUin,
-        input.expectedAccountConfigId,
-      );
-      let expectedBody: Uint8Array | null = null;
-      let written = false;
-      const write = async () => {
-        requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId);
-        written = await services.drafts.compareAndSave(
-          {
-            kind: input.kind,
-            targetUid: input.targetUid,
-            elements: elementsFromEditable(input.elements),
-          },
-          expectedBody,
-        );
-        return written;
-      };
-      const state = currentDraftState();
-      const key = `chat:${input.kind}:${input.targetUid}`;
-      const read = async () => {
-        const snapshot = await services.drafts.snapshot(input.kind, input.targetUid);
-        requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId);
-        expectedBody = snapshot.body;
-        const row = snapshot.draft;
-        if (snapshot.exists && !row) throw new Error('QQ 草稿原行无法解析，已保留原件');
-        const elements = row ? elementsToEditable(row.elements) : null;
-        state.relocateDraftImages(elements);
-        return elements;
-      };
-      const saved = await state.saveExternalDraft(
-        key,
-        input.elements.length ? input.elements : null,
-        input.expectedVersion ?? null,
-        read,
-        write,
-      );
-      if (written && saved.ok && getAppContext().services === services)
-        dbEventBus.emit('changed', {
-          at: Date.now(),
-          draftChanged: true,
-        } satisfies MessageDbNotice);
-      return saved;
-    }),
-
-  /**
-   * 删除的会话（recent_contact_delete_storage）—— 已解析出的最后消息时间/预览，
-   * 供前端在删除会话合并入口中显示。
-   */
-  listDeletedSessions: directoryProcedure.query(async () => {
-    const services = requireServices();
-    const deleted = await services.deletedSessions.listDeletedSessions();
-    return Promise.all(
-      deleted.map(async (row) => ({
-        ...deletedSessionToWire(row),
-        unreadCount: row.resolvable
-          ? await services.unreadInfo.directoryUnreadCount(
-              row.chatType,
-              row.targetUid,
-              row.latestSeq,
-            )
-          : 0,
-      })),
-    );
-  }),
-
-  /**
-   * 官方号会话列表（chatType=103），保留全部消息类型的预览。
-   */
-  listOfficialAccounts: procedure.query(async () => {
-    const service = requireServices().officialAccount;
-    const readState = currentDraftState();
-    const summaries = await service.listAccounts();
-    const reads = directoryReadPositions(
-      readState,
-      'official',
-      Object.fromEntries(
-        summaries.map((row) => [`official:${row.peerUid}`, row.latestReadPosition]),
-      ),
-    );
-    return Promise.all(
-      summaries.map(async (row) => ({
-        ...officialAccountSummaryToWire(row),
-        ...(await directoryUnread(
-          reads,
-          `official:${row.peerUid}`,
-          row.latestReadPosition,
-          (after) => service.countUnread(row.peerUid, after),
-        )),
-      })),
-    );
-  }),
-
-  /**
-   * 服务号会话列表（chatType=118，service_assistant_contact 表），
-   * 按最新消息时间排序。
-   */
-  listServiceAccounts: procedure.query(async () => {
-    const service = requireServices().serviceAccount;
-    const readState = currentDraftState();
-    const summaries = await service.listAccounts();
-    const reads = directoryReadPositions(
-      readState,
-      'service',
-      Object.fromEntries(summaries.map((row) => [`service:${row.appId}`, row.latestReadPosition])),
-    );
-    return Promise.all(
-      summaries.map(async (row) => ({
-        ...serviceAccountSummaryToWire(row),
-        ...(await directoryUnread(reads, `service:${row.appId}`, row.latestReadPosition, (after) =>
-          service.countUnread(row.appId, after),
-        )),
-      })),
-    );
-  }),
-
-  readonlyConversationPage: procedure
-    .input(
-      z.object({
-        ...exportAccountBindingInput.shape,
-        direction: z.enum(['older', 'newer']).optional(),
-        target: z.discriminatedUnion('kind', [
-          z.object({ kind: z.literal('official'), peerUid: z.string().min(1) }),
-          z.object({ kind: z.literal('service'), appId: z.string().regex(/^\d+$/) }),
-        ]),
-        cursor: z
-          .object({
-            msgSeq: z.string().regex(/^-?\d+$/),
-            sendTime: z.string().regex(/^-?\d+$/),
-            msgId: z.string().regex(/^-?\d+$/),
-          })
-          .optional(),
-        anchorId: z
-          .string()
-          .regex(/^-?\d+$/)
-          .optional(),
-        limit: z.number().int().min(1).max(200).default(50),
-      }),
-    )
-    .query(async ({ input }) => {
-      const services = requireExpectedAccount(
-        input.expectedAccountUin,
-        input.expectedAccountConfigId,
-      );
-      const page =
-        input.target.kind === 'official'
-          ? await services.officialAccount.listMessages(input.target.peerUid, input)
-          : await services.serviceAccount.listMessages(input.target.appId, input);
-      if (
-        requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services
-      )
-        throw new Error('账号数据源已切换');
-      return {
-        ...page,
-        items: withMessageBubbles(page.items.map(c2cMsgToWire), services.dressInstall),
-      };
-    }),
-
-  searchReadonlyConversation: procedure
-    .input(
-      z.object({
-        ...exportAccountBindingInput.shape,
-        target: z.discriminatedUnion('kind', [
-          z.object({ kind: z.literal('official'), peerUid: z.string().min(1) }),
-          z.object({ kind: z.literal('service'), appId: z.string().regex(/^\d+$/) }),
-          z.object({ kind: z.literal('guild'), nodeId: z.string().min(1) }),
-        ]),
-        keyword: z.string().trim().min(1),
-        offset: z.number().int().min(0).default(0),
-        limit: z.number().int().min(1).max(100).default(30),
-      }),
-    )
-    .query(async ({ input }) => {
-      const services = requireExpectedAccount(
-        input.expectedAccountUin,
-        input.expectedAccountConfigId,
-      );
-      const needle = input.keyword.toLocaleLowerCase();
-      const hits: Array<{ msgId: string; msgSeq: string; sendTime: string; elements: unknown[] }> =
-        [];
-      let cursor: { msgSeq: string; sendTime: string; msgId: string } | undefined;
-      let guildCursor: Parameters<typeof services.guildDirect.getStablePage>[1];
-      for (;;) {
-        if (
-          requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !==
-          services
-        )
-          throw new Error('账号数据源已切换');
-        if (input.target.kind === 'guild') {
-          const page = await services.guildDirect.getStablePage(
-            input.target.nodeId,
-            guildCursor,
-            200,
-          );
-          for (const row of page.items) {
-            const wire = guildDirectMsgToWire(row);
-            if (plainContentText(row.elements).toLocaleLowerCase().includes(needle))
-              hits.push(wire);
-          }
-          guildCursor = page.cursor ?? undefined;
-          if (!page.cursor) break;
-        } else {
-          const page =
-            input.target.kind === 'official'
-              ? await services.officialAccount.listMessages(input.target.peerUid, {
-                  cursor,
-                  limit: 200,
-                })
-              : await services.serviceAccount.listMessages(input.target.appId, {
-                  cursor,
-                  limit: 200,
-                });
-          for (const row of page.items) {
-            const wire = c2cMsgToWire(row);
-            if (plainContentText(row.elements).toLocaleLowerCase().includes(needle))
-              hits.push(wire);
-          }
-          cursor = page.nextCursor ?? undefined;
-          if (!page.hasMore) break;
-        }
-        if (hits.length > input.offset + input.limit) break;
-      }
-      if (
-        requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services
-      )
-        throw new Error('账号数据源已切换');
-      return {
-        items: hits.slice(input.offset, input.offset + input.limit),
-        hasMore: hits.length > input.offset + input.limit,
-      };
-    }),
-
-  /**
-   * AI 助手（小Q，chatType 45）会话列表。
-   *
-   * 小Q 主入口（sessionId 10000）在 `recent_contact_v3_table` 里；其余子会话
-   * 只存在于 `ai_session_table`。这里一次性返回全部，最新在前。
-   */
-  listAiAssistantSessions: procedure.query(async () => {
-    const service = requireServices().aiAssistant;
-    const sessions = await service.listSessions();
-    return sessions.map(aiAssistantSessionToWire);
-  }),
-
-  /**
-   * 一个 AI 会话的完整消息。AI 会话体量很小，不分页；渲染前已把流式 markdown
-   * 片段折叠好，卡片按占位符切进 segments。
-   */
-  listAiAssistantMessages: procedure
-    .input(
-      z.object({
-        sessionId: z.string().min(1),
-        ...exportAccountBindingInput.shape,
-      }),
-    )
-    .query(async ({ input }) => {
-      const services = requireExpectedAccount(
-        input.expectedAccountUin,
-        input.expectedAccountConfigId,
-      );
-      const messages = await services.aiAssistant.listMessages(input.sessionId);
-      if (
-        requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services
-      )
-        throw new Error('账号数据源已切换');
-      return messages.map(aiAssistantMessageToWire);
-    }),
+  ...accountConversationProcedures,
 
   /** 首页门面：随机一言若干（打字机轮播用；已按句长筛过）。 */
   sampleHitokoto: procedure
@@ -3841,6 +3245,12 @@ export const accountRouter = router({
   /** 首页个性装扮快照（从账号 config 读，bootstrap 阶段在线注入后写入）。 */
   getHomeDress: procedure.query(() => {
     return requireServices().accountConfig.getRecord()?.homeDress ?? null;
+  }),
+
+  /** 手动按需刷新当前账号的本人装扮快照与会员徽章。 */
+  refreshProfileDecorations: procedure.mutation(() => {
+    requireServices();
+    return getAppContext().refreshProfileDecorations();
   }),
 
   /** 首页门面：私聊纯文本短句池（装饰性「虚拟聊天流」用）。 */
@@ -5267,12 +4677,12 @@ export const accountRouter = router({
       const services = requireServices();
       if (String(getAppContext().account?.context.uin) !== input.selfUin)
         throw new Error('账号已切换，请重新读取特别关心。');
-      requireQqOnlineForAlbum(services);
+      requireQqOnlineSession(services);
       // 配置标记在线可能早于 SSO 登记；名册与空间取票都必须等同一次登记完成。
       await getAppContext().ensureOnlineCredentials();
       if (getAppContext().services !== services)
         throw new Error('账号已切换，请重新读取特别关心。');
-      requireQqOnlineForAlbum(services);
+      requireQqOnlineSession(services);
       const pid = services.accountConfig.getRecord()?.qqPid ?? null;
       const result = await readCachedContactSpecialCare(services, {
         pid,
@@ -5307,7 +4717,7 @@ export const accountRouter = router({
     )
     .query(async ({ input }) => {
       const services = requireServices();
-      requireQqOnlineForAlbum(services);
+      requireQqOnlineSession(services);
       requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId);
       const readNick = async () =>
         (await services.accountWrite.exactProfile(input.kind, input.target)).name;
@@ -5940,6 +5350,7 @@ export const accountRouter = router({
     .input(
       exportAccountBindingInput.required().extend({
         groupCode: z.string().regex(/^[1-9]\d{0,14}$/),
+        noticeView: z.enum(['all', 'qqMarked']).optional(),
         keyword: z.string().trim().max(512).default(''),
         relationship: z.enum(GROUP_MEMBER_RELATIONSHIPS).default('all'),
         sort: z
@@ -5964,6 +5375,7 @@ export const accountRouter = router({
           page.members.length &&
           !input.offset &&
           !input.keyword &&
+          !input.noticeView &&
           Number(input.groupCode) <= 0xffffffff
         )
           void services.groupInfo.syncMemberRoles(Number(input.groupCode)).catch(() => undefined);
@@ -6055,35 +5467,108 @@ export const accountRouter = router({
 
   /**
    * 双向查询指定群成员的入群与邀请关系（由谁邀请入群 / 邀请过谁入群）。
-   * 完全离线读取本地入群灰条、群通知与实时入群记录，区分邀请人与审批人。
+   * 首屏优先命中独立 SQLite 索引 + 成员入群时间窗与高水位轻量快扫，不阻塞全表扫描，
+   * 并附带 `scan` 元数据指示整群完整扫描状态。
    */
   getGroupMemberInvitations: procedure
     .input(
       exportAccountBindingInput.extend({
+        readWindow: messageReadWindowInput.optional(),
         groupCode: z.string().regex(/^[1-9]\d{0,14}$/),
         uid: z.string().min(1),
       }),
     )
     .query(({ input }) =>
-      scopedGroupRead(input, (services) =>
-        services.groupInfo.getMemberInvitationRelation(BigInt(input.groupCode), input.uid),
-      ),
+      scopedGroupRead(input, (services) => {
+        const read = async () => {
+          const groupCode = BigInt(input.groupCode);
+          if (typeof services.groupInfo.quickScanMemberInvitationRelation === 'function') {
+            const { relation, progress } =
+              await services.groupInfo.quickScanMemberInvitationRelation(groupCode, input.uid, {
+                signal: databaseRequestSignal(),
+              });
+            return {
+              ...relation,
+              scan: groupInvitationScanStatus(services, input.groupCode, progress),
+            };
+          }
+          const relation = await services.groupInfo.getMemberInvitationRelation(
+            groupCode,
+            input.uid,
+          );
+          return {
+            ...relation,
+            scan: groupInvitationScanStatus(services, input.groupCode),
+          };
+        };
+        return input.readWindow
+          ? messageWindowsFor(services).run(input.readWindow, read, 'interactive')
+          : withDatabasePriority('interactive', read);
+      }),
     ),
 
   /**
    * 双向查询整群本地入群与邀请关系总览（供群管理与群资料页查看）。
+   * 首屏优先读取已落盘 SQLite 索引 + 高水位增量快扫，并返回 `scan` 状态供后台分批扫描接管。
    */
   getGroupInvitationOverview: procedure
     .input(
       exportAccountBindingInput.extend({
+        readWindow: messageReadWindowInput.optional(),
         groupCode: z.string().regex(/^[1-9]\d{0,14}$/),
       }),
     )
     .query(({ input }) =>
-      scopedGroupRead(input, (services) =>
-        services.groupInfo.getGroupInvitationOverview(BigInt(input.groupCode)),
-      ),
+      scopedGroupRead(input, (services) => {
+        const read = async () => {
+          const groupCode = BigInt(input.groupCode);
+          if (typeof services.groupInfo.getCachedGroupInvitationOverview === 'function') {
+            const inc =
+              (await services.groupInfo.scanGroupInvitationsIncremental?.(groupCode, {
+                signal: databaseRequestSignal(),
+                priority: 'interactive',
+              })) ?? undefined;
+            const { overview } =
+              await services.groupInfo.getCachedGroupInvitationOverview(groupCode);
+            return {
+              ...overview,
+              scan: groupInvitationScanStatus(services, input.groupCode, inc),
+            };
+          }
+          const overview = await services.groupInfo.getGroupInvitationOverview(groupCode);
+          return {
+            ...overview,
+            scan: groupInvitationScanStatus(services, input.groupCode),
+          };
+        };
+        return input.readWindow
+          ? messageWindowsFor(services).run(input.readWindow, read, 'interactive')
+          : withDatabasePriority('interactive', read);
+      }),
     ),
+
+  /** 控制指定群的群邀请后台增量分批扫描（启动 / 暂停 / 继续 / 重扫 / 转后台 / 查询状态）。 */
+  controlGroupInvitationScan: procedure
+    .input(
+      exportAccountBindingInput.required().extend({
+        groupCode: z.string().regex(/^[1-9]\d{0,14}$/),
+        groupName: z.string().max(256).optional(),
+        action: z.enum(['start', 'pause', 'resume', 'restart', 'background', 'close', 'status']),
+        pageId: z.string().uuid().optional(),
+      }),
+    )
+    .mutation(({ input }) => {
+      const services = requireExpectedAccount(
+        input.expectedAccountUin,
+        input.expectedAccountConfigId,
+      );
+      return manageGroupInvitationTask(services, {
+        groupCode: input.groupCode,
+        groupName: input.groupName,
+        action: input.action,
+        pageId: input.pageId,
+      });
+    }),
 
   /**
    * List a group's members ordered by member level (高→低), paginated. Backs
@@ -6350,6 +5835,7 @@ export const accountRouter = router({
         endTime: input.endTime,
         recentYear: input.recentYear,
         skipTimeline: input.skipTimeline,
+        excludeBots: input.excludeBots,
         messageIds: input.messageIds,
       });
     }),
@@ -6388,6 +5874,7 @@ export const accountRouter = router({
       ).groupInfo.getGroupConversationGraph(BigInt(input.groupCode), {
         windowSeconds: input.windowSeconds,
         maxEdges: input.maxEdges,
+        excludeBots: input.excludeBots,
         messageIds: input.messageIds,
         startTime: input.startTime,
         endTime: input.endTime,
@@ -6603,7 +6090,7 @@ export const accountRouter = router({
           requireServices(),
           null,
           undefined,
-          await service.fetchRemote(input.resId),
+          (await service.fetchRemote(input.resId)).map(fetchedForwardRecordToWire),
         );
       }
       const forwardScope = input.kind === 'group' ? 'group' : 'c2c';
@@ -7427,90 +6914,6 @@ export const accountRouter = router({
     }),
 
   /**
-   * 发「合并转发 / 聊天记录」—— 两步：SsoSendLongMsg 上传拿 resId，再发承载它的卡片。
-   *
-   * 节点里的媒体（图片 / 语音 / 视频）在**发送时真实上传**：渲染层给的是本机绝对
-   * 路径，服务层按目标场景做 NTV2 上传。需要 QQ 在线且未开完全离线模式。
-   * `nodes` 的形状见 @weq/service 的 `SendForwardNodeInput`（含嵌套 `innerForward`）。
-   */
-  sendForward: outgoingProcedure
-    .input(
-      z.object({
-        expectedAccountUin: z.string().min(1).optional(),
-        expectedAccountConfigId: z.string().min(1).optional(),
-        peerType: z.enum(['c2c', 'group']),
-        targetId: z.string().min(1),
-        tempGroupCode: tempGroupCodeInput,
-        title: z.string().optional(),
-        nodes: z.array(z.any()).min(1),
-      }),
-    )
-    .mutation(async ({ input }) => {
-      const services = requireExpectedAccount(
-        input.expectedAccountUin,
-        input.expectedAccountConfigId,
-      );
-      requireQqOnlineForAlbum();
-      const nodes = developmentDressToolsEnabled()
-        ? input.nodes
-        : stripForwardNodeDress(input.nodes);
-      return services.messageSend.sendForward({
-        beforeSend: (command?: string) => {
-          outgoingGuard(input.outgoingId)(command);
-          if (requireServices() !== services) throw new Error('账号已切换，未继续发送。');
-        },
-        peerType: input.peerType,
-        targetId: input.targetId,
-        ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
-        title: input.title,
-        nodes: nodes as never,
-      });
-    }),
-
-  /** 转发已经存在的聊天附件；只有明确确认的文件可走下载重传。 */
-  forwardChatFiles: outgoingProcedure
-    .input(
-      browserFileBinding.extend({
-        peerType: z.enum(['c2c', 'group']),
-        targetId: z.string().min(1),
-        tempGroupCode: tempGroupCodeInput,
-        confirmed: z.array(z.string().max(12000)).max(500).default([]),
-        content: z.discriminatedUnion('mode', [
-          z.object({ mode: z.literal('single'), source: chatFileForwardInput }),
-          z.object({
-            mode: z.literal('merged'),
-            title: z.string().optional(),
-            nodes: z.array(z.any()).min(1),
-          }),
-        ]),
-      }),
-    )
-    .mutation(async ({ input }) => {
-      const { expectedAccountUin, expectedAccountConfigId, content } = input;
-      const services = requireExpectedAccount(expectedAccountUin, expectedAccountConfigId);
-      const pid = services.accountConfig.getRecord()?.qqPid;
-      const check = (command?: string) => {
-        outgoingGuard(input.outgoingId)(command);
-        if (
-          requireExpectedAccount(expectedAccountUin, expectedAccountConfigId) !== services ||
-          services.accountConfig.getRecord()?.qqPid !== pid
-        )
-          throw new Error('账号数据源已切换，已停止转发');
-        requireQqOnlineForAlbum(services);
-      };
-      const task = new ChatFileForward(services, input, new Set(input.confirmed), check);
-      try {
-        if (content.mode === 'single') return await task.sendFile(content.source);
-        const nodes = developmentDressToolsEnabled()
-          ? content.nodes
-          : stripForwardNodeDress(content.nodes);
-        return await task.sendCard(nodes, content.title);
-      } finally {
-        await task.dispose();
-      }
-    }),
-
-  /**
    * 戳一戳（OIDB 0xED3_1）：群聊里戳某个成员，或私聊戳对方，会话里留下一条
    * 「戳一戳」灰条。**不是消息**，需要在线且已注入的 QQ 实例发包。
    * `targetId` = 群号 / 私聊对方 QQ 号；`targetUin` 仅群聊里有意义（被戳成员 QQ 号）。
@@ -7525,7 +6928,7 @@ export const accountRouter = router({
     )
     .mutation(async ({ input }) => {
       const services = requireResourceSource(input);
-      requireQqOnlineForAlbum(services);
+      requireQqOnlineSession(services);
       await services.interaction.sendPoke({
         peerType: input.peerType,
         targetId: input.targetId,
@@ -7549,7 +6952,7 @@ export const accountRouter = router({
       }),
     )
     .mutation(async ({ input }) => {
-      requireQqOnlineForAlbum();
+      requireQqOnlineSession();
       const services = requireResourceSource(input);
       await setReactionWithRecent(services, input, () => assertResourceSource(services, input));
       return { ok: true };
@@ -7576,7 +6979,7 @@ export const accountRouter = router({
       }),
     )
     .query(async ({ input }) => {
-      requireQqOnlineForAlbum();
+      requireQqOnlineSession();
       const services = requireServices();
       const page = await services.interaction.getMessageReactionUsers({
         groupId: input.groupId,
@@ -7624,7 +7027,7 @@ export const accountRouter = router({
         input.expectedAccountUin,
         input.expectedAccountConfigId,
       );
-      requireQqOnlineForAlbum(services);
+      requireQqOnlineSession(services);
       const params = {
         kind: input.kind,
         conv: input.conv,
@@ -7671,7 +7074,7 @@ export const accountRouter = router({
       }),
     )
     .mutation(async ({ input }) => {
-      requireQqOnlineForAlbum();
+      requireQqOnlineSession();
       await requireServices().groupModeration.setMemberCard({
         groupId: input.groupId,
         targetUid: input.targetUid,
@@ -7691,7 +7094,7 @@ export const accountRouter = router({
       }),
     )
     .mutation(async ({ input }) => {
-      requireQqOnlineForAlbum();
+      requireQqOnlineSession();
       await requireServices().groupModeration.kickMember({
         groupId: input.groupId,
         targetUid: input.targetUid,
@@ -7711,7 +7114,7 @@ export const accountRouter = router({
       }),
     )
     .mutation(async ({ input }) => {
-      requireQqOnlineForAlbum();
+      requireQqOnlineSession();
       const services = requireServices();
       await services.groupModeration.muteMember({
         groupId: input.groupId,
@@ -7736,7 +7139,7 @@ export const accountRouter = router({
         input.expectedAccountUin,
         input.expectedAccountConfigId,
       );
-      requireQqOnlineForAlbum(services);
+      requireQqOnlineSession(services);
       const groupId = Number(input.groupId);
       try {
         await services.groupModeration.setAdmin({
@@ -8127,13 +7530,13 @@ export const accountRouter = router({
         record.guid &&
         (await getAppContext().platform?.native.ntHelper.hasSsoSession(record.qqPid)),
     );
-    if (getAppContext().services !== services) throw new Error('账号已切换，请重新检查在线状态。');
     const attachEnabled = fullModeAllowed(getAppContext());
     const voiceOnlineBackendReady =
       Boolean(getAppContext().platform) &&
       (probeCaptureBackend().available ||
         Boolean(record?.uin && (await onlineTranscriber.canUseQqSync(record.uin))));
     const ctx = getAppContext();
+    if (ctx.services !== services) throw new Error('账号已切换，请重新检查在线状态。');
     return {
       ...access,
       attachEnabled,
@@ -8181,6 +7584,19 @@ export const accountRouter = router({
       accountEventBus.on('vipChanged', handler);
       handler({ at: Date.now() });
       return () => accountEventBus.off('vipChanged', handler);
+    });
+  }),
+
+  /** 本人装扮快照（`homeDress`）被后台或手动刷新后推一次，供主页、挂件与装扮页即时同步。 */
+  onHomeDressChanged: procedure.subscription(() => {
+    const services = requireServices();
+    return observable<{ at: number }>((emit) => {
+      const handler = (event: { at: number }): void => {
+        if (getAppContext().services === services) emit.next(event);
+      };
+      accountEventBus.on('homeDressChanged', handler);
+      handler({ at: Date.now() });
+      return () => accountEventBus.off('homeDressChanged', handler);
     });
   }),
 
@@ -8493,935 +7909,8 @@ export const accountRouter = router({
    * `tempGroupCode` 只在「群里发起的临时会话」里给（会话行的 60001 来源群号）：给了
    * 就走 `routingHead.grpTmp` 而不是 c2c —— 见 `MessageSendService` 的 `GroupTempSource`。
    */
-  prepareChatFont: procedure
-    .input(
-      z.object({
-        peerType: z.enum(['c2c', 'group']),
-        targetId: z.string().min(1),
-        tempGroupCode: tempGroupCodeInput,
-        expectedAccountUin: z.string().min(1),
-        expectedAccountConfigId: z.string().min(1).optional(),
-      }),
-    )
-    .query(async ({ input }) => {
-      const services = requireExpectedAccount(
-        input.expectedAccountUin,
-        input.expectedAccountConfigId,
-      );
-      requireQqOnlineForAlbum(services);
-      const font = await services.messageSend.prepareChatFont(input);
-      if (
-        requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services
-      )
-        throw new Error('账号数据源已切换，已停止发送');
-      return font;
-    }),
-
-  /** 回读前的装扮快照；字体与发送请求共用原值，气泡先使用账号配置。 */
-  prepareChatDecoration: procedure
-    .input(
-      z.object({
-        peerType: z.enum(['c2c', 'group']),
-        targetId: z.string().min(1),
-        tempGroupCode: tempGroupCodeInput,
-        expectedAccountUin: z.string().min(1),
-        expectedAccountConfigId: z.string().min(1).optional(),
-        hasText: z.boolean(),
-      }),
-    )
-    .query(async ({ input }) => {
-      const services = requireExpectedAccount(
-        input.expectedAccountUin,
-        input.expectedAccountConfigId,
-      );
-      requireQqOnlineForAlbum(services);
-      const decoration = await services.messageSend.prepareChatDecoration(input);
-      if (
-        requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services
-      )
-        throw new Error('账号数据源已切换，已停止发送');
-      return decoration;
-    }),
-
-  sendElements: outgoingProcedure
-    .input(
-      z.object({
-        peerType: z.enum(['c2c', 'group']),
-        targetId: z.string().min(1),
-        expectedAccountUin: z.string().min(1).optional(),
-        expectedAccountConfigId: z.string().min(1).optional(),
-        transferId: transferIdInput,
-        random: z.number().int().positive().max(0x7fff_ffff).optional(),
-        tempGroupCode: tempGroupCodeInput,
-        elements: z.array(z.any()).min(1),
-        allowBareReply: z.boolean().optional(),
-        dress: z.any().optional(),
-        preparedChatFont: z
-          .object({
-            fontId: z.number().int().nonnegative().max(0xffff),
-            fontId2Raw: z.number().int().positive().max(0xffff_ffff),
-            fontSizeRaw: z.literal(2000).optional(),
-          })
-          .refine(
-            (font) =>
-              font.fontId ===
-                (((font.fontId2Raw & 0xff) << 8) | ((font.fontId2Raw >>> 8) & 0xff)) &&
-              (font.fontId > 0 || font.fontSizeRaw === 2000 || font.fontId2Raw >>> 24 === 1) &&
-              !(font.fontSizeRaw === 2000 && font.fontId2Raw >>> 24 === 1),
-          )
-          .nullable()
-          .optional(),
-      }),
-    )
-    .mutation(async ({ input }) => {
-      const services = requireExpectedAccount(
-        input.expectedAccountUin,
-        input.expectedAccountConfigId,
-      );
-      requireQqOnlineForAlbum(services);
-      const configId = services.accountConfig.getRecord()?.configId;
-      const checkCurrent = (command?: string): void => {
-        outgoingGuard(input.outgoingId)(command);
-        if (
-          requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !==
-            services ||
-          services.accountConfig.getRecord()?.configId !== configId
-        )
-          throw new Error('账号数据源已切换，已停止发送');
-        requireQqOnlineForAlbum(services);
-      };
-      const elements = await prepareFavoriteEmojiElements(
-        elementsFromEditable(input.elements) as unknown[],
-        {
-          listRows: () => services.emoji.listFavEmojiRows(),
-          resolveFile: (...args) => services.customEmoji.resolveFile(...args),
-          resolveCachedFavorite: (file) => services.emoji.resolveCachedFavorite(file),
-          checkCurrent,
-        },
-      );
-      checkCurrent();
-      if (!developmentDressToolsEnabled() && input.preparedChatFont) {
-        const font = input.preparedChatFont;
-        if (font.fontId2Raw >>> 24 === 1 || font.fontSizeRaw === 2000) {
-          throw new Error('当前未启用高级装扮工具');
-        }
-        const ownFontId = services.accountConfig.getRecord()?.homeDress?.fontId;
-        const defaultFont = getAppContext().bootstrap?.userConfig.getSetting('defaultMessageFont');
-        if (
-          font.fontId > 0 &&
-          (defaultFont !== 'account' || !ownFontId || font.fontId !== ownFontId)
-        ) {
-          throw new Error('当前未启用高级装扮工具');
-        }
-      }
-      const allowedDress = developmentDressToolsEnabled() ? input.dress : undefined;
-      return observeUpload(services, input.transferId, (update) =>
-        services.messageSend.sendElements({
-          peerType: input.peerType,
-          targetId: input.targetId,
-          ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
-          elements: elements as never,
-          random: input.random,
-          isStagedSource: (path) => pickedBrowserFiles.ownsCompletePath(services, path),
-          ...(input.preparedChatFont !== undefined
-            ? { preparedChatFont: input.preparedChatFont }
-            : {}),
-          ...(input.allowBareReply ? { allowBareReply: true } : {}),
-          ...(allowedDress ? { dress: allowedDress as never } : {}),
-          beforeSend: checkCurrent,
-          ...(input.transferId
-            ? {
-                onUploadProgress: ({ index, count, received, total }) =>
-                  update({
-                    phase: 'upload',
-                    ...(count === 1 ? { received, total } : { processed: index, items: count }),
-                  }),
-                onUploaded: () => update({ phase: 'confirming' }),
-              }
-            : {}),
-        }),
-      );
-    }),
-
-  browserFileStart: procedure
-    .input(browserFileBinding.extend({ size: z.number().int().min(1).max(BROWSER_FILE_MAX_BYTES) }))
-    .mutation(({ input }) => {
-      const services = requireExpectedAccount(
-        input.expectedAccountUin,
-        input.expectedAccountConfigId,
-      );
-      requireQqOnlineForAlbum(services);
-      return browserFiles.start(services, input.size);
-    }),
-  browserFileResume: procedure
-    .input(resumeBrowserFileInput)
-    .mutation(({ input }) => resumeBrowserUpload(browserFiles, input)),
-  browserFileChunk: procedure
-    .input(
-      browserFileBinding.extend({
-        uploadId: z.string().uuid(),
-        offset: z.number().int().nonnegative(),
-        base64: z
-          .string()
-          .min(1)
-          .max(Math.ceil(BROWSER_FILE_CHUNK_BYTES / 3) * 4),
-      }),
-    )
-    .mutation(({ input }) => {
-      const services = requireExpectedAccount(
-        input.expectedAccountUin,
-        input.expectedAccountConfigId,
-      );
-      const bytes = Buffer.from(input.base64, 'base64');
-      if (bytes.toString('base64') !== input.base64) throw new Error('附件分段编码无效');
-      return browserFiles.append(services, input.uploadId, input.offset, bytes);
-    }),
-  browserFileDiscard: procedure
-    .input(browserFileBinding.extend({ uploadId: z.string().uuid() }))
-    .mutation(({ input }) =>
-      browserFiles.discard(
-        requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId),
-        input.uploadId,
-      ),
-    ),
-
-  /** 桌面文件走原路径；浏览器附件使用已完整接收、绑定当前账号的暂存句柄。 */
-  sendFile: outgoingProcedure
-    .input(
-      z
-        .object({
-          peerType: z.enum(['c2c', 'group']),
-          targetId: z.string().min(1),
-          tempGroupCode: tempGroupCodeInput,
-          expectedAccountUin: z.string().min(1).optional(),
-          expectedAccountConfigId: z.string().min(1).optional(),
-          transferId: transferIdInput,
-          path: z.string().min(1).optional(),
-          uploadId: z.string().uuid().optional(),
-          fileName: z.string().min(1).optional(),
-          folderId: z.string().optional(),
-        })
-        .refine((input) => Boolean(input.path) !== Boolean(input.uploadId), '请选择一个文件来源')
-        .refine(
-          (input) =>
-            !input.uploadId || Boolean(input.expectedAccountUin && input.expectedAccountConfigId),
-          '浏览器附件必须绑定账号',
-        ),
-    )
-    .mutation(async ({ input }) => {
-      const services = requireExpectedAccount(
-        input.expectedAccountUin,
-        input.expectedAccountConfigId,
-      );
-      requireQqOnlineForAlbum(services);
-      const sourceConfigId = services.accountConfig.getRecord()?.configId;
-      const sourcePid = services.accountConfig.getRecord()?.qqPid;
-      const path = input.uploadId
-        ? await browserFiles.consume(services, input.uploadId)
-        : input.path!;
-      const managed =
-        Boolean(input.uploadId) || pickedBrowserFiles.ownsCompletePath(services, path);
-      const staged = managed
-        ? await services.mediaDownload.sentMedia?.stage(path, true).catch((error: unknown) => {
-            console.warn('[发送附件] 保留宿主暂存失败', error);
-          })
-        : undefined;
-      let retainedForRetry = false;
-      try {
-        const host = input.uploadId ? null : getHost();
-        const keepSource =
-          host?.canReveal && !host.remoteClient && !pickedBrowserFiles.hasPath(path.trim());
-        const outcome = await observeUpload(services, input.transferId, (update) =>
-          services.messageSend.sendFile({
-            peerType: input.peerType,
-            targetId: input.targetId,
-            ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
-            path: staged?.path ?? path,
-            rememberLocalPath: Boolean(keepSource),
-            ...(input.fileName ? { fileName: input.fileName } : {}),
-            ...(input.folderId ? { folderId: input.folderId } : {}),
-            ...(input.transferId
-              ? {
-                  onProgress: (received, total) => update({ phase: 'upload', received, total }),
-                  onUploaded: () => update({ phase: 'confirming' }),
-                }
-              : {}),
-            beforeSend: (command?: string) => {
-              outgoingGuard(input.outgoingId)(command);
-              if (
-                requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !==
-                  services ||
-                services.accountConfig.getRecord()?.configId !== sourceConfigId ||
-                services.accountConfig.getRecord()?.qqPid !== sourcePid
-              )
-                throw new Error('账号数据源已切换，已停止发送文件');
-              requireQqOnlineForAlbum(services);
-            },
-          }),
-        );
-        if (outcome.ok && staged)
-          await staged
-            .publish('file', outcome.md5Hex, [outcome.fileId], outcome.fileName)
-            .catch((error: unknown) => {
-              console.warn('[发送附件] 已发缓存写入失败', error);
-            });
-        if (outcome.ok && keepSource)
-          services.fileResource.rememberSentFile(
-            outcome.fileId,
-            outcome.fileName,
-            outcome.fileSize,
-            path.trim(),
-          );
-        if (!outcome.ok && input.uploadId && (outcome.scene === 'group' || outcome.result)) {
-          try {
-            await browserFiles.releaseRejected(services, input.uploadId);
-            retainedForRetry = true;
-          } catch (error) {
-            console.warn('[发送附件] 保留重试暂存失败', error);
-          }
-        }
-        return outcome;
-      } finally {
-        await staged?.discard();
-        if (input.uploadId && !retainedForRetry)
-          await browserFiles.discard(services, input.uploadId, true).catch((error: unknown) => {
-            console.warn('[发送附件] 暂存回收失败', error);
-          });
-      }
-    }),
-
-  /**
-   * 发语音（录制 / 本机 TTS）。
-   *
-   * 渲染层录的是 webm/opus，浏览器能解但不是 QQ 要的 SILK；主进程的 `encodeFileToSilk`
-   * 只认 WAV / SILK。所以渲染层先用 WebAudio 把录音解成 24 kHz WAV（见 composerSend 的
-   * `decodeRecordingToWav`），这里再把这份 WAV 落成临时文件、转 SILK、连同真实波形发送。
-   *
-   * `wav` 是 IPC 安全的 `{ type:'Buffer', data }` 盒子（`elementsFromEditable` 还原）。
-   *
-   * `tempGroupCode` 同 `sendElements`：群临时会话里给来源群号，走 grpTmp 路由。
-   */
-  sendVoice: outgoingProcedure
-    .input(
-      z.object({
-        peerType: z.enum(['c2c', 'group']),
-        targetId: z.string().min(1),
-        tempGroupCode: tempGroupCodeInput,
-        wav: z.any(),
-        random: z.number().int().positive().max(0x7fff_ffff).optional(),
-        durationSec: z.number().min(0).max(3600).optional(),
-        fileName: z.string().min(1).optional(),
-        /** 变声标记（协议已实现的 `extBizInfo.ptt.changeVoice`）。 */
-        voiceChanged: z.boolean().optional(),
-        voiceTranscript: z.string().max(200).optional(),
-        expectedAccountUin: z.string().optional(),
-        expectedAccountConfigId: z.string().optional(),
-      }),
-    )
-    .mutation(async ({ input }) => {
-      const services = requireExpectedAccount(
-        input.expectedAccountUin,
-        input.expectedAccountConfigId,
-      );
-      requireQqOnlineForAlbum(services);
-      const wav = elementsFromEditable(input.wav) as Uint8Array;
-      if (!(wav instanceof Uint8Array) || wav.byteLength === 0) {
-        throw new Error('语音数据为空，无法发送。');
-      }
-      // 临时文件：`encodeFileToSilk` 按路径读；放系统临时目录，转完即删。
-      const tempPath = join(tmpdir(), `weq-voice-${randomUUID()}.wav`);
-      await writeFile(tempPath, wav);
-      try {
-        // 动态 import：voice.ts 依赖 app_context，静态引入会把 wasm 拉进启动路径。
-        const { encodeFileToSilk } = await import('../../voice');
-        const silk = await encodeFileToSilk(tempPath);
-        if (requireServices() !== services) throw new Error('账号已切换，未发送语音。');
-        const outcome = await services.messageSend.sendMedia({
-          peerType: input.peerType,
-          targetId: input.targetId,
-          ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
-          kind: 'record',
-          beforeSend: (command?: string) => {
-            outgoingGuard(input.outgoingId)(command);
-            if (requireServices() !== services) throw new Error('账号已切换，未继续发送。');
-          },
-          random: input.random,
-          source: silk.silk,
-          durationSec: input.durationSec ?? silk.durationSec,
-          ...(silk.wav ? { waveform: { wav: silk.wav } } : {}),
-          ...(input.fileName ? { fileName: input.fileName } : {}),
-          ...(input.voiceChanged ? { voiceChanged: true } : {}),
-          ...(input.voiceTranscript ? { voiceTranscript: input.voiceTranscript } : {}),
-        });
-        const seq = input.peerType === 'group' ? outcome.groupSequence : outcome.privateSequence;
-        if (outcome.ok && seq > 0 && input.voiceTranscript) {
-          services.sentVoiceTranscripts?.remember({
-            kind: input.peerType,
-            conv: input.peerType === 'group' ? outcome.targetId : outcome.uid || outcome.targetId,
-            seq: String(seq),
-            random: String(outcome.random),
-            at: Date.now(),
-            hash: '',
-            text: input.voiceTranscript,
-          });
-        }
-        return outcome;
-      } finally {
-        await unlink(tempPath).catch(() => undefined);
-      }
-    }),
-
-  /** 分享已有闪传文件集，由服务端生成新卡片，不走普通 Markdown 消息。 */
-  forwardFlashTransfer: outgoingProcedure
-    .input(
-      z.object({
-        peerType: z.enum(['c2c', 'group']),
-        targetId: z.string().min(1),
-        fileSetId: z.string().trim().min(1),
-        tempGroupCode: tempGroupCodeInput,
-        expectedAccountUin: z.string().min(1),
-        expectedAccountConfigId: z.string().min(1).optional(),
-      }),
-    )
-    .mutation(async ({ input }) => {
-      const services = requireExpectedAccount(
-        input.expectedAccountUin,
-        input.expectedAccountConfigId,
-      );
-      requireQqOnlineForAlbum(services);
-      const configId = services.accountConfig.getRecord()?.configId;
-      return services.flashTransfer.forwardFlashTransfer({
-        ...input,
-        beforeSend: (command?: string) => {
-          outgoingGuard(input.outgoingId)(command);
-          if (
-            requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !==
-              services ||
-            services.accountConfig.getRecord()?.configId !== configId
-          )
-            throw new Error('账号数据源已切换，已停止发送');
-          requireQqOnlineForAlbum(services);
-        },
-      });
-    }),
-
-  /**
-   * 闪传（fileset）：把一组本地文件 + 可选封面发成一条闪传消息。
-   *
-   * 申请文件集、登记文件清单、上传封面后，单张图片还要等待原图上传确认再发卡片。
-   * 其他文件仍在卡片发送后后台上传。具体时序见 FlashTransferService。
-   * 返回 `{ filesetUuid, shareUrl }`，前端拿 uuid 做乐观条目的对账签名。
-   *
-   * 默认封面由渲染层生成 JPEG 缩略图。自选 PNG / JPEG 在 1 MB 内使用原图，
-   * 较大的图片在渲染层缩小后提交。
-   * 发送时将封面归一为 PNG。自动预览的单图另带一张保持比例的 JPEG。
-   */
-  sendFlashTransfer: outgoingProcedure
-    .input(
-      z.object({
-        peerType: z.enum(['c2c', 'group']),
-        targetId: z.string().min(1),
-        tempGroupCode: tempGroupCodeInput,
-        files: z
-          .array(
-            z.object({
-              path: z.string().min(1),
-              name: z.string().optional(),
-              /** 相对 fileset 根的路径（目录层级用 `/` 分隔），由文件选择时的相对路径剥离共同根目录得到。 */
-              relativePath: z.string().max(4096).optional(),
-            }),
-          )
-          .min(1)
-          .max(FLASH_TRANSFER_MAX_FILES),
-        /** 有效期天数：14 / 90 / 180，缺省 14 天。 */
-        validityDays: z.union([z.literal(14), z.literal(90), z.literal(180)]).optional(),
-        /** fileset 标题（卡片名）；缺省由服务层按文件名 / 数量拼。 */
-        name: z.string().max(120).optional(),
-        /** 封面 PNG / JPEG（可带 data URL 前缀），≤ 1 MB。 */
-        coverBase64: z.string().max(1_400_000).optional(),
-        previewBase64: z.string().max(1_400_000).optional(),
-      }),
-    )
-    .mutation(async ({ input }) => {
-      requireQqOnlineForAlbum();
-      const services = requireServices();
-      const record = services.accountConfig.getRecord();
-
-      if (input.previewBase64 && input.files.length !== 1)
-        throw new Error('文件预览只适用于单张图片。');
-      const { cover: coverBytes, previewJpeg } = await flashUploadImages(input);
-      const coverPath = coverBytes ? join(tmpdir(), `weq-flash-cover-${randomUUID()}.png`) : null;
-      if (coverPath && coverBytes) await writeFile(coverPath, coverBytes, { mode: 0o600 });
-
-      const uploads = services.flashTransfer.sendFlashTransfer({
-        beforeSend: (command?: string) => {
-          outgoingGuard(input.outgoingId)(command);
-          if (requireServices() !== services) throw new Error('账号已切换，未继续发送闪传。');
-        },
-        files: previewJpeg ? [{ ...input.files[0]!, previewJpeg }] : input.files,
-        peerType: input.peerType,
-        targetId: input.targetId,
-        ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
-        ...(input.name?.trim() ? { name: input.name.trim() } : {}),
-        ...(coverPath ? { thumbPath: coverPath } : {}),
-        validitySeconds: flashTransferValiditySeconds(
-          input.validityDays ?? FLASH_TRANSFER_DEFAULT_VALIDITY_DAYS,
-        ),
-        beforePublish: async (filesetUuid) => {
-          // 真消息可能只回默认图。缓存本次实际上传的封面，缓存失败不阻断发送。
-          if (coverBytes && record?.configId) {
-            try {
-              await saveFlashCover(
-                requireBootstrap().userConfig.cacheDir('media'),
-                record.configId,
-                filesetUuid,
-                coverBytes,
-              );
-            } catch {
-              // 预览服务不可用时沿用服务端返回的封面。
-            }
-          }
-        },
-        onUpload: (fileset, phase, received, total, shareUrl) => {
-          if (input.outgoingId)
-            outgoingControls.upload(input.outgoingId, phase !== 'done' && phase !== 'failed');
-          const shortCode = shareUrl.match(/^https?:\/\/qfile\.qq\.com\/q\/([\w-]+)/i)?.[1];
-          updateFlashUpload(services, fileset, phase, received, total, shortCode, input.outgoingId);
-        },
-        uploader: {
-          uin: record?.uin ?? '',
-          nickname: record?.displayName ?? '',
-          uid: record?.uid ?? '',
-        },
-      });
-
-      try {
-        const result = await uploads;
-        // 单图此时已上传完成，其他文件在后台上传结束后清理临时封面。
-        if (coverPath) {
-          const path = coverPath;
-          void result.uploaded.finally(() => unlink(path).catch(() => undefined));
-        }
-        return {
-          filesetUuid: result.filesetUuid,
-          shareUrl: result.shareUrl,
-          uploadPending: result.uploadPending,
-        };
-      } catch (err) {
-        // 登记、上传或投递失败，直接清理临时封面。
-        if (coverPath) await unlink(coverPath).catch(() => undefined);
-        throw err;
-      }
-    }),
-
-  /**
-   * AI 声聊（TTS）：`0x929b_0` 合成即发送（只支持群聊），**没有第二步** ——
-   * 不要再拼一条 ptt 元素手动发。见 `MessageSendService.sendAiVoice`。
-   */
-  sendAiVoice: outgoingProcedure
-    .input(
-      z.object({
-        groupId: z.string().min(1),
-        voiceId: z.string().min(1),
-        text: z.string().min(1),
-        expectedAccountUin: z.string().optional(),
-        expectedAccountConfigId: z.string().optional(),
-      }),
-    )
-    .mutation(async ({ input }) => {
-      const services = requireExpectedAccount(
-        input.expectedAccountUin,
-        input.expectedAccountConfigId,
-      );
-      requireQqOnlineForAlbum(services);
-      const at = Date.now();
-      const latest = services.sentVoiceTranscripts
-        ? await services.msgs
-            .getGroupLatest(input.groupId, 1, { deferReplyMedia: true })
-            .catch(() => [])
-        : [];
-      if (requireServices() !== services) throw new Error('账号已切换，未发送 AI 声聊。');
-      const outcome = await services.messageSend.sendAiVoice({
-        ...input,
-        beforeSend: (command?: string) => {
-          outgoingGuard(input.outgoingId)(command);
-          if (requireServices() !== services) throw new Error('账号已切换，未继续发送。');
-        },
-      });
-      const hash = voiceFileHash({ md5: outcome.fileHash, fileName: outcome.fileName });
-      if (outcome.ok && hash) {
-        services.sentVoiceTranscripts?.remember({
-          kind: 'group',
-          conv: outcome.groupId,
-          seq: String(latest[0]?.msgSeq ?? 0n),
-          at,
-          hash,
-          text: input.text,
-        });
-      }
-      return outcome;
-    }),
-
-  // ---- Ark 卡片（输入框「Ark 卡片」面板）----
-
-  /**
-   * 发一张**任意 ark 卡片**：`arkData` 是一段 ark JSON，服务层原样编成 lightApp
-   * 元素（`{kind:'ark'}`）走常规 `MessageSvc.PbSendMsg`。
-   *
-   * 这条路不依赖任何平台下发规则（没有 appId 白名单），所以 PC / Linux 端也能发 ——
-   * 面板里只有「自定义 JSON」那一栏用它。输入框的「图文」**不再**自己拼 ark JSON，
-   * 改走 {@link sendTuwenArk}（服务端下发的 0xdc2_34，与群反馈的 GitHub issue/PR
-   * 卡片同一条路）。
-   *
-   * `targetId` = 当前会话：群聊给群号，私聊给对方 QQ 号（或 uid）。
-   */
-  sendArkCard: outgoingProcedure
-    .input(
-      z.object({
-        peerType: z.enum(['c2c', 'group']),
-        targetId: z.string().min(1),
-        tempGroupCode: tempGroupCodeInput,
-        expectedAccountUin: z.string().min(1).optional(),
-        expectedAccountConfigId: z.string().min(1).optional(),
-        arkData: z.string().min(1).max(200_000),
-      }),
-    )
-    .mutation(async ({ input }) => {
-      const services = requireExpectedAccount(
-        input.expectedAccountUin,
-        input.expectedAccountConfigId,
-      );
-      requireQqOnlineForAlbum(services);
-      return services.messageSend.sendArkCard({
-        ...input,
-        beforeSend: outgoingGuard(input.outgoingId),
-      });
-    }),
-
-  /**
-   * 图文卡片面板的网页预览：调 QQ 的 `get_urlinfoForQQV2` 取标题 / 简介 / 预览图。
-   * 由主进程代取（渲染层 CSP 是 `connect-src 'self'`），首次请求可能较慢。
-   */
-  tuwenUrlInfo: procedure
-    .input(z.object({ url: z.string().trim().min(1).max(512) }))
-    .mutation(({ input }) => fetchQqUrlInfo(input.url)),
-
-  /**
-   * 发一张**图文 Ark 卡片**（OIDB 0xdc2_34）：服务端按标题 / 描述 / 跳转链接 /
-   * 预览图生成卡片直接下发 —— 与群反馈的 GitHub issue/PR 卡片（`submitIssueArk`）
-   * 是**同一条路**。
-   *
-   * 与 {@link sendArkCard} 的区别：那条是把**客户端自己拼的 ark JSON** 当 `lightApp`
-   * 元素发出去（「自定义 JSON」那栏用），输入框的「图文」不再走它。返回值里的 `ok`
-   * 取自服务端的**业务 result** —— OIDB 外层 errorCode=0 也可能根本没下发出去
-   * （见 `docs/develop/ark-send.md`），不要把「调用了」当「发成功」。
-   */
-  sendTuwenArk: outgoingProcedure
-    .input(
-      z.object({
-        peerType: z.enum(['c2c', 'group']),
-        /** 私聊 = 对方 QQ 号，群聊 = 群号（都是纯数字）。 */
-        targetId: z.string().regex(/^\d+$/),
-        title: z.string().min(1).max(80),
-        desc: z.string().max(200).optional(),
-        jumpUrl: z.string().url().max(512),
-        previewUrl: z.string().max(512).optional(),
-      }),
-    )
-    .mutation(async ({ input }) => {
-      const unavailable = qqActionUnavailableOn('sendTuwenArk', process.platform);
-      if (unavailable) throw new OperationError(unavailable, 'expected');
-      requireQqOnlineForAlbum();
-      const targetId = Number(input.targetId);
-      if (!Number.isSafeInteger(targetId) || targetId <= 0) {
-        throw new Error(`图文卡片的目标不合法：${input.targetId}`);
-      }
-      const result = await requireServices().flashTransfer.sendTuwenArk({
-        beforeSend: outgoingGuard(input.outgoingId),
-        targetId,
-        peerType: input.peerType === 'group' ? 1 : 0,
-        title: input.title.trim(),
-        desc: (input.desc ?? '').trim(),
-        jumpUrl: input.jumpUrl.trim(),
-        previewUrl: (input.previewUrl ?? '').trim(),
-      });
-      const ok = result.errorCode === 0;
-      return {
-        ok,
-        errorCode: result.errorCode,
-        errMsg: result.errorMessage,
-        ...(ok
-          ? {}
-          : {
-              hint:
-                `服务端拒绝下发（errorCode=${result.errorCode}）：${result.errorMessage}` +
-                (result.detail?.message ? `；${result.detail.message}` : ''),
-            }),
-      };
-    }),
-
-  /**
-   * 发「推荐好友 / 推荐群」卡片：服务端先按 `contactId` 生成 ark JSON（0x12b6_0 /
-   * 0x8b7_5），再作为元素发到 `targetId` 那个会话。
-   *
-   * `kind` = 卡片推荐**什么**（`qq` 好友 / `group` 群），`contactId` = 被推荐的
-   * QQ 号 / 群号；别与 `targetId`（发到哪）填反。
-   */
-  sendContactArkCard: outgoingProcedure
-    .input(
-      z.object({
-        peerType: z.enum(['c2c', 'group']),
-        targetId: z.string().min(1),
-        tempGroupCode: tempGroupCodeInput,
-        kind: z.enum(['qq', 'group']),
-        contactId: z.number().int().positive(),
-        phoneNumber: z.string().optional(),
-      }),
-    )
-    .mutation(async ({ input }) => {
-      requireQqOnlineForAlbum();
-      const services = requireServices();
-      return services.messageSend.sendContactCard({
-        ...input,
-        beforeSend: (command?: string) => {
-          outgoingGuard(input.outgoingId)(command);
-          if (requireServices() !== services) throw new Error('账号已切换，未继续发送卡片。');
-        },
-      });
-    }),
-
-  /**
-   * 发一张**群报名 / 群收集表**卡片（OIDB 0x921b_0）。
-   *
-   * 与其它 Ark 卡片不同：它**以群号寻址**（不走当前会话那条发消息通路），所以
-   * `groupCode` 是字段本身。附带图片只收 `imageUrl` 直链，服务层会请求一次算出
-   * md5 / 宽高（见 `InteractionService.sendGroupSignup`）。
-   *
-   * ⚠️ 已知缺口：PC/Linux 端会被服务端在 OIDB 外层以 `319 [oidb] rule type not
-   * match appid` 拒绝（与图文 Ark 的 901501 同源），服务层会把错误翻译成人话再抛。
-   */
-  sendGroupSignup: outgoingProcedure
-    .input(
-      z.object({
-        groupCode: z.string().regex(/^\d+$/),
-        title: z.string().min(1).max(100),
-        detail: z.string().min(1).max(4000),
-        deadline: z.number().int().positive().optional(),
-        method: z.enum(['direct', 'image']).default('direct'),
-        maxCount: z.number().int().positive().max(200).default(200),
-        imageUrl: z.string().url().optional(),
-      }),
-    )
-    .mutation(async ({ input }) => {
-      const unavailable = qqActionUnavailableOn('sendGroupSignup', process.platform);
-      if (unavailable) throw new OperationError(unavailable, 'expected');
-      requireQqOnlineForAlbum();
-      const services = requireServices();
-      const result = await services.interaction.sendGroupSignup({
-        beforeSend: (command?: string) => {
-          outgoingGuard(input.outgoingId)(command);
-          if (requireServices() !== services) throw new Error('账号已切换，未继续发送。');
-        },
-        groupCode: input.groupCode,
-        title: input.title.trim(),
-        detail: input.detail.trim(),
-        ...(input.deadline ? { deadline: input.deadline } : {}),
-        method: input.method === 'image' ? 2 : 1,
-        maxCount: input.maxCount,
-        ...(input.imageUrl ? { imageUrl: input.imageUrl } : {}),
-      });
-      return { ok: true as const, ...(result.image ? { image: result.image } : {}) };
-    }),
-
-  /**
-   * 发一张**位置卡片**（trpc `LocationArk.SsoSendMessage`）。
-   *
-   * 经纬度是十进制度**字符串**；`region`（省市区）与 `address`（详细地址）由调用方
-   * 给出 —— 地图组件不做逆地理（没有安全密钥），地址是用户自己填 / 改的。
-   * 返回值里的 `hint` 会如实说明「响应无法判定业务结果」，不要当它是成功回执。
-   */
-  sendLocationArkCard: outgoingProcedure
-    .input(
-      z.object({
-        peerType: z.enum(['c2c', 'group']),
-        targetId: z.string().min(1),
-        address: z.string().min(1),
-        region: z.string().min(1),
-        latitude: z.string().min(1),
-        longitude: z.string().min(1),
-      }),
-    )
-    .mutation(async ({ input }) => {
-      requireQqOnlineForAlbum();
-      const services = requireServices();
-      return services.messageSend.sendLocationCard({
-        ...input,
-        beforeSend: (command?: string) => {
-          outgoingGuard(input.outgoingId)(command);
-          if (requireServices() !== services) throw new Error('账号已切换，未继续发送卡片。');
-        },
-      });
-    }),
-
-  /**
-   * 位置卡片面板的**地点搜索**（腾讯位置服务「关键词输入提示」）。
-   *
-   * 纯公网只读查询，**不需要 QQ 在线**。结果已归一化成面板要的形状：
-   * `region` 是拼好的省市区（直辖市去重），`address` 是**去掉省市区前缀**的详细
-   * 地址 —— 两者正好对应位置卡片的两个字段，点一条就能把卡片填好。
-   */
-  lbsSuggestPlaces: procedure
-    .input(
-      z.object({
-        keyword: z.string().min(1),
-        /** 当前地图中心，用于按距离排序（latitude 在前，别写反）。 */
-        latitude: z.number().optional(),
-        longitude: z.number().optional(),
-        region: z.string().optional(),
-        limit: z.number().int().min(1).max(20).optional(),
-      }),
-    )
-    .query(({ input }) =>
-      requireServices().lbs.suggestPlaces({
-        keyword: input.keyword,
-        ...(input.latitude !== undefined ? { latitude: input.latitude } : {}),
-        ...(input.longitude !== undefined ? { longitude: input.longitude } : {}),
-        ...(input.region ? { region: input.region } : {}),
-        ...(input.limit !== undefined ? { limit: input.limit } : {}),
-      }),
-    ),
-
-  /**
-   * 位置卡片面板的**逆地址解析**：地图上点一下 → 「地点名称 + 省市区 + 详细地址」。
-   *
-   * `poi_options=policy=5`（位置共享场景）在服务层写死 —— 这正是发位置卡片干的事。
-   * 同样不需要 QQ 在线；结果是**建议值**，面板里用户可以改。
-   */
-  lbsReverseGeocode: procedure
-    .input(z.object({ latitude: z.number(), longitude: z.number() }))
-    .query(({ input }) =>
-      requireServices().lbs.reverseGeocode({
-        latitude: input.latitude,
-        longitude: input.longitude,
-      }),
-    ),
-
-  // ---- 位置共享（QQLBSShareSvc） ----
-
-  /**
-   * 发起一次位置共享（私聊 / 群聊同一套命令，只有会话键不同）。
-   *
-   * 房间**不由服务端分配** —— 私聊的房间就是「这两个人」，群聊的就是「这个群」。
-   * 发起后必须按 {@link locationShareReport} 的响应间隔持续上报，否则约 60 秒后
-   * 服务端会把房间标记为已结束。没有「退出共享」命令：停上报即可。
-   */
-  locationShareStart: procedure
-    .input(
-      z.object({
-        scene: z.enum(['c2c', 'group']),
-        /** 私聊：对端 QQ 号。群聊：群号。 */
-        peer: z.number().int().safe().positive(),
-        /** 自己的 QQ 号（私聊会话键要用；上报也需要）。 */
-        selfUin: z.number().int().safe().positive(),
-        longitude: z.number(),
-        latitude: z.number(),
-        interval: z.number().int().min(1).max(60).optional(),
-      }),
-    )
-    .mutation(async ({ input }) => {
-      requireQqOnlineForAlbum();
-      return requireServices().locationShare.start({
-        scene: input.scene,
-        peer: input.peer,
-        selfUin: input.selfUin,
-        longitude: input.longitude,
-        latitude: input.latitude,
-        ...(input.interval !== undefined ? { interval: input.interval } : {}),
-      });
-    }),
-
-  /** 上报一次自己的坐标；响应里的 `interval` 是服务端要求的下次间隔（秒）。 */
-  locationShareReport: procedure
-    .input(
-      z.object({
-        scene: z.enum(['c2c', 'group']),
-        peer: z.number().int().safe().positive(),
-        selfUin: z.number().int().safe().positive(),
-        longitude: z.number(),
-        latitude: z.number(),
-        extra: z.number().optional(),
-      }),
-    )
-    .mutation(async ({ input }) => {
-      requireQqOnlineForAlbum();
-      return requireServices().locationShare.report({
-        scene: input.scene,
-        peer: input.peer,
-        selfUin: input.selfUin,
-        longitude: input.longitude,
-        latitude: input.latitude,
-        ...(input.extra !== undefined ? { extra: input.extra } : {}),
-      });
-    }),
-
-  /**
-   * 查询房间里所有成员的坐标 —— **唯一**能拿到别人位置的途径（位置不会推送）。
-   *
-   * `status === 2` 表示房间已结束（停上报超时），此时 `members` 为空。
-   */
-  locationShareQuery: procedure
-    .input(
-      z.object({
-        scene: z.enum(['c2c', 'group']),
-        peer: z.number().int().safe().positive(),
-        selfUin: z.number().int().safe().positive(),
-        mode: z.union([z.literal(0), z.literal(1)]).optional(),
-      }),
-    )
-    .query(async ({ input }) => {
-      requireQqOnlineForAlbum();
-      return requireServices().locationShare.query({
-        scene: input.scene,
-        peer: input.peer,
-        selfUin: input.selfUin,
-        ...(input.mode !== undefined ? { mode: input.mode } : {}),
-      });
-    }),
-
-  /**
-   * 发「发起了位置共享」消息卡片。
-   *
-   * 真实客户端由服务端推送这条消息；WeQ 的 SSO 是「发一包就断」，服务端判定发起方
-   * 不在线就不投递 —— 所以自己发。
-   *
-   * **元素必须在主进程构造**：`buildShareLocationElements` 在 `@weqbot/protocol` 里，
-   * 而渲染层不能引那个包（远程 Web 端复用渲染层代码，protocol 里有 `node:crypto`
-   * 的红包签名，浏览器端打不出来）。所以这里收「场景 + 目标」，元素自己拼。
-   */
-  sendLocationShareCard: procedure
-    .input(
-      z.object({
-        expectedAccountUin: z.string().min(1).optional(),
-        expectedAccountConfigId: z.string().min(1).optional(),
-        scene: z.enum(['c2c', 'group']),
-        /** 私聊：对端 QQ 号。群聊：群号。 */
-        targetId: z.string().min(1),
-        tempGroupCode: tempGroupCodeInput,
-      }),
-    )
-    .mutation(async ({ input }) => {
-      const services = requireExpectedAccount(
-        input.expectedAccountUin,
-        input.expectedAccountConfigId,
-      );
-      requireQqOnlineForAlbum(services);
-      return services.messageSend.sendElements({
-        peerType: input.scene === 'group' ? 'group' : 'c2c',
-        targetId: input.targetId,
-        ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
-        elements: buildShareLocationElements(input.scene) as never,
-      });
-    }),
+  ...accountSendProcedures,
+  ...accountLocationProcedures,
 
   // ---- database decrypt ----
 
@@ -9879,7 +8368,7 @@ export const accountRouter = router({
    */
   redbagDetail: procedure.input(redbagLocateInput).query(async ({ input }) => {
     const services = requireServices();
-    requireQqOnlineForAlbum(services);
+    requireQqOnlineSession(services);
     const pid = services.accountConfig.getRecord()?.qqPid;
     if (!pid) throw new Error('需要先登录该账号的 QQ 客户端。');
     const target = await resolveRedBagTarget(services, input);
@@ -9897,7 +8386,7 @@ export const accountRouter = router({
    */
   redbagGrab: procedure.input(redbagLocateInput).mutation(async ({ input }) => {
     const services = requireServices();
-    requireQqOnlineForAlbum(services);
+    requireQqOnlineSession(services);
     const pid = services.accountConfig.getRecord()?.qqPid;
     if (!pid) throw new Error('需要先登录该账号的 QQ 客户端。');
     const target = await resolveRedBagTarget(services, input);
@@ -9928,7 +8417,7 @@ export const accountRouter = router({
     )
     .mutation(async ({ input }) => {
       const services = requireServices();
-      requireQqOnlineForAlbum(services);
+      requireQqOnlineSession(services);
       const pid = services.accountConfig.getRecord()?.qqPid;
       if (!pid) throw new Error('需要先登录该账号的 QQ 客户端。');
 
@@ -9959,7 +8448,7 @@ export const accountRouter = router({
   /** 口令红包的候选口令池（`SsoGetToken`）。需要在线且已注入的 QQ。 */
   redbagPasswords: procedure.query(async () => {
     const services = requireServices();
-    requireQqOnlineForAlbum(services);
+    requireQqOnlineSession(services);
     const pid = services.accountConfig.getRecord()?.qqPid;
     if (!pid) throw new Error('需要先登录该账号的 QQ 客户端。');
     return services.redbag.passwords(pid);
@@ -10011,7 +8500,7 @@ export const accountRouter = router({
     .input(groupAlbumMediaInput.merge(exportAccountBindingInput))
     .query(async ({ input }) => {
       const { services, check } = groupAlbumReadScope(input);
-      requireQqOnlineForAlbum(services);
+      requireQqOnlineSession(services);
       return collectAlbumMedia(services, input.groupCode, input.albumId, undefined, check);
     }),
 
@@ -10461,7 +8950,7 @@ export const accountRouter = router({
       input.expectedAccountUin,
       input.expectedAccountConfigId,
     );
-    requireQqOnlineForAlbum(services);
+    requireQqOnlineSession(services);
     const sourceConfigId = services.accountConfig.getRecord()?.configId;
     const sourcePid = services.accountConfig.getRecord()?.qqPid;
     const listing = await services.groupFile.list(Number(input.groupCode), input.folderId ?? '/');
@@ -10494,7 +8983,7 @@ export const accountRouter = router({
   /** 换取单个群文件的下载直链 (OIDB 0x6D6_2)。链接有时效,点一次取一次。 */
   getGroupFileUrl: procedure.input(groupFileDownloadInput).mutation(async ({ input }) => {
     const services = requireServices();
-    requireQqOnlineForAlbum(services);
+    requireQqOnlineSession(services);
     return services.mediaUrl.getGroupFileUrl(
       Number(input.groupCode),
       input.fileId,
@@ -10531,7 +9020,7 @@ export const accountRouter = router({
         input.expectedAccountUin,
         input.expectedAccountConfigId,
       );
-      requireQqOnlineForAlbum(services);
+      requireQqOnlineSession(services);
       const selected = structuredClone(input);
       const resume = {
         type: 'group-files' as const,
@@ -10573,200 +9062,9 @@ export const accountRouter = router({
     }),
 
   // ---- 收藏 (QQ favorites / collection.db) ----
-
-  /**
-   * One page of collected items, newest-collected first, projected to the
-   * IPC wire shape (bigint → string, byte blobs dropped). `hasMore` lets the
-   * renderer page through everything.
-   *
-   * `source` picks the backing path: `db` reads only the local collection.db
-   * (instant), `network` only the weiyun collector (fresh but slow, and null
-   * when no p_skey), `auto` keeps the original network-first-then-db behaviour.
-   * The renderer paints `db` first and swaps in `network` when it arrives.
-   */
-  listCollections: procedure
-    .input(
-      z
-        .object({
-          limit: z.number().int().min(1).max(200).optional(),
-          offset: z.number().int().min(0).optional(),
-          source: z.enum(['auto', 'db', 'network']).optional(),
-        })
-        .optional(),
-    )
-    .query(async ({ input }) => {
-      const svc = requireServices().collection;
-      const limit = input?.limit ?? 50;
-      const offset = input?.offset ?? 0;
-      // 完全离线模式（自动读取 QQ 内存 关闭）：网络同步需要 weiyun p_skey（在线实例），
-      // 一律回退本地 collection.db，避免白打一次网络 + 凭证换取。
-      const offlineMode = !fullModeAllowed(getAppContext());
-      const source = offlineMode ? 'db' : (input?.source ?? 'auto');
-      const page =
-        source === 'db'
-          ? await svc.listCollectionsFromDb(limit, offset)
-          : source === 'network'
-            ? await svc.listCollectionsFromNetwork(limit, offset)
-            : await svc.listCollections(limit, offset);
-      if (!page) return null;
-      return {
-        offset: page.offset,
-        limit: page.limit,
-        hasMore: page.hasMore,
-        source: page.source,
-        items: page.items.map(collectionItemToWire),
-      };
-    }),
-
-  /** Total number of collected items (0 when collection.db was never created). */
-  countCollections: procedure.query(async () => {
-    return requireServices().collection.countCollections();
-  }),
-
-  collectionDetail: procedure
-    .input(z.object({ cid: z.string().min(1).max(512) }))
-    .query(async ({ input }) => {
-      const service = requireServices().collection;
-      const content = await service.readCachedContent(input.cid);
-      if (content) return collectionDetailToWire(input.cid, content);
-      const item = await service.readCachedDetail(input.cid);
-      return item ? collectionItemToWire(item) : null;
-    }),
-
-  localCollectionItem: procedure
-    .input(z.object({ cid: z.string().min(1).max(512) }))
-    .query(async ({ input }) => {
-      const item = await requireServices().collection.readLocalItem(input.cid);
-      return item ? collectionItemToWire(item) : null;
-    }),
-
-  /** Pull one bounded operation-20001 batch and persist it in the account cache. */
-  syncCollectionDetails: procedure
-    .input(
-      z.object({
-        requestId: z.string().min(1).max(128),
-        cids: z.array(z.string().min(1).max(256)).min(1).max(20),
-        force: z.boolean().optional(),
-      }),
-    )
-    .mutation(async ({ input }) => {
-      if (activeCollectionDetailSyncs.has(input.requestId)) {
-        throw new Error('收藏详情同步任务已在运行。');
-      }
-      const controller = new AbortController();
-      activeCollectionDetailSyncs.set(input.requestId, controller);
-      try {
-        const details = await requireServices().collection.fetchDetails(input.cids, {
-          force: input.force,
-          signal: controller.signal,
-        });
-        return details.map((detail) => collectionDetailToWire(detail.cid, detail.content));
-      } finally {
-        if (activeCollectionDetailSyncs.get(input.requestId) === controller) {
-          activeCollectionDetailSyncs.delete(input.requestId);
-        }
-      }
-    }),
-
-  cancelCollectionDetailSync: procedure
-    .input(z.object({ requestId: z.string().min(1).max(128) }))
-    .mutation(({ input }) => {
-      const controller = activeCollectionDetailSyncs.get(input.requestId);
-      controller?.abort(new Error('收藏详情同步已取消。'));
-      return { cancelled: Boolean(controller) };
-    }),
-
-  downloadCollectionMedia: procedure
-    .input(z.object({ cid: z.string().min(1).max(256), requestId: z.string().min(1).max(128) }))
-    .mutation(async ({ input }) => {
-      if (activeCollectionDetailSyncs.has(input.requestId))
-        throw new Error('收藏附件下载已在运行。');
-      const controller = new AbortController();
-      activeCollectionDetailSyncs.set(input.requestId, controller);
-      const collection = requireServices().collection;
-      const host = getHost();
-      try {
-        const receipts = await collection.downloadMedia(input.cid, {
-          signal: controller.signal,
-          inspectImage: host.inspectCollectionImage?.bind(host),
-        });
-        return receipts.map((receipt) => ({
-          id: receipt.reference.id,
-          name: receipt.reference.name,
-          kind: receipt.reference.kind,
-          state: receipt.state,
-          role: receipt.role,
-          bytes: receipt.bytes,
-          md5Matches: receipt.md5Matches,
-          sizeMatches: receipt.sizeMatches,
-          imageDecoded: receipt.imageDecoded,
-          error: receipt.error,
-        }));
-      } finally {
-        activeCollectionDetailSyncs.delete(input.requestId);
-      }
-    }),
-
-  revealCollectionMedia: procedure.mutation(async () => {
-    const dir = requireServices().collection.mediaCacheDirectory();
-    await mkdir(dir, { recursive: true });
-    await getHost().revealInFolder(dir);
-    return { ok: true };
-  }),
-
-  saveCollectionMedia: procedure
-    .input(z.object({ id: z.string().regex(/^[a-f0-9]{64}$/) }))
-    .mutation(async ({ input }) => {
-      const service = requireServices().collection;
-      const name = await service.cachedMediaName(input.id);
-      const target = await getHost().pickSaveTarget({
-        locationKey: 'collection-media',
-        defaultName: name,
-        extension: extname(name).slice(1),
-      });
-      if (!target) return null;
-      await withQqFileWrite(target.path, () => service.saveMediaAs(input.id, target.path));
-      return { downloadId: target.downloadId, name };
-    }),
+  ...accountCollectionProcedures,
 
   // ---- export ----
-
-  /** 轻量全量会话清单（供会话选择器与目标列表使用；跳过消息计数与 40051 预览解码）。 */
-  listConversations: procedure.query(async () => {
-    const services = requireServices();
-    const contacts = await withDatabasePriority('interactive', () =>
-      services.recentContacts.getRecentContact(-1, 0, { summaryOnly: true }),
-    );
-    return contacts.filter((c) => c.targetUid).map((c) => recentContactToWire(c));
-  }),
-
-  /** 后台批量统计全量会话本地消息数（供导出页与漫游补拉异步回填，不阻塞选择器首屏）。 */
-  listConversationCounts: procedure.query(async () => {
-    const services = requireServices();
-    return withDatabasePriority('background', async () => {
-      const contacts = (
-        await services.recentContacts.getRecentContact(-1, 0, { summaryOnly: true })
-      ).filter((c) => c.targetUid);
-      return countConversationMessages(contacts);
-    });
-  }),
-
-  /** List conversations with message counts (batch query). */
-  listConversationsWithCount: procedure.query(async () => {
-    const services = requireServices();
-    // 空 targetUid 的系统/占位会话既不能当消息分区键，也不是可导出目标 —— 直接剔除。
-    // SQLite 的 LIMIT -1 读取全部会话；计数分批，避免超过绑定参数上限。
-    const contacts = (
-      await services.recentContacts.getRecentContact(-1, 0, { summaryOnly: true })
-    ).filter((c) => c.targetUid);
-    const counts = await countConversationMessages(contacts);
-
-    return contacts.map((c) => {
-      const key = `${conversationCountKind(c.chatType)}:${c.targetUid}`;
-      const messageCount = counts[key] ?? 0;
-      return { ...recentContactToWire(c), messageCount };
-    });
-  }),
 
   /** Start an export task. */
   startExport: procedure
@@ -10918,7 +9216,7 @@ export const accountRouter = router({
         input.expectedAccountUin,
         input.expectedAccountConfigId,
       );
-      requireQqOnlineForAlbum(services); // 硬性要求：在线 QQ 实例
+      requireQqOnlineSession(services); // 硬性要求：在线 QQ 实例
       const tids =
         !input.includePosts || input.tids === undefined ? undefined : [...new Set(input.tids)];
       if (!input.includePosts && !input.includeAlbums) throw new Error('至少选择说说或相册。');
@@ -11796,7 +10094,7 @@ export const accountRouter = router({
       cancelled: abortTrackedRequest(activeTranscribeRequests, input.requestId, '语音转写已取消'),
     })),
 
-  /** 数据库损坏反馈：打包日志/settings.db/密钥算法配置/检查报告到缓存目录，并打开文件夹 + GitHub/QQ。 */
+  /** 只为当前账号生成本次检查的脱敏摘要，打开文件夹供用户查看。 */
   collectDbDamageFeedback: procedure
     .input(z.object({ target: z.enum(['github', 'qqgroup']) }))
     .mutation(
@@ -11817,32 +10115,12 @@ export const accountRouter = router({
         if (!session) return { ok: false, errors: ['未打开账号'] };
         if (!platform) return { ok: false, errors: ['原生组件未就绪'] };
 
-        const uin = session.context.uin;
-        const dbDir = platform.ntDbDir(uin) ?? dirname(session.msgDbPath);
-        // 复用日志目录里最新一份检查报告；没有的话现场重查并生成一份。
-        let reportPath = findLatestDbHealthReport();
-        if (!reportPath) {
-          try {
-            const failures = await checkAccountDatabaseHealth(session, platform);
-            reportPath = writeDbHealthReport({ failures, uin, dbDir });
-          } catch (e) {
-            reportPath = writeDbHealthReport({
-              failures: [],
-              uin,
-              dbDir,
-              checkError: e instanceof Error ? e.message : String(e),
-            });
-          }
-        }
-
-        await flushFileLogger();
+        const failures = await checkAccountDatabaseHealth(session, platform).catch(() => null);
+        if (ctx.account !== session || ctx.bootstrap !== boot || ctx.platform !== platform)
+          return { ok: false, errors: ['账号或数据源已切换，请重新检查'] };
         const result = collectDbDamageFeedback({
-          uin,
-          dbKey: session.context.dbKey,
-          algos: session.context.algos,
-          dbDir,
           cacheDir: boot.userConfig.cacheBaseDir(),
-          reportPath,
+          failures,
         });
 
         // 打开文件夹 + 默认浏览器（GitHub）或 QQ 深链接（交流群）。
@@ -11887,34 +10165,6 @@ export const accountRouter = router({
  * 这些数据不在 QQ 数据库里，只在 AgentLab 的 JSON 会话库里；不在这里投影出去，
  * 列表就只能显示画像更新时间、预览永远是空的。
  */
-function directoryReadPositions(
-  state: ReturnType<typeof currentDraftState>,
-  kind: string,
-  latest: Record<string, string>,
-): Record<string, string> {
-  const reads = state.snapshot().records.reads ?? {};
-  // 首次启用只建立当前历史基线；以后新增的消息按独立阅读水位计数。
-  if (!reads[`initialized:${kind}`]) {
-    state.records('reads', { ...latest, [`initialized:${kind}`]: '1' }, true);
-    return state.snapshot().records.reads as Record<string, string>;
-  }
-  return reads as Record<string, string>;
-}
-
-async function directoryUnread(
-  reads: Record<string, string>,
-  key: string,
-  position: string,
-  countAfter: (after: string) => number | Promise<number>,
-) {
-  const after = reads[key] ?? '0';
-  const count = newerReadPosition(position, after) ? await countAfter(after) : 0;
-  return {
-    directoryRead: { key, position },
-    unreadCount: Math.max(count, reads[directoryUnreadKey(key)] ? 1 : 0),
-  };
-}
-
 function generatedDirectoryReadState<T extends { ts: number }>(
   state: ReturnType<typeof currentDraftState>,
   kind: string,
@@ -11940,73 +10190,6 @@ function generatedDirectoryReadState<T extends { ts: number }>(
       unreadCount: Math.max(count, reads[directoryUnreadKey(key)] ? 1 : 0),
     };
   };
-}
-
-// 分类是收集查询集和计数分流的唯一依据，两处必须共用，否则会出现
-// 「归到 c2c 计数、却没被 countByUids 查过」的会话恒显示 0 条 —— 公众号
-// (KCHATTYPETEMPPUBLICACCOUNT=103) 等枚举名不含 'C2C' 的临时会话就是这样：
-// 消息其实在 c2c_msg_table，只是没进查询集。dataline 走独立表单独计数，
-// 其余一切都按 c2c 归类（能查到就显示真实条数，查不到才是 0）。
-//
-// 用 codec 的 classifyChatType 严格分类，不能按子串猜：群聊发起的临时会话
-// KCHATTYPETEMPC2CFROMGROUP（100）名字里含 'GROUP'，按子串判会被丢进 group
-// 查询集，而它的消息其实在 c2c_msg_table —— 于是恒显示 0 条、类型显示成
-// 群聊、导出走群消息表导空。
-function conversationCountKind(chatType: string | number): 'group' | 'dataline' | 'c2c' {
-  const kind = classifyChatType(chatType);
-  if (kind === 'group') return 'group';
-  if (kind === 'dataline') return 'dataline';
-  return 'c2c';
-}
-
-async function countConversationMessages(
-  contacts: ReadonlyArray<{ chatType: string | number; targetUid: string }>,
-): Promise<Record<string, number>> {
-  const groupCodes = contacts
-    .filter((c) => conversationCountKind(c.chatType) === 'group')
-    .map((c) => c.targetUid);
-  const c2cUids = contacts
-    .filter((c) => conversationCountKind(c.chatType) === 'c2c')
-    .map((c) => c.targetUid);
-  const datalineUids = contacts
-    .filter((c) => conversationCountKind(c.chatType) === 'dataline')
-    .map((c) => c.targetUid);
-
-  const account = getAppContext().account;
-  async function countBatches(
-    ids: string[],
-    fetch: (batch: string[]) => Promise<Record<string, number>>,
-  ) {
-    const counts: Record<string, number> = {};
-    for (let offset = 0; offset < ids.length; offset += 500) {
-      Object.assign(counts, await fetch(ids.slice(offset, offset + 500)));
-    }
-    return counts;
-  }
-  const [groupCounts, c2cCounts, datalineCounts] = await Promise.all([
-    countBatches(
-      groupCodes,
-      (batch) => account?.groupMsgs.countByGroups(batch) ?? Promise.resolve({}),
-    ),
-    countBatches(c2cUids, (batch) => account?.c2cMsgs.countByUids(batch) ?? Promise.resolve({})),
-    countBatches(
-      datalineUids,
-      (batch) => account?.datalineMsgs.countByUids(batch) ?? Promise.resolve({}),
-    ),
-  ]);
-
-  const result: Record<string, number> = {};
-  for (const c of contacts) {
-    const kind = conversationCountKind(c.chatType);
-    const count =
-      kind === 'group'
-        ? (groupCounts[c.targetUid] ?? 0)
-        : kind === 'dataline'
-          ? (datalineCounts[c.targetUid] ?? 0)
-          : (c2cCounts[c.targetUid] ?? 0);
-    result[`${kind}:${c.targetUid}`] = count;
-  }
-  return result;
 }
 
 import { retainAiImage } from '../../ai_images';

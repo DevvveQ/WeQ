@@ -5,10 +5,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DialogHost } from '../src/renderer/src/components/Dialog';
 import { useToast } from '../src/renderer/src/components/Toast.shared';
 import { ChatPane } from '../src/renderer/src/im-template/template/chatPane';
+import {
+  acceptAccountState,
+  bindAccountState,
+  sharedAccountRecords,
+} from '../src/renderer/src/lib/clientPreferences';
 import { createTemplateDemoData } from './support/templateDemoData';
 import type { GroupMemberRole, User } from '../src/renderer/src/im-template/template/types';
 
-const setAdmin = vi.hoisted(() => vi.fn());
+const trpcMocks = vi.hoisted(() => ({
+  setAdmin: vi.fn(),
+  getGroupMembersByUids: vi.fn(),
+  accountPatch: vi.fn(),
+}));
 vi.mock('../src/renderer/src/trpc/client', () => {
   const proxy = (path = ''): unknown =>
     new Proxy(() => undefined, {
@@ -22,17 +31,24 @@ vi.mock('../src/renderer/src/trpc/client', () => {
         if (key === 'useMutation')
           return () => ({
             mutate: vi.fn(),
-            mutateAsync: path.endsWith('.setGroupAdmin') ? setAdmin : vi.fn(),
+            mutateAsync: path.endsWith('.setGroupAdmin') ? trpcMocks.setAdmin : vi.fn(),
           });
+        if (key === 'query' && path.endsWith('.getGroupMembersByUids'))
+          return trpcMocks.getGroupMembersByUids;
+        if (key === 'mutate' && path.endsWith('.accountPatch')) return trpcMocks.accountPatch;
         return proxy(`${path}.${String(key)}`);
       },
     });
   return { trpc: proxy(), client: proxy() };
 });
+const setAdmin = trpcMocks.setAdmin;
 const cleanups: Array<() => void> = [];
 afterEach(() => {
   for (const close of cleanups.splice(0)) close();
   setAdmin.mockReset();
+  trpcMocks.getGroupMembersByUids.mockReset();
+  trpcMocks.accountPatch.mockReset();
+  bindAccountState(null);
   useToast.setState({ toasts: [], leaving: [], seq: 0 });
   vi.unstubAllGlobals();
 });
@@ -74,6 +90,7 @@ function fixture(
             id: 'avatar-message',
             conversationId: conversation.id,
             senderId: peer.id,
+            senderUid: peer.uid,
             body: '合成消息',
             createdAt: new Date().toISOString(),
             msgSeq: '42',
@@ -258,5 +275,124 @@ describe('群成员头像菜单', () => {
     expect(f.button('修改群昵称')!.disabled).toBe(true);
     act(() => f.button('编辑专属头衔')!.click());
     expect(f.title).not.toHaveBeenCalled();
+  });
+
+  it.each(['message', 'sidebar'] as const)(
+    '%s：右键可直接切换特别关注与屏蔽，屏蔽后聊天消息折叠且侧栏可取消屏蔽',
+    async (source) => {
+      const f = fixture('member', false);
+      const account = { expectedAccountUin: '10001', expectedAccountConfigId: 'source-a' };
+      const groupCode = f.conversation.group.identityValue;
+      let revision = 1;
+      trpcMocks.getGroupMembersByUids.mockResolvedValue([
+        { groupCode, uid: 'u_peer', uin: '10002', memberFlag: 0 },
+      ]);
+      trpcMocks.accountPatch.mockImplementation(async ({ values }) => {
+        const next = { ...sharedAccountRecords('notifications'), ...values };
+        for (const key of Object.keys(next)) if (next[key] === null) delete next[key];
+        return { revision: ++revision, records: { notifications: next }, values: {} };
+      });
+      act(() => {
+        bindAccountState(account);
+        acceptAccountState({ revision: 1, records: { notifications: {} }, values: {} }, account);
+      });
+
+      // 设为特别关注（离线也可操作本地提醒偏好）
+      f.open(source);
+      expect(f.button('特别关注')?.disabled).toBe(false);
+      expect(f.button('屏蔽 Ta 的消息')?.disabled).toBe(false);
+      await act(async () => f.button('特别关注')!.click());
+      expect(sharedAccountRecords('notifications')).toEqual({
+        [`member:${groupCode}:u_peer`]: 'focus',
+      });
+      expect(useToast.getState().toasts.at(-1)?.title).toContain('已特别关注');
+
+      // 再打开显示「取消特别关注」，点「屏蔽 Ta 的消息」直接切为屏蔽并折叠消息（且隐藏左侧吸顶头像）
+      f.open(source);
+      expect(f.button('取消特别关注')).toBeDefined();
+      await act(async () => f.button('屏蔽 Ta 的消息')!.click());
+      expect(sharedAccountRecords('notifications')).toEqual({
+        [`member:${groupCode}:u_peer`]: 'shield',
+      });
+      expect(f.host.textContent).toContain('已屏蔽成员的消息');
+      expect(
+        f.host.querySelector(
+          '[data-weq-fold-kind="shielded-member"][data-weq-fold-role="collapsed"]',
+        ),
+      ).not.toBeNull();
+      expect(f.host.querySelector('.weq-sticky-avatar-item')).toBeNull();
+
+      // 从侧栏右键取消屏蔽，消息恢复展示
+      f.open('sidebar');
+      expect(f.button('取消屏蔽')).toBeDefined();
+      await act(async () => f.button('取消屏蔽')!.click());
+      expect(sharedAccountRecords('notifications')).toEqual({});
+      expect(
+        f.host.querySelector(
+          '[data-weq-fold-kind="shielded-member"][data-weq-fold-role="collapsed"]',
+        ),
+      ).toBeNull();
+    },
+  );
+
+  it.each([
+    { label: '本人', self: true, unknownUid: false, bound: true },
+    { label: '缺 UID', self: false, unknownUid: true, bound: true },
+    { label: '未绑定账号', self: false, unknownUid: false, bound: false },
+  ])('$label 时不显示本群提醒入口', ({ self, unknownUid, bound }) => {
+    const account = { expectedAccountUin: '10001', expectedAccountConfigId: 'source-a' };
+    const f = fixture('member', true, self, 'member', unknownUid);
+    act(() => {
+      if (bound) {
+        bindAccountState(account);
+        acceptAccountState({ revision: 1, records: { notifications: {} }, values: {} }, account);
+      } else {
+        bindAccountState(null);
+      }
+    });
+    f.open('sidebar');
+    expect(f.button('特别关注')).toBeUndefined();
+    expect(f.button('屏蔽 Ta 的消息')).toBeUndefined();
+  });
+
+  it('账号状态未就绪时置灰，成员已退群时拒绝新设但允许取消屏蔽', async () => {
+    const account = { expectedAccountUin: '10001', expectedAccountConfigId: 'source-a' };
+    const f = fixture('member');
+    const groupCode = f.conversation.group.identityValue;
+
+    // 绑定但尚未就绪时置灰
+    act(() => bindAccountState(account));
+    f.open('sidebar');
+    expect(f.button('特别关注')?.disabled).toBe(true);
+    expect(f.button('屏蔽 Ta 的消息')?.disabled).toBe(true);
+
+    // 就绪后若成员已退群，设为特别关注被拒且弹错；已保存的屏蔽仍可取消
+    trpcMocks.getGroupMembersByUids.mockResolvedValue([
+      { groupCode, uid: 'u_peer', uin: '10002', memberFlag: 1 },
+    ]);
+    trpcMocks.accountPatch.mockResolvedValue({
+      revision: 2,
+      records: { notifications: {} },
+      values: {},
+    });
+    act(() =>
+      acceptAccountState(
+        {
+          revision: 1,
+          records: { notifications: { [`member:${groupCode}:u_peer`]: 'shield' } },
+          values: {},
+        },
+        account,
+      ),
+    );
+    f.open('sidebar');
+    await act(async () => f.button('特别关注')!.click());
+    expect(trpcMocks.accountPatch).not.toHaveBeenCalled();
+    expect(useToast.getState().toasts.at(-1)?.tone).toBe('error');
+
+    f.open('sidebar');
+    await act(async () => f.button('取消屏蔽')!.click());
+    expect(trpcMocks.accountPatch).toHaveBeenCalledOnce();
+    expect(sharedAccountRecords('notifications')).toEqual({});
   });
 });

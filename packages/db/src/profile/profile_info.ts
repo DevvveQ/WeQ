@@ -30,6 +30,7 @@
 
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import {
+  BOT_PROFILE_MARK_WIRE_KEY_HEX,
   BOT_UIN_SQL_RANGES,
   ProtoMsg,
   classifyBotAccount,
@@ -139,7 +140,7 @@ export interface ProfileExtInfo {
   /** `21000.22007.29100.29101` 原始数值（含 0 或未识别枚举，不做默认补值）。 */
   rawBotType?: number;
   /**
-   * 显式机器人类型（1 = 第三方机器人，2 = QQ 官方 AI 小Q）。
+   * 显式机器人类型（1 = 第三方机器人，2 = AI 智能体 / Adelie AI 机器人）。
    * 仅在 `29101` 显式存在且大于 0 时赋值；缺省或 0 不再静默补成 1。
    */
   botType?: number;
@@ -223,6 +224,8 @@ const SELECT_COLUMNS = PROFILE_COLUMN_IDS.map((id) => `"${id}"`).join(',');
 
 /** `ProfileInfoDb.botCandidates()` 返回的单条机器人候选记录（含原始 21000 标记与初步分类）。 */
 export interface ProfileBotCandidate {
+  /** 同一 UID 的历史记录中有不同号码或互斥的资料标记。 */
+  identityConflict?: boolean;
   uid: string;
   uin: bigint;
   botMarkPresent: boolean;
@@ -374,12 +377,12 @@ export class ProfileInfoDb {
     return out;
   }
 
-  /** 群成员排序热路径只读取昵称和备注。 */
+  /** 群成员排序同时取号码校验身份，仍不读取资料大字段。 */
   async memberNamesByUids(uids: readonly string[]) {
     const unique = [...new Set(uids.filter((uid) => uid))];
     if (!unique.length) return [];
-    const selected = ['1000', '20002', '20009'].map((id) => this.column(id)).join(',');
-    const out: Array<{ uid: string; nick: string; remark: string }> = [];
+    const selected = ['1000', '1002', '20002', '20009'].map((id) => this.column(id)).join(',');
+    const out: Array<{ uid: string; uin: bigint; nick: string; remark: string }> = [];
     const chunkSize = 400;
     for (let i = 0; i < unique.length; i += chunkSize) {
       const chunk = unique.slice(i, i + chunkSize);
@@ -387,9 +390,10 @@ export class ProfileInfoDb {
         `SELECT ${selected} FROM ${this.table} WHERE "1000" IN (${chunk.map(() => '?').join(',')})`,
         chunk,
       );
-      for (const [uid, nick, remark] of rows) {
+      for (const [uid, uin, nick, remark] of rows) {
         out.push({
           uid: String(uid ?? ''),
+          uin: toBigint(uin),
           nick: String(nick ?? ''),
           remark: String(remark ?? ''),
         });
@@ -543,21 +547,46 @@ export class ProfileInfoDb {
     }));
   }
 
+  /** 仅补查存在本群或单条确证的发送者，避免全表读取资料正文。 */
+  async botProfileIdentities(uids: readonly string[]) {
+    const out = new Map<string, { uin: bigint; identityConflict: boolean }>();
+    if (!uids.length) return out;
+    const columns = this.columns ?? (await this.qq.tableColumns(this.table));
+    if (!columns.has('1000') || !columns.has('1002')) return out;
+    const rows = await this.qq.query(
+      `SELECT "1000", MIN(CAST("1002" AS INTEGER)), MAX(CAST("1002" AS INTEGER))
+         FROM ${this.table}
+         WHERE "1000" IN (SELECT value FROM json_each(?)) AND CAST("1002" AS INTEGER) > 0
+         GROUP BY "1000"`,
+      [JSON.stringify(uids)],
+    );
+    for (const [uid, min, max] of rows) {
+      const uin = toBigint(min);
+      out.set(String(uid), { uin, identityConflict: uin !== toBigint(max) });
+    }
+    return out;
+  }
+
   /**
    * 扫描 `profile_info_v6` 中命中机器人号段或 `21000.22007.29100` 的候选记录，
    * 保留原始 `botMarkPresent` / `rawBotType`（不做默认补值）与初步分类依据，
    * 供服务层进一步与群成员字段及消息证据融合。
    */
-  async botCandidates(): Promise<ProfileBotCandidate[]> {
-    const hasExtCol = !this.columns || this.columns.has('21000');
-    const extCol = this.column('21000');
-    const sql = hasExtCol
-      ? `SELECT "1000", "1002", CASE WHEN (${extCol} IS NOT NULL AND instr(${extCol}, x'E29A0E') > 0) THEN ${extCol} ELSE NULL END
+  async botCandidates(
+    options: { requireMarkerColumn?: boolean } = {},
+  ): Promise<ProfileBotCandidate[]> {
+    const columns = this.columns ?? (await this.qq.tableColumns(this.table));
+    if (options.requireMarkerColumn && !columns.has('21000'))
+      throw new Error('当前资料库没有机器人标记列');
+    const ext = columns.has('21000') ? this.column('21000') : 'NULL';
+    const marked = `instr(${ext}, x'${BOT_PROFILE_MARK_WIRE_KEY_HEX}') > 0`;
+    // 先按号段和标记筛 UID，再核对该 UID 的其余记录。未标记的旧号码也能否决误配。
+    const rows = await this.qq.query(
+      `SELECT "1000", "1002", CASE WHEN ${marked} THEN ${ext} END
          FROM ${this.table}
-         WHERE ${BOT_UIN_RANGE_SQL} OR (${extCol} IS NOT NULL AND instr(${extCol}, x'E29A0E') > 0)`
-      : `SELECT "1000", "1002", NULL FROM ${this.table} WHERE ${BOT_UIN_RANGE_SQL}`;
-    const rows = await this.qq.query(sql);
-    const out: ProfileBotCandidate[] = [];
+         WHERE "1000" IN (SELECT "1000" FROM ${this.table} WHERE ${BOT_UIN_RANGE_SQL} OR ${marked})`,
+    );
+    const unique = new Map<string, Omit<ProfileBotCandidate, 'classification'>>();
     const signal = databaseRequestSignal();
     let processed = 0;
     let deadline = performance.now() + 8;
@@ -570,24 +599,27 @@ export class ProfileInfoDb {
       if (!uid) continue;
       const uin = toBigint(row[1]);
       const parsed = parseBotMarkSummary(row[2]);
-      const classification = classifyBotAccount({
-        profile: {
-          uid,
-          uin,
-          botMarkPresent: parsed.botMarkPresent,
-          rawBotType: parsed.rawBotType,
-          isEnterprise: parsed.isEnterprise,
-        },
-      });
-      if (!classification.isBot) continue;
-      out.push({
-        uid,
-        uin,
-        botMarkPresent: parsed.botMarkPresent,
-        ...(parsed.rawBotType !== undefined ? { rawBotType: parsed.rawBotType } : {}),
-        isEnterprise: parsed.isEnterprise,
-        classification,
-      });
+      const existing = unique.get(uid);
+      if (!existing) {
+        unique.set(uid, { uid, uin, ...parsed });
+        continue;
+      }
+      if (
+        (uin > 0n && existing.uin > 0n && existing.uin !== uin) ||
+        (existing.rawBotType !== undefined &&
+          parsed.rawBotType !== undefined &&
+          existing.rawBotType !== parsed.rawBotType)
+      )
+        existing.identityConflict = true;
+      if (existing.uin <= 0n) existing.uin = uin;
+      existing.botMarkPresent ||= parsed.botMarkPresent;
+      existing.isEnterprise ||= parsed.isEnterprise;
+      if (parsed.rawBotType !== undefined) existing.rawBotType ??= parsed.rawBotType;
+    }
+    const out: ProfileBotCandidate[] = [];
+    for (const profile of unique.values()) {
+      const classification = classifyBotAccount({ profile });
+      if (classification.isBot) out.push({ ...profile, classification });
     }
     return out;
   }
@@ -607,7 +639,7 @@ export class ProfileInfoDb {
    */
   async botUids(): Promise<Set<string>> {
     const candidates = await this.botCandidates();
-    return new Set(candidates.map((item) => item.uid));
+    return new Set(candidates.filter((item) => !item.identityConflict).map((item) => item.uid));
   }
 
   /**

@@ -8,6 +8,8 @@ export interface BrowseCursor {
 }
 export interface BrowseFilter {
   messageIds?: string[];
+  /** 入群记录等系统事件只读取灰条候选，避免把普通消息正文送入解码。 */
+  grayTipsOnly?: boolean;
   start?: number;
   end?: number;
   sender?: string;
@@ -48,6 +50,7 @@ export function browseConditions(
 ) {
   const where = [clause];
   const params: SqlValue[] = Array.isArray(value) ? [...value] : [value];
+  if (filter.grayTipsOnly) where.push('"40011"=5');
   if (filter.messageIds !== undefined) {
     where.push('"40001" IN (SELECT CAST(value AS INTEGER) FROM json_each(?))');
     params.push(JSON.stringify(filter.messageIds));
@@ -96,11 +99,12 @@ export function browseConditions(
   return { clause: where.join(' AND '), params };
 }
 
-/** 先按轻量时间键取页，再在同一读快照按 rowid 取正文，避免把 BLOB 放入候选排序。 */
+/** 先按轻量时间键取页，再在同一读快照按 rowid 取正文，避免把 BLOB 放入候选排序。
+ * 列项为 `null` 时直接在 SQL 投影 `NULL`，兼容旧库缺失的可选列而无需下游数组拼补。 */
 export function queryBrowsePage(
   qq: QqDb,
   table: string,
-  columns: readonly string[],
+  columns: readonly (string | null)[],
   partition: { from?: string; clause: string; value: SqlValue | SqlValue[] },
   filter: BrowseFilter,
   cursor: BrowseCursor | undefined,
@@ -133,7 +137,7 @@ export function queryBrowsePage(
             ${orderPage}`;
     params.push(...undated.params, BigInt(limit), BigInt(limit));
   }
-  const fields = columns.map((column) => `m."${column}"`).join(',');
+  const fields = columns.map((column) => (column === null ? 'NULL' : `m."${column}"`)).join(',');
   return qq.query(
     `WITH page AS MATERIALIZED (${page})
      SELECT page.id,${fields} FROM page CROSS JOIN ${table} m ON m.rowid=page.id

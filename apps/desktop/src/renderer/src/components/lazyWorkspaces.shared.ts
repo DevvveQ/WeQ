@@ -1,5 +1,6 @@
 import {
   QzoneWorkspace,
+  MailWorkspace,
   SettingsDialog,
   CollectionDialog,
   DataMaintenanceDialog,
@@ -19,6 +20,7 @@ const navigation = {
   maintenance: DataMaintenanceDialog,
   collections: CollectionDialog,
   qzone: QzoneWorkspace,
+  mail: MailWorkspace,
   channel: ChannelView,
   'guild-direct': GuildDirectDialog,
   dressup: DressUpDialog,

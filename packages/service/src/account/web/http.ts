@@ -112,7 +112,8 @@ function parseRetryAfter(value: string | null): number | undefined {
 }
 
 function retryableStatus(status: number): boolean {
-  return status === 408 || status === 425 || status === 429 || (status >= 500 && status !== 501);
+  // 429 是明确限流，即使读取带有重试预算也不自动重放，Retry-After 只传给调用方。
+  return status === 408 || status === 425 || (status >= 500 && status !== 501);
 }
 
 function validate(init: WebRequestInit): {

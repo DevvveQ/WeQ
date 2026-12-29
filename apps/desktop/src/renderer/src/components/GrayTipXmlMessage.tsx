@@ -3,14 +3,14 @@ import type { Conversation, Message, User } from '../im-template/template/types'
 import { DOMParser, type Node } from '@xmldom/xmldom';
 import littleIconUrl from '@resources/img/little_icon.png';
 import { FaceEmoji } from './FaceEmoji';
+import { GrayTipLink } from './GrayTipLink';
 import { GrayTipPerson } from './GrayTipPerson';
-import { normalizePositiveSeq, resolveTipImgRef } from './grayTipImg.shared';
+import { resolveTipImgRef } from './grayTipImg.shared';
 import {
   createGrayTipNameResolver,
   createGrayTipPersonKey,
   GrayTipNamesContext,
 } from '../lib/grayTipProfile';
-import { ReplyJumpContext } from '../state/messageContext';
 import '../styles/gray-tip-message.css';
 
 interface GrayTipXmlMessageProps {
@@ -52,7 +52,6 @@ export function GrayTipXmlMessage({
   user,
 }: GrayTipXmlMessageProps) {
   const { grayTipXmlContent } = element.data || {};
-  const jumpToMessage = useContext(ReplyJumpContext);
   const fallbackNames = useContext(GrayTipNamesContext);
 
   const content = useMemo(() => {
@@ -66,7 +65,6 @@ export function GrayTipXmlMessage({
     const personName = createGrayTipNameResolver(conversation, message, user, fallbackNames);
 
     const personKey = createGrayTipPersonKey();
-    const messageLinks = new Map<string, number>();
     const imgOccurrences = new Map<string, number>();
     const nodes = Array.from(gtip.childNodes).map((node, index) => {
       if (node.nodeName === 'qq') {
@@ -90,31 +88,17 @@ export function GrayTipXmlMessage({
         return <span key={index}>{getNodeValue(node, 'txt') || getNodeText(node)}</span>;
       }
       if (node.nodeName === 'url') {
-        const seq = normalizePositiveSeq(getNodeValue(node, 'msgseq'));
-        const text = getNodeValue(node, 'txt') || getNodeText(node);
-        if (seq) {
-          const occurrence = messageLinks.get(seq) ?? 0;
-          messageLinks.set(seq, occurrence + 1);
-          return (
-            <button
-              key={`message-${seq}-${occurrence}`}
-              type="button"
-              className="weq-graytip-accent weq-graytip-message-link"
-              title="跳转到原消息"
-              onClick={(event) => {
-                event.stopPropagation();
-                jumpToMessage({ seq });
-              }}
-            >
-              {text}
-            </button>
-          );
-        }
         return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: 列表按位置渲染,无稳定唯一键
-          <span key={index} className="weq-graytip-accent">
-            {text}
-          </span>
+          <GrayTipLink
+            // biome-ignore lint/suspicious/noArrayIndexKey: 列表按位置渲染,无稳定唯一键
+            key={index}
+            text={getNodeValue(node, 'txt') || getNodeText(node)}
+            url={getNodeValue(node, 'jp')}
+            msgSeq={getNodeValue(node, 'msgseq')}
+            conversation={conversation}
+            message={message}
+            user={user}
+          />
         );
       }
       if (node.nodeName === 'face') {
@@ -149,7 +133,7 @@ export function GrayTipXmlMessage({
     });
 
     return <div className="weq-graytip text-center text-xs py-2">{nodes}</div>;
-  }, [grayTipXmlContent, conversation, message, user, jumpToMessage, fallbackNames]);
+  }, [grayTipXmlContent, conversation, message, user, fallbackNames]);
 
   return content;
 }

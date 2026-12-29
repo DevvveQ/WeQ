@@ -326,8 +326,8 @@ it('更多保留其余次级入口，选中后关闭列表并调用原有操作'
   await openMore();
   expect(host.querySelector('[aria-label="更多功能"]')).not.toBeNull();
   const more = host.querySelector('[aria-label="更多功能"]')!;
-  for (const label of ['QQ 频道', '频道私聊', 'WeQ 助手'])
-    expect(more.textContent).not.toContain(label);
+  expect(more.textContent).toContain('QQ 频道');
+  for (const label of ['频道私聊', 'WeQ 助手']) expect(more.textContent).not.toContain(label);
   await click('年度报告');
   expect(props.onViewChange).toHaveBeenCalledWith('annual');
   expect(host.querySelector('[aria-label="更多功能"]')).toBeNull();

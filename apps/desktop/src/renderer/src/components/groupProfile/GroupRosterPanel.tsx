@@ -1,3 +1,4 @@
+import { resolveGroupBotPresentation } from '@weq/codec';
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
 import type { inferRouterInputs } from '@trpc/server';
 import type { AppRouter } from '../../../../shared/router';
@@ -219,9 +220,17 @@ function ScopedGroupRosterPanel({
     >();
     const owner = query.data?.pages[0]?.ownerUid ?? ownerUid;
     for (const page of query.data?.pages ?? []) {
-      for (const { member: row, remark, nick, isBot, sortDetail } of page.members) {
+      for (const {
+        member: row,
+        remark,
+        nick,
+        botProfileType,
+        sortDetail,
+        profileMismatch,
+      } of page.members) {
         if (result.has(row.uid)) continue;
-        const member = mapMember?.(row) ?? previewMemberView(row, owner);
+        // 资料库已确认号码不符时，也不能从工作区缓存补回旧备注或机器人标志。
+        const member = (!profileMismatch && mapMember?.(row)) || previewMemberView(row, owner);
         result.set(row.uid, {
           member: {
             ...member,
@@ -230,7 +239,12 @@ function ScopedGroupRosterPanel({
               relationship === 'friend'
                 ? remark?.trim() || nick?.trim() || ''
                 : displayGroupMemberName(row.card, remark, nick, ''),
-            kind: isBot ? 'bot' : member.kind,
+            kind:
+              botProfileType !== undefined &&
+              resolveGroupBotPresentation({ profileType: botProfileType }).isBot
+                ? 'bot'
+                : member.kind,
+            botProfileType: botProfileType ?? member.botProfileType,
             role: owner === row.uid ? 'owner' : member.role,
             levelName: row.memberLevel ? member.levelName : firstLevelName,
           },

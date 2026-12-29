@@ -449,3 +449,20 @@ it.each([
   reopened.migrateQqCapabilityMode(true);
   expect(f.open().getSetting('qqCapabilityMode')).toBe('read-only');
 });
+
+it('新配置、已开启在线能力的旧配置及错误类型都不会自动更新装扮，明确选择才生效', () => {
+  expect(DEFAULT_APP_SETTINGS.profileDecorationsAutoRefresh).toBe(false);
+  for (const raw of [undefined, false, 1, 'true']) {
+    const f = configFixture({
+      settings: { qqCapabilityMode: 'complete', profileDecorationsAutoRefresh: raw },
+    });
+    expect(f.service.getSetting('profileDecorationsAutoRefresh')).toBe(false);
+    expect(f.service.getSetting('autoAttachQq')).toBe(true);
+    f.service.setSettings({ profileDecorationsAutoRefresh: true });
+    f.service.setSettings({ preferCdn: false });
+    expect(f.open().getSetting('profileDecorationsAutoRefresh')).toBe(true);
+    f.service.setSettings({ profileDecorationsAutoRefresh: false });
+    expect(f.open().getSetting('profileDecorationsAutoRefresh')).toBe(false);
+    expect(f.open().getSetting('qqCapabilityMode')).toBe('complete');
+  }
+});

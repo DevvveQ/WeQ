@@ -3,25 +3,29 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { ContactHistoryService } from './contact_history';
 import { removeBatchCommonFriendCounts } from '../common/contact_directory_preferences';
+import {
+  CONTACT_METRIC_META,
+  CONTACT_METRICS,
+  CONTACT_REFRESH_SCOPES,
+  isContactMetric,
+  isContactRefreshScope,
+  isPersonalContactMetric,
+  type ContactMetric,
+  type ContactMetricMeta,
+  type ContactRefreshScope,
+} from '../common/contact_metric_meta';
 
-export type ContactMetric =
-  | 'level'
-  | 'likeCount'
-  | 'addedAt'
-  | 'direction'
-  | 'commonFriends'
-  | 'commonGroups'
-  | 'friendCount'
-  | 'activityScore'
-  | 'energy'
-  | 'intimacy'
-  | 'intimacyScore'
-  | 'source'
-  | 'sourceGroup'
-  | 'schools'
-  | 'joinedAt'
-  | 'grade'
-  | 'freezeState';
+export {
+  CONTACT_METRIC_META,
+  CONTACT_METRICS,
+  CONTACT_REFRESH_SCOPES,
+  isContactMetric,
+  isContactRefreshScope,
+  isPersonalContactMetric,
+  type ContactMetric,
+  type ContactMetricMeta,
+  type ContactRefreshScope,
+};
 export type MetricValue = number | string | string[] | Array<{ groupCode: string; name: string }>;
 export interface MetricCell {
   value?: MetricValue;
@@ -144,7 +148,11 @@ export class ContactMetricsService extends EventEmitter {
           )
             continue;
           const value =
-            'value' in cell && validMetricValue(metric, cell.value) ? cell.value : undefined;
+            !isContactRefreshScope(metric) &&
+            'value' in cell &&
+            validMetricValue(metric, cell.value)
+              ? cell.value
+              : undefined;
           const failed = 'state' in cell && cell.state === 'failed';
           if (
             value !== undefined ||
@@ -271,7 +279,7 @@ export class ContactMetricsService extends EventEmitter {
   }
 
   private async remember(entity: string, metric: ContactMetric, value: unknown, at?: number) {
-    if (!this.history) return;
+    if (!this.history || isContactRefreshScope(metric)) return;
     try {
       await this.history.capture(
         [{ entity, category: `metric.${metric}`, source: 'local', value, at: at ?? Date.now() }],
@@ -281,6 +289,35 @@ export class ContactMetricsService extends EventEmitter {
     } catch (error) {
       console.error('[contacts] 指标历史保存失败', error);
     }
+  }
+
+  /**
+   * 批量更新刷新作用域的新鲜度时间戳：
+   * 只写 `{ state: 'ready', attemptedAt, updatedAt }`，不写入假哨兵值、不走 `history.capture`，
+   * 整批只触发一次 `changed()`。
+   */
+  async markRefreshed(
+    keys: readonly string[],
+    scope: ContactRefreshScope | readonly ContactRefreshScope[],
+    at = Date.now(),
+  ): Promise<void> {
+    await this.loaded;
+    if (!this.active || !keys.length) return;
+    const scopes: readonly ContactRefreshScope[] = Array.isArray(scope) ? scope : [scope];
+    if (!scopes.length) return;
+    let updated = false;
+    for (const key of keys) {
+      this.rows[key] ??= {};
+      const row = this.rows[key];
+      for (const metric of scopes) {
+        if ((row[metric]?.updatedAt ?? 0) > at) continue;
+        const token = `${key}:${metric}`;
+        this.sequences.set(token, (this.sequences.get(token) ?? 0) + 1);
+        row[metric] = readyMetricCell(metric, undefined, at);
+        updated = true;
+      }
+    }
+    if (updated) this.changed();
   }
 
   async failed(key: string, metric: ContactMetric, error: unknown) {
@@ -722,7 +759,7 @@ function readyMetricCell(
   at: number,
 ): MetricCell {
   return {
-    value,
+    ...(isContactRefreshScope(metric) ? {} : { value }),
     state: 'ready',
     attemptedAt: at,
     updatedAt: at,
@@ -730,26 +767,10 @@ function readyMetricCell(
   };
 }
 
-const CONTACT_METRICS: ContactMetric[] = [
-  'level',
-  'likeCount',
-  'addedAt',
-  'direction',
-  'commonFriends',
-  'commonGroups',
-  'friendCount',
-  'activityScore',
-  'energy',
-  'intimacy',
-  'intimacyScore',
-  'source',
-  'sourceGroup',
-  'schools',
-  'joinedAt',
-  'grade',
-  'freezeState',
-];
 function validMetricValue(metric: ContactMetric, value: unknown): value is MetricValue {
+  if (isContactRefreshScope(metric)) {
+    return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  }
   if (metric === 'schools')
     return Array.isArray(value) && value.every((item) => typeof item === 'string');
   if (metric === 'source' || metric === 'sourceGroup') return typeof value === 'string';

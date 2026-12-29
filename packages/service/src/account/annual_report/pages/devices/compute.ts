@@ -1,10 +1,10 @@
-import {
-  emptyBotSourceCounts,
-  type BotSourceCounts,
-  type ClientClusterCounts,
-  type ClientClusterTally,
-  type PeerClusterTally,
+import type {
+  BotSourceCounts,
+  ClientClusterCounts,
+  ClientClusterTally,
+  PeerClusterTally,
 } from '@weq/db';
+import { BOT_SOURCE_KINDS, createEmptyBotSourceCounts } from '../../../bot_detection';
 import type { PageAvailability, ReportPageDefinition, ReportQueries } from '../../types';
 import { reportTimePhrase, reportYearUnixRange } from '../../time';
 import type {
@@ -39,19 +39,22 @@ function emptyTally(): ClientClusterTally {
   return { totals: emptyCounts(), peers: [] };
 }
 
+function sumBotSourceCounts(counts: BotSourceCounts): number {
+  let sum = 0;
+  for (const kind of BOT_SOURCE_KINDS) sum += counts[kind];
+  return sum;
+}
+
 function normalizeBotBySource(
   raw: Partial<BotSourceCounts> | undefined,
   botTotal: number,
 ): BotSourceCounts | undefined {
   if (botTotal <= 0 && !raw) return undefined;
-  const counts: BotSourceCounts = {
-    'third-party': Number(raw?.['third-party'] ?? 0) || 0,
-    xiaoq: Number(raw?.xiaoq ?? 0) || 0,
-    'official-other': Number(raw?.['official-other'] ?? 0) || 0,
-    'unknown-bot': Number(raw?.['unknown-bot'] ?? 0) || 0,
-  };
-  const sum =
-    counts['third-party'] + counts.xiaoq + counts['official-other'] + counts['unknown-bot'];
+  const counts: BotSourceCounts = createEmptyBotSourceCounts();
+  for (const kind of BOT_SOURCE_KINDS) {
+    counts[kind] = Number(raw?.[kind] ?? 0) || 0;
+  }
+  const sum = sumBotSourceCounts(counts);
   if (botTotal > sum) {
     counts['unknown-bot'] += botTotal - sum;
   }
@@ -235,19 +238,14 @@ export const devicesPage: ReportPageDefinition<DevicesPageData> = {
     const botTotal = c2c.totals.bot + group.totals.bot;
     let botBySource: BotSourceCounts | undefined;
     if (botTotal > 0) {
-      botBySource = emptyBotSourceCounts();
+      botBySource = createEmptyBotSourceCounts();
       for (const part of [c2c.botBySource, group.botBySource]) {
         if (!part) continue;
-        botBySource['third-party'] += part['third-party'];
-        botBySource.xiaoq += part.xiaoq;
-        botBySource['official-other'] += part['official-other'];
-        botBySource['unknown-bot'] += part['unknown-bot'];
+        for (const kind of BOT_SOURCE_KINDS) {
+          botBySource[kind] += part[kind];
+        }
       }
-      const sum =
-        botBySource['third-party'] +
-        botBySource.xiaoq +
-        botBySource['official-other'] +
-        botBySource['unknown-bot'];
+      const sum = sumBotSourceCounts(botBySource);
       if (botTotal > sum) botBySource['unknown-bot'] += botTotal - sum;
     }
     const { friendCounts, friendTotal, multiDeviceFriendCount } = summarizePeers(c2c.peers);
@@ -279,7 +277,8 @@ export const devicesPage: ReportPageDefinition<DevicesPageData> = {
       friendTotal,
       multiDeviceFriendCount,
       clusters,
-      live: live && live.total > 0 ? live : null,
+      // 页面已有可展示的私聊特征时，仍需单列展示不参与实时设备占比的来源。
+      live: live && (live.total > 0 || live.botCount > 0 || live.officialCount > 0) ? live : null,
     };
   },
 };

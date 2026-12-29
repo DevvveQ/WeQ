@@ -42,6 +42,8 @@ export type { GroupFileDownload } from '@weqbot/protocol';
 export interface MediaElement {
   kind: string;
   fileToken: string;
+  /** 原消息已确认的私聊目标。没有 tempGroupId 表示明确的普通私聊。 */
+  privateRoute?: { peerUid: string; tempGroupId?: number };
   fileName?: string;
   filePath?: string;
   fileThumbLocalPath?: string;
@@ -88,15 +90,33 @@ export interface MediaElement {
 export function mediaElementFromRenderElement(el: { type: string; data?: unknown }): MediaElement {
   const d = (el.data ?? {}) as Record<string, unknown>;
   const s = (k: string): string => (typeof d[k] === 'string' ? d[k] : '');
-  const n = (k: string): number => (typeof d[k] === 'number' ? d[k] : Number(d[k]) || 0);
+  // 未记录的数值须保留缺省，否则会遮住时长、尺寸、storeId 和 busId 的后备值。
+  const n = (k: string): number | undefined => {
+    const value = d[k];
+    const parsed = typeof value === 'string' && value.trim() ? Number(value) : value;
+    return typeof parsed === 'number' && Number.isFinite(parsed) ? parsed : undefined;
+  };
   // 渲染 data 里的字节字段存的是小写 hex 字符串（msg_view.toHex），还原成 bytes。
   const bytes = (k: string): Uint8Array | undefined => {
     const v = d[k];
     if (v instanceof Uint8Array) return v;
-    if (typeof v !== 'string' || v.length === 0 || v.length % 2 !== 0) return undefined;
-    const out = new Uint8Array(v.length / 2);
-    for (let i = 0; i < out.length; i++) out[i] = Number.parseInt(v.slice(i * 2, i * 2 + 2), 16);
-    return out;
+    if (typeof v === 'string') {
+      if (v.length % 2 || !/^[a-f\d]+$/i.test(v)) return undefined;
+      return Uint8Array.from(Buffer.from(v, 'hex'));
+    }
+    // 旧泡泡视频直接序列化了 Uint8Array 或 Buffer。只接纳连续且有效的字节。
+    if (el.type !== 'bubbleVideo' || !v || typeof v !== 'object') return undefined;
+    const raw = v as Record<string, unknown>;
+    const values =
+      raw.type === 'Buffer' && Array.isArray(raw.data)
+        ? raw.data
+        : Object.keys(raw).every((key, i) => key === String(i))
+          ? Object.values(raw)
+          : [];
+    return values.length &&
+      values.every((value) => Number.isInteger(value) && value >= 0 && value <= 255)
+      ? Uint8Array.from(values)
+      : undefined;
   };
   return {
     kind: el.type,
@@ -117,6 +137,7 @@ export function mediaElementFromRenderElement(el: { type: string; data?: unknown
     fileTTL: n('fileTTL'),
     subType: n('subType'),
     isOriginal: Boolean(d.isOriginal),
+    md5: /^[a-f\d]{32}$/i.test(s('md5')) ? s('md5').toLowerCase() : undefined,
     md5Bytes: bytes('md5Bytes'),
     md5Bytes2: bytes('md5Bytes2'),
     contentHash: bytes('contentHash'),
@@ -169,7 +190,7 @@ export function mediaNodeFromElement(el: MediaElement): MediaIndexNode {
     width: el.videoWidth ?? el.imgWidth ?? 0,
     height: el.videoHeight ?? el.imgHeight ?? 0,
     // ptt 的时长走 pttDuration（videoDuration 只在 video 元素上有）。
-    time: el.videoDuration ?? el.pttDuration ?? 0,
+    time: (el.kind === 'ptt' ? el.pttDuration : el.videoDuration) ?? 0,
     original: el.isOriginal ? 1 : 0,
     storeId: el.storeId ?? (isVideo ? el.fileFlag45415 : 1),
     uploadTime: el.uploadTime ?? 0,
@@ -244,13 +265,18 @@ export class MediaUrlService {
     const uid = peerUid?.trim();
     if (!uid || /^\d+$/.test(uid)) return undefined;
     try {
-      const rows = await this.recentContacts?.getByTargetUids([uid]);
-      const row = rows?.find(
-        (item) => isGroupTempChatType(item.chatType) && item.tempSourceGroupCode > 0n,
-      );
-      if (!row) return undefined;
-      const groupId = Number(row.tempSourceGroupCode);
-      return Number.isSafeInteger(groupId) && groupId > 0 ? groupId : undefined;
+      const rows = await this.recentContacts?.getByTargetUids([uid], { summaryOnly: true });
+      let groupId: number | undefined;
+      for (const row of rows ?? []) {
+        if (row.targetUid && row.targetUid !== uid) continue;
+        // 名册只作后备。好友、未知来源或不同来源群并存时，无法据此确认旧消息来自哪一群。
+        if (!isGroupTempChatType(row.chatType)) return undefined;
+        const id = Number(row.tempSourceGroupCode);
+        if (!Number.isSafeInteger(id) || id <= 0 || (groupId !== undefined && groupId !== id))
+          return undefined;
+        groupId = id;
+      }
+      return groupId;
     } catch {
       return undefined;
     }
@@ -442,8 +468,23 @@ export class MediaUrlService {
     options?: { peerUid?: string; tempGroupId?: number },
   ): Promise<string> {
     if (kind === 'group') return this.getGroupVideoUrlFromElement(groupId, element);
-    const tempGroupId = options?.tempGroupId ?? (await this.resolveTempGroupId(options?.peerUid));
-    return this.getPrivateVideoUrlFromElement(element, tempGroupId, options?.peerUid);
+    const route = await this.privateMediaRoute(element, options);
+    return this.getPrivateVideoUrlFromElement(element, route.tempGroupId, route.peerUid);
+  }
+
+  private async privateMediaRoute(
+    element: MediaElement,
+    options?: { peerUid?: string; tempGroupId?: number },
+  ) {
+    if (element.privateRoute) {
+      if (options?.peerUid && options.peerUid !== element.privateRoute.peerUid)
+        throw new Error('私聊媒体与所选会话不一致。');
+      return element.privateRoute;
+    }
+    return {
+      peerUid: options?.peerUid,
+      tempGroupId: options?.tempGroupId ?? (await this.resolveTempGroupId(options?.peerUid)),
+    };
   }
 
   /**
@@ -457,8 +498,8 @@ export class MediaUrlService {
     options?: { peerUid?: string; tempGroupId?: number },
   ): Promise<string | null> {
     if (kind === 'group') return this.getGroupVideoCoverUrlFromElement(groupId, element);
-    const tempGroupId = options?.tempGroupId ?? (await this.resolveTempGroupId(options?.peerUid));
-    return this.getPrivateVideoCoverUrlFromElement(element, tempGroupId, options?.peerUid);
+    const route = await this.privateMediaRoute(element, options);
+    return this.getPrivateVideoCoverUrlFromElement(element, route.tempGroupId, route.peerUid);
   }
 
   /**
@@ -500,8 +541,8 @@ export class MediaUrlService {
     options?: { peerUid?: string; tempGroupId?: number },
   ): Promise<string> {
     if (kind === 'group') return this.getGroupPttUrlFromElement(groupId, element);
-    const tempGroupId = options?.tempGroupId ?? (await this.resolveTempGroupId(options?.peerUid));
-    return this.getPrivatePttUrlFromElement(element, tempGroupId, options?.peerUid);
+    const route = await this.privateMediaRoute(element, options);
+    return this.getPrivatePttUrlFromElement(element, route.tempGroupId, route.peerUid);
   }
 
   /**

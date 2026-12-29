@@ -11,6 +11,11 @@ import { createTemplateDemoData } from './support/templateDemoData';
 import type { RepeatElement } from '../src/renderer/src/lib/messageRepeat';
 import { useToast } from '../src/renderer/src/components/Toast.shared';
 import { applyReplyMedia, needsReplyMedia } from '../src/renderer/src/lib/replyMedia';
+import {
+  elementToToken,
+  tokenToElement,
+} from '../src/renderer/src/im-template/template/draftElements';
+import { messageCardJson } from '../src/renderer/src/lib/messageCardJson';
 import { toRenderElements } from '@weq/service';
 
 const copied = vi.hoisted(() => vi.fn(async (_value: { text: string; html: string }) => true));
@@ -482,6 +487,33 @@ describe('聊天内容复制交互', () => {
     } finally {
       f.close();
     }
+  });
+  it('消息元素含 BigInt 时复制正文、元素 token 与卡片 JSON 不报序列化失败', async () => {
+    const f = mount(false, [
+      {
+        type: 'text',
+        data: { elementId: 9007199254740993n, textContent: '含大整数标识的消息' },
+      } as unknown as RepeatElement,
+    ]);
+    try {
+      await copyMenu(f.host.querySelector('.message-bubble')!);
+      expect(copied).toHaveBeenCalledWith(expect.objectContaining({ text: '含大整数标识的消息' }));
+      expect(useToast.getState().toasts.at(-1)).toMatchObject({
+        tone: 'success',
+        title: '已复制',
+      });
+    } finally {
+      f.close();
+    }
+    const token = elementToToken({ kind: 'reply', origMsgId: 76543210987654321n });
+    expect(tokenToElement(token)).toEqual({ kind: 'reply', origMsgId: '76543210987654321' });
+    expect(
+      JSON.parse(
+        messageCardJson([
+          { type: 'multiMsg', data: { elementId: 42n, resId: 'fixture' } } as never,
+        ]),
+      ),
+    ).toEqual({ type: 'multiMsg', data: { elementId: '42', resId: 'fixture' } });
   });
   it('复制失败只提示失败，不显示已复制', async () => {
     const f = mount();

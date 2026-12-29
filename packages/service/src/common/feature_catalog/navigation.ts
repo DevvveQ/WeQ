@@ -77,10 +77,16 @@ export const NAVIGATION_FEATURES = {
     navigation: 'search',
     docs: ['guide/export.md'],
   }),
-  composition: defineFeature('messages.composition', 'messages', '合成聊天记录', ['合并转发'], {
-    navigation: 'search',
-    docs: ['guide/chat-view.md'],
-  }),
+  composition: defineFeature(
+    'messages.composition',
+    'messages',
+    '合成',
+    ['合成聊天记录', '合并转发'],
+    {
+      navigation: 'search',
+      docs: ['guide/chat-view.md'],
+    },
+  ),
   backfill: defineFeature(
     'messages.history-backfill',
     'messages',

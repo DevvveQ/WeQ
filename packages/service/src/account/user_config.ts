@@ -263,6 +263,8 @@ export interface AccountConfig {
   homeDressCheckedPid?: number;
   /** 首页个性装扮快照（挂件/名片/浮屏/个性标签 + 气泡/字体 id），在线注入后写入。 */
   homeDress?: {
+    /** 最近一次完整在线查询时间（毫秒）。 */
+    fetchedAt?: number;
     widgetUrl: string;
     cardUrl: string;
     cardVideoUrl: string;
@@ -527,9 +529,17 @@ export class AccountConfigService {
     this.patch({ mailPollIntervalMinutes: minutes });
   }
 
+  private onlineRevision = 0;
+
+  /** 只在当前宿主内使用，避免同一 PID 重新上线后复用上一轮的结果。 */
+  get onlineGeneration() {
+    return this.onlineRevision;
+  }
+
   /** Update the online flag + pid without disturbing the rest of the record. */
   setOnline(qqOnline: boolean, qqPid: number | null): void {
     this.patch({ qqOnline, qqPid });
+    this.onlineRevision++;
     this.logger.info('updated account online state', {
       event: 'set-online',
       qqOnline,

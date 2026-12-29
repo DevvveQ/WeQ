@@ -8,7 +8,9 @@ import {
   clampCollapseGrayTipsThreshold,
   expandFoldSelectionIds,
   resolveFoldSelectionState,
+  SHIELD_FOLD_ROW_ID_PREFIX,
 } from '../src/renderer/src/im-template/template/grayTipFold';
+import { stickyAvatarSpans } from '../src/renderer/src/im-template/template/chatTimelineModel';
 import {
   isSameMessageCalendarDay,
   shouldShowMessageTime,
@@ -1124,5 +1126,100 @@ describe('两档连续灰条分类、结构化摘要与交互投影', () => {
     const mixedGroup = [...mixedProj.groups.values()][0]!;
     expect(mixedGroup.summary.segments).toHaveLength(3);
     expect(mixedGroup.summary.count).toBe(8);
+  });
+
+  it('已屏蔽群成员单条折叠、连续多条（含其发起的戳一戳）合并为一条，且关闭灰条折叠时照常生效', () => {
+    const msgs = [
+      textMsg('s0', '正常发言'),
+      baseMsg('s1', {
+        senderId: 'u_bob',
+        senderUid: 'u_bob',
+        body: '屏蔽消息1',
+        qqElements: [{ type: 'text', data: { textContent: '屏蔽消息1' } }],
+      }),
+      pokeTip('s2', '<gtip><qq uin="u_bob"/><nor txt="戳了戳"/><qq uin="u_alice"/></gtip>'),
+      baseMsg('s3', {
+        senderId: 'u_bob',
+        senderUid: 'u_bob',
+        body: '屏蔽消息2',
+        qqElements: [{ type: 'text', data: { textContent: '屏蔽消息2' } }],
+      }),
+      // 他人戳被屏蔽成员：发起者不是被屏蔽成员，应断开保留可见
+      pokeTip('s4', '<gtip><qq uin="u_alice"/><nor txt="戳了戳"/><qq uin="u_bob"/></gtip>'),
+      baseMsg('s5', {
+        senderId: 'u_bob',
+        senderUid: 'u_bob',
+        body: '单条屏蔽消息',
+        qqElements: [{ type: 'text', data: { textContent: '单条屏蔽消息' } }],
+      }),
+      // 本人即便出现在集合中也不屏蔽
+      baseMsg('s6', {
+        senderId: selfUser.id,
+        senderUid: selfUser.uid,
+        body: '我自己',
+        qqElements: [{ type: 'text', data: { textContent: '我自己' } }],
+      }),
+    ];
+    const proj = buildGrayTipFoldProjection(msgs, {
+      enabled: false,
+      conversation: groupConv,
+      user: selfUser,
+      shieldedMemberUids: new Set(['u_bob', 'u_self']),
+    });
+    expect(proj.rows.map((row) => row.kind)).toEqual([
+      'message',
+      'fold-collapsed',
+      'message',
+      'fold-collapsed',
+      'message',
+    ]);
+    const multiGroup = proj.groups.get(`${SHIELD_FOLD_ROW_ID_PREFIX}s1`)!;
+    expect(multiGroup.kind).toBe('shielded-member');
+    expect(multiGroup.memberIds).toEqual(['s1', 's2', 's3']);
+    expect(multiGroup.summary.text).toBe('已屏蔽成员的 3 条消息');
+
+    const singleGroup = proj.groups.get(`${SHIELD_FOLD_ROW_ID_PREFIX}s5`)!;
+    expect(singleGroup.kind).toBe('shielded-member');
+    expect(singleGroup.memberIds).toEqual(['s5']);
+    expect(singleGroup.summary.text).toBe('已屏蔽成员的消息');
+
+    // 折叠态屏蔽行不产生吸顶头像轨道
+    const spans = stickyAvatarSpans({
+      messages: msgs,
+      rowMessageIndex: (rowIndex) => {
+        const row = proj.rows[rowIndex];
+        return row?.kind === 'message' ? row.messageIndex : undefined;
+      },
+      rowCount: proj.rows.length,
+    });
+    expect(spans.map((span) => msgs[span.firstMessageIndex]!.id)).toEqual(['s0', 's6']);
+
+    // 展开单条与多条屏蔽组时冻结切片，新来屏蔽消息独立在收起线外折叠
+    const withNewer = [
+      ...msgs,
+      baseMsg('s7', {
+        senderId: 'u_bob',
+        senderUid: 'u_bob',
+        body: '新来的屏蔽消息',
+        qqElements: [{ type: 'text', data: { textContent: '新来的屏蔽消息' } }],
+      }),
+    ];
+    const expanded = buildGrayTipFoldProjection(withNewer, {
+      enabled: false,
+      conversation: groupConv,
+      user: selfUser,
+      shieldedMemberUids: new Set(['u_bob']),
+      expandedGroups: new Map([
+        [`${SHIELD_FOLD_ROW_ID_PREFIX}s1`, ['s1', 's2', 's3']],
+        [`${SHIELD_FOLD_ROW_ID_PREFIX}s5`, ['s5']],
+      ]),
+    });
+    expect(expanded.groups.get(`${SHIELD_FOLD_ROW_ID_PREFIX}s1`)?.expanded).toBe(true);
+    expect(expanded.groups.get(`${SHIELD_FOLD_ROW_ID_PREFIX}s5`)?.expanded).toBe(true);
+    expect(expanded.groups.get(`${SHIELD_FOLD_ROW_ID_PREFIX}s7`)?.expanded).toBe(false);
+    const expandedRow = expanded.rows.find((row) => row.kind === 'message' && row.id === 's1');
+    expect(expandedRow?.kind === 'message' ? expandedRow.foldKind : undefined).toBe(
+      'shielded-member',
+    );
   });
 });

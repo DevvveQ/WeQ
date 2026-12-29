@@ -9,6 +9,7 @@ import {
 import { ChatPane } from '../src/renderer/src/im-template/template/chatPane';
 import { ChatMainContent } from '../src/renderer/src/im-template/template/chatMainContent';
 import { MessageRow } from '../src/renderer/src/im-template/template/messageRow';
+import { defaultConversationPreference } from '../src/renderer/src/im-template/template/preferences';
 import { createTemplateDemoData } from './support/templateDemoData';
 import { messagePerformanceSnapshot } from '../src/renderer/src/lib/messagePerformance';
 import { acceptPreferences } from '../src/renderer/src/lib/clientPreferences';
@@ -133,6 +134,82 @@ it('聊天长图从实际选区重建组首和时间分隔', () => {
   ]);
 });
 
+it('屏蔽的群消息保留定位锚点，逐条展开可重新折叠，恢复默认后直接显示正文', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', new Storage());
+  const { user, conversations } = createTemplateDemoData();
+  const group = conversations.find((row) => row.type === 'group')!;
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const onToggleSelect = vi.fn();
+  const render = (
+    id: string,
+    memberShielded = true,
+    senderId = 'u_member',
+    selectionMode = false,
+    memberShieldScope = 'source-a',
+  ) =>
+    act(() =>
+      root.render(
+        h(MessageRow, {
+          user,
+          conversation: group,
+          memberShielded,
+          memberShieldScope,
+          selectionMode,
+          onToggleSelect,
+          message: {
+            id,
+            conversationId: group.id,
+            senderId,
+            senderUid: senderId,
+            body: '本群消息正文',
+            createdAt: '2026-11-20T23:59:59+08:00',
+          },
+        }),
+      ),
+    );
+  try {
+    render('1');
+    expect(host.textContent).not.toContain('本群消息正文');
+    const findToggle = () => host.querySelector<HTMLButtonElement>('.weq-member-shielded button')!;
+    expect(findToggle().getAttribute('aria-expanded')).toBe('false');
+    expect(host.querySelectorAll('[data-message-id="1"]')).toHaveLength(1);
+    act(() => findToggle().click());
+    expect(host.textContent).toContain('本群消息正文');
+    expect(host.querySelectorAll('[data-message-id="1"]')).toHaveLength(1);
+    act(() => findToggle().click());
+    expect(host.textContent).not.toContain('本群消息正文');
+    render('1', true, 'u_member', true);
+    expect(host.textContent).not.toContain('本群消息正文');
+    expect(findToggle().getAttribute('data-weq-selection-id')).toBe('1');
+    act(() => findToggle().click());
+    expect(onToggleSelect).toHaveBeenCalledTimes(1);
+    expect(host.textContent).not.toContain('本群消息正文');
+    render('1');
+    act(() => findToggle().click());
+    render('1', true, 'u_other');
+    expect(host.textContent).not.toContain('本群消息正文');
+    act(() => findToggle().click());
+    render('2');
+    expect(host.textContent).not.toContain('本群消息正文');
+    act(() => findToggle().click());
+    render('2', true, 'u_member', false, 'source-b');
+    expect(host.textContent).not.toContain('本群消息正文');
+    render('2');
+    expect(host.textContent).not.toContain('本群消息正文');
+    render('2', false);
+    expect(host.textContent).toContain('本群消息正文');
+    render('3', true, user.id);
+    expect(host.textContent).toContain('本群消息正文');
+    expect(findToggle()).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
 it('独立消息预览从会话解析实际作者，沿用聊天的时间标签', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('localStorage', new Storage());
@@ -205,6 +282,7 @@ it.each([undefined, '当时的群名片'])(
     const props = {
       user: demo.user,
       conversation,
+      preference: defaultConversationPreference,
       groupConsecutiveMessages: true,
       loading: false,
       draft: '',
@@ -269,6 +347,7 @@ it('输入草稿不重画未变消息，编辑和前插只重画变化行', () =
   const props = {
     user: demo.user,
     conversation,
+    preference: defaultConversationPreference,
     messages,
     draft: '',
     loading: false,
@@ -337,6 +416,9 @@ it('前插同人发言时移动组头像，且只在缺口可见时拆组', () =
           loadingMessages: false,
           conversationPrefs: {},
           drafts: {},
+          onSend: vi.fn(),
+          onDraftChange: vi.fn(),
+          onDraftClear: vi.fn(),
           onBackContact: vi.fn(),
           onBackGroup: vi.fn(),
           onBackConversation: vi.fn(),

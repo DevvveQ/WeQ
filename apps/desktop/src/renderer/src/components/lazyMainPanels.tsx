@@ -30,20 +30,7 @@ import '../styles/group-events-frame.css';
 import '../styles/group-left-members.css';
 import '../styles/group-sign.css';
 
-const MailContent = lazy(() =>
-  import('../views/MailView').then((module) => ({ default: module.MailWorkspace })),
-);
-export function MailWorkspace(props: ComponentProps<typeof MailContent>) {
-  const [visited, setVisited] = useState(props.active);
-  useEffect(() => {
-    if (props.active) setVisited(true);
-  }, [props.active]);
-  return props.active || visited ? (
-    <Suspense fallback={props.active ? <PanelLoading /> : null}>
-      <MailContent {...props} />
-    </Suspense>
-  ) : null;
-}
+export { MailWorkspace } from './lazyWorkspaces';
 
 const CompositionContent = lazy(() =>
   import('./mergeForward/CompositionWorkspace').then((module) => ({
@@ -858,5 +845,16 @@ export const ConversationOverviewCalendar = lazyPanel<
     width: 820,
     height: 'min(760px, calc(100dvh - 32px))',
     className: 'weq-overview-calendar-modal',
+  }),
+);
+export const MutualMarkDialog = lazyPanel<
+  ComponentProps<typeof import('./MutualMarkDialog').MutualMarkDialog>
+>(
+  () => import('./MutualMarkDialog').then((m) => ({ default: m.MutualMarkDialog })),
+  surfaceLoading('互动标识', {
+    presentation: 'popover',
+    width: 560,
+    minHeight: 280,
+    className: 'weq-mutual-layer',
   }),
 );

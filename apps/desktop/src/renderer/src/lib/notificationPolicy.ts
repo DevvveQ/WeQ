@@ -82,6 +82,7 @@ const PRIVATE_CONTENT_EVENTS = new Set<NotificationEvent>([
   'groupMessage',
   'assistantReply',
   'specialCare',
+  'groupMemberFocus',
   'mentionMe',
   'mentionAll',
   'replyMe',

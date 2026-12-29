@@ -1,14 +1,19 @@
-import { formatUnixTime } from '@weq/time';
+import { formatSources, PARTIAL_INVITATIONS_NOTICE } from '../contactProfile/invitationFormat';
+import { GroupInvitationScanBar } from '../contactProfile/GroupInvitationScanBar';
+import {
+  InvitationPersonLink,
+  InvitationMessageTime,
+  InvitationTimes,
+} from '../contactProfile/InvitationEvidence';
+import { readMemberHistory } from '../contactProfile/memberHistoryRead';
 import { useId, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { SearchX, UserPlus, UsersRound, X } from 'lucide-react';
-import type {
-  GroupInvitationPerson,
-  GroupJoinRecordMethod,
-  GroupJoinRecordSource,
-} from '@weq/service';
-import { Avatar } from '../../im-template/template/primitives';
-import { avatarFromUin } from '../../lib/avatarResolver';
+import type { GroupInvitationPerson, GroupJoinRecordMethod } from '@weq/service';
+import {
+  groupInvitationRefetchInterval,
+  readGroupInvitationScan,
+} from '../../lib/groupInvitationScan';
 import { PROFILE_QUERY_OPTIONS } from '../../lib/profileQuery';
 import { useGroupReadScope } from '../../hooks/useGroupProfile';
 import { client } from '../../trpc/client';
@@ -16,61 +21,14 @@ import { AsyncFieldStatusIcon } from '../AsyncFieldStatusIcon';
 import { Modal } from '../Dialog';
 import { EmptyState } from '../EmptyState';
 import { NumericText } from '../NumericText';
-import { ProfileAvatar } from '../ProfileAvatar';
 import { SegmentedControl } from '../SegmentedControl';
 import '../../styles/group-invitations.css';
-
-const SOURCE_LABELS: Record<GroupJoinRecordSource, string> = {
-  grayTipXml: '入群灰条',
-  grayTipGroup: '群系统提示',
-  groupNotify: '群通知',
-  liveJoin: '实时记录',
-};
-
-function formatJoinTime(seconds: number): string {
-  return seconds > 1 ? formatUnixTime(seconds, 'minute') : '时间未知';
-}
 
 function personMatchesKeyword(person: GroupInvitationPerson | null, needle: string): boolean {
   if (!person) return false;
   return [person.displayName, person.card, person.remark, person.nick, person.uin, person.uid]
     .filter(Boolean)
     .some((field) => field!.toLowerCase().includes(needle));
-}
-
-function GroupInvitationPersonLink({
-  person,
-  groupCode,
-  groupName,
-  showAvatar = false,
-}: {
-  person: GroupInvitationPerson;
-  groupCode: string;
-  groupName?: string;
-  showAvatar?: boolean;
-}) {
-  const avatarUrl = person.uin ? avatarFromUin(person.uin) : undefined;
-  const identity = person.uid || person.uin;
-  if (!identity) {
-    return <span className="weq-invitation-person-name">{person.displayName}</span>;
-  }
-  return (
-    <ProfileAvatar
-      className="weq-invitation-person-btn"
-      target={{
-        identity,
-        uin: person.uin || undefined,
-        name: person.displayName,
-        avatarUrl,
-        group: { code: groupCode, name: groupName || groupCode },
-      }}
-    >
-      {showAvatar ? (
-        <Avatar name={person.displayName} avatarUrl={avatarUrl} seed={person.uin || identity} />
-      ) : null}
-      <span className="weq-invitation-person-name">{person.displayName}</span>
-    </ProfileAvatar>
-  );
 }
 
 /**
@@ -97,16 +55,20 @@ export function GroupInvitationsDialog({
   const query = useQuery({
     ...PROFILE_QUERY_OPTIONS,
     queryKey: ['group-invitation-overview', key, groupCode],
-    queryFn: () =>
-      client.account.getGroupInvitationOverview.query({
-        ...binding!,
-        groupCode,
-      }),
+    queryFn: ({ signal }) =>
+      readMemberHistory(binding!, signal, (readWindow) =>
+        client.account.getGroupInvitationOverview.query(
+          { ...binding!, groupCode, readWindow },
+          { signal },
+        ),
+      ),
     enabled: active && Boolean(binding) && /^[1-9]\d{0,14}$/.test(groupCode),
+    refetchInterval: (value) => groupInvitationRefetchInterval(value),
   });
 
   const needle = keyword.trim().toLowerCase();
   const data = query.data;
+  const scan = readGroupInvitationScan(data);
 
   const filteredInviters = useMemo(() => {
     if (!data) return [];
@@ -214,10 +176,27 @@ export function GroupInvitationsDialog({
         ) : null}
       </div>
 
-      {data && (!data.grayTipTableAvailable || data.stats.activeMembersWithoutRecord > 0) ? (
+      <GroupInvitationScanBar
+        binding={binding}
+        groupCode={groupCode}
+        groupName={groupName}
+        scan={scan}
+        active={active}
+        autoStart
+        onRefresh={() => query.refetch()}
+        onBackground={onClose}
+      />
+
+      {data &&
+      (!data.grayTipTableAvailable ||
+        data.grayTipsPartial ||
+        ((!scan || scan.complete) && data.stats.activeMembersWithoutRecord > 0)) ? (
         <p className="weq-invitations-notice" role="status">
           {!data.grayTipTableAvailable ? '当前数据源不含群消息表，仅显示群通知与实时记录。' : null}
-          {data.stats.activeMembersWithoutRecord > 0 ? (
+          {data.grayTipsPartial ? PARTIAL_INVITATIONS_NOTICE : null}
+          {!data.grayTipsPartial &&
+          (!scan || scan.complete) &&
+          data.stats.activeMembersWithoutRecord > 0 ? (
             <NumericText>
               {`${data.grayTipTableAvailable ? '' : ' '}另有 ${data.stats.activeMembersWithoutRecord} 位当前成员缺少本地入群记录，保留为来源未知。`}
             </NumericText>
@@ -235,7 +214,13 @@ export function GroupInvitationsDialog({
             <EmptyState
               compact
               icon={needle ? <SearchX /> : <UsersRound />}
-              title={needle ? '没有匹配的邀请关系' : '暂无本地邀请记录'}
+              title={
+                needle
+                  ? '没有匹配的邀请关系'
+                  : data?.grayTipsPartial
+                    ? '已查范围内没有邀请记录'
+                    : '暂无本地邀请记录'
+              }
               body={
                 needle
                   ? '尝试更换姓名或 QQ 号关键词。'
@@ -249,7 +234,7 @@ export function GroupInvitationsDialog({
                 className="weq-invitation-card"
               >
                 <div className="weq-invitation-card-head">
-                  <GroupInvitationPersonLink
+                  <InvitationPersonLink
                     person={entry.inviter}
                     groupCode={groupCode}
                     groupName={groupName}
@@ -270,13 +255,15 @@ export function GroupInvitationsDialog({
                       className="weq-invitation-subrow"
                     >
                       <span className="weq-invitation-meta-pair">
-                        <GroupInvitationPersonLink
+                        <InvitationPersonLink
                           person={invitee.member}
                           groupCode={groupCode}
                           groupName={groupName}
                         />
                         {!invitee.member.inGroup ? (
-                          <span className="weq-invitation-tag">已退群</span>
+                          <span className="weq-invitation-tag">
+                            {invitee.member.membership === 'unknown' ? '名册未确认' : '已退群'}
+                          </span>
                         ) : null}
                         {invitee.inviteCount > 1 ? (
                           <span className="weq-invitation-tag">
@@ -289,9 +276,14 @@ export function GroupInvitationsDialog({
                           </span>
                         ) : null}
                       </span>
-                      <span className="weq-invitation-time">
-                        <NumericText>{formatJoinTime(invitee.latestJoinedAt)}</NumericText>
-                      </span>
+                      <div className="weq-invitation-time">
+                        <InvitationTimes
+                          item={invitee}
+                          groupCode={groupCode}
+                          groupName={groupName}
+                          onNavigate={onClose}
+                        />
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -302,13 +294,19 @@ export function GroupInvitationsDialog({
           <EmptyState
             compact
             icon={needle ? <SearchX /> : <UserPlus />}
-            title={needle ? '没有匹配的入群记录' : '暂无本地入群记录'}
+            title={
+              needle
+                ? '没有匹配的入群记录'
+                : data?.grayTipsPartial
+                  ? '已查范围内没有入群记录'
+                  : '暂无本地入群记录'
+            }
           />
         ) : (
           filteredRecords.map((record) => (
             <article key={record.id} className="weq-invitation-card">
               <div className="weq-invitation-card-head">
-                <GroupInvitationPersonLink
+                <InvitationPersonLink
                   person={record.member}
                   groupCode={groupCode}
                   groupName={groupName}
@@ -325,10 +323,13 @@ export function GroupInvitationsDialog({
                 </span>
               </div>
               <div className="weq-invitation-meta">
+                {record.currentConflict ? (
+                  <span className="weq-invitation-tag">本次来源有冲突</span>
+                ) : null}
                 {record.inviter ? (
                   <span className="weq-invitation-meta-pair">
                     <span className="weq-invitation-meta-label">邀请人</span>
-                    <GroupInvitationPersonLink
+                    <InvitationPersonLink
                       person={record.inviter}
                       groupCode={groupCode}
                       groupName={groupName}
@@ -338,7 +339,7 @@ export function GroupInvitationsDialog({
                 {record.approver ? (
                   <span className="weq-invitation-meta-pair">
                     <span className="weq-invitation-meta-label">审核人</span>
-                    <GroupInvitationPersonLink
+                    <InvitationPersonLink
                       person={record.approver}
                       groupCode={groupCode}
                       groupName={groupName}
@@ -347,10 +348,15 @@ export function GroupInvitationsDialog({
                 ) : null}
                 <span className="weq-invitation-meta-pair">
                   <span className="weq-invitation-meta-label">依据</span>
-                  <span>{record.sources.map((s) => SOURCE_LABELS[s]).join(' / ')}</span>
+                  <span>{formatSources(record.sources)}</span>
                 </span>
                 <span className="weq-invitation-time">
-                  <NumericText>{formatJoinTime(record.joinedAt)}</NumericText>
+                  <InvitationMessageTime
+                    record={record}
+                    groupCode={groupCode}
+                    groupName={groupName}
+                    onNavigate={onClose}
+                  />
                 </span>
               </div>
             </article>

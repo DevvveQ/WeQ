@@ -20,6 +20,7 @@ import {
   elementToText,
   elementsToText,
   grayTipText,
+  normalizeBotMarkdownElements,
   ocrCacheKey,
   type OcrCacheFrameVariant,
   type OcrCacheTextHit,
@@ -243,9 +244,10 @@ export function elementToAiText(el: RenderElement): string {
 /** All elements → concatenated text with the same fallback as the old
  *  projection (`[空消息]` only when nothing meaningful survived). */
 export function elementsToAiText(elements: readonly unknown[]): string {
-  const parts = (elements ?? [])
-    .map((el) => elementToAiText(el as RenderElement))
-    .filter((t) => t.trim());
+  const normalized = normalizeBotMarkdownElements(
+    (elements ?? []).filter((el): el is RenderElement => Boolean(el && typeof el === 'object')),
+  );
+  const parts = normalized.map((el) => elementToAiText(el)).filter((t) => t.trim());
   return parts.join(' ').trim() || '[空消息]';
 }
 
@@ -254,13 +256,15 @@ export async function elementsToAiTextWithOcr(
   elements: readonly unknown[],
   ocrCache?: OcrCacheReader | null,
 ): Promise<string> {
-  const list = elements ?? [];
-  if (!ocrCache || !list.some((el) => (el as RenderElement | null)?.type === 'pic')) {
+  const list = normalizeBotMarkdownElements(
+    (elements ?? []).filter((el): el is RenderElement => Boolean(el && typeof el === 'object')),
+  );
+  if (!ocrCache || !list.some((el) => el.type === 'pic')) {
     return elementsToAiText(list);
   }
-  const parts = (
-    await Promise.all(list.map((el) => elementToAiTextWithOcr(el as RenderElement, ocrCache)))
-  ).filter((t) => t.trim());
+  const parts = (await Promise.all(list.map((el) => elementToAiTextWithOcr(el, ocrCache)))).filter(
+    (t) => t.trim(),
+  );
   return parts.join(' ').trim() || '[空消息]';
 }
 

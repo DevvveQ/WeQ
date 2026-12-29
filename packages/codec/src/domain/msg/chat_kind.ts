@@ -70,3 +70,26 @@ export function unreadChatType(chatType: string | number): 1 | 2 | 8 | 134 | nul
 export function isGroupTempChatType(chatType: string | number): boolean {
   return toChatTypeNumber(chatType) === ChatType.KCHATTYPETEMPC2CFROMGROUP;
 }
+
+/** 会话行携带的来源和发送请求显式指定的路由含义不同，后者不能被当成历史残留。 */
+export interface ChatRouteHints {
+  chatType?: string | number;
+  tempSourceGroupCode?: string | number | null;
+  tempGroupCode?: string | number;
+}
+
+/** 判断请求是否涉及临时会话。没有来源的临时会话仍不能降级为普通私聊。 */
+export function isTemporaryChatRoute(route: ChatRouteHints): boolean {
+  if (route.tempGroupCode !== undefined) return true;
+  const type = toChatTypeNumber(
+    typeof route.chatType === 'string' ? route.chatType.trim() : (route.chatType ?? ''),
+  );
+  if (type === ChatType.KCHATTYPEC2C || type === ChatType.KCHATTYPEGROUP) return false;
+  const source = String(route.tempSourceGroupCode ?? '').trim();
+  return (
+    type === ChatType.KCHATTYPETEMPC2CFROMGROUP ||
+    type === ChatType.KCHATTYPETEMPC2CFROMUNKNOWN ||
+    type === ChatType.KCHATTYPETEMPFRIENDVERIFY ||
+    (source !== '' && source !== '0')
+  );
+}

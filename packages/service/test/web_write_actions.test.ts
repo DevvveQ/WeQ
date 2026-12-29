@@ -6,8 +6,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { WebCredential } from '../src/account/web';
-import { computeBkn } from '../src/account/web/credential';
+import { WebQueryService, type WebCredential } from '../src/account/web';
+import { computeBkn, type WebNative } from '../src/account/web/credential';
 import {
   deleteGroupNotice,
   parseGroupNoticeImageUploadResponse,
@@ -260,5 +260,188 @@ describe('群相册上传', () => {
         image: new Uint8Array(1024),
       }),
     ).rejects.toThrow('bad');
+  });
+});
+
+describe('群幸运字符凭据与重试', () => {
+  function createWebQuery(overrides: Partial<WebNative> = {}) {
+    const nt: WebNative = {
+      ptFetchOidbPskey: vi.fn(async () => ({
+        success: true,
+        msg: 'ok',
+        skey: '',
+        pskey: 'qun-pskey-1',
+        cookie: '',
+      })),
+      ptFetchWebSkey: vi.fn(async () => ({
+        success: true,
+        msg: 'ok',
+        skey: '@skey-1',
+        cookie: 'uin=o10001; p_uin=o10001; skey=@skey-1; RK=qzone-only',
+      })),
+      ptFetchClientKey: vi.fn(async () => ({
+        success: true,
+        msg: 'ok',
+        clientKey: 'ck-1',
+        keyIndex: '9',
+        ttlSeconds: 1800,
+      })),
+      probePtLoginPort: vi.fn(() => ({ success: false, msg: 'unused', port: 0 })),
+      ptFetchSkey: vi.fn(async () => ({ success: false, msg: 'unused', skey: '' })),
+      ptFetchPskey: vi.fn(async () => ({
+        success: false,
+        msg: 'unused',
+        skey: '',
+        pskey: '',
+        cookie: '',
+      })),
+      ...overrides,
+    };
+    const service = new WebQueryService(nt, { context: { uin: '10001' } } as never, () => 42);
+    return { nt, service };
+  }
+
+  it('未预热 skey 时按需补齐全局 skey，并用 skey 计算 bkn；41 失效后同时刷新 p_skey 与 skey', async () => {
+    const ptFetchOidbPskey = vi
+      .fn()
+      .mockResolvedValueOnce({ success: true, msg: 'ok', skey: '', pskey: 'qun-p1', cookie: '' })
+      .mockResolvedValueOnce({ success: true, msg: 'ok', skey: '', pskey: 'qun-p2', cookie: '' });
+    const ptFetchWebSkey = vi
+      .fn()
+      .mockResolvedValueOnce({ success: true, msg: 'ok', skey: '@skey-1', cookie: '' })
+      .mockResolvedValueOnce({ success: true, msg: 'ok', skey: '@skey-2', cookie: '' });
+    const { service } = createWebQuery({ ptFetchOidbPskey, ptFetchWebSkey });
+
+    const calls: FetchCall[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      if (calls.length === 1) {
+        return new Response(JSON.stringify({ retcode: 41, msg: 'cookie has not skey' }));
+      }
+      return new Response(
+        JSON.stringify({
+          retcode: 0,
+          data: { is_lucky_word_closed: true, member_privilege: 1 },
+        }),
+      );
+    });
+
+    const page = await service.getGroupLuckyWordList('123456');
+    expect(page.closed).toBe(true);
+    expect(calls).toHaveLength(2);
+    expect(new URL(calls[0]!.url).searchParams.get('bkn')).toBe(String(computeBkn('@skey-1')));
+    expect(new Headers(calls[0]!.init.headers).get('cookie')).toContain('skey=@skey-1');
+    expect(new Headers(calls[0]!.init.headers).get('cookie')).toContain('p_skey=qun-p1');
+    expect(new URL(calls[1]!.url).searchParams.get('bkn')).toBe(String(computeBkn('@skey-2')));
+    expect(new Headers(calls[1]!.init.headers).get('cookie')).toContain('skey=@skey-2');
+    expect(new Headers(calls[1]!.init.headers).get('cookie')).toContain('p_skey=qun-p2');
+    expect(ptFetchOidbPskey).toHaveBeenCalledTimes(2);
+    expect(ptFetchWebSkey).toHaveBeenCalledTimes(2);
+  });
+
+  it('群幸运字符写操作按需取 skey，鉴权失败失效双方票据且不重放', async () => {
+    const ptFetchOidbPskey = vi
+      .fn()
+      .mockResolvedValueOnce({ success: true, msg: 'ok', skey: '', pskey: 'qun-p1', cookie: '' })
+      .mockResolvedValueOnce({ success: true, msg: 'ok', skey: '', pskey: 'qun-p2', cookie: '' });
+    const ptFetchWebSkey = vi
+      .fn()
+      .mockResolvedValueOnce({ success: true, msg: 'ok', skey: '@skey-1', cookie: '' })
+      .mockResolvedValueOnce({ success: true, msg: 'ok', skey: '@skey-2', cookie: '' });
+    const { service } = createWebQuery({ ptFetchOidbPskey, ptFetchWebSkey });
+
+    const calls = mockFetch({ retcode: 41, msg: 'bkn auth fail' });
+    await expect(service.drawGroupLuckyWord('123456')).rejects.toThrow('bkn auth fail');
+    expect(calls).toHaveLength(1);
+    expect(new URL(calls[0]!.url).searchParams.get('bkn')).toBe(String(computeBkn('@skey-1')));
+
+    // 下一次手动调用应拿到刷新后的 p_skey 与 skey。
+    const nextCalls = mockFetch({ retcode: 0, data: {} });
+    await expect(service.drawGroupLuckyWord('123456')).resolves.toMatchObject({
+      word: null,
+      limitReached: false,
+    });
+    expect(new URL(nextCalls[0]!.url).searchParams.get('bkn')).toBe(String(computeBkn('@skey-2')));
+    expect(ptFetchOidbPskey).toHaveBeenCalledTimes(2);
+    expect(ptFetchWebSkey).toHaveBeenCalledTimes(2);
+  });
+
+  it('equipGroupLuckyWord 遇非管理员权限拒绝抛出 GroupLuckyWordError 且不失效凭据', async () => {
+    const { service } = createWebQuery();
+    const invalidateSpy = vi.spyOn(service.credentialProvider, 'invalidate');
+    mockFetch({ retcode: 10001, msg: 'user auth unpass' });
+    await expect(service.equipGroupLuckyWord('123456', 'w1')).rejects.toMatchObject({
+      name: 'GroupLuckyWordError',
+      kind: 'permission',
+    });
+    expect(invalidateSpy).not.toHaveBeenCalled();
+  });
+
+  it('WebQueryService 写操作统一走 runWriteOnce：遇 WebAuthError 仅失效票据且不重放', async () => {
+    const { service } = createWebQuery();
+    const invalidateSpy = vi.spyOn(service.credentialProvider, 'invalidate');
+    const calls: FetchCall[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify({ ec: 100001, code: -3000, msg: 'auth expired' }), {
+        status: 200,
+      });
+    });
+    const order: string[] = [];
+    const forDomainSpy = vi
+      .spyOn(service.credentialProvider, 'forDomain')
+      .mockImplementation(async (domain) => {
+        order.push(`forDomain:${domain}`);
+        return { uin: '10001', skey: '@skey-1', pskey: 'p1' };
+      });
+
+    // 原先套 withRetry 的非幂等写接口：forwardQzone 遇 WebAuthError 只失效票据且绝不重放
+    await expect(
+      service.forwardQzone('20002', 'tid-1', 'reason', () => order.push('beforeSend:forward')),
+    ).rejects.toThrow();
+    expect(calls).toHaveLength(1);
+    expect(order).toEqual(['forDomain:qzone.qq.com', 'beforeSend:forward']);
+    expect(invalidateSpy).toHaveBeenCalledWith('qzone.qq.com', { includeSkey: false });
+
+    // uploadGroupAlbumImage：严格先异步取票再执行 beforeSend（修正时序倒置）
+    order.length = 0;
+    calls.length = 0;
+    await expect(
+      service.uploadGroupAlbumImage({
+        groupId: '123',
+        albumId: 'a1',
+        albumName: 'album',
+        image: new Uint8Array([1, 2, 3]),
+        fileName: 'a.jpg',
+        beforeSend: () => {
+          order.push('beforeSend:album');
+          throw new Error('switched-during-cred');
+        },
+      }),
+    ).rejects.toThrow('switched-during-cred');
+    expect(order).toEqual(['forDomain:qzone.qq.com', 'beforeSend:album']);
+    expect(calls).toHaveLength(0);
+
+    // 原先裸调 forDomain 不清票的写接口：setQzonePublicLike 遇 WebAuthError 时也必须清票且不重放
+    invalidateSpy.mockClear();
+    const publicFetch = vi.fn(
+      async () => new Response(JSON.stringify({ retcode: -3000, message: 'expired' })),
+    );
+    vi.stubGlobal('fetch', publicFetch);
+    await expect(
+      service.setQzonePublicLike(
+        {
+          cell_common: {
+            union_id: { uf_key: 'feed-1', feed_id: 'f1' },
+            cur_like_key: 'like-key',
+          },
+          cell_feed_transfer: { opaque: 'transfer' },
+        } as never,
+        true,
+      ),
+    ).rejects.toThrow();
+    expect(publicFetch).toHaveBeenCalledTimes(1);
+    expect(invalidateSpy).toHaveBeenCalledWith('qzone.qq.com', { includeSkey: false });
+    forDomainSpy.mockRestore();
   });
 });

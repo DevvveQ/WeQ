@@ -78,37 +78,10 @@
 
 .weq-lucky-word-draw {
   display: inline-flex;
-  box-sizing: border-box;
-  height: 36px;
-  min-height: 36px;
   align-items: center;
   gap: 6px;
-  padding: 0 12px;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: var(--weq-accent-solid);
-  color: var(--weq-accent-solid-foreground);
-  font-size: 13px;
-  line-height: 1;
+  min-height: 34px;
   white-space: nowrap;
-  font-weight: 600;
-  cursor: pointer;
-  transition:
-    background 0.15s ease,
-    transform 0.15s ease;
-}
-
-.weq-lucky-word-draw:hover:not(:disabled) {
-  background: var(--weq-accent-solid-hover);
-}
-
-.weq-lucky-word-draw:active:not(:disabled) {
-  transform: scale(0.97);
-}
-
-.weq-lucky-word-draw:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 
 .weq-lucky-word-tabs {
@@ -168,16 +141,6 @@
   color: var(--weq-fg-muted);
   font-size: 12px;
   text-align: center;
-}
-
-.weq-lucky-word-status button {
-  padding: 4px 12px;
-  border: 1px solid var(--weq-border-strong);
-  border-radius: 4px;
-  background: transparent;
-  color: var(--weq-fg-primary);
-  font-size: 12px;
-  cursor: pointer;
 }
 
 .weq-lucky-word-notice {
@@ -454,52 +417,20 @@
   white-space: nowrap;
 }
 
-.weq-lucky-word-equip {
+.weq-lucky-word-manage-bar,
+.weq-lucky-word-manage-action,
+.weq-lucky-word-manage-actions {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: center;
+  gap: 8px 10px;
 }
 
-.weq-lucky-word-primary {
-  padding: 8px 18px;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: var(--weq-accent-solid);
-  color: var(--weq-accent-solid-foreground);
+.weq-lucky-word-perm-hint {
+  color: var(--weq-fg-muted);
   font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition:
-    background 0.15s ease,
-    transform 0.15s ease;
-}
-
-.weq-lucky-word-primary:hover:not(:disabled) {
-  background: var(--weq-accent-solid-hover);
-}
-
-.weq-lucky-word-primary:active:not(:disabled) {
-  transform: scale(0.97);
-}
-
-.weq-lucky-word-primary:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-.weq-lucky-word-secondary {
-  padding: 8px 18px;
-  border: 1px solid var(--weq-border-strong);
-  border-radius: 4px;
-  background: transparent;
-  color: var(--weq-fg-primary);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.15s ease;
-}
-
-.weq-lucky-word-secondary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+  line-height: 1.4;
 }
 
 .weq-lucky-word-draw-actions {

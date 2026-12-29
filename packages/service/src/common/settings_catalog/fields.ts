@@ -88,6 +88,12 @@ export const APP_SETTING_FIELDS = (
     ['message-content', 'showAvatarPendant', 'avatar-pendant', '头像挂件'],
     ['message-content', 'showChatQqShow', 'chat-qqshow', 'QQ 秀头像'],
     ['qqshow-cache', 'qqShowCacheMinutes', 'chat-qqshow-days', 'QQ 秀缓存有效期'],
+    [
+      'profile-decorations',
+      'profileDecorationsAutoRefresh',
+      'profile-decorations-auto-refresh',
+      '自动更新装扮和会员徽章',
+    ],
     ['message-content', 'showMsgDecoration', 'message-bubble', '消息装饰'],
     ['message-content', 'showMessageBubble', 'message-bubble', '消息气泡'],
     ['message-content', 'showMessageFont', 'message-font', '消息字体'],

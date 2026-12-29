@@ -246,3 +246,42 @@ export function restrictedActionTitle(
   }
   return `在线能力受限，无法${action}`;
 }
+
+/** 主聊天与在线状态提示共用判定。错误和旧账号的缓存都不能当成当前账号可发送。 */
+export function chatSendRestriction(input: {
+  access?: OnlineAccess;
+  source?: OnlineAccess['source'] | null;
+  readOnly: boolean;
+  mode?: string;
+  failed: boolean;
+}): string | undefined {
+  const { access, source, readOnly, failed } = input;
+  if (readOnly) return '当前为只读模式，无法发送消息';
+  if (failed) return '在线状态检查失败，稍后会自动重试';
+  if (!access) return '正在检查当前账号的在线状态';
+  if (access.accountIsStatic || access.accountIsAndroidBackup) return '离线备份无法发送消息';
+  if (access.safeMode) return '安全模式下无法发送消息';
+  if (
+    source &&
+    access.source &&
+    (source.expectedAccountUin !== access.source.expectedAccountUin ||
+      source.expectedAccountConfigId !== access.source.expectedAccountConfigId)
+  )
+    return '账号已切换，正在更新发送状态';
+  const reason = restrictionReasons({ access })[0];
+  if (!reason) return;
+  switch (reason.code) {
+    case 'offline':
+      return '当前账号未登录 QQ，无法发送消息';
+    case 'disabled':
+      return input.mode === 'local'
+        ? '当前为本地模式，无法发送消息'
+        : 'QQ 在线能力已关闭，无法发送消息';
+    case 'multi-instance':
+      return '当前账号存在多个 QQ 实例，暂时无法发送';
+    default:
+      return access.credentialsPending
+        ? '正在确认当前账号的在线状态'
+        : 'QQ 已登录，WeQ 发送暂不可用，请查看「QQ 在线能力」';
+  }
+}

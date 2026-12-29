@@ -442,6 +442,126 @@ describe('cookieHeader', () => {
   });
 });
 
+it('requireSkey primes global skey on demand without leaking QZone CookieJar to other domains', async () => {
+  const nt = native();
+  const provider = new WebCredentialProvider(nt, '10001', () => 42);
+  const qun = await provider.forDomain('qun.qq.com', { requireSkey: true });
+  expect(qun).toEqual({
+    uin: '10001',
+    skey: 'global-s',
+    pskey: 'oidb-p',
+    cookie: 'uin=o10001; skey=global-s; p_uin=o10001; p_skey=oidb-p',
+  });
+  expect(nt.ptFetchOidbPskey).toHaveBeenCalledWith(42, 'qun.qq.com');
+  expect(nt.ptFetchWebSkey).toHaveBeenCalledOnce();
+  expect(qun.cookie).not.toContain('RK=qzone-rk');
+});
+
+it('invalidate with includeSkey clears both domain p_skey and global skey for refresh', async () => {
+  const ptFetchOidbPskey = vi
+    .fn()
+    .mockResolvedValueOnce({ success: true, msg: 'ok', skey: '', pskey: 'oidb-p1', cookie: '' })
+    .mockResolvedValueOnce({ success: true, msg: 'ok', skey: '', pskey: 'oidb-p2', cookie: '' });
+  const ptFetchWebSkey = vi
+    .fn()
+    .mockResolvedValueOnce({ success: true, msg: 'ok', skey: 'global-s1', cookie: '' })
+    .mockResolvedValueOnce({ success: true, msg: 'ok', skey: 'global-s2', cookie: '' });
+  const nt = native({ ptFetchOidbPskey, ptFetchWebSkey });
+  const provider = new WebCredentialProvider(nt, '10001', () => 42);
+
+  const first = await provider.forDomain('qun.qq.com', { requireSkey: true });
+  expect(first).toMatchObject({ skey: 'global-s1', pskey: 'oidb-p1' });
+
+  provider.invalidate('qun.qq.com', { includeSkey: true });
+  const second = await provider.forDomain('qun.qq.com', { requireSkey: true });
+  expect(second).toMatchObject({ skey: 'global-s2', pskey: 'oidb-p2' });
+  expect(ptFetchOidbPskey).toHaveBeenCalledTimes(2);
+  expect(ptFetchWebSkey).toHaveBeenCalledTimes(2);
+});
+
+it('invalidate with includeSkey also clears QZone CookieJar so stale skey is not resurrected', async () => {
+  const ptFetchWebSkey = vi
+    .fn()
+    .mockResolvedValueOnce({
+      success: true,
+      msg: 'ok',
+      skey: 'stale-s',
+      cookie: 'uin=o10001; p_uin=o10001; skey=stale-s; RK=rk1',
+    })
+    .mockResolvedValueOnce({
+      success: true,
+      msg: 'ok',
+      skey: 'fresh-s',
+      cookie: 'uin=o10001; p_uin=o10001; skey=fresh-s; RK=rk2',
+    });
+  const nt = native({ ptFetchWebSkey });
+  const provider = new WebCredentialProvider(nt, '10001', () => 42);
+
+  await provider.primeSkey(42);
+  provider.invalidate('qun.qq.com', { includeSkey: true });
+  const qzone = await provider.forDomain('qzone.qq.com', { requireSkey: true });
+  expect(qzone.skey).toBe('fresh-s');
+  expect(qzone.cookie).toContain('skey=fresh-s');
+  expect(qzone.cookie).toContain('RK=rk2');
+  expect(ptFetchWebSkey).toHaveBeenCalledTimes(2);
+});
+
+it('invalidate with includeSkey strips stale skey from all other cached domain CookieJars', async () => {
+  const nt = native({
+    ptFetchPskey: vi.fn(async () => ({
+      success: true,
+      msg: 'ok',
+      skey: 'stale-ti-skey',
+      pskey: 'ti-pskey',
+      cookie: 'uin=o10001; p_uin=o10001; skey=stale-ti-skey; p_skey=ti-pskey; RK=ti-rk',
+    })),
+    ptFetchWebSkey: vi
+      .fn()
+      .mockResolvedValueOnce({ success: true, msg: 'ok', skey: 'fresh-global-skey', cookie: '' }),
+  });
+  const provider = new WebCredentialProvider(nt, '10001', () => 42);
+
+  // 先缓存 ti.qq.com（pt_login 返回带旧 skey 的 CookieJar）。
+  const tiBefore = await provider.forDomain('ti.qq.com');
+  expect(tiBefore.skey).toBe('stale-ti-skey');
+  expect(tiBefore.cookie).toContain('skey=stale-ti-skey');
+
+  // 其它域触发 clearSkey 后，ti.qq.com 缓存的 CookieJar 里的旧 skey 也必须同步清除，不能回落复活。
+  provider.invalidate('qun.qq.com', { includeSkey: true });
+  const tiAfter = await provider.forDomain('ti.qq.com');
+  expect(tiAfter.skey).toBe('');
+  expect(tiAfter.cookie).not.toContain('stale-ti-skey');
+  expect(tiAfter.cookie).toContain('RK=ti-rk');
+  expect(tiAfter.cookie).toContain('p_skey=ti-pskey');
+
+  // 当 requireSkey: true 时必须重新获取新 skey，而非从 ti.qq.com 的旧 jar 复活。
+  const tiWithFreshSkey = await provider.forDomain('ti.qq.com', { requireSkey: true });
+  expect(tiWithFreshSkey.skey).toBe('fresh-global-skey');
+  expect(tiWithFreshSkey.cookie).toContain('skey=fresh-global-skey');
+});
+
+it('offline seeded p_skey rejects when requireSkey is true instead of returning empty skey', async () => {
+  const nt = native();
+  const provider = new WebCredentialProvider(nt, '10001', () => 0);
+  provider.seedPskey({ 'qun.qq.com': 'qun-seed' });
+  await expect(provider.forDomain('qun.qq.com', { requireSkey: true })).rejects.toThrow(
+    'QQ 未在线，无法预取 skey',
+  );
+  expect(nt.ptFetchWebSkey).not.toHaveBeenCalled();
+});
+
+it('low capability requireSkey reuses pt_login skey without redundant ptFetchSkey call', async () => {
+  const nt = native();
+  const provider = new WebCredentialProvider(nt, '10001', () => 42, undefined, {
+    getCapabilityMode: () => 'local',
+    isPtLoginEnabled: () => true,
+  });
+  const qun = await provider.forDomain('qun.qq.com', { requireSkey: true });
+  expect(qun).toMatchObject({ skey: 'pt-domain-s', pskey: 'pt-p' });
+  expect(nt.ptFetchPskey).toHaveBeenCalledOnce();
+  expect(nt.ptFetchSkey).not.toHaveBeenCalled();
+});
+
 it('logs expected credential unavailability at debug and unexpected errors at error', async () => {
   const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: vi.fn() };
   const spy = vi.spyOn(getLogger(), 'child').mockReturnValue(logger);

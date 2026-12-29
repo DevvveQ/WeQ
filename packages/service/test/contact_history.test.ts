@@ -58,12 +58,14 @@ it('无损保留类型、字段缺失和显式清空，分页与来源分别存�
   const h = await open();
   const value = {
     id: 9007199254740993n,
-    data: Buffer.from([1, 2]),
+    data: Uint8Array.from([1, 2]),
     empty: undefined,
     fields: new Map([[1, 'A']]),
     null: null,
   };
-  expect(decodeContactValue(encodeContactValue(value))).toEqual(value);
+  const decoded = decodeContactValue(encodeContactValue(value)) as typeof value;
+  expect(decoded).toEqual(value);
+  expect(Buffer.isBuffer(decoded.data)).toBe(false);
   const key = { entity: 'group:12345', category: 'members', source: 'online' as const };
   const id = await h.observe({ ...key, value });
   expect((await h.latest(key))?.value).toEqual(value);

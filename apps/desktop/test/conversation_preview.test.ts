@@ -403,6 +403,23 @@ test('markdown fallback text does not duplicate the same message in a preview', 
   );
 });
 
+test('Adelie streaming markdown preview merges chunks and drops partial fallback text', () => {
+  assert.equal(
+    previewNodesToText(
+      previewNodes({
+        previewElements: [
+          { kind: 'actionBar' },
+          { kind: 'markdown', markdownContent49099: '蔗蓝是网' },
+          { kind: 'text', textContent: '\n' },
+          { kind: 'text', textContent: '蔗蓝是网' },
+          { kind: 'markdown', markdownContent49099: '名啦，我们喜欢用这样的名字呢喵~' },
+        ],
+      }),
+    ),
+    '蔗蓝是网名啦，我们喜欢用这样的名字呢喵~',
+  );
+});
+
 test('mixed preview preserves spaces around emoji', () => {
   assert.equal(
     previewNodesToText(

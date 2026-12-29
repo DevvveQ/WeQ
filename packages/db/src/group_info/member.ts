@@ -50,21 +50,12 @@
 import type { DatabaseAlgorithms, NtHelperBinding, SqlRow, SqlValue } from '@weq/native';
 import { createPinyinMatcher } from '@weq/codec/pinyin-search';
 import { QqDb } from '../qq_db';
-import { measureMessageWork, withDatabaseReadBudget } from '../query_schedule';
-
-/** 官方默认群荣誉 ID 名称表（对照 Android 9.3.90 `troop.honor.config.b`）。 */
-export const GROUP_HONOR_NAMES: Readonly<Record<number, string>> = {
-  1: '龙王',
-  2: '群聊之火',
-  3: '群聊炽焰',
-  6: '快乐源泉',
-  7: '学术新星',
-  8: '顶尖学霸',
-  9: '至尊学神',
-  10: '一笔当先',
-  13: '壕礼皇冠',
-  14: '善财福禄寿',
-};
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
+import {
+  databaseRequestSignal,
+  measureMessageWork,
+  withDatabaseReadBudget,
+} from '../query_schedule';
 
 /**
  * 解码 `group_member3.64004`（`MemberHonor`，即 `0xFE7_3` tag 12 `MEMBER_LIST_LEVEL`）中的群荣誉 ID 列表。
@@ -528,6 +519,40 @@ export class GroupMemberDb {
     }));
   }
 
+  /** 没有 64022 的旧库仍可提供入群时间，防止将当前资料套到入群前。 */
+  async botMembershipsInGroup(groupCode: bigint) {
+    const columns = await this.getColumns();
+    if (!columns.has('64016')) return undefined;
+    const hasTitle = columns.has('64022');
+    const result = new Map<
+      string,
+      { uin: bigint; joinedAt: bigint; official: boolean; identityConflict?: boolean }
+    >();
+    const rows = await this.qq.query(
+      `SELECT "1000","1002",${hasTitle ? '"64022"' : 'NULL'},${columns.has('64007') ? '"64007"' : 'NULL'}
+       FROM group_member3 WHERE "60001"=? AND ${ACTIVE_MEMBERSHIP}`,
+      [groupCode],
+    );
+    for (const row of rows) {
+      const uid = String(row[0] ?? '');
+      if (!uid) continue;
+      const uin = toBigint(row[1]);
+      const official = Number(row[2]) === 310;
+      const joinedAt = toBigint(row[3]);
+      const old = result.get(uid);
+      if (!old) result.set(uid, { uin, joinedAt, official });
+      else {
+        // 不能只查 310 行。同 UID 的其他有效成员记录可能属于另一个号码。
+        if ((uin > 0n && old.uin > 0n && old.uin !== uin) || official !== old.official)
+          old.identityConflict = true;
+        old.official ||= official;
+        if (old.uin <= 0n) old.uin = uin;
+        if (joinedAt > old.joinedAt) old.joinedAt = joinedAt;
+      }
+    }
+    return { members: result, hasTitle };
+  }
+
   /** 分析可选名册包含在群与退群记录，不套用当前成员过滤或分页上限。 */
   async listAnalysisMembers(
     groupCode: bigint,
@@ -758,16 +783,62 @@ export class GroupMemberDb {
     };
   }
 
-  /**
-   * Get a single member's info.
-   */
+  /** 名册的当前、历史身份一起核对。精简备份可能不含群详情表，不能借助群主排序联表。 */
+  async listInvitationMembers(groupCode: bigint) {
+    // 只读邀请核对所需的轻量字段，不反序列化全群的荣誉等资料，不读取备注快照。
+    const columns = await this.getColumns();
+    if (!columns.has('60001') || !columns.has('1000')) return [];
+    const select = ['1000', '1002', '64003', '20002', '64007', '64016']
+      .map((id) => (columns.has(id) ? `"${id}"` : 'NULL'))
+      .join(',');
+    const signal = databaseRequestSignal();
+    let cursor: bigint | undefined;
+    let pageSize = 512;
+    const members: Pick<
+      GroupMember,
+      'groupCode' | 'uid' | 'uin' | 'nick' | 'card' | 'joinTime' | 'memberFlag'
+    >[] = [];
+    for (;;) {
+      signal?.throwIfAborted();
+      const page = await this.qq.queryPage(
+        `SELECT rowid,${select} FROM group_member3 WHERE "60001" = ?
+         ${cursor === undefined ? '' : 'AND rowid > ?'} ORDER BY rowid LIMIT ?`,
+        cursor === undefined ? [groupCode] : [groupCode, cursor],
+        pageSize,
+      );
+      signal?.throwIfAborted();
+      for (const [, uid, uin, card, nick, time, flag] of page.rows) {
+        if (!uid) continue;
+        members.push({
+          groupCode,
+          uid: String(uid),
+          uin: toBigint(uin),
+          card: String(card ?? ''),
+          nick: String(nick ?? ''),
+          joinTime: Number(time ?? 0),
+          memberFlag: columns.has('64016') ? Number(flag ?? 0) : -1,
+        });
+      }
+      if (page.rows.length < page.limit) break;
+      cursor = toBigint(page.rows.at(-1)![0]);
+      pageSize = page.limit;
+      await yieldToEventLoop();
+    }
+    return members;
+  }
+
+  /** 同一 UID 重新入群时旧档可能排在前面。优先唯一现成员，只剩一份退群档案时仍可查历史。 */
   async getMember(groupCode: bigint, uid: string): Promise<GroupMember | null> {
     const rows = await this.qq.query(
-      `SELECT ${await this.selectColumns()} FROM group_member3 WHERE "60001" = ? AND "1000" = ? LIMIT 1`,
+      `SELECT ${await this.selectColumns()} FROM group_member3 WHERE "60001" = ? AND "1000" = ?
+       ORDER BY CASE WHEN "64016" = 1 THEN 1 ELSE 0 END LIMIT 2`,
       [groupCode, uid],
     );
     if (rows.length === 0) return null;
-    return rowToMember(rows[0]!);
+    const member = rowToMember(rows[0]!);
+    // 多份现成员或只剩多份旧档均不足以锁定一人。未知状态也不能当作已确认的退群档案。
+    if (rows[1] && (member.memberFlag !== 0 || rowToMember(rows[1]).memberFlag !== 1)) return null;
+    return member;
   }
 
   /**

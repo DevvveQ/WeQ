@@ -8,10 +8,11 @@
  *
  * 单个标识的等级浮层显式绑定图标按钮，内嵌模式也能正确定位。
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Award, Loader2, WifiOff, X } from 'lucide-react';
 import type { FriendMark } from '@weq/service';
 import { MutualMarkLevelDialog } from './MutualMarkLevelDialog';
+import { useSearchTargetFocus } from '../hooks/useSearchTargetFocus';
 import { trpc } from '../trpc/client';
 import { cn } from '../im-template/template/classNames';
 import { OverlayLayer } from './OverlayLayer';
@@ -77,6 +78,7 @@ function MarkCell({
 
   return (
     <div
+      data-mark-id={mark.id || undefined}
       className={cn('weq-mutual-cell', !mark.isLightup && 'is-off')}
       title={mark.intro || mark.name}
     >
@@ -111,6 +113,7 @@ export function MutualMarkDialog({
   onClose,
   embedded = false,
   cachedMarks = [],
+  initialMarkId,
 }: {
   /** 目标 QQ 号（互动标识接口只认 uin）。 */
   uin: string;
@@ -119,7 +122,9 @@ export function MutualMarkDialog({
   onClose: () => void;
   embedded?: boolean;
   cachedMarks?: readonly CachedMark[];
+  initialMarkId?: string;
 }) {
+  const root = useRef<HTMLElement>(null);
   const active = useTabActive();
   const account = useViewState((state) => state.openedUin);
   const config = trpc.account.getAccountConfig.useQuery(undefined, {
@@ -149,9 +154,11 @@ export function MutualMarkDialog({
   const localMarks = usableCachedMarks(cachedMarks);
   const onlineReady = Boolean(account && configId && query.isSuccess && data);
   const levelScope = JSON.stringify([account, configId, uin, query.dataUpdatedAt]);
+  useSearchTargetFocus(root, 'data-mark-id', initialMarkId, onlineReady && categories.length > 0);
 
   const content = (
     <section
+      ref={root}
       className={
         embedded ? 'weq-mutual-dialog weq-contact-marks' : 'weq-mutual-dialog weq-anim-pop'
       }
@@ -186,7 +193,7 @@ export function MutualMarkDialog({
           <CachedMutualMarks marks={localMarks} />
           {query.error || config.error ? (
             <p className="weq-mutual-status" role="status">
-              在线更新失败，显示本地缓存。
+              {query.error?.message ?? '在线更新失败。'} 当前显示本地缓存。
             </p>
           ) : (
             <p className="weq-mutual-status" role="status">

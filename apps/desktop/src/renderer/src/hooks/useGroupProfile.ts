@@ -1,3 +1,4 @@
+import { groupMemberMetadata } from '../lib/groupMemberDetails';
 import { replaceEqualDeep, useQuery } from '@tanstack/react-query';
 import { useRef } from 'react';
 import { client, trpc } from '../trpc/client';
@@ -40,18 +41,11 @@ export function previewMemberView(row: MemberWire, owner?: string): GroupMember 
     lastSpeakAt: iso(row.lastSpeakTime),
     muteUntil: iso(row.muteUntil),
     memberLevel: row.memberLevel,
+    ...groupMemberMetadata(row),
     levelName: row.memberLevel > 0 ? `Lv${row.memberLevel}` : null,
     memberFlag: row.memberFlag,
     titleDisplay: row.titleDisplay ?? null,
     customTitle: row.customTitle,
-    ...(row.honorIds && row.honorIds.length > 0 ? { honorIds: row.honorIds } : {}),
-    ...(row.globalGroupLevel !== undefined ? { globalGroupLevel: row.globalGroupLevel } : {}),
-    ...(row.globalGroupPoint !== undefined ? { globalGroupPoint: row.globalGroupPoint } : {}),
-    ...(row.specialTitleExpireTime !== undefined
-      ? { specialTitleExpireTime: row.specialTitleExpireTime }
-      : {}),
-    ...(row.autoRemark ? { autoRemark: row.autoRemark } : {}),
-    ...(row.memberRealLevel !== undefined ? { memberRealLevel: row.memberRealLevel } : {}),
   };
 }
 export function useGroupReadScope(needed = true) {

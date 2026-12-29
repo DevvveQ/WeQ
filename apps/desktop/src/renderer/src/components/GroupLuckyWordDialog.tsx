@@ -15,6 +15,7 @@ import { eventTimeFormatter } from '@weq/time';
 import { client, trpc } from '../trpc/client';
 import { useQQWriteSession, type QQWriteBinding } from '../hooks/useQQWriteSession';
 import { useToastApi } from './Toast.shared';
+import { useDialog } from './Dialog.shared';
 import { ProfileDetailSurface } from './ProfileDetailSurface';
 import { LuckyWordCard } from './LuckyWordCard';
 import { luckyWordCatalog, luckyWordImageSrc } from '../lib/luckyWordCatalog';
@@ -29,6 +30,18 @@ interface GroupSnapshot {
   words: GroupLuckyWordEntry[];
   closed: boolean;
   memberPrivilege: number;
+  canManage: boolean;
+}
+
+function isForbiddenError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const data = (error as { data?: { code?: unknown } }).data;
+  return data?.code === 'FORBIDDEN';
+}
+
+function resolveCanManage(page: GroupLuckyWordPage & { canManage?: boolean }): boolean {
+  if (typeof page.canManage === 'boolean') return page.canManage;
+  return page.memberPrivilege === 1 || page.memberPrivilege === 2;
 }
 
 function errorText(error: unknown): string {
@@ -118,18 +131,20 @@ export function GroupLuckyWordDialog({
       let equipped: GroupSnapshot['equipped'] = null;
       let closed = false;
       let memberPrivilege = 0;
+      let canManage = false;
       const words: GroupLuckyWordEntry[] = [];
       for (let page = 0; page < 10; page += 1) {
-        const result = await client.account.qqActions.luckyWordList.query({
+        const result = (await client.account.qqActions.luckyWordList.query({
           ...captured,
           groupId,
           start,
           limit: 50,
-        });
+        })) as GroupLuckyWordPage & { canManage?: boolean };
         if (bindingKeyRef.current !== bindingKey || sequence !== requestSeq.current) return;
         equipped = result.equipped ?? equipped;
         closed = result.closed;
         memberPrivilege = result.memberPrivilege;
+        canManage = resolveCanManage(result);
         if (closed) break;
         const seen = new Set(words.map((entry) => entry.word.wordId));
         for (const entry of result.words) {
@@ -138,7 +153,7 @@ export function GroupLuckyWordDialog({
         if (result.nextPos <= 0 || result.nextPos === start) break;
         start = result.nextPos;
       }
-      setSnapshot({ equipped, words, closed, memberPrivilege });
+      setSnapshot({ equipped, words, closed, memberPrivilege, canManage });
       setSelectedWordId((current) => {
         if (current && words.some((entry) => entry.word.wordId === current)) return current;
         if (equipped?.word.wordId) return equipped.word.wordId;
@@ -193,22 +208,41 @@ export function GroupLuckyWordDialog({
   const cardIndex = selectedEntry ? entryImageIndex(selectedEntry, equipped) : 0;
   const catalogGroupWord =
     selectedCatalogId == null ? undefined : groupWordById.get(String(selectedCatalogId));
+  const canManage = snapshot?.canManage ?? false;
+  const showPermissionAlert = useCallback(
+    (message?: string) => {
+      useDialog
+        .getState()
+        .showInfo('无法修改群幸运字符', message || '只有群主或管理员才能修改群幸运字符', {
+          ownerDocument: renderDocument,
+        });
+    },
+    [renderDocument],
+  );
   const pushError = (title: string, cause: unknown) => {
     const message = errorText(cause);
+    if (isForbiddenError(cause)) {
+      showPermissionAlert(message);
+      return message;
+    }
     toast.push({ tone: 'error', title, summary: message });
     return message;
   };
 
   const runEquip = async () => {
     const captured = bindingRef.current;
-    if (!captured || !selectedEntry || busy) return;
+    if (!captured || !selectedEntry || !canManage || busy) return;
     setBusy('equip');
     try {
-      await client.account.qqActions.luckyWordEquip.mutate({
+      const result = (await client.account.qqActions.luckyWordEquip.mutate({
         ...captured,
         groupId,
         wordId: selectedEntry.word.wordId,
-      });
+      })) as { permissionDenied?: boolean; state?: string } | undefined;
+      if (result?.permissionDenied) {
+        showPermissionAlert();
+        return;
+      }
       toast.push({
         tone: 'success',
         title: `已把「${selectedEntry.word.wording || selectedEntry.word.wordId}」设为群默认幸运字符`,
@@ -259,7 +293,7 @@ export function GroupLuckyWordDialog({
 
   const runEnable = async () => {
     const captured = bindingRef.current;
-    if (!captured || busy) return;
+    if (!captured || !canManage || busy) return;
     setBusy('enable');
     try {
       await client.account.qqActions.luckyWordSetting.mutate({
@@ -276,10 +310,29 @@ export function GroupLuckyWordDialog({
     }
   };
 
+  const runDisable = async () => {
+    const captured = bindingRef.current;
+    if (!captured || !canManage || busy) return;
+    setBusy('enable');
+    try {
+      await client.account.qqActions.luckyWordSetting.mutate({
+        ...captured,
+        groupId,
+        enabled: false,
+      });
+      toast.push({ tone: 'success', title: '已关闭群幸运字符' });
+      await loadGroup();
+    } catch (cause) {
+      pushError('关闭群幸运字符失败', cause);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const drawButton = (
     <button
       type="button"
-      className="weq-lucky-word-draw"
+      className="weq-set-btn weq-set-btn-primary weq-lucky-word-draw"
       title={drawLimit ? '今日抽取次数已用完，请明天再试' : '抽取群幸运字符'}
       disabled={!binding || !snapshot || snapshot.closed || busy !== null || drawLimit}
       onClick={() => void runDraw()}
@@ -364,7 +417,7 @@ export function GroupLuckyWordDialog({
             ) : error && !snapshot ? (
               <div className="weq-lucky-word-status" role="alert">
                 <span>{error}</span>
-                <button type="button" onClick={() => void loadGroup()}>
+                <button type="button" className="weq-set-btn" onClick={() => void loadGroup()}>
                   重试
                 </button>
               </div>
@@ -373,14 +426,20 @@ export function GroupLuckyWordDialog({
                 <Sparkles size={28} aria-hidden />
                 <strong>这个群还没有启用群幸运字符</strong>
                 <p>启用后可以抽取幸运字符，群友聊天会点亮字符。</p>
-                <button
-                  type="button"
-                  className="weq-lucky-word-primary"
-                  disabled={busy !== null}
-                  onClick={() => void runEnable()}
-                >
-                  {busy === 'enable' ? '正在启用…' : '启用群幸运字符'}
-                </button>
+                <div className="weq-lucky-word-manage-action">
+                  <button
+                    type="button"
+                    className="weq-set-btn weq-set-btn-primary"
+                    disabled={busy !== null || !canManage}
+                    title={canManage ? '启用群幸运字符' : '仅群主或管理员可修改'}
+                    onClick={() => void runEnable()}
+                  >
+                    {busy === 'enable' ? '正在启用…' : '启用群幸运字符'}
+                  </button>
+                  {!canManage ? (
+                    <span className="weq-lucky-word-perm-hint">仅群主或管理员可修改</span>
+                  ) : null}
+                </div>
               </div>
             ) : (
               <>
@@ -431,16 +490,33 @@ export function GroupLuckyWordDialog({
                   }
                 />
 
-                {selectedEntry && !showingEquipped ? (
-                  <div className="weq-lucky-word-equip">
-                    <button
-                      type="button"
-                      className="weq-lucky-word-primary"
-                      disabled={busy !== null}
-                      onClick={() => void runEquip()}
-                    >
-                      {busy === 'equip' ? '正在切换…' : '设为群默认幸运字符'}
-                    </button>
+                {snapshot ? (
+                  <div className="weq-lucky-word-manage-bar">
+                    <div className="weq-lucky-word-manage-actions">
+                      {selectedEntry && !showingEquipped ? (
+                        <button
+                          type="button"
+                          className="weq-set-btn weq-set-btn-primary"
+                          disabled={busy !== null || !canManage}
+                          title={canManage ? '设为群默认幸运字符' : '仅群主或管理员可修改'}
+                          onClick={() => void runEquip()}
+                        >
+                          {busy === 'equip' ? '正在切换…' : '设为群默认幸运字符'}
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="weq-set-btn"
+                        disabled={busy !== null || !canManage}
+                        title={canManage ? '关闭群幸运字符' : '仅群主或管理员可修改'}
+                        onClick={() => void runDisable()}
+                      >
+                        {busy === 'enable' ? '正在关闭…' : '关闭群幸运字符'}
+                      </button>
+                    </div>
+                    {!canManage ? (
+                      <span className="weq-lucky-word-perm-hint">仅群主或管理员可修改</span>
+                    ) : null}
                   </div>
                 ) : null}
 
@@ -590,7 +666,7 @@ export function GroupLuckyWordDialog({
               <p>明天再来试试吧。</p>
               <button
                 type="button"
-                className="weq-lucky-word-primary"
+                className="weq-set-btn weq-set-btn-primary"
                 onClick={() => setDrawResult(null)}
               >
                 知道了
@@ -606,7 +682,7 @@ export function GroupLuckyWordDialog({
               <div className="weq-lucky-word-draw-actions">
                 <button
                   type="button"
-                  className="weq-lucky-word-primary"
+                  className="weq-set-btn weq-set-btn-primary"
                   disabled={busy !== null}
                   onClick={() => {
                     setDrawResult(null);
@@ -615,11 +691,7 @@ export function GroupLuckyWordDialog({
                 >
                   再试一次
                 </button>
-                <button
-                  type="button"
-                  className="weq-lucky-word-secondary"
-                  onClick={() => setDrawResult(null)}
-                >
+                <button type="button" className="weq-set-btn" onClick={() => setDrawResult(null)}>
                   关闭
                 </button>
               </div>
@@ -640,7 +712,7 @@ export function GroupLuckyWordDialog({
               </small>
               <button
                 type="button"
-                className="weq-lucky-word-primary"
+                className="weq-set-btn weq-set-btn-primary"
                 onClick={() => setDrawResult(null)}
               >
                 收下

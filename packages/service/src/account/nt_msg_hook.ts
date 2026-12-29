@@ -71,14 +71,37 @@ const bodyReads = new WeakMap<
   AccountSession,
   WeakMap<object, Map<string, SharedRead<Fetched | null>>>
 >();
-const proxyReadSharing = new WeakMap<AccountSession, () => boolean>();
+type InitialRead = (observation?: object) => Promise<void>;
+export type InitialReadCheck = () => boolean | Promise<boolean>;
 
-export function setProxyMessageReadSharing(session: AccountSession, enabled: () => boolean) {
-  proxyReadSharing.set(session, enabled);
+/** 显式注入到 `createNtMsgDbHook` 的首次水位补读控制器（替代模块级全局 WeakMap）。 */
+export interface InitialMessageReadController {
+  readonly check: InitialReadCheck;
+  readonly pending: Set<InitialRead>;
+  resume(): Promise<void>;
 }
 
-export function isProxyMessageReadSharingEnabled(session: AccountSession): boolean {
-  return proxyReadSharing.get(session)?.() === true;
+/** `createNtMsgDbHook` 的显式依赖选项。 */
+export interface NtMsgHookOptions {
+  initialRead?: InitialMessageReadController;
+  proxyReadSharing?: () => boolean;
+}
+
+/** 创建可显式传入 `createNtMsgDbHook(..., { initialRead })` 的首次补读控制器。 */
+export function createInitialMessageReadController(
+  check: InitialReadCheck,
+): InitialMessageReadController {
+  const pending = new Set<InitialRead>();
+  return {
+    check,
+    pending,
+    async resume() {
+      if (!pending.size) return;
+      const observation = {};
+      // 同账号共用一次查询。读失败的监听留在集合中，由后续安全的文件变更再试。
+      await Promise.allSettled([...pending].map((align) => align(observation)));
+    },
+  };
 }
 
 function readWatermarks(session: AccountSession): Promise<Watermarks> {
@@ -165,12 +188,13 @@ function readObservedMessages(
   chatType: number,
   after: bigint | undefined,
   signal: AbortSignal,
+  proxySharingEnabled: boolean,
 ): Promise<Fetched | null> {
   const read = (activeSignal: AbortSignal) =>
     after === undefined
       ? fetchLatest(session, uid, chatType)
       : fetchAfter(session, uid, chatType, after, activeSignal);
-  if (!file.observation || !isProxyMessageReadSharingEnabled(session)) return read(signal);
+  if (!file.observation || !proxySharingEnabled) return read(signal);
   let byObservation = bodyReads.get(session);
   if (!byObservation) {
     byObservation = new WeakMap();
@@ -253,7 +277,11 @@ type Fetched =
  * returned task on a `DbWatchService`. Wire `onDbChanged` to the renderer's
  * "refresh open conversation" path and `onNewMessages` to notifications.
  */
-export function createNtMsgDbHook(session: AccountSession, hooks: NtMsgHooks): DbWatchTask {
+export function createNtMsgDbHook(
+  session: AccountSession,
+  hooks: NtMsgHooks,
+  options?: NtMsgHookOptions,
+): DbWatchTask {
   /** targetUid -> watermark. `null` until the first-run alignment. */
   let prev: Map<string, ConvWatermark> | null = null;
   const queue = new Map<string, ConvWatermark>();
@@ -277,26 +305,41 @@ export function createNtMsgDbHook(session: AccountSession, hooks: NtMsgHooks): D
     }, delay);
     timer.unref();
   };
-  // 挂载即取基线，不能等第一条新消息触发文件变化后才把它当历史吞掉。
-  const initial = withDatabaseSignal(reads.signal, () => readWatermarks(session))
-    .then((rows) => {
-      if (disposed) return;
+  const registration = options?.initialRead;
+  const proxySharing = () => options?.proxyReadSharing?.() === true;
+  let aligning: Promise<void> | undefined;
+  // 连接就绪回调可能由下方首次 check 本身触发。不能在回调里反过来等待 initial。
+  const align: InitialRead = (observation) => {
+    if (disposed || prev !== null) return Promise.resolve();
+    aligning ??= withDatabaseSignal(reads.signal, async () => {
+      const rows = await (observation
+        ? sharedWatermarks(session, observation)
+        : readWatermarks(session));
+      if (disposed || prev !== null) return;
       prev = new Map(conversationWatermarks(rows));
-    })
-    .catch(() => {});
+      registration?.pending.delete(align);
+    }).finally(() => {
+      aligning = undefined;
+    });
+    return aligning;
+  };
+  registration?.pending.add(align);
+  const initial = withDatabaseSignal(reads.signal, async () => {
+    const ready = registration?.check();
+    if (ready !== undefined && ready !== true && !(await ready)) return;
+    await align();
+  }).catch(() => {});
 
   async function syncWatermarks(file: DbChange): Promise<void> {
+    // 手动打开聊天可能先于文件事件恢复连接。补齐期间到来的事件仍要按新水位做一次差量。
+    if (aligning) await aligning;
+    if (disposed) return;
+    if (prev === null) return align(file.observation);
     const rows = await (file.observation
       ? sharedWatermarks(session, file.observation)
       : readWatermarks(session));
     if (disposed) return;
     const current = conversationWatermarks(rows);
-
-    // First run: align to the current watermarks, emit nothing.
-    if (prev === null) {
-      prev = new Map(current);
-      return;
-    }
 
     const previous = prev;
     for (const key of previous.keys()) if (!current.has(key)) previous.delete(key);
@@ -389,6 +432,7 @@ export function createNtMsgDbHook(session: AccountSession, hooks: NtMsgHooks): D
               cur.chatType,
               undefined,
               reads.signal,
+              proxySharing(),
             );
             if (disposed) return;
           } catch {
@@ -482,6 +526,7 @@ export function createNtMsgDbHook(session: AccountSession, hooks: NtMsgHooks): D
           cur.chatType,
           old.msgSeq,
           reads.signal,
+          proxySharing(),
         );
         if (disposed) return;
         if (fetched) {
@@ -557,6 +602,7 @@ export function createNtMsgDbHook(session: AccountSession, hooks: NtMsgHooks): D
     },
     dispose() {
       disposed = true;
+      registration?.pending.delete(align);
       reads.abort();
       if (timer) clearTimeout(timer);
       queue.clear();

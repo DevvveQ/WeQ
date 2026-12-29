@@ -5,7 +5,7 @@ import { ConversationMessageActions } from '../src/renderer/src/components/Conve
 import { createTemplateDemoData } from './support/templateDemoData';
 import type { Conversation } from '../src/renderer/src/im-template/template/types';
 import { ConversationDirectoryContext } from '../src/renderer/src/lib/conversationDirectory';
-import { GroupResourceNavigationContext } from '../src/renderer/src/lib/conversationSettingsNavigation';
+import { GroupFeatureNavigationContext } from '../src/renderer/src/lib/groupFeatureNavigation';
 import { ContentSelectionProvider } from '../src/renderer/src/state/contentSelection';
 import { useContentExportRequest } from '../src/renderer/src/state/contentSelection.shared';
 
@@ -38,8 +38,8 @@ function mount(
           ContentSelectionProvider,
           null,
           h(
-            GroupResourceNavigationContext.Provider,
-            { value: openResource },
+            GroupFeatureNavigationContext.Provider,
+            { value: { openResource } },
             h(
               ConversationDirectoryContext.Provider,
               { value: { virtual: [], onVirtual: vi.fn(), onCreate: vi.fn(), onAnalyze } },

@@ -2417,6 +2417,29 @@ button.group-info-heading {
   max-width: 100%;
 }
 
+/* 成员主区吃掉徽章外的剩余宽度（flex-basis: 0），长昵称先自行截断而不与常规短头衔同比互掐；
+   同时按附加固定微标动态抬高保底宽度，防止「特别关注」/机器人标叠加超长专属头衔把昵称挤没。 */
+.member-name-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 0;
+  min-inline-size: min(4.5em, 45%);
+  overflow: hidden;
+}
+
+.member-name-main:has(.bot-badge) {
+  min-inline-size: min(6em, 55%);
+}
+
+.member-name-main:has(.weq-member-notice-mark) {
+  min-inline-size: min(8.5em, 65%);
+}
+
+.member-name-main:has(.weq-member-notice-mark):has(.bot-badge) {
+  min-inline-size: min(10em, 72%);
+}
+
 .member-display-name {
   min-width: 0;
   flex: 0 1 auto;
@@ -2431,7 +2454,6 @@ button.group-info-heading {
   align-items: center;
   justify-content: flex-end;
   gap: 4px;
-  margin-inline-start: auto;
   min-inline-size: 0;
   flex: 0 1 auto;
   overflow: hidden;
@@ -2447,7 +2469,9 @@ button.group-info-heading {
   max-inline-size: 8.5em;
 }
 
-.group-info-member-row .weq-member-row-badges:has(.weq-member-honor-badge) > .member-badge {
+.group-info-member-row
+  .weq-member-row-badges:has(.weq-member-honor-badge.is-fallback)
+  > .member-badge {
   max-inline-size: 6em;
 }
 

@@ -14,7 +14,7 @@ beforeAll(() => {
     };
   }
 });
-import { GROUP_HONOR_NAMES as DB_GROUP_HONOR_NAMES } from '@weq/db';
+import { GROUP_HONOR_NAMES as CODEC_GROUP_HONOR_NAMES } from '@weq/codec';
 import { DEFAULT_CONTACT_CARD } from '@weq/service/contact-card';
 import type { GroupInvitationOverview, GroupMemberInvitationRelation } from '@weq/service';
 import type { GroupMember as DbGroupMember } from '@weq/db';
@@ -41,6 +41,21 @@ import type { GroupConversationView } from '../src/renderer/src/im-template/temp
 const mockState = vi.hoisted(() => ({
   memberDetails: null as Record<string, unknown> | null,
   memberJoinMethod: vi.fn(async () => null as string | null),
+  controlInvitationScan: vi.fn(async (input: { action: string }) => ({
+    complete: input.action === 'status',
+    taskStatus:
+      input.action === 'pause'
+        ? ('paused' as const)
+        : input.action === 'start' || input.action === 'resume' || input.action === 'restart'
+          ? ('running' as const)
+          : ('idle' as const),
+    background: input.action === 'background',
+    pausedByUser: input.action === 'pause',
+    scanned: 256,
+    indexedEvents: 12,
+    scannedTime: 1725120000,
+    updatedAt: 1725200000,
+  })),
   memberInvitations: vi.fn(
     async (): Promise<GroupMemberInvitationRelation> => ({
       groupCode: '20001',
@@ -176,6 +191,14 @@ vi.mock('../src/renderer/src/hooks/useQQWriteSession', () => ({
 
 vi.mock('../src/renderer/src/trpc/client', () => ({
   client: {
+    backgroundTasks: {
+      onTaskPage: {
+        subscribe: (_input: unknown, opts: { onData: (id: string) => void }) => {
+          opts.onData('page-1');
+          return { unsubscribe: () => {} };
+        },
+      },
+    },
     account: {
       qqWrite: {
         memberJoinMethod: { query: (...args: unknown[]) => mockState.memberJoinMethod(...args) },
@@ -186,9 +209,15 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       getGroupInvitationOverview: {
         query: (...args: unknown[]) => mockState.groupInvitationOverview(...args),
       },
+      controlGroupInvitationScan: {
+        mutate: (...args: unknown[]) => mockState.controlInvitationScan(...(args as [never])),
+      },
     },
   },
   trpc: {
+    useUtils: () => ({
+      backgroundTasks: { list: { invalidate: vi.fn() } },
+    }),
     account: {
       getAccountConfig: {
         useQuery: () => ({ data: { uin: '10001', configId: 'src-a' }, refetch: vi.fn() }),
@@ -232,8 +261,8 @@ async function flush() {
 }
 
 describe('群成员资料共享解析规则（荣誉枚举、autoRemark 回落与有限期限）', () => {
-  it('64004 官方群荣誉枚举与 @weq/db 单源一致，支持去重与未知 ID 降级', () => {
-    expect(GROUP_HONOR_NAMES).toEqual(DB_GROUP_HONOR_NAMES);
+  it('64004 官方群荣誉枚举与 @weq/codec 单源一致，支持去重与未知 ID 降级', () => {
+    expect(GROUP_HONOR_NAMES).toEqual(CODEC_GROUP_HONOR_NAMES);
     expect(resolveGroupHonors([3, 1, 3, 0, -2, 99])).toEqual([
       { id: 3, name: '群聊炽焰', known: true },
       { id: 1, name: '龙王', known: true },
@@ -593,10 +622,19 @@ describe('资料卡、成员列表与群管理邀请关系 UI 组件', () => {
 
     const rows = [...host.querySelectorAll('.group-info-member-row')];
     expect(rows).toHaveLength(2);
-    // 第一行：展示前 2 个荣誉 + +1、好友备注差异，不常驻露出原群魅力，且 .member-badge 仅保留群内徽标
+    // 第一行：展示前 2 个官方荣誉图标（悬停显示各自名称）+ +1（悬停显示剩余荣誉）、好友备注差异，不常驻露出原群魅力，且 .member-badge 仅保留群内徽标
+    const honorNodes = [...rows[0]!.querySelectorAll<HTMLElement>('.weq-member-honor-badge')];
+    expect(honorNodes.map((n) => n.title)).toEqual([
+      '群荣誉：龙王',
+      '群荣誉：群聊之火',
+      '更多群荣誉：快乐源泉',
+    ]);
     expect(
-      [...rows[0]!.querySelectorAll('.weq-member-honor-badge')].map((n) => n.textContent),
-    ).toEqual(['龙王', '群聊之火', '+1']);
+      [...rows[0]!.querySelectorAll<HTMLImageElement>('.weq-member-honor-icon')].map((img) =>
+        img.getAttribute('src'),
+      ),
+    ).toEqual(['weq-asset://grouphonor/1.png', 'weq-asset://grouphonor/2.png']);
+    expect(honorNodes[2]?.textContent).toBe('+1');
     expect(rows[0]!.querySelector('.weq-member-name-diff')?.textContent).toBe(
       '好友备注：好友备注甲',
     );
@@ -640,6 +678,16 @@ describe('资料卡、成员列表与群管理邀请关系 UI 组件', () => {
     expect(dialog.textContent).toContain('审核：审核员老张');
     expect(dialog.textContent).toContain('另有 3 位当前成员缺少本地入群记录');
 
+    act(() => {
+      queryClient.setQueriesData<GroupInvitationOverview>(
+        { queryKey: ['group-invitation-overview'] },
+        (data) => data && { ...data, grayTipsPartial: true },
+      );
+    });
+    await flush();
+    expect(dialog.textContent).toContain('只查到部分记录');
+    expect(dialog.textContent).not.toContain('缺少本地入群记录');
+
     // 切到「全部入群记录」并筛选「申请获批」
     const recordsTab = [...dialog.querySelectorAll('button')].find((b) =>
       b.textContent?.includes('全部入群记录'),
@@ -655,5 +703,97 @@ describe('资料卡、成员列表与群管理邀请关系 UI 组件', () => {
     await flush();
     expect(dialog.textContent).toContain('申请成员');
     expect(dialog.textContent).not.toContain('邀请人小王');
+  });
+
+  it('GroupInvitationsDialog 接入增量扫描状态与暂停/继续/重新扫描控制（拍板 5）', async () => {
+    let scanState = {
+      complete: false,
+      taskStatus: 'idle' as 'idle' | 'running' | 'paused' | 'failed' | 'completed',
+      background: false,
+      pausedByUser: false,
+      scanned: 128,
+      indexedEvents: 6,
+      scannedTime: 1725120000,
+      updatedAt: 1725200000,
+    };
+    const baseOverview = await mockState.groupInvitationOverview();
+    mockState.groupInvitationOverview.mockImplementation(async () => ({
+      ...baseOverview,
+      scan: { ...scanState },
+    }));
+    mockState.controlInvitationScan.mockImplementation(async (input: { action: string }) => {
+      if (input.action === 'start' || input.action === 'resume' || input.action === 'restart') {
+        scanState = { ...scanState, taskStatus: 'running', pausedByUser: false };
+      } else if (input.action === 'pause') {
+        scanState = { ...scanState, taskStatus: 'paused', pausedByUser: true };
+      }
+      return { ...scanState };
+    });
+
+    const host = document.createElement('div');
+    const anchor = document.createElement('button');
+    document.body.append(host, anchor);
+    const root = createRoot(host);
+    roots.push(root);
+    hosts.push(host, anchor);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    act(() => {
+      root.render(
+        createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(GroupInvitationsDialog, {
+            groupCode: '20001',
+            groupName: '测试群',
+            anchor,
+            onClose: vi.fn(),
+          }),
+        ),
+      );
+    });
+    await flush();
+    await flush();
+
+    // 自动启动增量扫描并显示扫描进度与暂停/后台进行入口
+    expect(mockState.controlInvitationScan).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedAccountUin: '10001',
+        expectedAccountConfigId: 'src-a',
+        groupCode: '20001',
+        action: 'start',
+        pageId: 'page-1',
+      }),
+    );
+    const dialog = document.querySelector('.weq-invitations-dialog')!;
+    expect(dialog.textContent).toContain('扫描历史记录中');
+    expect(dialog.textContent).toContain('已索引 6 条记录');
+
+    // 点击「暂停」
+    const pauseBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === '暂停',
+    )!;
+    await act(async () => pauseBtn.click());
+    await flush();
+    expect(mockState.controlInvitationScan).toHaveBeenCalledWith(
+      expect.objectContaining({ groupCode: '20001', action: 'pause' }),
+    );
+    expect(dialog.textContent).toContain('扫描已暂停');
+
+    // 点击「继续扫描」与「重新扫描」
+    const resumeBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === '继续扫描',
+    )!;
+    const restartBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === '重新扫描',
+    )!;
+    expect(resumeBtn).toBeDefined();
+    expect(restartBtn).toBeDefined();
+
+    await act(async () => resumeBtn.click());
+    await flush();
+    expect(mockState.controlInvitationScan).toHaveBeenCalledWith(
+      expect.objectContaining({ groupCode: '20001', action: 'resume' }),
+    );
   });
 });

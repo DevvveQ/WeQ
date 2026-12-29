@@ -190,7 +190,15 @@ it('父项部分开启点击全开再全关，按列原子提交，不触发折�
   expect(group.getAttribute('aria-checked')).toBe('mixed');
   await act(async () => group.click());
   expect(state.save).toHaveBeenLastCalledWith({
-    events: ['specialCare', 'mentionMe', 'mentionAll', 'replyMe', 'redPacket', 'keyword'],
+    events: [
+      'specialCare',
+      'groupMemberFocus',
+      'mentionMe',
+      'mentionAll',
+      'replyMe',
+      'redPacket',
+      'keyword',
+    ],
     channel: 'system',
     enabled: true,
   });

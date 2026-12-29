@@ -70,6 +70,8 @@ export interface C2cMsg {
 export type SenderNameAtTime = { name: string; kind: 'display' | 'nickname' };
 
 export interface GroupMsg {
+  /** 群聊分析按需读取的单条消息标记，未确认时省略。 */
+  messageBotType?: import('@weq/codec').MessageBotType;
   senderAtTime?: SenderNameAtTime;
   msgId: bigint;
   /** In-group sequence number (column 40003). */
@@ -305,10 +307,11 @@ export interface DressTally {
   outfits: Record<string, DressOutfitTally>;
 }
 
-/** 机器人来源细分计数（第三方 / 小Q / 其他官方 / 未知来源）。 */
+/** 机器人来源细分计数（第三方 / 小Q / AI 智能体 / 其他官方 / 未知来源）。 */
 export interface BotSourceCounts {
   'third-party': number;
   xiaoq: number;
+  'ai-agent': number;
   'official-other': number;
   'unknown-bot': number;
 }

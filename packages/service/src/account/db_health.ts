@@ -1,20 +1,18 @@
 import { formatClock } from '@weq/time';
-/**
- * Background database health checks for the currently opened QQ account,
- * plus damage-report writing and one-click feedback bundling (logs +
- * settings.db + key/algo config + report into a cache-dir folder).
- */
-
+/** 账号数据库检查、本机详细报告与独立的匿名反馈摘要。 */
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { type AccountSession, algoFor } from '@weq/account';
-import type { DatabaseAlgorithms } from '@weq/native';
-import { getNativeLogRoot } from '@weq/native';
+import {
+  databaseCheckError,
+  validateDatabaseHealth,
+  type DatabaseCheckErrorResult,
+  type DatabaseReadFailureKind,
+} from '@weq/db';
 import type { Platform } from '@weq/platform';
 import { getLogDir, getLogger } from '../common/logger';
 import { getHost } from '../common/host';
-import { logFileSource, scanLogFiles, utcLogDay } from '../common/log_files';
 
 export const ACCOUNT_HEALTH_DATABASES = [
   'nt_msg.db',
@@ -28,11 +26,38 @@ export const ACCOUNT_HEALTH_DATABASES = [
   'file_assistant.db',
 ] as const;
 
+export type DbHealthErrorKind = DatabaseReadFailureKind | 'missing' | 'no-algo' | 'incomplete';
+
 export interface DbHealthFailure {
   dbName: string;
   dbPath: string;
   corruptedTables: string[];
   error?: string;
+  /** 结构化失败分类（供报告与 UI 精确判定提示，避免对中文文案做正则猜测）。 */
+  errorKind?: DbHealthErrorKind;
+}
+const UNKNOWN_DAMAGE_SCOPE = '结构检查发现异常，未能定位到具体表，影响范围尚未确定。';
+
+/** 由服务层统一将底层结构化读取错误映射为中文用户引导文案。 */
+export function formatDbCheckErrorMessage(
+  failure: Pick<DatabaseCheckErrorResult, 'kind' | 'rawMessage'>,
+): string {
+  switch (failure.kind) {
+    case 'busy':
+      return '数据库正忙或被占用，请稍后重新检查。';
+    case 'readonly':
+      return '当前读取遇到只读限制，请核对数据源和访问权限后重试。';
+    case 'io':
+      return '数据库文件暂时无法读取，请检查存储空间、文件位置和访问权限后重试。';
+    case 'unrecognized':
+      return '无法识别当前数据库格式，请核对所选数据源、密钥和加密算法。尚不能确认文件损坏。';
+    case 'suspect':
+      return '结构检查未能完成，尚不能确认损坏。请核对数据源后重新检查。';
+    case 'corrupt':
+      return failure.rawMessage || 'SQLite 报告结构异常';
+    case 'other':
+      return failure.rawMessage || '检查未完成，请稍后重试。';
+  }
 }
 
 export async function checkAccountDatabaseHealth(
@@ -58,7 +83,7 @@ export function formatDbHealthFailures(failures: DbHealthFailure[]): string[] {
     }
 
     if (failure.corruptedTables.length === 0) {
-      details.push(`${failure.dbName} 数据库整体损坏，未定位到具体表`);
+      details.push(`${failure.dbName} ${UNKNOWN_DAMAGE_SCOPE}`);
       continue;
     }
 
@@ -82,45 +107,86 @@ export async function checkAccountDatabaseFile(
       dbPath,
       corruptedTables: [],
       error: '文件不存在',
+      errorKind: 'missing',
     };
   }
 
+  let algo: ReturnType<typeof algoFor>;
   try {
-    const algo = algoFor(session.context, dbPath);
-    if (!algo) {
-      return {
-        dbName,
-        dbPath,
-        corruptedTables: [],
-        error: '无加密算法信息，跳过检查',
-      };
-    }
-    const result = await platform.native.ntHelper.checkDatabaseHealth(
-      dbPath,
-      session.context.dbKey,
-      algo,
-    );
-    if (result.healthy && result.complete !== false) return null;
-    if (result.healthy)
-      return {
-        dbName,
-        dbPath,
-        corruptedTables: [],
-        error: `部分结构未核验：${result.unverifiedTables?.join('、') || 'QQ 专用虚拟表或整体结构检查'}`,
-      };
-    return {
-      dbName,
-      dbPath,
-      corruptedTables: result.corruptedTables,
-    };
+    algo = algoFor(session.context, dbPath);
   } catch (e) {
+    const failure = databaseCheckError(e);
     return {
       dbName,
       dbPath,
       corruptedTables: [],
-      error: e instanceof Error ? e.message : String(e),
+      error: formatDbCheckErrorMessage(failure),
+      errorKind: failure.kind,
     };
   }
+  if (!algo) {
+    return {
+      dbName,
+      dbPath,
+      corruptedTables: [],
+      error: '无加密算法信息，跳过检查',
+      errorKind: 'no-algo',
+    };
+  }
+
+  let result: Awaited<ReturnType<Platform['native']['ntHelper']['checkDatabaseHealth']>>;
+  try {
+    result = await platform.native.ntHelper.checkDatabaseHealth(
+      dbPath,
+      session.context.dbKey,
+      algo,
+    );
+  } catch (e) {
+    const failure = databaseCheckError(e);
+    if (failure.corrupt) {
+      return {
+        dbName,
+        dbPath,
+        corruptedTables: [],
+      };
+    }
+    return {
+      dbName,
+      dbPath,
+      corruptedTables: [],
+      error: formatDbCheckErrorMessage(failure),
+      errorKind: failure.kind,
+    };
+  }
+
+  try {
+    validateDatabaseHealth(result);
+  } catch (e) {
+    const failure = databaseCheckError(e);
+    return {
+      dbName,
+      dbPath,
+      corruptedTables: [],
+      error: formatDbCheckErrorMessage(failure),
+      errorKind: failure.kind,
+    };
+  }
+
+  if (result.healthy && result.complete !== false) return null;
+  if (result.healthy) {
+    return {
+      dbName,
+      dbPath,
+      corruptedTables: [],
+      error: `部分结构未核验：${result.unverifiedTables?.join('、') || 'QQ 专用虚拟表或整体结构检查'}`,
+      errorKind: 'incomplete',
+    };
+  }
+  return {
+    dbName,
+    dbPath,
+    corruptedTables: result.corruptedTables,
+  };
 }
 
 // ---- damage report ----
@@ -150,7 +216,7 @@ function stampParts(d = new Date()): { date: string; time: string; ts: string } 
 
 export function renderDbHealthReportMarkdown(input: DbHealthReportInput): string {
   const { date, time } = stampParts();
-  const confirmedDamage = input.failures.some((failure) => failure.error === undefined);
+  const confirmedDamage = input.failures.filter((failure) => failure.error === undefined).length;
   const lines: string[] = [];
   lines.push('# WeQ 数据库健康检查报告');
   lines.push('');
@@ -168,7 +234,7 @@ export function renderDbHealthReportMarkdown(input: DbHealthReportInput): string
   } else if (!confirmedDamage) {
     lines.push('- 状态：健康检查未能完成，尚不能确认数据库损坏');
   } else {
-    lines.push(`- 状态：检出数据库损坏（${input.failures.length} 项失败）`);
+    lines.push(`- 状态：检出数据库损坏（${confirmedDamage} 项确认异常）`);
   }
   lines.push('');
   lines.push('### 失败明细');
@@ -180,60 +246,70 @@ export function renderDbHealthReportMarkdown(input: DbHealthReportInput): string
       if (f.error !== undefined) {
         lines.push(`- ${f.dbName}：无法完成健康检查（${f.error}）`);
       } else if (f.corruptedTables.length === 0) {
-        lines.push(`- ${f.dbName}：数据库整体损坏，未定位到具体表`);
+        lines.push(`- ${f.dbName}：${UNKNOWN_DAMAGE_SCOPE}`);
       } else {
         lines.push(`- ${f.dbName}：${f.corruptedTables.map((t) => `${t} 表损坏`).join('、')}`);
       }
     }
   }
-  if (!confirmedDamage && (input.checkError || input.failures.length > 0)) {
+  if (!confirmedDamage) {
+    if (!input.checkError && !input.failures.length) return lines.join('\n');
     lines.push('');
-    lines.push(
-      '请先核对账号数据源、密钥和加密算法；解密失败不等于文件损坏。确认原因前不要替换原库或执行修复。',
-    );
+    const needsCredentialHint =
+      input.failures.some(
+        (f) =>
+          f.errorKind === 'unrecognized' ||
+          f.errorKind === 'no-algo' ||
+          (f.errorKind === undefined &&
+            f.error !== undefined &&
+            databaseCheckError(f.error).kind === 'unrecognized'),
+      ) ||
+      (input.checkError !== undefined &&
+        databaseCheckError(input.checkError).kind === 'unrecognized');
+    if (needsCredentialHint)
+      lines.push('请先核对账号数据源、密钥和加密算法，读取失败不能单独证明文件损坏。');
+    lines.push('请在排除读取问题后重新检查。确认原因前不要替换原库或执行修复。');
     return lines.join('\n');
   }
   lines.push('');
-  lines.push('## 建议修复方案');
+  lines.push('## 建议处理步骤');
   lines.push('');
   lines.push(
-    'QQ NT 数据库在 SQLite 文件前带有一个 1024 字节的自定义头。数据库损坏时，可尝试以下步骤抢救数据：',
+    '1. 正常退出并重新打开 WeQ，确认数据源后再次检查。在确认影响范围前保留原库和写入日志。',
   );
-  lines.push('');
-  lines.push('1. 移除 1024 字节自定义头（从第 1025 字节开始截取）：');
-  lines.push('');
-  lines.push('   ```bash');
-  lines.push('   tail -c +1025 nt_msg.db > nt_msg_stripped.db');
-  lines.push('   ```');
-  lines.push('');
+  lines.push('2. 如果异常仍然存在，先停止相关写入并完整备份数据目录，在副本上验证可读范围。');
   lines.push(
-    '2. 用 Windows 版 sqlcipher 解密并导出为 SQL 文件（密钥见反馈包中的 db_key_and_algos.json）：',
+    '3. 使用数据库检查与修复工具确认异常表。恢复前先核对副本中的会话、消息数量和时间范围。',
   );
   lines.push('');
-  lines.push('   ```');
-  lines.push('   sqlcipher nt_msg_stripped.db');
-  lines.push('   PRAGMA key="<dbKey>";');
-  lines.push('   PRAGMA cipher_migrate;');
-  lines.push('   .output nt_msg.sql');
-  lines.push('   .dump');
-  lines.push('   ```');
-  lines.push('');
-  lines.push(
-    '3. 用 msys2 将 SQL 导入生成新的 db 文件（sed 会把出错中止的 ROLLBACK 改成 COMMIT，跳过损坏的行）：',
-  );
-  lines.push('');
-  lines.push('   ```bash');
-  lines.push(
-    "   cat nt_msg.sql | sed -e 's|^ROLLBACK;\\( -- due to errors\\)*$|COMMIT;|g' | sqlite3 nt_msg.db",
-  );
-  lines.push('   ```');
-  lines.push('');
-  lines.push(
-    '4. 修复完成后，用 WeQ 的「静态目录」方案（主页 → 新的开始 → 静态目录）打开修复后的数据库目录继续使用。',
-  );
-  lines.push('');
-  lines.push('> 注意：解密密钥只存在于反馈包 db_key_and_algos.json 中，请勿公开分享该文件。');
+  lines.push('这份本机报告包含账号和目录信息。反馈时请使用脱敏摘要，勿分享原库、登录资料或密钥。');
   return lines.join('\n');
+}
+
+/**
+ * 一个在线账号的一份库只保存最近一次连续相同的后台诊断。人工导出仍生成独立报告。
+ * 重新确认健康、换库、错误改变或报告被清理后，下一次失败重新留档。
+ */
+export class BackgroundDbHealthReport {
+  private previous?: { signature: string; path: string };
+
+  clear() {
+    this.previous = undefined;
+  }
+
+  record(input: DbHealthReportInput, targetDir?: string): string | null {
+    const signature = JSON.stringify([
+      input.uin,
+      input.dbDir,
+      input.checkError,
+      input.failures.map((f) => [f.dbPath, f.errorKind, f.error, [...f.corruptedTables].sort()]),
+    ]);
+    const old = this.previous;
+    if (old?.signature === signature && existsSync(old.path)) return old.path;
+    const path = writeDbHealthReport(input, targetDir);
+    this.previous = path ? { signature, path } : undefined;
+    return path;
+  }
 }
 
 /**
@@ -261,40 +337,12 @@ export function writeDbHealthReport(input: DbHealthReportInput, targetDir?: stri
   }
 }
 
-/** Newest existing damage report under the log dir, if any. */
-export function findLatestDbHealthReport(): string | null {
-  const dir = getLogDir();
-  if (!dir) return null;
-  try {
-    const names = readdirSync(dir).filter(
-      (name) => name.startsWith(DB_HEALTH_REPORT_PREFIX) && name.endsWith('.md'),
-    );
-    if (names.length === 0) return null;
-    names.sort();
-    return join(dir, names[names.length - 1]!);
-  } catch {
-    return null;
-  }
-}
-
-// ---- one-click feedback bundling ----
-
-/** Where the user wants to report the damage: GitHub Issues or the QQ group. */
 export type DbDamageFeedbackTarget = 'github' | 'qqgroup';
 
 export interface DbDamageFeedbackInput {
-  /** Account uin — used in the bundle folder name. */
-  uin: string;
-  /** SQLCipher key for this account's databases. */
-  dbKey: string;
-  /** Per-database cipher algorithms, keyed by filename. */
-  algos: Record<string, DatabaseAlgorithms>;
-  /** Directory holding the QQ databases (settings.db lives here). */
-  dbDir: string;
-  /** Folder inside the cache dir where the per-report bundle is created. */
   cacheDir: string;
-  /** Damage report to copy in; falls back to the newest report in the log dir. */
-  reportPath?: string | null;
+  /** 当前账号本次检查的失败项。检查本身未完成时传 null，不能据此判定健康。 */
+  failures: readonly DbHealthFailure[] | null;
 }
 
 export interface DbDamageFeedbackResult {
@@ -303,105 +351,34 @@ export interface DbDamageFeedbackResult {
   errors: string[];
 }
 
-/** Copy `src` into `destDir`; failures are recorded in `errors` instead of thrown. */
-function tryCopy(src: string, destDir: string, errors: string[], tag: string): string | null {
-  if (!src) return null;
-  if (!existsSync(src)) {
-    errors.push(`${tag}：源文件不存在（${src}）`);
-    return null;
-  }
-  try {
-    const dest = join(destDir, basename(src));
-    copyFileSync(src, dest);
-    return dest;
-  } catch (e) {
-    errors.push(`${tag}：${e instanceof Error ? e.message : String(e)}`);
-    return null;
-  }
-}
-
 /**
- * Create a timestamped bundle folder under `cacheDir` and copy everything a
- * maintainer needs to diagnose the damage: today's app logs + native
- * (nt_helper / native_loader) logs, `settings.db` (no sensitive info), the
- * key + algo config, and the damage report. Returns the folder + copied files.
+ * 反馈只包含本次现场检查的有限摘要。不同账号共用日志目录，不能从中挑选最近报告，
+ * 也不能把账号、路径、错误原文、表名或其他配置文件随摘要一起带出。
  */
 export function collectDbDamageFeedback(input: DbDamageFeedbackInput): DbDamageFeedbackResult {
-  const logger = getLogger().child({ scope: 'db-damage-feedback', accountUin: input.uin });
-  const errors: string[] = [];
-  const files: string[] = [];
-
-  const folder = join(input.cacheDir, `db-damage-feedback-${input.uin}-${stampParts().ts}`);
-  try {
-    mkdirSync(folder, { recursive: true });
-  } catch (e) {
-    throw new Error(`无法创建反馈目录：${e instanceof Error ? e.message : String(e)}`);
-  }
-
-  // 今天的应用日志 + 原生（nt_helper / native_loader）日志。
-  const today = utcLogDay();
-  const localToday = stampParts().date;
-  const scannedDirs = new Set<string>();
-  const copyTodayLogs = (dir: string | null): void => {
-    if (!dir || scannedDirs.has(dir)) return;
-    scannedDirs.add(dir);
-    for (const entry of scanLogFiles(dir)) {
-      const current =
-        entry.kind === 'weq'
-          ? entry.name.startsWith(today)
-          : (entry.kind === 'nt_helper' || entry.kind === 'native') &&
-            (entry.name.includes(today) || entry.name.includes(localToday));
-      if (!current) continue;
-      const dest = tryCopy(logFileSource(entry), folder, errors, '日志');
-      if (dest) files.push(dest);
-    }
-  };
-  copyTodayLogs(getLogDir());
-  copyTodayLogs(getNativeLogRoot());
-
-  // settings.db —— 纯本地配置，无敏感信息。
-  const settingsDest = tryCopy(join(input.dbDir, 'settings.db'), folder, errors, 'settings.db');
-  if (settingsDest) files.push(settingsDest);
-
-  // 密钥 + 算法配置（敏感，仅供修复与排查）。
-  try {
-    const keyFile = join(folder, 'db_key_and_algos.json');
-    writeFileSync(
-      keyFile,
-      JSON.stringify({ uin: input.uin, dbKey: input.dbKey, algos: input.algos }, null, 2),
-      'utf8',
-    );
-    files.push(keyFile);
-  } catch (e) {
-    errors.push(`写入密钥配置失败：${e instanceof Error ? e.message : String(e)}`);
-  }
-
-  // 检查报告：优先复用日志目录里最新一份；没有就现场生成一份到反馈目录。
-  const reportSource =
-    input.reportPath && existsSync(input.reportPath)
-      ? input.reportPath
-      : findLatestDbHealthReport();
-  if (reportSource) {
-    const dest = tryCopy(reportSource, folder, errors, '检查报告');
-    if (dest) files.push(dest);
+  const { failures, cacheDir } = input;
+  const { ts, date, time } = stampParts();
+  const lines = ['# WeQ 数据库检查反馈摘要', '', `检查时间 ${date} ${time}`, ''];
+  if (failures === null) {
+    lines.push('检查未能完成，无法判断数据库状态。');
+  } else if (failures.length === 0) {
+    lines.push('本次检查未检出结构异常。');
   } else {
-    const fresh = writeDbHealthReport(
-      {
-        failures: [],
-        uin: input.uin,
-        dbDir: input.dbDir,
-        checkError: '反馈时未找到已有检查报告，未能生成新的完整报告',
-      },
-      folder,
-    );
-    if (fresh) files.push(fresh);
+    for (const item of failures) {
+      const name = ACCOUNT_HEALTH_DATABASES.find((name) => name === item.dbName) ?? '其他数据库';
+      const state =
+        item.error !== undefined
+          ? '未能完成检查'
+          : item.corruptedTables.length
+            ? `确认结构异常，涉及 ${item.corruptedTables.length} 张表`
+            : '确认结构异常，影响范围未确定';
+      lines.push(`- ${name} · ${state}`);
+    }
   }
-
-  logger.info('collected db damage feedback bundle', {
-    event: 'db-damage-feedback-collected',
-    folder,
-    fileCount: files.length,
-    errorCount: errors.length,
-  });
-  return { folder, files, errors };
+  // 不含账号的独立新目录，不与同秒内的其他导出或历史资料包混放。
+  mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+  const folder = mkdtempSync(join(cacheDir, `db-damage-feedback-${ts}-`));
+  const file = join(folder, 'report.md');
+  writeFileSync(file, `${lines.join('\n')}\n`, { flag: 'wx', mode: 0o600 });
+  return { folder, files: [file], errors: [] };
 }

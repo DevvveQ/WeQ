@@ -50,6 +50,31 @@ function makeService(nt: ReturnType<typeof fakeNative>) {
 }
 
 describe('LocationShareService', () => {
+  it('临时路由或缺来源时，建房、心跳、查询和通知卡均不可用', async () => {
+    const nt = fakeNative();
+    const service = makeService(nt);
+    for (const hint of [
+      { tempGroupCode: '70001' },
+      { chatType: 100 },
+      { chatType: 'KCHATTYPETEMPC2CFROMUNKNOWN' },
+      { tempSourceGroupCode: 70001 },
+    ]) {
+      const input = {
+        scene: 'c2c' as const,
+        peer: PEER,
+        selfUin: SELF,
+        longitude: LNG,
+        latitude: LAT,
+        ...hint,
+      };
+      await expect(service.start(input)).rejects.toThrow('临时会话');
+      await expect(service.report(input)).rejects.toThrow('临时会话');
+      await expect(service.query(input)).rejects.toThrow('临时会话');
+      expect(() => service.buildShareCardElements(input.scene, hint)).toThrow('临时会话');
+    }
+    expect(nt.trpc).toHaveLength(0);
+  });
+
   it('start(c2c) 走 room_operation，不签名，会话键按 uin 升序', async () => {
     const nt = fakeNative();
     await makeService(nt).start({

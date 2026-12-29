@@ -1,7 +1,7 @@
 import { PAGE_SIZE, GROUP_INITIAL_PAGE_SIZE, REFRESH_CAP } from './paging';
 import { toMessageWire } from './messageProjection';
 import type { MessageWire, ChatMsgWire } from './types';
-import { useCallback, useEffect, useLayoutEffect, useReducer } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef } from 'react';
 import { IS_WEB } from '../../lib/target.shared';
 import { unreadRequestBatches, type UnreadRequest } from '../../lib/unreadRequests';
 import { timelineViewport } from '../../lib/timelineViewport';
@@ -407,6 +407,8 @@ export function useConversationWindowEntry(
   } = state;
   // 校准与历史页提交后，即使可见消息条数不变，也须重新检查滚动边缘。
   const [pagingCommit, commitPaging] = useReducer((revision: number) => revision + 1, 0);
+  const [retryRevision, requestRetry] = useReducer((revision: number) => revision + 1, 0);
+  const pendingRetry = useRef<typeof selectionRef.current>(null);
   const readKey = conversationWindowKey(messageScope, isGroup ? 'group' : 'c2c', selectedUid ?? '');
 
   // 命中缓存先恢复窗口，随后按水位增量读取；有变更或较久未校准时才重读已有范围。
@@ -424,6 +426,8 @@ export function useConversationWindowEntry(
   useEffect(() => {
     const binding = messageBindingRef.current,
       scope = messageScope;
+    const retrying = pendingRetry.current !== null && pendingRetry.current === selectionRef.current;
+    pendingRetry.current = null;
     setReadFailure(null);
     if (!selectedUid || !(isDirect || isGroup) || !scope || !binding) {
       setMessagesLoading(false);
@@ -477,7 +481,8 @@ export function useConversationWindowEntry(
       resumeReadingPosition && (position?.anchorSeq || candidate?.readingPosition === position)
         ? position
         : undefined;
-    const cached = restorableConversationWindow(candidate, resumable);
+    // 显式重试保留屏幕上的行，但要重新读取原锚点两侧，不能把失败前的半页当作完整缓存。
+    const cached = retrying ? undefined : restorableConversationWindow(candidate, resumable);
     if (cached?.prefetched) recordMessageCounter('prefetchHit');
     const verifyUnknown = cached && conversationWindows.unknownChangeSince(cached.revision);
     const dirty = Boolean(
@@ -571,6 +576,7 @@ export function useConversationWindowEntry(
         let firstRows = false;
         const applyShow = (next: EntryWindow<MessageWire>, first: boolean, complete = true) => {
           if (!valid()) return;
+          if (retrying && !complete && loadedRef.current.length) return;
           // unchanged 返回原数组。复用已合并的缓存页，避免重复投影整窗消息。
           const sameCache = next.rows === entryCache?.rows;
           const current = loadedRef.current;
@@ -883,7 +889,15 @@ export function useConversationWindowEntry(
           }
         }
         console.error('[msgs] entry load failed', err);
-        setReadFailure({ key: readKey, stage: 'entry' });
+        setReadFailure({
+          key: readKey,
+          stage: 'entry',
+          retry: () => {
+            if (!selection || !active() || selection.explicitWindow || pendingRetry.current) return;
+            pendingRetry.current = selection;
+            requestRetry();
+          },
+        });
         if (shouldSettle) applySettled();
         else finishEntry();
       }
@@ -899,6 +913,7 @@ export function useConversationWindowEntry(
     isDirect,
     isGroup,
     readKey,
+    retryRevision,
     setReadFailure,
     centerWindowOnSeq,
     resumeReadingPosition,
@@ -1176,5 +1191,12 @@ export function useConversationWindowEntry(
 
   const failedStage = readFailure?.key === readKey ? readFailure.stage : undefined;
   const readingPosition = conversationWindows.getPosition(readKey);
-  return { requestOlderMessages, requestNewerMessages, failedStage, readingPosition };
+  const retryEntry = failedStage === 'entry' ? readFailure?.retry : undefined;
+  return {
+    requestOlderMessages,
+    requestNewerMessages,
+    failedStage,
+    retryEntry,
+    readingPosition,
+  };
 }

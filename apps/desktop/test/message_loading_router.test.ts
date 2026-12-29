@@ -5,6 +5,9 @@ import { databaseRequestSignal, scheduleDatabase } from '@weq/db';
 import { accountRouter } from '../src/main/ipc/routers/account';
 
 const fixture = vi.hoisted(() => ({
+  beforeRead: vi.fn(),
+  directory: vi.fn(),
+  size: vi.fn(),
   profile: vi.fn(),
   latest: vi.fn(),
   before: vi.fn(),
@@ -16,6 +19,17 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock('../src/main/context/app_context', () => {
   const services = {
+    recentContacts: {
+      getRecentContact: fixture.directory,
+      countRecentContact: fixture.size,
+      getByTargetUids: fixture.directory,
+      readPreviewTargets: fixture.directory,
+      getTopContacts: fixture.directory,
+      listDraftTimes: fixture.directory,
+    },
+    hiddenSessions: { listHiddenSessions: fixture.directory },
+    deletedSessions: { listDeletedSessions: fixture.directory },
+    drafts: { listDrafts: fixture.directory },
     accountConfig: { getRecord: () => ({ configId: 'fixture' }) },
     profile: { listProfiles: (...args: unknown[]) => fixture.profile(...args) },
     msgs: {
@@ -31,7 +45,10 @@ vi.mock('../src/main/context/app_context', () => {
   return {
     accountEventBus: new EventEmitter(),
     getAppContext: () => ({
-      account: { context: { uin: '10001' } },
+      account: {
+        context: { uin: '10001' },
+        beforeMessageWindowRead: () => fixture.beforeRead(),
+      },
       services: fixture.switched ? other : services,
     }),
   };
@@ -39,6 +56,9 @@ vi.mock('../src/main/context/app_context', () => {
 beforeEach(() => {
   vi.clearAllMocks();
   fixture.switched = false;
+  fixture.beforeRead.mockReset().mockReturnValue(true);
+  fixture.directory.mockReset().mockResolvedValue([]);
+  fixture.size.mockReset().mockResolvedValue(0);
   fixture.latest.mockResolvedValue([]);
   fixture.before.mockResolvedValue([]);
   fixture.liveRows.mockReturnValue([]);
@@ -291,19 +311,27 @@ it('取消先于首屏请求到达时不执行消息 SQL，下一代请求仍可
   ).toEqual([]);
 });
 
-it('引用后补沿用正文的 IPC 形态：字节转 hex，大整数转字符串', async () => {
+it('引用后补沿用源头归一化后的 RenderElement IPC 形态：无 BigInt 与字节残留', async () => {
+  const { toRenderElements } = await import('@weq/service');
+  const elements = toRenderElements([
+    {
+      kind: 'pic',
+      elementId: 9007199254740993n,
+      md5Bytes: new Uint8Array([0, 255]),
+      fileName: 'quote.png',
+      fileSize: 128,
+      picWidth: 100,
+      picHeight: 100,
+      picSubType: 0,
+      sourcePath: '',
+      thumbPath: new Map(),
+      originImageUrl: '',
+    } as never,
+  ]);
   fixture.media.mockResolvedValue([
     {
       msgId: '1',
-      elements: [
-        {
-          type: 'pic',
-          data: {
-            elementId: 9007199254740993n,
-            md5: Buffer.from([0, 255]),
-          },
-        },
-      ],
+      elements,
     },
   ]);
   const rows = await accountRouter
@@ -313,14 +341,104 @@ it('引用后补沿用正文的 IPC 形态：字节转 hex，大整数转字符�
     {
       msgId: '1',
       elements: [
-        {
+        expect.objectContaining({
           type: 'pic',
-          data: {
+          data: expect.objectContaining({
             elementId: '9007199254740993',
             md5: '00ff',
-          },
-        },
+          }),
+        }),
       ],
     },
   ]);
+});
+
+it('消息库仍在等待写入退出时保留可重试错误，不用旧连接查首屏或补读缓存', async () => {
+  const api = accountRouter.createCaller({});
+  fixture.beforeRead.mockReturnValueOnce(false);
+  const input = {
+    kind: 'group' as const,
+    conv: '777',
+    readWindow: { ...readWindow, owner: '44444444-4444-4444-8444-444444444444' },
+  };
+  await expect(api.listLatest(input)).rejects.toThrow('消息库正在更新');
+  expect(fixture.latest).not.toHaveBeenCalled();
+  expect(fixture.cached).not.toHaveBeenCalled();
+  await expect(api.listLatest(input)).resolves.toEqual([]);
+  expect(fixture.latest).toHaveBeenCalledOnce();
+});
+
+it.each(['cancel', 'switch'])('等待读库时发生 %s，旧窗口不能补跑 SQL', async (reason) => {
+  const api = accountRouter.createCaller({});
+  const readWindow = {
+    owner: '55555555-5555-4555-8555-555555555555',
+    generation: reason === 'cancel' ? 1 : 2,
+  };
+  const gate = Promise.withResolvers<boolean>();
+  const entered = Promise.withResolvers<void>();
+  fixture.beforeRead.mockImplementationOnce(() => {
+    entered.resolve();
+    return gate.promise;
+  });
+  const request = api.listLatest({ kind: 'group', conv: '777', readWindow });
+  await entered.promise;
+  if (reason === 'cancel') await api.cancelMessageRead({ readWindow });
+  else fixture.switched = true;
+  gate.resolve(true);
+  await expect(request).rejects.toThrow(/切换|abort|取消/i);
+  expect(fixture.latest).not.toHaveBeenCalled();
+  expect(fixture.cached).not.toHaveBeenCalled();
+});
+
+const directoryReads = [
+  ['最近会话', () => accountRouter.createCaller({}).listRecentContacts({})],
+  [
+    '指定会话',
+    () => accountRouter.createCaller({}).listRecentContactTargets({ targetUids: ['123'] }),
+  ],
+  [
+    '带预览的会话',
+    () =>
+      accountRouter
+        .createCaller({})
+        .listRecentContactTargets({ targetUids: ['123'], includeSentPreview: true }),
+  ],
+  ['置顶', () => accountRouter.createCaller({}).listTopContacts()],
+  ['已删除会话', () => accountRouter.createCaller({}).listDeletedSessions()],
+  ['隐藏会话', () => accountRouter.createCaller({}).listHiddenSessions()],
+  ['本机草稿', () => accountRouter.createCaller({}).listDrafts()],
+  ['草稿时间', () => accountRouter.createCaller({}).listConversationDraftTimes()],
+  ['导出清单', () => accountRouter.createCaller({}).listConversations()],
+  ['会话数', () => accountRouter.createCaller({}).listConversationCounts()],
+  ['带计数的会话清单', () => accountRouter.createCaller({}).listConversationsWithCount()],
+] as const;
+it.each(directoryReads)('%s与聊天窗口共用消息库，换新前不读旧目录', async (_name, read) => {
+  fixture.beforeRead.mockReturnValueOnce(false);
+  await expect(read()).rejects.toThrow('消息库正在更新');
+  expect(fixture.directory).not.toHaveBeenCalled();
+  expect(fixture.size).not.toHaveBeenCalled();
+});
+
+it('消息库尚在换新，切到相同账号的另一个数据源后不在旧库补读置顶', async () => {
+  const gate = Promise.withResolvers<boolean>();
+  fixture.beforeRead.mockReturnValueOnce(gate.promise);
+  const request = accountRouter.createCaller({}).listTopContacts();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  fixture.switched = true;
+  gate.resolve(true);
+  await expect(request).rejects.toThrow(/切换/);
+  expect(fixture.directory).not.toHaveBeenCalled();
+});
+
+it('连接恢复可以重新分页读取，同页列表和计数只核对一次', async () => {
+  fixture.beforeRead.mockReturnValueOnce(false).mockResolvedValueOnce(true);
+  const api = accountRouter.createCaller({});
+  await expect(api.listRecentContacts({ cursor: 3, limit: 2 })).rejects.toThrow('消息库正在更新');
+  await expect(api.listRecentContacts({ cursor: 3, limit: 2 })).resolves.toMatchObject({
+    items: [],
+    total: 0,
+  });
+  expect(fixture.beforeRead).toHaveBeenCalledTimes(2);
+  expect(fixture.directory).toHaveBeenCalledWith(2, 3, { excludeChatTypes: [103, 118] });
+  expect(fixture.size).toHaveBeenCalledOnce();
 });

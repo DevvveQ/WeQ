@@ -7,7 +7,7 @@ import type { BrowseCursor, BrowseDirection, BrowseFilter } from './browse';
 const MIN_ROWS = 4096;
 const MAX_GROUPS = 8;
 const MAX_BUCKETS = 8192;
-type Bucket = { day: string | null; first: number; last: number; count: number };
+type Bucket = { day: string | null; first: number; last: number; count: number; grayTips: number };
 type Page = { cursor?: BrowseCursor; direction: BrowseDirection; limit: number };
 type Partition = { from: string; clause: string; value: SqlValue | SqlValue[] };
 type Summary = { from: string; buckets: Bucket[] };
@@ -52,9 +52,10 @@ function narrow(buckets: Bucket[], filter: BrowseFilter, page?: Page) {
     // 满一页后只裁掉严格排在该页之后的桶；重叠桶与同秒行仍由原 SQL 排序。
     let remaining = page.limit;
     const sorted = [...buckets].sort((a, b) => (older ? b.first - a.first : a.last - b.last));
-    for (const { first, last, count } of sorted) {
+    for (const { first, last, count, grayTips } of sorted) {
       if (first < start || last > end || (older ? last : first) === cursor) continue;
-      remaining -= count;
+      // 一天有数万条普通消息也不代表当天有任何入群灰条。
+      remaining -= filter.grayTipsOnly ? grayTips : count;
       if (remaining <= 0) {
         if (older) start = first;
         else end = last;
@@ -62,7 +63,11 @@ function narrow(buckets: Bucket[], filter: BrowseFilter, page?: Page) {
       }
     }
   }
-  const candidates = buckets.filter(({ first, last }) => last >= start && first <= end);
+  const candidates = buckets.filter(({ first, last, grayTips }) => {
+    if (last < start || first > end) return false;
+    // 统计中不含空时间，查询跨过 0 时仍须保留可能包含 NULL 的桶。
+    return !filter.grayTipsOnly || grayTips > 0 || (start <= 0 && end >= 0);
+  });
   if (candidates.length === buckets.length || candidates.some((b) => b.day === null)) return;
   return JSON.stringify(candidates.map((b) => b.day));
 }
@@ -95,15 +100,16 @@ export class GroupTimeIndex {
     );
     if (!large) return;
     const rows = await this.source.query(
-      `SELECT "40058",MIN(COALESCE("40050",0)),MAX(COALESCE("40050",0)),COUNT("40050")
+      `SELECT "40058",MIN(COALESCE("40050",0)),MAX(COALESCE("40050",0)),COUNT("40050"),
+              COUNT("40050") FILTER (WHERE "40011"=5)
        FROM ${from} WHERE "40027"=? GROUP BY "40058" LIMIT ${MAX_BUCKETS + 1}`,
       [conv],
     );
     if (rows.length < 2 || rows.length > MAX_BUCKETS) return;
     const buckets: Bucket[] = [];
-    for (const [day, first, last, count] of rows) {
+    for (const [day, first, last, count, grayTips] of rows) {
       if (
-        ![first, last, count, day ?? 0].every(
+        ![first, last, count, grayTips, day ?? 0].every(
           (v) =>
             (typeof v === 'bigint' || typeof v === 'number') && Number.isSafeInteger(Number(v)),
         )
@@ -114,6 +120,7 @@ export class GroupTimeIndex {
         first: Number(first),
         last: Number(last),
         count: Number(count),
+        grayTips: Number(grayTips),
       });
     }
     return { from, buckets };

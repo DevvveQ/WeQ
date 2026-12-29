@@ -208,7 +208,7 @@ export function albumAccessState(services: AccountServices): GroupAlbumAccessSta
   };
 }
 
-export function requireQqOnlineForAlbum(services: AccountServices): void {
+export function requireQqOnlineSession(services: AccountServices): void {
   const state = albumAccessState(services);
   if (!state.qqOnline) {
     throw new Error('需要先登录该账号的 QQ 客户端。');
@@ -879,7 +879,7 @@ export async function exportGroupFiles(
     check?: () => void;
   },
 ): Promise<GroupFileExportResult> {
-  requireQqOnlineForAlbum(services);
+  requireQqOnlineSession(services);
 
   // 没给具体文件就递归整个群,path 用来在输出目录里重建文件夹结构。
   const enumerate = async () =>

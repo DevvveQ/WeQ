@@ -1,6 +1,12 @@
 import { Languages } from 'lucide-react';
 import { useChatTimelineNavigation, type BottomJumpStore } from './useChatTimelineNavigation';
 import { ChatTimeline } from './chatTimeline';
+import { groupMemberNoticeKey } from '@weq/service/notification-settings';
+import { useGroupMemberNotices } from '../../hooks/useGroupMemberNotices';
+import {
+  saveGroupMemberNotice,
+  type GroupMemberNoticeChoice,
+} from '../../lib/groupMemberNoticeActions';
 import {
   messageGroups,
   messageTimelineSpacing,
@@ -13,8 +19,12 @@ import type { ConversationInteraction } from '../../../../shared/conversation_in
 import { PICKED_BROWSER_FILE_MAX_BYTES } from '../../../../shared/browser_file_upload';
 import {
   accountBinding,
+  accountNotificationsReady,
+  accountReadFailed,
   changePreference,
+  currentAccountScope,
   preferenceValue,
+  subscribeAccountRecords,
   usePreferenceValues,
 } from '../../lib/clientPreferences';
 import {
@@ -59,7 +69,7 @@ import { OverlayScrollbar } from '../../components/OverlayScrollbar';
 import { WindowedList } from '../../components/WindowedList';
 import { observeConversationPaging } from '../../lib/conversationPaging';
 import { isDataline } from '../../lib/deviceAvatar';
-import { isDatalineUid, isGroupTempChatType } from '@weq/codec';
+import { isDatalineUid, isTemporaryChatRoute } from '@weq/codec';
 import { MessageImageProgress, MessageSelectionBar } from '../../components/MessageSelectionBar';
 import { MessageHistoryClosingContext } from '../../components/MessageHistorySurface.shared';
 import { useMediaSave } from '../../components/MediaSaveControls.shared';
@@ -70,7 +80,11 @@ import {
   ChatAvatarMenuHostContext,
   ProfileChatShortcutContext,
 } from '../../lib/chatNavigation';
-import { sendTargetOf } from '../../lib/conversationIdentity';
+import {
+  locationCardBlockReason,
+  locationShareTargetOf,
+  temporarySendBlockReason,
+} from '../../lib/conversationIdentity';
 import { outgoingCanCancel } from '../../lib/outgoingCancellation';
 import { handoffMobileKeyboardToPanel, useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 import { useMobileBack } from '../../hooks/useMobileNavigation';
@@ -646,6 +660,7 @@ export type ChatPaneProps = {
   loadingOlder?: boolean;
   onOpenSourceProfile?: () => void;
   loadError?: string;
+  onRetryMessageLoad?: () => void;
   pagingLoadError?: 'older' | 'newer';
   /** 数据源适配扩展入口，不替换聊天页面、输入区或消息列表。 */
   headerActions?: React.ReactNode;
@@ -1104,6 +1119,7 @@ function ChatPaneContent({
   sendBlockedReason,
   readOnly = false,
   loadError,
+  onRetryMessageLoad,
   pagingLoadError,
   composerVisible = true,
   composerTools,
@@ -1127,11 +1143,14 @@ function ChatPaneContent({
       ((conversation.chatType !== undefined && isDataline(conversation.chatType)) ||
         isDatalineUid(conversation.id)),
   );
-  const groupTemp = Boolean(
-    conversation?.type === 'direct' &&
-      ((conversation.chatType !== undefined && isGroupTempChatType(conversation.chatType)) ||
-        conversation.tempSourceGroupCode),
-  );
+  const groupTemp = conversation?.type === 'direct' && isTemporaryChatRoute(conversation);
+  const locationCardBlocked = locationCardBlockReason(conversation);
+  const locationShareTarget = locationShareTargetOf(conversation);
+  const locationShareBlocked = groupTemp
+    ? '临时会话暂不支持共享位置'
+    : !locationShareTarget
+      ? '共享位置需要有效的 QQ 号或群号'
+      : undefined;
   const exportSelection = conversationExportSelection(conversation);
   const qqUnavailable = restrictedSource ? `${sourceLabel}暂不支持此 QQ 功能` : undefined;
   const selectionUnavailable = restrictedSource ? `${sourceLabel}暂不支持此功能` : undefined;
@@ -1660,6 +1679,23 @@ function ChatPaneContent({
         }
       : null;
   const joinEffectBinding = accountBinding() ?? recallBinding;
+  const locationConfigId =
+    joinEffectBinding?.expectedAccountUin === user.identityValue
+      ? joinEffectBinding.expectedAccountConfigId
+      : undefined;
+  const noticeGroupCode =
+    conversation?.type === 'group' && !conversation.generated
+      ? conversation.group.identityValue || conversation.id
+      : '';
+  const memberNotices = useGroupMemberNotices(noticeGroupCode, user.identityValue);
+  const noticeAccountScope = useSyncExternalStore(subscribeAccountRecords, currentAccountScope);
+  const noticeAccountReady = useSyncExternalStore(
+    subscribeAccountRecords,
+    accountNotificationsReady,
+  );
+  const noticeAccountReadFailed = useSyncExternalStore(subscribeAccountRecords, accountReadFailed);
+  const memberNoticePendingRef = useRef<Set<string>>(new Set());
+  const [, setMemberNoticeSavingTick] = useState(0);
   const joinEffectGroup =
     conversation?.type === 'group' &&
     /^[1-9]\d{0,19}$/.test(conversation.group.identityValue) &&
@@ -2154,16 +2190,23 @@ function ChatPaneContent({
     showUnreadDivider && unreadDividerDismissed && unreadDividerPresent
       ? dismissedUnreadDivider.messageId
       : visibleUnreadBoundaryId;
-  const groupPositions = useMemo(() => {
-    if (!groupConsecutiveMessages) return undefined;
-    return messageGroups(visibleMessages, {
-      standalone: (message) => deletedKeys.has(deletionIdentity(message.id)),
-      breakBefore: (_previous, message) =>
-        message.id === unreadBoundaryId || timelineGaps.has(message.id),
-    });
-  }, [groupConsecutiveMessages, visibleMessages, deletedKeys, timelineGaps, unreadBoundaryId]);
+  const shieldedMemberUids = useMemo(() => {
+    if (conversation?.type !== 'group' || conversation.generated || memberNotices.size === 0) {
+      return undefined;
+    }
+    const next = new Set<string>();
+    for (const [uid, mode] of memberNotices) {
+      if (mode === 'shield') next.add(uid);
+    }
+    return next.size > 0 ? next : undefined;
+  }, [conversation, memberNotices]);
   const [foldMenu, setFoldMenu] = useState<GrayTipFoldContextMenuState | null>(null);
-  const foldScope = JSON.stringify([user.id, conversation?.type, conversation?.id]);
+  const foldScope = JSON.stringify([
+    messageDetailsScope,
+    user.id,
+    conversation?.type,
+    conversation?.id,
+  ]);
   const [expandedFoldState, setExpandedFoldState] = useState<{
     scope: string;
     groups: ReadonlyMap<string, readonly string[]>;
@@ -2190,6 +2233,7 @@ function ChatPaneContent({
   const foldEnabled =
     collapseConsecutiveGrayTips &&
     (conversation?.type === 'direct' || conversation?.type === 'group');
+  const projectionActive = foldEnabled || Boolean(shieldedMemberUids);
   const foldThreshold = clampCollapseGrayTipsThreshold(collapseGrayTipsThreshold);
   const foldProjection = useMemo(
     () =>
@@ -2200,6 +2244,7 @@ function ChatPaneContent({
         conversation: conversation ?? undefined,
         user,
         fallbackNames: grayTipFallbackNames,
+        shieldedMemberUids,
         breakBefore: (previous, message) =>
           timelineGaps.has(message.id) ||
           message.id === unreadBoundaryId ||
@@ -2213,12 +2258,31 @@ function ChatPaneContent({
       conversation,
       user,
       grayTipFallbackNames,
+      shieldedMemberUids,
       timelineGaps,
       unreadBoundaryId,
     ],
   );
   foldGroupsRef.current = foldProjection.groups;
   messageToFoldGroupRef.current = foldProjection.messageToGroupId;
+  const groupPositions = useMemo(() => {
+    if (!groupConsecutiveMessages) return undefined;
+    return messageGroups(visibleMessages, {
+      standalone: (message) => deletedKeys.has(deletionIdentity(message.id)),
+      breakBefore: (previous, message) =>
+        message.id === unreadBoundaryId ||
+        timelineGaps.has(message.id) ||
+        foldProjection.messageToGroupId.get(previous.id) !==
+          foldProjection.messageToGroupId.get(message.id),
+    });
+  }, [
+    groupConsecutiveMessages,
+    visibleMessages,
+    deletedKeys,
+    timelineGaps,
+    unreadBoundaryId,
+    foldProjection.messageToGroupId,
+  ]);
   const expandFoldGroup = useCallback(
     (groupId: string) => {
       const group = foldGroupsRef.current.get(groupId);
@@ -4976,10 +5040,7 @@ function ChatPaneContent({
       return;
     }
     const sender = resolveMessageSender(message, conversation, user);
-    const quote = quoteFromMessage({
-      ...message,
-      sender,
-    });
+    const quote = quoteFromMessage({ ...message, sender }, conversation.type);
     if (!quote) {
       return;
     }
@@ -5742,6 +5803,7 @@ function ChatPaneContent({
    * 挪到了位置菜单下。面板成功后自行关闭，这里只负责把失败原样抛回去。
    */
   async function sendLocationCard(payload: LocationCardPayload) {
+    if (locationCardBlocked) throw new Error(locationCardBlocked);
     if (!conversation || conversation.type === 'merged' || !onSendArk) {
       throw new Error('这个会话不支持发送位置卡片。');
     }
@@ -5777,16 +5839,14 @@ function ChatPaneContent({
    * 卡片是独立一条消息，不带输入框里的文字 / 引用。
    */
   async function sendLocationShareCard(): Promise<void> {
-    if (!conversation || conversation.type === 'merged') return;
-    const target = sendTargetOf(conversation);
-    if (!target) return;
+    if (!locationShareTarget) throw new Error(locationShareBlocked);
     // 元素在主进程构造：渲染层不能 import `@weqbot/protocol`（远程 Web 端复用这份
     // 代码，而 protocol 里有 `node:crypto` 的红包签名，浏览器端打不出来）。
     await client.account.sendLocationShareCard.mutate({
       expectedAccountUin: user.identityValue,
-      scene: target.peerType,
-      targetId: target.targetId,
-      ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
+      expectedAccountConfigId: locationConfigId,
+      scene: locationShareTarget.scene,
+      targetId: locationShareTarget.targetId,
     });
   }
 
@@ -7025,8 +7085,12 @@ function ChatPaneContent({
       };
     });
     try {
-      if (!(await copyTextToClipboard(JSON.stringify(payload, null, 2))))
-        throw new Error('未能写入剪贴板，请重新复制。');
+      const json = JSON.stringify(
+        payload,
+        (_key, value: unknown) => (typeof value === 'bigint' ? String(value) : value),
+        2,
+      );
+      if (!(await copyTextToClipboard(json))) throw new Error('未能写入剪贴板，请重新复制。');
       pushToast({ tone: 'success', title: `已复制 ${picked.length} 条消息（JSON）` });
     } catch (error) {
       pushToast({
@@ -7491,6 +7555,7 @@ function ChatPaneContent({
   /** 「发送位置」面板：和其余面板互斥，菜单点完就收。 */
   function openLocationCardPanel() {
     setLocationMenu(null);
+    if (locationCardBlocked) return;
     setContextMenu(null);
     setFontOpen(false);
     setEmojiOpen(false);
@@ -7511,6 +7576,7 @@ function ChatPaneContent({
    */
   function openLocationSharePanel() {
     setLocationMenu(null);
+    if (!locationShareTarget) return;
     setContextMenu(null);
     setFontOpen(false);
     setEmojiOpen(false);
@@ -7669,7 +7735,10 @@ function ChatPaneContent({
       : sending
         ? '消息发送中，请稍候'
         : null;
-  const sendGateReason = actionGateReason || (groupSpeechBlocked ? groupSpeechReason : null);
+  const sendGateReason =
+    actionGateReason ||
+    temporarySendBlockReason(conversation) ||
+    (groupSpeechBlocked ? groupSpeechReason : null);
   const reactionBlockedReason =
     conversation?.type !== 'group'
       ? '仅群消息支持贴表情'
@@ -7831,8 +7900,8 @@ function ChatPaneContent({
     return (
       <ChatTimeline
         messages={visibleMessages}
-        displayRows={foldEnabled ? foldProjection.rows : undefined}
-        onMissingScrollTarget={foldEnabled ? onMissingScrollTarget : undefined}
+        displayRows={projectionActive ? foldProjection.rows : undefined}
+        onMissingScrollTarget={projectionActive ? onMissingScrollTarget : undefined}
         gaps={timelineGaps}
         groupPositions={groupPositions}
         orderedIds={displaySelectableOrder}
@@ -7877,7 +7946,9 @@ function ChatPaneContent({
           >
             {timelineNotice}
             {jumpMissing && !loadError ? <div role="status">该条记录已不在当前会话中</div> : null}
-            {loadError ? <MessageLoadFailure>{loadError}</MessageLoadFailure> : null}
+            {loadError ? (
+              <MessageLoadFailure onRetry={onRetryMessageLoad}>{loadError}</MessageLoadFailure>
+            ) : null}
             {pagingLoadError === 'older' && !loadingOlder ? (
               <MessageLoadFailure>更早的聊天记录暂时无法加载</MessageLoadFailure>
             ) : null}
@@ -7985,7 +8056,9 @@ function ChatPaneContent({
                     out.push(cached.node);
                     return;
                   }
-                  const displayRow = foldEnabled ? foldProjection.rows[rowPosition] : undefined;
+                  const displayRow = projectionActive
+                    ? foldProjection.rows[rowPosition]
+                    : undefined;
                   if (displayRow && displayRow.kind !== 'message') {
                     const selectionInfo =
                       displayRow.kind === 'fold-collapsed'
@@ -8161,14 +8234,16 @@ function ChatPaneContent({
                         role="listitem"
                         aria-posinset={rowPosition + 1}
                         aria-setsize={
-                          foldEnabled ? foldProjection.rows.length : visibleMessages.length
+                          projectionActive ? foldProjection.rows.length : visibleMessages.length
                         }
                         key={virtualRow.key}
                         data-index={rowPosition}
                         data-weq-motion-key={virtualRow.key}
                         data-weq-motion-state={layoutState}
                         data-weq-fold-id={displayRow?.foldGroupId}
-                        data-weq-fold-member={displayRow?.foldGroupId ? '' : undefined}
+                        data-weq-fold-member={
+                          displayRow?.foldGroupId ? (displayRow.foldKind ?? 'gray-tip') : undefined
+                        }
                         data-weq-fold-tail={displayRow?.isTailInFoldWithoutFooter ? '' : undefined}
                         data-weq-sync-placeholder={
                           message.emptyKind === 'syncPlaceholder' ? '' : undefined
@@ -8191,7 +8266,7 @@ function ChatPaneContent({
                     role="list"
                     aria-label="聊天消息"
                     data-total-items={
-                      foldEnabled ? foldProjection.rows.length : visibleMessages.length
+                      projectionActive ? foldProjection.rows.length : visibleMessages.length
                     }
                     data-prewarm-enabled={timeline.prewarmEnabled || undefined}
                   >
@@ -8236,7 +8311,7 @@ function ChatPaneContent({
     emptyTimeline,
     endRef,
     expandFoldGroup,
-    foldEnabled,
+    projectionActive,
     foldProjection,
     getAvatarShortcut,
     groupPositions,
@@ -8262,6 +8337,7 @@ function ChatPaneContent({
     multi.itemProps,
     observeMessageVisibility,
     onMissingScrollTarget,
+    onRetryMessageLoad,
     pagingLoadError,
     pendingActions,
     pinnedToLatest,
@@ -8481,6 +8557,89 @@ function ChatPaneContent({
       : null;
   // 头像菜单里群管理操作的可见性（按我的身份 vs 目标身份算），以及右键消息的撤回可用性。
   const avatarMenuFlags = avatarMenu ? avatarModerationFlags(avatarMenu.sender) : null;
+  const avatarMemberNotice = (() => {
+    if (!avatarMenu || !noticeGroupCode || !noticeAccountScope) return null;
+    const binding = accountBinding();
+    if (!binding || binding.expectedAccountUin !== user.identityValue) return null;
+    if (isSelfAvatar(avatarMenu.sender)) return null;
+    const uid = groupTargetUid(avatarMenu.sender);
+    if (!uid || !groupMemberNoticeKey(noticeGroupCode, uid)) return null;
+    const rawUin = avatarMenu.sender.uin || avatarMenu.sender.identityValue;
+    const uin = rawUin && /^[1-9]\d*$/.test(rawUin) ? rawUin : undefined;
+    if (uin === binding.expectedAccountUin) return null;
+    const mode = memberNotices.get(uid);
+    const pendingKey = `${noticeAccountScope}:${noticeGroupCode}:${uid}`;
+    const blockedReason = noticeAccountReadFailed
+      ? '本群提醒设置读取失败，请稍后重试'
+      : !noticeAccountReady
+        ? '正在读取本群提醒设置…'
+        : memberNoticePendingRef.current.has(pendingKey)
+          ? '正在保存本群提醒设置…'
+          : null;
+    return {
+      scope: noticeAccountScope,
+      groupCode: noticeGroupCode,
+      uid,
+      uin,
+      mode,
+      blockedReason,
+      pendingKey,
+    };
+  })();
+
+  async function changeAvatarMemberNotice(sender: User, next: GroupMemberNoticeChoice) {
+    const target = avatarMemberNotice;
+    if (!target || target.blockedReason) return;
+    if (memberNoticePendingRef.current.has(target.pendingKey)) return;
+    setAvatarMenu(null);
+    memberNoticePendingRef.current.add(target.pendingKey);
+    setMemberNoticeSavingTick((tick) => tick + 1);
+    const name = displayUserName(sender) || target.uin || target.uid;
+    try {
+      const result = await saveGroupMemberNotice({
+        scope: target.scope,
+        groupCode: target.groupCode,
+        uid: target.uid,
+        expectedUin: target.uin,
+        currentMode: target.mode,
+        value: next,
+      });
+      if (!result.ok) {
+        if (result.message) {
+          pushToast({
+            tone: 'error',
+            title: '本群提醒设置失败',
+            detail: result.message,
+          });
+        }
+        return;
+      }
+      if (result.value === 'focus') {
+        pushToast({
+          tone: 'success',
+          durationKind: 'success',
+          title: `已特别关注 ${name}`,
+          detail: '仅在 WeQ 本群按「重点消息」提醒',
+        });
+      } else if (result.value === 'shield') {
+        pushToast({
+          tone: 'success',
+          durationKind: 'success',
+          title: `已屏蔽 ${name} 的消息`,
+          detail: '仅在 WeQ 本群折叠消息，@我等仍提醒',
+        });
+      } else {
+        pushToast({
+          tone: 'success',
+          durationKind: 'success',
+          title: target.mode === 'shield' ? `已取消屏蔽 ${name}` : `已取消特别关注 ${name}`,
+        });
+      }
+    } finally {
+      memberNoticePendingRef.current.delete(target.pendingKey);
+      setMemberNoticeSavingTick((tick) => tick + 1);
+    }
+  }
   const selectionRecallBlockedReason =
     selectionBlockedReason ||
     moderationBlockedReason ||
@@ -8507,18 +8666,7 @@ function ChatPaneContent({
     !selectionMode && !voicePanelActive && !flashOpen && !elementModeActive && hasSendableContent;
   // 红包面板：群聊 / 私聊都能发，浮层形态（不占正文那一行）。
   const redPacketPanelActive = redPacketOpen && !mobileComposerExpanded;
-  // 位置共享面板：私聊 / 群聊都能发起，浮层形态。
-  const locationSharePanelActive = locationShareOpen && !mobileComposerExpanded;
-  /**
-   * 位置共享的会话键：私聊是对端 QQ 号，群聊是群号。
-   * 临时会话（来源群号）不参与 —— 位置共享协议没有 grpTmp 路由，直接按 c2c 走。
-   */
-  const locationSharePeer =
-    conversation.type === 'group'
-      ? Number(conversation.group.id)
-      : conversation.type === 'direct'
-        ? Number(conversation.otherUser.identityValue)
-        : 0;
+  const locationSharePanelActive = locationShareOpen && tabActive && !mobileComposerExpanded;
   const locationShareSelfUin = Number(user.identityValue);
   const mediaSendDisabled = Boolean(sendGateReason);
   const composerActionContext: ComposerActionContext = {
@@ -10102,13 +10250,17 @@ function ChatPaneContent({
                   label: '发送位置',
                   icon: <MapPin size={16} />,
                   // 位置卡片只能单独发，与 Ark 卡片同一套限制（挂着视频 / 文件时不让发）。
-                  disabled: hasSingleSend,
-                  reason: hasSingleSend ? singleSendHint : undefined,
+                  disabled: Boolean(locationCardBlocked) || hasSingleSend,
+                  detail: locationCardBlocked ? '临时会话暂不支持' : undefined,
+                  reason: locationCardBlocked ?? (hasSingleSend ? singleSendHint : undefined),
                   action: openLocationCardPanel,
                 },
                 {
                   label: '共享位置',
                   icon: <Radio size={16} />,
+                  disabled: Boolean(locationShareBlocked),
+                  detail: groupTemp ? '临时会话暂不支持' : undefined,
+                  reason: locationShareBlocked,
                   action: openLocationSharePanel,
                 },
               ]}
@@ -10334,19 +10486,26 @@ function ChatPaneContent({
           {locationCardOpen && !mobileComposerExpanded ? (
             <LocationCardPanel
               panelRef={locationCardPanelRef}
-              disabled={mediaSendDisabled}
-              disabledHint={sendTitle}
+              disabled={mediaSendDisabled || Boolean(locationCardBlocked)}
+              disabledHint={locationCardBlocked ?? sendTitle}
               location={arkLocation}
               onSend={sendLocationCard}
               onClose={() => setLocationCardOpen(false)}
             />
           ) : null}
-          {locationSharePanelActive ? (
+          {locationSharePanelActive && locationShareTarget ? (
             <LocationSharePanel
+              key={JSON.stringify([
+                locationConfigId,
+                locationShareSelfUin,
+                locationShareTarget.scene,
+                locationShareTarget.peer,
+              ])}
               panelRef={locationSharePanelRef}
-              scene={conversation.type === 'group' ? 'group' : 'c2c'}
-              peer={locationSharePeer}
+              scene={locationShareTarget.scene}
+              peer={locationShareTarget.peer}
               selfUin={locationShareSelfUin}
+              expectedAccountConfigId={locationConfigId}
               selfName={user.displayName || user.username}
               selfAvatarUrl={user.avatarUrl}
               selfUid={user.uid}
@@ -11018,6 +11177,13 @@ function ChatPaneContent({
                 }
               : undefined
           }
+          memberNoticeMode={avatarMemberNotice?.mode}
+          onChangeMemberNotice={
+            avatarMemberNotice
+              ? (sender, next) => void changeAvatarMemberNotice(sender, next)
+              : undefined
+          }
+          memberNoticeBlockedReason={avatarMemberNotice?.blockedReason}
           onMention={conversation?.type === 'group' ? mentionAvatar : undefined}
           onPoke={pokeAvatar}
           pokeBlockedReason={restrictedSource ? qqUnavailable : pokeBlockedReason}

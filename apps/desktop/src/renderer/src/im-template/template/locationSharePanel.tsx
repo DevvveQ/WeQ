@@ -29,7 +29,7 @@
 
 import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import { NumericText } from '../../components/NumericText';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Crosshair,
@@ -69,6 +69,7 @@ export interface LocationSharePanelProps {
   peer: number;
   /** 自己的 QQ 号。 */
   selfUin: number;
+  expectedAccountConfigId?: string;
   /** 自己的显示名 / 头像（地图上自己的标记）。 */
   selfName: string;
   selfAvatarUrl?: string | null;
@@ -129,6 +130,7 @@ export function LocationSharePanel({
   scene,
   peer,
   selfUin,
+  expectedAccountConfigId,
   selfName,
   selfAvatarUrl,
   selfUid,
@@ -157,6 +159,7 @@ export function LocationSharePanel({
   const nextReportRef = useRef(0);
   const lastReportSentRef = useRef(0);
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const startingRef = useRef<symbol | null>(null);
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const phaseRef = useRef(phase);
@@ -196,6 +199,7 @@ export function LocationSharePanel({
           scene,
           peer,
           selfUin,
+          expectedAccountConfigId,
           longitude: position.longitude,
           latitude: position.latitude,
         });
@@ -213,7 +217,7 @@ export function LocationSharePanel({
         }));
       }
     },
-    [scene, peer, selfUin],
+    [scene, peer, selfUin, expectedAccountConfigId],
   );
 
   /** 拉一次成员坐标。 */
@@ -223,6 +227,7 @@ export function LocationSharePanel({
         scene,
         peer,
         selfUin,
+        expectedAccountConfigId,
         mode: 1,
       });
       setSession((current) => ({
@@ -241,7 +246,7 @@ export function LocationSharePanel({
         error: error instanceof Error ? error.message : String(error),
       }));
     }
-  }, [scene, peer, selfUin, stopTicking]);
+  }, [scene, peer, selfUin, expectedAccountConfigId, stopTicking]);
 
   /**
    * 心跳循环。
@@ -298,11 +303,19 @@ export function LocationSharePanel({
     return stopTicking;
   }, [phase, startTicking, stopTicking]);
 
-  // 面板卸载时停心跳（等价于「退出共享」）。
-  useEffect(() => stopTicking, [stopTicking]);
+  // 关闭面板或切换目标时，迟到的建房回执不能再触发通知卡或新心跳。
+  useLayoutEffect(
+    () => () => {
+      startingRef.current = null;
+      stopTicking();
+    },
+    [stopTicking, scene, peer, selfUin, expectedAccountConfigId],
+  );
 
   const handleStart = useCallback(async () => {
-    if (disabled) return;
+    if (disabled || startingRef.current || phaseRef.current !== 'idle') return;
+    const request = Symbol();
+    startingRef.current = request;
     setPhase('starting');
     setSession((current) => ({ ...current, error: null }));
     const start = sessionRef.current.self;
@@ -311,9 +324,11 @@ export function LocationSharePanel({
         scene,
         peer,
         selfUin,
+        expectedAccountConfigId,
         longitude: start.longitude,
         latitude: start.latitude,
       });
+      if (startingRef.current !== request) return;
       if (!reply.ok) {
         setSession((current) => ({
           ...current,
@@ -333,15 +348,19 @@ export function LocationSharePanel({
         /* 卡片失败静默 —— 房间已建立，对方仍可通过其他方式加入 */
       }
     } catch (error) {
+      if (startingRef.current !== request) return;
       setSession((current) => ({
         ...current,
         error: error instanceof Error ? error.message : String(error),
       }));
       setPhase('idle');
+    } finally {
+      if (startingRef.current === request) startingRef.current = null;
     }
-  }, [disabled, scene, peer, selfUin, onSendCard]);
+  }, [disabled, scene, peer, selfUin, expectedAccountConfigId, onSendCard]);
 
   const handleStop = useCallback(() => {
+    startingRef.current = null;
     stopTicking();
     setPhase('idle');
     moveRef.current = null;

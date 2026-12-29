@@ -17,7 +17,7 @@ import { withQqFileWrite } from '@weq/db';
  * 聊天背景与浮屏挂件则**一律离线可用**:QQ 同款背景的直链 bootstrap 时已存进 config,
  * 自定义背景是本地图片 / 视频,浮屏挂件是仓库里 bundle 的 Lottie。
  */
-import { OperationError, requireDevelopmentDressTools } from '@weq/service';
+import { OperationError, optionalReadFailure, requireDevelopmentDressTools } from '@weq/service';
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { pickedBrowserFiles } from '../../browser_files';
@@ -36,8 +36,6 @@ import {
   DressAppId,
   normalizeMallItems,
   scanQqShowGallery,
-  toPeerDress,
-  toPeerDressFromUsing,
   type DressMallItem,
   type QqShowGalleryEvent,
 } from '@weq/service';
@@ -100,8 +98,6 @@ const PEER_HOME_HINT =
 
 const PEER_STATS_HINT =
   '获取失败 —— 个性主页的 QQ 等级与获赞要发 OIDB 包，请确认这个账号的 QQ 客户端正在运行。';
-
-const PEER_QQ_SHOW_HINT = '获取失败 —— QQ 秀形象要发 OIDB 包，请确认这个账号的 QQ 客户端正在运行。';
 
 const kindInput = z.enum(['bubble', 'font', 'widget', 'callbg']);
 type DressKindInput = z.infer<typeof kindInput>;
@@ -229,6 +225,17 @@ export async function resolveCallBackground(
 const EXCLUDED_WIDGETS = new Set(['9']);
 
 const opacityInput = z.number().min(0).max(1);
+const chatQqShowsInput = exportAccountBindingInput.extend({
+  uins: z.array(z.string().regex(/^\d{5,20}$/)).max(120),
+});
+
+async function resolveChatQqShows(input: z.infer<typeof chatQqShowsInput>, signal?: AbortSignal) {
+  const services = requireServices(input);
+  const result = await services.qqShow.resolve(input.uins, { includeWait: true, signal });
+  if (requireServices(input) !== services) throw new Error('账号或数据源已切换，请重新读取资料');
+  return result;
+}
+
 const dressConversationInput = exportAccountBindingInput.extend({
   kind: z.enum(['c2c', 'group']),
   conv: z.string().min(1).max(128),
@@ -317,6 +324,7 @@ export const dressupRouter = router({
     const record = services.accountConfig.getRecord();
     return {
       qqOnline: qqOnline(services),
+      accountIsStatic: record?.static === true,
       manifest,
       conversationOverrides: services.dressConversations?.read() ?? {},
       indexResources: services.dressInstall.indexResources(),
@@ -894,7 +902,7 @@ export const dressupRouter = router({
    *  - 回名片 / 浮屏 / 来电 / 戳一戳等真实装扮，比 SSR 页快几个数量级；
    *  - 不含气泡 / 字体 / 头像（协议层已剔除，服务端对他人恒回默认款）。
    *
-   * 只有 SSO 抛错（QQ 离线 / 风控 / 进程切换）时才回退到原来的好友装扮 SSR 页——
+   * 只有 SSO 普通读取失败时才回退好友装扮 SSR 页，明确拒绝或切号时停止。
    * SSR 慢（几秒）但能补上名片沉浸视频与头像。**不能两条都无条件打一遍**，
    * 否则每次都是 5 秒。
    *
@@ -908,38 +916,17 @@ export const dressupRouter = router({
     .input(z.object({ uin: z.string().regex(/^\d{5,}$/) }).merge(exportAccountBindingInput))
     .query(async ({ input }) => {
       const services = requireServices(input);
-      let using: Awaited<ReturnType<typeof services.peerDress.getUsingDress>> | undefined;
-      let ssoError: unknown;
-      try {
-        using = await services.peerDress.getUsingDress(input.uin);
-      } catch (error) {
-        // SSO 不可用（QQ 离线 / 风控 / 未注入）时按需评估是否回退 SSR。
-        ssoError = error;
-      }
-      if (using) {
+      const checkCurrent = () => {
         if (requireServices(input) !== services) throw new Error('账号已切换，请重新读取资料');
-        // 空数组也直接返回：那是「对方没设可解析的装扮」，不是查询失败，绝不回退 SSR。
-        return toPeerDressFromUsing(using);
-      }
-
-      // SSO 期间若账号已切换、QQ 进程切换或处于安全模式，直接报错，不回退打 Android WebView SSR。
-      if (requireServices(input) !== services) throw new Error('账号已切换，请重新读取资料');
-      if (ssoError instanceof Error && /QQ 进程已切换|安全模式/.test(ssoError.message)) {
-        throw ssoError;
-      }
-
-      if (!webQqOnline(services)) throw new Error(PEER_HOME_HINT);
-      let dress: Awaited<ReturnType<typeof services.webQuery.getFriendDress>>;
-      try {
-        dress = await services.webQuery.getFriendDress(input.uin);
-      } catch {
-        throw new Error(PEER_HOME_HINT);
-      }
-      // null = 页面抠不出 __INITIAL_ASYNCDATA__(未登录态 / 风控 / 页面改版),
-      // 与网络失败同因同果,给同一句提示。
-      if (!dress) throw new Error(PEER_HOME_HINT);
-      if (requireServices(input) !== services) throw new Error('账号已切换，请重新读取资料');
-      return toPeerDress(dress);
+      };
+      const resolved = await services.peerDress.resolveFriendDress(input.uin, {
+        webQuery: services.webQuery,
+        allowSsr: webQqOnline(services),
+        checkCurrent,
+        includeSnapshot: true,
+      });
+      if (!resolved.snapshot) throw new Error(PEER_HOME_HINT);
+      return resolved.snapshot;
     }),
 
   /**
@@ -980,11 +967,12 @@ export const dressupRouter = router({
    * 聊天消息里出现过的成员的 QQ 秀 URL（uin → 形象）。
    *
    * 本地映射命中时不联网，直接返回；未命中才逐个查 QQ。离线时返回已缓存的
-   * 记录（过期记录也保留），完全没有的 uin 不出现在结果里。
+   * 记录（过期记录也保留）。明确等待期间给未命中项附上剩余时长，避免界面提前重试。
+   * 支持经由 `ctx.signal` 取消在途批量查询，并直接透传 `visibleInChat` 语义字段。
    */
   chatQqShows: procedure
-    .input(z.object({ uins: z.array(z.string().regex(/^\d{5,20}$/)).max(120) }))
-    .query(({ input }) => requireServices().qqShow.resolve(input.uins)),
+    .input(chatQqShowsInput)
+    .query(({ input, ctx }) => resolveChatQqShows(input, ctx.signal)),
 
   /**
    * 他人的 QQ 秀形象（0xFE1_3，透明全身像 URL）。
@@ -1004,8 +992,10 @@ export const dressupRouter = router({
         const result = await services.qqShow.resolveOne(input.uin, { force: input.force });
         if (requireServices(input) !== services) throw new Error('账号已切换，请重新读取资料');
         return result;
-      } catch {
-        throw new Error(PEER_QQ_SHOW_HINT);
+      } catch (error) {
+        if (requireServices(input) !== services)
+          throw new Error('账号或数据源已切换，请重新读取资料');
+        throw optionalReadFailure('QQ 秀', error);
       }
     }),
 

@@ -21,9 +21,9 @@
 
 import type { AccountSession } from '@weq/account';
 import type { NtHelperBinding } from '@weq/native';
-import { GetUserDressUsing } from '@weqbot/protocol';
 import { getLogger, logErrorContext } from '../common/logger';
 import type { HomeDressSnapshot } from './home_dress';
+import { PeerDressService } from './peer_dress';
 import type { AccountConfigService } from './user_config';
 
 const logger = getLogger().child({ scope: 'call-background' });
@@ -66,8 +66,9 @@ export async function ensureCallBackground(
   session: AccountSession,
   config: AccountConfigService,
   pid: number,
-  options: { refresh?: boolean } = {},
+  options: { refresh?: boolean; peerDress?: Pick<PeerDressService, 'getUsingDress'> } = {},
 ): Promise<CallBackground> {
+  const generation = config.onlineGeneration;
   const record = config.getRecord();
   const cached = record?.homeDress;
 
@@ -82,9 +83,18 @@ export async function ensureCallBackground(
   }
 
   try {
-    const result = await GetUserDressUsing.invoke(nt, pid, {
-      targetUin: Number(session.context.uin),
+    const peerDress =
+      options.peerDress ??
+      new PeerDressService(
+        nt,
+        () => pid,
+        () => config.onlineGeneration,
+        session.context.uin,
+      );
+    const result = await peerDress.getUsingDress(session.context.uin, {
+      force: options.refresh === true,
     });
+    if (generation !== config.onlineGeneration) return EMPTY;
     const item = result.items.find((entry) => entry.appId === CALL_BG_APP_ID && entry.itemId !== 0);
     const rawPreview = item?.previewUrl ?? '';
     const isDirectVideo = /\.mp4(\?|$)/i.test(rawPreview);
@@ -93,7 +103,9 @@ export async function ensureCallBackground(
     const itemId = item?.itemId ?? 0;
     const name = item?.name ?? '';
 
-    const base: HomeDressSnapshot = cached ?? {
+    // 背景读取期间首页也可能已刷新，只合并来电相关字段。
+    const current = config.getRecord();
+    const base: HomeDressSnapshot = current?.homeDress ?? {
       widgetUrl: '',
       cardUrl: '',
       cardVideoUrl: '',
@@ -120,7 +132,7 @@ export async function ensureCallBackground(
     }
 
     // 保留原有的 homeDressCheckedAt（未查过整份首页装扮时传 null，不误标为整份已刷新）。
-    config.setHomeDress(nextSnapshot, record?.homeDressCheckedAt ?? null);
+    config.setHomeDress(nextSnapshot, current?.homeDressCheckedAt ?? null);
     logger.info('resolved call background', {
       event: 'call-background-resolved',
       hasImage: Boolean(imageUrl),

@@ -1,3 +1,5 @@
+import { isOfficialBotTitleDisplay, resolveGroupBotPresentation } from '@weq/codec';
+import { formatGroupBotTooltip } from '../../lib/groupTitleDisplay';
 import { ChatAvatarMenuContext, ProfileChatShortcutContext } from '../../lib/chatNavigation';
 import { activateProfile, type ProfileShortcut } from '../../lib/profileClick';
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -844,13 +846,30 @@ function MessageBubbleBody({
   ) : (
     avatar
   );
+  // 官方机器人（64022=310）的来源或冲突已经由文字头衔说明，不再额外贴一个暗示已确认的机器人图标。
+  const senderUin =
+    sender.uin ?? (sender.identityLabel === 'QQ' ? sender.identityValue : undefined);
+  const botPresentation =
+    conversation.type === 'group' &&
+    (senderKind === 'bot' || isOfficialBotTitleDisplay(sender.titleDisplay))
+      ? resolveGroupBotPresentation({
+          profileType: sender.botProfileType,
+          titleDisplay: sender.titleDisplay,
+          markedBot: senderKind === 'bot',
+          ...(senderUin ? { uin: senderUin } : {}),
+        })
+      : undefined;
+  const botLabel = botPresentation?.source ? formatGroupBotTooltip(botPresentation) : '机器人';
+  const badgeMember =
+    senderUin && sender.uin !== senderUin ? { ...sender, uin: senderUin } : sender;
   const senderHeading =
     !groupContinuation &&
     (senderNameVisible || (conversation.type === 'group' && Boolean(groupDisplay & 6))) ? (
       <>
         {conversation.type === 'group' ? (
           <GroupMessageBadge
-            member={sender}
+            member={badgeMember}
+            botPresentation={botPresentation}
             showLevel={Boolean(groupDisplay & 2)}
             showTitle={Boolean(groupDisplay & 4)}
           />
@@ -874,8 +893,9 @@ function MessageBubbleBody({
         ) : senderNameVisible ? (
           <span data-privacy-sensitive>{senderName}</span>
         ) : null}
-        {senderKind === 'bot' ? (
-          <small className="bot-badge" aria-label="机器人" title="机器人">
+        {senderKind === 'bot' &&
+        (!botPresentation || (!botPresentation.isOfficialBotTitle && !botPresentation.conflict)) ? (
+          <small className="bot-badge" aria-label={botLabel} title={botLabel}>
             <Bot size={12} strokeWidth={2.4} />
           </small>
         ) : null}

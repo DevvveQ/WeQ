@@ -32,10 +32,13 @@ export const CACHE_DETAILS: Readonly<Record<string, Detail>> = {
   sysemoji: { label: '系统表情缓存', category: 'dress' },
   'favorite-emoji': { label: '收藏表情原图缓存', category: 'dress' },
   collection: { label: '收藏媒体缓存', category: 'media' },
+  'collection-cloud': { label: '云端收藏列表缓存', category: 'cache' },
+  'auto-online': { label: '自动在线状态与冷却缓存', category: 'cache' },
   gift: { label: '群礼物图片缓存', category: 'media' },
   qqshow: { label: 'QQ 秀资源缓存', category: 'dress' },
   redpack: { label: '红包封面缓存', category: 'dress' },
   onlinestatus: { label: '在线状态图标缓存', category: 'media' },
+  grouphonor: { label: '群荣誉图标缓存', category: 'media' },
   dress_shared: { label: '共享装扮资源缓存', category: 'dress' },
 };
 
@@ -225,6 +228,7 @@ const BUSINESS_DETAILS: Readonly<Record<string, Detail>> = {
   'roam-msg': { label: '已补全的漫游消息', category: 'account-data' },
   'roaming-jobs': { label: '聊天记录补全进度', category: 'account-data' },
   'collection-history': { label: '收藏历史', category: 'account-data' },
+  'group-invitations': { label: '入群邀请记录缓存', category: 'account-data' },
   deleted: { label: '本地删除记录', category: 'account-data' },
   export: { label: '导出文件和任务', category: 'work-products' },
   'web-exports': { label: '网页导出文件', category: 'work-products' },
@@ -264,7 +268,7 @@ export function storageDetail(name: string, cache: boolean): Detail | undefined 
     if (Object.hasOwn(CACHE_DETAILS, name)) return CACHE_DETAILS[name];
     if (/^feedback-\d{4}-\d{2}-\d{2}-\d{6}$/.test(name))
       return { label: '问题反馈资料包', category: 'diagnostics' };
-    if (/^db-damage-feedback-\d+-\d{8}-\d{6}$/.test(name))
+    if (/^db-damage-feedback-(?:\d+-\d{8}-\d{6}|\d{8}-\d{6}-[a-zA-Z0-9]{6})$/.test(name))
       return { label: '数据库故障反馈包', category: 'diagnostics' };
   } else {
     if (Object.hasOwn(APP_DETAILS, name)) return APP_DETAILS[name];

@@ -18,6 +18,7 @@ export const APP_SETTINGS_RESET_POLICY = {
   autoAttachQq: 'preference',
   qqCapabilityMode: 'preference',
   ptLoginCredentialsEnabled: 'preference',
+  profileDecorationsAutoRefresh: 'preference',
   qqSigningMode: 'preference',
   qqStatusIndicatorEnabled: 'preference',
   restrictedModeBannerEnabled: 'preference',
@@ -175,7 +176,13 @@ export function globalSettingsDefaults(
     };
     if (!groups.has('startup')) retain(['windowCloseBehavior', 'exportSaveMode']);
     if (!groups.has('accountPreferences'))
-      retain(['qqCapabilityMode', 'ptLoginCredentialsEnabled', 'qqSigningMode', 'typingStatus']);
+      retain([
+        'qqCapabilityMode',
+        'ptLoginCredentialsEnabled',
+        'profileDecorationsAutoRefresh',
+        'qqSigningMode',
+        'typingStatus',
+      ]);
     for (const key of ['mcp', 'oneBotByUin', 'ssePush'] as const)
       if (groups.has('services')) Object.assign(result, { [key]: structuredClone(defaults[key]) });
       else retain([key]);

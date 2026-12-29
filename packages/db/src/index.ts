@@ -20,8 +20,10 @@
 
 // --- low-level / shared ---
 export { QqDb } from './qq_db';
+export { DatabaseReaderRefresh, sharedIndexIdentity } from './reader_refresh';
 export type { QqDbOptions } from './qq_db';
 export {
+  aliasDatabaseBinding,
   scheduleDatabase,
   configureDatabaseReadConcurrency,
   normalizeDatabaseReadConcurrency,
@@ -64,8 +66,17 @@ export {
 } from './startup_diagnostics';
 export { rowsToObjects } from './row';
 export type { SalvageScanOutcome, SalvageSkippedRange } from '@weq/native';
-export { isLikelyCorruptionError, wrapBindingForCorruption } from './errors';
-export type { CorruptionSuspectInfo } from './errors';
+export {
+  databaseCheckError,
+  isLikelyCorruptionError,
+  validateDatabaseHealth,
+  wrapBindingForCorruption,
+} from './errors';
+export type {
+  CorruptionSuspectInfo,
+  DatabaseCheckErrorResult,
+  DatabaseReadFailureKind,
+} from './errors';
 
 // --- 损坏宽容（salvage）---
 export {

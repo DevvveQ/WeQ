@@ -1,4 +1,6 @@
 import { useContext, useState, type ReactNode } from 'react';
+import { resolveGroupBotPresentation } from '@weq/codec';
+import { formatGroupBotTooltip } from '../lib/groupTitleDisplay';
 import { CircleAlert, LoaderCircle } from 'lucide-react';
 import {
   deviceHeadline,
@@ -296,6 +298,18 @@ export function MessageDeviceTab({
   const waiting = !resolved && loading;
   const title = waiting ? '正在读取设备来源…' : cannotRead ? '无法读取设备来源' : headline.title;
   const serviceSource = live?.fromAppId === 3091 || live?.fromAppId === 1016;
+  const botClassification = data?.botClassification ?? null;
+  const senderUin =
+    message.sender?.uin ??
+    (message.sender?.identityLabel === 'QQ' ? message.sender.identityValue : undefined);
+  const bot = resolveGroupBotPresentation({
+    messageType: offline?.botType,
+    fromAppId: live?.fromAppId,
+    ...(senderUin ? { uin: senderUin } : {}),
+    identityConflict: botClassification?.conflicts.some(
+      (item) => item.kind !== 'default-fill-ambiguous',
+    ),
+  });
   const directoryError = !!subAppId && hasTarget && !serviceSource && dirQuery.isError;
   const directoryMissing = directoryError && !dirQuery.data;
   const method = directoryMissing && match === 'unknown' ? '内置表未收录' : headline.method;
@@ -352,14 +366,21 @@ export function MessageDeviceTab({
   );
   const version = 'version' in headline ? headline.version : null;
   const isBot = serviceSource || cluster === 'bot' || Boolean(data?.botClassification?.isBot);
-  const botClassification = data?.botClassification ?? null;
+  // 详情保留融合判断的完整依据。只有候选或证据冲突时，不让它覆盖本条消息的未确认状态。
+  const candidate = botClassification?.source === 'unknown-bot' || bot.conflict;
   const effectiveTitle =
-    !waiting && !cannotRead && botClassification?.isBot ? botClassification.label : title;
+    !waiting && !cannotRead && botClassification?.isBot
+      ? candidate
+        ? '机器人候选'
+        : botClassification.label
+      : title;
   const effectiveMethod =
     !waiting && !cannotRead && botClassification?.isBot
-      ? botClassification.conflicts.length > 0
+      ? bot.conflict
         ? '机器人依据（含冲突）'
-        : '机器人来源识别'
+        : candidate
+          ? '来源未确认'
+          : '机器人来源识别'
       : method;
   const showDetails = !waiting && !cannotRead;
   const original =
@@ -479,6 +500,9 @@ export function MessageDeviceTab({
               ) : null}
             </div>
           </dl>
+          {bot.evidence.length > 0 ? (
+            <p className="weq-message-device-note">{formatGroupBotTooltip(bot)}</p>
+          ) : null}
           {imageRisk ? (
             <p className="weq-message-device-note">
               转发原图可能保留图片特征，实际发送设备可能不同。

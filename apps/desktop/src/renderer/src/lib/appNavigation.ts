@@ -86,14 +86,15 @@ export const APP_NAVIGATION = {
     ...navigationMetadata('mail'),
     icon: FEATURE_ICONS.mail,
     target: { kind: 'view', view: 'mail' },
-    placements: { rail: 4, 'mobile-more': 2, search: 5 },
+    workspace: 'mail',
+    placements: { rail: 4, 'mobile-more': 3, search: 5 },
   },
   channel: {
     ...navigationMetadata('channel'),
     icon: Hash,
     target: { kind: 'view', view: 'channel' },
     workspace: 'channel',
-    placements: { rail: 3, search: 6 },
+    placements: { rail: 3, 'mobile-more': 2, search: 6 },
   },
   'guild-direct': {
     ...navigationMetadata('guild-direct'),
@@ -107,14 +108,14 @@ export const APP_NAVIGATION = {
     icon: FEATURE_ICONS.annual,
     target: { kind: 'view', view: 'annual' },
     workspace: 'annual',
-    placements: { rail: 7, 'mobile-more': 6, search: 8 },
+    placements: { rail: 8, 'mobile-more': 7, search: 8 },
   },
   dressup: {
     ...navigationMetadata('dressup'),
     icon: FEATURE_ICONS.dressup,
     target: { kind: 'dressup' },
     workspace: 'dressup',
-    placements: { rail: 8, 'mobile-more': 7, search: 9 },
+    placements: { rail: 6, 'mobile-more': 5, search: 9 },
   },
   tasks: {
     ...navigationMetadata('tasks'),
@@ -191,7 +192,7 @@ export const APP_NAVIGATION = {
     icon: Waypoints,
     target: { kind: 'view', view: 'group-intersection' },
     workspace: 'group-intersection',
-    placements: { rail: 6, 'mobile-more': 5, search: 21 },
+    placements: { rail: 7, 'mobile-more': 6, search: 21 },
   },
 } satisfies Record<string, Omit<AppNavigationEntry, 'id'>>;
 

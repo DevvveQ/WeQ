@@ -13,7 +13,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { GroupMemberDb, GROUP_HONOR_NAMES, decodeMemberHonorIds } from '@weq/db';
+import { GROUP_HONOR_NAMES } from '@weq/codec';
+import { GroupMemberDb, decodeMemberHonorIds } from '@weq/db';
 import { closeAllFixtureDbs, createSqliteStub, fixtureDb } from '@weq/testkit';
 
 const GROUP = 777n;

@@ -12,6 +12,7 @@ import type {
 } from '@weq/service/mail';
 import { client } from '../../trpc/client';
 import {
+  cachedMailFolders,
   cachedMailStatus,
   mailFoldersVersion,
   rememberMailFolders,
@@ -32,6 +33,8 @@ export type MailSubmission =
   | { state: 'accepted'; id: string; messageId: string }
   | { state: 'rejected' | 'unknown'; message: string };
 export interface MailApi {
+  cachedStatus?(): MailStatus | null;
+  cachedFolders?(): MailFolder[] | null;
   status(): Promise<MailStatus>;
   connect(signal?: AbortSignal): Promise<MailStatus>;
   disconnect(): Promise<void>;
@@ -78,6 +81,8 @@ export function createMailApi(selfUin: string): MailApi {
     }
   }
   return {
+    cachedStatus: () => cachedMailStatus(selfUin),
+    cachedFolders: () => cachedMailFolders(selfUin),
     status: () => {
       const cached = cachedMailStatus(selfUin);
       return cached ? Promise.resolve(cached) : client.mail.status.query({ selfUin });

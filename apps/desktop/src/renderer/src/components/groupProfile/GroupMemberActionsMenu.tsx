@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react';
-import { UserRoundPlus, UserX, UsersRound } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { BellRing, UserRoundPlus, UserX, UsersRound } from 'lucide-react';
 import type { GroupMemberRelationshipFilter } from '../../../../shared/group_member_order';
 import { useGroupFriendSources } from '../../hooks/useGroupFriendSources';
+import { useGroupMemberNotices } from '../../hooks/useGroupMemberNotices';
 import type { GroupConversation, GroupMember } from '../../im-template/template/types';
 import { ConversationActionsMenu, type ConversationMenuAction } from '../ConversationActionsMenu';
 import { NumericText } from '../NumericText';
 import { GroupCardMemberList } from './GroupCardMemberList';
+import { MemberNoticeList } from './MemberNoticeList';
 
 export function GroupMemberActionsMenu({
   conversation,
@@ -24,15 +26,42 @@ export function GroupMemberActionsMenu({
 }) {
   const sources = useGroupFriendSources(conversation.id);
   const { data, scope } = sources;
-  const [list, setList] = useState<'friends' | 'nonfriends' | 'addedFriends' | null>(null);
+  const notices = useGroupMemberNotices(conversation.id);
+  const noticeSummary = useMemo(() => {
+    let focus = 0;
+    let shield = 0;
+    for (const mode of notices.values()) {
+      if (mode === 'focus') focus += 1;
+      else if (mode === 'shield') shield += 1;
+    }
+    const parts: string[] = [];
+    if (focus > 0) parts.push(`关注 ${focus}`);
+    if (shield > 0) parts.push(`屏蔽 ${shield}`);
+    return parts.join(' · ');
+  }, [notices]);
+  const ownerUid = conversation.members.find((member) => member.role === 'owner')?.id;
+  const [list, setList] = useState<'friends' | 'nonfriends' | 'addedFriends' | 'notices' | null>(
+    null,
+  );
   useEffect(() => setList(null), [scope]);
+
+  if (list === 'notices')
+    return (
+      <MemberNoticeList
+        groupCode={conversation.id}
+        anchor={menu.anchor}
+        ownerUid={ownerUid}
+        onClose={onClose}
+        onOpenMember={onOpenMember}
+      />
+    );
 
   if (list) {
     return (
       <GroupCardMemberList
         conversation={conversation}
         anchor={menu.anchor}
-        ownerUid={conversation.members.find((member) => member.role === 'owner')?.id}
+        ownerUid={ownerUid}
         kind={list}
         includedUids={list === 'addedFriends' && data ? new Set(data.addedUids) : undefined}
         notice={list === 'addedFriends' ? sources.partialNotice : undefined}
@@ -78,6 +107,14 @@ export function GroupMemberActionsMenu({
           reason: sources.reason,
           keepOpen: true,
           action: () => sources.activate(() => setList('addedFriends')),
+        },
+        {
+          label: '特别关注与屏蔽',
+          icon: <BellRing size={15} />,
+          detail: noticeSummary ? <NumericText>{noticeSummary}</NumericText> : undefined,
+          separatorBefore: true,
+          keepOpen: true,
+          action: () => setList('notices'),
         },
         ...actions,
       ]}

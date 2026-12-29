@@ -57,8 +57,19 @@ function imageUrl(value: string | null): string | null {
     : null;
 }
 
+export interface CollectionContentPic {
+  uri: string;
+  width: number;
+  height: number;
+}
+
 /** Parse into an inert document, then build React nodes without source attributes. */
-function contentNode(node: Node, key: string, depth = 0): ReactNode {
+function contentNode(
+  node: Node,
+  key: string,
+  picDimensions?: ReadonlyMap<string, { width: number; height: number }>,
+  depth = 0,
+): ReactNode {
   if (depth > 64) return null;
   if (node.nodeType === Node.TEXT_NODE) return node.textContent;
   if (node.nodeType !== Node.ELEMENT_NODE) return null;
@@ -66,7 +77,7 @@ function contentNode(node: Node, key: string, depth = 0): ReactNode {
   const tag = element.tagName.toLowerCase();
   if (DROP_TAGS.has(tag)) return null;
   const children = Array.from(element.childNodes).map((child, index) =>
-    contentNode(child, `${key}-${index}`, depth + 1),
+    contentNode(child, `${key}-${index}`, picDimensions, depth + 1),
   );
   if (tag === 'a') {
     const href = httpUrl(element.getAttribute('href'));
@@ -83,8 +94,11 @@ function contentNode(node: Node, key: string, depth = 0): ReactNode {
     const alt = element.getAttribute('alt') || '收藏图片';
     const rawW = Number(element.getAttribute('width') || element.getAttribute('data-width'));
     const rawH = Number(element.getAttribute('height') || element.getAttribute('data-height'));
-    const width = Number.isFinite(rawW) && rawW > 0 ? Math.round(rawW) : undefined;
-    const height = Number.isFinite(rawH) && rawH > 0 ? Math.round(rawH) : undefined;
+    const known = src ? picDimensions?.get(src) : undefined;
+    const attrWidth = Number.isFinite(rawW) && rawW > 0 ? Math.round(rawW) : undefined;
+    const attrHeight = Number.isFinite(rawH) && rawH > 0 ? Math.round(rawH) : undefined;
+    const width = attrWidth && attrHeight ? attrWidth : known?.width;
+    const height = attrWidth && attrHeight ? attrHeight : known?.height;
     return src ? (
       <button
         key={key}
@@ -126,15 +140,31 @@ function contentNode(node: Node, key: string, depth = 0): ReactNode {
 export function CollectionContent({
   content,
   format,
+  pics,
 }: {
   content: string;
   format: 'text' | 'html';
+  pics?: readonly CollectionContentPic[];
 }) {
+  const picDimensions = useMemo(() => {
+    if (!pics?.length) return undefined;
+    const map = new Map<string, { width: number; height: number }>();
+    for (const pic of pics) {
+      if (!pic.uri || !(pic.width > 0) || !(pic.height > 0)) continue;
+      const dims = { width: Math.round(pic.width), height: Math.round(pic.height) };
+      map.set(pic.uri, dims);
+      const normalized = httpUrl(pic.uri);
+      if (normalized) map.set(normalized, dims);
+    }
+    return map.size > 0 ? map : undefined;
+  }, [pics]);
   const body = useMemo(() => {
     if (format === 'text') return content;
     const doc = new DOMParser().parseFromString(content, 'text/html');
-    return Array.from(doc.body.childNodes).map((node, index) => contentNode(node, String(index)));
-  }, [content, format]);
+    return Array.from(doc.body.childNodes).map((node, index) =>
+      contentNode(node, String(index), picDimensions),
+    );
+  }, [content, format, picDimensions]);
   return (
     <div className={`weq-col-detail-content${format === 'text' ? ' is-text' : ''}`}>{body}</div>
   );

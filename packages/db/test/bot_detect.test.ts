@@ -125,3 +125,52 @@ describe('ProfileInfoDb.botUids (offline fixture)', () => {
     expect(byUid.get('u_bot_default_zero')?.classification.source).toBe('unknown-bot');
   });
 });
+
+it('不读资料正文也能按 UID 批量复核号码，忽略空号码并保留同 UID 多号码冲突', async () => {
+  createFixture();
+  const sql = fixtureDb(dbPath);
+  sql.exec(`ALTER TABLE profile_info_v6 DROP COLUMN "21000";
+    INSERT INTO profile_info_v6 ("1000","1002") VALUES
+      ('u_repeat',0), ('u_repeat',50005), ('u_repeat',50005),
+      ('u_reused',NULL), ('u_reused',50007), ('u_reused',50006), ('u_empty',NULL);`);
+  expect(await db.botProfileIdentities([])).toEqual(new Map());
+  const found = await db.botProfileIdentities([
+    'u_repeat',
+    'u_reused',
+    'u_empty',
+    ...Array.from({ length: 1200 }, (_, i) => 'u_absent' + i),
+  ]);
+  expect(found).toEqual(
+    new Map([
+      ['u_repeat', { uin: 50005n, identityConflict: false }],
+      ['u_reused', { uin: 50006n, identityConflict: true }],
+    ]),
+  );
+});
+
+it('名录忽略互斥类型，空标记与未知类型不会被补成第三方', async () => {
+  createFixture();
+  const ins = fixtureDb(dbPath).prepare(
+    'INSERT INTO profile_info_v6 ("1000","1002","21000") VALUES (?,?,?)',
+  );
+  const mark = (botMark: object) => extBlob({ ext: { miscFlags: { botMark } } });
+  ins.run('u_empty', 10001n, mark({}));
+  ins.run('u_unknown', 10002n, mark({ botType: 9 }));
+  ins.run('u_outside', 10003n, mark({ botType: 1 }));
+  ins.run('u_conflict', 10004n, mark({ botType: 1 }));
+  ins.run('u_conflict', 10004n, mark({ botType: 2 }));
+  const profiles = new Map((await db.botCandidates()).map((p) => [p.uid, p]));
+  expect(await db.memberNamesByUids(['u_bot_ai'])).toMatchObject([
+    { uid: 'u_bot_ai', uin: 66600000n },
+  ]);
+  expect(profiles.get('u_bot_ai')?.rawBotType).toBe(2);
+  expect(profiles.get('u_empty')?.botMarkPresent).toBe(true);
+  expect(profiles.get('u_empty')?.rawBotType).toBeUndefined();
+  expect(profiles.get('u_unknown')?.rawBotType).toBe(9);
+  expect(profiles.get('u_conflict')?.identityConflict).toBe(true);
+  expect((await db.getProfileByUin(10001n))?.botClassification?.source).toBe('unknown-bot');
+  expect((await db.getProfileByUin(10001n))?.extInfo?.botType).toBeUndefined();
+  const uids = await db.botUids();
+  expect(uids.has('u_outside')).toBe(true);
+  expect(uids.has('u_conflict')).toBe(false);
+});

@@ -45,6 +45,16 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
     useUtils: () => ({ account: { dressup: { getState: { invalidate: async () => {} } } } }),
     account: {
+      refreshProfileDecorations: {
+        useMutation: () => ({
+          isLoading: false,
+          mutateAsync: async () => ({
+            homeDressUpdated: false,
+            vipUpdated: false,
+            homeDressSkipped: false,
+          }),
+        }),
+      },
       dressup: {
         getState: {
           useQuery: () => ({

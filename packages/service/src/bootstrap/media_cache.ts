@@ -17,7 +17,7 @@ import { networkFetch } from '@weq/network';
  */
 
 import { createHash } from 'node:crypto';
-import { readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { readFile, readdir, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { UserConfigService } from './user_config';
 import { networkScope, scopedNetworkAllowed } from '../common/network_scope';
@@ -35,7 +35,9 @@ export type CacheSubdir =
   /** 红包封面 / 弹层图（离线目录里的 URL，静态物料）。 */
   | 'redpack'
   /** 在线状态图标（UnitedConfig 里的静态 URL，按 URL 哈希缓存）。 */
-  | 'onlinestatus';
+  | 'onlinestatus'
+  /** 群荣誉小图标（官方默认 CDN 静态 URL，按 URL 哈希缓存）。 */
+  | 'grouphonor';
 
 /** Bytes + content type for one resolved media resource. */
 export interface MediaBlob {
@@ -135,6 +137,7 @@ const TTL_BY_SUBDIR: Record<CacheSubdir, number> = {
   gift: 30 * DAY_MS,
   redpack: 30 * DAY_MS,
   onlinestatus: 30 * DAY_MS,
+  grouphonor: 30 * DAY_MS,
 };
 
 /** 某个子目录的默认磁盘 TTL（毫秒）；`get` 的显式 `ttl` 参数优先。 */
@@ -181,7 +184,7 @@ export class MediaCacheService {
             ? 'dress'
             : subdir === 'linkpreview'
               ? 'link-preview'
-              : subdir === 'onlinestatus'
+              : subdir === 'onlinestatus' || subdir === 'grouphonor'
                 ? 'emoji'
                 : undefined,
       )
@@ -208,7 +211,7 @@ export class MediaCacheService {
     const existing = this.inFlight.get(cacheKey);
     if (existing) return existing;
 
-    const promise = this.fetchAndStore(url, subdir, effectiveTtl === 0).finally(() => {
+    const promise = this.fetchAndStore(url, subdir).finally(() => {
       this.inFlight.delete(cacheKey);
     });
     this.inFlight.set(cacheKey, promise);
@@ -323,8 +326,9 @@ export class MediaCacheService {
   /**
    * Return cached bytes for `url` if any extension variant exists on disk and
    * is still within TTL. Async (non-blocking) so dozens of concurrent requests
-   * interleave on the event loop. An expired file is deleted so the refetch
-   * below writes a clean entry.
+   * interleave on the event loop. Expired entries are kept on disk until a
+   * fresh upstream fetch succeeds, so offline callers can still fall back via
+   * `getLocal()`.
    */
   private async readFromDisk(
     url: string,
@@ -337,7 +341,6 @@ export class MediaCacheService {
       try {
         const st = await stat(path);
         if (Date.now() - st.mtimeMs > ttl) {
-          await unlink(path).catch(() => {});
           continue;
         }
         const data = await readFile(path);
@@ -355,13 +358,9 @@ export class MediaCacheService {
     return null;
   }
 
-  private async fetchAndStore(
-    url: string,
-    subdir: CacheSubdir,
-    refresh: boolean,
-  ): Promise<MediaBlob> {
+  private async fetchAndStore(url: string, subdir: CacheSubdir): Promise<MediaBlob> {
     const res = await networkFetch(url, {
-      headers: { Referer: '', 'User-Agent': 'Mozilla/5.0' },
+      headers: { Referer: '' },
     });
     if (!res.ok) {
       throw new Error(`media upstream ${res.status} for ${url}`);
@@ -374,14 +373,13 @@ export class MediaCacheService {
 
     const ext = extFor(contentType, url);
     try {
-      await writeFile(`${this.basePath(url, subdir)}.${ext}`, data);
-      // 显式刷新失败时保留旧图；成功后再清理旧格式，避免优先命中旧扩展名。
-      if (refresh)
-        await Promise.all(
-          ['png', 'jpg', 'gif', 'webp']
-            .filter((other) => other !== ext)
-            .map((other) => unlink(`${this.basePath(url, subdir)}.${other}`).catch(() => {})),
-        );
+      await writeFileAtomic(`${this.basePath(url, subdir)}.${ext}`, data);
+      // 回源失败时保留旧图供离线回退；写新图成功后再清理旧扩展名，避免优先命中旧格式。
+      await Promise.all(
+        ['png', 'jpg', 'gif', 'webp']
+          .filter((other) => other !== ext)
+          .map((other) => unlink(`${this.basePath(url, subdir)}.${other}`).catch(() => {})),
+      );
     } catch {
       // A cache-write failure shouldn't fail the request — serve the bytes we
       // already fetched; the next request just re-fetches.

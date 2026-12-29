@@ -8,6 +8,7 @@ import * as timeFormat from '@weq/time';
 import type { RenderElement, ForwardMessage } from '../msg_view';
 import type { ExportedMessage } from './types';
 import { parseArkData } from '../../common/arkCards';
+import { normalizeBotMarkdownElements } from '../../common/bot_markdown';
 import { giftArkDetail, giftArkSummary, resolveGiftArk } from '../../common/giftArk';
 import { grayTipGroupText, grayTipText, grayTipXmlToText } from '../../common/gray_tip_text';
 import {
@@ -123,7 +124,9 @@ export function elementToText(el: RenderElement, depth = 0): string {
 
 /** All elements → concatenated text. `depth` propagates to nested forwards. */
 export function elementsToText(elements: RenderElement[], depth = 0): string {
-  return elements.map((el) => elementToText(el, depth)).join('');
+  return normalizeBotMarkdownElements(elements)
+    .map((el) => elementToText(el, depth))
+    .join('');
 }
 
 /**

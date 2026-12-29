@@ -383,6 +383,7 @@ describe('BotDetectionService 融合识别、跨群核对与过滤排除统计',
     expect(captured!.excludedBotBySource).toEqual({
       'third-party': 1,
       xiaoq: 1,
+      'ai-agent': 0,
       'official-other': 1,
       'unknown-bot': 0,
     });
@@ -522,6 +523,7 @@ describe('BotDetectionService 融合识别、跨群核对与过滤排除统计',
               botBySource: {
                 'third-party': 0,
                 xiaoq: 2,
+                'ai-agent': 0,
                 'official-other': 0,
                 'unknown-bot': 0,
               },
@@ -532,6 +534,7 @@ describe('BotDetectionService 融合识别、跨群核对与过滤排除统计',
               botBySource: {
                 'third-party': 3,
                 xiaoq: 0,
+                'ai-agent': 0,
                 'official-other': 0,
                 'unknown-bot': 1,
               },
@@ -547,6 +550,7 @@ describe('BotDetectionService 融合识别、跨群核对与过滤排除统计',
     expect(data.botBySource).toEqual({
       'third-party': 3,
       xiaoq: 2,
+      'ai-agent': 0,
       'official-other': 0,
       'unknown-bot': 1,
     });
@@ -855,6 +859,7 @@ describe('BotDetectionService 融合识别、跨群核对与过滤排除统计',
     expect(finished.filteringStats?.excludedBotBySource).toEqual({
       'third-party': 1,
       xiaoq: 0,
+      'ai-agent': 0,
       'official-other': 1,
       'unknown-bot': 0,
     });

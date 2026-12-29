@@ -87,10 +87,29 @@ export function MessageGapDivider({
   );
 }
 
-export function MessageLoadFailure({ children }: { children: string }) {
+export function MessageLoadFailure({
+  children,
+  onRetry,
+}: {
+  children: string;
+  onRetry?: () => void;
+}) {
   return (
-    <div className="weq-graytip-band weq-message-load-failure" role="status">
+    <div
+      className={cn('weq-graytip-band weq-message-load-failure', onRetry && 'is-retryable')}
+      role="status"
+    >
       <span className="weq-graytip-band-hint">{children}</span>
+      {onRetry ? (
+        <button
+          type="button"
+          className="weq-graytip-band-hint weq-gap-band-button"
+          aria-label="重试加载聊天记录"
+          onClick={onRetry}
+        >
+          重试
+        </button>
+      ) : null}
     </div>
   );
 }

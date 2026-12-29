@@ -53,6 +53,7 @@ import { chatStickerMd5 } from '../shared/chat_sticker';
 import { ManagedDownload } from '@weq/service/managed-download';
 import { flashCoverResponse } from './flash_cover';
 import { avatarResponse } from './avatar_response';
+import { serveCachedRemoteMedia } from './cdn_media_protocol';
 import { aiImageAssetPath } from './ai_images';
 import { viewerMedia } from './export_viewer';
 import { fileResponse as streamFile, mediaDownloadName, mimeOf } from './file_response';
@@ -230,8 +231,8 @@ export async function resolveVoiceSilk(
 /**
  * Find the video / file / ptt element a chat media URL refers to by re-reading
  * its raw message. Returns the element plus the conversation kind so callers
- * can branch group vs c2c. Matches by fileToken when a message carries several
- * of the same kind; else the first one of that kind.
+ * can branch group vs c2c. Only legacy callers without a token may select
+ * the first matching element. Cover requests must match the cover itself.
  *
  * `fwdMsgId` marks a merged-forward sub-message: its snapshot lives only in the
  * carrying message's 40900 cache (never in our own msg tables), so `msgId` is
@@ -247,12 +248,14 @@ export async function findMediaElement(
   fwdKind?: ForwardCacheKind,
   fwdResId?: string,
   fileName?: string,
+  videoPart?: 'original' | 'cover',
 ): Promise<{ element: MediaElement; conv: 'group' | 'c2c' | null } | null> {
   mediaBinding.getStore()?.();
   const services = getAppContext().services;
   if (!services) return null;
   const matchesToken = (el: { fileToken?: string; videoToken?: string }): boolean =>
-    el.fileToken === token || (kind === 'video' && el.videoToken === token);
+    (videoPart !== 'cover' && el.fileToken === token) ||
+    (videoPart !== 'original' && kind === 'video' && el.videoToken === token);
   if (fwdMsgId || fwdKind || fwdResId) {
     if (/^[1-9]\d{0,19}$/.test(msgId) && (token || /^\d{1,20}$/.test(fwdMsgId))) {
       const el = (await services.msgs
@@ -262,6 +265,7 @@ export async function findMediaElement(
           /^\d{1,20}$/.test(fwdMsgId) ? BigInt(fwdMsgId) : 0n,
           kind,
           token,
+          videoPart,
         )
         .catch(() => null)) as MediaElement | null;
       mediaBinding.getStore()?.();
@@ -270,9 +274,9 @@ export async function findMediaElement(
     }
     const cached =
       fwdResId && token
-        ? services.forwardMsgs.getFetchedMedia(fwdResId, fwdMsgId, kind, token)
+        ? services.forwardMsgs.getFetchedMedia(fwdResId, fwdMsgId, kind, token, videoPart)
         : undefined;
-    return cached ? { element: cached, conv: null } : null;
+    return cached && matchesToken(cached) ? { element: cached, conv: null } : null;
   }
   if (!msgId) return null;
   let raw: Awaited<ReturnType<typeof services.msgs.getRawElements>>;
@@ -284,17 +288,14 @@ export async function findMediaElement(
   if (!raw) {
     // 缺失消息弹窗拉到的漫游消息不在本地 msg 表（getRawElements 查不到），
     // 回退到漫游缓存按 msgId 定位媒体元素。
-    return services.gapHistory.findMediaElement(msgId, kind, token);
+    return services.gapHistory.findMediaElement(msgId, kind, token, videoPart);
   }
-  const matches = raw.elements.filter(
+  const el = raw.elements.find(
     (e) =>
       (e.kind === kind || (kind === 'video' && e.kind === 'bubbleVideo')) &&
-      (fileName === undefined || (e as { fileName?: string }).fileName === fileName),
+      (fileName === undefined || (e as { fileName?: string }).fileName === fileName) &&
+      (!token || matchesToken(e as { fileToken?: string; videoToken?: string })),
   );
-  const el =
-    matches.find((e) =>
-      matchesToken(e as unknown as { fileToken?: string; videoToken?: string }),
-    ) ?? matches[0];
   if (!el) return null;
   return { element: el as unknown as MediaElement, conv: raw.kind };
 }
@@ -731,7 +732,11 @@ async function albumRemoteResponse(
  * 磁盘缓存;名片视频(mp4,实测 2.4MB)体积大且要支持 range 播放,单独落到 media/dress 下
  * 再按文件流回 —— 走 avatarCache 会把整段读进内存,不划算。
  */
-async function dressRemoteResponse(src: string, theme: string | null): Promise<Response> {
+async function dressRemoteResponse(
+  src: string,
+  theme: string | null,
+  request: Request,
+): Promise<Response> {
   if (!/^https:\/\//i.test(src)) return notFound('dress asset needs https url');
   const url = new URL(src);
   const host = url.hostname.toLowerCase();
@@ -760,15 +765,13 @@ async function dressRemoteResponse(src: string, theme: string | null): Promise<R
   // Content-Type 是 application/octet-stream,但内容就是 PNG,浏览器按魔数认,不影响渲染。
   const cache = getAppContext().bootstrap?.avatarCache;
   if (!cache) return notFound('dress cache unavailable');
-  try {
-    const blob = await cache.get(src, 'dress');
-    return new Response(new Uint8Array(blob.data), {
-      status: 200,
-      headers: { 'Content-Type': blob.contentType, 'Cache-Control': 'public, max-age=86400' },
-    });
-  } catch {
-    return notFound('dress asset fetch failed');
-  }
+  const response = await serveCachedRemoteMedia(request, {
+    cache,
+    url: src,
+    subdir: 'dress',
+    resource: 'dress',
+  });
+  return response ?? notFound('dress asset fetch failed');
 }
 
 /**
@@ -777,7 +780,7 @@ async function dressRemoteResponse(src: string, theme: string | null): Promise<R
  * 与 dress 同款思路:渲染进程不直连 CDN,主进程代取 + 落盘,只放行 qqshow 域名。
  * 图片地址可能不变，磁盘有效期跟随 QQ 秀设置，浏览器每次加载需重新验证。
  */
-async function qqshowRemoteResponse(src: string): Promise<Response> {
+async function qqshowRemoteResponse(src: string, request: Request): Promise<Response> {
   if (!/^https:\/\//i.test(src)) return notFound('qqshow asset needs https url');
   const host = new URL(src).hostname.toLowerCase();
   const allowed =
@@ -788,25 +791,16 @@ async function qqshowRemoteResponse(src: string): Promise<Response> {
   const bootstrap = getAppContext().bootstrap;
   const cache = bootstrap?.avatarCache;
   if (!cache || !bootstrap) return notFound('qqshow cache unavailable');
-  try {
-    const stale = await cache.getLocal(src, 'qqshow');
-    const ttl = bootstrap.userConfig.getSettings().qqShowCacheMinutes * 60_000;
-    const cachedAt = await cache.cachedAt(src, 'qqshow');
-    // 显式刷新不会先删除旧文件，离线时仍能反复回退。
-    const blob =
-      stale && cachedAt !== null && Date.now() - cachedAt < ttl
-        ? stale
-        : await cache.get(src, 'qqshow', 0).catch((error: unknown) => {
-            if (stale) return stale;
-            throw error;
-          });
-    return new Response(new Uint8Array(blob.data), {
-      status: 200,
-      headers: { 'Content-Type': blob.contentType, 'Cache-Control': 'no-cache' },
-    });
-  } catch {
-    return notFound('qqshow asset fetch failed');
-  }
+  const response = await serveCachedRemoteMedia(request, {
+    cache,
+    url: src,
+    subdir: 'qqshow',
+    resource: 'dress',
+    ttl: bootstrap.userConfig.getSettings().qqShowCacheMinutes * 60_000,
+    staleWhileOffline: true,
+    cacheControl: 'private, no-cache',
+  });
+  return response ?? notFound('qqshow asset fetch failed');
 }
 
 /**
@@ -816,7 +810,7 @@ async function qqshowRemoteResponse(src: string): Promise<Response> {
  * 于是不用为礼物再放开一片 CSP,滚回去的卡片也不用重新拉。只放行 `*.gtimg.cn`,
  * 不能拿它当任意 URL 的代理。
  */
-async function giftRemoteResponse(src: string): Promise<Response> {
+async function giftRemoteResponse(src: string, request: Request): Promise<Response> {
   if (!/^https:\/\//i.test(src)) return notFound('gift asset needs https url');
   const host = new URL(src).hostname.toLowerCase();
   if (host !== 'gtimg.cn' && !host.endsWith('.gtimg.cn')) {
@@ -824,15 +818,13 @@ async function giftRemoteResponse(src: string): Promise<Response> {
   }
   const cache = getAppContext().bootstrap?.avatarCache;
   if (!cache) return notFound('gift cache unavailable');
-  try {
-    const blob = await cache.get(src, 'gift');
-    return new Response(new Uint8Array(blob.data), {
-      status: 200,
-      headers: { 'Content-Type': blob.contentType, 'Cache-Control': 'public, max-age=86400' },
-    });
-  } catch {
-    return notFound('gift asset fetch failed');
-  }
+  const response = await serveCachedRemoteMedia(request, {
+    cache,
+    url: src,
+    subdir: 'gift',
+    resource: 'dress',
+  });
+  return response ?? notFound('gift asset fetch failed');
 }
 
 /**
@@ -1224,7 +1216,7 @@ async function routeMediaRequest(
     // 装扮资源只依赖 bootstrap 的缓存,不需要打开的账号 —— 放在 services 断言之前。
     if (kind === 'dress') {
       try {
-        return await dressRemoteResponse(q.get('src') ?? '', q.get('theme'));
+        return await dressRemoteResponse(q.get('src') ?? '', q.get('theme'), request);
       } catch (e) {
         console.error('[media] dress failed:', e);
         return new Response('media error', { status: 500 });
@@ -1238,7 +1230,7 @@ async function routeMediaRequest(
           const { giftAnimationResponse } = await import('./gift_animation');
           return await giftAnimationResponse(q.get('src') ?? '', request.signal);
         }
-        return await giftRemoteResponse(q.get('src') ?? '');
+        return await giftRemoteResponse(q.get('src') ?? '', request);
       } catch (e) {
         console.error('[media] gift failed:', e);
         return new Response('media error', { status: 500 });
@@ -1248,7 +1240,7 @@ async function routeMediaRequest(
     // QQ 秀形象图:同装扮一样只放行 qqshow CDN,主进程代取 + 落盘缓存。
     if (kind === 'qqshow') {
       try {
-        return await qqshowRemoteResponse(q.get('src') ?? '');
+        return await qqshowRemoteResponse(q.get('src') ?? '', request);
       } catch (e) {
         console.error('[media] qqshow failed:', e);
         return new Response('media error', { status: 500 });
@@ -1306,17 +1298,13 @@ async function routeMediaRequest(
       for (const resolve of attempts) {
         const src = await resolve();
         if (!src) continue;
-        try {
-          const blob = await cache.get(src);
-          // 防御：空字节的缓存条目绝不能当 200 空响应返回（会变成一张破图）。
-          if (blob.data.length === 0) continue;
-          return new Response(new Uint8Array(blob.data), {
-            status: 200,
-            headers: { 'Content-Type': blob.contentType, 'Cache-Control': 'public, max-age=86400' },
-          });
-        } catch {
-          /* 这一档没有 → 试下一档 */
-        }
+        const response = await serveCachedRemoteMedia(request, {
+          cache,
+          url: src,
+          subdir: 'redpack',
+          resource: 'dress',
+        });
+        if (response) return response;
       }
       return notFound('redbag skin fetch failed');
     }
@@ -1489,14 +1477,6 @@ async function routeMediaRequest(
           // originals, so it's intentionally not attempted).
           if (!attachment && wantThumb) {
             const cover = q.get('cover');
-            // 独立封面名优先，旧消息仍按视频同名缩略图匹配。只查当前账号的 Video/Thumb。
-            for (const candidate of new Set([cover, name])) {
-              if (!candidate) continue;
-              const { thumb } = await services.fileSearch.findFile(tMs, candidate, 'video');
-              mediaBinding.getStore()?.();
-              if (thumb) return fileResponse(thumb);
-            }
-            if (!token) return notFound('video cover not found');
             const coverMsgId = q.get('msgId') ?? '';
             const coverConv = q.get('conv') ?? '';
             const coverPeerUid = q.get('peerUid') ?? '';
@@ -1516,6 +1496,40 @@ async function routeMediaRequest(
                 throw new Error('账号数据源已切换');
             };
             checkCover();
+            // 有消息定位和明确封面标识时，先确认它们属于同一元素。不能先按文件名
+            // 命中另一段视频，也不能把本片的 fileToken 当作封面的 videoToken。
+            const scopedCover =
+              token && (coverMsgId || coverFwdMsgId || coverFwdKind || coverFwdResId);
+            const found = scopedCover
+              ? await findMediaElement(
+                  coverMsgId,
+                  'video',
+                  token,
+                  coverFwdMsgId,
+                  coverFwdKind,
+                  coverFwdResId,
+                  undefined,
+                  'cover',
+                )
+              : null;
+            checkCover();
+            if (scopedCover && found?.element.videoToken !== token)
+              return notFound('video cover not found');
+            const digest = found?.element.channelParams;
+            const coverHash =
+              digest instanceof Uint8Array && digest.length === 16
+                ? Buffer.from(digest).toString('hex')
+                : undefined;
+            const names = found
+              ? [found.element.coverFileName, coverHash, found.element.fileName]
+              : [cover, name];
+            for (const candidate of new Set(names)) {
+              if (!candidate) continue;
+              const { thumb } = await services.fileSearch.findFile(tMs, candidate, 'video');
+              checkCover();
+              if (thumb) return fileResponse(thumb);
+            }
+            if (!token) return notFound('video cover not found');
             const boot = getAppContext().bootstrap;
             if (!boot) return notFound('video cover cache unavailable');
             const coverCacheDir = join(boot.userConfig.cacheDir('media'), 'video-cover');
@@ -1527,17 +1541,6 @@ async function routeMediaRequest(
             }
             // 封面不是独立文件，而是视频 NTV2 富媒体记录的 files[1] 子文件：
             // 用 videoToken 走与原片同一组 OIDB 命令，节点 subType=100 / type=1。
-            const found = coverMsgId
-              ? await findMediaElement(
-                  coverMsgId,
-                  'video',
-                  token,
-                  coverFwdMsgId,
-                  coverFwdKind,
-                  coverFwdResId,
-                )
-              : null;
-            checkCover();
             const element =
               found?.element ??
               ({ kind: 'video', fileToken: '', videoToken: token } as MediaElement);
@@ -1767,6 +1770,8 @@ async function routeMediaRequest(
               fwdMsgId,
               fwdKind,
               fwdResId,
+              undefined,
+              'original',
             );
             checkAccount();
             if (!found || found.element.fileToken !== token) return null;
@@ -2066,6 +2071,17 @@ async function routeMediaRequest(
               bucket === '' && variant === 'ori'
                 ? services.emoji.resolveCachedFavorite(file)
                 : null;
+            return path ? serve(path) : notFound('favorite emoji not found');
+          }
+          if (scope === 'favorite-remote') {
+            if (bucket !== '' || variant !== 'ori' || !/^[0-9a-f]{32}$/i.test(file)) {
+              return notFound('favorite emoji not found');
+            }
+            const path =
+              services.emoji.resolveCachedFavoriteByHash(file) ??
+              (await services.emoji.ensureFavoriteEmojiCachedByHash(file, request.signal));
+            mediaBinding.getStore()?.();
+            if (getAppContext().services !== services) return notFound('favorite emoji not found');
             return path ? serve(path) : notFound('favorite emoji not found');
           }
           if (scope !== 'recv' && scope !== 'personal') {

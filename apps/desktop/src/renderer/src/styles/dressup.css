@@ -21,38 +21,58 @@
 
 /* ===== 头部：标题 + 类别切换 ===== */
 .weq-dress-head {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 14px 16px 12px;
+  min-height: 64px;
+  gap: 12px;
+  padding: 10px 20px;
   border-bottom: 1px solid var(--weq-border-subtle);
 }
 
 .weq-dress-title-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  color: var(--weq-accent-effective);
+  gap: 10px;
+  color: var(--weq-fg-primary);
   flex: none;
+}
+
+.weq-dress-title-row > svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--weq-page-accent-ink, var(--weq-accent-effective));
 }
 
 .weq-dress-title-row h2 {
   margin: 0;
   color: inherit;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
+  line-height: 22px;
+  white-space: nowrap;
 }
 
 .weq-dress-kinds {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 4px;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.weq-dress-kinds::-webkit-scrollbar {
+  display: none;
 }
 
 .weq-dress-kind {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 5px;
   padding: 5px 11px;
   border: 1px solid transparent;
@@ -60,6 +80,7 @@
   background: transparent;
   color: var(--weq-fg-secondary);
   font-size: 13px;
+  white-space: nowrap;
   cursor: pointer;
   transition:
     background 0.15s,
@@ -130,12 +151,22 @@
 
 .weq-workspace-page .weq-dress-head,
 .weq-workspace-page .weq-dress-kinds {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   min-width: 0;
 }
 
 .weq-workspace-page .weq-dress-kinds {
-  flex: 1 1 100%;
+  flex: 0 1 auto;
+}
+
+@media (max-width: 650px) {
+  .weq-workspace-page .weq-dress-head {
+    flex-wrap: wrap;
+  }
+
+  .weq-workspace-page .weq-dress-kinds {
+    flex: 1 1 100%;
+  }
 }
 
 .weq-dress-panel {
@@ -268,10 +299,22 @@
 
 .weq-dress-usage-heading {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 14px;
+}
+
+.weq-dress-usage-heading-text {
+  display: flex;
   align-items: baseline;
   flex-wrap: wrap;
   gap: 4px 12px;
-  margin-bottom: 14px;
+}
+
+.weq-dress-usage-sync {
+  flex-shrink: 0;
 }
 
 .weq-dress-usage-heading h3,

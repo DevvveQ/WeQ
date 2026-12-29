@@ -73,6 +73,27 @@ it('私聊与群聊系统通知分别服从事件表，不再由旧总开关覆�
   expect(f.notify.mock.calls[0]?.[2]).toMatchObject({ kind: 'group', conv: '20001' });
 });
 const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' };
+it('群成员特别关注只用于群聊，并独立检查通知渠道', async () => {
+  const api = createMessageNotificationsRouter(() => {}).createCaller({});
+  f.policy = normalizeNotificationEvents({ specialCare: { system: false } });
+  const message = {
+    ...binding,
+    messageId: 'focus-100',
+    conv: '12345',
+    seq: '100',
+    title: '群成员特别关注',
+    body: '正文',
+    private: false,
+    reasons: ['groupMemberFocus' as const],
+  };
+  expect(await api.notify({ ...message, kind: 'c2c' })).toBe(false);
+  expect(await api.notify({ ...message, kind: 'group' })).toBe(true);
+  f.policy.groupMemberFocus.system = false;
+  expect(await api.notify({ ...message, kind: 'group', seq: '101', messageId: 'focus-101' })).toBe(
+    false,
+  );
+  expect(f.notify).toHaveBeenCalledOnce();
+});
 it('输入状态与戳一戳均受统一通知开关约束，无序号与群聊共号戳一戳均可正常提交', async () => {
   f.policy = normalizeNotificationEvents(undefined);
   f.policy.directMessage.system = false;
@@ -83,14 +104,14 @@ it('输入状态与戳一戳均受统一通知开关约束，无序号与群聊�
     ...binding,
     messageId: 'input:peer:6000',
     inputStatus: true,
-    reasons: ['inputStatus' as const],
+    reasons: ['inputStatus'],
     kind: 'c2c',
     conv: 'peer',
     seq: '',
     title: '输入状态',
     body: '测试联系人正在输入中',
     private: false,
-  };
+  } satisfies Parameters<typeof api.notify>[0];
   expect(await api.notify(inputNotice)).toBe(false);
   f.policy.inputStatus.system = true;
   expect(await api.notify(inputNotice)).toBe(true);
@@ -271,4 +292,41 @@ it('会话摘要更新跳过群消息一次性去重，普通按序号的群提�
   expect(await api.notify({ ...normal, messageId: 'normal:701' })).toBe(true);
   expect(await api.notify({ ...normal, messageId: 'normal:701b' })).toBe(true);
   expect(f.notify).toHaveBeenCalledTimes(3);
+});
+
+it('摘要替换必须带同一来源和会话的系统键，不能伪装成首次提醒', async () => {
+  const api = createMessageNotificationsRouter(() => {}).createCaller({});
+  f.policy = normalizeNotificationEvents(undefined);
+  const revision = {
+    ...binding,
+    messageId: 'digest:g:701:701:1:mentionMe',
+    replaceDigestId: 'digest:g:701:702:2:mentionMe',
+    skipGroupClaim: true,
+    dismissKey: JSON.stringify(['message-digest', 'system', 'fixture', 'group', '20001']),
+    kind: 'group' as const,
+    conv: '20001',
+    seq: '701',
+    title: '@你',
+    body: '独立提醒',
+    private: false,
+    reasons: ['mentionMe' as const],
+  };
+  for (const change of [
+    { expectedAccountConfigId: 'archive' },
+    { conv: '20002' },
+    { skipGroupClaim: false },
+    { dismissKey: undefined },
+    { messageId: 'non-digest' },
+    { replaceDigestId: 'non-digest' },
+    { replaceDigestId: revision.messageId },
+  ]) {
+    await expect(api.notify({ ...revision, ...change })).rejects.toThrow();
+  }
+  expect(f.notify).not.toHaveBeenCalled();
+  expect(await api.notify(revision)).toBe(true);
+  expect(f.notify.mock.calls[0]![3]).toMatchObject({
+    messageDigest: { id: revision.messageId, replaces: revision.replaceDigestId },
+    account: binding,
+    key: revision.dismissKey,
+  });
 });

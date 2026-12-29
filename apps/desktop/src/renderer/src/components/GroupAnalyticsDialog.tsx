@@ -16,6 +16,7 @@
  * 用同一个组件把卡片重新渲染（840px 长图口径）并拍下来 —— 屏幕上全程零变化。
  * 导出窗口里靠 `exportMode` + `initialData` 复用这里（见 ./export/main.tsx）。
  */
+import { GroupBotFilterSummary } from './GroupBotFilterSummary';
 import { NumericText } from './NumericText';
 import { EmptyState } from './EmptyState';
 import {
@@ -78,6 +79,7 @@ interface RankingItem {
 }
 
 interface StatsReport {
+  botFilter?: import('@weq/service').GroupStatsReport['botFilter'];
   totals: {
     totalMessages: number;
     speakerCount: number;
@@ -443,6 +445,8 @@ export function GroupAnalyticsDialog({
           </div>
         </div>
       ) : null}
+
+      {report?.botFilter ? <GroupBotFilterSummary summary={report.botFilter} /> : null}
 
       {/* 入群批次（3 小时内挤够人算一批） */}
       <section className="ga-ov-section">

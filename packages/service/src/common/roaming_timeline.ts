@@ -56,9 +56,42 @@ export function timelineMessageIdentity(row: TimelineRow): string | null {
     : null;
 }
 
+// 同一个 32 位随机数在本地和协议中可能分别按有符号、无符号整数保存。
+function groupRandom(value: string) {
+  if (!value.startsWith('-')) return value;
+  const number = Number(value);
+  return Number.isInteger(number) && number >= -0x80000000 && number < 0
+    ? String(number + 0x100000000)
+    : value;
+}
+
+function copyIdentity(kind: 'c2c' | 'group', row: TimelineRow) {
+  const random = row.msgRandom;
+  return kind === 'group' && random?.startsWith('-') && row.senderUid
+    ? `${row.msgSeq}:${groupRandom(random)}:${row.senderUid}`
+    : timelineMessageIdentity(row);
+}
+
+/** 漫游的 ID 可能是客户端随机数，不能覆盖另一群序号或另一发送者的本地记录。 */
+function compatibleGroupCopy(local: TimelineRow, cached: TimelineRow): boolean {
+  if (local.msgSeq !== cached.msgSeq) return false;
+  // 群撤回占位行的发送者可能为空或群号，只有两端均提供个人 UID 时才可判定冲突。
+  if (
+    local.senderUid &&
+    cached.senderUid &&
+    local.senderUid !== cached.senderUid &&
+    !/^\d/.test(local.senderUid) &&
+    !/^\d/.test(cached.senderUid)
+  )
+    return false;
+  const a = local.msgRandom;
+  const b = cached.msgRandom;
+  return !a || !b || a === '0' || b === '0' || groupRandom(a) === groupRandom(b);
+}
+
 export function verifiedTimelineIdentity(kind: 'c2c' | 'group', row: TimelineRow): string | null {
   return (kind === 'group' || row.ntSeqVerified === true) && timelineSeq(row.msgSeq) !== null
-    ? timelineMessageIdentity(row)
+    ? copyIdentity(kind, row)
     : null;
 }
 
@@ -169,20 +202,32 @@ function mergeTimelineDeviceSource<D extends object>(
   return (merged as D | null) ?? existing;
 }
 
-/** 同身份撤回副本优先显示原文，普通缓存补齐缺口，并保留同序号的其他灰条。 */
-export function mergeRoamingTimeline<T extends TimelineRow>(
+export interface RoamingTimelineMergeOptions {
+  descending?: boolean;
+  limit?: number;
+  min?: bigint;
+  max?: bigint;
+  allowZeroSeq?: boolean;
+}
+
+export interface RoamingTimelineMergeResult<T extends TimelineRow> {
+  rows: T[];
+  /** 与已有本地行重复而被去重的漫游副本；有多个相符本地行时 `local` 为 `null`。 */
+  duplicates: Array<{ local: T | null; cached: T }>;
+  /** 被防撤回原文接替的本地行与最终采用的副本。 */
+  replacements: Array<{ local: T; cached: T }>;
+}
+
+/** 同身份撤回副本优先显示原文，普通缓存补齐缺口，并返回纯结构的去重与替换明细。 */
+export function mergeRoamingTimelineWithReport<T extends TimelineRow>(
   kind: 'c2c' | 'group',
   local: T[],
   cached: T[],
-  options: {
-    descending?: boolean;
-    limit?: number;
-    min?: bigint;
-    max?: bigint;
-    allowZeroSeq?: boolean;
-  } = {},
-): T[] {
-  const identity = timelineMessageIdentity;
+  options: RoamingTimelineMergeOptions = {},
+): RoamingTimelineMergeResult<T> {
+  const duplicates: Array<{ local: T | null; cached: T }> = [];
+  const replacements: Array<{ local: T; cached: T }> = [];
+  const identity = (row: T) => copyIdentity(kind, row);
   const recordKey = (row: T) => `${row.msgSeq}:${row.msgId}`;
   const allCached = [...local.filter((row) => row.source === 'roaming'), ...cached];
   const recalled = allCached.filter((row) => {
@@ -196,7 +241,7 @@ export function mergeRoamingTimeline<T extends TimelineRow>(
     );
   });
   const retained = recalled.filter((row) => row.recall?.retained);
-  const sentCopies = new Set<T>();
+  const sentCopies = new Map<T, T>();
   const retainedFromWeq = new Set<string>();
   if (retained.length) {
     // 防撤回存档用 QQ 记录 ID，WeQ 发送缓存可能用 random 作 ID。
@@ -216,20 +261,44 @@ export function mergeRoamingTimeline<T extends TimelineRow>(
       const match =
         (key && retainedByIdentity.get(key)) || matchUniqueBody(row, sentBodies, retainedBodies);
       if (!match) continue;
-      sentCopies.add(row);
+      sentCopies.set(row, match);
       retainedFromWeq.add(recordKey(match));
     }
   }
   const cachedRows = sentCopies.size ? allCached.filter((row) => !sentCopies.has(row)) : allCached;
   const protectedRows = sentCopies.size ? recalled.filter((row) => !sentCopies.has(row)) : recalled;
-  const protectedIds = new Set([...protectedRows, ...sentCopies].map(recordKey));
-  const protectedKeys = new Set([...protectedRows, ...sentCopies].map(identity).filter(Boolean));
-  let result = local.filter(
-    (row) =>
-      row.source !== 'roaming' &&
-      !protectedKeys.has(identity(row)) &&
-      !protectedIds.has(recordKey(row)),
-  );
+  const protectedIds = new Map<string, T>();
+  const protectedKeys = new Map<string | null, T>();
+  for (const row of [...protectedRows, ...sentCopies.keys()]) {
+    protectedIds.set(recordKey(row), row);
+    const key = identity(row);
+    if (key) protectedKeys.set(key, row);
+  }
+  // 本地同一序号、发送者和随机数有多条时，防撤回副本只能覆盖其中记录号相符的一条。
+  if (kind === 'group' && protectedKeys.size) {
+    const seen = new Set<string>();
+    for (const row of local) {
+      if (row.source === 'roaming') continue;
+      const key = identity(row);
+      if (!key || !protectedKeys.has(key)) continue;
+      if (seen.has(key)) protectedKeys.delete(key);
+      else seen.add(key);
+    }
+  }
+  function keepLocal(row: T, copy: T | undefined) {
+    if (!copy) return true;
+    replacements.push({ local: row, cached: sentCopies.get(copy) ?? copy });
+    return false;
+  }
+  let result = local.filter((row) => {
+    if (row.source === 'roaming') return false;
+    const byId = protectedIds.get(recordKey(row));
+    const copy =
+      byId && (kind !== 'group' || compatibleGroupCopy(row, byId))
+        ? byId
+        : protectedKeys.get(identity(row));
+    return keepLocal(row, copy);
+  });
   if (protectedRows.length && result.length) {
     const protectedSeqs = new Set(protectedRows.map((row) => row.msgSeq));
     const localBodies = uniqueBodies(
@@ -237,11 +306,46 @@ export function mergeRoamingTimeline<T extends TimelineRow>(
       protectedSeqs,
     );
     const protectedBodies = uniqueBodies(protectedRows, protectedSeqs);
-    result = result.filter((row) => !matchUniqueBody(row, localBodies, protectedBodies));
+    result = result.filter((row) => {
+      const copy = matchUniqueBody(row, localBodies, protectedBodies);
+      if (copy && kind === 'group' && !compatibleGroupCopy(row, copy)) return true;
+      return keepLocal(row, copy);
+    });
   }
-  const localSeqs = new Set(result.map((row) => row.msgSeq));
-  const localIds = new Set(result.map((row) => row.msgId));
-  const localIdentities = new Set(result.map(identity).filter(Boolean));
+  const localSeqs = new Map<string, T | null>();
+  const localIds = new Map<string, T>();
+  const localIdentities = new Map<string, T | null>();
+  const legacy = cachedRows.some((row) => !row.sourceFormat);
+  function indexUnique(index: Map<string, T | null>, key: string, row: T) {
+    if (!index.has(key)) index.set(key, row);
+    else if (kind === 'group' && index.get(key)?.msgId !== row.msgId) index.set(key, null);
+  }
+  for (const row of result) {
+    localIds.set(row.msgId, row);
+    const key = identity(row);
+    if (key) indexUnique(localIdentities, key, row);
+    if (!legacy) continue;
+    // 旧缓存只能按序号接替，同序号多条时先按发送者消歧，不能借走别人的标记。
+    indexUnique(localSeqs, row.msgSeq, row);
+    if (kind === 'group' && row.senderUid)
+      indexUnique(localSeqs, `${row.msgSeq}:${row.senderUid}`, row);
+  }
+  function localCopy(row: T, key: string | null) {
+    const match = row.sourceFormat === 'protocol' && key ? localIdentities.get(key) : undefined;
+    if (match) return match;
+    const byId = localIds.get(row.msgId);
+    if (byId && (kind === 'group' ? compatibleGroupCopy(byId, row) : row.sourceFormat)) return byId;
+    if (row.sourceFormat) return match;
+    const senderKey = `${row.msgSeq}:${row.senderUid}`;
+    const bySeq = localSeqs.has(senderKey) ? localSeqs.get(senderKey) : localSeqs.get(row.msgSeq);
+    if (
+      bySeq === null &&
+      (!row.senderUid || localSeqs.has(senderKey)) &&
+      (!row.msgRandom || row.msgRandom === '0')
+    )
+      return null;
+    if (bySeq && (kind !== 'group' || compatibleGroupCopy(bySeq, row))) return bySeq;
+  }
   const localVoices = new Set(result.map(sentVoiceIdentity).filter(Boolean));
   const localFileTokens = new Set(
     result
@@ -327,7 +431,7 @@ export function mergeRoamingTimeline<T extends TimelineRow>(
   if (sentIdentities.size || sentVoiceIdentities.size || sentFileIdentities.size) {
     result = result.map((row) => {
       if (row.localSent || timelineSeq(row.msgSeq) === null) return row;
-      const rowKey = timelineMessageIdentity(row);
+      const rowKey = identity(row);
       const voiceKey = sentVoiceIdentity(row);
       const token =
         sentFileIdentities.size > 0 || sentFileDeviceSources.size > 0 ? singleFileToken(row) : null;
@@ -358,21 +462,25 @@ export function mergeRoamingTimeline<T extends TimelineRow>(
       (row.livePush && key !== null && historyIdentities.has(key)) ||
       (kind === 'c2c' && row.ntSeqVerified !== true) ||
       (options.min !== undefined && seq < options.min) ||
-      (options.max !== undefined && seq > options.max) ||
-      (!row.recall &&
-        (row.sourceFormat
-          ? localIds.has(row.msgId) ||
-            (row.sourceFormat === 'protocol' &&
-              (localIdentities.has(key) ||
-                (fileToken !== null && localFileTokens.has(fileToken)) ||
-                (row.localSent && localVoices.has(sentVoiceIdentity(row)))))
-          : localSeqs.has(row.msgSeq) ||
-            nativeRandoms.has(
-              `${row.msgSeq}:${row.msgRandom || row.msgId}:${row.senderUid ?? ''}`,
-            ))) ||
-      added.has(addedKey)
+      (options.max !== undefined && seq > options.max)
     )
       continue;
+    if (!row.recall) {
+      const match = localCopy(row, key);
+      if (match !== undefined) {
+        duplicates.push({ local: match, cached: row });
+        continue;
+      }
+      if (
+        (row.sourceFormat === 'protocol' &&
+          ((fileToken !== null && localFileTokens.has(fileToken)) ||
+            (row.localSent && localVoices.has(sentVoiceIdentity(row))))) ||
+        (!row.sourceFormat &&
+          nativeRandoms.has(`${row.msgSeq}:${row.msgRandom || row.msgId}:${row.senderUid ?? ''}`))
+      )
+        continue;
+    }
+    if (added.has(addedKey)) continue;
     added.add(addedKey);
     const voiceKey =
       sentVoiceDeviceSources.size > 0 || sentVoiceIdentities.size > 0
@@ -407,5 +515,19 @@ export function mergeRoamingTimeline<T extends TimelineRow>(
     const order = compareMessageOrder(a, b);
     return options.descending ? -order : order;
   });
-  return options.limit === undefined ? result : result.slice(0, options.limit);
+  return {
+    rows: options.limit === undefined ? result : result.slice(0, options.limit),
+    duplicates,
+    replacements,
+  };
+}
+
+/** 同身份撤回副本优先显示原文，普通缓存补齐缺口，并保留同序号的其他灰条。 */
+export function mergeRoamingTimeline<T extends TimelineRow>(
+  kind: 'c2c' | 'group',
+  local: T[],
+  cached: T[],
+  options: RoamingTimelineMergeOptions = {},
+): T[] {
+  return mergeRoamingTimelineWithReport(kind, local, cached, options).rows;
 }

@@ -165,6 +165,7 @@ export function AppRail({
       aria-label={APP_NAVIGATION.settings.label}
       aria-description={settingsBadge?.description}
       onPointerEnter={() => preloadWorkspace(APP_NAVIGATION.settings.workspace)}
+      onPointerDown={() => preloadWorkspace(APP_NAVIGATION.settings.workspace)}
       onFocus={() => preloadWorkspace(APP_NAVIGATION.settings.workspace)}
       onClick={() => {
         setProfileOpen(false);
@@ -295,6 +296,9 @@ export function AppRail({
                 aria-label={label}
                 aria-current={activeView === id ? 'page' : undefined}
                 onPointerEnter={() => {
+                  if (workspace) preloadWorkspace(workspace);
+                }}
+                onPointerDown={() => {
                   if (workspace) preloadWorkspace(workspace);
                 }}
                 onFocus={() => {

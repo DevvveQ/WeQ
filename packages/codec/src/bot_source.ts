@@ -1,3 +1,5 @@
+import type { MessageBotType } from './client_cluster';
+
 /**
  * 统一的、可解释的 QQ 机器人来源分类器。
  *
@@ -8,6 +10,7 @@
  *
  * - `third-party`：第三方机器人
  * - `xiaoq`：小Q（QQ 官方 AI）
+ * - `ai-agent`：AI 智能体（QQ Adelie AI 机器人，29101=2；不含已确认为小Q 的官方号）
  * - `official-other`：其他官方机器人（如 Q群管家 / 小冰）
  * - `unknown-bot`：未知来源机器人（已确认或疑似为机器人，但具体来源未明或存在来源冲突）
  * - `human`：普通用户
@@ -24,10 +27,36 @@
  *    客户端证据，撤回机器人判定并记录冲突。
  */
 
-export type BotSourceKind = 'third-party' | 'xiaoq' | 'official-other' | 'unknown-bot' | 'human';
+export type BotSourceKind =
+  | 'third-party'
+  | 'xiaoq'
+  | 'ai-agent'
+  | 'official-other'
+  | 'unknown-bot'
+  | 'human';
 
 export type ConfirmedBotSourceKind = Exclude<BotSourceKind, 'human'>;
-export type SpecificBotSourceKind = 'third-party' | 'xiaoq' | 'official-other';
+export type SpecificBotSourceKind = 'third-party' | 'xiaoq' | 'ai-agent' | 'official-other';
+export type BotSourceCountMap = Record<ConfirmedBotSourceKind, number>;
+
+/** `group_member3.64022`（`memberTitleId`）官方机器人固定枚举值。 */
+export const OFFICIAL_BOT_TITLE_DISPLAY = 310 as const;
+
+/** 判断 `group_member3.64022` 是否命中官方机器人徽标枚举（310）。 */
+export function isOfficialBotTitleDisplay(titleDisplay?: number | null): boolean {
+  return titleDisplay === OFFICIAL_BOT_TITLE_DISPLAY;
+}
+
+/** 构造全零的 5 键机器人来源计数映射（单源定义，替代各处手写字面量）。 */
+export function createEmptyBotSourceCounts(): BotSourceCountMap {
+  return {
+    'third-party': 0,
+    xiaoq: 0,
+    'ai-agent': 0,
+    'official-other': 0,
+    'unknown-bot': 0,
+  };
+}
 
 export type BotProvenanceLayer = 'profile' | 'uin' | 'group' | 'message-live' | 'message-offline';
 
@@ -104,6 +133,7 @@ export interface BotSourceDisplayMeta {
 export const BOT_SOURCE_META: Readonly<Record<BotSourceKind, BotSourceDisplayMeta>> = {
   'third-party': { label: '第三方机器人', shortLabel: '第三方机器人' },
   xiaoq: { label: '小Q', shortLabel: '小Q' },
+  'ai-agent': { label: 'AI 智能体', shortLabel: 'AI 智能体' },
   'official-other': { label: '其他官方机器人', shortLabel: '官方机器人' },
   'unknown-bot': { label: '未知来源机器人', shortLabel: '未知机器人' },
   human: { label: '普通用户', shortLabel: '普通用户' },
@@ -301,7 +331,12 @@ function isPositiveInt(value?: number | string | null): boolean {
 }
 
 function isSpecificBotSource(source?: ConfirmedBotSourceKind): source is SpecificBotSourceKind {
-  return source === 'third-party' || source === 'xiaoq' || source === 'official-other';
+  return (
+    source === 'third-party' ||
+    source === 'xiaoq' ||
+    source === 'ai-agent' ||
+    source === 'official-other'
+  );
 }
 
 function addCoSourceLink(a: BotEvidenceItem, b: BotEvidenceItem): void {
@@ -415,7 +450,7 @@ function reconcileClassification(
     });
   }
 
-  // ── 来源归并（third-party / xiaoq / official-other / unknown-bot） ──
+  // ── 来源归并（third-party / xiaoq / ai-agent / official-other / unknown-bot） ──
   const strongSpecific = strongBot.filter((item) => isSpecificBotSource(item.impliedSource));
   const weakOrSupportingSpecific = botEvidence.filter(
     (item) => item.strength !== 'strong' && isSpecificBotSource(item.impliedSource),
@@ -438,15 +473,28 @@ function reconcileClassification(
     if (sourceSet.size === 1) {
       return { source: [...sourceSet][0]!, mismatch: false, mismatchSources: [] };
     }
-    // 兼容特例：小Q 本身是官方机器人，若仅与通用群官方机器人徽标 `64022=310` 并存（无 Q群管家固定号或 2854 号段冲突），
-    // 则以更具体的 `xiaoq` 为准，不视为来源冲突。
-    if (sourceSet.size === 2 && sourceSet.has('xiaoq') && sourceSet.has('official-other')) {
-      const nonGenericOfficial = items.some(
-        (item) => item.impliedSource === 'official-other' && item.originGroup !== 'group-title-310',
-      );
-      if (!nonGenericOfficial) {
-        return { source: 'xiaoq', mismatch: false, mismatchSources: [] };
-      }
+    // 兼容特例：
+    // 1) 小Q 本身属于 AI 智能体（29101=2）也是官方机器人（64022=310），与 ai-agent 或仅来自通用
+    //    群官方机器人徽标 `64022=310` 的 official-other 并存时，以更具体的 `xiaoq` 为准，不视为冲突。
+    // 2) AI 智能体（29101=2）仅与通用群官方机器人徽标 `64022=310` 并存（无 Q群管家固定号或 2854 号段冲突）
+    //    时，以更具体的 `ai-agent` 为准，不视为冲突。
+    const hasNonGenericOfficial = items.some(
+      (item) => item.impliedSource === 'official-other' && item.originGroup !== 'group-title-310',
+    );
+    if (
+      sourceSet.has('xiaoq') &&
+      !sourceSet.has('third-party') &&
+      (!sourceSet.has('official-other') || !hasNonGenericOfficial)
+    ) {
+      return { source: 'xiaoq', mismatch: false, mismatchSources: [] };
+    }
+    if (
+      sourceSet.size === 2 &&
+      sourceSet.has('ai-agent') &&
+      sourceSet.has('official-other') &&
+      !hasNonGenericOfficial
+    ) {
+      return { source: 'ai-agent', mismatch: false, mismatchSources: [] };
     }
     return {
       source: 'unknown-bot',
@@ -472,10 +520,41 @@ function reconcileClassification(
       });
     } else {
       resolvedSource = strongPick.source;
+      const strongOnlyGeneric310 =
+        resolvedSource === 'official-other' &&
+        strongSpecific.every((item) => item.originGroup === 'group-title-310');
+      const hasHardWeakConflict = weakOrSupportingSpecific.some(
+        (item) =>
+          item.impliedSource === 'third-party' ||
+          (item.impliedSource === 'official-other' && item.originGroup !== 'group-title-310'),
+      );
+      // AI 智能体（29101=2）或通用群官方机器人（仅 64022=310）强证据叠加小Q 专属辅证（如开场白）时，
+      // 无其他来源冲突则细化为小Q。
+      if (
+        (resolvedSource === 'ai-agent' || strongOnlyGeneric310) &&
+        weakOrSupportingSpecific.some((item) => item.impliedSource === 'xiaoq') &&
+        !hasHardWeakConflict
+      ) {
+        resolvedSource = 'xiaoq';
+      }
       // 强证据内部一致时，仍检查是否与弱/辅助号段冲突（记录冲突但不覆盖强证据，除非属于强强冲突）。
       const disagreeingWeak = weakOrSupportingSpecific.filter((item) => {
         if (!item.impliedSource || item.impliedSource === resolvedSource) return false;
-        if (resolvedSource === 'xiaoq' && item.originGroup === 'group-title-310') return false;
+        if (
+          resolvedSource === 'xiaoq' &&
+          (item.impliedSource === 'ai-agent' || item.originGroup === 'group-title-310')
+        )
+          return false;
+        if (
+          resolvedSource === 'ai-agent' &&
+          (item.impliedSource === 'xiaoq' || item.originGroup === 'group-title-310')
+        )
+          return false;
+        if (
+          strongOnlyGeneric310 &&
+          (item.impliedSource === 'xiaoq' || item.impliedSource === 'ai-agent')
+        )
+          return false;
         return true;
       });
       if (disagreeingWeak.length > 0) {
@@ -612,9 +691,9 @@ function collectMessageEvidence(
         layer: 'message-offline',
         originGroup: 'qq-bot-type-29101',
         direction: 'bot',
-        impliedSource: 'xiaoq',
+        impliedSource: 'ai-agent',
         strength: 'strong',
-        label: '离线消息 40801 小Q 标记',
+        label: '离线消息 40801 AI 智能体标记',
         detail: `40801(${proto22Note}52346.29101=2)`,
       };
     } else if (raw === undefined || raw === null || raw === 0) {
@@ -749,9 +828,9 @@ export function classifyBotAccount(input: BotAccountClassificationInput): BotSou
         layer: 'profile',
         originGroup: 'qq-bot-type-29101',
         direction: 'bot',
-        impliedSource: 'xiaoq',
+        impliedSource: 'ai-agent',
         strength: 'strong',
-        label: '资料 21000 小Q 标记',
+        label: '资料 21000 AI 智能体标记',
         detail: 'profile_info_v6.21000.22007.29100.29101=2',
       });
     } else if (raw === undefined || raw === null || raw === 0) {
@@ -847,7 +926,7 @@ export function classifyBotAccount(input: BotAccountClassificationInput): BotSou
 
     for (const [groupCode, row] of byGroup) {
       const title = row.titleDisplay;
-      if (title === 310) {
+      if (isOfficialBotTitleDisplay(title)) {
         officialBotGroups.push(groupCode);
         const titleId = `group:${groupCode}:64022=310`;
         const titleItem: BotEvidenceItem = {
@@ -982,4 +1061,133 @@ export function classifyBotMessage(input: BotMessageClassificationInput): BotSou
   }
 
   return reconcileClassification(evidence, sender?.crossGroup);
+}
+
+export type GroupBotEvidenceKind = 'profile' | 'group' | 'message' | 'range' | 'app' | 'untyped';
+
+export interface GroupBotSignals {
+  /** 资料 21000.29100.29101。null 表示只有空标记，不推定类型。 */
+  profileType?: number | null;
+  /** 当前消息 40801.52346.29101。 */
+  messageType?: MessageBotType;
+  /** 仅限当前群的 64022。 */
+  titleDisplay?: number | null;
+  fromAppId?: number;
+  uin?: bigint | number | string | null;
+  /** 同一身份出现多个互斥资料或 UID 与 UIN 明确不符。 */
+  identityConflict?: boolean;
+}
+
+export interface GroupBotDecision {
+  source?: SpecificBotSourceKind;
+  conflict: boolean;
+  evidence: GroupBotEvidenceKind[];
+}
+
+/**
+ * 历史群消息只归并同一条消息、对应资料和本群已核实的强证据（纯无状态判定）。
+ * 号段和应用号仅供解释，不单独作为排除依据。
+ */
+export function groupBotDecision(input: GroupBotSignals): GroupBotDecision {
+  const { profileType, messageType, titleDisplay } = input;
+  const evidence: GroupBotEvidenceKind[] = [];
+  const profile = profileType === 1 || profileType === 2;
+  const officialBotTitle = isOfficialBotTitleDisplay(titleDisplay);
+  if (profile) evidence.push('profile');
+  else if (profileType !== undefined) evidence.push('untyped');
+  if (messageType !== undefined) evidence.push('message');
+  if (officialBotTitle) evidence.push('group');
+  if (input.fromAppId === 3091) evidence.push('app');
+  if (isKnownBotUin(input.uin)) evidence.push('range');
+  if (input.identityConflict || messageType === 'conflict') return { conflict: true, evidence };
+  if (!profile && !messageType && !officialBotTitle) return { conflict: false, evidence };
+
+  const isXiaoqUin = parseUinBigInt(input.uin) === 66600000n;
+  const { source, conflicts } = classifyBotAccount({
+    profile:
+      profile || isXiaoqUin
+        ? {
+            ...(profile ? { botMarkPresent: true, rawBotType: profileType } : {}),
+            ...(isXiaoqUin ? { uin: 66600000n } : {}),
+          }
+        : undefined,
+    groupMembers: officialBotTitle
+      ? [{ groupCode: 'current', titleDisplay: OFFICIAL_BOT_TITLE_DISPLAY }]
+      : undefined,
+    messages: messageType
+      ? [{ scope: 'group', offlineBotExt: { present: true, rawBotType: messageType } }]
+      : undefined,
+  });
+
+  return {
+    source: source !== 'human' && isSpecificBotSource(source) ? source : undefined,
+    conflict: conflicts.length > 0,
+    evidence,
+  };
+}
+
+export interface GroupBotPresentationInput extends GroupBotSignals {
+  /** 兼容调用方已判定的发送者机器人态（如 `sender.kind === 'bot'`）。 */
+  markedBot?: boolean;
+}
+
+export interface GroupBotPresentation {
+  /** 是否具备本群官方机器人徽标身份（`64022 === 310`）。 */
+  isOfficialBotTitle: boolean;
+  /** 是否应按机器人呈现（命中有效强证据且无冲突，或调用方显式标记为机器人）。 */
+  isBot: boolean;
+  /** 解析出的具体机器人来源（冲突或依据不足时为 `undefined`）。 */
+  source?: SpecificBotSourceKind;
+  /** 是否存在证据冲突。 */
+  conflict: boolean;
+  /** 结构化证据渠道列表。 */
+  evidence: GroupBotEvidenceKind[];
+  /**
+   * 群内徽标推荐展示标签（仅在需要覆盖默认头衔时有值：
+   * 冲突→`'来源未确认'`、`xiaoq`→`'小Q'`、`ai-agent`→`'AI 智能体'`）。
+   */
+  badgeLabel?: string;
+  /** 对应来源的短标签与完整标签（未确认时均为 `undefined`）。 */
+  shortLabel?: string;
+  label?: string;
+  /** 官方机器人无真实群等级，不应渲染 Lv0。 */
+  suppressGroupLevel: boolean;
+  /** 供时间线等场景使用的稳定缓存签名片段（非机器人且非 310 时为 `''`）。 */
+  cacheKey: string;
+}
+
+/**
+ * 群内机器人展示语义单源解析器（供服务层与渲染层共用，消除分散的 `titleDisplay === 310` 魔数判断）。
+ */
+export function resolveGroupBotPresentation(
+  input: GroupBotPresentationInput,
+): GroupBotPresentation {
+  const isOfficialBotTitle = isOfficialBotTitleDisplay(input.titleDisplay);
+  const decision = groupBotDecision(input);
+  const isBot = Boolean(
+    !decision.conflict && (decision.source !== undefined || input.markedBot === true),
+  );
+  const meta = decision.source ? BOT_SOURCE_META[decision.source] : undefined;
+  const badgeLabel = decision.conflict
+    ? '来源未确认'
+    : decision.source === 'xiaoq'
+      ? BOT_SOURCE_META.xiaoq.shortLabel
+      : decision.source === 'ai-agent'
+        ? BOT_SOURCE_META['ai-agent'].shortLabel
+        : undefined;
+  const cacheKey =
+    isOfficialBotTitle || isBot
+      ? `${isOfficialBotTitle ? String(OFFICIAL_BOT_TITLE_DISPLAY) : 'bot'}:${input.profileType ?? ''}`
+      : '';
+  return {
+    isOfficialBotTitle,
+    isBot,
+    source: decision.source,
+    conflict: decision.conflict,
+    evidence: decision.evidence,
+    ...(badgeLabel ? { badgeLabel } : {}),
+    ...(meta ? { shortLabel: meta.shortLabel, label: meta.label } : {}),
+    suppressGroupLevel: isOfficialBotTitle,
+    cacheKey,
+  };
 }

@@ -43,6 +43,8 @@ extraResources:
     to: out/main/qqSyncWorker.mjs
   - from: out/main/analysisReportsWorker.mjs
     to: out/main/analysisReportsWorker.mjs
+  - from: out/main/contactHistoryWorker.mjs
+    to: out/main/contactHistoryWorker.mjs
   - from: out/main/annualReportWorker.mjs
     to: out/main/annualReportWorker.mjs
   - from: out/main/imageWorker.mjs

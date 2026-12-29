@@ -19,6 +19,7 @@ import { TabActivity } from '@renderer/components/RetainedTabs';
 import { GroupRosterPanel } from '@renderer/components/groupProfile/GroupRosterPanel';
 import { GROUP_MEMBER_SORTS } from '../src/shared/group_member_order';
 import { formatShortDate } from '@renderer/im-template/template/format';
+import { createTemplateDemoData } from './support/templateDemoData';
 
 const avatarRender = vi.hoisted(() => vi.fn());
 const metricsRender = vi.hoisted(() => vi.fn());
@@ -186,6 +187,49 @@ describe('群资料面板', () => {
   it('渲染群成员列表', () => {
     mountPanel();
     expect(document.querySelector('.group-info-member-row')?.textContent).toContain('测试成员');
+  });
+  it('成员行悬停能区分本群等级、昵称、群昵称、备注和全局资料，保留紧凑正文', () => {
+    const group = createTemplateDemoData().conversations.find((row) => row.type === 'group')!;
+    const member = {
+      ...group.members[0]!,
+      ...CONVERSATION.members[0]!,
+      role: 'owner' as const,
+      card: '本群名片',
+      nick: '昵称甲',
+      remark: '备注乙',
+      memberLevel: 6,
+      globalGroupLevel: 2,
+      globalGroupPoint: 100,
+      honorIds: [1, 6],
+      customTitle: '临时头衔',
+      specialTitleExpireTime: 1893427200,
+    };
+    mountPanel(undefined, undefined, {
+      conversation: { ...group, group: { ...group.group, avatarUrl: null }, members: [member] },
+    });
+    const row = document.querySelector<HTMLElement>('.group-info-member-row')!;
+    for (const value of [
+      '群昵称：本群名片',
+      '昵称：昵称甲',
+      '备注：备注乙',
+      '群等级：Lv.6',
+      '原群魅力：Lv.2',
+      '原群魅力积分：100',
+      '群荣誉：龙王、快乐源泉',
+      '头衔到期',
+    ]) {
+      expect(row.querySelector<HTMLElement>('.member-display-name')?.title).toContain(value);
+      expect(row.getAttribute('aria-description')).toContain(value);
+    }
+    const honorBadge = row.querySelector<HTMLElement>('.weq-member-honor-badge.is-icon')!;
+    expect(honorBadge.title).toBe('群荣誉：龙王');
+    const honorImg = honorBadge.querySelector<HTMLImageElement>('img.weq-member-honor-icon')!;
+    expect(honorImg.getAttribute('src')).toBe('weq-asset://grouphonor/1.png');
+    expect(honorImg.title).toBe('群荣誉：龙王');
+    act(() => {
+      honorImg.dispatchEvent(new Event('error'));
+    });
+    expect(row.querySelector('.weq-member-honor-badge.is-fallback')?.textContent).toBe('龙王');
   });
   it('群成员列表只保留一枚徽标，并按消息区相同策略选择头衔与身份配色', () => {
     const cases = [
@@ -356,7 +400,8 @@ describe('群资料面板', () => {
     expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual(['更多成员操作']);
     expect(buttons.every((button) => !button.textContent?.trim())).toBe(true);
     act(() => buttons[0].click());
-    expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(4);
+    expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(5);
+    expect(document.querySelector('[role="menuitem"][title="特别关注与屏蔽"]')).not.toBeNull();
     expect(document.querySelector('[role="menuitem"][title="非好友成员"]')).not.toBeNull();
     act(() =>
       document.querySelector<HTMLButtonElement>('[role="menuitem"][title="已退群的成员"]')!.click(),
@@ -513,8 +558,10 @@ describe('群资料面板', () => {
     );
     expect(remarkRow.querySelector('.weq-directory-sort-detail')).toBeNull();
     const badgeGroup = remarkRow.querySelector('.weq-member-row-badges')!;
-    expect([...badgeGroup.querySelectorAll('small')].map((el) => el.textContent)).toEqual([
-      '群聊之火',
+    expect(badgeGroup.querySelector<HTMLElement>('.weq-member-honor-badge.is-icon')?.title).toBe(
+      '群荣誉：群聊之火',
+    );
+    expect([...badgeGroup.querySelectorAll('.member-badge')].map((el) => el.textContent)).toEqual([
       '管理员',
     ]);
 

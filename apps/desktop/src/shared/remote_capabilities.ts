@@ -77,6 +77,8 @@ const hostPhysicalProcedures = new Set([
   'account.pickGroupAlbumExportDir',
   'account.pickGroupFileExportDir',
   'account.pickExportBaselineDirectory',
+  'account.pickCollectionMediaSaveDirectory',
+  'account.revealSavedCollectionMedia',
   'dbRepair.pickCacheLocation',
   'dbRepair.exportMaintenanceReport',
   'dbRepair.exportLegacyReport',

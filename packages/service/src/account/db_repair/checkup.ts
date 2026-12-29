@@ -14,6 +14,7 @@
  * "两格各自跑成没跑成"和页级报告的形状，不碰文件、不碰 native。
  */
 
+import type { DatabaseReadFailureKind } from '@weq/db';
 import type { BadPageScanReport } from '../bad_pages';
 export class DatabaseScanUnsupportedError extends Error {
   constructor(message: string) {
@@ -74,8 +75,10 @@ export type DbRepairCheckupIntegrity =
   | {
       ran: false;
       error: string;
+      /** 结构化失败类型（供上层区分无法识别/忙锁/损坏等，无需匹配中文文案）。 */
+      errorKind?: DatabaseReadFailureKind;
       /**
-       * 检查**没跑成，但错误本身就是损坏信号**（SQLITE_CORRUPT / NOTADB、
+       * 检查**没跑成，但错误本身就是损坏信号**（SQLITE_CORRUPT、
        * `database disk image is malformed` 等）。
        *
        * 这时不能只说"结构检查没跑成"：`PRAGMA integrity_check` 会在读到坏页时
@@ -121,23 +124,16 @@ export function concludeCheckup(
   integrity: DbRepairCheckupIntegrity,
   pages: DbRepairCheckupPages,
 ): { verdict: DbRepairCheckupVerdict; summary: string } {
-  if (!integrity.ran && !pages.ran) {
-    if (integrity.corrupt) {
-      return {
-        verdict: 'corrupted',
-        summary: `结构检查报告数据库损坏（${integrity.error}）。修复会重建这个库，把还能读出来的内容搬过去。`,
-      };
-    }
-    return { verdict: 'error', summary: `检查没跑起来：${integrity.error}` };
-  }
-
-  // 结构检查自己抛了损坏错误：它没跑完，但**已经给出了损坏结论**。
-  // 与"两格都没跑成"分开处理：页级即使干净，也不能把损坏压成"未判定"。
+  // 已报告明确结构损坏时，页级未运行或未检出坏页都不能覆盖这一结论。
   if (!integrity.ran && integrity.corrupt) {
     return {
       verdict: 'corrupted',
       summary: `结构检查报告数据库损坏（${integrity.error}）。修复会重建这个库，把还能读出来的内容搬过去。`,
     };
+  }
+
+  if (!integrity.ran && !pages.ran) {
+    return { verdict: 'error', summary: `检查未完成：${integrity.error}` };
   }
 
   if (integrity.ran && !integrity.healthy) {
@@ -147,7 +143,7 @@ export function concludeCheckup(
       summary:
         tables.length > 0
           ? `结构损坏：${tables.join('、')}。修复会重建这个库，把还能读出来的内容搬过去。`
-          : '结构损坏（整体损坏，未能定位到具体表）。修复会重建这个库，把还能读出来的内容搬过去。',
+          : '结构检查发现异常，未能定位到具体表，影响范围尚未确定。请先保留原始数据并查看检查详情。',
     };
   }
 

@@ -15,14 +15,23 @@
 .weq-group-honor-tag {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill);
   background: color-mix(in srgb, var(--weq-accent-effective) 11%, transparent);
   color: var(--weq-accent-ink, var(--weq-accent-effective));
   font-size: 11px;
   font-weight: 500;
   line-height: 1.45;
   white-space: nowrap;
+}
+
+.weq-group-honor-tag-icon {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+  flex: 0 0 auto;
+  display: block;
 }
 
 .weq-group-honor-tag.is-unknown {
@@ -100,7 +109,31 @@ html[data-theme='dark'] .weq-group-honor-tag {
   text-overflow: ellipsis;
 }
 
-html[data-theme='dark'] .weq-member-honor-badge {
+.weq-member-honor-badge.is-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  inline-size: 16px;
+  block-size: 16px;
+  padding: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.weq-member-honor-icon {
+  width: 15px;
+  height: 15px;
+  object-fit: contain;
+  display: block;
+}
+
+.weq-member-honor-badge.is-count {
+  flex: 0 0 auto;
+  padding: 1px 4px;
+}
+
+html[data-theme='dark'] .weq-member-honor-badge:not(.is-icon) {
   background: color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
 }
 
@@ -216,7 +249,7 @@ html[data-theme='dark'] .weq-member-honor-badge {
 .weq-invitations-filter-chip {
   padding: 3px 9px;
   border: 1px solid var(--weq-border-subtle);
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill);
   background: transparent;
   color: var(--weq-fg-secondary);
   font-size: 12px;
@@ -238,6 +271,58 @@ html[data-theme='dark'] .weq-member-honor-badge {
   color: var(--weq-fg-secondary);
   font-size: 12px;
   line-height: 1.45;
+}
+
+.weq-invitations-scan-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: var(--weq-radius-row, 8px);
+  background: color-mix(in srgb, var(--weq-fg-primary) 3%, transparent);
+}
+
+.weq-invitations-scan-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.weq-invitations-scan-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.weq-invitations-scan-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.weq-invitations-scan-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 3px 9px;
+  font-size: 12px;
+}
+
+.weq-invitations-scan-error {
+  margin: 0;
+  color: var(--weq-danger-fg, #c93b3b);
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .weq-invitations-body {
@@ -305,7 +390,7 @@ html[data-theme='dark'] .weq-member-honor-badge {
   display: inline-flex;
   align-items: center;
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill);
   background: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
   color: var(--weq-fg-secondary);
   font-size: 11px;

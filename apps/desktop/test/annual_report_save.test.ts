@@ -471,13 +471,13 @@ it('exportHtml 对齐屏幕版：装扮页字体/头像/9-slice/去重/噪声过
         clusterTotal: 300,
         c2cTotal: 300,
         groupTotal: 90,
-        botTotal: 0,
+        botTotal: 3,
         friendTotal: 20,
         multiDeviceFriendCount: 5,
         clusters: [
           { key: 'ios', label: 'iPhone / iPad', count: 200, share: 0.67, friendCount: 12 },
         ],
-        live: null,
+        live: { total: 0, botCount: 5, officialCount: 0, platforms: [], topBuilds: [] },
       },
     },
   ];
@@ -564,4 +564,7 @@ it('exportHtml 对齐屏幕版：装扮页字体/头像/9-slice/去重/噪声过
   expect(html).toContain('私聊消息特征分布');
   expect(html).toContain('群聊线索不计入占比');
   expect(html).toContain('群聊设备线索');
+  expect(html).toContain('5 条机器人候选（来源 3091）');
+  expect(html).toContain('离线标记的机器人消息');
+  expect(html).not.toContain('人类消息');
 });

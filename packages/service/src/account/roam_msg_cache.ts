@@ -31,8 +31,8 @@ import {
   withSyncFullAsync,
   type StorageOptimizationListener,
 } from '@weq/db';
-import { decodeMessage } from '@weqbot/protocol';
-import type { GapFetchedMessage } from './gap_history';
+import { decode, decodeMessage, PUSH_MSG_BODY } from '@weqbot/protocol';
+import { mediaSourceGroup, type GapFetchedMessage } from './gap_history';
 import { renderDecodedElements, renderProtocolMessageDecoration } from './msg_view';
 import { nativeHistoryElements } from './native_history_projection';
 import type { ProtocolHistoryObservation } from './sso_history_window';
@@ -56,8 +56,8 @@ const CHUNK_LRU_LIMIT = 64;
 const SOURCE_NATIVE = 1;
 const SOURCE_PROTOCOL = 2;
 
-/** 协议解码器版本：协议解码补齐新元素或修复误杀时递增，驱动旧缓存按 protocolRaw 自动重解。 */
-export const PROTOCOL_DECODE_VERSION = 4;
+/** 协议解码器版本：协议解码补齐新元素、封面尺寸或私聊来源群恢复时递增，驱动旧缓存按 protocolRaw 自动重解。 */
+export const PROTOCOL_DECODE_VERSION = 5;
 const CONFIRMED_SENT_V2 = "local_sent=1 AND (kind='group' OR nt_seq_verified=1)";
 const CONFIRMED_SENT_LEGACY =
   "json_extract(payload,'$.localSent')=1 AND (kind='group' OR nt_seq_verified=1)";
@@ -80,11 +80,9 @@ function fileTokensOf(message: GapFetchedMessage): string[] {
   return tokens;
 }
 
-/** SQLite 存不了 bigint 字段值，渲染元素里又有 elementId/origMsgId 等 bigint，JSON 序列化时包一层。 */
+/** 兼容旧版缓存中的 `{ __bigint }` 包装，统一读回为 JSON 安全的 string。 */
 function serializeJson(value: unknown): string {
-  return JSON.stringify(value, (_key, v) =>
-    typeof v === 'bigint' ? { __bigint: v.toString() } : v,
-  );
+  return JSON.stringify(value, (_key, v) => (typeof v === 'bigint' ? v.toString() : v));
 }
 
 function parseJson<T>(text: string): T {
@@ -92,9 +90,12 @@ function parseJson<T>(text: string): T {
     if (
       v !== null &&
       typeof v === 'object' &&
-      typeof (v as { __bigint?: unknown }).__bigint === 'string'
+      !Array.isArray(v) &&
+      Object.keys(v).length === 1 &&
+      typeof (v as { __bigint?: unknown }).__bigint === 'string' &&
+      /^-?\d+$/.test((v as { __bigint: string }).__bigint)
     ) {
-      return BigInt((v as { __bigint: string }).__bigint);
+      return (v as { __bigint: string }).__bigint;
     }
     return v;
   }) as T;
@@ -106,6 +107,27 @@ function compressChunkPayloads(payloads: string[]): Buffer {
 
 function decompressChunkPayloads(blob: Uint8Array): string[] {
   return JSON.parse(zlib.zstdDecompressSync(blob).toString('utf8')) as string[];
+}
+
+function hasConflictingStoredMedia(
+  stored: GapFetchedMessage['elements'],
+  decoded: ReturnType<typeof decodeMessage>['elements'],
+): boolean {
+  for (const el of stored) {
+    if (el.type !== 'video' && el.type !== 'bubbleVideo' && el.type !== 'ptt') continue;
+    const token = el.data?.fileToken;
+    if (!token) continue;
+    const videoToken =
+      el.type === 'video' || el.type === 'bubbleVideo' ? el.data?.videoToken : undefined;
+    const matched = decoded.some(
+      (item) =>
+        item.kind === el.type &&
+        item.fileToken === token &&
+        (!videoToken || item.videoToken === videoToken),
+    );
+    if (!matched) return true;
+  }
+  return false;
 }
 
 function parseProtocolMessage(payload: SqlRow[number]): GapFetchedMessage {
@@ -122,15 +144,57 @@ function parseProtocolMessage(payload: SqlRow[number]): GapFetchedMessage {
       }
     }
   } else if (message.protocolRaw && (message.decodeVersion ?? 0) < PROTOCOL_DECODE_VERSION) {
-    // 旧版本缓存按保留的 protocolRaw 用最新解码器重解，统一修复历史空消息、丢图、私聊视频与回执投影。
+    // 旧版本缓存按保留的 protocolRaw 用最新解码器一次性重解：恢复历史空消息、老式图片、
+    // 视频封面尺寸以及私聊临时会话来源群（mediaTempGroupId），消除下游二次解码旁路。
     try {
-      const decoded = decodeMessage(Buffer.from(message.protocolRaw, 'base64'));
-      message.elements = renderDecodedElements(decoded.elements);
-      if (!message.decoration) {
-        const decoration = renderProtocolMessageDecoration(decoded.dress);
-        if (decoration) message.decoration = decoration;
+      const raw = Buffer.from(message.protocolRaw, 'base64');
+      const decoded = decodeMessage(raw);
+      let envelope:
+        | {
+            contentHead?: { newId?: bigint };
+          }
+        | undefined;
+      const readEnvelope = () => {
+        if (!envelope) {
+          envelope = decode(PUSH_MSG_BODY, raw) as {
+            contentHead?: { newId?: bigint };
+          };
+        }
+        return envelope;
+      };
+      const hasHeaderId = decoded.head.msgId > 0 || decoded.head.sequence > 0;
+      const idMatches =
+        !hasHeaderId ||
+        String(decoded.head.msgId) === message.msgId ||
+        Boolean(
+          readEnvelope().contentHead?.newId &&
+            String(readEnvelope().contentHead!.newId) === message.msgId,
+        );
+      if (idMatches && !hasConflictingStoredMedia(message.elements, decoded.elements)) {
+        message.elements = renderDecodedElements(decoded.elements);
+        if (!message.decoration) {
+          const decoration = renderProtocolMessageDecoration(decoded.dress);
+          if (decoration) message.decoration = decoration;
+        }
+        const hasPrivateMedia =
+          message.kind === 'c2c' &&
+          /^u_[A-Za-z0-9_-]+$/.test(message.conv) &&
+          decoded.elements.some(
+            (item) => item.kind === 'video' || item.kind === 'bubbleVideo' || item.kind === 'ptt',
+          );
+        if (
+          hasPrivateMedia &&
+          message.mediaTempGroupId === undefined &&
+          String(decoded.head.sequence) === message.msgSeq &&
+          String(decoded.head.timestamp) === message.sendTime &&
+          (decoded.sender.uid === message.conv || decoded.session.uid === message.conv) &&
+          (!message.senderUid || decoded.sender.uid === message.senderUid)
+        ) {
+          const group = mediaSourceGroup(decoded.head.msgType, decoded.session.tempGroupUin);
+          if (group !== undefined) message.mediaTempGroupId = group;
+        }
+        message.decodeVersion = PROTOCOL_DECODE_VERSION;
       }
-      message.decodeVersion = PROTOCOL_DECODE_VERSION;
     } catch {
       // 原包不完整时继续使用已有投影。
     }

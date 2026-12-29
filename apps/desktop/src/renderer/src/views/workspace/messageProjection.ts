@@ -3,13 +3,18 @@ import { timelineRowKey } from '../../../../shared/roaming_timeline';
 import { outgoingSequenceRejected } from '../../lib/outgoingAcknowledgment';
 import type { ComposerSubmission } from '../../lib/localOutgoing';
 import { previewIdentityIds, groupTipText } from '../../lib/conversationPreview';
-import { messageSender, type MemberUinLookup, type SenderProfile } from '../../lib/messageSender';
-import { displayGroupMemberName } from '../../im-template/template/user';
+import {
+  groupSenderIdentity,
+  messageSender,
+  type MemberUinLookup,
+  type SenderProfile,
+} from '../../lib/messageSender';
 import { flashPreviewLabel } from '../../lib/flashShare';
 import { isFlashPhotoPlaceholderText } from '../../lib/flashPhoto';
 import { TipGroupElementType } from '@weq/codec';
 import { giftArkSummary, parseArkData, resolveGiftArk } from '@weq/service/ark-cards';
 import { grayTipText } from '@weq/service/gray-tip-text';
+import { normalizeBotMarkdownElements } from '@weq/service/bot-markdown';
 import { seedMessageBubbles, messageBubble } from '../../lib/messageBubbles';
 import type { EmptyMessageKind } from '@weq/service';
 import { EMPTY_MESSAGE_LABELS } from '../../components/EmptyMessageTip.shared';
@@ -427,35 +432,9 @@ export function resolveOrigSenderNick(
   // 1) Group: resolve by memberMap (including self's group card) and local profiles first,
   // keeping quote headers aligned with `messageSender` (群名片 → 好友备注 → 昵称).
   if (conversation.type === 'group') {
-    let member =
-      (uid ? memberMap?.get(uid) : undefined) ??
-      (isSelf && user.uid ? memberMap?.get(user.uid) : undefined);
-    if (!member && uin && uin !== '0') {
-      if (lookupByUin) {
-        member = lookupByUin(uin);
-      } else if (memberMap) {
-        for (const candidate of memberMap.values()) {
-          if (candidate.uin === uin || candidate.identityValue === uin) {
-            member = candidate;
-            break;
-          }
-        }
-      }
-    }
-    const profile = profiles?.get(uid || member?.id || (isSelf ? (user.uid ?? '') : ''));
-    const remark = member?.remark?.trim() || profile?.remark?.trim();
-    const nick = member?.nick?.trim() || profile?.nick?.trim();
-    const resolved =
-      member?.card?.trim() && member.displayName
-        ? member.displayName
-        : displayGroupMemberName(
-            member?.card,
-            remark,
-            nick,
-            member?.displayName && member.displayName !== uin ? member.displayName : '',
-          );
-    if (resolved && resolved !== uin) return resolved;
-    if (isSelf) return user.displayName || null;
+    const { name, isMine } = groupSenderIdentity(uid, uin, user, memberMap, profiles, lookupByUin);
+    if (name && name !== uin) return name;
+    if (isMine) return user.displayName || null;
     if (uin && uin !== '0') return uin;
     if (uid) return uid;
     return null;
@@ -484,7 +463,10 @@ export function resolveOrigSenderNick(
 }
 
 export function messageBody(elements: unknown[]): string {
-  const parts = elements.map(elementText).filter(Boolean);
+  const normalized = normalizeBotMarkdownElements(
+    elements.filter((el): el is RenderElementWire => Boolean(el && typeof el === 'object')),
+  );
+  const parts = normalized.map(elementText).filter(Boolean);
   return parts.length > 0 ? parts.join('') : '';
 }
 

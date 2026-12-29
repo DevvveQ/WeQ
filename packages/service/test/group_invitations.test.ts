@@ -331,8 +331,7 @@ describe('双向邀请关系合并：审批人隔离、重复入群、缺失灰�
         selfUid: 'u_self',
         context: { uin: '10000' },
         groupMembers: {
-          listMembersInGroup: vi.fn(async () => members),
-          listLeftMembersInGroup: vi.fn(async () => []),
+          listInvitationMembers: vi.fn(async () => members),
         },
         groupMsgs: realGroupMsgs,
         groupNotifies: { listApprovedJoinsForGroup: vi.fn(async () => []) },
@@ -376,5 +375,120 @@ describe('双向邀请关系合并：审批人隔离、重复入群、缺失灰�
       closeAllFixtureDbs();
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe('邀请与审批证据按当前身份、时间和角色核对', () => {
+  const members = [
+    makeMember({ uid: 'u_bob', uin: 10002n, joinTime: 1500 }),
+    makeMember({ uid: 'u_alice', uin: 10001n }),
+    makeMember({ uid: 'u_admin', uin: 10003n }),
+  ];
+  const invite = (at = 1500) =>
+    parseJoinGrayTipXml(
+      '<gtip><qq uid="u_alice"/><nor txt="邀请"/><qq uid="u_bob"/><nor txt="加入了群聊。"/></gtip>',
+      at,
+    )[0]!;
+  const approve = (at = 1500) =>
+    parseApprovedGroupNotify({
+      opTime: at,
+      status: 1,
+      verifyStatus: 2,
+      operatedUser: { uid: 'u_bob', nick: '乙' },
+      operatorUser: { uid: 'u_admin', nick: '审核人' },
+    } as GroupNotify)!;
+  const summary = (events: ReturnType<typeof invite>[]) => {
+    const profiles = new Map<string, ProfileNameHint>([
+      [
+        'u_alice',
+        { uid: 'u_alice', uin: '99999', remark: '不应显示的异号备注', nick: '不应显示的异号昵称' },
+      ],
+    ]);
+    const records = reconcileGroupJoinRecords({ members, profiles, events });
+    const relation = buildMemberInvitationRelation({
+      groupCode: '42',
+      targetUid: 'u_bob',
+      members,
+      profiles,
+      records,
+      grayTipTableAvailable: true,
+    });
+    const overview = buildGroupInvitationOverview({
+      groupCode: '42',
+      members,
+      records,
+      grayTipTableAvailable: true,
+    });
+    return { relation, overview };
+  };
+  it.each([
+    [1500, 1500],
+    [1498, 1502],
+    [1502, 1498],
+  ])('等距证据邀请 %i / 申请 %i 不按插入顺序猜测本次来源', (i, a) => {
+    for (const pair of [
+      [invite(i), approve(a)],
+      [approve(a), invite(i)],
+    ]) {
+      const { relation, overview } = summary(pair);
+      expect(relation).toMatchObject({
+        currentJoinConflict: true,
+        currentJoin: null,
+        currentJoinStatus: 'unknown',
+        missingCurrentJoinRecord: false,
+      });
+      expect(relation.joinHistory).toHaveLength(2);
+      expect(overview.stats).toMatchObject({
+        totalJoinRecords: 2,
+        inviteRecords: 1,
+        approvedRecords: 1,
+      });
+      expect(overview.inviters.map((item) => item.inviter.uid)).toEqual(['u_alice']);
+      expect(JSON.stringify(overview)).not.toContain('不应显示');
+    }
+  });
+  it.each([
+    [1500, 1497, 'invited'],
+    [1497, 1500, 'approved'],
+    [1490, 1470, 'unknown'],
+  ] as const)('相邻的旧记录不能覆盖本次邀请 %i / 申请 %i', (i, a, status) => {
+    const { relation } = summary([invite(i), approve(a)]);
+    expect(relation.currentJoinStatus).toBe(status);
+    expect(relation.currentJoinConflict).toBeUndefined();
+  });
+  it('没有完整双方的灰条不能认定入群方式，拒绝或待处理的通知不能提升为审批', () => {
+    expect(
+      parseJoinGrayTipXml(
+        '<gtip><nor txt="邀请"/><qq uid="u_bob"/><nor txt="加入了群聊"/></gtip>',
+        1500,
+      ),
+    ).toEqual([]);
+    expect(
+      parseJoinGrayTipXml(
+        '<gtip><qq uid="u_alice"/><nor txt="邀请"/><qq uid="u_bob"/><nor txt="加入了群聊，等待审批"/></gtip>',
+        1500,
+      ),
+    ).toEqual([]);
+    for (const verifyStatus of [1, 3]) {
+      expect(
+        parseApprovedGroupNotify({
+          opTime: 1500,
+          status: 1,
+          verifyStatus,
+          operatedUser: { uid: 'u_bob', nick: '乙' },
+        } as GroupNotify),
+      ).toBeNull();
+    }
+  });
+  it('同一人两次独立同秒邀请保留消息编号，各次的审批人不互相回填', () => {
+    const records = [
+      { ...invite(), msgId: '-7600000000000000001', msgSeq: '1' },
+      { ...invite(), msgId: '7600000000000000002', msgSeq: '2' },
+    ];
+    const { overview } = summary(records);
+    expect(overview.inviters[0]?.invitees[0]?.messages).toEqual([
+      { joinedAt: 1500, msgId: '-7600000000000000001', msgSeq: '1' },
+      { joinedAt: 1500, msgId: '7600000000000000002', msgSeq: '2' },
+    ]);
   });
 });

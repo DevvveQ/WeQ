@@ -77,6 +77,7 @@ import { withQQAccountScope } from '../components/qq-actions/shared.shared';
 import { pushMobileBack, useMobileBack } from '../hooks/useMobileNavigation';
 import { useTabPanelMotion } from '../hooks/useTabPanelMotion';
 import { QzoneEmoji, QzoneInlineText } from '../components/QzoneEmoji';
+import { APP_NAVIGATION } from '../lib/appNavigation';
 import {
   projectQzoneFeed,
   mergeQzonePosts,
@@ -198,6 +199,7 @@ function withoutOwner<T>(current: Record<string, T>, uin: string): Record<string
   return next;
 }
 
+const QzoneHeaderIcon = APP_NAVIGATION.qzone.icon;
 const errorText = (error: unknown): string =>
   error instanceof Error ? error.message : '加载失败，请重试。';
 
@@ -765,9 +767,9 @@ export function QzoneView({
       >
         <header ref={observeCompactToolbar} className="weq-qzn-header">
           <div className="weq-qzn-identity">
-            <QzoneProfileAvatar uin={selfUin} nickname={nickname} size={36} />
+            <QzoneHeaderIcon size={20} strokeWidth={1.9} aria-hidden />
             <div>
-              <strong>QQ 空间</strong>
+              <strong>{APP_NAVIGATION.qzone.label}</strong>
               <QzonePersonButton uin={selfUin} nickname={nickname}>
                 <QzoneName content={nickname} uin={selfUin} />
               </QzonePersonButton>

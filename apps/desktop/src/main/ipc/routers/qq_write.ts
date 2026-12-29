@@ -1,7 +1,8 @@
 import { z } from 'zod/v3';
-import { withDatabasePriority } from '@weq/db';
+import { databaseRequestSignal, withDatabasePriority } from '@weq/db';
 import type { AccountServices } from '../../context/app_context';
 import { procedure as baseProcedure, router } from '../trpc';
+import { messageReadWindowInput, messageWindowsFor } from '../message_reads';
 import { groupMemberToWire, userProfileToWire } from '../serde';
 import { QQ_REGIONS, QQ_PROFESSIONS } from '@weqbot/protocol';
 import { BATTERY_STATUS, PROFILE_DISPLAY_KEYS, WEATHER_STATUS } from '@weqbot/protocol';
@@ -167,8 +168,17 @@ export function createQQWriteRouter(
     return next();
   });
   const memberInput = binding.extend({ groupId, uid });
-  async function readMember(input: z.infer<typeof memberInput>) {
+  const memberHistoryInput = memberInput.extend({ readWindow: messageReadWindowInput.optional() });
+  function readMemberHistory<T>(
+    input: z.infer<typeof memberHistoryInput>,
+    run: (services: QQWriteServices) => Promise<T>,
+  ) {
     const services = read(input);
+    return input.readWindow
+      ? messageWindowsFor(services).run(input.readWindow, () => run(services), 'background')
+      : withDatabasePriority('background', () => run(services), databaseRequestSignal());
+  }
+  async function readMember(input: z.infer<typeof memberInput>, services = read(input)) {
     const member = await services.groupInfo.getMemberInfo(BigInt(input.groupId), input.uid);
     if (read(input) !== services) throw new Error('账号已切换，请重新读取成员资料');
     if (member && (member.uid !== input.uid || member.groupCode !== BigInt(input.groupId)))
@@ -380,10 +390,10 @@ export function createQQWriteRouter(
       return { ...groupMemberToWire(member), ...(joinMethod ? { joinMethod } : {}) };
     }),
     memberJoinMethod: procedure
-      .input(memberInput.extend({ joinTime: uint32.gt(1) }))
+      .input(memberHistoryInput.extend({ joinTime: uint32.gt(1) }))
       .query(({ input }) =>
-        withDatabasePriority('background', async () => {
-          const { services, member } = await readMember(input);
+        readMemberHistory(input, async (services) => {
+          const { member } = await readMember(input, services);
           if (!member || member.joinTime !== input.joinTime || member.memberFlag === 1) return null;
           const method = await services.groupInfo.joinMethod(member);
           if (read(input) !== services) throw new Error('账号已切换，请重新读取成员资料');

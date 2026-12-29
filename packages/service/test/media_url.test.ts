@@ -66,7 +66,7 @@ const GRP_TMP_HEAD = message([
 ]);
 
 function makeMediaUrlService(
-  rows: Array<{ chatType: number | string; tempSourceGroupCode: bigint }>,
+  rows: Array<{ chatType: number | string; tempSourceGroupCode: bigint; targetUid?: string }>,
 ) {
   const calls: Array<{ command: number; subCommand: number; body: Buffer }> = [];
   const nt = {
@@ -94,6 +94,60 @@ function makeMediaUrlService(
 }
 
 describe('MediaUrlService 群临时会话 NTV2 下载', () => {
+  it('仅在同一人、来源有效且唯一时使用近期名册，好友残留或来源冲突均不猜测', async () => {
+    const valid = { chatType: 100, tempSourceGroupCode: 70001n, targetUid: 'u_peer' };
+    const friend = { ...valid, chatType: 1 };
+    const other = { ...valid, tempSourceGroupCode: 70002n };
+    for (const rows of [
+      [friend, valid],
+      [valid, friend],
+      [valid, other],
+      [other, valid],
+      [valid, { ...valid, tempSourceGroupCode: 0n }],
+      [{ ...valid, targetUid: 'u_other' }],
+    ]) {
+      const { service } = makeMediaUrlService(rows);
+      expect(await service.resolveTempGroupId('u_peer')).toBeUndefined();
+    }
+    const { service } = makeMediaUrlService([valid, valid, { ...other, targetUid: 'u_other' }]);
+    expect(await service.resolveTempGroupId('u_peer')).toBe(70001);
+  });
+
+  it('原消息已确认来源时语音、视频与封面均不借用最近会话，明确好友不带群号', async () => {
+    const { service, calls } = makeMediaUrlService([
+      { chatType: 100, tempSourceGroupCode: 70002n },
+    ]);
+    const recent = vi.spyOn(service, 'resolveTempGroupId');
+    const video = vi.spyOn(service, 'getPrivateVideoUrlFromElement').mockResolvedValue('');
+    const cover = vi.spyOn(service, 'getPrivateVideoCoverUrlFromElement').mockResolvedValue('');
+    const voice = vi.spyOn(service, 'getPrivatePttUrlFromElement').mockResolvedValue('');
+    const peerUid = 'u_peer';
+    for (const tempGroupId of [70001, undefined]) {
+      const element = {
+        kind: 'video',
+        fileToken: 'movie',
+        videoToken: 'cover',
+        privateRoute: { peerUid, tempGroupId },
+      };
+      await service.resolveVideoUrl('c2c', 0, element);
+      await service.resolveVideoCoverUrl('c2c', 0, element, { peerUid });
+      await service.resolvePttUrl(
+        'c2c',
+        0,
+        { ...element, kind: 'ptt', fileToken: 'voice' },
+        { peerUid },
+      );
+      for (const fn of [video, cover, voice])
+        expect(fn).toHaveBeenLastCalledWith(expect.anything(), tempGroupId, peerUid);
+      await expect(
+        service.resolveVideoUrl('c2c', 0, element, { peerUid: 'u_other' }),
+      ).rejects.toThrow('会话不一致');
+    }
+    expect(recent).not.toHaveBeenCalled();
+    expect(video).toHaveBeenCalledTimes(2);
+    expect(calls).toHaveLength(0);
+  });
+
   it('chatType=100 且 60001 非零时，语音/视频私聊 OIDB 自动携带 grpTmp 路由头', async () => {
     const { service, calls } = makeMediaUrlService([
       { chatType: ChatType.KCHATTYPETEMPC2CFROMGROUP, tempSourceGroupCode: 2863253201n },

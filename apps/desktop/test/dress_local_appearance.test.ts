@@ -48,8 +48,24 @@ vi.mock('../src/renderer/src/hooks/useDressSkin', async (original) => ({
 
 vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
-    useUtils: () => ({ account: { dressup: { getState: { invalidate: fixture.invalidate } } } }),
+    useUtils: () => ({
+      account: {
+        dressup: { getState: { invalidate: fixture.invalidate } },
+        getHomeDress: { invalidate: fixture.invalidate },
+        getSelfVip: { invalidate: fixture.invalidate },
+      },
+    }),
     account: {
+      refreshProfileDecorations: {
+        useMutation: () => ({
+          isLoading: false,
+          mutateAsync: async () => ({
+            homeDressUpdated: true,
+            vipUpdated: true,
+            homeDressSkipped: false,
+          }),
+        }),
+      },
       dressup: {
         getState: {
           useQuery: () => ({

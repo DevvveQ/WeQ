@@ -27,11 +27,7 @@ import { DbWatchService, type DbWatchHandle } from './db_watch';
 import { liftForwardRecords } from './export/forward_expand';
 import { bigintReplacer } from './export/serialize';
 import { toObservedRenderElements, type RenderElement } from './msg_view';
-import {
-  createNtMsgDbHook,
-  isProxyMessageReadSharingEnabled,
-  type NewMessages,
-} from './nt_msg_hook';
+import { createNtMsgDbHook, type NewMessages, type NtMsgHookOptions } from './nt_msg_hook';
 
 /** 推送目标：接收端地址 + access_token。 */
 export interface SsePushTarget {
@@ -48,6 +44,8 @@ export interface SsePushOptions {
   timeoutMs?: number;
   /** 待推队列上限（默认 5000），超出时丢弃最旧的消息，避免内存无限增长。 */
   maxPending?: number;
+  /** 显式注入给 `createNtMsgDbHook` 的首次补读与共享读取选项。 */
+  hookOptions?: NtMsgHookOptions;
 }
 
 /** 一条待推的单条消息事件。 */
@@ -101,7 +99,8 @@ const RETRY_MAX_MS = 60_000;
 
 export class SsePushService {
   private readonly session: AccountSession;
-  private readonly opts: Required<SsePushOptions>;
+  private readonly opts: Required<Omit<SsePushOptions, 'hookOptions'>>;
+  private readonly hookOptions?: NtMsgHookOptions;
   private readonly watch: Pick<DbWatchService, 'mount'>;
   private readonly logger = getLogger().child({ scope: 'sse-push' });
 
@@ -122,6 +121,7 @@ export class SsePushService {
   ) {
     this.session = session;
     this.watch = watch;
+    this.hookOptions = opts.hookOptions;
     this.opts = {
       debounceMs: opts.debounceMs ?? 2_000,
       massThreshold: opts.massThreshold ?? 50,
@@ -138,12 +138,16 @@ export class SsePushService {
       accountUin: this.session.context.uin,
     });
     this.handle = this.watch.mount(
-      createNtMsgDbHook(this.session, {
-        onDbChanged: () => {
-          /* 与 UI 刷新路径无关，忽略 */
+      createNtMsgDbHook(
+        this.session,
+        {
+          onDbChanged: () => {
+            /* 与 UI 刷新路径无关，忽略 */
+          },
+          onNewMessages: (change: NewMessages) => this.onNewMessages(change),
         },
-        onNewMessages: (change: NewMessages) => this.onNewMessages(change),
-      }),
+        this.hookOptions,
+      ),
     );
   }
 
@@ -317,7 +321,7 @@ export class SsePushService {
     const watermarks = new Map<string, bigint>();
     try {
       const directory = this.session.recentContacts;
-      const list = await (isProxyMessageReadSharingEnabled(this.session) && convs.size <= 128
+      const list = await (this.hookOptions?.proxyReadSharing?.() === true && convs.size <= 128
         ? directory.listSeqWatermarksFor(
             [...convs.keys()].map((key) => key.slice(key.indexOf(':') + 1)),
           )

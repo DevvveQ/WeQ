@@ -29,6 +29,7 @@ function waitingProxy() {
     connected: false,
     connecting: false,
     running: true,
+    upgradePending: false,
     port: 19082,
     error: '',
     tasks: { pending: 7, error: '等待 QQ 通过代理连接' },
@@ -38,6 +39,7 @@ const mock = vi.hoisted(() => ({
   settings: {
     autoAttachQq: true,
     qqStatusIndicatorEnabled: true,
+    profileDecorationsAutoRefresh: false,
     qqCapabilityMode: 'complete' as QqCapabilityMode,
   },
   proxyStatus: undefined as ReturnType<typeof waitingProxy> | undefined,
@@ -46,6 +48,7 @@ const mock = vi.hoisted(() => ({
   queryOptions: vi.fn(),
   save: vi.fn(),
   saveMode: vi.fn(),
+  restartProxy: vi.fn(),
   platform: 'linux',
   sip: false,
   hasQqExe: true,
@@ -88,6 +91,9 @@ vi.mock('../src/renderer/src/trpc/client', () => {
             mutateAsync: path.at(-1) === 'setQqCapabilityMode' ? mock.saveMode : mock.save,
             reset: () => {},
             mutate: () => {
+              if (path.at(-1) === 'restartQqClientSyncProxy') {
+                mock.restartProxy();
+              }
               void options?.onSuccess?.();
               void options?.onSettled?.();
             },
@@ -111,6 +117,7 @@ beforeEach(() => {
   mock.settings = {
     autoAttachQq: true,
     qqStatusIndicatorEnabled: true,
+    profileDecorationsAutoRefresh: false,
     qqCapabilityMode: 'complete' as QqCapabilityMode,
   };
   mock.proxyStatus = undefined;
@@ -121,6 +128,7 @@ beforeEach(() => {
     mock.settings = { ...mock.settings, qqStatusIndicatorEnabled: enabled };
   });
   mock.error.mockClear();
+  mock.restartProxy.mockClear();
   mock.saveMode.mockReset().mockImplementation(async ({ mode }: { mode: QqCapabilityMode }) => {
     mock.settings = { ...mock.settings, qqCapabilityMode: mode };
     return { status: 'saved', mode };
@@ -182,9 +190,16 @@ it('完整模式等待连接保留选择，待同步任务在连接卡片上显�
   render();
   expect(card.textContent).toContain('未连接');
   mock.access = ready;
-  mock.proxyStatus = { ...waitingProxy(), connected: true };
+  mock.proxyStatus = { ...waitingProxy(), connected: true, upgradePending: true };
   render();
   expect(card.textContent).toContain('已连接');
+  expect(card.textContent).toContain('代理有新版本待生效');
+  const restartProxyButton = [...card.querySelectorAll('button')].find((button) =>
+    button.textContent?.includes('立即重启代理'),
+  );
+  expect(restartProxyButton).toBeTruthy();
+  await act(async () => restartProxyButton!.click());
+  expect(mock.restartProxy).toHaveBeenCalledOnce();
   expect(host.querySelector('[role="radio"][value="complete"]')?.getAttribute('aria-checked')).toBe(
     'true',
   );
@@ -241,3 +256,12 @@ it('状态提醒页一个开关同时控制窗口提示，保存失败还原', a
   expect(toggle().getAttribute('aria-checked')).toBe('false');
   expect(mock.error).toHaveBeenCalledWith('保存失败', '合成写入失败');
 });
+
+it.each(['local', 'complete'] as const)(
+  '能力档位页不再挂载后台装扮和会员更新开关（%s）',
+  (mode) => {
+    mock.settings.qqCapabilityMode = mode;
+    const { host } = mount();
+    expect(host.querySelector('[data-setting-id="profile-decorations-auto-refresh"]')).toBeNull();
+  },
+);

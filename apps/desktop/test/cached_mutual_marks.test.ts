@@ -81,11 +81,12 @@ it('本地首屏、在线空结果、失败回退及联系人和账号切换不�
       data: undefined,
       isSuccess: false,
       isLoading: false,
-      error: { message: '离线' },
+      error: { message: '互动标识查询过于频繁，已暂停查询。请等待 120 秒后再试。' },
     };
     render();
     expect(host.textContent).toContain('互动标识 7');
-    expect(host.textContent).toContain('在线更新失败');
+    expect(host.textContent).toContain('请等待 120 秒');
+    expect(host.textContent).toContain('当前显示本地缓存');
     render('10002', 8);
     expect(host.textContent).toContain('互动标识 8');
     expect(host.textContent).not.toContain('互动标识 7');

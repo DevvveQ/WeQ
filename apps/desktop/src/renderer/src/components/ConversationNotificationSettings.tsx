@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   C2C_ONLY_NOTIFICATION_EVENTS,
   conversationNotificationOverride,
@@ -16,15 +16,15 @@ import {
 } from '@weq/service/notification-settings';
 import { NOTIFICATION_METHODS, notificationMethodOf } from '../../../shared/notification_method';
 import {
-  accountBinding,
   currentAccountScope,
-  isAccountStateReady,
   patchAccountRecords,
   useAccountRecords,
-  useClientPreferences,
+  useAccountStateStore,
 } from '../lib/clientPreferences';
+import { useGroupMemberNotices } from '../hooks/useGroupMemberNotices';
 import { useNotificationPolicy } from '../lib/notificationPolicy';
 import { trpc } from '../trpc/client';
+import { MemberNoticeList } from './groupProfile/MemberNoticeList';
 import { Card, QueryError, Row, Toggle } from './settings/controls';
 import { NotificationSettingsLink } from './settings/NotificationSettingsLink';
 
@@ -52,14 +52,31 @@ export function ConversationNotificationSettings({
     loading?: boolean;
   };
 }) {
-  const binding = accountBinding();
-  const accountScope = currentAccountScope();
+  const binding = useAccountStateStore((state) => state.binding);
+  const accountScope = useAccountStateStore((state) => state.accountScope);
   const records = useAccountRecords('notifications', accountScope);
-  const accountReady = useClientPreferences(isAccountStateReady);
+  const accountReady = useAccountStateStore((state) => state.accountReady);
   const ready = Boolean(binding) && accountReady;
   const policy = useNotificationPolicy();
   const [saving, setSaving] = useState<Partial<Record<ScopedNotificationEvent, boolean>>>({});
   const [error, setError] = useState('');
+  const [memberNoticeAnchor, setMemberNoticeAnchor] = useState<HTMLElement | null>(null);
+  useEffect(() => setMemberNoticeAnchor(null), [conv, accountScope]);
+  const memberNotices = useGroupMemberNotices(kind === 'group' ? conv : '');
+  const memberNoticeDesc = useMemo(() => {
+    if (kind !== 'group') return '';
+    let focus = 0;
+    let shield = 0;
+    for (const mode of memberNotices.values()) {
+      if (mode === 'focus') focus += 1;
+      else if (mode === 'shield') shield += 1;
+    }
+    if (!focus && !shield) return '按成员单独设置重点提醒或折叠屏蔽';
+    const parts: string[] = [];
+    if (focus > 0) parts.push(`已特别关注 ${focus} 人`);
+    if (shield > 0) parts.push(`已屏蔽 ${shield} 人`);
+    return parts.join('，');
+  }, [kind, memberNotices]);
   const key = `${kind}:${conv}`;
   const scopedEvents: readonly ScopedNotificationEvent[] =
     kind === 'group' ? groupEvents : kind === 'c2c' ? privateEvents : ['recall'];
@@ -187,6 +204,35 @@ export function ConversationNotificationSettings({
           </p>
         )}
       </Card>
+      {kind === 'group' ? (
+        <Card title="按成员提醒">
+          <Row
+            label="特别关注与屏蔽"
+            desc={memberNoticeDesc}
+            control={
+              <button
+                type="button"
+                className="weq-set-btn"
+                disabled={!ready}
+                aria-expanded={Boolean(memberNoticeAnchor)}
+                onClick={(event) => {
+                  const target = event.currentTarget;
+                  setMemberNoticeAnchor((prev) => (prev === target ? null : target));
+                }}
+              >
+                管理
+              </button>
+            }
+          />
+        </Card>
+      ) : null}
+      {kind === 'group' && memberNoticeAnchor ? (
+        <MemberNoticeList
+          groupCode={conv}
+          anchor={memberNoticeAnchor}
+          onClose={() => setMemberNoticeAnchor(null)}
+        />
+      ) : null}
     </div>
   );
 }

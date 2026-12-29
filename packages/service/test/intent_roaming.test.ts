@@ -147,7 +147,7 @@ it('漫游和本地重复时沿用聊天区去重，媒体与引用预览不作�
         {
           type: 'reply',
           data: {
-            origMsgId: 10n,
+            origMsgId: '10',
             origMsgSeq: 1,
             origMsgTime: 1001,
             origSenderUid: 'u_peer',

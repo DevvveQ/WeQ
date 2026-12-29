@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * 输入框工具栏「位置」菜单里的「发送位置」面板 —— **搜**（腾讯位置服务输入提示）
  * → **选**（地图点一下）→ **填**（逆地址解析给出省市区 / 地址），收齐后走
@@ -38,7 +37,8 @@ export type LocationCardPayload = Extract<ArkPayload, { type: 'location' }>;
 function LocationPreviewCompact({ draft }: { draft: ArkLocationDraft }) {
   const address = draft.address.trim();
   const region = draft.region.trim();
-  const hasSpot = draft.latitude.trim() !== '' && draft.longitude.trim() !== '';
+  const hasSpot =
+    isDecimalCoordinate(draft.latitude, 90) && isDecimalCoordinate(draft.longitude, 180);
   const ready = Boolean(address && region && hasSpot);
   return (
     <div className={cn('ark-preview', 'is-compact')} aria-live="polite">
@@ -80,6 +80,7 @@ export function LocationCardPanel({
   const rootRef = useRef<HTMLDivElement>(null);
   useSurfaceRemovalFade(rootRef);
   const [draft, setDraft] = useState<ArkLocationDraft>(emptyLocationDraft);
+  const [reset, setReset] = useState(0);
   const [touched, setTouched] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -161,6 +162,7 @@ export function LocationCardPanel({
         }}
       >
         <ArkLocationTab
+          key={reset}
           value={draft}
           onChange={(patch) => setDraft((current) => ({ ...current, ...patch }))}
           provider={location}
@@ -179,10 +181,12 @@ export function LocationCardPanel({
           type="button"
           className={cn('link-card-btn', 'ghost')}
           title="清空重填"
+          disabled={sending}
           onClick={() => {
             setTouched(false);
             setError(null);
             setDraft(emptyLocationDraft());
+            setReset((v) => v + 1);
           }}
         >
           <RotateCcw size={13} strokeWidth={2.2} />

@@ -191,3 +191,72 @@ it('浏览器通知支持按 key、已读水位、单封邮件和隐私模式定
     channel.close();
   }
 });
+
+it('摘要只静默替换同一渠道中尚未撤下的目标版本，不复活已读、关闭或过期的通知', () => {
+  const items: DigestNotification[] = [];
+  class DigestNotification {
+    static permission = 'granted';
+    onclose?: () => void;
+    closed = false;
+    constructor(
+      readonly title: string,
+      readonly options: NotificationOptions,
+    ) {
+      items.push(this);
+    }
+    close() {
+      this.closed = true;
+      this.onclose?.();
+    }
+  }
+  vi.stubGlobal('Notification', DigestNotification);
+  const channel = browserNoticeChannel();
+  const elsewhere = browserNoticeChannel();
+  const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'digest-fixture' };
+  const notice: WebNotice = {
+    uin: binding.expectedAccountUin,
+    configId: binding.expectedAccountConfigId,
+    kind: 'message',
+    title: '两条消息',
+    body: '@我和普通消息',
+    target: { kind: 'group', conv: '20001', seq: '811' },
+  };
+  const key = 'fixture:browser-digest';
+  const original = { key, skipClaim: true, messageDigest: { id: 'mixed' } };
+  const trimmed = { ...original, messageDigest: { id: 'mention', replaces: 'mixed' } };
+  const revised = { ...notice, title: '@我', body: '独立提醒' };
+  try {
+    expect(channel.show(notice, original)).toBe(true);
+    expect(elsewhere.show(revised, trimmed)).toBe(false);
+    expect(channel.show({ ...revised, configId: 'archive' }, trimmed)).toBe(false);
+    expect(channel.show({ ...revised, uin: '10002' }, trimmed)).toBe(false);
+    expect(channel.show(revised, trimmed)).toBe(true);
+    expect(items).toHaveLength(2);
+    // 用相同 tag 交给浏览器替换，不能主动 close 后再弹出。
+    expect(items[0]!.closed).toBe(false);
+    expect(items[1]!.options).toMatchObject({
+      tag: key,
+      silent: true,
+      renotify: false,
+      body: '独立提醒',
+    });
+    items[0]!.onclose?.();
+    expect(channel.show(revised, trimmed)).toBe(false);
+    expect(
+      dismissReadBrowserNotifications(binding, [{ chatType: 2, uid: '20001', readSeq: '811' }]),
+    ).toBe(1);
+    expect(
+      channel.show(revised, { ...trimmed, messageDigest: { id: 'later', replaces: 'mention' } }),
+    ).toBe(false);
+    expect(channel.show(notice, original)).toBe(true);
+    items.at(-1)!.onclose?.();
+    expect(channel.show(revised, trimmed)).toBe(false);
+    expect(channel.show(notice, original)).toBe(true);
+    expect(dismissBrowserNotificationByKey(key)).toBe(1);
+    expect(channel.show(revised, trimmed)).toBe(false);
+    expect(items).toHaveLength(4);
+  } finally {
+    channel.close();
+    elsewhere.close();
+  }
+});

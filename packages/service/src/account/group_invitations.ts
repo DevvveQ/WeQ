@@ -9,13 +9,30 @@
  * - `group_notify_list` / `doubt_group_notify_list`：已同意申请的 `operatorUser` 为审批人。
  * - `joins.json`（实时入群推送）：`method === 'invite'` 的 `operatorUid` 为邀请人，
  *   `method === 'approve'` 的 `operatorUid` 为审批人。
- * - 同一人 60 秒内的多源线索合并为同一次入群事件；超过 60 秒视为重复入群，分别保留时间线。
+ * - 同一次入群只合并相容的多源线索。独立灰条、短时间重进和同秒冲突分别核对。
  * - 缺少本地灰条/通知/实时记录时保留未知，不伪造邀请人或入群方式。
  */
 
 import { TipGroupElementType, type Element } from '@weq/codec';
-import type { GroupMember, GroupNotify } from '@weq/db';
-import { decodeGrayTipXmlEntities } from '../common/gray_tip_text';
+import type { GroupNotify } from '@weq/db';
+import type { AccountSession } from '@weq/account';
+import { databaseRequestSignal } from '@weq/db';
+import {
+  INVITATION_UID_RE,
+  INVITATION_UIN_RE,
+  xmlJoinEvidence,
+  messageInvitations,
+  type InvitationActor,
+  type SelfIdentity,
+} from './group_invitation_evidence';
+import {
+  type InvitationMember,
+  invitationIdentityIndex,
+  isActorIdentityConsistent,
+  joinMessagePages,
+  validatedInvitations,
+  JOIN_TIME_TOLERANCE,
+} from './group_invitation_search';
 
 export type GroupJoinRecordSource = 'grayTipXml' | 'grayTipGroup' | 'groupNotify' | 'liveJoin';
 
@@ -35,6 +52,7 @@ export interface GroupInvitationPerson {
   remark?: string;
   nick?: string;
   inGroup: boolean;
+  membership?: 'active' | 'left' | 'unknown';
 }
 
 export interface GroupJoinRecord {
@@ -46,7 +64,10 @@ export interface GroupJoinRecord {
   approver: GroupInvitationPerson | null;
   sources: GroupJoinRecordSource[];
   msgSeq?: string;
+  msgId?: string;
   isCurrentJoin: boolean;
+  /** 同样近的记录有不同邀请人或不同方式，不按读取顺序认定本次入群。 */
+  currentConflict?: true;
 }
 
 export interface GroupInvitedMemberSummary {
@@ -54,6 +75,7 @@ export interface GroupInvitedMemberSummary {
   latestJoinedAt: number;
   joinTimes: number[];
   inviteCount: number;
+  messages?: { joinedAt: number; msgSeq?: string; msgId?: string }[];
   approver: GroupInvitationPerson | null;
   sources: GroupJoinRecordSource[];
 }
@@ -64,6 +86,7 @@ export interface GroupMemberInvitationRelation {
   /** 对应当前在群 `joinTime`（若存在）的入群结论；缺记录为 `'unknown'`。 */
   currentJoinStatus: 'invited' | 'approved' | 'unknown';
   missingCurrentJoinRecord: boolean;
+  currentJoinConflict?: true;
   currentJoin: GroupJoinRecord | null;
   /** 本成员在本群的全部本地入群记录（含重复入群），按时间倒序。 */
   joinHistory: GroupJoinRecord[];
@@ -72,6 +95,7 @@ export interface GroupMemberInvitationRelation {
   invitedCount: number;
   invitedEventCount: number;
   grayTipTableAvailable: boolean;
+  grayTipsPartial?: true;
 }
 
 export interface GroupInviterSummary {
@@ -97,6 +121,7 @@ export interface GroupInvitationOverview {
     activeMembersWithoutRecord: number;
   };
   grayTipTableAvailable: boolean;
+  grayTipsPartial?: true;
 }
 
 export interface ParsedJoinEvent {
@@ -106,7 +131,9 @@ export interface ParsedJoinEvent {
   inviter?: GroupInvitationActorRef;
   approver?: GroupInvitationActorRef;
   source: GroupJoinRecordSource;
+  conflicted?: true;
   msgSeq?: string;
+  msgId?: string;
 }
 
 export interface LiveJoinObservation {
@@ -115,260 +142,116 @@ export interface LiveJoinObservation {
   at: number;
   method: 'invite' | 'approve';
   operatorUid?: string;
+  conflicted?: true;
 }
 
-const UID_RE = /^u_[A-Za-z0-9_-]+$/;
-const UIN_RE = /^[1-9]\d{4,19}$/;
 const JOIN_MERGE_WINDOW_SECONDS = 60;
 
-type XmlToken = { kind: 'qq'; actor: GroupInvitationActorRef } | { kind: 'text'; text: string };
-
-function xmlAttr(tag: string, name: string): string {
-  const match = tag.match(new RegExp(`\\b${name}\\s*=\\s*(["'])(.*?)\\1`, 'i'));
-  return match?.[2] ? decodeGrayTipXmlEntities(match[2]).trim() : '';
+function actorRef(person: InvitationActor): GroupInvitationActorRef {
+  return {
+    ...(INVITATION_UID_RE.test(person.id)
+      ? { uid: person.id, ...(person.uin ? { uin: person.uin } : {}) }
+      : { uin: person.id }),
+    ...(person.name ? { name: person.name } : {}),
+  };
 }
 
-function parseQqTag(tag: string): GroupInvitationActorRef | null {
-  const rawUin = xmlAttr(tag, 'uin');
-  const rawUid = xmlAttr(tag, 'uid');
-  const rawJp = xmlAttr(tag, 'jp');
-  const name = xmlAttr(tag, 'nm') || undefined;
-
-  let uid: string | undefined;
-  let uin: string | undefined;
-  for (const candidate of [rawUid, rawUin, rawJp]) {
-    if (!candidate) continue;
-    if (!uid && UID_RE.test(candidate)) uid = candidate;
-    else if (!uin && UIN_RE.test(candidate)) uin = candidate;
+/** 从单条群消息元素提取经过双向名册校验的标准入群事件（供全量读取与增量扫描共用）。 */
+export function extractJoinEventsFromElements(
+  elements: readonly Element[],
+  at: number,
+  id: bigint,
+  seq: bigint,
+  byId: ReadonlyMap<string, InvitationMember | null>,
+  verified: ReadonlySet<string>,
+  self: SelfIdentity,
+): ParsedJoinEvent[] {
+  const events: ParsedJoinEvent[] = [];
+  const msgSeq = seq > 0n ? String(seq) : undefined;
+  const msgId = id ? String(id) : undefined;
+  const invitations = messageInvitations(undefined, elements, self);
+  // 任一载荷相互矛盾时整条灰条不可证明邀请，不能再单读 XML 绕过校验。
+  if (!invitations) return events;
+  const edges = validatedInvitations(invitations, byId, verified);
+  for (const { inviter, invitee, approver } of edges) {
+    events.push({
+      member: actorRef(invitee),
+      inviter: actorRef(inviter),
+      ...(approver ? { approver: actorRef(approver) } : {}),
+      method: 'invite',
+      source: 'grayTipXml',
+      joinedAt: at,
+      msgSeq,
+      msgId,
+    });
   }
-  if (!uid && !uin && !name) return null;
-  return { ...(uid ? { uid } : {}), ...(uin ? { uin } : {}), ...(name ? { name } : {}) };
-}
-
-function tokenizeGrayTipXml(xml: string): XmlToken[] {
-  const body = xml.match(/<gtip(?=\s|\/?>)[\s\S]*?<\/gtip\s*>/i)?.[0];
-  if (!body) return [];
-  const tokens: XmlToken[] = [];
-  for (const match of body.matchAll(/<(qq|nor|url)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1\s*>|>)/gi)) {
-    const tag = match[0];
-    const kind = match[1]!.toLowerCase();
-    if (kind === 'qq') {
-      const actor = parseQqTag(tag);
-      if (actor) tokens.push({ kind: 'qq', actor });
-    } else {
-      const txt = xmlAttr(tag, 'txt') || decodeGrayTipXmlEntities(match[3] ?? '').trim();
-      if (txt) tokens.push({ kind: 'text', text: txt });
+  for (const element of elements) {
+    if (element.kind === 'grayTipGroup') {
+      const event = parseJoinGrayTipGroup(element, at, msgSeq);
+      if (event) events.push({ ...event, msgId });
+    } else if (
+      !invitations.length &&
+      (element.kind === 'grayTipXml' || element.kind === 'grayTipPoke') &&
+      element.grayTipXmlContent
+    ) {
+      for (const event of parseJoinGrayTipXml(element.grayTipXmlContent, at, { self, msgSeq })) {
+        if (event.method !== 'invite') events.push({ ...event, msgId });
+      }
     }
   }
-  return tokens;
+  return events;
 }
 
-function sameActorRef(a?: GroupInvitationActorRef, b?: GroupInvitationActorRef): boolean {
-  if (!a || !b) return false;
-  if (a.uid && b.uid && a.uid === b.uid) return true;
-  if (a.uin && b.uin && a.uin === b.uin) return true;
-  return false;
-}
-
-function selfRef(self?: { uid?: string; uin?: string }): GroupInvitationActorRef | null {
-  const uid = self?.uid && UID_RE.test(self.uid) ? self.uid : undefined;
-  const uin = self?.uin && UIN_RE.test(self.uin) ? self.uin : undefined;
-  if (!uid && !uin) return null;
-  return { ...(uid ? { uid } : {}), ...(uin ? { uin } : {}) };
-}
-
-/**
- * 解析单条 `grayTipXml` 中的群入群与邀请语义。
- *
- * 支持形态：
- * 1. `<qq inviter> 邀请 <qq m1>[、<qq m2>...] 加入了?群聊 […已由 <qq approver> 审核通过]`
- * 2. `你邀请 <qq m1>[、...] 加入了?群聊`（邀请人为本人）
- * 3. `<qq inviter> 邀请你加入了?群聊`（被邀请人为本人）
- * 4. `<qq member> 通过[扫描] <qq inviter> 分享的(二维码|群名片|邀请链接)加入了?群聊`
- * 5. `<qq approver> 同意 <qq member> 加入了?群聊` 或 `<qq member> 加入了?群聊（<qq approver> 审核通过）`
- *    —— 明确归为 `approve`，绝不把审批人记为邀请人
- * 6. `<qq member> 加入了?群聊` —— 无邀请人/审批人线索，归为 `unknown`
- */
+/** 单条 XML 的公开解析接口。与双载荷解析共用结构校验，不能只按「邀请」关键字认人。 */
 export function parseJoinGrayTipXml(
   xml: string,
   joinedAt: number,
-  options: { self?: { uid?: string; uin?: string }; msgSeq?: string } = {},
+  options: { self?: SelfIdentity; msgSeq?: string } = {},
 ): ParsedJoinEvent[] {
-  if (!xml || !/加入了?群聊/u.test(xml)) return [];
-  const tokens = tokenizeGrayTipXml(xml);
-  if (tokens.length === 0) return [];
-  const me = selfRef(options.self);
+  const event = xmlJoinEvidence(xml, options.self);
+  if (!event) return [];
+  return event.invitees.map((member) => ({
+    member: actorRef(member),
+    joinedAt,
+    method: event.method,
+    source: 'grayTipXml',
+    msgSeq: options.msgSeq,
+    ...(event.inviter ? { inviter: actorRef(event.inviter) } : {}),
+    ...(event.approver ? { approver: actorRef(event.approver) } : {}),
+  }));
+}
 
-  // 先提取可选的尾部审批人（如「已由 <qq admin> 审核通过」或「（<qq admin> 审核通过）」）
-  let trailingApprover: GroupInvitationActorRef | undefined;
-  let effectiveEnd = tokens.length;
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i]!;
-    if (token.kind !== 'text') continue;
-    if (/审核通过|批准|同意了?/u.test(token.text) && i > 0) {
-      // 仅检查「加入群聊」之后出现的审批人片段
-      const beforeText = tokens
-        .slice(0, i)
-        .filter((t): t is { kind: 'text'; text: string } => t.kind === 'text')
-        .map((t) => t.text)
-        .join('');
-      if (/加入了?群聊/u.test(beforeText)) {
-        for (let j = i - 1; j >= 0; j--) {
-          const prev = tokens[j]!;
-          if (prev.kind === 'qq') {
-            trailingApprover = prev.actor;
-            effectiveEnd = j;
-            break;
-          }
-          if (prev.kind === 'text' && /加入了?群聊/u.test(prev.text)) break;
-        }
-        break;
-      }
+/** 整群总览和个人弹窗都按 (消息秒数、64 位 rowid) 翻页。仅解析有可能是入群记录的消息。 */
+export async function readGroupJoinEvents(
+  groupMsgs: AccountSession['groupMsgs'],
+  groupCode: bigint,
+  members: readonly InvitationMember[],
+  self: SelfIdentity,
+): Promise<{ available: boolean; events: ParsedJoinEvent[]; partial?: true }> {
+  const group = String(groupCode);
+  const events: ParsedJoinEvent[] = [];
+  const byId = invitationIdentityIndex(members, groupCode);
+  const verified = new Set([...byId.values()].filter((m) => m && m.uin > 0n).map((m) => m!.uid));
+  const signal = databaseRequestSignal();
+  for await (const page of joinMessagePages(groupMsgs, group)) {
+    signal?.throwIfAborted();
+    if (!page.available) return { available: false, events: [] };
+    for (const row of page.rows) {
+      events.push(
+        ...extractJoinEventsFromElements(
+          row.elements,
+          row.sendTime,
+          row.msgId,
+          row.msgSeq,
+          byId,
+          verified,
+          self,
+        ),
+      );
     }
+    if (page.partial) return { available: true, events, partial: true };
   }
-
-  const head = tokens.slice(0, effectiveEnd);
-  const joinTokenIdx = head.findIndex(
-    (token) => token.kind === 'text' && /加入了?群聊/u.test(token.text),
-  );
-  if (joinTokenIdx < 0) return [];
-
-  const joinText = (head[joinTokenIdx] as { kind: 'text'; text: string }).text;
-
-  // 形态 4：<qq member> 通过[扫描] <qq inviter> 分享的...加入了?群聊
-  const shareIdx = head.findIndex(
-    (token, idx) =>
-      idx < joinTokenIdx && token.kind === 'text' && /通过(?:扫描)?/u.test(token.text),
-  );
-  if (shareIdx >= 0) {
-    const beforeShare = head.slice(0, shareIdx).filter((t) => t.kind === 'qq');
-    const afterShare = head.slice(shareIdx + 1, joinTokenIdx).filter((t) => t.kind === 'qq');
-    const betweenText = head
-      .slice(shareIdx, joinTokenIdx + 1)
-      .filter((t): t is { kind: 'text'; text: string } => t.kind === 'text')
-      .map((t) => t.text)
-      .join('');
-    if (beforeShare.length >= 1 && afterShare.length >= 1 && /分享的|邀请/u.test(betweenText)) {
-      const inviter = afterShare[0]!.actor;
-      const member = beforeShare[0]!.actor;
-      if (!sameActorRef(member, inviter)) {
-        return [
-          {
-            member,
-            joinedAt,
-            method: 'invite',
-            inviter,
-            ...(trailingApprover && !sameActorRef(trailingApprover, member)
-              ? { approver: trailingApprover }
-              : {}),
-            source: 'grayTipXml',
-            msgSeq: options.msgSeq,
-          },
-        ];
-      }
-    }
-  }
-
-  // 形态 1/2/3：邀请语段
-  const inviteIdx = head.findIndex(
-    (token, idx) => idx <= joinTokenIdx && token.kind === 'text' && /邀请/u.test(token.text),
-  );
-  if (inviteIdx >= 0) {
-    const inviteTokenText = (head[inviteIdx] as { kind: 'text'; text: string }).text;
-    const beforeInviteQqs = head.slice(0, inviteIdx).filter((t) => t.kind === 'qq');
-    const beforeInviteText = head
-      .slice(0, inviteIdx)
-      .filter((t): t is { kind: 'text'; text: string } => t.kind === 'text')
-      .map((t) => t.text)
-      .join('');
-    const inviterIsSelf =
-      beforeInviteQqs.length === 0 &&
-      (/你$/u.test(beforeInviteText) || /你邀请/u.test(inviteTokenText));
-    const inviter =
-      beforeInviteQqs.at(-1)?.actor ?? (inviterIsSelf ? (me ?? undefined) : undefined);
-
-    const inviteeQqs = head
-      .slice(inviteIdx + 1, joinTokenIdx)
-      .filter((t): t is { kind: 'qq'; actor: GroupInvitationActorRef } => t.kind === 'qq')
-      .map((t) => t.actor);
-    const afterInviteText =
-      inviteTokenText.slice(inviteTokenText.indexOf('邀请') + 2) +
-      head
-        .slice(inviteIdx + 1, joinTokenIdx + 1)
-        .filter((t): t is { kind: 'text'; text: string } => t.kind === 'text')
-        .map((t) => t.text)
-        .join('');
-    const inviteeIsSelf =
-      inviteeQqs.length === 0 && /你\s*加入了?群聊/u.test(afterInviteText) && Boolean(me);
-    const invitees = inviteeQqs.length > 0 ? inviteeQqs : inviteeIsSelf && me ? [me] : [];
-
-    if (invitees.length > 0) {
-      return invitees.map((member) => ({
-        member,
-        joinedAt,
-        method: 'invite' as const,
-        ...(inviter && !sameActorRef(inviter, member) ? { inviter } : {}),
-        ...(trailingApprover && !sameActorRef(trailingApprover, member)
-          ? { approver: trailingApprover }
-          : {}),
-        source: 'grayTipXml' as const,
-        msgSeq: options.msgSeq,
-      }));
-    }
-  }
-
-  // 形态 5：审批语义（如「<qq admin> 同意 <qq member> 加入了群聊」），绝不当作邀请
-  const approveIdx = head.findIndex(
-    (token, idx) => idx < joinTokenIdx && token.kind === 'text' && /同意|批准/u.test(token.text),
-  );
-  if (approveIdx >= 0) {
-    const approvers = head.slice(0, approveIdx).filter((t) => t.kind === 'qq');
-    const joined = head.slice(approveIdx + 1, joinTokenIdx).filter((t) => t.kind === 'qq');
-    const approver = approvers.at(-1)?.actor;
-    if (joined.length > 0) {
-      return joined.map((item) => ({
-        member: item.actor,
-        joinedAt,
-        method: 'approve' as const,
-        ...(approver && !sameActorRef(approver, item.actor) ? { approver } : {}),
-        source: 'grayTipXml' as const,
-        msgSeq: options.msgSeq,
-      }));
-    }
-  }
-
-  // 形态 6：普通入群灰条（如「<qq member> 加入了群聊」或带尾部审核人）
-  const beforeJoinQqs = head.slice(0, joinTokenIdx).filter((t) => t.kind === 'qq');
-  if (beforeJoinQqs.length > 0) {
-    return beforeJoinQqs.map((item) => ({
-      member: item.actor,
-      joinedAt,
-      method: trailingApprover ? ('approve' as const) : ('unknown' as const),
-      ...(trailingApprover && !sameActorRef(trailingApprover, item.actor)
-        ? { approver: trailingApprover }
-        : {}),
-      source: 'grayTipXml' as const,
-      msgSeq: options.msgSeq,
-    }));
-  }
-
-  // 本人入群（如「你加入了群聊」）
-  if (/你\s*加入了?群聊/u.test(joinText) && me) {
-    return [
-      {
-        member: me,
-        joinedAt,
-        method: trailingApprover ? 'approve' : 'unknown',
-        ...(trailingApprover && !sameActorRef(trailingApprover, me)
-          ? { approver: trailingApprover }
-          : {}),
-        source: 'grayTipXml',
-        msgSeq: options.msgSeq,
-      },
-    ];
-  }
-
-  return [];
+  return { available: true, events };
 }
 
 /**
@@ -391,8 +274,8 @@ export function parseJoinGrayTipGroup(
   const hasApprover = Boolean(operatorUid && operatorUid !== memberUid);
   return {
     member: {
-      ...(memberUid && UID_RE.test(memberUid) ? { uid: memberUid } : {}),
-      ...(memberUid && UIN_RE.test(memberUid) ? { uin: memberUid } : {}),
+      ...(memberUid && INVITATION_UID_RE.test(memberUid) ? { uid: memberUid } : {}),
+      ...(memberUid && INVITATION_UIN_RE.test(memberUid) ? { uin: memberUid } : {}),
       ...(memberName ? { name: memberName } : {}),
     },
     joinedAt,
@@ -400,8 +283,8 @@ export function parseJoinGrayTipGroup(
     ...(hasApprover
       ? {
           approver: {
-            ...(UID_RE.test(operatorUid!) ? { uid: operatorUid } : {}),
-            ...(UIN_RE.test(operatorUid!) ? { uin: operatorUid } : {}),
+            ...(INVITATION_UID_RE.test(operatorUid!) ? { uid: operatorUid } : {}),
+            ...(INVITATION_UIN_RE.test(operatorUid!) ? { uin: operatorUid } : {}),
             ...(operatorName ? { name: operatorName } : {}),
           },
         }
@@ -413,6 +296,7 @@ export function parseJoinGrayTipGroup(
 
 /** 从 `group_notify_list` 已同意的入群申请构造入群事件（操作人为审批人，绝非邀请人）。 */
 export function parseApprovedGroupNotify(notice: GroupNotify): ParsedJoinEvent | null {
+  if (notice.status !== 1 || notice.verifyStatus !== 2) return null;
   const memberUid = notice.operatedUser?.uid?.trim();
   if (!memberUid) return null;
   const joinedAt =
@@ -426,8 +310,8 @@ export function parseApprovedGroupNotify(notice: GroupNotify): ParsedJoinEvent |
   const hasApprover = Boolean(approverUid && approverUid !== memberUid);
   return {
     member: {
-      ...(UID_RE.test(memberUid) ? { uid: memberUid } : {}),
-      ...(notice.operatedUser?.uin && UIN_RE.test(notice.operatedUser.uin)
+      ...(INVITATION_UID_RE.test(memberUid) ? { uid: memberUid } : {}),
+      ...(notice.operatedUser?.uin && INVITATION_UIN_RE.test(notice.operatedUser.uin)
         ? { uin: notice.operatedUser.uin }
         : {}),
       ...(notice.operatedUser?.nick?.trim() ? { name: notice.operatedUser.nick.trim() } : {}),
@@ -437,8 +321,8 @@ export function parseApprovedGroupNotify(notice: GroupNotify): ParsedJoinEvent |
     ...(hasApprover
       ? {
           approver: {
-            ...(UID_RE.test(approverUid!) ? { uid: approverUid } : {}),
-            ...(notice.operatorUser?.uin && UIN_RE.test(notice.operatorUser.uin)
+            ...(INVITATION_UID_RE.test(approverUid!) ? { uid: approverUid } : {}),
+            ...(notice.operatorUser?.uin && INVITATION_UIN_RE.test(notice.operatorUser.uin)
               ? { uin: notice.operatorUser.uin }
               : {}),
             ...(notice.operatorUser?.nick?.trim() ? { name: notice.operatorUser.nick.trim() } : {}),
@@ -454,13 +338,18 @@ export function parseLiveJoinObservation(entry: LiveJoinObservation): ParsedJoin
   const uid = entry.uid?.trim();
   if (!uid || !Number.isSafeInteger(entry.at) || entry.at <= 1) return null;
   const op = entry.operatorUid?.trim();
-  const hasOp = Boolean(op && op !== uid && UID_RE.test(op));
+  const hasOp = Boolean(op && op !== uid && INVITATION_UID_RE.test(op));
   return {
-    member: UID_RE.test(uid) ? { uid } : UIN_RE.test(uid) ? { uin: uid } : { name: uid },
+    member: INVITATION_UID_RE.test(uid)
+      ? { uid }
+      : INVITATION_UIN_RE.test(uid)
+        ? { uin: uid }
+        : { name: uid },
     joinedAt: entry.at,
-    method: entry.method,
-    ...(entry.method === 'invite' && hasOp ? { inviter: { uid: op } } : {}),
-    ...(entry.method === 'approve' && hasOp ? { approver: { uid: op } } : {}),
+    method: entry.conflicted ? 'unknown' : entry.method,
+    ...(entry.conflicted ? { conflicted: true as const } : {}),
+    ...(!entry.conflicted && entry.method === 'invite' && hasOp ? { inviter: { uid: op } } : {}),
+    ...(!entry.conflicted && entry.method === 'approve' && hasOp ? { approver: { uid: op } } : {}),
     source: 'liveJoin',
   };
 }
@@ -473,55 +362,50 @@ export interface ProfileNameHint {
 }
 
 interface IdentityResolver {
+  identities: ReadonlyMap<string, InvitationMember | null>;
   canonicalKey(ref: GroupInvitationActorRef): string;
   resolvePerson(ref: GroupInvitationActorRef): GroupInvitationPerson;
   memberJoinTime(uidOrKey: string): number;
 }
 
 function createIdentityResolver(
-  members: readonly GroupMember[],
+  members: readonly InvitationMember[],
   profiles: ReadonlyMap<string, ProfileNameHint>,
   self?: { uid?: string; uin?: string },
 ): IdentityResolver {
-  const memberByUid = new Map<string, GroupMember>();
-  const memberByUin = new Map<string, GroupMember>();
-  const uidByUin = new Map<string, string>();
-  const profileByUin = new Map<string, ProfileNameHint>();
-
-  for (const m of members) {
-    if (m.uid) memberByUid.set(m.uid, m);
-    if (m.uin > 0n) {
-      const uinStr = m.uin.toString();
-      if (!memberByUin.has(uinStr) || m.memberFlag !== 1) memberByUin.set(uinStr, m);
-      if (m.uid) uidByUin.set(uinStr, m.uid);
-    }
-  }
-  for (const p of profiles.values()) {
-    if (p.uin && UIN_RE.test(p.uin)) {
-      profileByUin.set(p.uin, p);
-      if (p.uid && !uidByUin.has(p.uin)) uidByUin.set(p.uin, p.uid);
-    }
-  }
-  if (self?.uid && self?.uin && UID_RE.test(self.uid) && UIN_RE.test(self.uin)) {
-    if (!uidByUin.has(self.uin)) uidByUin.set(self.uin, self.uid);
-  }
-
+  const identities = invitationIdentityIndex(members);
+  const selfUid =
+    self?.uid &&
+    self.uin &&
+    INVITATION_UID_RE.test(self.uid) &&
+    INVITATION_UIN_RE.test(self.uin) &&
+    !identities.has(self.uid) &&
+    !identities.has(self.uin)
+      ? self.uid
+      : undefined;
   const normalize = (ref: GroupInvitationActorRef) => {
-    const uid = ref.uid || (ref.uin ? uidByUin.get(ref.uin) : undefined) || '';
-    const member =
-      (uid ? memberByUid.get(uid) : undefined) ?? (ref.uin ? memberByUin.get(ref.uin) : undefined);
+    const member = identities.get(ref.uid || ref.uin || '') ?? undefined;
+    const uid = ref.uid || member?.uid || (ref.uin === self?.uin ? selfUid : undefined) || '';
+    const candidate = uid && identities.get(uid) !== null ? profiles.get(uid) : undefined;
+    const number = ref.uin || (member && member.uin > 0n ? String(member.uin) : undefined);
     const profile =
-      (uid ? profiles.get(uid) : undefined) ?? (ref.uin ? profileByUin.get(ref.uin) : undefined);
-    const resolvedUid = uid || member?.uid || profile?.uid || '';
+      candidate &&
+      (!candidate.uin || !number || candidate.uin === number) &&
+      (!candidate.uin ||
+        !identities.has(candidate.uin) ||
+        identities.get(candidate.uin)?.uid === uid)
+        ? candidate
+        : undefined;
     const resolvedUin =
       ref.uin ||
       (member && member.uin > 0n ? member.uin.toString() : '') ||
       profile?.uin ||
-      (resolvedUid && self?.uid === resolvedUid ? self.uin || '' : '');
-    return { uid: resolvedUid, uin: resolvedUin, member, profile };
+      (uid && self?.uid === uid ? self.uin || '' : '');
+    return { uid, uin: resolvedUin, member, profile };
   };
 
   return {
+    identities,
     canonicalKey(ref) {
       const { uid, uin } = normalize(ref);
       return uid || (uin ? `uin:${uin}` : `name:${ref.name?.trim() || 'unknown'}`);
@@ -531,7 +415,7 @@ function createIdentityResolver(
       const card = member?.card?.trim() || undefined;
       const remark = profile?.remark?.trim() || undefined;
       const nick = member?.nick?.trim() || profile?.nick?.trim() || ref.name?.trim() || undefined;
-      const displayName = card || remark || nick || uin || uid || '未知成员';
+      const displayName = card || nick || uin || uid || '未知成员';
       return {
         uid: uid || (uin ? `uin:${uin}` : ''),
         uin,
@@ -539,33 +423,47 @@ function createIdentityResolver(
         ...(card ? { card } : {}),
         ...(remark ? { remark } : {}),
         ...(nick ? { nick } : {}),
-        inGroup: Boolean(member && member.memberFlag !== 1),
+        inGroup: member?.memberFlag === 0,
+        membership:
+          member?.memberFlag === 0 ? 'active' : member?.memberFlag === 1 ? 'left' : 'unknown',
       };
     },
     memberJoinTime(uidOrKey) {
-      const member = memberByUid.get(uidOrKey);
-      return member && member.memberFlag !== 1 && member.joinTime > 1 ? member.joinTime : 0;
+      const member = identities.get(uidOrKey);
+      return member && member.memberFlag === 0 && member.joinTime > 1 ? member.joinTime : 0;
     },
   };
 }
 
 /**
  * 合并来自灰条、群通知与实时记录的原始入群事件：
- * - 同一人 60 秒内的多条记录合并为一次入群（如灰条给邀请人 + 群通知给审批人）；
+ * - 同一人 60 秒内相容的多源线索可合并（如灰条给邀请人 + 群通知给审批人）；
  * - 超过 60 秒视为重复入群，分别独立保留；
  * - 合并时绝不把审批人覆盖为邀请人，也不把邀请人覆盖为审批人。
  */
 export function reconcileGroupJoinRecords(input: {
   events: readonly ParsedJoinEvent[];
-  members: readonly GroupMember[];
+  members: readonly InvitationMember[];
   profiles: ReadonlyMap<string, ProfileNameHint>;
   self?: { uid?: string; uin?: string };
 }): GroupJoinRecord[] {
   const resolver = createIdentityResolver(input.members, input.profiles, input.self);
+  const byId = resolver.identities;
+  function valid(ref: GroupInvitationActorRef | undefined) {
+    if (!ref) return true;
+    return isActorIdentityConsistent(ref.uid, ref.uin, byId);
+  }
 
   // 按时间升序聚簇同一人的同一次入群
   const sorted = [...input.events]
-    .filter((event) => Number.isSafeInteger(event.joinedAt) && event.joinedAt > 1)
+    .filter(
+      (event) =>
+        Number.isSafeInteger(event.joinedAt) &&
+        event.joinedAt > 1 &&
+        valid(event.member) &&
+        valid(event.inviter) &&
+        valid(event.approver),
+    )
     .sort((a, b) => a.joinedAt - b.joinedAt);
 
   type Bucket = {
@@ -577,6 +475,10 @@ export function reconcileGroupJoinRecords(input: {
     approverRef?: GroupInvitationActorRef;
     sources: Set<GroupJoinRecordSource>;
     msgSeq?: string;
+    msgId?: string;
+    conflicted?: boolean;
+    conflictingInviters?: boolean;
+    conflictingApprovers?: boolean;
   };
 
   const bucketsByMember = new Map<string, Bucket[]>();
@@ -601,9 +503,33 @@ export function reconcileGroupJoinRecords(input: {
       list = [];
       bucketsByMember.set(memberKey, list);
     }
-    const existing = list.find(
-      (bucket) => Math.abs(bucket.joinedAt - event.joinedAt) <= JOIN_MERGE_WINDOW_SECONDS,
-    );
+    // 时间接近不能抹掉两个不同的入群灰条，也不能把旧入群与当前的精确记录拼接。
+    const last = list.at(-1);
+    const distinctMessages =
+      last &&
+      ((last.msgId && event.msgId && last.msgId !== event.msgId) ||
+        (last.msgSeq && event.msgSeq && last.msgSeq !== event.msgSeq));
+    const current = resolver.memberJoinTime(memberKey);
+    const currentWindow =
+      last &&
+      current > 1 &&
+      (Math.abs(last.joinedAt - current) <= JOIN_TIME_TOLERANCE ||
+        Math.abs(event.joinedAt - current) <= JOIN_TIME_TOLERANCE);
+    // 近邻重进不能拼成一条。申请获批和邀请的独立证据等距时，保留两份事实，不强猜本次来源。
+    const separateCurrent =
+      currentWindow &&
+      (last.joinedAt !== event.joinedAt ||
+        (last.method !== event.method &&
+          (event.source === 'groupNotify' || last.sources.has('groupNotify'))));
+    const sameSource = last?.sources.has(event.source);
+    const existing =
+      last &&
+      !distinctMessages &&
+      !separateCurrent &&
+      (!sameSource || last.joinedAt === event.joinedAt) &&
+      Math.abs(last.joinedAt - event.joinedAt) <= JOIN_MERGE_WINDOW_SECONDS
+        ? last
+        : undefined;
     if (!existing) {
       list.push({
         memberKey,
@@ -614,22 +540,38 @@ export function reconcileGroupJoinRecords(input: {
         approverRef: event.approver,
         sources: new Set([event.source]),
         msgSeq: event.msgSeq,
+        msgId: event.msgId,
+        conflicted: event.conflicted,
       });
       continue;
     }
     existing.memberRef = mergeRef(existing.memberRef, event.member)!;
     const hadGrayTipXml = existing.sources.has('grayTipXml');
     existing.sources.add(event.source);
-    if (!existing.msgSeq && event.msgSeq) existing.msgSeq = event.msgSeq;
+    existing.conflicted ||= event.conflicted;
+    if (!existing.msgId && event.msgId) {
+      existing.msgId = event.msgId;
+      existing.msgSeq = event.msgSeq;
+    } else if (!existing.msgId && !existing.msgSeq && event.msgSeq) existing.msgSeq = event.msgSeq;
     // 保留更精确的灰条时间戳
     if (event.source === 'grayTipXml' && !hadGrayTipXml) {
       existing.joinedAt = event.joinedAt;
     }
     if (event.inviter) {
-      existing.inviterRef = mergeRef(existing.inviterRef, event.inviter);
+      if (
+        existing.inviterRef &&
+        resolver.canonicalKey(existing.inviterRef) !== resolver.canonicalKey(event.inviter)
+      )
+        existing.conflictingInviters = true;
+      else existing.inviterRef = mergeRef(existing.inviterRef, event.inviter);
     }
     if (event.approver) {
-      existing.approverRef = mergeRef(existing.approverRef, event.approver);
+      if (
+        existing.approverRef &&
+        resolver.canonicalKey(existing.approverRef) !== resolver.canonicalKey(event.approver)
+      )
+        existing.conflictingApprovers = true;
+      else existing.approverRef = mergeRef(existing.approverRef, event.approver);
     }
     // 优先级：invite（有明确邀请证据） > approve > unknown
     if (event.method === 'invite') {
@@ -642,22 +584,45 @@ export function reconcileGroupJoinRecords(input: {
   const records: GroupJoinRecord[] = [];
   for (const [memberKey, list] of bucketsByMember) {
     const currentJoinTime = resolver.memberJoinTime(memberKey);
-    // 找出距离当前 joinTime 最近的一条（<= 60s）标记为当前入群
+    // 与进群方式查询使用同一个秒级窗口。等距、互相矛盾的证据不按数据源顺序决胜。
     let currentIdx = -1;
+    let currentConflict = false;
     let bestDelta = Infinity;
     if (currentJoinTime > 1) {
       list.forEach((bucket, index) => {
         const delta = Math.abs(bucket.joinedAt - currentJoinTime);
-        if (delta <= JOIN_MERGE_WINDOW_SECONDS && delta < bestDelta) {
+        if (delta > JOIN_TIME_TOLERANCE || delta > bestDelta) return;
+        if (delta < bestDelta) {
           bestDelta = delta;
           currentIdx = index;
+          currentConflict = Boolean(bucket.conflicted || bucket.conflictingInviters);
+          return;
         }
+        const prior = list[currentIdx]!;
+        if (
+          bucket.conflicted ||
+          bucket.conflictingInviters ||
+          (prior.method !== bucket.method &&
+            prior.method !== 'unknown' &&
+            bucket.method !== 'unknown') ||
+          (prior.inviterRef &&
+            bucket.inviterRef &&
+            resolver.canonicalKey(prior.inviterRef) !== resolver.canonicalKey(bucket.inviterRef))
+        )
+          currentConflict = true;
+        if (prior.method === 'unknown' && bucket.method !== 'unknown') currentIdx = index;
       });
     }
     list.forEach((bucket, index) => {
       const member = resolver.resolvePerson(bucket.memberRef);
-      const inviter = bucket.inviterRef ? resolver.resolvePerson(bucket.inviterRef) : null;
-      const approver = bucket.approverRef ? resolver.resolvePerson(bucket.approverRef) : null;
+      const inviter =
+        !bucket.conflictingInviters && bucket.inviterRef
+          ? resolver.resolvePerson(bucket.inviterRef)
+          : null;
+      const approver =
+        !bucket.conflictingApprovers && bucket.approverRef
+          ? resolver.resolvePerson(bucket.approverRef)
+          : null;
       const resolvedInviter = inviter && inviter.uid !== member.uid ? inviter : null;
       const resolvedApprover = approver && approver.uid !== member.uid ? approver : null;
       const method: GroupJoinRecordMethod = resolvedInviter
@@ -676,7 +641,11 @@ export function reconcileGroupJoinRecords(input: {
         approver: resolvedApprover,
         sources: [...bucket.sources],
         ...(bucket.msgSeq ? { msgSeq: bucket.msgSeq } : {}),
-        isCurrentJoin: index === currentIdx,
+        ...(bucket.msgId ? { msgId: bucket.msgId } : {}),
+        isCurrentJoin: !currentConflict && index === currentIdx,
+        ...(currentConflict && Math.abs(bucket.joinedAt - currentJoinTime) === bestDelta
+          ? { currentConflict: true as const }
+          : {}),
       });
     });
   }
@@ -691,6 +660,7 @@ function summarizeInvitees(records: readonly GroupJoinRecord[]): GroupInvitedMem
     {
       member: GroupInvitationPerson;
       joinTimes: number[];
+      messages: NonNullable<GroupInvitedMemberSummary['messages']>;
       approver: GroupInvitationPerson | null;
       sources: Set<GroupJoinRecordSource>;
     }
@@ -699,17 +669,20 @@ function summarizeInvitees(records: readonly GroupJoinRecord[]): GroupInvitedMem
     const key =
       record.member.uid ||
       (record.member.uin ? `uin:${record.member.uin}` : record.member.displayName);
+    const message = { joinedAt: record.joinedAt, msgId: record.msgId, msgSeq: record.msgSeq };
     const existing = byInvitee.get(key);
     if (!existing) {
       byInvitee.set(key, {
         member: record.member,
         joinTimes: [record.joinedAt],
+        messages: [message],
         approver: record.approver,
         sources: new Set(record.sources),
       });
     } else {
       existing.joinTimes.push(record.joinedAt);
-      if (!existing.approver && record.approver) existing.approver = record.approver;
+      existing.messages.push(message);
+      // 审核人只对应最近一次邀请，不能回填另一次入群的操作人。
       for (const s of record.sources) existing.sources.add(s);
     }
   }
@@ -720,6 +693,7 @@ function summarizeInvitees(records: readonly GroupJoinRecord[]): GroupInvitedMem
         member: entry.member,
         latestJoinedAt: sortedTimes[0] ?? 0,
         joinTimes: sortedTimes,
+        messages: entry.messages,
         inviteCount: sortedTimes.length,
         approver: entry.approver,
         sources: [...entry.sources],
@@ -733,33 +707,33 @@ export function buildMemberInvitationRelation(input: {
   groupCode: string;
   targetUid: string;
   records: readonly GroupJoinRecord[];
-  members: readonly GroupMember[];
+  members: readonly InvitationMember[];
   profiles: ReadonlyMap<string, ProfileNameHint>;
   grayTipTableAvailable: boolean;
+  grayTipsPartial?: true;
   self?: { uid?: string; uin?: string };
 }): GroupMemberInvitationRelation {
   const resolver = createIdentityResolver(input.members, input.profiles, input.self);
-  const targetMember = input.members.find((m) => m.uid === input.targetUid);
+  const targetMember = resolver.identities.get(input.targetUid);
   const targetPerson = resolver.resolvePerson({
     uid: input.targetUid,
     ...(targetMember && targetMember.uin > 0n ? { uin: targetMember.uin.toString() } : {}),
   });
   const joinTime =
-    targetMember && targetMember.memberFlag !== 1 && targetMember.joinTime > 1
+    targetMember && targetMember.memberFlag === 0 && targetMember.joinTime > 1
       ? targetMember.joinTime
       : 0;
 
   const matchesTarget = (person: GroupInvitationPerson | null) =>
     Boolean(
       person &&
-        ((person.uid && person.uid === targetPerson.uid) ||
-          (person.uin && targetPerson.uin && person.uin === targetPerson.uin)),
+        targetMember !== null &&
+        person.uid === targetPerson.uid &&
+        (!person.uin || !targetPerson.uin || person.uin === targetPerson.uin),
     );
 
   const joinHistory = input.records.filter((record) => matchesTarget(record.member));
-  const currentJoin =
-    joinHistory.find((record) => record.isCurrentJoin) ??
-    (joinTime <= 1 ? (joinHistory[0] ?? null) : null);
+  const currentJoin = joinHistory.find((record) => record.isCurrentJoin) ?? null;
 
   const currentJoinStatus: GroupMemberInvitationRelation['currentJoinStatus'] =
     currentJoin?.method === 'invite'
@@ -767,7 +741,8 @@ export function buildMemberInvitationRelation(input: {
       : currentJoin?.method === 'approve'
         ? 'approved'
         : 'unknown';
-  const missingCurrentJoinRecord = joinTime > 1 && !currentJoin;
+  const currentJoinConflict = joinHistory.some((r) => r.currentConflict);
+  const missingCurrentJoinRecord = joinTime > 1 && !currentJoin && !currentJoinConflict;
 
   const outgoingRecords = input.records.filter(
     (record) => record.method === 'invite' && matchesTarget(record.inviter),
@@ -779,12 +754,14 @@ export function buildMemberInvitationRelation(input: {
     target: { ...targetPerson, joinTime },
     currentJoinStatus,
     missingCurrentJoinRecord,
+    ...(currentJoinConflict ? { currentJoinConflict: true as const } : {}),
     currentJoin,
     joinHistory,
     invitedMembers,
     invitedCount: invitedMembers.length,
     invitedEventCount: outgoingRecords.length,
     grayTipTableAvailable: input.grayTipTableAvailable,
+    ...(input.grayTipsPartial ? { grayTipsPartial: true } : {}),
   };
 }
 
@@ -792,8 +769,9 @@ export function buildMemberInvitationRelation(input: {
 export function buildGroupInvitationOverview(input: {
   groupCode: string;
   records: readonly GroupJoinRecord[];
-  members: readonly GroupMember[];
+  members: readonly InvitationMember[];
   grayTipTableAvailable: boolean;
+  grayTipsPartial?: true;
 }): GroupInvitationOverview {
   const byInviter = new Map<
     string,
@@ -807,7 +785,8 @@ export function buildGroupInvitationOverview(input: {
   let unknownRecords = 0;
 
   for (const record of input.records) {
-    if (record.isCurrentJoin && record.member.uid) matchedActiveUids.add(record.member.uid);
+    if ((record.isCurrentJoin || record.currentConflict) && record.member.uid)
+      matchedActiveUids.add(record.member.uid);
     if (record.method === 'invite') {
       inviteRecords++;
       const inviteeKey = record.member.uid || record.member.uin || record.member.displayName;
@@ -841,7 +820,11 @@ export function buildGroupInvitationOverview(input: {
     })
     .sort((a, b) => b.invitedCount - a.invitedCount || b.latestInvitedAt - a.latestInvitedAt);
 
-  const activeMembers = input.members.filter((m) => m.uid && m.memberFlag !== 1);
+  const activeMembers = [
+    ...new Map(
+      input.members.filter((m) => m.uid && m.memberFlag === 0).map((m) => [m.uid, m]),
+    ).values(),
+  ];
   const activeMembersWithoutRecord = activeMembers.filter(
     (m) => !matchedActiveUids.has(m.uid),
   ).length;
@@ -861,5 +844,6 @@ export function buildGroupInvitationOverview(input: {
       activeMembersWithoutRecord,
     },
     grayTipTableAvailable: input.grayTipTableAvailable,
+    ...(input.grayTipsPartial ? { grayTipsPartial: true } : {}),
   };
 }

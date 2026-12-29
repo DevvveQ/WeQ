@@ -28,6 +28,8 @@ export const MIN_COLLAPSE_GRAY_TIPS_THRESHOLD = 2;
 export const MAX_COLLAPSE_GRAY_TIPS_THRESHOLD = 50;
 export const EXPANDED_FOLD_FOOTER_THRESHOLD = 8;
 export const FOLD_ROW_ID_PREFIX = 'fold:';
+export const SHIELD_FOLD_ROW_ID_PREFIX = 'fold:shield:';
+export type FoldGroupKind = 'gray-tip' | 'shielded-member';
 const TIME_SPAN_DISPLAY_THRESHOLD_MS = 10 * 60 * 1000;
 const MAX_VISUAL_FACES_PER_SEGMENT = 5;
 const MAX_NON_PRIORITY_SEGMENTS = 3;
@@ -116,6 +118,8 @@ export interface GrayTipFoldSummary {
 
 export interface GrayTipFoldGroup {
   id: string;
+  /** 折叠组来源：连续系统灰条或已屏蔽群成员消息（缺省按 `gray-tip` 处理）。 */
+  kind?: FoldGroupKind;
   members: Message[];
   memberIds: string[];
   /** 组内首条成员在输入 `messages` 中的下标（用于精准获取组前消息时间与装饰） */
@@ -136,6 +140,7 @@ export type TimelineDisplayRow =
       message: Message;
       messageIndex: number;
       foldGroupId?: string;
+      foldKind?: FoldGroupKind;
       /** 展开组的第 1 条成员：前导缺口、时间与未读分界线已由组首 `fold-header` 统一承接 */
       isFirstInFold?: boolean;
       /** 展开组的最后一条成员且该组无 `fold-footer`，用于绘制轻收口细线 */
@@ -1869,12 +1874,14 @@ export function summarizeGrayTipGroup(items: readonly ClassifiedGrayTip[]): Gray
 function findFrozenExpandedMatch(
   runIds: readonly string[],
   expandedGroups: ReadonlyMap<string, readonly string[]>,
+  prefix: string = FOLD_ROW_ID_PREFIX,
+  minLength = 2,
 ): { id: string; start: number; length: number } | null {
   if (!expandedGroups.size) return null;
   for (let start = 0; start < runIds.length; start++) {
-    const candidateId = `${FOLD_ROW_ID_PREFIX}${runIds[start]!}`;
+    const candidateId = `${prefix}${runIds[start]!}`;
     const frozen = expandedGroups.get(candidateId);
-    if (!frozen || frozen.length < 2 || start + frozen.length > runIds.length) continue;
+    if (!frozen || frozen.length < minLength || start + frozen.length > runIds.length) continue;
     let exact = true;
     for (let offset = 0; offset < frozen.length; offset++) {
       if (runIds[start + offset] !== frozen[offset]) {
@@ -1887,6 +1894,45 @@ function findFrozenExpandedMatch(
   return null;
 }
 
+const SHIELDABLE_GRAY_TIP_CATEGORIES = new Set<GrayTipFoldCategory>(['poke', 'reaction', 'revoke']);
+
+function isShieldedMemberMessage(
+  message: Message,
+  classified: ClassifiedGrayTip | 'not-gray-tip' | null,
+  ctx: ClassifyContext,
+  shieldedUids: ReadonlySet<string>,
+): boolean {
+  if (!shieldedUids.size || classified === null) return false;
+  if (classified === 'not-gray-tip') {
+    if (isSelfIdentity(ctx.selfIds, message.senderId)) return false;
+    return Boolean(message.senderUid && shieldedUids.has(message.senderUid));
+  }
+  if (
+    classified.tier === 'foldable' &&
+    classified.category &&
+    SHIELDABLE_GRAY_TIP_CATEGORIES.has(classified.category) &&
+    classified.actor &&
+    !classified.actor.isSelf
+  ) {
+    return classified.actor.identities.some((id) => shieldedUids.has(id));
+  }
+  return false;
+}
+
+function summarizeShieldedGroup(members: readonly Message[]): GrayTipFoldSummary {
+  const count = members.length;
+  const label = count > 1 ? `已屏蔽成员的 ${count} 条消息` : '已屏蔽成员的消息';
+  const parts: FoldSummaryPart[] = [{ kind: 'text', text: label }];
+  return {
+    parts,
+    segments: [parts],
+    text: label,
+    count,
+    effectiveCount: count,
+    syncPlaceholderCount: 0,
+  };
+}
+
 export function buildGrayTipFoldProjection(
   messages: readonly Message[],
   options: {
@@ -1897,10 +1943,20 @@ export function buildGrayTipFoldProjection(
     user?: User;
     fallbackNames?: ReadonlyMap<string, string> | null;
     breakBefore?: (previous: Message, message: Message) => boolean;
+    /** 本群已屏蔽成员 UID 集合；非空且处于非生成群聊时将连续屏蔽消息合并折叠。 */
+    shieldedMemberUids?: ReadonlySet<string>;
   },
 ): GrayTipFoldProjection {
   const rowKey = (message: Message) => message.outgoingId ?? message.timelineKey ?? message.id;
-  if (!options.enabled || messages.length === 0) {
+  const shieldedUids =
+    options.conversation?.type === 'group' &&
+    !options.conversation.generated &&
+    options.shieldedMemberUids &&
+    options.shieldedMemberUids.size > 0
+      ? options.shieldedMemberUids
+      : undefined;
+  const hasShield = Boolean(shieldedUids);
+  if ((!options.enabled && !hasShield) || messages.length === 0) {
     const rows: TimelineDisplayRow[] = messages.map((message, messageIndex) => ({
       kind: 'message',
       id: message.id,
@@ -1928,11 +1984,17 @@ export function buildGrayTipFoldProjection(
   const selectableOrder: string[] = [];
   const focusOrder: string[] = [];
 
-  type PendingRunItem = { message: Message; messageIndex: number; classified: ClassifiedGrayTip };
-  let run: PendingRunItem[] = [];
+  type PendingGrayTipItem = {
+    message: Message;
+    messageIndex: number;
+    classified: ClassifiedGrayTip;
+  };
+  type PendingShieldItem = { message: Message; messageIndex: number };
+  let grayRun: PendingGrayTipItem[] = [];
+  let shieldRun: PendingShieldItem[] = [];
   let lastVisibleMessage: Message | undefined;
 
-  const countSliceEffective = (slice: readonly PendingRunItem[]) => {
+  const countSliceEffective = (slice: readonly PendingGrayTipItem[]) => {
     let syncPlaceholderCount = 0;
     for (const item of slice) {
       if (item.classified.category === 'syncPlaceholder') syncPlaceholderCount += 1;
@@ -1944,12 +2006,17 @@ export function buildGrayTipFoldProjection(
     };
   };
 
-  const emitExpandedSlice = (slice: readonly PendingRunItem[], id: string) => {
+  const emitExpandedGroup = (
+    slice: readonly { message: Message; messageIndex: number }[],
+    id: string,
+    kind: FoldGroupKind,
+    summary: GrayTipFoldSummary,
+  ) => {
     const members = slice.map((item) => item.message);
     const memberIds = members.map((message) => message.id);
-    const summary = summarizeGrayTipGroup(slice.map((item) => item.classified));
     const group: GrayTipFoldGroup = {
       id,
+      kind,
       members,
       memberIds,
       firstMemberIndex: slice[0]!.messageIndex,
@@ -1973,6 +2040,7 @@ export function buildGrayTipFoldProjection(
         message: item.message,
         messageIndex: item.messageIndex,
         foldGroupId: id,
+        foldKind: kind,
         ...(idx === 0 ? { isFirstInFold: true } : {}),
         ...(!hasFooter && idx === slice.length - 1 ? { isTailInFoldWithoutFooter: true } : {}),
       });
@@ -1986,19 +2054,24 @@ export function buildGrayTipFoldProjection(
     }
   };
 
-  const emitSlice = (slice: readonly PendingRunItem[]) => {
+  const emitGrayTipSlice = (slice: readonly PendingGrayTipItem[]) => {
     if (!slice.length) return;
     const frozenMatch = findFrozenExpandedMatch(
       slice.map((item) => item.message.id),
       expandedGroups,
+      FOLD_ROW_ID_PREFIX,
+      2,
     );
     if (frozenMatch) {
-      emitSlice(slice.slice(0, frozenMatch.start));
-      emitExpandedSlice(
-        slice.slice(frozenMatch.start, frozenMatch.start + frozenMatch.length),
+      emitGrayTipSlice(slice.slice(0, frozenMatch.start));
+      const matched = slice.slice(frozenMatch.start, frozenMatch.start + frozenMatch.length);
+      emitExpandedGroup(
+        matched,
         frozenMatch.id,
+        'gray-tip',
+        summarizeGrayTipGroup(matched.map((item) => item.classified)),
       );
-      emitSlice(slice.slice(frozenMatch.start + frozenMatch.length));
+      emitGrayTipSlice(slice.slice(frozenMatch.start + frozenMatch.length));
       return;
     }
 
@@ -2041,6 +2114,7 @@ export function buildGrayTipFoldProjection(
     }
     const group: GrayTipFoldGroup = {
       id,
+      kind: 'gray-tip',
       members,
       memberIds,
       firstMemberIndex: slice[0]!.messageIndex,
@@ -2057,17 +2131,73 @@ export function buildGrayTipFoldProjection(
     focusOrder.push(id);
   };
 
-  const flushRun = () => {
-    if (!run.length) return;
-    const current = run;
-    run = [];
-    emitSlice(current);
+  const emitShieldSlice = (slice: readonly PendingShieldItem[]) => {
+    if (!slice.length) return;
+    const frozenMatch = findFrozenExpandedMatch(
+      slice.map((item) => item.message.id),
+      expandedGroups,
+      SHIELD_FOLD_ROW_ID_PREFIX,
+      1,
+    );
+    if (frozenMatch) {
+      emitShieldSlice(slice.slice(0, frozenMatch.start));
+      const matched = slice.slice(frozenMatch.start, frozenMatch.start + frozenMatch.length);
+      emitExpandedGroup(
+        matched,
+        frozenMatch.id,
+        'shielded-member',
+        summarizeShieldedGroup(matched.map((item) => item.message)),
+      );
+      emitShieldSlice(slice.slice(frozenMatch.start + frozenMatch.length));
+      return;
+    }
+
+    const id = `${SHIELD_FOLD_ROW_ID_PREFIX}${slice[0]!.message.id}`;
+    const members = slice.map((item) => item.message);
+    const memberIds = members.map((message) => message.id);
+    const summary = summarizeShieldedGroup(members);
+    const group: GrayTipFoldGroup = {
+      id,
+      kind: 'shielded-member',
+      members,
+      memberIds,
+      firstMemberIndex: slice[0]!.messageIndex,
+      effectiveCount: summary.effectiveCount,
+      syncPlaceholderCount: 0,
+      summary,
+      expanded: false,
+    };
+    groups.set(id, group);
+    for (const memberId of memberIds) messageToGroupId.set(memberId, id);
+
+    rows.push({ kind: 'fold-collapsed', id, key: id, group });
+    selectableOrder.push(id);
+    focusOrder.push(id);
+  };
+
+  const flushGrayRun = () => {
+    if (!grayRun.length) return;
+    const current = grayRun;
+    grayRun = [];
+    emitGrayTipSlice(current);
+  };
+
+  const flushShieldRun = () => {
+    if (!shieldRun.length) return;
+    const current = shieldRun;
+    shieldRun = [];
+    emitShieldSlice(current);
+  };
+
+  const flushRuns = () => {
+    flushGrayRun();
+    flushShieldRun();
   };
 
   for (let messageIndex = 0; messageIndex < messages.length; messageIndex++) {
     const message = messages[messageIndex]!;
     if (lastVisibleMessage && options.breakBefore?.(lastVisibleMessage, message)) {
-      flushRun();
+      flushRuns();
     }
     const result = classifyGrayTipForFold(message, ctx);
     if (result === null) {
@@ -2082,8 +2212,14 @@ export function buildGrayTipFoldProjection(
       continue;
     }
     lastVisibleMessage = message;
-    if (result === 'not-gray-tip' || result.tier === 'hard-break') {
-      flushRun();
+    if (shieldedUids && isShieldedMemberMessage(message, result, ctx, shieldedUids)) {
+      flushGrayRun();
+      shieldRun.push({ message, messageIndex });
+      continue;
+    }
+    flushShieldRun();
+    if (!options.enabled || result === 'not-gray-tip' || result.tier === 'hard-break') {
+      flushGrayRun();
       rows.push({
         kind: 'message',
         id: message.id,
@@ -2095,9 +2231,9 @@ export function buildGrayTipFoldProjection(
       focusOrder.push(message.id);
       continue;
     }
-    run.push({ message, messageIndex, classified: result });
+    grayRun.push({ message, messageIndex, classified: result });
   }
-  flushRun();
+  flushRuns();
 
   return { rows, groups, messageToGroupId, selectableOrder, focusOrder };
 }

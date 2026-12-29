@@ -25,15 +25,13 @@
  * Protocol()` MUST run after.
  */
 
-import { mkdir } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
 import { join, normalize, sep } from 'node:path';
 import { resolveResourceRoot } from './resource';
 import { fileResponse } from './file_response';
 import { withCors } from './protocol_response';
+import { serveCachedRemoteMedia } from './cdn_media_protocol';
 import { getAppContext } from './context/app_context';
-import { networkFetch } from '@weq/network';
-import { writeFileAtomic } from '@weq/service/atomic-write';
+import { GROUP_HONOR_ICON_URLS } from '@weq/codec/group-honor';
 import { fallbackOnlineStatusIconUrl, isSafeIconFile } from '@weq/service';
 
 export const RESOURCE_SCHEME = 'weq-asset';
@@ -109,6 +107,7 @@ async function routeResourceRequest(request: Request): Promise<Response> {
   const url = new URL(request.url);
   if (url.hostname === 'emoji') return handleEmojiRequest(request, url);
   if (url.hostname === 'onlinestatus') return handleOnlineStatusIconRequest(request, url);
+  if (url.hostname === 'grouphonor') return handleGroupHonorIconRequest(request, url);
 
   const root = resolveResourceRoot();
   if (!root) return new Response('resource root not found', { status: 404 });
@@ -180,8 +179,6 @@ async function handleEmojiRequest(request: Request, url: URL): Promise<Response>
 
 /** 图标文件名允许的 CDN 来源：配置里只出现这两个官方域名。 */
 const ONLINE_STATUS_ICON_HOSTS = new Set(['static-res.qq.com', 'downv6.qq.com']);
-/** 单个图标最大字节数（图标为 3–14KB，留足余量）。 */
-const ONLINE_STATUS_ICON_MAX_BYTES = 1024 * 1024;
 
 function onlineStatusIconNames(relative: string): string[] {
   const name = decodeURIComponent(relative).replace(/^\/+/, '');
@@ -207,11 +204,9 @@ function onlineStatusIconAllowedUrl(url: string): boolean {
  *
  * Lookup order:
  *   1. the bundled `resources/onlinestatus/<file>`;
- *   2. our on-disk download cache (`<cacheBase>/onlinestatus/<sha1>.<ext>`), keyed
- *      by the icon's CDN URL — shared with `MediaCacheService` (`subdir = 'onlinestatus'`);
- *   3. on a miss, resolve the icon URL from the account's online-status catalog
- *      (local QQ UnitedConfig first, bundled catalog as fallback), fetch it from
- *      the official CDN, cache it, and stream it back.
+ *   2. unified `MediaCacheService` pipeline (`subdir = 'onlinestatus'`, 30d TTL)
+ *      with data-saver scoping, offline `getLocal` fallback, ETag/304/HEAD and
+ *      `Cache-Control: private`.
  *
  * Any failure returns 404 so the renderer keeps its text/icon fallback.
  */
@@ -257,58 +252,53 @@ async function handleOnlineStatusIconRequest(request: Request, url: URL): Promis
     return new Response('not found', { status: 404 });
   }
 
-  try {
-    // 先只读缓存：省流量/离线时仍能返回之前下载过的图标。
-    const local = await cache.getLocal(iconUrl, 'onlinestatus');
-    if (local && local.data.length > 0) {
-      return new Response(new Uint8Array(local.data), {
-        status: 200,
-        headers: {
-          'Content-Type': local.contentType,
-          'Cache-Control': 'public, max-age=86400',
-        },
-      });
-    }
-  } catch {
-    /* 继续尝试下载 */
-  }
+  const response = await serveCachedRemoteMedia(request, {
+    cache,
+    url: iconUrl,
+    subdir: 'onlinestatus',
+    resource: 'emoji',
+    fallbackContentType: 'image/png',
+  });
+  return response ?? new Response('not found', { status: 404 });
+}
 
+// ── Group honor icons ────────────────────────────────────────────────────────
+
+function parseGroupHonorId(pathname: string): number | null {
+  let decoded: string;
   try {
-    const response = await networkFetch(iconUrl, {
-      headers: { 'User-Agent': 'Mozilla/5.0' },
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!response.ok) return new Response('not found', { status: 404 });
-    const declared = Number(response.headers.get('content-length') ?? 0);
-    if (declared > ONLINE_STATUS_ICON_MAX_BYTES) return new Response('not found', { status: 404 });
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length === 0 || bytes.length > ONLINE_STATUS_ICON_MAX_BYTES) {
-      return new Response('not found', { status: 404 });
-    }
-    const contentType = response.headers.get('content-type') ?? '';
-    const ext = contentType.includes('png')
-      ? 'png'
-      : contentType.includes('gif')
-        ? 'gif'
-        : contentType.includes('webp')
-          ? 'webp'
-          : 'jpg';
-    const cacheDir = cache.cacheDir('onlinestatus');
-    await mkdir(cacheDir, { recursive: true });
-    const cachePath = join(cacheDir, `${createHash('sha1').update(iconUrl).digest('hex')}.${ext}`);
-    try {
-      await writeFileAtomic(cachePath, bytes);
-    } catch {
-      /* 缓存写失败仍返回本次字节 */
-    }
-    return new Response(new Uint8Array(bytes), {
-      status: 200,
-      headers: {
-        'Content-Type': contentType || 'image/png',
-        'Cache-Control': 'public, max-age=86400',
-      },
-    });
+    decoded = decodeURIComponent(pathname);
   } catch {
-    return new Response('not found', { status: 404 });
+    return null;
   }
+  const match = /^\/([1-9]\d*)\.png$/.exec(decoded);
+  if (!match) return null;
+  const id = Number(match[1]);
+  return Number.isSafeInteger(id) && Object.hasOwn(GROUP_HONOR_ICON_URLS, id) ? id : null;
+}
+
+/**
+ * Serve one official group honor icon (`weq-asset://grouphonor/<id>.png`).
+ *
+ * Uses the unified `MediaCacheService` pipeline (`subdir = 'grouphonor'`, 30d TTL)
+ * for in-flight de-duplication, disk caching, data-saver compliance, ETag/304/HEAD
+ * and offline `getLocal` fallback.
+ */
+async function handleGroupHonorIconRequest(request: Request, url: URL): Promise<Response> {
+  const id = parseGroupHonorId(url.pathname);
+  if (id === null) return new Response('not found', { status: 404 });
+  const iconUrl = GROUP_HONOR_ICON_URLS[id];
+  if (!iconUrl) return new Response('not found', { status: 404 });
+
+  const cache = getAppContext().bootstrap?.avatarCache;
+  if (!cache) return new Response('not found', { status: 404 });
+
+  const response = await serveCachedRemoteMedia(request, {
+    cache,
+    url: iconUrl,
+    subdir: 'grouphonor',
+    resource: 'emoji',
+    fallbackContentType: 'image/png',
+  });
+  return response ?? new Response('not found', { status: 404 });
 }

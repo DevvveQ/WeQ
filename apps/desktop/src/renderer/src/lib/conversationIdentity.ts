@@ -1,4 +1,10 @@
-import { ChatType, isDatalineUid, isGroupTempChatType, toChatTypeNumber } from '@weq/codec';
+import {
+  ChatType,
+  isDatalineUid,
+  isGroupTempChatType,
+  isTemporaryChatRoute,
+  toChatTypeNumber,
+} from '@weq/codec';
 import { displayGroupName } from '@weq/service/display-name';
 import type { MfTarget } from '../components/mergeForward/model';
 import type { Conversation, ConversationPreference, User } from '../im-template/template/types';
@@ -24,7 +30,10 @@ export function sendTargetOf(conversation: Conversation): {
   if (conversation.type !== 'direct') return null;
   const other = conversation.otherUser;
   if (isDatalineUid(conversation.id)) return { peerType: 'c2c', targetId: conversation.id };
-  const tempGroupCode = conversation.tempSourceGroupCode;
+  const tempGroupCode = isTemporaryChatRoute(conversation)
+    ? normalizeGroupTempCode(conversation.tempSourceGroupCode)
+    : undefined;
+  if (tempGroupCode === null) return null;
   return {
     peerType: 'c2c',
     // 临时会话只认 UID；普通私聊优先给 QQ 号，允许陌生人发第一句。
@@ -35,13 +44,34 @@ export function sendTargetOf(conversation: Conversation): {
 
 export function normalizeGroupTempCode(code: string | number | null | undefined): string | null {
   const text = code == null ? '' : String(code).trim();
-  return /^[1-9]\d*$/.test(text) ? text : null;
+  return /^[1-9]\d*$/.test(text) && Number.isSafeInteger(Number(text)) ? text : null;
+}
+
+export function temporarySendBlockReason(conversation?: Conversation | null): string | undefined {
+  if (conversation?.type === 'direct' && !sendTargetOf(conversation))
+    return '临时会话缺少有效来源群，请从群成员资料重新发起会话';
+}
+
+/** 位置卡片接口只支持好友和群聊。临时会话不能丢掉来源群号改投普通私聊。 */
+export function locationCardBlockReason(conversation?: Conversation | null): string | undefined {
+  if (conversation?.type !== 'direct') return;
+  if (isTemporaryChatRoute(conversation)) return '临时会话暂不支持发送位置卡片';
+}
+
+/** 房间和通知卡共用同一个可精确表示的 QQ 号或群号。共享协议没有临时路由。 */
+export function locationShareTargetOf(conversation?: Conversation | null) {
+  if (!conversation || locationCardBlockReason(conversation)) return null;
+  const target = sendTargetOf(conversation);
+  if (!target || target.tempGroupCode || !/^[1-9]\d*$/.test(target.targetId)) return null;
+  const peer = Number(target.targetId);
+  if (!Number.isSafeInteger(peer)) return null;
+  return { scene: target.peerType, peer, targetId: target.targetId };
 }
 
 export function mergeForwardTargetOf(
   conversation: Extract<Conversation, { type: 'group' | 'direct' }>,
   groupAssistantIds?: ReadonlySet<string>,
-): MfTarget {
+): MfTarget | null {
   if (conversation.type === 'group') {
     const displayName = displayGroupName(conversation.group, conversation.group.identityValue);
     return {
@@ -60,8 +90,8 @@ export function mergeForwardTargetOf(
     };
   }
   const target = sendTargetOf(conversation);
-  const conv =
-    target?.targetId ?? (conversation.otherUser.identityValue || conversation.otherUser.id);
+  if (!target) return null;
+  const conv = target.targetId;
   const aliases = [conversation.otherUser.username];
   if (
     conversation.otherUser.identityValue &&
@@ -74,7 +104,7 @@ export function mergeForwardTargetOf(
     id: conversation.id,
     kind: 'c2c',
     conv,
-    ...(target?.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
+    ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
     name: conversation.otherUser.displayName,
     aliases,
     avatarUrl: conversation.otherUser.avatarUrl,

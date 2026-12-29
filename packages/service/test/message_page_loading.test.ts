@@ -91,7 +91,7 @@ it('引用后补保留闪照标记，坏条目不影响其余引用', async () =
   expect(result).toHaveLength(1);
   expect(result[0]).toMatchObject({
     msgId: '1',
-    elements: [{ type: 'pic', data: { elementId: 8n, isFlash: true } }],
+    elements: [{ type: 'pic', data: { elementId: '8', isFlash: true } }],
   });
 });
 

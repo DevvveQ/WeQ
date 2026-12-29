@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AiImageOutcome } from '@weq/agentlab';
 import type { CloneConversationEvent } from '@weq/service';
 import { useToast } from '../../components/Toast.shared';
-import { ACCOUNT_STATE_CHANGED, accountBinding } from '../../lib/clientPreferences';
+import { accountBinding, useAccountStateStore } from '../../lib/clientPreferences';
 import { client, trpc } from '../../trpc/client';
 import { IS_WEB } from '../../lib/target.shared';
 import { newOutgoingRequestId } from '../../hooks/useOutgoingReceipts';
@@ -15,11 +15,6 @@ export type LiveCloneDelivery = {
   optimisticError?: string;
 };
 
-const subscribeBinding = (listener: () => void) => {
-  window.addEventListener(ACCOUNT_STATE_CHANGED, listener);
-  return () => window.removeEventListener(ACCOUNT_STATE_CHANGED, listener);
-};
-
 export function useLiveCloneConversation<
   T extends { id?: string; ts: number; imageOutcomes?: AiImageOutcome[] },
 >(
@@ -29,7 +24,7 @@ export function useLiveCloneConversation<
   active: boolean,
   messageFrom: (event: CloneConversationEvent) => T | undefined,
 ) {
-  const binding = useSyncExternalStore(subscribeBinding, accountBinding);
+  const binding = useAccountStateStore((state) => state.binding) ?? accountBinding();
   const utils = trpc.useUtils();
   const [typing, setTyping] = useState(false);
   const [stopping, setStopping] = useState(false);

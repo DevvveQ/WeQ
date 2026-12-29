@@ -270,3 +270,72 @@ test('在线状态图标：未知文件名或非白名单域名返回 404', asyn
     onlineStatusMock.services = undefined;
   }
 });
+
+test('群荣誉图标：走 MediaCacheService 磁盘缓存，离线回退本地旧图，非法或未知 ID 返回 404', async () => {
+  const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+  const getMock = vi.fn().mockResolvedValue({
+    data: pngBytes,
+    contentType: 'image/png',
+    fromCache: false,
+  });
+  const getLocalMock = vi.fn().mockResolvedValue({
+    data: pngBytes,
+    contentType: 'image/png',
+    fromCache: true,
+  });
+  onlineStatusMock.bootstrap = {
+    avatarCache: {
+      cacheDir: () => '/tmp',
+      get: getMock,
+      getLocal: getLocalMock,
+    },
+  };
+  try {
+    const ok = await handleResourceRequest(new Request('weq-asset://grouphonor/2.png'));
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get('content-type')).toBe('image/png');
+    expect(ok.headers.get('cache-control')).toBe('private, max-age=86400');
+    const etag = ok.headers.get('etag');
+    expect(etag).toBeTruthy();
+    expect(getMock).toHaveBeenCalledWith(
+      'https://qq-ecommerce.cdn-go.cn/url/latest/defaultmode/qqgroup/9165/qecommerce_group_groupflame1_0_small.png',
+      'grouphonor',
+    );
+    expect(getLocalMock).not.toHaveBeenCalled();
+
+    const notModified = await handleResourceRequest(
+      new Request('weq-asset://grouphonor/2.png', { headers: { 'if-none-match': etag! } }),
+    );
+    expect(notModified.status).toBe(304);
+
+    const head = await handleResourceRequest(
+      new Request('weq-asset://grouphonor/2.png', { method: 'HEAD' }),
+    );
+    expect(head.status).toBe(200);
+    expect(head.headers.get('content-length')).toBe(String(pngBytes.byteLength));
+    expect(await head.text()).toBe('');
+
+    // 上游失败（如离线）时自动回退本地缓存
+    getMock.mockRejectedValueOnce(new Error('offline'));
+    const offline = await handleResourceRequest(new Request('weq-asset://grouphonor/2.png'));
+    expect(offline.status).toBe(200);
+    expect(getLocalMock).toHaveBeenCalledWith(
+      'https://qq-ecommerce.cdn-go.cn/url/latest/defaultmode/qqgroup/9165/qecommerce_group_groupflame1_0_small.png',
+      'grouphonor',
+    );
+
+    const unknown = await handleResourceRequest(new Request('weq-asset://grouphonor/999.png'));
+    expect(unknown.status).toBe(404);
+    for (const invalid of [
+      'weq-asset://grouphonor/..%2f2.png',
+      'weq-asset://grouphonor/nested/2.png',
+      'weq-asset://grouphonor/2.svg',
+      'weq-asset://grouphonor/%E0%A4%A.png',
+    ]) {
+      const res = await handleResourceRequest(new Request(invalid));
+      expect(res.status).toBe(404);
+    }
+  } finally {
+    onlineStatusMock.bootstrap = undefined;
+  }
+});

@@ -87,6 +87,7 @@ export const SETTINGS_RESET_CARDS = [
   ['resource-loading', 'cdn', '加载来源'],
   ['resource-loading', 'chat-image-preview', '聊天图片'],
   ['resource-loading', 'qqshow-cache', 'QQ 秀缓存'],
+  ['resource-loading', 'profile-decorations', '装扮与会员徽章'],
   ['resource-loading', 'chat-memory', '聊天内存预算'],
   ['resource-loading', 'rkey', '外部 rKey 服务器'],
   ['data-saver', 'data-saver', '启用方式与行为'],

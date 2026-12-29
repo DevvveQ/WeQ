@@ -91,12 +91,11 @@ try {
       else assert.equal(await noticeBack.count(), 0);
       for (const [label, target] of [
         ['QQ 空间', 'qzone'],
+        ['QQ 频道', 'channel'],
         ['QQ 邮箱', 'mail'],
         ['收藏', 'collections'],
-        ['QQ 频道', 'channel'],
         ['主页', 'home'],
       ]) {
-        if (single && label === 'QQ 频道') continue;
         if (single) await nav.getByRole('button', { name: '更多', exact: true }).click();
         const button = single
           ? page.locator('.weq-mobile-more').getByRole('button', { name: label, exact: true })
@@ -108,7 +107,7 @@ try {
       }
       if (single) {
         await nav.getByRole('button', { name: '更多', exact: true }).click();
-        for (const label of ['QQ 频道', '频道私聊', 'WeQ 助手'])
+        for (const label of ['频道私聊', 'WeQ 助手'])
           assert.equal(
             await page
               .locator('.weq-mobile-more')

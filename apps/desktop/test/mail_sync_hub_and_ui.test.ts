@@ -8,7 +8,7 @@ import { SYSTEM_MAIL_FOLDERS } from '@weq/service/mail-wire';
 import { MailPage } from '../src/renderer/src/views/mail/MailPage';
 import { createMailApi } from '../src/renderer/src/views/mail/api';
 import { useMailNavigation } from '../src/renderer/src/hooks/useMailNavigation';
-import { resetMailSessionHub } from '../src/renderer/src/lib/mailSessionHub';
+import { resetMailSessionHub, subscribeMailEvents } from '../src/renderer/src/lib/mailSessionHub';
 import { PageSnapshots } from '../src/renderer/src/components/PageSnapshots';
 import { useAccountNoticeUnread } from '../src/renderer/src/hooks/useAccountNoticeUnread';
 import { ClientStateSync } from '../src/renderer/src/components/ClientStateSync';
@@ -472,6 +472,80 @@ describe('邮箱共享订阅与增量状态联动', () => {
       host.querySelector<HTMLButtonElement>('[aria-label="标为已读"]')?.click(),
     );
     expect(mocks.mailListQuery.mock.calls.length).toBe(listCallsBefore + 1);
+  });
+
+  it('MailPage 首帧命中共享缓存状态时不闪未连接和空列表，状态查询在途时也不闪未连接', async () => {
+    const readyStatus: MailStatus = {
+      state: 'ready',
+      unread: 3,
+      showUnread: true,
+      notifications: false,
+      lastSync: 1000,
+      error: null,
+      version: 1,
+    };
+    const cachedFolders = SYSTEM_MAIL_FOLDERS.map((folder) =>
+      folder.id === 1 ? { ...folder, unread: 3, total: 3 } : folder,
+    );
+    mocks.mailSubscribe.mockImplementation(
+      ({ selfUin }: { selfUin: string }, { onData }: { onData: (e: MailEvent) => void }) => {
+        if (selfUin === '20001') {
+          onData({ type: 'status', status: readyStatus });
+          onData({ type: 'folders', folders: cachedFolders, version: 1 });
+        }
+        return { unsubscribe: vi.fn() };
+      },
+    );
+    mocks.mailStatusQuery.mockReturnValue(new Promise(() => {}));
+    mocks.mailFoldersQuery.mockReturnValue(new Promise(() => {}));
+    mocks.mailListQuery.mockReturnValue(new Promise(() => {}));
+    mocks.mailCancelMutate.mockResolvedValue(null);
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      host.remove();
+    });
+
+    // 先由导航角标建立订阅，模拟打开 WeQ 后 mailSessionHub 已有缓存状态
+    const releaseNav = subscribeMailEvents('20001', () => {});
+    cleanups.push(releaseNav);
+
+    // 1) 已有 ready 缓存：首帧直出三栏并保留已缓存未读数，不闪「邮箱未连接」或「这个文件夹还没有邮件」
+    act(() =>
+      root.render(
+        h(
+          PageSnapshots,
+          { scope: 'mail-first-paint-cached' },
+          h(MailPage, { api: createMailApi('20001'), selfEmail: '20001@qq.com', active: true }),
+        ),
+      ),
+    );
+    expect(host.querySelector('.weq-mail-connection')).toBeNull();
+    expect(host.querySelector('.weq-mail-layout')).not.toBeNull();
+    expect(host.querySelector('.weq-mail-folders [title="收件箱"] small')?.textContent).toBe('3');
+    expect(host.textContent).not.toContain('这个文件夹还没有邮件');
+    expect(host.querySelector('.weq-mail-loading-delayed')).not.toBeNull();
+
+    // 2) 尚无缓存且 status() 在途：先渲染延迟加载态，不闪「邮箱未连接」
+    act(() =>
+      root.render(
+        h(
+          PageSnapshots,
+          { scope: 'mail-first-paint-pending' },
+          h(MailPage, {
+            key: '20002',
+            api: createMailApi('20002'),
+            selfEmail: '20002@qq.com',
+            active: true,
+          }),
+        ),
+      ),
+    );
+    expect(host.querySelector('.weq-mail-connection')).toBeNull();
+    expect(host.querySelector('.weq-mail-loading-delayed')).not.toBeNull();
   });
 });
 

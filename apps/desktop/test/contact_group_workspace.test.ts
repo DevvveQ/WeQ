@@ -210,3 +210,28 @@ it('切换数据源后迟到的群列表不进入新页面', async () => {
   await select(host, '20003');
   expect(host.querySelector('[data-member]')?.textContent).toBe('20003:新来源昵称');
 });
+
+it('完整资料按群核对名册身份，不采用异号资料、其他 UID 或同群重复当前档案', async () => {
+  rpc.groups.mockResolvedValue([
+    { groupCode: '99999', uid: contact.uid, uin: '90909', card: '来源群异号' },
+    { groupCode: '20101', uid: contact.uid, uin: contact.identityValue, card: '本人名片' },
+    { groupCode: '20102', uid: contact.uid, uin: '90909', card: '异号名片' },
+    { groupCode: '20103', uid: 'u_other', uin: contact.identityValue, card: '其他人名片' },
+    { groupCode: '20104', uid: contact.uid, uin: contact.identityValue, card: '先到名片' },
+    { groupCode: '20104', uid: contact.uid, uin: contact.identityValue, card: '后到名片' },
+  ]);
+  const { host, render } = fixture();
+  await render();
+  await act(async () =>
+    vi.waitFor(() =>
+      expect([...host.querySelectorAll('option')].map((option) => option.value)).toEqual([
+        '99999',
+        '20101',
+      ]),
+    ),
+  );
+  expect(host.querySelector('[data-member]')).toBeNull();
+  expect(host.querySelector('[data-history="99999"]')).not.toBeNull();
+  await select(host, '20101');
+  expect(host.querySelector('[data-member]')?.textContent).toBe('20101:本人名片');
+});

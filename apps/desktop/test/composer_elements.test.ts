@@ -195,6 +195,22 @@ describe('composer_quote', () => {
         { kind: 'text', textContent: '@测试成员' },
       ]);
     });
+    it('群聊和私聊存在两种序号时按会话选择，缺少会话编号时不写无效本地索引', () => {
+      const both = { msgSeq: '120', clientSeq: '7', body: '原文' } as Message;
+      expect(composerQuoteElement(quoteFromMessage(both, 'group')!)).toMatchObject({
+        origMsgSeq: 120,
+        origMsgIndex: 120,
+      });
+      expect(composerQuoteElement(quoteFromMessage(both, 'direct')!)).toMatchObject({
+        origMsgSeq: 7,
+        origMsgIndex: 120,
+      });
+      const clientOnly = composerQuoteElement(
+        quoteFromMessage({ ...both, msgSeq: undefined }, 'direct')!,
+      );
+      expect(clientOnly.origMsgSeq).toBe(7);
+      expect(clientOnly).not.toHaveProperty('origMsgIndex');
+    });
     it('保留摘要，乐观消息使用会话序号跳转，wire 使用私聊 client sequence', () => {
       const quote = quoteFromMessage({
         msgSeq: '120',

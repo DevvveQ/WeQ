@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
+  OFFICIAL_BOT_TITLE_DISPLAY,
   analyzeOfflineClientClusterFromBlob,
   classifyBotAccount,
   classifyBotMessage,
+  createEmptyBotSourceCounts,
   parse40801MergedFields,
+  groupBotDecision,
+  isKnownBotUin,
+  isOfficialBotTitleDisplay,
+  messageBotType,
+  resolveGroupBotPresentation,
   type BotAccountClassificationInput,
   type BotSourceKind,
 } from '../src/index';
@@ -393,7 +400,7 @@ describe('统一机器人来源分类器（@weq/codec/bot-source）', () => {
           ],
         },
       },
-      // 小Q
+      // 小Q（固定号 / AI 助手会话 / 小Q 开场白）与通用 AI 智能体（29101=2）
       {
         id: 'bot-xiaoq-uin-and-profile',
         expected: 'xiaoq',
@@ -401,8 +408,52 @@ describe('统一机器人来源分类器（@weq/codec/bot-source）', () => {
         input: { profile: { uid: 'b3', uin: 66600000n, botMarkPresent: true, rawBotType: 2 } },
       },
       {
-        id: 'bot-xiaoq-msg-only',
+        id: 'bot-xiaoq-adelie-greeting',
         expected: 'xiaoq',
+        expectBot: true,
+        input: {
+          profile: {
+            uid: 'b3b',
+            uin: 199999998n,
+            botMarkPresent: true,
+            rawBotType: 2,
+            hasAdelieProfile: true,
+            adelieHasGreeting: true,
+          },
+        },
+      },
+      {
+        id: 'bot-xiaoq-group310-and-greeting',
+        expected: 'xiaoq',
+        expectBot: true,
+        input: {
+          profile: {
+            uid: 'b3c',
+            uin: 199999997n,
+            hasAdelieProfile: true,
+            adelieHasGreeting: true,
+          },
+          groupMembers: [{ groupCode: 'g1', titleDisplay: 310 }],
+        },
+      },
+      {
+        id: 'bot-ai-agent-3889-profile',
+        expected: 'ai-agent',
+        expectBot: true,
+        input: {
+          profile: {
+            uid: 'b4a',
+            uin: 3889199119n,
+            botMarkPresent: true,
+            rawBotType: 2,
+            hasAdelieProfile: true,
+            adelieHasGreeting: false,
+          },
+        },
+      },
+      {
+        id: 'bot-ai-agent-msg-only',
+        expected: 'ai-agent',
         expectBot: true,
         input: {
           profile: { uid: 'b4', uin: 199999999n },
@@ -494,5 +545,128 @@ describe('统一机器人来源分类器（@weq/codec/bot-source）', () => {
     expect(falsePositives).toBe(0);
     expect(falseNegatives).toBe(0);
     expect(exactSourceMatches).toBe(dataset.length);
+  });
+});
+
+describe('机器人来源与排除依据', () => {
+  it('只有号段、空标记、未识别类型或实时应用号时不下结论', () => {
+    expect(isKnownBotUin('3889999999')).toBe(true);
+    expect(isKnownBotUin('3890000000')).toBe(false);
+    expect(isKnownBotUin('bad')).toBe(false);
+    for (const profileType of [null, undefined, 0, 8]) {
+      const result = groupBotDecision({ uin: 4010000123n, fromAppId: 3091, profileType });
+      expect(result.source).toBeUndefined();
+      expect(result.conflict).toBe(false);
+      expect(result.evidence.length).toBeGreaterThan(0);
+    }
+    expect(groupBotDecision({ fromAppId: 1016 })).toEqual({
+      source: undefined,
+      conflict: false,
+      evidence: [],
+    });
+  });
+
+  it('当前群官方身份可细分小Q与 AI 智能体，不能当作第三方依据或跨群传播', () => {
+    expect(groupBotDecision({ titleDisplay: 310 }).source).toBe('official-other');
+    expect(groupBotDecision({ titleDisplay: 310, profileType: 2, messageType: 2 }).source).toBe(
+      'ai-agent',
+    );
+    expect(
+      groupBotDecision({ titleDisplay: 310, profileType: 2, messageType: 2, uin: 66600000n })
+        .source,
+    ).toBe('xiaoq');
+    expect(groupBotDecision({ profileType: 2, uin: 3889199119n }).source).toBe('ai-agent');
+    expect(groupBotDecision({ titleDisplay: 310, profileType: 1 })).toMatchObject({
+      source: undefined,
+      conflict: true,
+    });
+    expect(groupBotDecision({ profileType: 1, messageType: 2 })).toMatchObject({
+      source: undefined,
+      conflict: true,
+    });
+    expect(groupBotDecision({ profileType: 1, identityConflict: true }).source).toBeUndefined();
+    expect(groupBotDecision({ messageType: 1 }).source).toBe('third-party');
+    expect(groupBotDecision({ titleDisplay: 10315 }).source).toBeUndefined();
+  });
+
+  it('40801 相同证据只确认一次，重复标记有冲突时不采用最后一次，随机字节不命中', () => {
+    const msg = (type: number) =>
+      Buffer.from([0x8a, 0xf6, 0x13, 8, 0xd2, 0xc7, 0x19, 4, 0xe8, 0x9a, 0x0e, type]);
+    expect(messageBotType(msg(1))).toBe(1);
+    expect(messageBotType(Buffer.concat([msg(2), msg(2)]))).toBe(2);
+    const conflict = Buffer.concat([msg(1), msg(2)]);
+    expect(messageBotType(conflict)).toBe('conflict');
+    expect(analyzeOfflineClientClusterFromBlob('group', conflict, 2, 1, 0)).toMatchObject({
+      hint: null,
+      diagnostic: { status: 'ambiguous' },
+    });
+    expect(
+      messageBotType(
+        Buffer.from([
+          0x8a, 0xf6, 0x13, 12, 0xd2, 0xc7, 0x19, 8, 0xe8, 0x9a, 0x0e, 1, 0xe8, 0x9a, 0x0e, 2,
+        ]),
+      ),
+    ).toBe('conflict');
+    expect(messageBotType(msg(1).subarray(4))).toBeUndefined();
+    expect(messageBotType(msg(1).subarray(0, 10))).toBeUndefined();
+  });
+
+  it('单源 createEmptyBotSourceCounts 与 resolveGroupBotPresentation 覆盖 310 与来源语义', () => {
+    const a = createEmptyBotSourceCounts();
+    const b = createEmptyBotSourceCounts();
+    expect(a).toEqual({
+      'third-party': 0,
+      xiaoq: 0,
+      'ai-agent': 0,
+      'official-other': 0,
+      'unknown-bot': 0,
+    });
+    a.xiaoq = 3;
+    expect(b.xiaoq).toBe(0);
+
+    expect(OFFICIAL_BOT_TITLE_DISPLAY).toBe(310);
+    expect(isOfficialBotTitleDisplay(310)).toBe(true);
+    expect(isOfficialBotTitleDisplay(10315)).toBe(false);
+    expect(isOfficialBotTitleDisplay(null)).toBe(false);
+
+    const xiaoq = resolveGroupBotPresentation({
+      titleDisplay: OFFICIAL_BOT_TITLE_DISPLAY,
+      profileType: 2,
+      uin: 66600000n,
+    });
+    expect(xiaoq).toMatchObject({
+      isOfficialBotTitle: true,
+      isBot: true,
+      source: 'xiaoq',
+      conflict: false,
+      badgeLabel: '小Q',
+      shortLabel: '小Q',
+      suppressGroupLevel: true,
+      cacheKey: '310:2',
+    });
+
+    const conflict = resolveGroupBotPresentation({
+      titleDisplay: OFFICIAL_BOT_TITLE_DISPLAY,
+      profileType: 1,
+    });
+    expect(conflict).toMatchObject({
+      isOfficialBotTitle: true,
+      isBot: false,
+      source: undefined,
+      conflict: true,
+      badgeLabel: '来源未确认',
+      suppressGroupLevel: true,
+      cacheKey: '310:1',
+    });
+
+    const human = resolveGroupBotPresentation({ titleDisplay: 10315 });
+    expect(human).toMatchObject({
+      isOfficialBotTitle: false,
+      isBot: false,
+      source: undefined,
+      conflict: false,
+      suppressGroupLevel: false,
+      cacheKey: '',
+    });
   });
 });

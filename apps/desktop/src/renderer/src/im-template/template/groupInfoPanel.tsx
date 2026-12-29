@@ -1,4 +1,9 @@
 // @ts-nocheck
+import { resolveGroupBotPresentation } from '@weq/codec';
+import { formatGroupBotTooltip } from '../../lib/groupTitleDisplay';
+import { memberDetailTooltip } from '../../lib/groupMemberDetails';
+import { useGroupMemberNotices } from '../../hooks/useGroupMemberNotices';
+import type { GroupMemberNotice } from '@weq/service/notification-settings';
 import { ProfileChatShortcutContext } from '../../lib/chatNavigation';
 import { activateProfile, type ProfileShortcut } from '../../lib/profileClick';
 import { NumericText } from '../../components/NumericText';
@@ -40,6 +45,7 @@ import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { OverlayScrollbar } from '../../components/OverlayScrollbar';
 import { formatShortDate } from './format';
 import { resolveSidebarGroupEventsDisplay } from '../../components/GroupEventsDialog.shared';
+import { GroupHonorBadge } from '../../components/GroupHonorBadge';
 import { GroupMessageBadge } from '../../components/GroupMessageBadge';
 import { GroupProfileMetrics } from '../../components/GroupProfileMetrics';
 import { VirtualConversationBadge } from '../../components/VirtualConversationAvatar';
@@ -84,10 +90,12 @@ type GroupMemberEvents = {
 
 const GroupMemberRow = memo(function GroupMemberRow({
   member,
+  notice,
   events,
   detail,
 }: {
   member: GroupMember;
+  notice?: GroupMemberNotice;
   detail?: GroupMemberSortDetail | null;
   events: GroupMemberEvents;
 }) {
@@ -98,7 +106,8 @@ const GroupMemberRow = memo(function GroupMemberRow({
   const roleTitle = member.role === 'owner' ? '群主' : member.role === 'admin' ? '管理员' : '';
   const honors = resolveKnownGroupHonors(member.honorIds);
   const visibleHonors = honors.slice(0, 2);
-  const hiddenHonorCount = Math.max(0, honors.length - visibleHonors.length);
+  const hiddenHonors = honors.slice(visibleHonors.length);
+  const hiddenHonorCount = hiddenHonors.length;
   const resolvedIsFriend =
     events.relationship === 'friend'
       ? true
@@ -124,12 +133,20 @@ const GroupMemberRow = memo(function GroupMemberRow({
     : null;
   const visibleDetail = detail && !(nameDiffText && detail.text === nameDiffText) ? detail : null;
   const hasSubmeta = Boolean(nameDiffText);
-  const description = [
-    roleTitle,
-    honors.length ? `群荣誉：${honors.map((h) => h.name).join('、')}` : '',
-    nameDiffText,
-    visibleDetail?.text,
-  ]
+  const bot = resolveGroupBotPresentation({
+    profileType: member.botProfileType,
+    titleDisplay: member.titleDisplay,
+    uin: member.uin,
+    markedBot: member.kind === 'bot',
+  });
+  const botLabel =
+    member.kind === 'bot' && !bot.source && !bot.conflict
+      ? '机器人 · 资料标记'
+      : bot.evidence.length
+        ? formatGroupBotTooltip(bot)
+        : '';
+  const metadata = [memberDetailTooltip(member), botLabel].filter(Boolean).join('\n');
+  const description = [roleTitle, nameDiffText, visibleDetail?.text, metadata]
     .filter(Boolean)
     .join('，');
   return (
@@ -201,39 +218,43 @@ const GroupMemberRow = memo(function GroupMemberRow({
       </div>
       <span className="member-name-text">
         <span className="member-name-with-badge">
-          <span className="member-display-name" title={name || undefined}>
-            {name}
+          <span className="member-name-main">
+            <span className="member-display-name" title={metadata || name || undefined}>
+              {name}
+            </span>
+            {notice ? (
+              <span className="weq-member-notice-mark" data-mode={notice} title="WeQ 本群提醒">
+                {notice === 'focus' ? '特别关注' : '已屏蔽'}
+              </span>
+            ) : null}
+            {!bot.isOfficialBotTitle && bot.isBot ? (
+              <small className="bot-badge" aria-label={botLabel} title={botLabel}>
+                <Bot size={12} strokeWidth={2.4} />
+              </small>
+            ) : null}
           </span>
-          {member.kind === 'bot' ? (
-            <small className="bot-badge" aria-label="机器人" title="机器人">
-              <Bot size={12} strokeWidth={2.4} />
-            </small>
-          ) : null}
           <span className="weq-member-row-badges">
             {visibleHonors.map((honor) => (
-              <small
-                key={honor.id}
-                className="weq-member-honor-badge"
-                title={`群荣誉：${honors.map((h) => h.name).join('、')}`}
-              >
-                {honor.name}
-              </small>
+              <GroupHonorBadge key={honor.id} honor={honor} />
             ))}
             {hiddenHonorCount > 0 ? (
               <small
-                className="weq-member-honor-badge"
-                title={`群荣誉：${honors.map((h) => h.name).join('、')}`}
+                className="weq-member-honor-badge is-count"
+                title={`更多群荣誉：${hiddenHonors.map((h) => h.name).join('、')}`}
               >
                 +{hiddenHonorCount}
               </small>
             ) : null}
             <GroupMessageBadge
               member={{
+                uin: member.uin,
                 role: member.role,
                 customTitle: member.customTitle,
                 levelName: member.levelName,
                 titleDisplay: member.titleDisplay,
+                botProfileType: member.botProfileType,
               }}
+              botPresentation={bot}
             />
           </span>
         </span>
@@ -293,10 +314,12 @@ function GroupMemberRows({
     relationship,
     sort,
   });
+  const notices = useGroupMemberNotices(groupCode ?? '');
   return members.map((member) => (
     <GroupMemberRow
       key={member.id}
       member={member}
+      notice={notices.get(member.id)}
       events={events}
       detail={details?.get(member.id)}
     />

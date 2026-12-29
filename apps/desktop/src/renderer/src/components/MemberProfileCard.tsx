@@ -4,11 +4,7 @@ import { useContext, useEffect, type ReactNode } from 'react';
 import type { User } from '../im-template/template/types';
 import { ContactWorkspaceNavigationContext } from '../lib/profileNavigation';
 import type { AnalysisTarget } from '../views/analysis/model';
-import {
-  useContactCardSettings,
-  useContactProfile,
-  type ProfilePerson,
-} from '../hooks/useContactCard';
+import { useContactCardSettings, useContactProfile } from '../hooks/useContactCard';
 import { useContactProfileRefresh } from '../hooks/useContactOnlinePerson';
 import { MemberProfileCardFrame } from './MemberProfileCardFrame';
 import { ProfileCardBody } from './ProfileCardBody';
@@ -48,7 +44,23 @@ export function MemberProfileCard({
   onAnalyze?: (target: AnalysisTarget) => void;
   localClone?: boolean;
 }) {
-  const { profile, scopeKey, session } = useContactProfile({ ...member, clone: localClone });
+  const {
+    profile: person,
+    scopeKey,
+    session,
+  } = useContactProfile({
+    ...member,
+    clone: localClone,
+    ...(groupCode && !localClone
+      ? {
+          profileContext: {
+            groupCode,
+            groupName: groupName || '',
+            member: member.profileContext?.member ?? member,
+          },
+        }
+      : {}),
+  });
   const settings = useContactCardSettings(session.binding);
   const identityKey = JSON.stringify([
     scopeKey,
@@ -56,17 +68,6 @@ export function MemberProfileCard({
     groupCode ?? '',
     localClone,
   ]);
-  const person: ProfilePerson =
-    groupCode && !localClone
-      ? {
-          ...profile,
-          profileContext: {
-            groupCode,
-            groupName: groupName || '',
-            member: profile.profileContext?.member ?? member,
-          },
-        }
-      : profile;
   const open = useContext(ContactWorkspaceNavigationContext);
   const openProfile =
     !localClone && open

@@ -274,8 +274,6 @@ export function ChatHome({
   const showReady = Boolean(showSource && loadedShow === showSource && failedShow !== showSource);
   const dressQuery = trpc.account.getHomeDress.useQuery(undefined, {
     refetchOnWindowFocus: false,
-    // 首次进入时 fetchHomeDress 可能还在后台写入，轮询直到拿到数据
-    refetchInterval: (data) => (data ? false : 2000),
   });
   const dress = dressQuery.data;
   const tags = home.showTags ? [...new Set(dress?.tags)].slice(0, 10) : [];

@@ -13,6 +13,11 @@ import {
   type CollectionHttpRequest,
 } from '../src/account/web/collection';
 
+// 固定由本测试的离线 fetch 响应，环境代理不能绕过桩走真实网络。
+vi.mock('@weq/network', () => ({
+  networkFetch: (...args: Parameters<typeof fetch>) => globalThis.fetch(...args),
+}));
+
 const cred = { uin: '10001', skey: '', pskey: 'synthetic-weiyun-ticket' };
 const responseHead = new ProtoMsg(CollectorRespHead);
 const responseBody = new ProtoMsg(CollectorRespBody);

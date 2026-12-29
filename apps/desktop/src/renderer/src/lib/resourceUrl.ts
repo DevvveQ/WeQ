@@ -39,6 +39,11 @@ export function fileIconUrl(iconBasename: string): string {
   return resourceUrl('fileicon', iconBasename);
 }
 
+/** 官方群荣誉小图标（主进程 `MediaCacheService` 磁盘缓存，Web 端自动映射 `/_asset/grouphonor/<id>.png`）。 */
+export function groupHonorIconUrl(honorId: number): string {
+  return resourceUrl('grouphonor', `${honorId}.png`);
+}
+
 /**
  * `weq-media://<kind>?<query>` — streams a chat message's on-disk media (served
  * by src/main/media_protocol.ts). `kind` is pic/video/ptt/mface.

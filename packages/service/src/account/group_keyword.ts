@@ -15,11 +15,7 @@
 import type { AccountSession } from '@weq/account';
 import type { GroupMsg } from '@weq/db';
 import { DbWatchService, type DbWatchHandle } from './db_watch';
-import {
-  createNtMsgDbHook,
-  isProxyMessageReadSharingEnabled,
-  type NewMessages,
-} from './nt_msg_hook';
+import { createNtMsgDbHook, type NewMessages, type NtMsgHookOptions } from './nt_msg_hook';
 import type { GapFetchedMessage } from './gap_history';
 
 /**
@@ -118,6 +114,7 @@ export interface GroupKeywordOptions {
   /** 轮询间隔毫秒，透传给 DbWatchService（默认 1000）。 */
   intervalMs?: number;
   watch?: Pick<DbWatchService, 'mount'>;
+  hookOptions?: NtMsgHookOptions;
 }
 
 /** How long the extracted text may be before it is truncated in a notification. */
@@ -157,12 +154,16 @@ export class GroupKeywordService {
     if (this.handle) return;
     const generation = ++this.generation;
     this.handle = this.watch.mount(
-      createNtMsgDbHook(this.session, {
-        onDbChanged: () => {
-          /* 与 UI 刷新路径无关，忽略 */
+      createNtMsgDbHook(
+        this.session,
+        {
+          onDbChanged: () => {
+            /* 与 UI 刷新路径无关，忽略 */
+          },
+          onNewMessages: (change: NewMessages) => this.onNewMessages(change, generation),
         },
-        onNewMessages: (change: NewMessages) => this.onNewMessages(change, generation),
-      }),
+        this.opts.hookOptions,
+      ),
     );
   }
 
@@ -231,7 +232,7 @@ export class GroupKeywordService {
   private classify(msg: GroupMsg): KeywordResult | undefined {
     const rule = this.rules[msg.targetGroupCode];
     if (!rule) return undefined;
-    const share = isProxyMessageReadSharingEnabled(this.session);
+    const share = this.opts.hookOptions?.proxyReadSharing?.() === true;
     const previous = share ? this.matches.get(msg) : undefined;
     if (previous) return previous;
     const text = plainTextOf(msg);

@@ -100,6 +100,10 @@ export function cachedMailStatus(selfUin: string): MailStatus | null {
   return sessions.get(selfUin)?.status ?? null;
 }
 
+export function cachedMailFolders(selfUin: string): MailFolder[] | null {
+  return sessions.get(selfUin)?.folders ?? null;
+}
+
 export function mailFoldersVersion(selfUin: string): {
   epoch: string | undefined;
   version: number;

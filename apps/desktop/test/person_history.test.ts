@@ -364,7 +364,13 @@ it('机器人与实时平台冲突的发言不参与多端线索', async () => {
         ),
     },
   } as unknown as AccountServices;
-  expect((await historySummary(fixture.services, request, true, false)).hints).toEqual([]);
+  const candidates = await historySummary(fixture.services, request, true, false);
+  expect(candidates.hints).toEqual([]);
+  expect(candidates.rows.find((row) => row.value === '其他客户端')?.children).toMatchObject([
+    { value: '机器人候选', count: 4, inferred: 4 },
+  ]);
+  const confirmed = await historySummary(fixture.services, request, true, true);
+  expect(confirmed.rows.some((row) => row.value === '其他客户端')).toBe(false);
   mode = 'conflict';
   expect((await historySummary(fixture.services, request, true, false)).hints).toEqual([]);
   mode = 'normal';

@@ -18,7 +18,7 @@ export type { GroupDetailDbOptions, GroupDetail, GroupAddress, GroupCustomLabel 
 export { GroupBulletinDb } from './bulletin';
 export type { GroupBulletinDbOptions, GroupBulletin } from './bulletin';
 
-export { GroupMemberDb, GROUP_HONOR_NAMES, decodeMemberHonorIds } from './member';
+export { GroupMemberDb, decodeMemberHonorIds } from './member';
 export type {
   GroupMemberDbOptions,
   GroupMember,
@@ -30,6 +30,11 @@ export { GroupNotifyDb } from './notify';
 export type {
   GroupNotifyDbOptions,
   GroupNotify,
+  GroupNotifyTable,
+  GroupNotifyPageCursor,
+  GroupNotifyApprovedJoinsPageOptions,
+  GroupNotifyApprovedJoinRow,
+  GroupNotifyApprovedJoinsPage,
   GroupNotifyUserInfo,
   GroupNotifyGroupInfo,
 } from './notify';

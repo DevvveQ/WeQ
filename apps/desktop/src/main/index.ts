@@ -185,6 +185,7 @@ import { isQqCapabilityMode, type QqCapabilityMode } from '@weq/service/qq-capab
 import {
   cancelApplicationRestart,
   electronHost,
+  isApplicationRestarting,
   migrateLegacyAutostart,
   restartApplication,
 } from './host';
@@ -1680,13 +1681,41 @@ async function startDesktop(): Promise<void> {
     });
   });
 
+  const senderAbortControllers = new WeakMap<Electron.WebContents, AbortController>();
+  const senderSignal = (sender: Electron.WebContents): AbortSignal => {
+    if (sender.isDestroyed()) return AbortSignal.abort();
+    let controller = senderAbortControllers.get(sender);
+    if (!controller) {
+      controller = new AbortController();
+      senderAbortControllers.set(sender, controller);
+      const onNavigate = (_e: unknown, _url: string, _inPlace: boolean, isMainFrame: boolean) => {
+        if (!isMainFrame) return;
+        senderAbortControllers.get(sender)?.abort();
+        if (!sender.isDestroyed()) senderAbortControllers.set(sender, new AbortController());
+      };
+      const onDestroyed = () => {
+        sender.off('did-start-navigation', onNavigate);
+        senderAbortControllers.get(sender)?.abort();
+        senderAbortControllers.delete(sender);
+      };
+      sender.on('did-start-navigation', onNavigate);
+      sender.once('destroyed', onDestroyed);
+    }
+    return controller.signal;
+  };
+
   mainIpcHandler = createIPCHandler({
     router: appRouter,
     windows: [],
     createContext: async ({ event }) => {
       // electron-trpc 实际使用 ipcMain.on，但类型误声明为 InvokeEvent。
       guardTrpcReply(event as IpcMainEvent);
-      return { accountRuntime: accountRuntimeFor(event.sender), sendOrigin: 'desktop' as const };
+      const sender = event.sender;
+      return {
+        accountRuntime: accountRuntimeFor(sender),
+        sendOrigin: 'desktop' as const,
+        signal: senderSignal(sender),
+      };
     },
   });
   buildTray();
@@ -1927,12 +1956,14 @@ if (hasSingleInstanceLock) {
           }),
         );
         const qqSyncCleanup = (async () => {
+          const restarting = isApplicationRestarting();
           for (const root of qqSyncRoots) markQqSyncClosing(root);
           await Promise.allSettled(
             runtimes.map((runtime) =>
               runtime.run(() => getAppContext().services?.qqClientSync?.dispose()),
             ),
           );
+          if (restarting) return;
           await Promise.all(
             qqSyncRoots.map((root) =>
               shutdownQqSyncIfIdle(root, 1500, { closing: true }).catch((error: unknown) =>

@@ -31,6 +31,7 @@ import { PROTOCOL_DECODE_VERSION, RoamMsgCacheDb, type SentFileRecord } from './
 import type { UnreadSequenceRange } from './unread_info';
 import type { DeletedMsgStore } from './deleted_msgs';
 import { mediaElementFromRenderElement, type MediaElement } from './media_url';
+import { matchesMediaElement } from '../common/media_match';
 import { withRoamingRequest } from '../common/roaming_request_queue';
 import { logErrorContext, getLogger } from '../common/logger';
 import { existsSync, statfsSync } from 'node:fs';
@@ -54,6 +55,8 @@ export interface GapFetchedMessage {
   /** 协议解码器版本；旧缓存缺省或低于当前版本时，读库会按 protocolRaw 自动重解。 */
   decodeVersion?: number;
   protocolRaw?: string;
+  /** 私聊媒体按消息绑定。正数为临时来源群，null 为明确的普通私聊，缺省表示旧数据未知。 */
+  mediaTempGroupId?: number | null;
   nativeRaw?: Record<string, unknown>;
   kind: 'c2c' | 'group';
   msgId: string;
@@ -165,15 +168,33 @@ function projectSpecialMessage(
   }
 }
 
+export function mediaSourceGroup(msgType: number | undefined, group: unknown) {
+  if (msgType === 166) return null;
+  return msgType === 141 && typeof group === 'number' && Number.isSafeInteger(group) && group > 0
+    ? group
+    : undefined;
+}
+
 export function toGapMessage(
   kind: 'c2c' | 'group',
   conv: string,
   decoded: ReturnType<typeof decodeMessage>,
+  tempSourceGroupCode?: number,
 ): GapFetchedMessage {
   const { head, sender, dress } = decoded;
   const decoration = renderProtocolMessageDecoration(dress);
+  const resolvedTempGroup =
+    tempSourceGroupCode ?? (decoded.session as { tempGroupUin?: number }).tempGroupUin;
+  const mediaTempGroupId =
+    kind === 'c2c' &&
+    decoded.elements.some(
+      (item) => item.kind === 'video' || item.kind === 'bubbleVideo' || item.kind === 'ptt',
+    )
+      ? mediaSourceGroup(head.msgType, resolvedTempGroup)
+      : undefined;
   return {
     kind,
+    ...(mediaTempGroupId !== undefined ? { mediaTempGroupId } : {}),
     decodeVersion: PROTOCOL_DECODE_VERSION,
     msgId: String(head.msgId),
     msgSeq: String(head.sequence),
@@ -468,27 +489,32 @@ export class GapHistoryService {
    * 在漫游缓存里按 msgId 定位视频 / 文件 / 语音元素，返回元素 + 会话类型。
    *
    * 缺失消息弹窗拉到的漫游消息不在本地 msg 表（getRawElements 查不到），媒体协议
-   * 的 OIDB 补全和 `file:download` 需要回退到这里拿元素。`token` 只用于同一消息里
-   * 有多个同类媒体时消歧，其余情况取第一个。
+   * 的 OIDB 补全和 `file:download` 需要回退到这里拿元素。播放和封面请求必须匹配
+   * 明确传入的标识，只有省略标识的旧导出调用才取首个同类元素。
    */
   async findMediaElement(
     msgId: string,
     kind: 'video' | 'file' | 'ptt',
     token: string,
+    videoPart?: 'original' | 'cover',
   ): Promise<{ element: MediaElement; conv: 'c2c' | 'group' } | null> {
     const gap = await this.findByMsgId(msgId);
     if (!gap) return null;
-    // 缺失消息解码只产出 codec 风格的 'video' / 'file'（没有 bubbleVideo）。
-    const matches = gap.elements.filter((el) => el.type === kind);
-    const el =
-      (token
-        ? matches.find((m) => {
-            const data = m.data as { fileToken?: unknown; videoToken?: unknown } | undefined;
-            return data?.fileToken === token || (kind === 'video' && data?.videoToken === token);
-          })
-        : undefined) ?? matches[0];
+    const el = gap.elements.find((item) => matchesMediaElement(item, kind, token, videoPart));
     if (!el) return null;
-    return { element: mediaElementFromRenderElement(el), conv: gap.kind };
+    const element = mediaElementFromRenderElement(el);
+    const privateMedia =
+      gap.kind === 'c2c' &&
+      /^u_[A-Za-z0-9_-]+$/.test(gap.conv) &&
+      (element.kind === 'video' || element.kind === 'bubbleVideo' || element.kind === 'ptt');
+    if (privateMedia && gap.mediaTempGroupId !== undefined) {
+      if (gap.mediaTempGroupId === null) {
+        element.privateRoute = { peerUid: gap.conv };
+      } else if (Number.isSafeInteger(gap.mediaTempGroupId) && gap.mediaTempGroupId > 0) {
+        element.privateRoute = { peerUid: gap.conv, tempGroupId: gap.mediaTempGroupId };
+      }
+    }
+    return { element, conv: gap.kind };
   }
 
   /**

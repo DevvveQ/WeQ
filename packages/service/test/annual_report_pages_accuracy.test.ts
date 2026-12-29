@@ -39,6 +39,35 @@ const ctxBase = {
 };
 
 describe('#1 devicesPage 群聊线索故障隔离', () => {
+  it.each([
+    [5, 0],
+    [0, 3],
+    [5, 3],
+    [0, 0],
+  ])(
+    '实时设备为零时保留候选 %i 条和公众号 %i 条，均不进入设备分母或单独使页面可用',
+    async (botCount, officialCount) => {
+      let android = 4;
+      const live = { total: 0, botCount, officialCount, platforms: [], topBuilds: [] };
+      const q = {
+        devices: {
+          clusterTally: async () => ({
+            c2c: { totals: { android, ios: 0, desktop: 0, bot: 0 }, peers: [] },
+          }),
+          liveSummary: async () => live,
+        },
+      } as unknown as ReportQueries;
+      const ctx = { ...ctxBase, year: 2026, q };
+      expect((await devicesPage.availability!(ctx)).available).toBe(true);
+      const data = await devicesPage.compute({ ...ctx, signal: new AbortController().signal });
+      expect(data.live).toEqual(botCount || officialCount ? live : null);
+      expect(data.clusterTotal).toBe(4);
+      expect(data.clusters[0]?.share).toBe(1);
+      expect(data.botTotal).toBe(0);
+      android = 0;
+      expect((await devicesPage.availability!(ctx)).available).toBe(false);
+    },
+  );
   it('clusterTally 缺少 group 字段时私聊特征与实时设备照常产出', async () => {
     const q = {
       devices: {

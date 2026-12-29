@@ -19,6 +19,7 @@ import { getLogger, logErrorContext } from '../../common/logger';
 import { createNativeSingleFlight } from '../../common/native_single_flight';
 import { OperationError } from '../../common/operation_error';
 import { fetchClientKey } from '../online_ticket';
+import { clearOptionalReadCooldown } from '../optional_online_read';
 import { resolvePskeySource } from './pskey_policy';
 
 export { computeBkn, cookieHeader, WebAuthError, withRetry } from '@weqbot/protocol';
@@ -145,6 +146,7 @@ export class WebCredentialProvider {
   private skeyPid: number | null = null;
   private skeySource: 'oidb-jump' | 'pt-login' | null = null;
   private skeyTask: { pid: number; task: Promise<void> } | null = null;
+  private skeyGeneration = 0;
   private readonly pskeyByDomain = new Map<string, string>();
   private readonly cookieByDomain = new Map<string, string>();
   private readonly seededDomains = new Set<string>();
@@ -222,25 +224,47 @@ export class WebCredentialProvider {
     return this.skey;
   }
 
-  invalidate(domain: string): void {
+  private clearSkey(): void {
+    this.skeyGeneration += 1;
+    this.skey = null;
+    this.skeyPid = null;
+    this.skeySource = null;
+    this.skeyTask = null;
+    // 在线模式下的全局 skey 与 QZone CookieJar 同源签发，清 skey 时一并丢弃旧 jar；
+    // 同时清除所有其它已缓存域 CookieJar 中残留的旧 skey，避免后续从任意域 jar 回落复活。
+    this.cookieByDomain.delete(QZONE_DOMAIN);
+    for (const [domain, jar] of this.cookieByDomain) {
+      const cleaned = replaceCookie(jar, 'skey', '');
+      if (cleaned) this.cookieByDomain.set(domain, cleaned);
+      else this.cookieByDomain.delete(domain);
+    }
+    if (this.lastPid !== undefined && this.lastPid > 0) {
+      webSkeyReads.forget(this.nt, JSON.stringify([this.lastPid, this.uin]));
+      ptLoginSkeyReads.forget(this.nt, nativeKey(this.lastPid, this.uin));
+    }
+  }
+
+  invalidate(domain: string, options?: { includeSkey?: boolean }): void {
     this.invalidateRead(domain);
     const wasSeeded = this.seededDomains.has(domain);
+    const includeSkey = options?.includeSkey === true;
     this.logger.info('invalidating cached domain p_skey', {
       event: 'invalidate-web-credential',
       domain,
       wasSeeded,
+      ...(includeSkey ? { includeSkey: true } : {}),
     });
     this.pskeyByDomain.delete(domain);
     this.cookieByDomain.delete(domain);
     this.seededDomains.delete(domain);
+    if (includeSkey) this.clearSkey();
     if (wasSeeded) this.dropSeededPskey(domain);
   }
 
   private trackPid(pid: number): void {
     if (this.lastPid !== undefined && this.lastPid !== pid) {
-      this.skey = null;
-      this.skeyPid = null;
-      this.skeySource = null;
+      this.clearSkey();
+      clearOptionalReadCooldown(this.uin);
       for (const key of this.pskeyByDomain.keys())
         if (!this.seededDomains.has(key)) this.pskeyByDomain.delete(key);
       this.cookieByDomain.clear();
@@ -252,18 +276,18 @@ export class WebCredentialProvider {
   private trackCapabilityMode(): QqCapabilityMode {
     const mode = this.options.getCapabilityMode?.() ?? 'online';
     if (this.lastCapabilityMode !== undefined && this.lastCapabilityMode !== mode) {
-      this.skey = null;
-      this.skeyPid = null;
-      this.skeySource = null;
+      this.clearSkey();
       this.cookieByDomain.clear();
       for (const domain of this.pskeyByDomain.keys())
         if (!this.seededDomains.has(domain)) this.pskeyByDomain.delete(domain);
+      for (const key of this.generations.keys()) this.invalidateRead(key);
     }
     this.lastCapabilityMode = mode;
     return mode;
   }
 
   private async readSkey(pid: number, storedClientKey?: WebClientKey): Promise<void> {
+    const skeyGeneration = this.skeyGeneration;
     try {
       const mode = this.trackCapabilityMode();
       const breaker = this.options.circuitBreaker;
@@ -291,6 +315,8 @@ export class WebCredentialProvider {
           throw new OperationError(result.msg || '获取全局 skey 失败。', 'unavailable');
         if (this.resolvePid() !== pid)
           throw new OperationError('在线来源已变化，已丢弃旧 skey。', 'expected');
+        if (this.skeyGeneration !== skeyGeneration)
+          throw new OperationError('全局 skey 已失效，请重新获取。', 'expected');
         this.skey = result.skey;
         this.skeyPid = pid;
         this.skeySource = 'oidb-jump';
@@ -311,6 +337,8 @@ export class WebCredentialProvider {
           throw new OperationError(result.msg || 'pt_login 未返回 skey。', 'unavailable');
         if (this.resolvePid() !== pid)
           throw new OperationError('在线来源已变化，已丢弃旧 skey。', 'expected');
+        if (this.skeyGeneration !== skeyGeneration)
+          throw new OperationError('全局 skey 已失效，请重新获取。', 'expected');
         this.skey = result.skey;
         this.skeyPid = pid;
         this.skeySource = 'pt-login';
@@ -395,7 +423,10 @@ export class WebCredentialProvider {
 
   async forDomain(
     domain: string,
-    { requireFullCookie = false }: { requireFullCookie?: boolean } = {},
+    {
+      requireFullCookie = false,
+      requireSkey = false,
+    }: { requireFullCookie?: boolean; requireSkey?: boolean } = {},
   ): Promise<WebCredential> {
     const pid = this.resolvePid();
     this.trackPid(pid);
@@ -444,11 +475,23 @@ export class WebCredentialProvider {
       if (skeyTask) await skeyTask.catch(() => undefined);
 
       const requiredCookieJar = await this.fullCookieIfRequired(pid, domain, requireFullCookie);
-      const cookieJar = requiredCookieJar ?? this.cookieByDomain.get(domain);
-      const skey =
+      let cookieJar = requiredCookieJar ?? this.cookieByDomain.get(domain);
+      let skey =
         (this.skeyPid === pid ? this.skey : null) ??
         (cookieJar ? getCookie(cookieJar, 'skey') : null) ??
         '';
+      if (requireSkey && !skey) {
+        if (this.generations.get(domain) !== generation)
+          throw new OperationError('Web 凭据已失效，请重新获取。', 'expected');
+        skey = await this.waitForSkey();
+        cookieJar = requiredCookieJar ?? this.cookieByDomain.get(domain);
+      }
+      if (this.resolvePid() !== pid)
+        throw new OperationError('在线来源已变化，已丢弃旧凭据。', 'expected');
+      if (this.trackCapabilityMode() !== mode)
+        throw new OperationError('QQ 能力档位已变化，已丢弃旧凭据。', 'expected');
+      if (this.generations.get(domain) !== generation)
+        throw new OperationError('Web 凭据已失效，请重新获取。', 'expected');
       const base: WebCredential = { uin: this.uin, skey, pskey };
       if (cookieJar) return { ...base, cookie: qzoneCookieHeader(cookieJar, base) };
       return { ...base, cookie: cookieHeader(base) };

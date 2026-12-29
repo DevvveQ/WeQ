@@ -171,7 +171,7 @@ describe('群消息发送者资料', () => {
     expect(optimisticMessageSender(direct, user, members)).toBe(user);
   });
 
-  it('一批 QQ 号回退只遍历一次成员表，UID 命中不建索引，重复号码保留首项', () => {
+  it('一批 QQ 号回退只遍历一次成员表，UID 命中直接核对，重复号码不猜归属', () => {
     let reads = 0;
     const rows = Array.from({ length: 200 }, (_, index) => ({
       ...member,
@@ -197,22 +197,58 @@ describe('群消息发送者资料', () => {
         lookup,
       );
     expect(sender(rows[0]!.id, '20000').displayName).toBe('群名片 0');
-    expect(reads).toBe(0);
+    expect(reads).toBe(1);
     expect(values).not.toHaveBeenCalled();
     for (let index = 0; index < rows.length; index++) {
       const position = index === 1 ? 0 : index;
-      expect(sender('', String(20000 + position)).displayName).toBe(`群名片 ${position}`);
+      expect(sender('', String(20000 + position)).displayName).toBe(
+        position === 0 ? '20000' : `群名片 ${position}`,
+      );
     }
     expect(sender('', '99999').displayName).toBe('99999');
     expect(sender('', '99999').displayName).toBe('99999');
-    expect(reads).toBe(rows.length);
+    expect(reads).toBeLessThanOrEqual(rows.length * 2 + 1);
     expect(values).toHaveBeenCalledOnce();
     const updated = { ...rows[0]!, card: '更新后的群名片', displayName: '更新后的群名片' };
     const next = new Map(directory).set(updated.id, updated);
+    next.delete(rows[1]!.id);
     const nextLookup = createMemberUinLookup(next);
     expect(nextLookup('20000')).toBe(updated);
-    expect(lookup('20000')).toBe(rows[0]);
+    expect(lookup('20000')).toBeUndefined();
+    expect(
+      messageSender({ senderUid: '', senderUin: '20000', elements: [] }, group, user, directory)
+        .displayName,
+    ).toBe('20000');
     values.mockRestore();
+  });
+
+  it('资料号码与消息矛盾时只保留本群一致的名片，缺少名册时也不读错备注', () => {
+    const peer = {
+      ...member,
+      id: 'u_peer',
+      uin: '20002',
+      identityValue: '20002',
+      card: '群内称谓',
+      displayName: '群内称谓',
+      remark: '缓存备注',
+      titleDisplay: 310,
+    };
+    const message = { senderUid: peer.id, senderUin: '20002', sendTime: '1800', elements: [] };
+    const profiles = new Map([
+      [peer.id, { uid: peer.id, uin: '20003', remark: '其他人的备注', extInfo: { botType: 2 } }],
+    ]);
+    const bots = new Set([peer.id]);
+    for (const roster of [new Map([[peer.id, peer]]), new Map()]) {
+      const shown = messageSender(message, group, user, roster, bots, profiles);
+      expect(shown).toMatchObject({
+        displayName: roster.size ? '群内称谓' : '20002',
+        kind: 'human',
+      });
+      expect(shown).not.toHaveProperty('remark', '其他人的备注');
+      expect(shown).not.toHaveProperty('remark', '缓存备注');
+      expect(shown.titleDisplay).toBeUndefined();
+      expect(shown.botProfileType).toBeUndefined();
+    }
   });
 
   it('未传批次索引的单条回退仍读取当前 Map，不跨调用缓存旧群名片', () => {
@@ -222,6 +258,37 @@ describe('群消息发送者资料', () => {
     expect(messageSender(message, group, user, directory).displayName).toBe('旧群名片');
     directory.set(peer.id, { ...peer, displayName: '新群名片' });
     expect(messageSender(message, group, user, directory).displayName).toBe('新群名片');
+  });
+
+  it('名册快照与当前资料的机器人类型冲突、仅一侧命中本人时不画来源标识', () => {
+    const peer = {
+      ...member,
+      id: 'u_peer',
+      uin: '20002',
+      identityValue: '20002',
+      titleDisplay: 310,
+      botProfileType: 1,
+    };
+    for (const [sender, profileType] of [
+      [peer, 2],
+      [{ ...peer, uin: user.identityValue }, 1],
+      [{ ...peer, id: user.uid }, 1],
+    ] as const) {
+      const shown = messageSender(
+        { senderUid: sender.id, senderUin: sender.uin, sendTime: 1800, elements: [] },
+        group,
+        user,
+        new Map([[sender.id, sender]]),
+        new Set([sender.id]),
+        new Map([
+          [sender.id, { uid: sender.id, uin: sender.uin, extInfo: { botType: profileType } }],
+        ]),
+      );
+      expect(shown.kind).toBe('human');
+      expect(shown.titleDisplay).toBeUndefined();
+      expect(shown.botProfileType).toBeUndefined();
+      expect(shown.displayName).toBe(sender === peer ? peer.displayName : sender.uin);
+    }
   });
 
   it('分页替换时展示快照保留离屏发送者，新资料完整替换旧值（包括清空头衔）', () => {

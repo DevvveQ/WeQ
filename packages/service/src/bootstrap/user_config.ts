@@ -166,6 +166,9 @@ import {
  */
 export const ACCOUNT_CONFIG_ID_DIRS = [
   'collection-history',
+  'collection-cloud',
+  'favorite-emoji',
+  'group-invitations',
   'dress',
   'agentlab',
   'deleted',
@@ -1026,7 +1029,7 @@ export interface AppSettings {
    *
    * 默认**关闭**：是否读取登录中的 QQ 进程内存，由用户在**首次运行欢迎框**里
    * 自己选择（见 {@link WELCOME_POLICY_VERSION}）。开启后后台自动读进程内存，
-   * 采集 a2 / d2 / d2key 与 rKey / ClientKey / 装扮快照等凭证，驱动漫游消息、
+   * 采集 a2 / d2 / d2key 与 rKey / ClientKey 等凭证，驱动漫游消息、
    * 媒体补全、发送消息 / 群操作 / 群管理、一键反馈 bug、群相册、Web 凭证
    * （skey/pskey）等在线功能。
    * 关闭后停止在线凭据读取，业务入口仍需检查来源和实际凭据状态。
@@ -1036,6 +1039,8 @@ export interface AppSettings {
   qqCapabilityMode: QqCapabilityMode;
   /** 仅在低于在线模式且用户明确开启时，尝试通过 QQ 本地 pt_login 端口取 Web 凭据。 */
   ptLoginCredentialsEnabled: boolean;
+  /** 仅允许按既有在线权限自动补充本人装扮和会员徽章。 */
+  profileDecorationsAutoRefresh: boolean;
   qqSigningMode: QqSigningMode;
   /** 当前账号在线能力或代理需要关注时显示窗口提示。 */
   qqStatusIndicatorEnabled: boolean;
@@ -1438,6 +1443,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   autoAttachQq: false,
   qqCapabilityMode: 'local',
   ptLoginCredentialsEnabled: false,
+  profileDecorationsAutoRefresh: false,
   qqSigningMode: 'vm',
   restrictedModeBannerEnabled: true,
   qqStatusIndicatorEnabled: true,
@@ -2546,6 +2552,7 @@ export class UserConfigService {
       autoAttachQq,
       qqCapabilityMode,
       ptLoginCredentialsEnabled: s?.ptLoginCredentialsEnabled === true,
+      profileDecorationsAutoRefresh: s?.profileDecorationsAutoRefresh === true,
       qqSigningMode: s?.qqSigningMode === 'sign_core' ? 'sign_core' : d.qqSigningMode,
       qqStatusIndicatorEnabled: qqStatusIndicatorPreference(s) ?? d.qqStatusIndicatorEnabled,
       restrictedModeBannerEnabled: s?.restrictedModeBannerEnabled !== false,
@@ -2827,6 +2834,8 @@ export class UserConfigService {
       qqCapabilityMode,
       ptLoginCredentialsEnabled:
         patch.ptLoginCredentialsEnabled ?? current.ptLoginCredentialsEnabled,
+      profileDecorationsAutoRefresh:
+        patch.profileDecorationsAutoRefresh ?? current.profileDecorationsAutoRefresh,
       qqSigningMode: patch.qqSigningMode ?? current.qqSigningMode,
       qqStatusIndicatorEnabled: patch.qqStatusIndicatorEnabled ?? current.qqStatusIndicatorEnabled,
       restrictedModeBannerEnabled:

@@ -1,6 +1,6 @@
 import type { AccountSession } from '@weq/account';
 import type { DbWatchService, DbWatchHandle, NewMessages } from '@weq/service';
-import { createNtMsgDbHook, toObservedRenderElements } from '@weq/service';
+import { createNtMsgDbHook, toObservedRenderElements, type NtMsgHookOptions } from '@weq/service';
 import type { ControlObservedMessage } from '@weqbot/control';
 
 type Message = NewMessages['c2c'][number] | NewMessages['group'][number];
@@ -102,26 +102,31 @@ export function watchObservedMessages(
   isCurrent: () => boolean,
   getNickname: (uid: string) => Promise<string | undefined>,
   deliver: (message: ControlObservedMessage) => Promise<boolean>,
+  hookOptions?: NtMsgHookOptions,
 ): DbWatchHandle {
   return watch.mount(
-    createNtMsgDbHook(session, {
-      onDbChanged() {},
-      async onNewMessages({ c2c, group }) {
-        for (const row of [...c2c, ...group]) {
-          if (!isCurrent()) return;
-          const message = await projectObservedMessage(
-            row,
-            (uid) => session.uidMap.uinByUid(uid),
-            getNickname,
-            Date.now() / 1000,
-          );
-          if (!isCurrent()) return;
-          if (message && !(await deliver(message)) && isCurrent()) {
-            // 由数据库订阅退避重读，同一页中已接受的消息由 daemon 去重。
-            throw new Error('OneBot 暂未接受本地消息');
+    createNtMsgDbHook(
+      session,
+      {
+        onDbChanged() {},
+        async onNewMessages({ c2c, group }) {
+          for (const row of [...c2c, ...group]) {
+            if (!isCurrent()) return;
+            const message = await projectObservedMessage(
+              row,
+              (uid) => session.uidMap.uinByUid(uid),
+              getNickname,
+              Date.now() / 1000,
+            );
+            if (!isCurrent()) return;
+            if (message && !(await deliver(message)) && isCurrent()) {
+              // 由数据库订阅退避重读，同一页中已接受的消息由 daemon 去重。
+              throw new Error('OneBot 暂未接受本地消息');
+            }
           }
-        }
+        },
       },
-    }),
+      hookOptions,
+    ),
   );
 }

@@ -18,6 +18,7 @@
 import { copyFile, mkdir, unlink, writeFile } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import type { Element } from '@weq/codec';
+import { matchesMediaElement } from '../../common/media_match';
 import type { MsgService } from '../msg';
 import type { GapHistoryService } from '../gap_history';
 import type { MediaDownloadService } from '../media_download';
@@ -545,6 +546,7 @@ async function findRawElement(
   kind: 'video' | 'file' | 'ptt',
 ): Promise<Element | null> {
   ctx.msgs.exportSignal?.throwIfAborted();
+  const token = ref.fileToken || '';
   if (
     ref.forwardMsgId &&
     ctx.msgs.findForwardedMediaElement &&
@@ -556,11 +558,16 @@ async function findRawElement(
       BigInt(ref.forwardMsgId),
       kind,
       ref.fileToken,
+      'original',
     );
-    if (forwarded) return forwarded;
+    if (forwarded && matchesMediaElement(forwarded, kind, token, 'original')) return forwarded;
   }
-  if (ref.forwardElement)
-    return mediaElementFromRenderElement(ref.forwardElement) as unknown as Element;
+  if (ref.forwardElement) {
+    const element = mediaElementFromRenderElement(ref.forwardElement);
+    return matchesMediaElement(element, kind, token, 'original')
+      ? (element as unknown as Element)
+      : null;
+  }
   let raw: Awaited<ReturnType<MsgService['getRawElements']>>;
   try {
     raw = await ctx.msgs.getRawElements(BigInt(ref.msgId));
@@ -568,8 +575,8 @@ async function findRawElement(
     raw = null;
   }
   if (raw) {
-    const matches = raw.elements.filter((e) => e.kind === kind);
-    // Match by stem when a message carries several of the same kind; else the one.
+    const matches = raw.elements.filter((e) => matchesMediaElement(e, kind, token, 'original'));
+    // Older records can lack a token. Only then is a filename our best evidence.
     const el =
       matches.find((e) => stemOf((e as { fileName?: string }).fileName ?? '') === ref.stem) ??
       matches[0] ??
@@ -578,8 +585,15 @@ async function findRawElement(
   }
   const gap = ctx.gapHistory;
   if (!gap) return null;
-  const hit = await gap.findMediaElement(ref.msgId, kind, '');
-  return hit ? (hit.element as unknown as Element) : null;
+  const hit = await gap.findMediaElement(ref.msgId, kind, token, 'original');
+  if (
+    !hit ||
+    !matchesMediaElement(hit.element, kind, token, 'original') ||
+    hit.conv !== ctx.kind ||
+    (hit.element.privateRoute && hit.element.privateRoute.peerUid !== ctx.conv)
+  )
+    return null;
+  return hit.element as unknown as Element;
 }
 
 /** Shared context for the OIDB-backed video / file / ptt download stages. */
@@ -638,7 +652,11 @@ export async function downloadMissingVideos(
         url =
           ctx.kind === 'group'
             ? await ctx.mediaUrl.getGroupVideoUrlFromElement(groupId, element)
-            : await ctx.mediaUrl.getPrivateVideoUrlFromElement(element, tempGroupId, ctx.conv);
+            : await ctx.mediaUrl.getPrivateVideoUrlFromElement(
+                element,
+                element.privateRoute ? element.privateRoute.tempGroupId : tempGroupId,
+                ctx.conv,
+              );
       } catch (e) {
         result.failed += 1;
         result.failures = pushFailure(result.failures, {
@@ -839,7 +857,11 @@ export async function downloadMissingVoices(
         url =
           ctx.kind === 'group'
             ? await ctx.mediaUrl.getGroupPttUrlFromElement(groupId, element)
-            : await ctx.mediaUrl.getPrivatePttUrlFromElement(element, tempGroupId, ctx.conv);
+            : await ctx.mediaUrl.getPrivatePttUrlFromElement(
+                element,
+                element.privateRoute ? element.privateRoute.tempGroupId : tempGroupId,
+                ctx.conv,
+              );
       } catch (e) {
         result.failed += 1;
         result.failures = pushFailure(result.failures, {

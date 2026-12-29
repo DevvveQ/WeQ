@@ -138,17 +138,18 @@ it('HTML 错误回执保留真实业务错误，JSON 字段包含 HTML 字样不
   fetch.mockResolvedValueOnce(new Response(JSON.stringify({ code: 0, message: '<html>字样' })));
   await expect(forwardQzoneMsg(cred, '10004', 'post', '')).resolves.toBeUndefined();
 });
-it('仅显式票据拒绝换票一次，每次发包前重新校验账号，限流不重发', async () => {
+it('写操作遇到票据拒绝仅失效缓存不自动重放，每次发包前校验账号，限流同样不重发', async () => {
   const fetch = transport();
   fetch.mockResolvedValueOnce(new Response(JSON.stringify({ code: -3000 })));
   const service = Object.create(WebQueryService.prototype) as WebQueryService;
   const creds = { forDomain: vi.fn(async () => cred), invalidate: vi.fn() };
   Reflect.set(service, 'creds', creds);
   const current = vi.fn();
-  await service.forwardQzone('10004', 'post', '', current);
-  expect(fetch).toHaveBeenCalledTimes(2);
+  await expect(service.forwardQzone('10004', 'post', '', current)).rejects.toThrow();
+  expect(fetch).toHaveBeenCalledOnce();
   expect(creds.invalidate).toHaveBeenCalledOnce();
-  expect(current).toHaveBeenCalledTimes(2);
+  expect(creds.invalidate).toHaveBeenCalledWith('qzone.qq.com', { includeSkey: false });
+  expect(current).toHaveBeenCalledOnce();
   fetch.mockClear().mockResolvedValue(new Response(JSON.stringify({ code: -10000 })));
   await expect(service.forwardQzone('10004', 'post', '', current)).rejects.toThrow();
   expect(fetch).toHaveBeenCalledOnce();

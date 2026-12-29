@@ -69,6 +69,7 @@ const ENTRIES = {
   coverWorker: join(desktopMain, 'cover_worker.ts'),
   analysisReportsWorker: join(repoRoot, 'packages/service/src/account/analysis_reports_worker.mjs'),
   annualReportWorker: join(repoRoot, 'packages/service/src/account/annual_report/worker.ts'),
+  contactHistoryWorker: join(repoRoot, 'packages/service/src/account/contact_history_worker.ts'),
   attachWorker: join(desktopMain, 'attach_worker.ts'),
   backupProbeWorker: join(desktopMain, 'backup_probe_worker.ts'),
   transcribeWorker: join(desktopMain, 'transcribe/worker.ts'),

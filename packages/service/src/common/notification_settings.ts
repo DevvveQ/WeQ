@@ -7,7 +7,15 @@ export const NOTIFICATION_GROUPS = [
   {
     id: 'important',
     label: '重点消息',
-    events: ['specialCare', 'mentionMe', 'mentionAll', 'replyMe', 'redPacket', 'keyword'],
+    events: [
+      'specialCare',
+      'groupMemberFocus',
+      'mentionMe',
+      'mentionAll',
+      'replyMe',
+      'redPacket',
+      'keyword',
+    ],
   },
   {
     id: 'activity',
@@ -73,6 +81,7 @@ export const NOTIFICATION_LABELS: Record<NotificationEvent, string> = {
   groupMessage: '普通群聊消息',
   assistantReply: '收到助手或克隆体的新回复',
   specialCare: '特别关心',
+  groupMemberFocus: '群成员特别关注',
   mentionMe: '@自己',
   mentionAll: '@全体成员',
   replyMe: '群友回复',
@@ -104,6 +113,7 @@ const FRIENDLY_SYSTEM_DEFAULTS = new Set<NotificationEvent>([
   'groupMessage',
   'assistantReply',
   'specialCare',
+  'groupMemberFocus',
   'mentionMe',
   'mentionAll',
   'replyMe',
@@ -132,7 +142,7 @@ const SYSTEM_DEFAULTS = new Set<NotificationEvent>([
   'connection',
   'taskFailure',
 ]);
-/** 默认配置与「极客」预设保持同步：普通消息、重点消息与其他通知全部 15 项双渠道开启。 */
+/** 默认配置与「极客」预设保持同步：普通消息、重点消息与其他通知默认同时开启横幅和系统通知。 */
 export const DEFAULT_NOTIFICATION_EVENTS = Object.fromEntries(
   NOTIFICATION_EVENTS.map((event) => [event, { banner: true, system: SYSTEM_DEFAULTS.has(event) }]),
 ) as NotificationEvents;
@@ -190,6 +200,7 @@ export function notificationGroupState(
 }
 export const SCOPED_NOTIFICATION_EVENTS = [
   'specialCare',
+  'groupMemberFocus',
   'mentionMe',
   'mentionAll',
   'replyMe',
@@ -202,6 +213,7 @@ export const SCOPED_NOTIFICATION_EVENTS = [
 ] as const;
 export type ScopedNotificationEvent = (typeof SCOPED_NOTIFICATION_EVENTS)[number];
 export const GROUP_ONLY_NOTIFICATION_EVENTS: ReadonlySet<ScopedNotificationEvent> = new Set([
+  'groupMemberFocus',
   'mentionMe',
   'mentionAll',
   'replyMe',
@@ -282,6 +294,27 @@ export function notificationScopeIncludes(
 
 export function notificationOverridePrefix(event: ScopedNotificationEvent) {
   return `override:${event}:`;
+}
+
+/** 账号和数据源由 ClientStateStore 绑定。只持久化明确选择的本群 UID，不推断 QQ 的屏蔽枚举。 */
+export type GroupMemberNotice = 'focus' | 'shield';
+export function isGroupMemberNoticeKey(key: string) {
+  return /^member:[1-9]\d{0,14}:u_[A-Za-z0-9_-]{1,96}$/.test(key);
+}
+
+export function groupMemberNoticeKey(groupCode: string, uid: string) {
+  const key = `member:${groupCode}:${uid}`;
+  return isGroupMemberNoticeKey(key) ? key : undefined;
+}
+
+export function groupMemberNotice(
+  records: Readonly<Record<string, unknown>>,
+  groupCode: string,
+  uid: string,
+): GroupMemberNotice | undefined {
+  const key = groupMemberNoticeKey(groupCode, uid);
+  const value = key && Object.hasOwn(records, key) ? records[key] : undefined;
+  return value === 'focus' || value === 'shield' ? value : undefined;
 }
 
 export function notificationOverrideKey(event: ScopedNotificationEvent, conversationKey: string) {

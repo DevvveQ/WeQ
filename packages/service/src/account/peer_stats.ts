@@ -13,8 +13,14 @@
 import type { AccountSession } from '@weq/account';
 import type { ContactMetricsService } from './contact_metrics';
 import type { NtHelperBinding } from '@weq/native';
-import { GetProfileLike, GetQqShowUrl, GetUserQqLevel, SendProfileLike } from '@weqbot/protocol';
-import type { QqShowInfo } from '@weqbot/protocol';
+import {
+  fetchFullCloudProfile,
+  GetProfileLike,
+  GetQqShowUrl,
+  GetUserQqLevel,
+  SendProfileLike,
+} from '@weqbot/protocol';
+import type { FullCloudProfile, QqShowInfo } from '@weqbot/protocol';
 
 export interface PeerStats {
   /** QQ 等级（0xFE1_2 number-property 105），0 表示未命中/新号。 */
@@ -46,6 +52,19 @@ export class PeerStatsService {
       uin: Number(uin),
     });
     return info.level;
+  }
+
+  /** 一次 `0xFE1_2` 请求拉取完整云端公开属性（含等级、签名、备注、所在地 20032、会员、权限图标及未具名属性）。 */
+  async getCloudProfile(uin: string, priority = 0): Promise<FullCloudProfile> {
+    const read = () => fetchFullCloudProfile(this.nt, this.resolvePid(), uin);
+    if (!this.contactMetrics) return read();
+    return this.contactMetrics.query(
+      `friend:${uin}`,
+      ['level'],
+      read,
+      (profile) => ({ level: profile.level ?? 0 }),
+      priority,
+    );
   }
 
   private async getProfileLike(uid: string) {
@@ -84,9 +103,34 @@ export class PeerStatsService {
     return SendProfileLike.invoke(this.nt, this.resolvePid(), { targetUid: uid, count });
   }
 
-  /** 查目标 QQ 号的 QQ 秀形象（0xFE1_3，按 uin 查，返回透明全身像 URL）。 */
-  async getQqShow(uin: string): Promise<QqShowInfo> {
-    return GetQqShowUrl.invoke(this.nt, this.resolvePid(), { uin: Number(uin) });
+  /** 查目标 QQ 号的 QQ 秀形象（0xFE1_3，按 uin 查，返回透明全身像 URL 及展示开关）。 */
+  async getQqShow(uin: string, priority = 0): Promise<QqShowInfo> {
+    const profile =
+      typeof this.session.profileInfo.getProfileByUin === 'function'
+        ? await this.session.profileInfo.getProfileByUin(BigInt(uin)).catch(() => null)
+        : null;
+    if (profile?.isBot || profile?.extInfo?.isEnterprise) {
+      await this.contactMetrics?.removeMetrics(
+        [`friend:${profile.uid}`, `friend:${uin}`],
+        ['qqShow'],
+      );
+      return {
+        uin: Number(uin),
+        hasShow: false,
+        url: '',
+        displayStatus: null,
+        chatDisplayStatus: null,
+      };
+    }
+    const read = () => GetQqShowUrl.invoke(this.nt, this.resolvePid(), { uin: Number(uin) });
+    if (!this.contactMetrics) return read();
+    return this.contactMetrics.query(
+      `friend:${uin}`,
+      ['qqShow'],
+      read,
+      (info) => ({ qqShow: info.hasShow ? 1 : 0 }),
+      priority,
+    );
   }
 
   /** 一并取 QQ 等级 + 累计获赞（两个包并行发）。 */

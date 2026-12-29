@@ -1261,21 +1261,27 @@ describe('CONTACT_HISTORY_CAPTURE 覆盖扩展与群成员入群方式缓存复�
     const h = await open();
     const browseRows = vi.fn(async () => [
       {
+        rowId: '1',
+        time: 1700001234n,
         decode: () => ({
+          targetGroupCode: '12345',
+          msgId: 1n,
+          msgSeq: 1n,
           elements: [
             {
               kind: 'grayTipXml',
               grayTipXmlContent:
-                '<gtip><nor txt="邀请"/><qq uin="u_invited"/><nor txt="加入了群聊"/></gtip>',
+                '<gtip><qq uid="u_inviter"/><nor txt="邀请"/><qq uin="u_invited"/><nor txt="加入了群聊"/></gtip>',
             },
           ],
         }),
       },
     ]);
-    const approvedJoin = vi.fn(async () => false);
+    const approvedJoinTime = vi.fn(async () => undefined);
     const session = {
       groupMsgs: { browseRows },
-      groupNotifies: { approvedJoin },
+      groupMembers: { getMembersByUids: async () => [], getMembersByUins: async () => [] },
+      groupNotifies: { approvedJoinTime },
     } as unknown as AccountSession;
     const member = {
       groupCode: 12345n,

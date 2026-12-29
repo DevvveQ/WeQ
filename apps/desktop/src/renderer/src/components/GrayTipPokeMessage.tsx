@@ -2,6 +2,8 @@ import { useContext, useMemo } from 'react';
 import type { Conversation, Message, User } from '../im-template/template/types';
 import { DOMParser, type Node } from '@xmldom/xmldom';
 import { SELF_LABEL, isSelfIdentity, selfIdentityValues } from '../lib/selfIdentity';
+import { extractGrayTipJsonMsgSeq, extractGrayTipJsonUrl } from '../lib/grayTipLink';
+import { GrayTipLink } from './GrayTipLink';
 import { GrayTipPerson } from './GrayTipPerson';
 import {
   createGrayTipNameResolver,
@@ -107,7 +109,10 @@ interface TipJsonItem {
   uin?: string;
   nm?: string;
   jp?: string;
-  param?: string[];
+  local_jp?: unknown;
+  param?: unknown;
+  msgseq?: unknown;
+  msgSeq?: unknown;
   src?: string;
 }
 
@@ -184,10 +189,17 @@ export function GrayTipPokeMessage({
         }
         if (node.nodeName === 'url') {
           return (
-            // biome-ignore lint/suspicious/noArrayIndexKey: 列表按位置渲染,无稳定唯一键
-            <span key={index} className="weq-graytip-accent">
-              {getNodeValue(node, 'txt') || getNodeText(node)}
-            </span>
+            <GrayTipLink
+              // biome-ignore lint/suspicious/noArrayIndexKey: 列表按位置渲染,无稳定唯一键
+              key={index}
+              text={getNodeValue(node, 'txt') || getNodeText(node)}
+              url={getNodeValue(node, 'jp')}
+              msgSeq={getNodeValue(node, 'msgseq')}
+              conversation={conversation}
+              message={message}
+              user={user}
+              selfAsYou
+            />
           );
         }
         if (node.nodeName === 'img') {
@@ -212,7 +224,8 @@ export function GrayTipPokeMessage({
         const items =
           data.items?.map((item, index) => {
             const txt = item.txt || '';
-            const itemKey = `${index}-${item.type ?? 'unknown'}-${item.uid ?? item.uin ?? item.param?.[0] ?? ''}-${txt}-${item.src ?? ''}`;
+            const firstParam = Array.isArray(item.param) ? item.param[0] : '';
+            const itemKey = `${index}-${item.type ?? 'unknown'}-${item.uid ?? item.uin ?? firstParam ?? ''}-${txt}-${item.src ?? ''}`;
 
             if (item.type === 'qq' || item.type === 'url') {
               const identities = [item.uid, item.uin, grayTipJsonPersonParam(item)];
@@ -220,9 +233,16 @@ export function GrayTipPokeMessage({
                 identities.find((value) => typeof value === 'string' && value.trim()) || '';
               if (item.type === 'url' && !key)
                 return (
-                  <span key={itemKey} className="weq-graytip-accent">
-                    {item.nm || txt}
-                  </span>
+                  <GrayTipLink
+                    key={itemKey}
+                    text={item.nm || txt}
+                    url={extractGrayTipJsonUrl(item)}
+                    msgSeq={extractGrayTipJsonMsgSeq(item)}
+                    conversation={conversation}
+                    message={message}
+                    user={user}
+                    selfAsYou
+                  />
                 );
               // 自己那一半直接写「你」（同 XML 分支）。
               const name = isSelfPerson(self, identities)

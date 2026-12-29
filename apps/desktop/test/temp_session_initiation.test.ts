@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 import { ChatType } from '@weq/codec';
 import {
+  locationCardBlockReason,
+  locationShareTargetOf,
+  temporarySendBlockReason,
   mergeForwardTargetOf,
   mergeTemporaryConversationRow,
   resolveProfileDirectConversation,
@@ -47,6 +50,59 @@ function makeDirectory(overrides: Partial<RelationshipDirectory> = {}): Relation
 }
 
 describe('group temp session initiation and forwarding', () => {
+  it('缺失、非法或超出安全整数的来源不允许临时会话通过普通私聊发送或转发', () => {
+    const direct: Extract<Conversation, { type: 'direct' }> = {
+      type: 'direct',
+      id: 'u_stranger',
+      otherUser: makePeer(),
+      group: null,
+      members: [],
+      updatedAt: new Date(0).toISOString(),
+      preference: fallbackPreference,
+      unreadCount: 0,
+      lastMessage: null,
+    };
+    for (const chatType of [
+      99,
+      100,
+      101,
+      '100',
+      'KCHATTYPETEMPC2CFROMGROUP',
+      'KCHATTYPETEMPFRIENDVERIFY',
+    ]) {
+      for (const tempSourceGroupCode of [null, '', '0', 'bad', '9007199254740993']) {
+        const conversation = { ...direct, chatType, tempSourceGroupCode };
+        expect(sendTargetOf(conversation)).toBeNull();
+        expect(mergeForwardTargetOf(conversation)).toBeNull();
+        expect(temporarySendBlockReason(conversation)).toContain('来源群');
+        expect(locationCardBlockReason(conversation)).toContain('临时会话');
+        expect(locationShareTargetOf(conversation)).toBeNull();
+      }
+    }
+    const temp = { ...direct, chatType: 100, tempSourceGroupCode: ' 70001 ' };
+    expect(sendTargetOf(temp)).toEqual({
+      peerType: 'c2c',
+      targetId: 'u_stranger',
+      tempGroupCode: '70001',
+    });
+    expect(temporarySendBlockReason(temp)).toBeUndefined();
+    expect(locationShareTargetOf(temp)).toBeNull();
+    expect(locationCardBlockReason(temp)).toContain('临时会话');
+    const friend = { ...temp, chatType: 'KCHATTYPEC2C' };
+    expect(sendTargetOf(friend)).toEqual({ peerType: 'c2c', targetId: '20002' });
+    expect(locationCardBlockReason(friend)).toBeUndefined();
+    expect(locationShareTargetOf(friend)).toEqual({ scene: 'c2c', peer: 20002, targetId: '20002' });
+    expect(
+      locationShareTargetOf({ ...friend, otherUser: makePeer({ identityValue: 'u_stranger' }) }),
+    ).toBeNull();
+    expect(
+      locationShareTargetOf({
+        ...friend,
+        otherUser: makePeer({ identityValue: '9007199254740993' }),
+      }),
+    ).toBeNull();
+  });
+
   it('marks non-friend opened from a group as chatType 100 with tempSourceGroupCode and header title', () => {
     const peer = makePeer();
     const { conversation, patchedTempSource } = resolveProfileDirectConversation({
@@ -289,6 +345,7 @@ describe('group temp session initiation and forwarding', () => {
       lastMessage: null,
     };
     const tempTarget = mergeForwardTargetOf(tempConv);
+    assert(tempTarget);
     expect(tempTarget.kind).toBe('c2c');
     expect(tempTarget.conv).toBe('u_stranger');
     expect(tempTarget.tempGroupCode).toBe('88888');
@@ -303,6 +360,7 @@ describe('group temp session initiation and forwarding', () => {
       otherUser: makePeer({ id: 'u_friend', uid: 'u_friend', identityValue: '30003' }),
     };
     const friendTarget = mergeForwardTargetOf(friendConv);
+    assert(friendTarget);
     expect(friendTarget.conv).toBe('30003');
     expect(friendTarget.tempGroupCode).toBeUndefined();
   });

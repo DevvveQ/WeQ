@@ -39,6 +39,9 @@ it('旧表和缺失列按真实 schema 读取，不把列号误当成字段值',
   expect((await db.getProfileByUin(12345n))?.uin).toBe(12345n);
   expect(await db.getUidByUin(12345n)).toBe('u_owner');
   expect(await db.nicksByUids(['u_owner'])).toEqual({ u_owner: '合成旧用户' });
+  expect(await db.memberNamesByUids(['u_owner'])).toEqual([
+    { uid: 'u_owner', uin: 12345n, nick: '合成旧用户', remark: '' },
+  ]);
   expect(await db.profilesByUids(['u_owner'])).toHaveLength(1);
   expect(await db.listProfiles()).toHaveLength(1);
   expect((await db.searchFriends('旧用户')).items[0]).toMatchObject({

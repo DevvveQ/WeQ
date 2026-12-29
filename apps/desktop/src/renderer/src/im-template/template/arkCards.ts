@@ -1,4 +1,5 @@
 import * as timeFormat from '@weq/time';
+import { locationCoordinate, readLocationArk } from '@weq/service/location-ark';
 /**
  * Ark 卡片面板的**纯逻辑**：草稿 → ark JSON、载荷类型、默认模板。
  *
@@ -277,12 +278,9 @@ export function checkArkJson(text: string): ArkJsonCheck {
   return { ok: true, pretty: JSON.stringify(parsed, null, 2) };
 }
 
-/** 十进制度坐标校验（面板侧只做「填了没 / 是不是数字」的轻校验）。 */
+/** 输入框保留原精度，展示和对账使用同一套十进制度范围。 */
 export function isDecimalCoordinate(value: string, limit: number): boolean {
-  const text = value.trim();
-  if (!text) return false;
-  const num = Number(text);
-  return Number.isFinite(num) && Math.abs(num) <= limit;
+  return locationCoordinate(value, limit) !== null;
 }
 
 /**
@@ -511,9 +509,12 @@ export function arkCardSignature(arkJson: string): string {
   // 我们发出去、也是它下发的那一条** -> 用标题对账（服务端会重写别的内容）。
   const signupTitle = signupTitleOfArk(parsed);
   if (signupTitle) return `signup:${signupTitle}`;
-  const coords = coordinatesOfArk(parsed);
-  if (coords) return `loc:${coords}`;
-  const jumpUrl = jumpUrlOfArk(parsed);
+  const location = readLocationArk(parsed);
+  const point = location?.point;
+  // (0,0) 可能是未设置的占位值，沿用原先的保守对账规则。
+  if (point && (point.lat || point.lng))
+    return `loc:${point.lat.toFixed(5)},${point.lng.toFixed(5)}`;
+  const jumpUrl = location ? null : jumpUrlOfArk(parsed);
   if (jumpUrl) return `tuwen:${jumpUrl}`;
   try {
     return `ark:${JSON.stringify(parsed)}`;
@@ -547,9 +548,16 @@ const ARK_JUMP_KEYS = ['jumpUrl', 'jump_url', 'qqdocurl', 'url'] as const;
  */
 function jumpUrlOfArk(parsed: unknown): string | null {
   if (!parsed || typeof parsed !== 'object') return null;
-  const meta = (parsed as { meta?: unknown }).meta;
+  const { app, view, meta } = parsed as {
+    app?: string;
+    view?: string;
+    meta?: Record<string, unknown>;
+  };
   if (!meta || typeof meta !== 'object') return null;
-  for (const block of Object.values(meta as Record<string, unknown>)) {
+  // 图文和位置可能同时出现在 meta 里。链接必须属于主卡，不能取附加位置的跳转。
+  const main = app === TUWEN_ARK_APP ? 'news' : view;
+  const blocks = main && Object.hasOwn(meta, main) ? [meta[main]] : Object.values(meta);
+  for (const block of blocks) {
     if (!block || typeof block !== 'object') continue;
     for (const key of ARK_JUMP_KEYS) {
       const value = (block as Record<string, unknown>)[key];
@@ -581,32 +589,4 @@ export interface ArkContactEntry {
 export interface ArkContactSource {
   friends: ArkContactEntry[];
   groups: ArkContactEntry[];
-}
-
-/**
- * 十进制数读值：空串 / 缺字段一律 null（`Number('')` 是 0，会把空字段当成真坐标）。
- */
-function decimalOf(value: unknown): number | null {
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  if (typeof value !== 'string' || !value.trim()) return null;
-  const num = Number(value);
-  return Number.isFinite(num) ? num : null;
-}
-
-/** 从任意 metaKey 里读出经纬度（位置卡片的判据），归一成 `lat,lng`。 */
-function coordinatesOfArk(parsed: unknown): string | null {
-  if (!parsed || typeof parsed !== 'object') return null;
-  const meta = (parsed as { meta?: unknown }).meta;
-  if (!meta || typeof meta !== 'object') return null;
-  for (const block of Object.values(meta as Record<string, unknown>)) {
-    if (!block || typeof block !== 'object') continue;
-    const lat = (block as { lat?: unknown }).lat;
-    const lng = (block as { lng?: unknown }).lng;
-    const latNum = decimalOf(lat);
-    const lngNum = decimalOf(lng);
-    if (latNum === null || lngNum === null) continue;
-    if (latNum === 0 && lngNum === 0) continue;
-    return `${latNum.toFixed(5)},${lngNum.toFixed(5)}`;
-  }
-  return null;
 }

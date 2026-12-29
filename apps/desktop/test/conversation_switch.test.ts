@@ -176,6 +176,7 @@ const f = vi.hoisted(() => ({
     | ((targets: Array<{ chatType: number; uid: string; [key: string]: unknown }>) => void)
     | undefined,
   refreshRows: undefined as TestMessage[] | undefined,
+  latestFailure: undefined as Error | undefined,
   recordedSenderNames: undefined as
     | ((ids: string[]) => Promise<TestRecordedSenderName[]>)
     | undefined,
@@ -189,7 +190,14 @@ const f = vi.hoisted(() => ({
   afterReply: undefined as ((afterSeq: string) => Promise<TestMessage[]>) | undefined,
   previewMessages: [] as ComponentProps<typeof GapMessagesModal>['messages'],
   previewMore: undefined as (() => void) | undefined,
-  profiles: [] as Array<{ uid: string; uin: string; nick: string; remark: string }>,
+  profiles: [] as Array<{
+    uid: string;
+    uin: string;
+    nick: string;
+    remark: string;
+    isBot?: boolean;
+    extInfo?: { botType: number };
+  }>,
   bots: [] as string[],
   memberDetails: undefined as
     | { uid: string; uin: string; card: string; nick: string; adminFlag: number; joinTime: string }
@@ -198,6 +206,7 @@ const f = vi.hoisted(() => ({
   send: undefined as ComponentProps<typeof ChatMainContent>['onSend'] | undefined,
   sendCalls: [] as string[],
   sendPending: false,
+  sendUnavailable: false,
   prepareChatFontReply: undefined as (() => Promise<null>) | undefined,
   sendReply: undefined as
     | ((random?: number) => Promise<{ ok: true; groupSequence: number; random: number }>)
@@ -206,7 +215,11 @@ const f = vi.hoisted(() => ({
   messageCommits: [] as Array<{ id?: string; rows: string[] }>,
   atLatest: true as ComponentProps<typeof ChatMainContent>['atLatest'],
   commit: undefined as (() => void) | undefined,
-  reads: [] as { conv: string; show: (stage: MessagePageStage<TestMessage>) => void }[],
+  reads: [] as {
+    conv: string;
+    show: (stage: MessagePageStage<TestMessage>) => void;
+    fail: (error: Error) => void;
+  }[],
   recent: ['10001', '10002', 'u_peer'].map((targetUid, index) => ({
     targetUid,
     targetUin: '20001',
@@ -264,7 +277,20 @@ vi.mock('../src/renderer/src/trpc/client', () => {
               path.at(-1) === 'getGroupAlbumAccessState' &&
               (f.sendPending || f.sendError || f.sendReply)
             )
-              return { ...empty, data: { qqOnline: true, attachEnabled: true } };
+              return {
+                ...empty,
+                data: {
+                  qqOnline: true,
+                  attachEnabled: true,
+                  hasA2: true,
+                  hasD2: true,
+                  hasD2Key: true,
+                  hasGuid: true,
+                  hasUid: true,
+                  ssoReady: !f.sendUnavailable,
+                  source: { expectedAccountUin: '90001', expectedAccountConfigId: 'switch-test' },
+                },
+              };
             return path.join('.') === 'account.getAccountConfig'
               ? config
               : path.join('.') === 'account.listProfiles'
@@ -381,6 +407,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
               return f.hiddenDeletionReply?.() ?? [...f.hiddenDeletionResponse];
             if (['listLatest', 'listFrom'].includes(path.at(-1) ?? '')) {
               if (input?.conv) f.refreshReads.push(input.conv);
+              if (path.at(-1) === 'listLatest' && f.latestFailure) throw f.latestFailure;
               return f.refreshRows;
             }
             if (path.at(-1) === 'getAllUnreadInfos' && f.unreadMode && input) {
@@ -452,6 +479,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
           return (
             input: { conv: string },
             handlers: {
+              onError: (error: Error) => void;
               onData: (
                 data:
                   | MessagePageStage<TestMessage>
@@ -472,7 +500,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
               return subscription;
             }
             if (path.at(-1) === 'latestPage')
-              f.reads.push({ conv: input.conv, show: handlers.onData });
+              f.reads.push({ conv: input.conv, show: handlers.onData, fail: handlers.onError });
             if (path.at(-1) === 'onDbChanged')
               f.dbChanged = (notice) => handlers.onData(notice ?? {});
             if (path.at(-1) === 'onUnreadChanged')
@@ -720,6 +748,7 @@ afterEach(() => {
   f.conversationJumpReply = undefined;
   f.unreadChanged = undefined;
   f.refreshRows = undefined;
+  f.latestFailure = undefined;
   f.recordedSenderNames = undefined;
   f.refreshReads = [];
   f.gapRows = [];
@@ -738,6 +767,7 @@ afterEach(() => {
   f.send = undefined;
   f.sendCalls = [];
   f.sendPending = false;
+  f.sendUnavailable = false;
   f.prepareChatFontReply = undefined;
   f.sendReply = undefined;
   f.sendError = undefined;
@@ -754,42 +784,56 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('电脑请求不返回时，发送内容仍立即在本端回显且不查询装扮', async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('localStorage', new Storage());
-  useViewState.getState().setOpenedUin('90001');
-  f.sendPending = true;
-  const host = document.createElement('div');
-  document.body.append(host);
-  const root = createRoot(host);
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  try {
-    await act(async () =>
-      root.render(
-        h(QueryClientProvider, { client }, h(ContentSelectionProvider, null, h(MainView))),
-      ),
-    );
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-messages]')!.click());
-    await act(async () =>
-      [...host.querySelectorAll<HTMLButtonElement>('nav button')]
-        .find((button) => button.textContent === '10001')!
-        .click(),
-    );
-    await act(async () => f.reads.at(-1)!.show({ complete: true, rows: [] }));
-    await act(async () => {
-      void f.send!('本地立即显示');
-    });
-    expect(
-      f.messages.some((row) => row.body === '本地立即显示' && row.optimistic === 'sending'),
-    ).toBe(true);
-    expect(host.textContent).toContain('本地立即显示');
-    expect(f.sendCalls).not.toContain('prepareChatDecoration');
-  } finally {
-    await act(async () => root.unmount());
-    client.clear();
-    host.remove();
-  }
-});
+it.each([true, false])(
+  '电脑请求不返回时，仅就绪的发送能立即回显，受限时不准备字体或发消息，受限=%s',
+  async (blocked) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('localStorage', new Storage());
+    useViewState.getState().setOpenedUin('90001');
+    f.sendPending = true;
+    f.sendUnavailable = blocked;
+    f.prepareChatFontReply = vi.fn(async () => null);
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    try {
+      await act(async () =>
+        root.render(
+          h(QueryClientProvider, { client }, h(ContentSelectionProvider, null, h(MainView))),
+        ),
+      );
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-messages]')!.click());
+      await act(async () =>
+        [...host.querySelectorAll<HTMLButtonElement>('nav button')]
+          .find((button) => button.textContent === '10001')!
+          .click(),
+      );
+      await act(async () => f.reads.at(-1)!.show({ complete: true, rows: [] }));
+      if (blocked) {
+        await act(async () => {
+          await expect(f.send!('受限内容')).rejects.toThrow('WeQ 发送暂不可用');
+        });
+        expect(f.prepareChatFontReply).not.toHaveBeenCalled();
+        expect(f.sendCalls).toHaveLength(0);
+        expect(f.messages.some((row) => row.body === '受限内容')).toBe(false);
+        return;
+      }
+      await act(async () => {
+        void f.send!('本地立即显示');
+      });
+      expect(
+        f.messages.some((row) => row.body === '本地立即显示' && row.optimistic === 'sending'),
+      ).toBe(true);
+      expect(host.textContent).toContain('本地立即显示');
+      expect(f.sendCalls).not.toContain('prepareChatDecoration');
+    } finally {
+      await act(async () => root.unmount());
+      client.clear();
+      host.remove();
+    }
+  },
+);
 
 it('群聊连续发送文字时，后发消息先准备好字体也不会跳过组首', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -3107,8 +3151,22 @@ it('群资料批次更新只替换实际变化的消息发送者，不重建其�
     f.bots = ['u_bob'];
     await render();
     expect(row('u_alice')).toBe(renamed);
+    // 全局候选也可能只来自另一个群。未确认时既不改标记，也不替换消息对象。
+    expect(row('u_bob')).toBe(bob);
+    expect(row('u_bob').sender?.kind).toBe('human');
+    const unconfirmedProfiles = f.profiles;
+    f.profiles = f.profiles.map((profile) =>
+      profile.uid === 'u_bob' ? { ...profile, isBot: true, extInfo: { botType: 2 } } : profile,
+    );
+    await render();
+    expect(row('u_alice')).toBe(renamed);
     expect(row('u_bob')).not.toBe(bob);
     expect(row('u_bob').sender?.kind).toBe('bot');
+    expect(row('u_bob').qqElements).toBe(bob.qqElements);
+    f.profiles = unconfirmedProfiles;
+    await render();
+    expect(row('u_bob').sender?.kind).toBe('human');
+    expect(row('u_alice')).toBe(renamed);
     f.bots = [];
     f.profiles = f.profiles.filter((profile) => profile.uid !== 'u_alice');
     await render();
@@ -4256,6 +4314,75 @@ it.each(['可显示', '不支持', '已隐藏', '空壳同序号灰条'])(
     }
   },
 );
+
+it.each([
+  { conv: '10001', partial: false },
+  { conv: 'u_peer', partial: true },
+])('会话 $conv 的首屏失败提示可直接重试，成功后恢复聊天列表', async ({ conv, partial }) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', new Storage());
+  useViewState.getState().setOpenedUin('90001');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const message = (id: string): TestMessage => ({
+    msgId: id,
+    msgSeq: '1',
+    sendTime: '1794200000',
+    senderUid: 'u_peer',
+    senderUin: '20001',
+    elements: [{ type: 'text', text: id }],
+  });
+  const error = new Error('synthetic read failure');
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await act(async () =>
+      root.render(
+        h(
+          StrictMode,
+          null,
+          h(QueryClientProvider, { client }, h(ContentSelectionProvider, null, h(MainView))),
+        ),
+      ),
+    );
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-messages]')!.click());
+    await act(async () =>
+      [...host.querySelectorAll<HTMLButtonElement>('nav button')]
+        .find((button) => button.textContent === conv)!
+        .click(),
+    );
+    const first = f.reads[0];
+    if (!first) throw new Error('打开会话后应已启动首屏读取');
+    if (partial) await act(async () => first.show({ complete: false, rows: [message('partial')] }));
+    f.latestFailure = error;
+    await act(async () => first.fail(error));
+    f.latestFailure = undefined;
+    expect(log).toHaveBeenCalledWith('[msgs] entry load failed', error);
+    const banner = host.querySelector('.message-scroll .weq-message-load-failure')!;
+    expect(banner.textContent).toContain(
+      partial ? '部分聊天记录暂时无法加载' : '这段聊天记录暂时无法加载',
+    );
+    const retry = banner.querySelector<HTMLButtonElement>('button')!;
+    expect(retry.textContent).toBe('重试');
+    await act(async () => {
+      retry.click();
+      retry.click();
+    });
+    expect(f.reads.map((read) => read.conv)).toEqual([conv, conv]);
+    expect(host.querySelector('.weq-message-load-failure')).toBeNull();
+    expect(f.messages.map((m) => m.id)).toEqual(partial ? ['partial'] : []);
+    await act(async () => f.reads[1]!.show({ complete: true, rows: [message('recovered')] }));
+    expect(f.messages.map((m) => m.id)).toEqual(['recovered']);
+    expect(host.querySelector('.message-scroll [data-message-id="recovered"]')).not.toBeNull();
+    expect(host.querySelector('.weq-message-load-failure')).toBeNull();
+  } finally {
+    log.mockRestore();
+    act(() => root.unmount());
+    client.clear();
+    host.remove();
+  }
+});
 
 it('切换会话立即更新目标并启动对应消息读取，返回时立即恢复窗口', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

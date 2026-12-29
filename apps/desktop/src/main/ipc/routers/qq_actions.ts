@@ -3,10 +3,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
+import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v3';
 import { observeUpload, transferIdInput } from './transfer_progress';
 import {
   GROUP_SELECTED_TAG_LIMIT,
+  GroupLuckyWordError,
   KICK_MEMBER_PER_DAY_CHOICES,
   parseCustomFaceId,
   PROFILE_LIKE_MAX_PER_REQUEST,
@@ -78,6 +80,22 @@ const text = z.string().trim().min(1).max(4096);
 const id = z.string().min(1).max(1024);
 const groupId = z.number().int().positive().max(0xffffffff);
 const luckyFriend = binding.extend({ friendUin: z.string().regex(/^[1-9]\d{4,11}$/) });
+const GROUP_LUCKY_WORD_FORBIDDEN_MESSAGE = '只有群主或管理员才能修改群幸运字符';
+
+async function withLuckyWordPermission<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof GroupLuckyWordError && error.kind === 'permission') {
+      throw new TRPCError({
+        code: 'FORBIDDEN',
+        message: GROUP_LUCKY_WORD_FORBIDDEN_MESSAGE,
+        cause: error,
+      });
+    }
+    throw error;
+  }
+}
 const group = binding.extend({ groupId });
 const qzoneTextPost = binding.extend({ tid: z.string().regex(/^[\da-f]{24}$/i) });
 const qzoneVisibility = z.union([z.literal(1), z.literal(4), z.literal(64)]);
@@ -1629,22 +1647,9 @@ export function createQQActionsRouter(
     favoriteIds: procedure
       .input(binding)
       .query(({ input: i }) => read(i, (s) => s.emoji.fetchOnlineFavoriteIds())),
-    favorites: procedure.input(binding).query(({ input: i }) =>
-      read(i, async (s) => {
-        const [ids, local] = await Promise.all([
-          s.emoji.fetchOnlineFavoriteIds(),
-          s.emoji.listFavoriteEmojis(),
-        ]);
-        const refs = ids.map(parseCustomFaceId);
-        const details = await s.emoji.fetchOnlineFavoriteDetails(refs);
-        return refs.map(({ emojiId, md5 }, index) => ({
-          emojiId,
-          position: index + 1,
-          desc: details.find((d) => d.emojiId === emojiId)?.desc ?? '',
-          local: local.find((f) => f.hash.toLowerCase() === md5.toLowerCase()) ?? null,
-        }));
-      }),
-    ),
+    favorites: procedure
+      .input(binding)
+      .query(({ input: i }) => read(i, (s) => s.emoji.fetchOnlineFavoriteCatalog())),
     favoriteImportPreview: procedure
       .input(binding.extend({ path: z.string().min(1).max(8192) }))
       .mutation(({ input: i }) =>
@@ -2394,7 +2399,8 @@ export function createQQActionsRouter(
      * 群幸运字符：列表、切换默认、抽取、启用。
      *
      * 功能未开启是正常状态（`closed: true`），前端据此显示开启按钮；
-     * 抽取结果需要立刻展示，所以走 `writeResult` 而不是丢弃回执的 `write`。
+     * 切换与启用走 `write`，抽取结果需要立刻展示走 `writeResult`；
+     * 权限不足统一映射为 `TRPCError(FORBIDDEN)`。
      */
     luckyWordList: procedure
       .input(
@@ -2404,30 +2410,49 @@ export function createQQActionsRouter(
         }),
       )
       .query(({ input: i }) =>
-        read(i, (s) =>
-          s.webQuery.getGroupLuckyWordList(String(i.groupId), {
+        read(i, async (s) => {
+          const page = await s.webQuery.getGroupLuckyWordList(String(i.groupId), {
             start: i.start,
             limit: i.limit,
-          }),
-        ),
+          });
+          let canManage: boolean | null = null;
+          try {
+            const directory = await s.groupInfo.listGroupDirectory?.(BigInt(i.groupId));
+            const entry = directory?.find((row) => row.groupCode === String(i.groupId));
+            if (entry?.role === 'owner' || entry?.role === 'admin') canManage = true;
+            else if (entry?.role === 'member') canManage = false;
+          } catch {
+            /* 本地群目录不可用时回退服务端 memberPrivilege */
+          }
+          return {
+            ...page,
+            canManage: canManage ?? (page.memberPrivilege === 1 || page.memberPrivilege === 2),
+          };
+        }),
       ),
     luckyWordEquip: procedure
       .input(group.extend({ wordId: z.string().regex(/^\d{1,12}$/) }))
       .mutation(({ input: i }) =>
         write(i, (s, current) =>
-          s.webQuery.equipGroupLuckyWord(String(i.groupId), i.wordId, current),
+          withLuckyWordPermission(() =>
+            s.webQuery.equipGroupLuckyWord(String(i.groupId), i.wordId, current),
+          ),
         ),
       ),
     luckyWordDraw: procedure
       .input(group)
       .mutation(({ input: i }) =>
-        writeResult(i, (s, current) => s.webQuery.drawGroupLuckyWord(String(i.groupId), current)),
+        writeResult(i, (s, current) =>
+          withLuckyWordPermission(() => s.webQuery.drawGroupLuckyWord(String(i.groupId), current)),
+        ),
       ),
     luckyWordSetting: procedure
       .input(group.extend({ enabled: z.boolean() }))
       .mutation(({ input: i }) =>
         write(i, (s, current) =>
-          s.webQuery.setGroupLuckyWordEnabled(String(i.groupId), i.enabled, current),
+          withLuckyWordPermission(() =>
+            s.webQuery.setGroupLuckyWordEnabled(String(i.groupId), i.enabled, current),
+          ),
         ),
       ),
     liveStatus: procedure

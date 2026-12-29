@@ -120,6 +120,52 @@ function fakeNative() {
   };
 }
 
+it('私聊语音回执的本地快照逐条记录实际路由，普通好友与临时来源不会混用', async () => {
+  const native = fakeNative();
+  const source = Buffer.of(1, 2, 3);
+  native.sendOidbPacket = async () =>
+    Buffer.from(
+      encode(NTV2_UPLOAD_RESP_TOP, {
+        upload: {
+          msgInfo: {
+            msgInfoBody: [
+              {
+                index: {
+                  fileUuid: 'synthetic-audio',
+                  info: {
+                    fileName: 'synthetic.silk',
+                    fileSize: source.length,
+                    fileHash: 'ab'.repeat(16),
+                  },
+                },
+                fileExist: true,
+              },
+            ],
+          },
+        },
+      }),
+    );
+  const retained: Array<number | null | undefined> = [];
+  const service = new MessageSendService(
+    native,
+    fakeSession(),
+    () => 1,
+    undefined,
+    async (row) => {
+      retained.push(row.mediaTempGroupId);
+    },
+  );
+  for (const tempGroupCode of ['70001', undefined, '70002']) {
+    await service.sendElements({
+      peerType: 'c2c',
+      targetId: 'u_friend',
+      tempGroupCode,
+      elements: [{ kind: 'record', source, fileName: 'synthetic.silk' }],
+    });
+  }
+  expect(retained).toEqual([70001, null, 70002]);
+});
+
 it.each([
   { kind: 'image', type: 'pic', bytes: makeSolidPng(2, 2), name: 'image.png' },
   { kind: 'record', type: 'ptt', bytes: Buffer.of(1, 2, 3), name: 'record.silk' },
@@ -2969,6 +3015,38 @@ describe('MessageSendService.sendArkCard（离线集成）', () => {
 });
 
 describe('MessageSendService.sendLocationCard（离线集成）', () => {
+  it('临时会话拒绝位置卡，缺少明确路由的消息也不能走普通私聊', async () => {
+    const native = fakeNative();
+    const svc = new MessageSendService(native as never, fakeSession(), () => 99);
+    const base = {
+      peerType: 'c2c' as const,
+      targetId: '20002',
+      address: '测试',
+      region: '测试',
+      latitude: '1',
+      longitude: '2',
+    };
+    for (const hint of [
+      { tempGroupCode: '70001' },
+      { chatType: 100 },
+      { tempSourceGroupCode: '70001' },
+      { chatType: '101' },
+    ]) {
+      await expect(svc.sendLocationCard({ ...base, ...hint })).rejects.toThrow('临时会话');
+    }
+    await expect(svc.sendText({ ...base, chatType: 100, text: '测试' })).rejects.toThrow(
+      '临时会话',
+    );
+    await expect(
+      svc.sendElements({
+        ...base,
+        chatType: 'KCHATTYPETEMPC2CFROMGROUP',
+        elements: [{ kind: 'text', textContent: '测试' }],
+      }),
+    ).rejects.toThrow('临时会话');
+    expect(native.calls).toHaveLength(0);
+  });
+
   it('群聊：走 trpc 位置卡片命令字，peerType=1，六个字段齐全', async () => {
     const native = fakeNative();
     const svc = new MessageSendService(native as never, fakeSession(), () => 99);
@@ -3675,4 +3753,135 @@ describe('MessageSendService sendAttemptObserver', () => {
     expect(completed).toHaveLength(1);
     expect(completed[0]?.random).toBe(seen[0]!.random);
   });
+});
+
+describe('引用回复的跨入口兼容性', () => {
+  function replyElements(bytes: Uint8Array) {
+    const { messageBody } = decode(SEND_MESSAGE_REQUEST, bytes);
+    const { richText } = messageBody as {
+      richText: {
+        elems: Array<{
+          replyElement?: { origMsgSeq: number[] };
+          generalFlags?: {
+            font?: { fontId1?: number; fontId2?: number; flag34?: number };
+            widgetId?: number;
+          };
+          bubble?: { id: number };
+          text?: { str: string };
+        }>;
+      };
+    };
+    expect(Array.isArray(richText.elems)).toBe(true);
+    return richText.elems;
+  }
+
+  it('旧调用方仅有一种有效序号时沿用，指针无效时阻止错误引用', () => {
+    const group = { peerType: 'group' as const, targetId: '12345', text: '回复' };
+    expect(
+      buildTextElements({ ...group, replyToMsgSeq: 0, replyToClientSeq: 17 })[0],
+    ).toMatchObject({ kind: 'reply', origMsgSeq: 17 });
+    expect(
+      buildTextElements({ ...group, peerType: 'c2c', replyToMsgSeq: 98, replyToClientSeq: 0 })[0],
+    ).toMatchObject({ kind: 'reply', origMsgSeq: 98 });
+    expect(() => buildTextElements({ ...group, replyToMsgSeq: -1 })).toThrow('序号');
+  });
+
+  it.each([
+    { peerType: 'group', targetId: '12345', expected: 98 },
+    { peerType: 'c2c', targetId: 'u_friend', expected: 17 },
+    { peerType: 'c2c', targetId: 'u_friend', tempGroupCode: '12345', expected: 17 },
+  ] as const)(
+    '两种序号同时传入时 $peerType 选取正确指针并可本地回读',
+    async ({ expected, ...target }) => {
+      const native = fakeNative();
+      const saved: import('../src/account/gap_history').GapFetchedMessage[] = [];
+      const svc = new MessageSendService(
+        native,
+        fakeSession(),
+        () => 1,
+        undefined,
+        async (row) => {
+          saved.push(row);
+        },
+      );
+      const result = await svc.sendText({
+        ...target,
+        text: '正文',
+        replyToMsgSeq: 98,
+        replyToClientSeq: 17,
+        replyToSenderUin: 20002,
+        replyToMsgTime: 1700000000,
+      });
+      expect(result.ok).toBe(true);
+      const elems = replyElements(native.calls[0]!.body);
+      expect(elems.slice(-2)).toMatchObject([
+        { replyElement: { origMsgSeq: [expected] } },
+        { text: { str: '正文' } },
+      ]);
+      expect(saved).toHaveLength(1);
+      expect(saved[0]?.elements.map((element) => element.type)).toEqual(['reply', 'text']);
+      expect(saved[0]?.elements[1]).toMatchObject({ data: { textContent: '正文' } });
+      expect(saved[0]?.kind).toBe(target.peerType);
+    },
+  );
+
+  it.each(['group', 'c2c'] as const)(
+    '元素接口在 %s 中先引用，正文相对顺序和输入草稿不变',
+    async (peerType) => {
+      const native = fakeNative();
+      const svc = new MessageSendService(native, fakeSession(), () => 1);
+      const elements = [
+        { kind: 'text' as const, textContent: '第一行' },
+        { kind: 'reply' as const, origMsgSeq: 17 },
+        { kind: 'text' as const, textContent: ' 第二行 ' },
+      ];
+      await svc.sendElements({ peerType, targetId: '20002', elements });
+      const elems = replyElements(native.calls[0]!.body);
+      expect(elems.slice(-3)).toMatchObject([
+        { replyElement: { origMsgSeq: [17] } },
+        { text: { str: '第一行' } },
+        { text: { str: ' 第二行 ' } },
+      ]);
+      expect(elements.map((element) => element.kind)).toEqual(['text', 'reply', 'text']);
+    },
+  );
+
+  it.each([true, false])(
+    '纯引用和显式空格不透传旧款字体，保留非字体装扮，裸引用开关 %s',
+    async (allowBareReply) => {
+      const native = fakeNative();
+      const font = vi.fn(() => 31001);
+      const svc = new MessageSendService(
+        native,
+        fakeSession(),
+        () => 1,
+        undefined,
+        undefined,
+        font,
+      );
+      for (const whitespace of [undefined, ' \t ']) {
+        await svc.sendElements({
+          peerType: 'group',
+          targetId: '12345',
+          allowBareReply,
+          elements: [
+            { kind: 'reply', origMsgSeq: 7 },
+            ...(whitespace ? [{ kind: 'text' as const, textContent: whitespace }] : []),
+          ],
+          dress: { fontId: 1234, fontId2Raw: 72057, fontSizeRaw: 2000, bubbleId: 31, widgetId: 42 },
+        });
+        const elems = replyElements(native.calls.at(-1)!.body);
+        const flags = elems.find((e) => e.generalFlags)?.generalFlags;
+        expect(flags?.widgetId).toBe(42);
+        expect(flags?.font?.fontId1 ?? 0).toBe(0);
+        expect(flags?.font?.fontId2).not.toBe(72057);
+        expect(flags?.font?.flag34 ?? 0).toBe(0);
+        expect(elems.find((e) => e.bubble)?.bubble?.id).toBe(31);
+        expect(elems.find((e) => e.text)?.text?.str).toBe(
+          whitespace ?? (allowBareReply ? undefined : ' '),
+        );
+      }
+      expect(font).not.toHaveBeenCalled();
+    },
+  );
 });

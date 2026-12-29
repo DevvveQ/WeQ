@@ -8025,7 +8025,7 @@ html[data-theme='dark'] .weq-ark-container.weq-ark-vote:hover {
 }
 .weq-ark-desc {
   font-size: 13px;
-  color: #666666;
+  color: var(--weq-fg-secondary);
   line-height: 1.4;
   flex: 1;
   display: -webkit-box;

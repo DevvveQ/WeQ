@@ -23,6 +23,8 @@ export {
   type AntiRecallInterceptTipPayload,
 } from './domain/msg/anti_recall_tip';
 export {
+  messageBotType,
+  type MessageBotType,
   analyzeOfflineClientCluster,
   analyzeOfflineClientClusterFromBlob,
   inferLiveClientClusterFromElems,
@@ -37,8 +39,25 @@ export {
   type OfflineClientClusterKind,
   type OfflineClientClusterScope,
 } from './client_cluster';
+export { GROUP_HONOR_NAMES, GROUP_HONOR_ICON_URLS } from './group_honor';
+export {
+  BOT_MSG_EXT_WIRE_KEY,
+  BOT_MSG_EXT_WIRE_KEY_HEX,
+  BOT_PROFILE_MARK_WIRE_KEY,
+  BOT_PROFILE_MARK_WIRE_KEY_HEX,
+  GRAY_TIP_GROUP_SUBTYPE_WIRE_BYTES,
+  GROUP_TIP_MEMBER_ADD_WIRE_BYTES,
+  containsWireBytes,
+  mayContainGroupInvitationGrayTip,
+  type GroupInvitationGrayTipPrescanOptions,
+} from './wire_prescan';
 export {
   BOT_SOURCE_META,
+  OFFICIAL_BOT_TITLE_DISPLAY,
+  isOfficialBotTitleDisplay,
+  createEmptyBotSourceCounts,
+  groupBotDecision,
+  resolveGroupBotPresentation,
   BOT_UIN_RANGE_RULES,
   BOT_UIN_SQL_RANGES,
   classifyBotAccount,
@@ -60,9 +79,15 @@ export {
   type BotProfileEvidenceInput,
   type BotProvenanceLayer,
   type BotSourceClassification,
+  type BotSourceCountMap,
   type BotSourceDisplayMeta,
   type BotSourceKind,
   type ConfirmedBotSourceKind,
+  type GroupBotDecision,
+  type GroupBotEvidenceKind,
+  type GroupBotPresentation,
+  type GroupBotPresentationInput,
+  type GroupBotSignals,
   type SpecificBotSourceKind,
 } from './bot_source';
 

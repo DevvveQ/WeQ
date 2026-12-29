@@ -1,5 +1,22 @@
 import { promoteDatabaseSignal, withDatabasePriority, type DatabasePriority } from '@weq/db';
+import { z } from 'zod/v3';
 import type { MessageReadWindow } from '../../shared/message_read';
+
+export const messageReadWindowInput = z.object({
+  owner: z.string().uuid(),
+  generation: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+});
+
+// 聊天窗口和群成员资料都从本地消息库读取，按账号服务实例共享取消入口。
+const messageWindows = new WeakMap<object, MessageReadWindows>();
+export function messageWindowsFor(services: object): MessageReadWindows {
+  let windows = messageWindows.get(services);
+  if (!windows) {
+    windows = new MessageReadWindows();
+    messageWindows.set(services, windows);
+  }
+  return windows;
+}
 
 interface WindowState {
   generation: number;

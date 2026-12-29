@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { Worker } from 'node:worker_threads';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
@@ -21,6 +22,7 @@ export interface SavedAnalysisRequest {
     startTime?: number;
     endTime?: number;
     messageIds?: string[];
+    excludeBots?: boolean;
   };
 }
 export interface SavedAnalysisReport {
@@ -140,6 +142,8 @@ export class AnalysisReportsService extends EventEmitter {
   }
   async create(request: SavedAnalysisRequest) {
     if (this.closing) throw new Error('账号正在关闭');
+    if (request.scope.excludeBots && request.kind !== 'group')
+      throw new Error('仅群聊分析支持机器人筛选');
     const existing = await this.call<SavedAnalysisReport | null>('get', { id: request.id });
     if (existing) {
       const identity = (value: SavedAnalysisRequest) =>
@@ -152,6 +156,7 @@ export class AnalysisReportsService extends EventEmitter {
           value.scope.expectedAccountUin,
           value.scope.expectedAccountConfigId,
           value.scope.messageIds,
+          value.scope.excludeBots === true,
         ]);
       if (identity(existing.request) !== identity(request))
         throw new Error('报告身份已被其他分析使用');
@@ -225,6 +230,15 @@ export class AnalysisReportsService extends EventEmitter {
         await this.save(report);
         const result = await this.runStage(report.request, stage, signal);
         signal.throwIfAborted();
+        if (report.request.scope.excludeBots && stage !== 'report') {
+          // 暂停后继续时，名册、资料库和已同步消息都可能改变。不能拼接不同筛选口径的阶段。
+          const summary = (value: unknown) => (value as { botFilter?: unknown } | null)?.botFilter;
+          if (!isDeepStrictEqual(summary(report.pending.report), summary(result))) {
+            report.pending = {};
+            report.completed = [];
+            throw new Error('机器人筛选依据或消息范围已变化，请继续以重新计算全部阶段。');
+          }
+        }
         report.pending[stage] = result;
         report.completed.push(stage);
         await this.save(report);

@@ -8,6 +8,8 @@ import {
 } from '../src/renderer/src/lib/notificationPolicy';
 import { useMessageNotifications } from '../src/renderer/src/hooks/useMessageNotifications';
 import { useToast } from '../src/renderer/src/components/Toast.shared';
+import { useWebNotices } from '../src/renderer/src/state/webNotices';
+import { PRIVATE_MESSAGE_NOTICE } from '../src/shared/notification_copy';
 import type { NewMessagesWire } from '../src/main/ipc/routers/account';
 import {
   normalizeNotificationEvents,
@@ -88,6 +90,9 @@ vi.mock('../src/renderer/src/lib/clientPreferences', () => ({
   preferenceValue: (key: keyof typeof f.values) => f.values[key],
   usePreferenceValue: (key: keyof typeof f.values) => f.values[key],
   accountBinding: () => ({ expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' }),
+  currentAccountScope: () => '["10001","fixture"]',
+  accountNotificationsReady: () => true,
+  subscribeAccountRecords: () => () => {},
   isAccountStateReady: () => true,
   sharedAccountRecords: () => f.scopes,
 }));
@@ -346,7 +351,7 @@ it.each([false, true])(
         root.render(
           createElement(Probe, {
             foregroundConversation: 'other',
-            preferences: { peer: { muted: true } } as Options['preferences'],
+            preferences: { peer: { pinned: false, muted: true, blocked: false } },
           }),
         ),
       );
@@ -385,7 +390,7 @@ it.each([false, true])(
       await act(async () =>
         root.render(
           createElement(Probe, {
-            preferences: { peer: { muted: true } } as Options['preferences'],
+            preferences: { peer: { pinned: false, muted: true, blocked: false } },
           }),
         ),
       );
@@ -1077,7 +1082,7 @@ it.each([
         root.render(
           createElement(Probe, {
             conversations: [...conversations, { ...group, id: '10004' }, { ...group, id: '10005' }],
-            preferences: { '10003': { muted: true } } as Options['preferences'],
+            preferences: { '10003': { pinned: false, muted: true, blocked: false } },
             groupAssistantIds: new Set(['10004']),
           }),
         ),
@@ -1317,7 +1322,7 @@ it('去重、历史、免打扰、群助手、前台阅读与隐私状态共同�
     await act(async () =>
       root.render(
         createElement(Probe, {
-          preferences: { peer: { muted: true } } as Options['preferences'],
+          preferences: { peer: { pinned: false, muted: true, blocked: false } },
           groupAssistantIds: new Set(['10003']),
         }),
       ),
@@ -1734,3 +1739,214 @@ it('系统通知被手动关闭后结束本轮摘要，下一条消息重新从�
     await act(async () => root.unmount());
   }
 });
+
+it.each([false, true])(
+  '群特别关注可突破免打扰，按群与范围隔离；实时和落库只发一次（Web=%s）',
+  async (web) => {
+    f.web = web;
+    const root = createRoot(document.createElement('div'));
+    const member = { kind: 'group', conv: '10003', senderUid: 'u_member' };
+    const notify = web ? f.browserNotify : f.notify;
+    useNotificationPolicy.getState().setEvents({
+      ...useNotificationPolicy.getState().events,
+      groupMemberFocus: { banner: false, system: true },
+    });
+    Object.assign(f.scopes, { 'member:10003:u_member': 'focus' });
+    try {
+      await act(async () =>
+        root.render(
+          createElement(Probe, {
+            conversations: [...conversations, { ...conversations[1]!, id: '10004' }],
+            preferences: { '10003': { pinned: false, muted: true, blocked: false } },
+          }),
+        ),
+      );
+      await act(async () => f.receive?.(batch('1', { ...member, conv: '10004' })));
+      await act(async () => f.receive?.(batch('2', { ...member, senderUid: 'u_other' })));
+      f.scopes.groupMemberFocus = { mode: 'nonMuted', targets: [] };
+      await act(async () => f.receive?.(batch('3', member)));
+      expect(notify).not.toHaveBeenCalled();
+      f.scopes.groupMemberFocus = { mode: 'selected', targets: ['group:10003'] };
+      const identity = { ...member, noticeIdentity: 'proxy:4:11:u_member', msgSeq: '4' };
+      await act(async () => f.receive?.(batch('4', { ...identity, live: true })));
+      await act(async () => f.receive?.(batch('400', identity)));
+      expect(notify).toHaveBeenCalledOnce();
+      expect(notify.mock.calls[0]?.[0]).toMatchObject({ title: '群成员特别关注：测试群' });
+    } finally {
+      await act(async () => root.unmount());
+    }
+  },
+);
+
+it('Web 隐私模式下群特别关注的横幅和系统通知都不含正文，也不经通用横幅重复发送', async () => {
+  f.web = true;
+  f.values.privacyMode = true;
+  const duplicate = vi.fn();
+  vi.stubGlobal(
+    'Notification',
+    class {
+      static permission = 'granted';
+      constructor(title: string, options: NotificationOptions) {
+        duplicate(title, options);
+      }
+    },
+  );
+  const enabled = useWebNotices.getState().enabled;
+  useWebNotices.setState({ enabled: true });
+  useNotificationPolicy.getState().setEvents({
+    ...useNotificationPolicy.getState().events,
+    groupMemberFocus: { banner: true, system: true },
+  });
+  Object.assign(f.scopes, { 'member:10003:u_member': 'focus' });
+  const root = createRoot(document.createElement('div'));
+  try {
+    const resolveGroupSenderName = vi.fn(() => '林同学');
+    await act(async () => root.render(createElement(Probe, { resolveGroupSenderName })));
+    await act(async () =>
+      f.receive?.(batch('310', { kind: 'group', conv: '10003', senderUid: 'u_member' })),
+    );
+    expect(f.browserNotify).toHaveBeenCalledOnce();
+    expect(f.browserNotify).toHaveBeenCalledWith(
+      expect.objectContaining(PRIVATE_MESSAGE_NOTICE),
+      expect.objectContaining({ containsPrivateContent: false }),
+    );
+    const toasts = useToast.getState().toasts;
+    expect(toasts).toMatchObject([
+      {
+        event: 'groupMemberFocus',
+        title: PRIVATE_MESSAGE_NOTICE.title,
+        summary: PRIVATE_MESSAGE_NOTICE.body,
+      },
+    ]);
+    expect(JSON.stringify([f.browserNotify.mock.calls, toasts])).not.toMatch(
+      /消息正文|林同学|测试群/,
+    );
+    expect(resolveGroupSenderName).not.toHaveBeenCalled();
+    expect(duplicate).not.toHaveBeenCalled();
+    expect(f.notify).not.toHaveBeenCalled();
+  } finally {
+    useWebNotices.setState({ enabled });
+    await act(async () => root.unmount());
+  }
+});
+
+it('群特别关注、好友特别关心、@我和普通提醒只产生一份摘要，标题沿用 @我', async () => {
+  setMessageNotifications(true);
+  Object.assign(f.scopes, { 'member:10003:u_member': 'focus' });
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () =>
+      root.render(
+        createElement(Probe, {
+          conversations: [
+            {
+              ...conversations[1]!,
+              highlights: [
+                { kind: 'specialCare', rawKind: 1006, senderUid: 'u_member', msgSeq: '11' },
+              ],
+            },
+          ],
+        }),
+      ),
+    );
+    const input = batch('11', {
+      kind: 'group',
+      conv: '10003',
+      senderUid: 'u_member',
+      elements: [
+        { type: 'at', data: { atTargetUid: 'self' } },
+        { type: 'text', data: { textContent: '你好' } },
+      ],
+    });
+    await act(async () => f.receive?.(input));
+    await act(async () => f.receive?.(input));
+    expect(f.notify).toHaveBeenCalledOnce();
+    expect(f.notify.mock.calls[0]?.[0]).toMatchObject({
+      title: '@你：测试群',
+      reasons: ['mentionMe'],
+    });
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it('屏蔽只静默本群普通提醒，未知标记保留消息，@我与恢复默认后的消息照常进入摘要', async () => {
+  setMessageNotifications(true);
+  const root = createRoot(document.createElement('div'));
+  const member = { kind: 'group', conv: '10003', senderUid: 'u_member' };
+  Object.assign(f.scopes, { 'member:10003:u_member': 'shield', 'member:10003:u_other': 2 });
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    await act(async () => f.receive?.(batch('51', member)));
+    expect(f.notify).not.toHaveBeenCalled();
+    await act(async () => f.receive?.(batch('52', { ...member, senderUid: 'u_other' })));
+    expect(f.notify).toHaveBeenCalledOnce();
+    expect(f.notify.mock.calls[0]?.[0]).toMatchObject({
+      title: '测试群',
+      reasons: ['groupMessage'],
+    });
+    await act(async () =>
+      f.receive?.(
+        batch('53', { ...member, elements: [{ type: 'at', data: { atTargetUid: 'self' } }] }),
+      ),
+    );
+    expect(f.notify.mock.calls[1]?.[0]).toMatchObject({ title: '@你：测试群（共 2 条新消息）' });
+    f.scopes = {};
+    await act(async () => f.receive?.(batch('54', member)));
+    expect(f.notify.mock.calls[2]?.[0]).toMatchObject({ title: '@你：测试群（共 3 条新消息）' });
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it.each([false, true])(
+  '会话水位失败时单条回复查看仍生效，不会误删普通消息或在恢复后重发（等待目录=%s）',
+  async (waitForDirectory) => {
+    act(() =>
+      useNotificationPolicy.getState().setEvents({
+        ...useNotificationPolicy.getState().events,
+        groupMessage: { banner: true, system: false },
+        replyMe: { banner: true, system: false },
+      }),
+    );
+    const root = createRoot(document.createElement('div'));
+    const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' };
+    const group = { kind: 'group', conv: '10003' } as const;
+    const reply = batch('160', {
+      ...group,
+      elements: [{ type: 'reply', data: { origSenderUid: 'self' } }],
+    });
+    const ordinary = batch('163', group);
+    try {
+      await act(async () =>
+        root.render(createElement(Probe, { conversations: waitForDirectory ? [] : conversations })),
+      );
+      await act(async () =>
+        f.receive?.({ ...ordinary, messages: [...reply.messages, ...ordinary.messages] }),
+      );
+      if (waitForDirectory) expect(useToast.getState().toasts).toHaveLength(0);
+      else expect(useToast.getState().toasts.at(-1)?.event).toBe('replyMe');
+      const row = {
+        chatType: 2,
+        uid: group.conv,
+        readSeq: '999',
+        readError: true,
+        viewedReplySeqs: ['160', '163'],
+      };
+      useToast.getState().dismissReadMessages(binding, [row]);
+      if (waitForDirectory) await act(async () => root.render(createElement(Probe, {})));
+      await act(async () => f.receive?.(reply));
+      expect(useToast.getState().leaving).toEqual([]);
+      expect(useToast.getState().toasts.at(-1)).toMatchObject({
+        event: 'groupMessage',
+        title: '测试群',
+      });
+      useToast
+        .getState()
+        .dismissReadMessages(binding, [{ ...row, readError: false, readSeq: '163' }]);
+      expect(useToast.getState().leaving).toHaveLength(1);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  },
+);

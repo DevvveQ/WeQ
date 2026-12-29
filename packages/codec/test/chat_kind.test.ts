@@ -14,8 +14,26 @@ import {
   classifyChatType,
   enumName,
   isGroupTempChatType,
+  isTemporaryChatRoute,
   toChatTypeNumber,
 } from '../src/domain/msg';
+
+it('显式路由、缺来源临时会话与普通好友残留群号分别处理', () => {
+  for (const chatType of [
+    99,
+    '100',
+    ' 100 ',
+    'KCHATTYPETEMPFRIENDVERIFY',
+    ' KCHATTYPETEMPC2CFROMGROUP ',
+  ])
+    expect(isTemporaryChatRoute({ chatType })).toBe(true);
+  expect(isTemporaryChatRoute({ tempSourceGroupCode: '70001' })).toBe(true);
+  expect(isTemporaryChatRoute({ tempSourceGroupCode: '0' })).toBe(false);
+  expect(isTemporaryChatRoute({ chatType: 1, tempSourceGroupCode: '70001' })).toBe(false);
+  expect(isTemporaryChatRoute({ chatType: 2, tempSourceGroupCode: '70001' })).toBe(false);
+  expect(isTemporaryChatRoute({ chatType: 2, tempGroupCode: '70001' })).toBe(true);
+  expect(isTemporaryChatRoute({ chatType: 1, tempGroupCode: '70001' })).toBe(true);
+});
 
 describe('classifyChatType', () => {
   it('classifies temp c2c-from-group as direct despite the GROUP in its name', () => {

@@ -89,7 +89,14 @@ function FavoritePickerTabBody({
       }));
     const local = favorites && new Map(favorites.map((row) => [row.hash.toLowerCase(), row]));
     return online.data.flatMap(({ local: cached, ...info }) => {
-      const current = local && cached ? (local.get(cached.hash.toLowerCase()) ?? cached) : cached;
+      const hashFromId = info.emojiId.split('_')[4]?.toLowerCase() ?? '';
+      const key = (cached?.hash ?? hashFromId).toLowerCase();
+      const fromPanel = local && key ? local.get(key) : undefined;
+      // 已落盘文件优先于按需回源占位（favorite-remote），避免重复拉图。
+      const current =
+        fromPanel && fromPanel.scope !== 'favorite-remote'
+          ? fromPanel
+          : (cached ?? fromPanel ?? null);
       return current ? [{ ...current, ...info }] : [];
     });
   }, [online.data, action.available, favorites]);

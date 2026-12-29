@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
 import {
   C2cMsgDb,
+  DatabaseReaderRefresh,
   GroupMsgDb,
   RecentContactDb,
   RecentContactTopDb,
@@ -115,6 +116,19 @@ export interface LastRowIdMaps {
   guildRowId: bigint;
 }
 
+/** 消息库读前刷新屏障：返回 `true` 表示当前连接可安全读取，`false` 表示账号已切换或暂不可读。 */
+export type MessageWindowReadBarrier = () => boolean | Promise<boolean>;
+
+export interface OpenAccountOptions {
+  /**
+   * 是否在打开消息库前同步采样 `-shm` 共享索引身份。
+   * 仅在线监听账号需要；静态备份/离线场景默认关闭（省略 `onCorruptionSuspected` 时不再无条件同步 `statSync`）。
+   */
+  captureReaderOpening?: boolean;
+  /** 可选初始消息库读前刷新屏障（也可打开后通过 `session.setMessageWindowReadBarrier` 挂载）。 */
+  beforeMessageWindowRead?: MessageWindowReadBarrier;
+}
+
 /**
  * One live account. Holds opened Db instances. Caller must `dispose()`
  * before opening another account (or on app shutdown) to drop the cached
@@ -124,6 +138,15 @@ export interface AccountSession {
   readonly context: AccountContext;
   /** Absolute path to this account's `nt_msg.db` (what the file watcher mounts). */
   readonly msgDbPath: string;
+  /** 建立本机消息库连接之前的共享索引身份。静态备份无需监听。 */
+  readonly messageReaderOpening?: ReturnType<typeof DatabaseReaderRefresh.capture>;
+  /**
+   * 统一的消息库读前刷新屏障门面（默认未挂载时返回 `true`，`dispose()` 后恒返回 `false`）。
+   * 供 Phase 5 将散落的 `beforeMessageWindowRead` 下沉至 `AccountSession`。
+   */
+  beforeMessageWindowRead?(): boolean | Promise<boolean>;
+  /** 挂载或解除消息库读前刷新屏障（`dispose()` 时自动解除）。 */
+  setMessageWindowReadBarrier?(barrier?: MessageWindowReadBarrier): void;
   /**
    * Per-chat-type "newest rowid already surfaced" baselines, owned by the
    * file-watcher hook for the new-message notification signal. See
@@ -245,11 +268,17 @@ export async function openAccount(
    * 写路径永远不走这里。
    */
   salvage?: AccountSalvageOptions,
+  options?: OpenAccountOptions,
 ): Promise<AccountSession> {
   const msgDbPath = platform.ntMsgDbPath(ctx.uin);
   if (!msgDbPath) {
     throw new Error(`nt_msg.db not found for uin=${ctx.uin}`);
   }
+
+  const shouldCaptureOpening = options?.captureReaderOpening ?? Boolean(onCorruptionSuspected);
+  const messageReaderOpening = shouldCaptureOpening
+    ? DatabaseReaderRefresh.capture(msgDbPath)
+    : undefined;
 
   // 两层包装，顺序很关键：
   //
@@ -579,9 +608,18 @@ export async function openAccount(
   }
 
   let disposed = false;
+  let readBarrier: MessageWindowReadBarrier | undefined = options?.beforeMessageWindowRead;
   return {
     context: { ...ctx, algos: resolvedAlgos },
     msgDbPath,
+    messageReaderOpening,
+    beforeMessageWindowRead(): boolean | Promise<boolean> {
+      if (disposed) return false;
+      return readBarrier ? readBarrier() : true;
+    },
+    setMessageWindowReadBarrier(barrier?: MessageWindowReadBarrier): void {
+      readBarrier = disposed ? undefined : barrier;
+    },
     lastRowIdMaps: { c2cRowId: 0n, groupRowId: 0n, guildRowId: 0n },
     uidMap,
     selfUid,
@@ -623,6 +661,7 @@ export async function openAccount(
     dispose(): void {
       if (disposed) return;
       disposed = true;
+      readBarrier = undefined;
       c2cMsgs.close();
       datalineMsgs.close();
       groupMsgs.close();

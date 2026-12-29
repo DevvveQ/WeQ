@@ -3,6 +3,7 @@ import { logRequest, logTransportError } from '../src/common/request_log';
 import { getLogger } from '../src/common/logger';
 import { currentOperationId, withLogOperation } from '../src/common/operation_log';
 import { OperationError } from '../src/common/operation_error';
+import { WebAccessError } from '@weqbot/protocol/web';
 import { WebRequestError } from '../src/account/web/http';
 
 afterEach(() => vi.restoreAllMocks());
@@ -86,6 +87,32 @@ it('业务冲突与前置条件失败不报系统错误', async () => {
       (result) => result.error,
     );
   expect(logger.debug).toHaveBeenCalledTimes(2);
+  expect(logger.error).not.toHaveBeenCalled();
+});
+
+it('空间无权访问（WebAccessError）在嵌套和直抛路径均记为 debug，不报系统错误', async () => {
+  const logger = fixture();
+  const accessError = new WebAccessError(
+    '空间资料失败：code=-4009 subcode=-4009 您无权访问',
+    -4009,
+    -4009,
+  );
+  for (const error of [
+    accessError,
+    Object.assign(new Error(accessError.message, { cause: accessError }), {
+      code: 'INTERNAL_SERVER_ERROR',
+    }),
+  ]) {
+    await logRequest(
+      'trpc',
+      'account.qqActions.qzoneSpaceProfile',
+      'query',
+      async () => ({ error }),
+      (result) => result.error,
+    );
+  }
+  expect(logger.debug).toHaveBeenCalledTimes(2);
+  expect(logger.warn).not.toHaveBeenCalled();
   expect(logger.error).not.toHaveBeenCalled();
 });
 

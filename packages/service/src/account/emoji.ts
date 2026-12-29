@@ -9,12 +9,19 @@ import { networkFetch } from '@weq/network';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename as pathBasename, dirname, join } from 'node:path';
 import { type AccountSession, algoFor } from '@weq/account';
 import type { Platform } from '@weq/platform';
 import type { NtHelperBinding } from '@weq/native';
+import { getLogger, logErrorContext } from '../common/logger';
 import { scopedNetworkAllowed } from '../common/network_scope';
-import { FavoriteEmojiCache, favoriteEmojiFileRevision } from './favorite_emoji_cache';
+import {
+  FavoriteEmojiCache,
+  favoriteEmojiFileRevision,
+  favoriteEmojiOriginalUrl,
+  fetchVerifiedFavoriteEmojiBytes,
+  type CachedOnlineFavorite,
+} from './favorite_emoji_cache';
 import {
   classicPanelFaces,
   compareClassicPanelFaces,
@@ -25,10 +32,12 @@ import {
   DeleteCustomFace,
   FetchCustomFaceDetail,
   FetchCustomFaceList,
+  FetchCustomFaceListWithMeta,
   FetchSysFaces,
   FetchSysFace,
   ModifyCustomFace,
   OrderCustomFace,
+  customFaceRemoteUrl,
   parseCustomFaceId,
   type AddCustomFaceParams,
   type CustomFaceDetail,
@@ -175,20 +184,32 @@ export interface PanelRecentItem extends PanelFaceItem {
 export interface PanelFavItem {
   id: string;
   hash: string;
-  /** `personal` / `recv` / `favorite`（WeQ 新增收藏缓存）。 */
+  /** `personal` / `recv` / `favorite`（WeQ 原图缓存）/ `favorite-remote`（按需从 QQ CDN 拉图缓存）。 */
   scope: string;
-  /** recv 的月份桶，personal 为空串。 */
+  /** recv 的月份桶，personal / favorite 为空串。 */
   bucket: string;
-  /** 原图磁盘文件名（可能为空）。 */
+  /** 原图磁盘文件名（`favorite-remote` 时为 32 位小写 md5）。 */
   oriFile: string | null;
   /** 原图独立寻址；可能与缩略图不在同一目录。 */
-  original: { scope: 'personal' | 'recv' | 'favorite'; bucket: string; file: string } | null;
+  original: {
+    scope: 'personal' | 'recv' | 'favorite' | 'favorite-remote';
+    bucket: string;
+    file: string;
+  } | null;
   /** 缩略图磁盘文件名（可能为空）。 */
   thumbFile: string | null;
   /** 实际用于预览的文件版本（缩略图优先）。 */
   previewRevision?: string;
   /** 在线 CDN 兜底（可空）。 */
   remoteUrl: string;
+}
+
+/** 在线收藏表情目录项（供面板、管理页及持久化快照共用）。 */
+export interface OnlineFavoriteItem {
+  emojiId: string;
+  position: number;
+  desc: string;
+  local: PanelFavItem | null;
 }
 
 /** GIF 表情的一个关键词标签。 */
@@ -288,6 +309,12 @@ export class EmojiService {
   private marketPackages: MarketEmoticonPackage[] | null = null;
   private readonly favoriteCache: FavoriteEmojiCache;
   private favoriteDetailTurn: Promise<void> = Promise.resolve();
+  /** 最近一次在线拉取的收藏目录（含推导出的远端原图地址，供按需回源下载）。 */
+  private onlineFavoriteCatalog: CachedOnlineFavorite[] | null = null;
+  /** `<hash>` → 收藏原图按需拉取在途去重。 */
+  private favoriteDownloadInFlight = new Map<string, Promise<string | null>>();
+  /** `<hash>` → 收藏原图拉取失败冷却时刻（ms）。 */
+  private favoriteDownloadFailedAt = new Map<string, number>();
   /** 关联 GIF 分组缓存。 */
   private relatedTags: PanelRelatedTag[] | null = null;
   private shortcutFaces: Promise<import('../common/emoji_shortcuts').SystemEmojiShortcut[]> | null =
@@ -300,6 +327,8 @@ export class EmojiService {
   private marketFaceInFlight = new Map<string, Promise<string | null>>();
   /** `${itemId}:${emojiHash}` → 商城表情 CDN 全失败冷却时刻（ms）。 */
   private marketFaceFailedAt = new Map<string, number>();
+  private readonly logger;
+  private readonly resolveCacheDir: (subdir: string) => string;
   private marketFaceWriteSeq = 0;
 
   constructor(
@@ -308,7 +337,19 @@ export class EmojiService {
     private readonly online?: EmojiOnlineDeps,
     favoriteCacheDir?: string,
     systemCacheDir?: string,
+    cacheDir?: (subdir: string) => string,
   ) {
+    this.logger = getLogger().child({ scope: 'emoji', accountUin: session.context.uin });
+    const derivedCacheRoot =
+      systemCacheDir && pathBasename(systemCacheDir) === 'sysemoji'
+        ? dirname(systemCacheDir)
+        : undefined;
+    this.resolveCacheDir = (subdir: string) => {
+      if (cacheDir) return cacheDir(subdir);
+      return derivedCacheRoot
+        ? join(derivedCacheRoot, subdir)
+        : join(this.platform.appDataRoot(), 'cache', subdir);
+    };
     if (systemCacheDir)
       this.catalog = new JsonStore<SysEmoji[]>(join(systemCacheDir, 'catalog.json'), () => [], {
         normalize: (raw) =>
@@ -332,6 +373,21 @@ export class EmojiService {
             : [],
       });
     this.favoriteCache = new FavoriteEmojiCache(favoriteCacheDir);
+  }
+
+  /** 清理缓存后同步失效全部内存态，避免继续返回已清空的旧目录或失败冷却。 */
+  clearCache(): void {
+    this.onlineFavoriteCatalog = null;
+    this.favoriteCache.clearMemoryCache();
+    this.favoriteDownloadFailedAt.clear();
+    this.marketFaceFailedAt.clear();
+    this.packDetailCache.clear();
+    this.packKeyCache.clear();
+    this.sysFaces = null;
+    this.sysFaceRaw = null;
+    this.shortcutFaces = null;
+    this.marketPackages = null;
+    this.relatedTags = null;
   }
 
   async onlineSystemFaces() {
@@ -625,34 +681,33 @@ export class EmojiService {
   }
 
   /**
-   * 面板「收藏」：读 fav_emoji_info_storage_table，拆好 weq-media://cemoji 的寻址字段。
-   *
-   * 合并 WeQ 新增收藏原图；QQ 本地表每次刷新重新读取，不缓存尚未同步的旧快照。
-   * 只保留「本地真的有文件」的条目 —— 收藏表里相当一部分条目对应的缓存早被清掉了
-   * （实测 259 条里磁盘只剩 136 张），显示出来也发不出去。ori / thumb 各自独立判
-   * 存在，页面用存在的那一个；`scope`/`bucket` 跟着实际选中的变体走，避免串位。
+   * 面板「收藏」：合并 WeQ 原图缓存、QQ `fav_emoji_info_storage_table` 本地文件，以及
+   * 已持久化的在线收藏目录。本地暂无文件但存在可信远端地址时返回 `favorite-remote` 寻址，
+   * 进入视口或发送时按需从 QQ CDN 下载校验并落盘，不依赖先在 QQ NT 里刷新缓存。
    */
   async listFavoriteEmojis(): Promise<PanelFavItem[]> {
     const cached = (await this.favoriteCache.list()).map((file) => this.cachedFavoriteItem(file));
-    const hashes = new Set(cached.map((row) => row.hash));
+    const localByHash = new Map<string, PanelFavItem>(
+      cached.map((row) => [row.hash.toLowerCase(), row]),
+    );
+    const dbItems: PanelFavItem[] = [];
     const dbPath = this.emojiDbPath();
-    if (!dbPath) return cached;
-    try {
-      const rows = await new FavEmojiDb(
-        this.platform.native.ntHelper,
-        this.emojiDbOptions(dbPath),
-      ).listAll();
-      return [
-        ...cached,
-        ...rows
-          .map((row): PanelFavItem | null => {
-            const oriInfo = parseEmojiDiskPath(row.oriPath);
-            const thumbInfo = parseEmojiDiskPath(row.thumbPath);
-            const ori = this.usableFavVariant(oriInfo, 'ori');
-            const thumb = this.usableFavVariant(thumbInfo, 'thumb');
-            const chosen = thumb ?? ori;
-            if (!chosen) return null;
-            return {
+    if (dbPath) {
+      try {
+        const rows = await new FavEmojiDb(
+          this.platform.native.ntHelper,
+          this.emojiDbOptions(dbPath),
+        ).listAll();
+        for (const row of rows) {
+          const lowerHash = row.hash.toLowerCase();
+          if (!lowerHash || localByHash.has(lowerHash)) continue;
+          const oriInfo = parseEmojiDiskPath(row.oriPath);
+          const thumbInfo = parseEmojiDiskPath(row.thumbPath);
+          const ori = this.usableFavVariant(oriInfo, 'ori');
+          const thumb = this.usableFavVariant(thumbInfo, 'thumb');
+          const chosen = thumb ?? ori;
+          if (chosen) {
+            const item: PanelFavItem = {
               id: row.id,
               hash: row.hash,
               scope: chosen.info.scope,
@@ -663,12 +718,66 @@ export class EmojiService {
               previewRevision: favoriteEmojiFileRevision(chosen.path, chosen.stat),
               remoteUrl: row.remoteUrl,
             };
-          })
-          .filter((x): x is PanelFavItem => x !== null && !hashes.has(x.hash.toLowerCase())),
-      ];
-    } catch {
-      return cached;
+            localByHash.set(lowerHash, item);
+            dbItems.push(item);
+          } else if (this.favoriteCache.enabled && /^[0-9a-f]{32}$/.test(lowerHash)) {
+            const safeUrl = favoriteEmojiOriginalUrl(row.remoteUrl);
+            if (safeUrl) {
+              const item = this.remoteFavoriteItem(
+                row.id || `favorite-remote:${lowerHash}`,
+                lowerHash,
+                safeUrl,
+              );
+              localByHash.set(lowerHash, item);
+              dbItems.push(item);
+            }
+          }
+        }
+      } catch {
+        /* 本地 emoji.db 不可读时仍可使用 WeQ 原图缓存与在线目录快照。 */
+      }
     }
+
+    const catalog = this.onlineFavoriteCatalog ?? this.favoriteCache.readCatalog();
+    if (!catalog) {
+      return [...cached, ...dbItems];
+    }
+
+    // 已有在线目录快照时按服务端权威顺序呈现；本地磁盘已有文件优先复用，
+    // 缺本地文件但有可信远端地址的条目按 `favorite-remote` 暴露，实现免 QQ NT 刷新。
+    const ordered: PanelFavItem[] = [];
+    const seen = new Set<string>();
+    for (const entry of catalog) {
+      const lowerHash = entry.md5.toLowerCase();
+      if (seen.has(lowerHash)) continue;
+      const existing = localByHash.get(lowerHash);
+      if (existing) {
+        ordered.push(
+          existing.remoteUrl || !entry.remoteUrl
+            ? existing
+            : { ...existing, remoteUrl: entry.remoteUrl },
+        );
+        seen.add(lowerHash);
+        continue;
+      }
+      if (
+        this.favoriteCache.enabled &&
+        entry.remoteUrl &&
+        favoriteEmojiOriginalUrl(entry.remoteUrl)
+      ) {
+        ordered.push(this.remoteFavoriteItem(entry.emojiId, lowerHash, entry.remoteUrl));
+        seen.add(lowerHash);
+      }
+    }
+    // 保留刚在 WeQ 新增且尚未回读进 catalog 的本地原图缓存。
+    for (const item of cached) {
+      const lowerHash = item.hash.toLowerCase();
+      if (!seen.has(lowerHash)) {
+        ordered.unshift(item);
+        seen.add(lowerHash);
+      }
+    }
+    return ordered;
   }
 
   private cachedFavoriteItem(file: string): PanelFavItem {
@@ -688,13 +797,30 @@ export class EmojiService {
     };
   }
 
+  private remoteFavoriteItem(id: string, hash: string, remoteUrl: string): PanelFavItem {
+    const lowerHash = hash.toLowerCase();
+    return {
+      id,
+      hash: lowerHash,
+      scope: 'favorite-remote',
+      bucket: '',
+      oriFile: lowerHash,
+      original: { scope: 'favorite-remote', bucket: '', file: lowerHash },
+      thumbFile: null,
+      remoteUrl,
+    };
+  }
+
   /** 已提交的原图可直接预览、发送，不等待 QQ 同步 emoji.db。 */
   async rememberFavorite(bytes: Uint8Array): Promise<PanelFavItem | null> {
     try {
       const file = await this.favoriteCache.store(bytes);
       return file ? this.cachedFavoriteItem(file) : null;
     } catch (error) {
-      console.warn('收藏表情已提交，但 WeQ 原图缓存保存失败', error);
+      this.logger.warn('favorite emoji committed but local original cache save failed', {
+        event: 'favorite-emoji-cache-save-failed',
+        ...logErrorContext(error),
+      });
       return null;
     }
   }
@@ -703,33 +829,188 @@ export class EmojiService {
     return this.favoriteCache.resolve(file);
   }
 
+  resolveCachedFavoriteByHash(hash: string): string | null {
+    return this.favoriteCache.resolveByHash(hash)?.path ?? null;
+  }
+
   /**
-   * 「导出表情包 / 我自己的表情」用：读 fav_emoji_info_storage_table 的原始行
-   * （hash / 本地 ori + thumb 绝对路径 / 在线 CDN 地址）。与面板收藏不同，这里
-   * **不过滤**本地文件是否还在 —— 本地缺失的条目仍带出在线地址，交给导出流水线
-   * 下载补全。失败/缺库返回空表。
+   * 按 32 位 md5 从当前账号可信来源（在线收藏目录或 emoji.db）查得原图地址，
+   * 下载并校验 MD5 与图片格式后原子落盘到 WeQ 收藏缓存。
+   *
+   * 底层下载按 hash 单飞且脱离单一调用方 `signal`（避免预览滚出视口中止正在发送的原图拉取）；
+   * 每个调用方仍各自监听自身 `signal` 提前返回 `null`。
+   */
+  async ensureFavoriteEmojiCachedByHash(
+    hash: string,
+    signal?: AbortSignal,
+  ): Promise<string | null> {
+    if (signal?.aborted) return null;
+    const lowerHash = hash.toLowerCase();
+    if (!/^[0-9a-f]{32}$/.test(lowerHash) || !this.favoriteCache.enabled) return null;
+    const existing = this.favoriteCache.resolveByHash(lowerHash);
+    if (existing) return existing.path;
+    if (!scopedNetworkAllowed('emoji')) return null;
+
+    const failedAt = this.favoriteDownloadFailedAt.get(lowerHash);
+    if (failedAt !== undefined && Date.now() - failedAt < 30_000) return null;
+
+    let task = this.favoriteDownloadInFlight.get(lowerHash);
+    if (!task) {
+      const created = this.downloadFavoriteByHash(lowerHash).finally(() => {
+        if (this.favoriteDownloadInFlight.get(lowerHash) === created) {
+          this.favoriteDownloadInFlight.delete(lowerHash);
+        }
+      });
+      this.favoriteDownloadInFlight.set(lowerHash, created);
+      task = created;
+    }
+
+    if (!signal) return task;
+    return await new Promise<string | null>((resolve) => {
+      if (signal.aborted) {
+        resolve(null);
+        return;
+      }
+      const onAbort = () => resolve(null);
+      signal.addEventListener('abort', onAbort, { once: true });
+      void task.then(
+        (result) => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(signal.aborted ? null : result);
+        },
+        () => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(null);
+        },
+      );
+    });
+  }
+
+  private async lookupTrustedFavoriteRemoteUrl(lowerHash: string): Promise<string | null> {
+    const catalog = this.onlineFavoriteCatalog ?? this.favoriteCache.readCatalog();
+    const fromCatalog = catalog?.find((entry) => entry.md5.toLowerCase() === lowerHash);
+    if (fromCatalog) {
+      const url = favoriteEmojiOriginalUrl(fromCatalog.remoteUrl);
+      if (url) return url;
+    }
+    const dbPath = this.emojiDbPath();
+    if (dbPath) {
+      try {
+        const rows = await new FavEmojiDb(
+          this.platform.native.ntHelper,
+          this.emojiDbOptions(dbPath),
+        ).listAll();
+        for (const row of rows) {
+          if (row.hash.toLowerCase() !== lowerHash) continue;
+          const url = favoriteEmojiOriginalUrl(row.remoteUrl);
+          if (url) return url;
+        }
+      } catch {
+        /* 忽略本地库异常 */
+      }
+    }
+    return null;
+  }
+
+  private async downloadFavoriteByHash(lowerHash: string): Promise<string | null> {
+    const url = await this.lookupTrustedFavoriteRemoteUrl(lowerHash);
+    if (!url) return null;
+
+    try {
+      const raw = await fetchVerifiedFavoriteEmojiBytes(url, {
+        expectedMd5: lowerHash,
+        timeoutMs: 15_000,
+        cache: this.favoriteCache,
+      });
+      if (!raw) {
+        this.rememberFavoriteDownloadFailure(lowerHash);
+        return null;
+      }
+      const existing = this.favoriteCache.resolveByHash(lowerHash);
+      if (existing) {
+        this.favoriteDownloadFailedAt.delete(lowerHash);
+        return existing.path;
+      }
+      const stored = await this.favoriteCache.store(raw, lowerHash);
+      if (!stored) return null;
+      this.favoriteDownloadFailedAt.delete(lowerHash);
+      return this.favoriteCache.resolve(stored);
+    } catch {
+      this.rememberFavoriteDownloadFailure(lowerHash);
+      return null;
+    }
+  }
+
+  private rememberFavoriteDownloadFailure(lowerHash: string): void {
+    this.favoriteDownloadFailedAt.set(lowerHash, Date.now());
+    if (this.favoriteDownloadFailedAt.size > 512) {
+      const oldest = this.favoriteDownloadFailedAt.keys().next().value;
+      if (oldest !== undefined) this.favoriteDownloadFailedAt.delete(oldest);
+    }
+  }
+
+  /**
+   * 「导出表情包 / 我自己的表情」用：合并 `fav_emoji_info_storage_table`、
+   * WeQ 收藏原图缓存和已持久化的在线目录。不过滤本地文件是否还在，本地缺失条目
+   * 仍带出可信在线地址，交给导出流水线下载补全。
    */
   async listFavEmojiRows(): Promise<
     Array<{ hash: string; oriPath: string; thumbPath: string; remoteUrl: string }>
   > {
+    const rows: Array<{ hash: string; oriPath: string; thumbPath: string; remoteUrl: string }> = [];
+    const seen = new Set<string>();
     const dbPath = this.emojiDbPath();
-    if (!dbPath) return [];
-    try {
-      const rows = await new FavEmojiDb(
-        this.platform.native.ntHelper,
-        this.emojiDbOptions(dbPath),
-      ).listAll();
-      return rows
-        .map((row) => ({
-          hash: row.hash,
-          oriPath: row.oriPath,
-          thumbPath: row.thumbPath,
-          remoteUrl: row.remoteUrl,
-        }))
-        .filter((row) => row.hash || row.oriPath || row.thumbPath);
-    } catch {
-      return [];
+    if (dbPath) {
+      try {
+        const dbRows = await new FavEmojiDb(
+          this.platform.native.ntHelper,
+          this.emojiDbOptions(dbPath),
+        ).listAll();
+        for (const row of dbRows) {
+          if (!row.hash && !row.oriPath && !row.thumbPath) continue;
+          const lowerHash = row.hash.toLowerCase();
+          const cachedPath = lowerHash
+            ? this.favoriteCache.resolveByHash(lowerHash)?.path
+            : undefined;
+          rows.push({
+            hash: row.hash,
+            oriPath: row.oriPath || cachedPath || '',
+            thumbPath: row.thumbPath,
+            remoteUrl: row.remoteUrl,
+          });
+          if (lowerHash) seen.add(lowerHash);
+        }
+      } catch {
+        /* 缺库或读库失败时回退到 WeQ 在线目录快照与缓存。 */
+      }
     }
+    const catalog = this.onlineFavoriteCatalog ?? this.favoriteCache.readCatalog() ?? [];
+    for (const entry of catalog) {
+      const lowerHash = entry.md5.toLowerCase();
+      if (seen.has(lowerHash)) continue;
+      const cachedPath = this.favoriteCache.resolveByHash(lowerHash)?.path ?? '';
+      rows.push({
+        hash: lowerHash,
+        oriPath: cachedPath,
+        thumbPath: '',
+        remoteUrl: entry.remoteUrl,
+      });
+      seen.add(lowerHash);
+    }
+    for (const file of await this.favoriteCache.list()) {
+      const lowerHash = file.slice(0, 32).toLowerCase();
+      if (seen.has(lowerHash)) continue;
+      const cachedPath = this.favoriteCache.resolve(file) ?? '';
+      if (!cachedPath) continue;
+      rows.push({
+        hash: lowerHash,
+        oriPath: cachedPath,
+        thumbPath: '',
+        remoteUrl: '',
+      });
+      seen.add(lowerHash);
+    }
+    return rows;
   }
 
   /** 收藏的一个变体：仅当文件确实在磁盘上时才返回（否则 null，条目会被过滤掉）。 */
@@ -945,7 +1226,7 @@ export class EmojiService {
 
   private async fetchMarketPackDetail(id: string): Promise<MarketPackDetail | null> {
     const url = `https://i.gtimg.cn/club/item/parcel/${Number(id) % 10}/${id}_android.json`;
-    const res = await networkFetch(url, { headers: { Referer: '', 'User-Agent': 'Mozilla/5.0' } });
+    const res = await networkFetch(url, { headers: { Referer: '' } });
     if (!res.ok) return null;
     const j = (await res.json()) as {
       name?: string;
@@ -1022,7 +1303,7 @@ export class EmojiService {
     const id = String(packId).trim();
     if (!/^\d+$/.test(id) || !/^[0-9a-f]{6,64}$/i.test(hash)) return null;
 
-    const cacheDir = join(this.platform.appDataRoot(), 'cache', 'marketpack', id);
+    const cacheDir = join(this.resolveCacheDir('marketpack'), id);
     const cachePath = join(cacheDir, `${hash}.gif`);
     if (existsSync(cachePath)) return cachePath;
 
@@ -1040,7 +1321,7 @@ export class EmojiService {
       let ct: Uint8Array;
       try {
         const r = await networkFetch(url, {
-          headers: { Referer: '', 'User-Agent': 'Mozilla/5.0' },
+          headers: { Referer: '' },
         });
         if (!r.ok) continue;
         ct = new Uint8Array(await r.arrayBuffer());
@@ -1078,19 +1359,13 @@ export class EmojiService {
     localOnly = false,
   ): Promise<string | null> {
     if (!/^\d+$/.test(itemId) || !/^[0-9a-f]+$/i.test(emojiHash)) return null;
-    const weqCacheDir = join(this.platform.appDataRoot(), 'cache', 'marketface');
+    const weqCacheDir = this.resolveCacheDir('marketface');
     const gifCachePath = join(weqCacheDir, `${emojiHash}.gif`);
     const pngCachePath = join(weqCacheDir, `${emojiHash}.png`);
 
     // 1. Hit weq's own cache first (animated GIF preferred, then static PNG).
     if (existsSync(gifCachePath)) return gifCachePath;
-    const packCachePath = join(
-      this.platform.appDataRoot(),
-      'cache',
-      'marketpack',
-      itemId,
-      `${emojiHash}.gif`,
-    );
+    const packCachePath = join(this.resolveCacheDir('marketpack'), itemId, `${emojiHash}.gif`);
     if (existsSync(packCachePath)) return packCachePath;
     if (existsSync(pngCachePath)) return pngCachePath;
 
@@ -1184,7 +1459,7 @@ export class EmojiService {
     if (!/^\d+$/.test(itemId) || !/^[0-9a-f]+$/i.test(emojiHash)) return [];
     const first = await this.getMarketFace(itemId, emojiHash, true);
     const files = new Set<string>(first ? [first] : []);
-    const cached = join(this.platform.appDataRoot(), 'cache', 'marketface');
+    const cached = this.resolveCacheDir('marketface');
     for (const ext of ['gif', 'png'])
       if (isFile(join(cached, `${emojiHash}.${ext}`)))
         files.add(join(cached, `${emojiHash}.${ext}`));
@@ -1244,7 +1519,7 @@ export class EmojiService {
   private async download(url: string, targetPath: string): Promise<string | null> {
     try {
       const res = await networkFetch(url, {
-        headers: { Referer: '', 'User-Agent': 'Mozilla/5.0' },
+        headers: { Referer: '' },
       });
       if (!res.ok) return null;
 
@@ -1261,9 +1536,23 @@ export class EmojiService {
   // ───────────────────────── 收藏表情（在线） ─────────────────────────
 
   /**
+   * 从服务端拉收藏表情 id 列表及业务目录 `bid`（Faceroam.OpReq opType=1）。
+   */
+  async fetchOnlineFavoriteList(): Promise<{ ids: string[]; bid: string }> {
+    const { nt, resolvePid } = this.requireOnline();
+    const pid = resolvePid();
+    const meta = await FetchCustomFaceListWithMeta.invoke(nt, pid, {
+      selfUin: this.session.context.uin,
+    });
+    if (resolvePid() !== pid) throw new Error('QQ 运行时已改变，请重新读取收藏');
+    // 线序与 QQ 数据库升序／面板顺序相反；只在服务层转换，协议保留原始回包。
+    return { ids: [...meta.faceIds].reverse(), bid: meta.bid };
+  }
+
+  /**
    * 从服务端拉收藏表情 id 列表（Faceroam.OpReq opType=1）。
    *
-   * 与 {@link listFavoriteEmojis} 的区别：后者读本地 `emoji.db`（毫秒级、离线可用，
+   * 与 {@link listFavoriteEmojis} 的区别：后者读本地缓存（毫秒级、离线可用，
    * 但可能与服务端不同步）；这条是权威列表，写操作前先用它拿 emojiId。
    */
   async fetchOnlineFavoriteIds(): Promise<string[]> {
@@ -1273,8 +1562,55 @@ export class EmojiService {
       selfUin: this.session.context.uin,
     });
     if (resolvePid() !== pid) throw new Error('QQ 运行时已改变，请重新读取收藏');
-    // 线序与 QQ 数据库升序／面板顺序相反；只在服务层转换，协议保留原始回包。
     return [...ids].reverse();
+  }
+
+  /**
+   * 完整在线刷新收藏表情（Faceroam 列表 + `bid` + 0x902E 备注），并把结果持久化到
+   * WeQ 账号缓存目录。本地尚未落盘的条目返回 `favorite-remote` 寻址，按需从 QQ CDN 拉取。
+   */
+  async fetchOnlineFavoriteCatalog(): Promise<OnlineFavoriteItem[]> {
+    const [{ ids, bid }, local] = await Promise.all([
+      this.fetchOnlineFavoriteList(),
+      this.listFavoriteEmojis(),
+    ]);
+    const refs = ids.map(parseCustomFaceId);
+    const details = await this.fetchOnlineFavoriteDetails(refs);
+    const descById = new Map(details.map((entry) => [entry.emojiId, entry.desc]));
+    const localByHash = new Map(local.map((item) => [item.hash.toLowerCase(), item]));
+
+    const catalogEntries: CachedOnlineFavorite[] = [];
+    const output: OnlineFavoriteItem[] = refs.map(({ emojiId, md5 }, index) => {
+      const lowerMd5 = md5.toLowerCase();
+      const desc = descById.get(emojiId) ?? '';
+      const existing = localByHash.get(lowerMd5) ?? null;
+      const derivedUrl = bid ? customFaceRemoteUrl(emojiId, bid) : null;
+      const remoteUrl = derivedUrl ?? favoriteEmojiOriginalUrl(existing?.remoteUrl ?? '') ?? '';
+      catalogEntries.push({ emojiId, md5: lowerMd5, desc, bid, remoteUrl });
+
+      const resolvedLocal =
+        existing ??
+        (this.favoriteCache.enabled && remoteUrl
+          ? this.remoteFavoriteItem(emojiId, lowerMd5, remoteUrl)
+          : null);
+      return {
+        emojiId,
+        position: index + 1,
+        desc,
+        local: resolvedLocal,
+      };
+    });
+
+    this.onlineFavoriteCatalog = catalogEntries;
+    try {
+      this.favoriteCache.writeCatalog(catalogEntries);
+    } catch (error) {
+      this.logger.warn('failed to write online favorite emoji catalog cache', {
+        event: 'favorite-emoji-catalog-write-failed',
+        ...logErrorContext(error),
+      });
+    }
+    return output;
   }
 
   /** 拉取收藏表情的备注（Faceroam 列表 + 0x902E 详情两步合并）。 */
@@ -1312,10 +1648,20 @@ export class EmojiService {
       selfUin: this.session.context.uin,
       emojiId,
     });
+    if (this.onlineFavoriteCatalog) {
+      this.onlineFavoriteCatalog = this.onlineFavoriteCatalog.filter(
+        (entry) => entry.emojiId !== emojiId,
+      );
+    }
     try {
+      this.favoriteCache.removeFromCatalog(emojiId);
       await this.favoriteCache.remove(parseCustomFaceId(emojiId).md5);
     } catch (error) {
-      console.warn('收藏表情已删除，但 WeQ 原图缓存清理失败', error);
+      this.logger.warn('favorite emoji deleted online but local cache cleanup failed', {
+        event: 'favorite-emoji-cache-cleanup-failed',
+        emojiId,
+        ...logErrorContext(error),
+      });
     }
   }
 
@@ -1326,6 +1672,16 @@ export class EmojiService {
       ...parseCustomFaceId(emojiId),
       desc,
     });
+    const current = this.onlineFavoriteCatalog ?? this.favoriteCache.readCatalog();
+    if (current) {
+      const next = current.map((entry) => (entry.emojiId === emojiId ? { ...entry, desc } : entry));
+      this.onlineFavoriteCatalog = next;
+      try {
+        this.favoriteCache.writeCatalog(next);
+      } catch {
+        /* 缓存同步失败不影响已提交的在线修改 */
+      }
+    }
   }
 
   /**
@@ -1344,13 +1700,26 @@ export class EmojiService {
       await OrderCustomFace.invoke(nt, pid, { emojiId: target.emojiId, position: 1 });
       current();
       beforeSend?.();
+      const catalog = this.onlineFavoriteCatalog ?? this.favoriteCache.readCatalog();
+      if (catalog) {
+        const moved = catalog.find((entry) => entry.emojiId === emojiId);
+        if (moved) {
+          const next = [moved, ...catalog.filter((entry) => entry.emojiId !== emojiId)];
+          this.onlineFavoriteCatalog = next;
+          try {
+            this.favoriteCache.writeCatalog(next);
+          } catch {
+            /* 缓存同步失败不影响已提交的在线置顶 */
+          }
+        }
+      }
       return true;
     });
   }
 
   /**
    * 添加一张收藏表情（BDHExpressionRoam 申请 + highway 上传）。
-   * 返回服务端可用的 emojiId。
+   * 返回服务端可用的 emojiId，并同步更新原图缓存与已存在的在线目录快照。
    */
   async addFavorite(
     imageBytes: Uint8Array,
@@ -1367,7 +1736,46 @@ export class EmojiService {
     const emojiId = await AddCustomFace.invoke(nt, resolvePid(), params);
     beforeSend?.();
     await this.rememberFavorite(imageBytes);
+    this.prependFavoriteCatalogEntry(emojiId, imageBytes);
     return emojiId;
+  }
+
+  private prependFavoriteCatalogEntry(emojiId: string, imageBytes: Uint8Array): void {
+    const existing = this.onlineFavoriteCatalog ?? this.favoriteCache.readCatalog();
+    if (!existing) return;
+    let md5: string;
+    try {
+      md5 = parseCustomFaceId(emojiId).md5.toLowerCase();
+    } catch {
+      md5 = createHash('md5').update(imageBytes).digest('hex');
+    }
+    const existingEntry = existing.find(
+      (entry) => entry.emojiId === emojiId || entry.md5.toLowerCase() === md5,
+    );
+    const bid = existingEntry?.bid || existing.find((entry) => entry.bid)?.bid || '';
+    const derivedUrl = bid ? customFaceRemoteUrl(emojiId, bid) : null;
+    const remoteUrl = derivedUrl ?? existingEntry?.remoteUrl ?? '';
+    const added: CachedOnlineFavorite = {
+      emojiId,
+      md5,
+      desc: existingEntry?.desc ?? '',
+      bid,
+      remoteUrl,
+    };
+    const next = [
+      added,
+      ...existing.filter((entry) => entry.emojiId !== emojiId && entry.md5.toLowerCase() !== md5),
+    ];
+    this.onlineFavoriteCatalog = next;
+    try {
+      this.favoriteCache.writeCatalog(next);
+    } catch (error) {
+      this.logger.warn('failed to update favorite emoji catalog after add', {
+        event: 'favorite-emoji-catalog-add-failed',
+        emojiId,
+        ...logErrorContext(error),
+      });
+    }
   }
 }
 

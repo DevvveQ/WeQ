@@ -730,3 +730,228 @@ it('批量在线状态：prime 命中冷却或熔断静默降级，显式 refres
     pid: 42,
   });
 });
+
+it('同轮上线合并预热，手动刷新仍可用，复用 PID 时拒收旧轮迟到结果', async () => {
+  let generation = 1;
+  const reply = (uid: string) =>
+    Buffer.from(
+      encode(GetContactOnlineStatusList.respSchema, {
+        uid: 'u_self',
+        entries: [{ uid, status: 10, statusText: '在线' }],
+      }),
+    );
+  const sendOidbPacket = vi.fn(async () => reply('u_first'));
+  const service = new OnlineStatusService(
+    { misc: { getUserOnlineStatus: async () => null } },
+    { nt: { sendOidbPacket, sendPacket: vi.fn() }, resolvePid: () => 1 },
+    { uid: 'u_self', uin: '10001', isOnline: () => true, generation: () => generation },
+  );
+  await service.primeOnlineStatusList();
+  await service.primeOnlineStatusList();
+  expect(sendOidbPacket).toHaveBeenCalledTimes(1);
+  const late = Promise.withResolvers<Buffer<ArrayBuffer>>();
+  sendOidbPacket.mockImplementationOnce(() => late.promise);
+  const refresh = service.refreshOnlineStatusList();
+  generation++;
+  expect((await service.getOnlineStatusOverview()).source).toBe('database');
+  sendOidbPacket.mockResolvedValueOnce(reply('u_new'));
+  await service.primeOnlineStatusList();
+  late.resolve(reply('u_old'));
+  await expect(refresh).rejects.toThrow('丢弃');
+  expect(sendOidbPacket).toHaveBeenCalledTimes(3);
+  expect((await service.getOnlineStatusOverview()).entries.map((item) => item.uid)).toEqual([
+    'u_new',
+  ]);
+});
+
+it('自定义状态补查受限后尊重 Retry-After，同账号换一个好友也不重试', async () => {
+  const sendOidbPacket = vi
+    .fn()
+    .mockRejectedValueOnce({ kind: 'rate-limit', retryAfterMs: 120000 })
+    .mockResolvedValue(Buffer.from('0a06755f70656572100b50d00f720512036e6577', 'hex'));
+  const service = new OnlineStatusService(
+    {
+      misc: {
+        getUserOnlineStatus: async (uid) => ({
+          uid,
+          uin: '2',
+          type: 10,
+          subType: 2000,
+          statusName: '在线 -',
+        }),
+      },
+    },
+    { nt: { sendOidbPacket, sendPacket: vi.fn() }, resolvePid: () => 2 },
+    { uid: 'u_self', uin: '1', isOnline: () => true },
+  );
+  const now = vi.spyOn(Date, 'now').mockReturnValue(10_000);
+  try {
+    expect((await service.getOnlineStatus('u_other'))?.displayStatus).toBe('在线');
+    now.mockReturnValue(70_001);
+    expect((await service.getOnlineStatus('u_peer'))?.displayStatus).toBe('在线');
+    expect(sendOidbPacket).toHaveBeenCalledTimes(1);
+    now.mockReturnValue(130_002);
+    expect((await service.getOnlineStatus('u_peer'))?.displayStatus).toBe('在线 - new');
+    expect(sendOidbPacket).toHaveBeenCalledTimes(2);
+  } finally {
+    now.mockRestore();
+  }
+});
+
+it('本人状态的读回与缓存均绑定在线周期，即使进程号不变也丢弃旧结果', async () => {
+  let generation = 1;
+  const reply = Buffer.from('0a06755f73656c66101e', 'hex');
+  const sendOidbPacket = vi
+    .fn()
+    .mockImplementationOnce(async () => {
+      generation++;
+      return reply;
+    })
+    .mockResolvedValue(reply);
+  const local = vi.fn(async (uid: string) => ({
+    uid,
+    uin: '1',
+    type: 10,
+    subType: 0,
+    statusName: '',
+  }));
+  const service = new OnlineStatusService(
+    { misc: { getUserOnlineStatus: local } },
+    { nt: { sendOidbPacket, sendPacket: vi.fn() }, resolvePid: () => 2 },
+    { uid: 'u_self', uin: '1', isOnline: () => true, generation: () => generation },
+  );
+  expect(await service.confirmSelfStatus({ status: 30 })).toBe(false);
+  expect((await service.getOnlineStatus('u_self'))?.type).toBe(10);
+  expect(await service.confirmSelfStatus({ status: 30 })).toBe(true);
+  expect((await service.getOnlineStatus('u_self'))?.type).toBe(30);
+  generation++;
+  local.mockRejectedValueOnce(new Error('local offline'));
+  await expect(service.getOnlineStatus('u_self')).rejects.toThrow('local offline');
+  expect((await service.getOnlineStatus('u_self'))?.type).toBe(10);
+  expect(sendOidbPacket).toHaveBeenCalledTimes(2);
+});
+
+function optionalContactStatus(uin: string, statusName: string, generation = () => 1) {
+  return new OnlineStatusService(
+    {
+      misc: {
+        getUserOnlineStatus: async (uid) => ({
+          uid,
+          uin: '20002',
+          type: 10,
+          subType: 2000,
+          statusName,
+        }),
+      },
+    },
+    { nt: { sendOidbPacket: vi.fn(), sendPacket: vi.fn() }, resolvePid: () => 42 },
+    { uid: 'self-' + uin, uin, isOnline: () => true, generation },
+  );
+}
+
+it('联系人已有可用状态名时整页均不补查，保留本地正文', async () => {
+  const detail = vi.spyOn(GetContactOnlineStatus, 'invoke').mockResolvedValue(null);
+  try {
+    const service = optionalContactStatus('71001', '在线 - 读书');
+    const rows = await Promise.all(
+      Array.from({ length: 300 }, (_, i) => service.getOnlineStatus('friend-' + i)),
+    );
+    expect(rows.every((row) => row?.displayStatus === '在线 - 读书')).toBe(true);
+    expect(detail).not.toHaveBeenCalled();
+  } finally {
+    detail.mockRestore();
+  }
+});
+
+it('自定义状态复用同账号同轮新鲜的汇总正文，过期或重新上线后不复用', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+  let generation = 1;
+  const service = optionalContactStatus('71002', '在线 -', () => generation);
+  const list = vi.spyOn(GetContactOnlineStatusList, 'invoke').mockResolvedValue([
+    {
+      uid: 'friend',
+      status: 10,
+      sameScreenOnline: false,
+      customStatus: { text: '汇总文字', faceId: 0, faceType: 0 },
+    },
+  ]);
+  const detail = vi.spyOn(GetContactOnlineStatus, 'invoke').mockResolvedValue(null);
+  try {
+    await service.primeOnlineStatusList();
+    expect((await service.getOnlineStatus('friend'))?.customStatus?.text).toBe('汇总文字');
+    expect(detail).not.toHaveBeenCalled();
+    now.mockReturnValue(1_800_000_060_000);
+    await service.getOnlineStatus('friend');
+    expect(detail).toHaveBeenCalledOnce();
+    await service.refreshOnlineStatusList();
+    generation++;
+    await service.getOnlineStatus('friend');
+    expect(detail).toHaveBeenCalledTimes(2);
+  } finally {
+    now.mockRestore();
+    list.mockRestore();
+    detail.mockRestore();
+  }
+});
+
+it('账号内批量状态明确拒绝后单项补查也暂停，重建服务不提前恢复，其他账号独立', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+  const list = vi
+    .spyOn(GetContactOnlineStatusList, 'invoke')
+    .mockRejectedValue({ status: 429, retryAfterMs: 120_000 });
+  const detail = vi.spyOn(GetContactOnlineStatus, 'invoke').mockResolvedValue(null);
+  try {
+    const first = optionalContactStatus('71003', '在线 -');
+    await expect(first.primeOnlineStatusList()).rejects.toMatchObject({ status: 429 });
+    await first.getOnlineStatus('peer-1');
+    const reopened = optionalContactStatus('71003', '在线 -');
+    await reopened.getOnlineStatus('peer-2');
+    expect(detail).not.toHaveBeenCalled();
+    await optionalContactStatus('71004', '在线 -').getOnlineStatus('peer-2');
+    expect(detail).toHaveBeenCalledOnce();
+    now.mockReturnValue(1_800_000_119_999);
+    await reopened.getOnlineStatus('peer-3');
+    expect(detail).toHaveBeenCalledOnce();
+    now.mockReturnValue(1_800_000_120_000);
+    await reopened.getOnlineStatus('peer-3');
+    expect(detail).toHaveBeenCalledTimes(2);
+  } finally {
+    now.mockRestore();
+    list.mockRestore();
+    detail.mockRestore();
+  }
+});
+
+it('联系人等待正在读取的汇总，只使用同一目标且在线、有正文的自定义状态', async () => {
+  const batch =
+    Promise.withResolvers<Awaited<ReturnType<typeof GetContactOnlineStatusList.invoke>>>();
+  const list = vi.spyOn(GetContactOnlineStatusList, 'invoke').mockReturnValue(batch.promise);
+  const detail = vi.spyOn(GetContactOnlineStatus, 'invoke').mockResolvedValue(null);
+  const service = optionalContactStatus('71005', '在线 -');
+  const row = (uid: string, status: number, text: string) => ({
+    uid,
+    status,
+    sameScreenOnline: false,
+    customStatus: { text, faceType: 0, faceId: 0 },
+  });
+  try {
+    const pending = service.primeOnlineStatusList();
+    const hit = service.getOnlineStatus('friend');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(detail).not.toHaveBeenCalled();
+    batch.resolve([
+      row('friend', 10, '汇总'),
+      row('offline', 20, '旧文字'),
+      row('placeholder', 10, '\u200b\ufffc'),
+    ]);
+    await pending;
+    expect((await hit)?.customStatus?.text).toBe('汇总');
+    expect(detail).not.toHaveBeenCalled();
+    for (const uid of ['absent', 'offline', 'placeholder']) await service.getOnlineStatus(uid);
+    expect(detail.mock.calls.map((args) => args[2])).toEqual(['absent', 'offline', 'placeholder']);
+    expect(list).toHaveBeenCalledOnce();
+  } finally {
+    list.mockRestore();
+    detail.mockRestore();
+  }
+});

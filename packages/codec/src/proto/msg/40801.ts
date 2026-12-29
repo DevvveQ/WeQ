@@ -11,7 +11,7 @@ import { ProtoField, ScalarType } from '../../core';
 
 /** Bot metadata inside tag 52346 (paired with `from_appid = 3091` on live MsgPush). */
 export const MsgDressBotInfoWire = {
-  /** 1 = 第三方机器人，2 = QQ 官方 AI（小Q），与 `profile/21000.ts` 同号同义。 */
+  /** 1 = 第三方机器人，2 = AI 智能体（Adelie AI 机器人，含官方小Q），与 `profile/21000.ts` 同号同义。 */
   botType: ProtoField(29101, ScalarType.INT32, { optional: true }),
 };
 

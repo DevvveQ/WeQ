@@ -15,6 +15,11 @@ import {
   wrapNativeWithAutoCircuitBreaker,
 } from '../src/common/auto_online_circuit_breaker';
 import { WebCredentialProvider, type WebNative } from '../src/account/web/credential';
+import {
+  clearOptionalReadCooldown,
+  markOptionalReadAuthRefused,
+  OptionalReadCooldown,
+} from '../src/account/optional_online_read';
 import { AutoOnlineCooldownStore } from '../src/common/auto_online_cooldown';
 import {
   CredentialRepairRequiredError,
@@ -28,7 +33,10 @@ vi.mock('../src/account/online_ticket', () => ({
   fetchDownloadRkeys: tickets.rkeys,
   fetchClientKey: tickets.clientKey,
 }));
-vi.mock('../src/account/home_dress', () => ({ fetchHomeDress: tickets.dress }));
+vi.mock('../src/account/home_dress', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/account/home_dress')>()),
+  fetchHomeDress: tickets.dress,
+}));
 vi.mock('../src/account/user_config', () => ({
   rkeyExpiryMs: (key: { expiresAt: number }) => key.expiresAt,
   clientKeyExpiryMs: (key: { expiresAt: number }) => key.expiresAt,
@@ -42,9 +50,15 @@ function fixture(
   onWebSkeyReady?: () => Promise<void>,
   monitorOptions?: AccountMonitorOptions,
   webCredentialProvider?: WebCredentialProvider,
+  extra?: {
+    autoAttach?: boolean;
+    onHomeDress?: () => Promise<void>;
+    shouldTryPtLoginCredentials?: () => boolean;
+    onPtLoginSkeyReady?: (pid: number) => void | Promise<void>;
+  },
 ) {
   let pid: number | null = 42;
-  let enabled = true;
+  let enabled = extra?.autoAttach ?? true;
   let registered = false;
   const record = {
     uid: 'u_fixture',
@@ -129,12 +143,12 @@ function fixture(
     config as unknown as AccountConfigService,
     () => enabled,
     hook as AttachHook,
-    undefined,
+    extra?.onHomeDress,
     onCredentialsReady,
     undefined,
     onWebSkeyReady,
-    undefined,
-    undefined,
+    extra?.shouldTryPtLoginCredentials,
+    extra?.onPtLoginSkeyReady,
     webCredentialProvider,
     monitorOptions,
   );
@@ -1619,4 +1633,241 @@ describe('account monitor anti-risk startup hardening', () => {
       f.monitor.stop();
     }
   });
+});
+
+it('显式关闭自动装扮后取消稳定窗任务且不影响其他后台任务', async () => {
+  let enabled = true;
+  const f = fixture(true, undefined, undefined, {
+    autoHomeDress: () => enabled,
+    stabilityWindowMs: 25_000,
+  });
+  f.monitor.start();
+  try {
+    await vi.advanceTimersByTimeAsync(2000);
+    enabled = false;
+    f.monitor.cancelHomeDressRefresh();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(tickets.dress).not.toHaveBeenCalled();
+    expect(f.config.setHomeDress).not.toHaveBeenCalled();
+    expect(tickets.rkeys).toHaveBeenCalledOnce();
+  } finally {
+    f.monitor.stop();
+  }
+});
+
+it('关闭期间不写入迟到结果，重新打开不会对同一个进程重复发起装扮读取', async () => {
+  let enabled = true;
+  const f = fixture(true, undefined, undefined, { autoHomeDress: () => enabled });
+  const dress = deferred<object>();
+  tickets.dress.mockReturnValueOnce(dress.promise);
+  f.monitor.start();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tickets.dress).toHaveBeenCalledOnce();
+    enabled = false;
+    f.monitor.cancelHomeDressRefresh();
+    enabled = true;
+    dress.resolve({ widgetUrl: 'https://fixture.invalid/old' });
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(tickets.dress).toHaveBeenCalledOnce();
+    expect(f.config.setHomeDress).not.toHaveBeenCalled();
+  } finally {
+    f.monitor.stop();
+  }
+});
+
+it('默认关闭并在已在线状态开启自动装扮时，会补排本人装扮并触发更新回调', async () => {
+  let enabled = false;
+  const updated = vi.fn();
+  const f = fixture(true, undefined, undefined, {
+    autoHomeDress: () => enabled,
+    onHomeDressUpdated: updated,
+    stabilityWindowMs: 25_000,
+  });
+  f.monitor.start();
+  try {
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(tickets.dress).not.toHaveBeenCalled();
+
+    enabled = true;
+    f.monitor.autoHomeDressChanged(true);
+    await vi.advanceTimersByTimeAsync(24_999);
+    expect(tickets.dress).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(tickets.dress).toHaveBeenCalledTimes(1);
+    expect(f.config.setHomeDress).toHaveBeenCalledTimes(1);
+    expect(updated).toHaveBeenCalledTimes(1);
+  } finally {
+    f.monitor.stop();
+  }
+});
+
+it('手动 refreshHomeDressNow 不受自动开关与 7 天缓存限制，按 user 来源执行并合并并发', async () => {
+  const updated = vi.fn();
+  const synced = vi.fn(async () => {});
+  let observedOrigin: string | null = null;
+  const f = fixture(
+    true,
+    undefined,
+    undefined,
+    {
+      autoHomeDress: false,
+      onHomeDressUpdated: updated,
+    },
+    undefined,
+    { onHomeDress: synced },
+  );
+  f.record.homeDress = { widgetUrl: 'old', cardUrl: '', cardVideoUrl: '', screenUrl: '', tags: [] };
+  f.record.homeDressCheckedAt = Date.now() - 60_000;
+  const pending = deferred<object>();
+  tickets.dress.mockImplementationOnce(async () => {
+    observedOrigin = currentOnlineRequestOrigin();
+    return pending.promise;
+  });
+
+  f.monitor.start();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tickets.dress).not.toHaveBeenCalled();
+
+    const first = f.monitor.refreshHomeDressNow();
+    const second = f.monitor.refreshHomeDressNow();
+    expect(tickets.dress).toHaveBeenCalledTimes(1);
+    pending.resolve({
+      widgetUrl: 'https://fixture.invalid/new',
+      cardUrl: '',
+      cardVideoUrl: '',
+      screenUrl: '',
+      tags: [],
+    });
+    expect(await Promise.all([first, second])).toEqual([true, true]);
+    expect(observedOrigin).toBe('user');
+    expect(f.config.setHomeDress).toHaveBeenCalledTimes(1);
+    expect(updated).toHaveBeenCalledTimes(1);
+    expect(synced).toHaveBeenCalledTimes(1);
+  } finally {
+    f.monitor.stop();
+  }
+});
+
+it('低档位开启 pt_login 与自动装扮时，会在 pt_login 就绪后补拉本人装扮', async () => {
+  const ptReady = vi.fn(async () => {});
+  const f = fixture(false, undefined, undefined, { autoHomeDress: true }, undefined, {
+    autoAttach: false,
+    shouldTryPtLoginCredentials: () => true,
+    onPtLoginSkeyReady: ptReady,
+  });
+  f.monitor.start();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ptReady).toHaveBeenCalledWith(42);
+    expect(tickets.dress).toHaveBeenCalledTimes(1);
+    expect(f.config.setHomeDress).toHaveBeenCalledTimes(1);
+  } finally {
+    f.monitor.stop();
+  }
+});
+
+it('手动刷新在 stop/重启后清掉挂起的 inflight，并在中途收回在线权限时丢弃迟到写回', async () => {
+  const f = fixture(true, undefined, undefined, { autoHomeDress: false });
+  const firstPending = deferred<object>();
+  const secondPending = deferred<object>();
+  tickets.dress
+    .mockReturnValueOnce(firstPending.promise)
+    .mockReturnValueOnce(secondPending.promise);
+
+  f.monitor.start();
+  await vi.advanceTimersByTimeAsync(0);
+  const staleCall = f.monitor.refreshHomeDressNow();
+  expect(tickets.dress).toHaveBeenCalledTimes(1);
+
+  f.monitor.stop();
+  f.monitor.start();
+  await vi.advanceTimersByTimeAsync(0);
+  const freshCall = f.monitor.refreshHomeDressNow();
+  expect(tickets.dress).toHaveBeenCalledTimes(2);
+
+  firstPending.resolve({
+    widgetUrl: 'https://fixture.invalid/stale',
+    cardUrl: '',
+    cardVideoUrl: '',
+    screenUrl: '',
+    tags: [],
+  });
+  secondPending.resolve({
+    widgetUrl: 'https://fixture.invalid/fresh',
+    cardUrl: '',
+    cardVideoUrl: '',
+    screenUrl: '',
+    tags: [],
+  });
+  expect(await staleCall).toBe(false);
+  expect(await freshCall).toBe(true);
+  expect(f.record.homeDress?.widgetUrl).toBe('https://fixture.invalid/fresh');
+  f.monitor.stop();
+
+  // 中途收回在线权限（仅 seed 场景）时丢弃迟到结果
+  let ptEnabled = true;
+  const f2 = fixture(false, undefined, undefined, { autoHomeDress: false }, undefined, {
+    autoAttach: false,
+    shouldTryPtLoginCredentials: () => ptEnabled,
+  });
+  f2.setPid(null);
+  f2.record.qqOnline = false;
+  f2.record.qqPid = null;
+  Object.assign(f2.record, { loginPskey: { 'vip.qq.com': 'seed-token' } });
+  const seedPending = deferred<object>();
+  tickets.dress.mockReturnValueOnce(seedPending.promise);
+  f2.monitor.start();
+  try {
+    const call = f2.monitor.refreshHomeDressNow();
+    ptEnabled = false;
+    seedPending.resolve({
+      widgetUrl: 'https://fixture.invalid/revoked',
+      cardUrl: '',
+      cardVideoUrl: '',
+      screenUrl: '',
+      tags: [],
+    });
+    expect(await call).toBe(false);
+    expect(f2.config.setHomeDress).not.toHaveBeenCalled();
+  } finally {
+    f2.monitor.stop();
+  }
+});
+
+it('monitor stop 与 QQ PID 重连会按账号清理可选在线读取冷却且不误伤其他账号', async () => {
+  clearOptionalReadCooldown();
+  const f = fixture(true);
+  const selfCooldown = new OptionalReadCooldown('12345', 'web');
+  const otherCooldown = new OptionalReadCooldown('20002', 'web');
+  const now = Date.now();
+  selfCooldown.record(markOptionalReadAuthRefused(new Error('refused')), true, now);
+  otherCooldown.record(markOptionalReadAuthRefused(new Error('refused')), true, now);
+  expect(selfCooldown.until(now + 1000)).toBeGreaterThan(now);
+  expect(otherCooldown.until(now + 1000)).toBeGreaterThan(now);
+
+  f.monitor.start();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    // 附着在线 PID 时清理当前账号冷却，其他账号保持不变
+    expect(selfCooldown.until(Date.now())).toBe(0);
+    expect(otherCooldown.until(Date.now())).toBeGreaterThan(0);
+
+    // 再次进入冷却后，PID 切换应清理冷却
+    selfCooldown.record(markOptionalReadAuthRefused(new Error('refused')), true, Date.now());
+    expect(selfCooldown.until(Date.now())).toBeGreaterThan(0);
+    f.setPid(99);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(selfCooldown.until(Date.now())).toBe(0);
+
+    // 再次进入冷却后，stop() 应立即清理冷却
+    selfCooldown.record(markOptionalReadAuthRefused(new Error('refused')), true, Date.now());
+    expect(selfCooldown.until(Date.now())).toBeGreaterThan(0);
+  } finally {
+    f.monitor.stop();
+  }
+  expect(selfCooldown.until(Date.now())).toBe(0);
+  expect(otherCooldown.until(Date.now())).toBeGreaterThan(0);
+  clearOptionalReadCooldown();
 });

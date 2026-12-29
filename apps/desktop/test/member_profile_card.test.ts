@@ -21,7 +21,9 @@ const preferences = vi.hoisted(() => ({
   uid: false,
   occupation: false,
   memberDetails: null as Record<string, unknown> | null,
-  joinMethod: vi.fn(async () => 'invite'),
+  joinMethod: vi.fn(async (_input: unknown, _options: { signal: AbortSignal }) => 'invite'),
+  cancelRead: vi.fn(async () => true),
+  invitations: vi.fn(),
   sportsData: undefined as { targetUin: string; steps: number; wording: string } | undefined,
   visible: {} as Partial<Record<ContactCardContent, boolean>>,
   order: undefined as ContactCardField[] | undefined,
@@ -31,11 +33,15 @@ const preferences = vi.hoisted(() => ({
 vi.mock('@renderer/trpc/client', () => ({
   client: {
     account: {
+      cancelMessageRead: { mutate: preferences.cancelRead },
+      getGroupMemberInvitations: { query: preferences.invitations },
       getProfile: { query: async () => null },
       qqActions: {
         qzoneSpaceProfile: { query: async () => ({ name: '', description: '', personal: {} }) },
       },
-      qqWrite: { memberJoinMethod: { query: preferences.joinMethod } },
+      qqWrite: {
+        memberJoinMethod: { query: preferences.joinMethod },
+      },
       getProfileByUin: { query: vi.fn(async () => null) },
       getCardDisplayNames: {
         query: vi.fn(async () => {
@@ -170,7 +176,8 @@ vi.mock('@renderer/components/qq-actions/FriendClue', () => ({
   FriendClue: ({ uid }: { uid: string }) => createElement('div', { 'data-friend-clue': uid }),
 }));
 vi.mock('@renderer/components/QQGroupMemberControls', () => ({
-  QQGroupMemberControls: () => createElement('div', { 'data-member-editor': true }),
+  QQGroupMemberControls: ({ titleHint }: { titleHint?: string }) =>
+    createElement('div', { 'data-member-editor': true }, titleHint),
 }));
 
 import { MemberProfileCard } from '@renderer/components/MemberProfileCard';
@@ -777,6 +784,37 @@ describe('群成员资料卡浮层', () => {
     expect(names).not.toHaveBeenCalled();
     expect(layer().querySelector('[aria-label="合成共同群跳转"]')).toBeNull();
   });
+  it('同一 UID 的资料或新名册号码冲突不能更换资料卡身份、名片和等级', async () => {
+    preferences.visible = { groupLevel: true, groupNickname: true, remark: true };
+    const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    query.setQueryData(['contact-profile', '10001', 'source', MEMBER.id], {
+      uid: MEMBER.id,
+      uin: '99999',
+      remark: '异号备注',
+      nick: '异号昵称',
+      isBot: true,
+    });
+    preferences.memberDetails = {
+      uid: MEMBER.id,
+      uin: '99999',
+      card: '异号名片',
+      memberLevel: 57,
+      globalGroupPoint: 13579,
+    };
+    await mountCard(
+      () => {},
+      undefined,
+      { ...MEMBER, card: '群内名片', memberLevel: 21 } as User,
+      '20001',
+      null,
+      query,
+    );
+    expect(layer().textContent).toContain('群内名片');
+    expect(layer().querySelector('[data-member-editor]')).toBeNull();
+    expect(layer().textContent).toContain('Lv.21');
+    expect(layer().textContent).toContain('10001');
+    expect(layer().textContent).not.toMatch(/异号|99999|Lv\.57|13579/);
+  });
   it('群内未返回或无效时间不展示 epoch 与 Invalid Date 占位', async () => {
     await mountCard(
       () => {},
@@ -789,12 +827,103 @@ describe('群成员资料卡浮层', () => {
     expect(layer().textContent).not.toContain('入群时间');
     expect(layer().textContent).not.toContain('最后群发言');
   });
+  it('群内等级与荣誉分开呈现，原群魅力和积分都为零时隐藏，不将昵称回落当作备注，永久头衔无到期提示', async () => {
+    preferences.visible = { groupLevel: true, groupNickname: true, groupTitle: true, remark: true };
+    preferences.memberDetails = {
+      uid: MEMBER.id,
+      uin: MEMBER.identityValue,
+      card: '欢迎小组',
+      nick: '小明',
+      autoRemark: ' 小明 ',
+      memberLevel: 31,
+      globalGroupLevel: 0,
+      globalGroupPoint: 0,
+      honorIds: [1, 2, 1, 98],
+      customTitle: '志愿者',
+      specialTitleExpireTime: 0xffffffff,
+    };
+    await mountCard(() => {}, undefined, { ...MEMBER, levelName: 'Lv31' } as User, '20001');
+    const body = layer().textContent;
+    expect(body).toContain('群内等级Lv.31');
+    expect(body).not.toContain('Lv.31 Lv31');
+    expect(body).not.toContain('原群魅力Lv.0');
+    expect(body).not.toContain('原群魅力积分0');
+    expect(body).toContain('群荣誉龙王群聊之火群荣誉 #98');
+    expect(body).not.toContain('名称快照');
+    expect(body).not.toContain('有效至');
+  });
+  it.each(['Ａｌｅｘ', 'u_fixture', '10001', '活动组'])(
+    '昵称、标识或群昵称回落 %s 不另作快照',
+    async (autoRemark) => {
+      preferences.visible = { groupNickname: true, remark: true };
+      preferences.memberDetails = {
+        uid: MEMBER.id,
+        uin: MEMBER.identityValue,
+        nick: 'Alex',
+        card: '活动组',
+        autoRemark,
+      };
+      await mountCard(() => {}, undefined, MEMBER, '20001');
+      expect(layer().textContent).not.toContain('名称快照');
+    },
+  );
+  it('未确认的不同备注只标为快照，有限头衔显示期限，缺失的全局信息不补零', async () => {
+    preferences.visible = { groupLevel: true, groupNickname: true, groupTitle: true, remark: true };
+    preferences.memberDetails = {
+      uid: MEMBER.id,
+      uin: MEMBER.identityValue,
+      card: '当前群昵称',
+      nick: '小明',
+      autoRemark: '老同学',
+      customTitle: '志愿者',
+      specialTitleExpireTime: 1893427200,
+    };
+    await mountCard(() => {}, undefined, MEMBER, '20001');
+    const body = layer().textContent;
+    expect(body).toContain('名称快照老同学当时的昵称或备注');
+    expect(body).toContain('有效至');
+    expect(body).not.toContain('原群魅力');
+    expect(body).not.toContain('原群魅力积分');
+  });
+  it('邀请关系独立遵循资料字段开关，隐藏邀请时即使入群时间可见也不额外读取', async () => {
+    preferences.visible = { joinedAt: true, groupInvitations: false };
+    preferences.memberDetails = { uid: MEMBER.id, uin: MEMBER.identityValue, joinTime: 0 };
+    await mountCard(() => {}, undefined, MEMBER, '20001');
+    expect(preferences.invitations).not.toHaveBeenCalled();
+    expect(layer().textContent).not.toContain('邀请关系');
+  });
   it('隐藏入群时间时不读取进群方式', async () => {
     preferences.visible = { joinedAt: false, groupLevel: true };
     preferences.memberDetails = { uid: MEMBER.id, joinTime: 1725120000, memberLevel: 8 };
     await mountCard(() => {}, undefined, MEMBER, '20001');
     expect(layer().textContent).toContain('Lv.8');
     expect(preferences.joinMethod).not.toHaveBeenCalled();
+  });
+  it('两个资料卡共享一次入群方式查询，最后一个关闭才通知主进程停止读取', async () => {
+    preferences.visible = { joinedAt: true, groupLevel: true };
+    preferences.memberDetails = { uid: MEMBER.id, joinTime: 1725120000, memberLevel: 8 };
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    preferences.joinMethod.mockImplementationOnce(
+      (_input, { signal }) =>
+        new Promise((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        }),
+    );
+    for (let i = 0; i < 2; i++) await mountCard(() => {}, undefined, MEMBER, '20001', null, cache);
+    expect(preferences.joinMethod).toHaveBeenCalledOnce();
+    const [input, { signal }] = preferences.joinMethod.mock.calls[0]!;
+    await act(async () => roots.pop()!.unmount());
+    expect(signal.aborted).toBe(false);
+    expect(preferences.cancelRead).not.toHaveBeenCalled();
+    await act(async () => roots.pop()!.unmount());
+    expect(signal.aborted).toBe(true);
+    expect(preferences.cancelRead).toHaveBeenCalledOnce();
+    expect(preferences.cancelRead).toHaveBeenCalledWith({
+      expectedAccountUin: '10001',
+      expectedAccountConfigId: 'source',
+      readWindow: (input as { readWindow: unknown }).readWindow,
+    });
+    cache.clear();
   });
   it('查询进群方式时先展示基础资料，同次入群复用结果，重新入群后补查', async () => {
     preferences.visible = { joinedAt: true, groupLevel: true };
@@ -863,13 +992,17 @@ describe('群成员资料卡浮层', () => {
       (node) => node.textContent,
     );
     expect(labels).toContain('入群时间');
-    expect(preferences.joinMethod).toHaveBeenCalledWith({
-      expectedAccountUin: '10001',
-      expectedAccountConfigId: 'source',
-      groupId: 20001,
-      uid: MEMBER.id,
-      joinTime: 1725120000,
-    });
+    expect(preferences.joinMethod).toHaveBeenCalledWith(
+      {
+        expectedAccountUin: '10001',
+        expectedAccountConfigId: 'source',
+        groupId: 20001,
+        uid: MEMBER.id,
+        joinTime: 1725120000,
+        readWindow: { owner: expect.any(String), generation: expect.any(Number) },
+      },
+      { signal: expect.anything() },
+    );
     expect(section.textContent).toContain('受邀入群');
     expect(section.textContent).toContain('Lv.8');
     expect(labels.slice(-2)).toEqual(['最后群发言', '禁言截止']);

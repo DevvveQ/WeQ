@@ -1,6 +1,6 @@
 {
   "name": "@weq/service",
-  "version": "2.8.13",
+  "version": "2.8.14",
   "private": true,
   "type": "module",
   "exports": {
@@ -30,6 +30,7 @@
     "./shared-preferences": "./src/common/shared_preferences.ts",
     "./console-output": "./src/common/console_output.ts",
     "./contact-card": "./src/common/contact_card.ts",
+    "./contact-metric-meta": "./src/common/contact_metric_meta.ts",
     "./client-preferences": "./src/common/client_preferences.ts",
     "./live-message": "./src/common/live_message.ts",
     "./client-state": "./src/bootstrap/client_state.ts",
@@ -41,7 +42,11 @@
     "./conversation-calendar": "./src/account/conversation_calendar.ts",
     "./conversation-calendar-store": "./src/account/conversation_calendar_store.ts",
     "./message-plain-text": "./src/common/message_plain_text.ts",
+    "./bot-markdown": "./src/common/bot_markdown.ts",
     "./gray-tip-text": "./src/common/gray_tip_text.ts",
+    "./gray-tip-link": "./src/common/gray_tip_link.ts",
+    "./location-ark": "./src/common/location_ark.ts",
+    "./media-match": "./src/common/media_match.ts",
     "./message-filter": "./src/account/message_filter.ts",
     "./file-image": "./src/account/file_image.ts",
     "./text-links": "./src/common/text_links.ts",

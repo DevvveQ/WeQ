@@ -3,6 +3,7 @@ import { client } from '../trpc/client';
 import {
   accountBinding,
   currentAccountScope,
+  subscribeAccountRecords,
   useClientPreferences,
   rememberClientRetry,
   forgetClientRetry,
@@ -135,12 +136,12 @@ export function useSharedAssistantDraft(
     const update = () => void refresh().catch(() => {});
     update();
     window.addEventListener('weq-shared-drafts', update);
-    window.addEventListener('weq-shared-account-state', update);
+    const stopAccount = subscribeAccountRecords(update);
     return () => {
       active = false;
       void save.current();
       window.removeEventListener('weq-shared-drafts', update);
-      window.removeEventListener('weq-shared-account-state', update);
+      stopAccount();
     };
   }, [key, enabled, setInput]);
   useEffect(() => {

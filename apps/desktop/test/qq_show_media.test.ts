@@ -25,7 +25,20 @@ it('固定图片 URL 超过设置有效期后强制刷新，版本号不传到 C
   const result = await handleMediaRequest(new Request(bridge));
   expect(await result.text()).toBe('fresh');
   expect(mock.get).toHaveBeenCalledWith(src, 'qqshow', 0);
-  expect(result.headers.get('Cache-Control')).toBe('no-cache');
+  expect(result.headers.get('Cache-Control')).toBe('private, no-cache');
+  const etag = result.headers.get('ETag');
+  expect(etag).toBeTruthy();
+
+  mock.cachedAt.mockResolvedValue(Date.now() - 60_000);
+  mock.getLocal.mockResolvedValue({ data: Buffer.from('fresh'), contentType: 'image/png' });
+  const notModified = await handleMediaRequest(
+    new Request(bridge, { headers: { 'if-none-match': etag! } }),
+  );
+  expect(notModified.status).toBe(304);
+  const head = await handleMediaRequest(new Request(bridge, { method: 'HEAD' }));
+  expect(head.status).toBe(200);
+  expect(head.headers.get('Content-Length')).toBe('5');
+  expect(await head.text()).toBe('');
 });
 
 it('有效期内只读本地图片，不发网络请求', async () => {

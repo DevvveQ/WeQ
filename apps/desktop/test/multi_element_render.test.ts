@@ -388,6 +388,53 @@ describe('QqMessageContent 多元素混排渲染', () => {
     expect(preservedOrder.indexOf('原始前置按钮')).toBeLessThan(
       preservedOrder.indexOf('原始后置正文'),
     );
+
+    const adelieStreaming = renderElements([
+      {
+        type: 'actionBar',
+        data: { rows: [[{ label: '点赞' }, { label: '点踩' }]] },
+      },
+      { type: 'markdown', data: { markdownContent: '（歪着头', markdownTextSummary: '' } },
+      { type: 'text', data: { textContent: '\n' } },
+      { type: 'text', data: { textContent: '（歪着头' } },
+      {
+        type: 'markdown',
+        data: { markdownContent: '，眨眨眼）我都可以是你的好朋友呀w（', markdownTextSummary: '' },
+      },
+      { type: 'markdown', data: { markdownContent: '露出', markdownTextSummary: '' } },
+      { type: 'markdown', data: { markdownContent: '一个', markdownTextSummary: '' } },
+      { type: 'markdown', data: { markdownContent: '灿烂的笑容）', markdownTextSummary: '' } },
+      { type: 'text', data: { textContent: '' } },
+    ]);
+    expect(adelieStreaming).toContain(
+      '（歪着头，眨眨眼）我都可以是你的好朋友呀w（露出一个灿烂的笑容）',
+    );
+    expect(adelieStreaming.match(/（歪着头/g)).toHaveLength(1);
+    expect(adelieStreaming.match(/class="qq-md /g)).toHaveLength(1);
+
+    const replyToAdelie = renderElements([
+      {
+        type: 'reply',
+        data: {
+          origSenderName: '棉花糖糖糖',
+          origMsgSeq: '30',
+          origElements: [
+            { type: 'actionBar', data: { rows: [[{ label: '点赞' }]] } },
+            { type: 'markdown', data: { markdownContent: '蔗蓝是网', markdownTextSummary: '' } },
+            { type: 'text', data: { textContent: '\n' } },
+            { type: 'text', data: { textContent: '蔗蓝是网' } },
+            {
+              type: 'markdown',
+              data: { markdownContent: '名啦，我们喜欢用这样的名字呢喵~', markdownTextSummary: '' },
+            },
+          ],
+        },
+      },
+      { type: 'text', data: { textContent: '原来如此' } },
+    ]);
+    expect(replyToAdelie).toContain('蔗蓝是网名啦，我们喜欢用这样的名字呢喵~');
+    expect(replyToAdelie.match(/蔗蓝是网/g)).toHaveLength(1);
+    expect(replyToAdelie).not.toContain('引用消息');
   });
 
   it('卡片两侧各剥离一个相邻换行，不把图片跨卡片合并', () => {

@@ -9,9 +9,16 @@ import type { StartupBackupProbe } from '../static_account_identity_migration';
 import { initTRPC, TRPCError } from '@trpc/server';
 import { isObservable, observable } from '@trpc/server/observable';
 import superjson from 'superjson';
+import { WebAccessError } from '@weqbot/protocol/web';
 import { networkScope } from '@weq/service/network-scope';
 import { transferRestricted } from '@weq/service/transfer-policy';
-import { withHost, logRequest, type HostBridge } from '@weq/service';
+import {
+  CollectionCloudError,
+  withHost,
+  logRequest,
+  type CollectionCloudErrorCode,
+  type HostBridge,
+} from '@weq/service';
 import { maintenanceProcedures, runtimeMaintenance } from '../runtime_maintenance';
 import { pickedBrowserFiles } from '../browser_files';
 import { type AccountRuntime, currentAccountRuntime } from '../context/account_runtime';
@@ -24,6 +31,13 @@ import {
   webProcedureUnavailable,
 } from '../../shared/remote_capabilities';
 
+export interface CollectionCloudErrorWire {
+  code: CollectionCloudErrorCode;
+  cloudUnavailable: boolean;
+  retryAfterMs?: number;
+  upstreamCode?: number;
+}
+
 export interface RpcContext {
   startupProbe?: StartupBackupProbe;
   networkClientId?: string;
@@ -31,10 +45,35 @@ export interface RpcContext {
   host?: HostBridge;
   accountRuntime?: AccountRuntime;
   sendOrigin?: MessageSendOrigin;
+  /** 请求级取消信号（HTTP 连接关闭或 Electron WebContents 销毁/导航时中止）。 */
+  signal?: AbortSignal;
 }
 
 const t = initTRPC.context<RpcContext>().create({
   transformer: superjson,
+  errorFormatter({ shape, error }) {
+    const cloudCause = error.cause instanceof CollectionCloudError ? error.cause : null;
+    return {
+      ...shape,
+      data: {
+        ...shape.data,
+        ...(cloudCause
+          ? {
+              collectionCloudError: {
+                code: cloudCause.code,
+                cloudUnavailable: cloudCause.cloudUnavailable,
+                ...(cloudCause.retryAfterMs !== undefined
+                  ? { retryAfterMs: cloudCause.retryAfterMs }
+                  : {}),
+                ...(cloudCause.upstreamCode !== undefined
+                  ? { upstreamCode: cloudCause.upstreamCode }
+                  : {}),
+              } satisfies CollectionCloudErrorWire,
+            }
+          : {}),
+      },
+    };
+  },
 });
 
 export const router = t.router;
@@ -48,8 +87,27 @@ const accountWindowOnly = new Set([
   'bootstrap.clearAutoEnter',
   'bootstrap.applyBackupLive',
 ]);
+
+function isMaintenanceExempt(path: string): boolean {
+  return (
+    maintenanceProcedures.has(path) || maintenanceProcedures.has(path.split('.').at(-1) ?? path)
+  );
+}
+
 export const procedure = t.procedure.use(({ ctx, next, path, type, rawInput }) => {
   const runtime = ctx.accountRuntime ?? currentAccountRuntime();
+  const sendOrigin = ctx.sendOrigin ?? currentSendOrigin();
+  const scopeConfig = () => ({
+    clientId: ctx.networkClientId,
+    restricted: transferRestricted(ctx.networkClientId),
+    intent: (type === 'mutation' ? 'interactive' : 'prefetch') as 'interactive' | 'prefetch',
+  });
+  const runInScope = <T>(fn: () => T): T =>
+    withSendOrigin(sendOrigin, () =>
+      networkScope.run(scopeConfig(), () => (ctx.host ? withHost(ctx.host, fn) : fn())),
+    );
+  const requestSignal = ctx.signal ?? new AbortController().signal;
+
   return runtime.run(async () => {
     const result = await logRequest(
       'trpc',
@@ -68,22 +126,27 @@ export const procedure = t.procedure.use(({ ctx, next, path, type, rawInput }) =
         } else if (ctx.authorize && webProcedureUnavailable(path, rawInput)) {
           throw new TRPCError({ code: 'FORBIDDEN', message: LOCKOUT_UNSUPPORTED_MESSAGE });
         }
-        const invoke = () =>
-          withSendOrigin(ctx.sendOrigin ?? currentSendOrigin(), () =>
-            networkScope.run(
-              {
-                clientId: ctx.networkClientId,
-                restricted: transferRestricted(ctx.networkClientId),
-                intent: type === 'mutation' ? 'interactive' : 'prefetch',
-              },
-              () => (ctx.host ? withHost(ctx.host, () => next()) : next()),
-            ),
-          );
+        const invoke = async () => {
+          const outcome = await runInScope(() => next({ ctx: { ...ctx, signal: requestSignal } }));
+          if (
+            !outcome.ok &&
+            outcome.error.code === 'INTERNAL_SERVER_ERROR' &&
+            outcome.error.cause instanceof WebAccessError
+          ) {
+            return {
+              ...outcome,
+              error: new TRPCError({
+                code: 'FORBIDDEN',
+                message: outcome.error.cause.message,
+                cause: outcome.error.cause,
+              }),
+            };
+          }
+          return outcome;
+        };
         const run = () =>
           type === 'subscription' ? invoke() : pickedBrowserFiles.withPaths(rawInput, invoke);
-        return type === 'subscription' ||
-          maintenanceProcedures.has(path) ||
-          maintenanceProcedures.has(path.split('.').at(-1) ?? path)
+        return type === 'subscription' || isMaintenanceExempt(path)
           ? run()
           : runtimeMaintenance.operation(run, path);
       },
@@ -91,10 +154,35 @@ export const procedure = t.procedure.use(({ ctx, next, path, type, rawInput }) =
     );
     if (type !== 'subscription' || !result.ok || !isObservable(result.data)) return result;
     const source = result.data;
-    // electron-trpc 在中间件返回后才订阅，也可能从窗口销毁事件中取消订阅。
+    // electron-trpc 与 WS 适配器在中间件返回后才真正触发 subscribe；
+    // 在 subscribe 阶段完整绑定 runtime / sendOrigin / networkScope / withHost / logRequest / maintenance。
     const data = observable((observer) => {
-      const subscription = runtime.run(() => source.subscribe(observer));
-      return runtime.bind(() => subscription.unsubscribe());
+      let subscription: { unsubscribe(): void } | undefined;
+      let cancelled = false;
+      const start = () =>
+        runtime.run(() =>
+          runInScope(() => {
+            if (cancelled) return;
+            subscription = source.subscribe(observer);
+          }),
+        );
+      const execute = () =>
+        logRequest('trpc', path, 'subscription', async () => {
+          if (isMaintenanceExempt(path)) {
+            start();
+            return;
+          }
+          await runtimeMaintenance.operation(async () => {
+            start();
+          }, path);
+        });
+      void execute().catch((error: unknown) => {
+        if (!cancelled) observer.error(error);
+      });
+      return runtime.bind(() => {
+        cancelled = true;
+        subscription?.unsubscribe();
+      });
     });
     return { ...result, data };
   });

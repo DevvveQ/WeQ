@@ -386,6 +386,7 @@ function collectFromElements(
         fileTTL = el.data.fileTTL;
         break;
       case 'video':
+      case 'bubbleVideo':
         kind = 'video';
         fileName = el.data.fileName;
         fileToken = el.data.fileToken;

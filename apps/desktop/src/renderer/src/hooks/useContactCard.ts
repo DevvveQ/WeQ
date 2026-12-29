@@ -10,6 +10,7 @@ import { resolveAvatar } from '../lib/avatarResolver';
 import {
   contactCardSettingsKey,
   contactDressKey,
+  groupProfileMismatch,
   contactProfileKey,
   contactQqShowKey,
   PROFILE_QUERY_OPTIONS,
@@ -82,6 +83,10 @@ export function useContactProfile(person: ProfilePerson) {
   const scope = [session.binding?.expectedAccountUin, session.binding?.expectedAccountConfigId];
   const uid = person.uid || (person.id.startsWith('u_') ? person.id : '');
   const uin = ['QQ', 'UIN'].includes(person.identityLabel) ? person.identityValue : '';
+  const groupMember = Boolean(
+    person.profileContext?.groupCode || person.memberFlag !== undefined || person.role,
+  );
+  const groupNumber = person.profileContext?.member?.uin || person.uin || uin;
   const enabled = !person.clone && Boolean(uid || /^[1-9]\d{4,19}$/.test(uin));
   const query = useQuery({
     queryKey: contactProfileKey(session.binding, uid || uin),
@@ -89,7 +94,7 @@ export function useContactProfile(person: ProfilePerson) {
       const data = uid
         ? await client.account.getProfile.query({ uid, ...session.binding })
         : await client.account.getProfileByUin.query({ uin, ...session.binding });
-      if (data)
+      if (data && !(groupMember && groupProfileMismatch(uid, groupNumber, data)))
         for (const identity of [data.uid, data.uin]) {
           if (
             identity &&
@@ -103,7 +108,8 @@ export function useContactProfile(person: ProfilePerson) {
     enabled: enabled && Boolean(session.binding),
     ...PROFILE_QUERY_OPTIONS,
   });
-  const local = query.data;
+  const local =
+    groupMember && groupProfileMismatch(uid, groupNumber, query.data) ? undefined : query.data;
   const actualUin = local?.uin && /^[1-9]\d{4,19}$/.test(local.uin) ? local.uin : uin;
   const profile: ProfilePerson = local
     ? {

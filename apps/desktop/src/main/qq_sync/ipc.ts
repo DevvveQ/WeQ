@@ -42,6 +42,7 @@ export interface SyncProxyStatus {
   error?: string;
   protocolVersion?: number;
   buildId?: string;
+  upgradePending?: boolean;
   recallError?: string;
   filteredRecalls?: number;
   filteredDatalineEchoes?: number;

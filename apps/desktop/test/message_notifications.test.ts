@@ -221,6 +221,16 @@ describe('普通消息通知与应用角标', () => {
       ).map((item) => item.identity),
     ).toEqual(['m']);
     expect(trimMessageDigestForRead(merged, { readError: true, readSeq: '99' })).toHaveLength(3);
+    expect(
+      trimMessageDigestForRead(
+        [
+          entry('a', '42', ['replyMe']),
+          entry('b', '43', ['groupMessage']),
+          entry('c', '44', ['replyMe']),
+        ],
+        { readError: true, readSeq: '999', viewedReplySeqs: ['42', '43'] },
+      ).map((item) => item.identity),
+    ).toEqual(['b', 'c']);
   });
 
   it('同一消息以多个原因再次到达时只保留一条摘要记录，并保留全部原因', () => {
