@@ -1,7 +1,9 @@
 // @vitest-environment node
+import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { accountRouter } from '../src/main/ipc/routers/account';
+import { outgoingControls } from '../src/main/ipc/outgoing_receipts';
 
 const calls = vi.hoisted(() => ({
   locationShare: {
@@ -11,6 +13,7 @@ const calls = vi.hoisted(() => ({
     buildShareCardElements: vi.fn(() => [{ kind: 'text', textContent: '模拟位置卡' }]),
   },
   messageSend: { sendElements: vi.fn(), sendLocationCard: vi.fn() },
+  flashTransfer: { sendTuwenArk: vi.fn(async () => ({ errorCode: 0, errorMessage: '' })) },
 }));
 vi.mock('../src/main/context/full_mode', () => ({ fullModeAllowed: () => true }));
 vi.mock('../src/main/context/app_context', () => {
@@ -124,4 +127,47 @@ it('切换账号或数据源后拒绝迟到的房间、心跳和卡片请求', a
   }
   for (const fn of [...Object.values(calls.messageSend), ...Object.values(calls.locationShare)])
     expect(fn).not.toHaveBeenCalled();
+});
+
+it('sendTuwenArk 接入 sendProcedure 后拦截无有效来源群的临时会话与错账号请求', async () => {
+  const tuwen = {
+    peerType: 'c2c' as const,
+    targetId: '20002',
+    title: '标题',
+    jumpUrl: 'https://example.com',
+  };
+  await expect(api.sendTuwenArk({ ...tuwen, chatType: 100 })).rejects.toThrow('临时会话');
+  await expect(api.sendTuwenArk({ ...tuwen, expectedAccountUin: '10003' })).rejects.toThrow('切换');
+  expect(calls.flashTransfer.sendTuwenArk).not.toHaveBeenCalled();
+});
+
+it('sendLocationShareCard 接入 outgoingProcedure 后响应发送取消并传递 beforeSend 守卫', async () => {
+  const outgoingId = randomUUID();
+  const outgoingScope = '10001:fixture';
+  outgoingControls.cancel(outgoingId, outgoingScope);
+  await expect(
+    api.sendLocationShareCard({
+      ...share,
+      outgoingId,
+      outgoingScope,
+      expectedAccountUin: '10001',
+      expectedAccountConfigId: 'fixture',
+    }),
+  ).rejects.toThrow('已取消发送');
+  expect(calls.messageSend.sendElements).not.toHaveBeenCalled();
+
+  await api.sendLocationShareCard({
+    ...share,
+    outgoingId: randomUUID(),
+    outgoingScope,
+    expectedAccountUin: '10001',
+    expectedAccountConfigId: 'fixture',
+  });
+  expect(calls.messageSend.sendElements).toHaveBeenCalledWith(
+    expect.objectContaining({
+      peerType: 'c2c',
+      targetId: '20002',
+      beforeSend: expect.any(Function),
+    }),
+  );
 });

@@ -311,19 +311,27 @@ it('取消先于首屏请求到达时不执行消息 SQL，下一代请求仍可
   ).toEqual([]);
 });
 
-it('引用后补沿用正文的 IPC 形态：字节转 hex，大整数转字符串', async () => {
+it('引用后补沿用源头归一化后的 RenderElement IPC 形态：无 BigInt 与字节残留', async () => {
+  const { toRenderElements } = await import('@weq/service');
+  const elements = toRenderElements([
+    {
+      kind: 'pic',
+      elementId: 9007199254740993n,
+      md5Bytes: new Uint8Array([0, 255]),
+      fileName: 'quote.png',
+      fileSize: 128,
+      picWidth: 100,
+      picHeight: 100,
+      picSubType: 0,
+      sourcePath: '',
+      thumbPath: new Map(),
+      originImageUrl: '',
+    } as never,
+  ]);
   fixture.media.mockResolvedValue([
     {
       msgId: '1',
-      elements: [
-        {
-          type: 'pic',
-          data: {
-            elementId: 9007199254740993n,
-            md5: Buffer.from([0, 255]),
-          },
-        },
-      ],
+      elements,
     },
   ]);
   const rows = await accountRouter
@@ -333,13 +341,13 @@ it('引用后补沿用正文的 IPC 形态：字节转 hex，大整数转字符�
     {
       msgId: '1',
       elements: [
-        {
+        expect.objectContaining({
           type: 'pic',
-          data: {
+          data: expect.objectContaining({
             elementId: '9007199254740993',
             md5: '00ff',
-          },
-        },
+          }),
+        }),
       ],
     },
   ]);

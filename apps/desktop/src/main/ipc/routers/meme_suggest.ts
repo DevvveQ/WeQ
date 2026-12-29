@@ -15,7 +15,7 @@ import { z } from 'zod/v3';
 import { getAppContext, type AccountServices } from '../../context/app_context';
 import { procedure, router } from '../trpc';
 import { outgoingGuard, outgoingProcedure } from '../outgoing_receipts';
-import { requireQqOnlineForAlbum } from '../../account_resource_exports';
+import { requireQqOnlineSession } from '../../account_resource_exports';
 
 /** 梗图 CDN 白名单：只认这个前缀，杜绝把任意 URL 交给发送链路。 */
 const MEME_URL_PREFIX = 'https://wa.qq.com/qgif-web/';
@@ -76,7 +76,7 @@ export const memeSuggestRouter = router({
     )
     .mutation(async ({ input }) => {
       const services = requireServices();
-      requireQqOnlineForAlbum(services);
+      requireQqOnlineSession(services);
       const url = assertMemeUrl(input.url);
       return services.messageSend.sendMedia({
         peerType: input.peerType,
