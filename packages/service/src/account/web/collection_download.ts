@@ -2,9 +2,14 @@ import type { CollectionFileInfo } from '@weq/db';
 import {
   applyCollectionFileDownload as requestDownload,
   CollectionDownloadRejectedError,
+  WebAuthError,
   type WebCredential,
 } from '@weqbot/protocol';
-import { withCollectionTransport, type CollectionNetworkOptions } from './collection';
+import {
+  isCollectorAuthFailure,
+  withCollectionTransport,
+  type CollectionNetworkOptions,
+} from './collection';
 
 export type { CollectionDownloadResource } from '@weqbot/protocol';
 
@@ -38,8 +43,12 @@ export async function applyCollectionFileDownload(
       },
     }),
   ).catch((error: unknown) => {
-    if (error instanceof CollectionDownloadRejectedError)
-      throw new Error(`收藏附件下载申请失败（代码 ${error.code}）。`);
+    if (error instanceof WebAuthError) throw error;
+    if (error instanceof CollectionDownloadRejectedError) {
+      const message = `收藏附件下载申请失败（代码 ${error.code}）。`;
+      if (isCollectorAuthFailure(error.code)) throw new WebAuthError(message, error.code);
+      throw new Error(message);
+    }
     throw error;
   });
 }

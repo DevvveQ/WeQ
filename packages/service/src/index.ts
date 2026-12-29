@@ -546,9 +546,13 @@ export type {
 export type { MarketEmoticonPackage } from '@weq/db';
 export { FileAssistantService } from './account/file_assistant';
 export {
+  CollectionCloudError,
   CollectionService,
+  isCollectionCloudUnavailableError,
+  type CollectionCloudErrorCode,
   type CollectionDisplayMediaItem,
   type CollectionPage,
+  type CollectionServiceOptions,
 } from './account/collection';
 export {
   CollectionHistoryStore,

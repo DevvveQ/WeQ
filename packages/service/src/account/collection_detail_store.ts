@@ -5,22 +5,15 @@ import type { CollectionCachedContent } from '@weq/db';
 import { writeFileAtomicSync } from '../common/atomic_write';
 import { publishRawHistory } from '../common/publish_raw_history';
 import { readJsonFile } from '../common/json_store';
+import { decodeStructured, encodeStructured } from '../common/structured_json';
 import type { CollectionNetworkDetail } from './web/collection';
-
-type StoredValue =
-  | null
-  | boolean
-  | number
-  | string
-  | StoredValue[]
-  | { [key: string]: StoredValue };
 
 interface DetailLedgerEntry {
   capturedAt: number;
   responseSha256: string;
   responseFile: string;
   responseIndex: number;
-  content: StoredValue;
+  content: unknown;
 }
 
 interface DetailLedger {
@@ -74,39 +67,6 @@ function normalize(value: unknown, uin: string): DetailLedger {
   };
 }
 
-function encodeValue(value: unknown): StoredValue {
-  if (value === undefined || value === null) return null;
-  if (typeof value === 'string' || typeof value === 'boolean') return value;
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw new Error('收藏详情包含非法数字。');
-    return value;
-  }
-  if (typeof value === 'bigint') return { $bigint: value.toString() };
-  if (value instanceof Uint8Array) return { $bytes: Buffer.from(value).toString('base64') };
-  if (Array.isArray(value)) return value.map(encodeValue);
-  if (typeof value === 'object') {
-    const output: Record<string, StoredValue> = {};
-    for (const [key, field] of Object.entries(value)) {
-      if (field !== undefined) output[key] = encodeValue(field);
-    }
-    return output;
-  }
-  throw new Error(`收藏详情包含不支持的值：${typeof value}`);
-}
-
-function decodeValue(value: StoredValue): unknown {
-  if (value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.map(decodeValue);
-  const keys = Object.keys(value);
-  if (keys.length === 1 && typeof value.$bytes === 'string') {
-    return new Uint8Array(Buffer.from(value.$bytes, 'base64'));
-  }
-  if (keys.length === 1 && typeof value.$bigint === 'string' && /^\d+$/.test(value.$bigint)) {
-    return BigInt(value.$bigint);
-  }
-  return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, decodeValue(field)]));
-}
-
 export class CollectionDetailStore {
   private readonly ledgerPath: string;
   private ledger: DetailLedger;
@@ -120,11 +80,16 @@ export class CollectionDetailStore {
     this.ledger = normalize(readJsonFile(this.ledgerPath), uin);
   }
 
+  /** 重新从磁盘同步账本状态（清理缓存后使内存态失效）。 */
+  reload(): void {
+    this.ledger = normalize(readJsonFile(this.ledgerPath), this.uin);
+  }
+
   get(cid: string): CollectionCachedContent | null {
     const entry = this.ledger.latest[cid];
     if (!entry) return null;
     try {
-      const content = decodeValue(entry.content);
+      const content = decodeStructured(entry.content);
       if (!content || typeof content !== 'object' || Array.isArray(content)) return null;
       const decoded = content as CollectionCachedContent;
       return decoded.fetched === true && Number.isFinite(decoded.recordTime) ? decoded : null;
@@ -190,7 +155,7 @@ export class CollectionDetailStore {
         responseSha256: capture.responseSha256,
         responseFile: capture.responseFile,
         responseIndex: index,
-        content: encodeValue({
+        content: encodeStructured({
           ...detail.content,
           fetched: true,
           recordTime: capture.capturedAt,
