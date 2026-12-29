@@ -625,10 +625,14 @@ export class AccountConfigService {
   }
 
   /** Persist the home-dress snapshot (widget / card / screen / tags) and check metadata. */
-  setHomeDress(homeDress: AccountConfig['homeDress'], checkedAt = Date.now(), pid?: number): void {
+  setHomeDress(
+    homeDress: AccountConfig['homeDress'],
+    checkedAt: number | null = Date.now(),
+    pid?: number,
+  ): void {
     this.patch({
       homeDress,
-      homeDressCheckedAt: checkedAt,
+      ...(checkedAt !== null ? { homeDressCheckedAt: checkedAt } : {}),
       ...(pid !== undefined ? { homeDressCheckedPid: pid } : {}),
     });
     this.logger.info('stored home dress snapshot', {

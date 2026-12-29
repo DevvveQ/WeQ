@@ -208,6 +208,7 @@ import { createLinuxAttachHook } from '../attach_elevation';
 import { tryLongTermAttach } from '../authorization/client';
 import {
   accountConfigId,
+  bindDefaultAndroidIdentity,
   AutoOnlineCircuitBreaker,
   AutoOnlineCooldownStore,
   DEFAULT_STARTUP_STABILITY_WINDOW_MS,
@@ -365,6 +366,7 @@ import {
 } from '@weq/account';
 import { collectionItemToWire, collectionDetailToWire } from '../ipc/serde';
 import { registerContactSpecialCareCachePath } from '../ipc/routers/contact_special_care';
+import { clearMutualMarkCache } from '../ipc/routers/mutual_mark';
 import {
   createContactNoticeDoubtFriendInvalidator,
   invalidateDoubtFriendCacheForLiveBusiness,
@@ -2406,8 +2408,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       state.accountMonitor = null;
       stopVipBadge();
       await shutdownAccountOneBot(this);
+      const previousUin = this.account?.context.uin;
       void stopMcpServer();
       setWeqStats(null); // drop the 群数据周报 snapshot so it can't leak across accounts
+      clearClosedAccountMutualMarkCache(previousUin);
       void disposeExternalMcp();
       this.services?.roamingBackfill.dispose();
       void this.services?.favoriteEmojiImport.dispose();
@@ -2428,6 +2432,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       await waitForUnreadWrites();
       await this.services?.contactDirectory?.dispose();
       this.account?.dispose();
+      this.account = null;
+      releaseClosedAccountAndroidIdentity(previousUin);
       unmountDbWatch();
       state.ssePush?.stop();
       state.ssePush = null;
@@ -2467,6 +2473,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       );
       openedSession = session;
       this.account = session;
+      syncDefaultAndroidIdentity(session.context.uin);
       const accountTaskScope = { uin: session.context.uin, configId: exportConfigId };
       session.groupMsgs.setStorageOptimizationListener(
         storageOptimizationTasks.observer({
@@ -4029,8 +4036,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       state.accountMonitor = null;
       stopVipBadge();
       await shutdownAccountOneBot(this);
+      const previousUin = this.account?.context.uin;
       void stopMcpServer();
       setWeqStats(null); // drop the 群数据周报 snapshot so it can't leak across accounts
+      clearClosedAccountMutualMarkCache(previousUin);
       void disposeExternalMcp();
       this.services?.roamingBackfill.dispose();
       void this.services?.favoriteEmojiImport.dispose();
@@ -4051,6 +4060,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       await waitForUnreadWrites();
       await this.services?.contactDirectory?.dispose();
       this.account?.dispose();
+      this.account = null;
+      releaseClosedAccountAndroidIdentity(previousUin);
       unmountDbWatch();
       state.ssePush?.stop();
       state.ssePush = null;
@@ -4093,6 +4104,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         },
       });
       this.account = session;
+      syncDefaultAndroidIdentity(session.context.uin);
       accountCacheRoots.set(this, userConfig.cacheBaseDir());
 
       const accountConfig = new AccountConfigService(session, platform.appDataRoot(), userConfig);
@@ -5224,6 +5236,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       const oneBotClosed = shutdownAccountOneBot(this);
       const mcpClosed = stopMcpServer();
       setWeqStats(null); // drop the 群数据周报 snapshot so it can't leak across accounts
+      clearClosedAccountMutualMarkCache(closingUin);
       const externalMcpClosed = disposeExternalMcp();
       // 取消还没触发的索引预热：索引属于刚关掉的那个会话，别在关账号后
       // 还去写它的库（此刻 this.account 已改成 null，定时器里的守卫也会兜住，
@@ -5257,6 +5270,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       const closingAccount = this.account;
       this.account = null;
       this.services = null;
+      releaseClosedAccountAndroidIdentity(closingUin);
       this.resourcePlatform = null;
       this.accountIsStatic = false;
       this.accountIsAndroidBackup = false;
@@ -5616,6 +5630,44 @@ export function visitOpenAccounts(visit: (ctx: AppContext) => void): void {
       const { cached } = runtimeState();
       if (cached?.account) visit(cached);
     });
+}
+
+/**
+ * 仅在确实关闭/替换了某个已打开账号时，按该账号 UIN 精准清理互动标识缓存，
+ * 避免空窗口首次开号或空窗口关闭时误清其它窗口的进程级缓存。
+ */
+export function clearClosedAccountMutualMarkCache(previousUin: string | null | undefined): void {
+  if (!previousUin) return;
+  clearMutualMarkCache(previousUin);
+}
+
+/**
+ * 仅在确实关闭/替换了某个已打开账号（且当前窗口 `this.account` 已置空）后，
+ * 同步单源 Android 画像：若其它窗口仍有活跃账号则回落到其 UIN，否则重置默认。
+ */
+export function releaseClosedAccountAndroidIdentity(previousUin: string | null | undefined): void {
+  if (!previousUin) return;
+  syncDefaultAndroidIdentity(null);
+}
+
+/**
+ * 将单源 Android 兼容画像同步到当前活跃账号的稳定种子（UIN）。
+ *
+ * 切号或关号时若仍有其它窗口持有着已打开账号，回落到其 UIN；否则重置为默认画像，
+ * 避免前一个账号的派生机型残留到下一个账号或无账号状态。
+ */
+export function syncDefaultAndroidIdentity(preferredUin?: string | null): void {
+  if (preferredUin) {
+    bindDefaultAndroidIdentity(preferredUin);
+    return;
+  }
+  let activeUin: string | null = runtimeState().cached?.account?.context.uin ?? null;
+  if (!activeUin) {
+    visitOpenAccounts((ctx) => {
+      if (!activeUin && ctx.account?.context.uin) activeUin = ctx.account.context.uin;
+    });
+  }
+  bindDefaultAndroidIdentity(activeUin);
 }
 
 /**

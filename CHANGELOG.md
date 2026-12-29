@@ -2,6 +2,9 @@
 
 ## Unreleased - 进行中
 
+- **手 Q Android 指纹收敛与原生 SSO 减载**：
+  - **单源 Android 画像按账号派生**：接入 `@weqbot/protocol` 单源 Android 兼容画像工厂（按账号 UIN 经 SHA-256 确定性映射到常见 Android 13/14 机型与 Build 池，统一正式版手 Q `9.3.75` 与 `Chrome/121` / `WIFI`，彻底消除 8 个手 Q Android CGI 共用同一 `2109119BC` 与版本横跳问题），在打开、切换与关闭账号时自动同步并在多窗口间隔离。
+  - **通话背景直走原生 SSO、互动标识内存缓存与装扮探测 UA 收口**：通话背景（`appId = 17`）改由原生 SSO `GetUserDressUsing` 毫秒级直查并写回 `callBg*` / `callBgCheckedAt`，不再触发 `self-dress` Android Dalvik CGI；好友互动标识（`getFriendMutualMark`）补齐 15 分钟内存 TTL 缓存与并发单飞（按账号/配置/目标隔离、异常不缓存、切号精准清理）；收紧 `peerHome` 在切号/进程切换/安全模式下的 SSR 回退；装扮 CDN `headOk` 探测统一携带单源桌面 `User-Agent`。
 - **防风控协议指纹、共享 HTTP/2 传输层与邮箱认证收口**：
   - **单源身份画像与共享 HTTP/2 传输层**：复用 `@weqbot/protocol` 唯一 `ClientIdentityProfile`（支持 `qqEmbeddedBrowser` 双端实测 `QQEX` 模板及 Linux `desktopBrowser` 自动兜底，按 `navigate`/`cors`/`websocket` 严格隔离 `Sec-Ch-Ua*` 与 `Sec-Fetch-*`），新增纯 Node 可注入 `UndiciHttpTransport`（`allowH2: true`、支持代理 CONNECT 隧道 H2、`Set-Cookie` 保真与 `gzip`/`deflate`/`br`/`zstd` 有界解压），清除残缺 `Chrome/130` 与过时 `MSIE 10.0` 硬编码 UA。
   - **QQ 邮箱全链路收口至 TypeScript**：改由原生 `ptFetchMailDelegateCode`（OIDB `0x90fa_4`）取短期授权码、TS 侧经共享 HTTP/2 传输层先 `navigate` 访问 `login_jump.html` 再携带完整 `Referer` 提交 `auth_type=7` 登录，完整保留 `HttpOnly`/`Secure` Cookie 语义并按账号白名单持久化非敏感设备 Cookie（`qm_device_id`/`xm_device_id`/`xm_envid`/`xm_pcache`）；WebSocket 握手补齐同源 `User-Agent` 并开启 `perMessageDeflate: true`，hello 帧自然排除 `HttpOnly` Cookie；附件下载与上传透传同源 `User-Agent`；退役非必要的 `/qs/list_notify` 轮询、`panelPskey` 与 `panelCookie` 特判。

@@ -926,15 +926,23 @@ export const dressupRouter = router({
     .query(async ({ input }) => {
       const services = requireServices(input);
       let using: Awaited<ReturnType<typeof services.peerDress.getUsingDress>> | undefined;
+      let ssoError: unknown;
       try {
         using = await services.peerDress.getUsingDress(input.uin);
-      } catch {
-        // SSO 不可用（QQ 离线 / 风控 / 进程切换）—— 继续走 SSR 回退。
+      } catch (error) {
+        // SSO 不可用（QQ 离线 / 风控 / 未注入）时按需评估是否回退 SSR。
+        ssoError = error;
       }
       if (using) {
         if (requireServices(input) !== services) throw new Error('账号已切换，请重新读取资料');
-        // 空数组也直接返回：那是「对方没设可解析的装扮」，不是查询失败。
+        // 空数组也直接返回：那是「对方没设可解析的装扮」，不是查询失败，绝不回退 SSR。
         return toPeerDressFromUsing(using);
+      }
+
+      // SSO 期间若账号已切换、QQ 进程切换或处于安全模式，直接报错，不回退打 Android WebView SSR。
+      if (requireServices(input) !== services) throw new Error('账号已切换，请重新读取资料');
+      if (ssoError instanceof Error && /QQ 进程已切换|安全模式/.test(ssoError.message)) {
+        throw ssoError;
       }
 
       if (!webQqOnline(services)) throw new Error(PEER_HOME_HINT);

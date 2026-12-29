@@ -1,5 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
-import type { UserDressUsingResult } from '@weqbot/protocol';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  createClientIdentityProfile,
+  getDefaultClientIdentity,
+  setDefaultClientIdentity,
+  type UserDressUsingResult,
+} from '@weqbot/protocol';
 
 /**
  * `toPeerDressFromUsing` 的归类逻辑：主三类（挂件 4 / 名片 15 / 浮屏 22）
@@ -118,4 +123,43 @@ describe('toPeerDressFromUsing', () => {
     });
     expect(snapshot.extras).toBeUndefined();
   });
+
+  it('headOk 探测装扮 CDN 时携带单源桌面 UA，且跟随默认身份画像更新', async () => {
+    network.fetch.mockReset();
+    network.fetch.mockResolvedValue({ ok: true });
+    const customProfile = createClientIdentityProfile({
+      tier: 'desktopBrowser',
+      platform: 'darwin',
+      arch: 'arm64',
+    });
+    setDefaultClientIdentity(customProfile);
+    try {
+      await toPeerDressFromUsing(
+        result([
+          {
+            appId: 15,
+            itemId: 160,
+            name: '自定义名片',
+            key: '',
+            previewUrl: 'https://tianquan.gtimg.cn/card/item/160/newPreview1.png',
+          },
+        ]),
+      );
+
+      expect(network.fetch).toHaveBeenCalledTimes(2);
+      for (const [, init] of network.fetch.mock.calls) {
+        expect(init).toEqual({
+          method: 'HEAD',
+          headers: { 'User-Agent': customProfile.userAgent },
+        });
+      }
+      expect(getDefaultClientIdentity().userAgent).toBe(customProfile.userAgent);
+    } finally {
+      setDefaultClientIdentity(null);
+    }
+  });
+});
+
+afterEach(() => {
+  setDefaultClientIdentity(null);
 });

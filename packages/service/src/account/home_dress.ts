@@ -28,7 +28,7 @@ import { networkFetch } from '@weq/network';
  */
 
 import type { AccountSession } from '@weq/account';
-import { dressKind, type UserDressUsingResult } from '@weqbot/protocol';
+import { dressKind, getDefaultClientIdentity, type UserDressUsingResult } from '@weqbot/protocol';
 import { WebCredentialProvider } from './web/credential';
 import type { WebNative } from './web/credential';
 import type { FriendDress } from './web/friend_dress';
@@ -116,7 +116,10 @@ function tryPreview2(url: string): string {
 /** HEAD 检查 url 是否可访问（200–299）。失败返回 false。 */
 async function headOk(url: string): Promise<boolean> {
   try {
-    const r = await networkFetch(url, { method: 'HEAD' });
+    const r = await networkFetch(url, {
+      method: 'HEAD',
+      headers: { 'User-Agent': getDefaultClientIdentity().userAgent },
+    });
     return r.ok;
   } catch {
     return false;
