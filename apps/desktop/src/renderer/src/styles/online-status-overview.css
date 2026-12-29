@@ -247,10 +247,12 @@
 }
 
 .weq-os-friend-button {
-  padding: 2px 6px 2px 2px;
-  margin: -2px -6px -2px -2px;
+  padding-block: var(--weq-pill-sm-pad, 2px);
+  padding-inline: var(--weq-pill-sm-pad, 2px) var(--weq-pill-sm-end, 8px);
+  margin-block: calc(var(--weq-pill-sm-pad, 2px) * -1);
+  margin-inline: calc(var(--weq-pill-sm-pad, 2px) * -1) calc(var(--weq-pill-sm-end, 8px) * -1);
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill, 999px);
   background: transparent;
   color: inherit;
   font: inherit;

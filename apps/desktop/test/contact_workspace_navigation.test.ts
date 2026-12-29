@@ -12,7 +12,7 @@ import {
 import type { Contact, GroupConversation } from '../src/renderer/src/im-template/template/types';
 import { mobileBack, resetMobileRoot } from '../src/renderer/src/hooks/useMobileNavigation';
 import { applicationToolPopupOptions } from '../src/main/tool_window';
-import { compareOnlineStatusRows } from '../src/renderer/src/components/OnlineStatusOverviewPage';
+import { compareOnlineStatusRows } from '../src/renderer/src/components/OnlineStatusOverviewPage.shared';
 
 const person: Contact = {
   id: 'u_known',

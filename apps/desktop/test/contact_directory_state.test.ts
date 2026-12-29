@@ -62,6 +62,9 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
             return { data: undefined };
           },
         },
+        localGroupCharms: {
+          useQuery: () => ({ data: undefined }),
+        },
         localMaxSeqs: {
           useQuery: (...args: unknown[]) => state.maxSeqQuery(...args),
         },
