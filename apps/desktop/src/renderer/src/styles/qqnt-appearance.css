@@ -211,9 +211,27 @@ html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-them
 
 html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-theme]
   body
-  :is(.weq-page-head, .weq-mobile-header, .weq-mobile-tabs, .mobile-settings-header) {
+  :is(
+    .weq-page-head,
+    .weq-mobile-header,
+    .weq-mobile-tabs,
+    .mobile-settings-header,
+    .weq-contact-overview-toolbar
+  ) {
   background: var(--weq-qqnt-canvas);
   border-color: var(--weq-qqnt-line);
+}
+
+/* 桌面联系人右侧工作区页首与聊天顶栏、资料工具条共用透明底，避免多出独立灰条。 */
+html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-theme]:not(
+    [data-weq-layout='single']
+  ) body
+  .app-shell
+  > .chat-main
+  :is(.weq-notice-panel, .weq-os-page)
+  > .weq-page-head {
+  background: var(--weq-bar-surface);
+  border-color: var(--weq-border-subtle);
 }
 
 html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-theme]

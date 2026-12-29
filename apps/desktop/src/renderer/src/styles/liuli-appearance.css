@@ -905,6 +905,7 @@ html[data-theme][data-component-style='liuli'] body
     .weq-mobile-header,
     .weq-mobile-tabs,
     .weq-profile-page-toolbar,
+    .weq-contact-overview-toolbar,
     .mobile-settings-header,
     .weq-wtools-nav,
     .weq-qzn-header,
@@ -916,6 +917,8 @@ html[data-theme][data-component-style='liuli'] body
     .weq-dress-head,
     .weq-dress-toolbar,
     .weq-wtools-pane-head,
+    .weq-channel-bar,
+    .weq-guild-direct-head,
     .weq-workspace-menu-head,
     .weq-exp-top
   ) {

@@ -40,6 +40,7 @@ html[data-theme] body .sidebar-header-contacts .weq-directory-toolbar {
   ) {
   min-height: var(--weq-pane-toolbar-height);
   padding-block: 4px;
+  padding-inline: 24px;
 }
 
 html[data-theme] body .sidebar .weq-contact-directory {

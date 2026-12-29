@@ -120,6 +120,7 @@ function ContactNoticeDialogBody({
   onOpenProfile?: NoticeProfileHandler;
   onOpenGroupProfile?: NoticeGroupProfileHandler;
 }) {
+  const singleColumn = useMobileWebLayout();
   const fallbackInbox = useNoticeOperations(false, open && !onlineInbox);
   const inbox = onlineInbox ?? fallbackInbox;
   const requestAction = useQQAction('request-action:friend');
@@ -149,6 +150,8 @@ function ContactNoticeDialogBody({
         title={APP_NAVIGATION['friend-notice'].label}
         icon={<FriendNoticeIcon size={15} aria-hidden />}
         leading={<ContactNoticeBackButton onBack={onClose} />}
+        onClose={!singleColumn ? onClose : undefined}
+        closeLabel="关闭好友通知"
       >
         <div
           className={cn(
@@ -329,6 +332,7 @@ function GroupNoticeDialogBody({
   onOpenProfile?: NoticeProfileHandler;
   onOpenGroupProfile?: NoticeGroupProfileHandler;
 }) {
+  const singleColumn = useMobileWebLayout();
   const fallbackInbox = useNoticeOperations(true, open && !onlineInbox);
   const inbox = onlineInbox ?? fallbackInbox;
   const requestAction = useQQAction('request-action:group');
@@ -362,6 +366,8 @@ function GroupNoticeDialogBody({
         title={APP_NAVIGATION['group-notice'].label}
         icon={<GroupNoticeIcon size={15} aria-hidden />}
         leading={<ContactNoticeBackButton onBack={onClose} />}
+        onClose={!singleColumn ? onClose : undefined}
+        closeLabel="关闭群通知"
         actions={
           onlineInbox?.onRefresh && (
             <button
@@ -953,6 +959,7 @@ function ContactNoticesPanelBody({
   onOpenProfile?: NoticeProfileHandler;
   onOpenGroupProfile?: NoticeGroupProfileHandler;
 }) {
+  const singleColumn = useMobileWebLayout();
   const showFriend = tab === 'all' || tab === 'friend';
   const showGroup = tab === 'all' || tab === 'group';
   const fallbackFriendInbox = useNoticeOperations(false, open && showFriend && !friendInbox);
@@ -1113,6 +1120,8 @@ function ContactNoticesPanelBody({
         title="通知"
         icon={<Bell size={15} aria-hidden />}
         leading={<ContactNoticeBackButton onBack={onClose} />}
+        onClose={!singleColumn ? onClose : undefined}
+        closeLabel="关闭通知"
         actions={
           <>
             <div

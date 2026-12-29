@@ -407,6 +407,7 @@ describe('通知头像名片入口', () => {
     expect(refreshFriend).toHaveBeenCalledTimes(1);
     expect(refreshGroup).not.toHaveBeenCalled();
 
+    const onClose = vi.fn();
     const allHost = fixture(
       h(ContactNoticesPanel, {
         open: true,
@@ -416,7 +417,7 @@ describe('通知头像名片入口', () => {
         groupRequests: [group],
         friendInbox: { operations: [], loading: false, onRefresh: refreshFriend },
         groupInbox: { operations: [], loading: false, onRefresh: refreshGroup },
-        onClose: vi.fn(),
+        onClose,
       }),
     );
     const allRefreshBtn = allHost.querySelector<HTMLButtonElement>('button[aria-label="刷新通知"]');
@@ -424,5 +425,9 @@ describe('通知头像名片入口', () => {
     act(() => allRefreshBtn!.click());
     expect(refreshFriend).toHaveBeenCalledTimes(2);
     expect(refreshGroup).toHaveBeenCalledTimes(1);
+    const closeBtn = allHost.querySelector<HTMLButtonElement>('button[aria-label="关闭通知"]');
+    expect(closeBtn).not.toBeNull();
+    act(() => closeBtn!.click());
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

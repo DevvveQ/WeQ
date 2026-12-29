@@ -370,6 +370,8 @@ export function OnlineStatusOverviewPage({
         icon={<Activity size={15} aria-hidden />}
         leading={leading}
         meta={meta}
+        onClose={onClose && !singleColumn && !showBack ? onClose : undefined}
+        closeLabel="关闭好友在线状态"
         actions={
           <button
             type="button"

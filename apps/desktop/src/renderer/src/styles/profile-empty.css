@@ -11,13 +11,15 @@
 }
 
 html[data-weq-layout='single'] .weq-contact-overview-toolbar {
+  box-sizing: border-box;
   display: flex;
   flex: none;
   align-items: center;
   gap: 4px;
-  min-height: 48px;
-  padding-inline: 8px;
+  min-height: var(--weq-mobile-header-height, 56px);
+  padding: var(--weq-window-safe-top, 0px) 8px 0;
   border-bottom: 1px solid var(--weq-border-subtle);
+  background: var(--weq-bg-surface);
   color: var(--weq-fg-primary);
 }
 

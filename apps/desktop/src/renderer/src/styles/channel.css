@@ -38,9 +38,10 @@
 }
 
 .weq-channel-bar {
+  box-sizing: border-box;
   justify-content: space-between;
-  min-height: 56px;
-  padding: 8px 20px;
+  min-height: 64px;
+  padding: 14px 20px;
   border-bottom: 1px solid var(--weq-border-subtle);
 }
 
@@ -728,10 +729,11 @@
   cursor: default;
 }
 
-@media (max-width: 620px) {
+@media (max-width: 650px) {
   .weq-channel-bar {
     flex-wrap: wrap;
-    padding-inline: 12px;
+    min-height: 56px;
+    padding: 12px;
   }
 
   .weq-channel-search {

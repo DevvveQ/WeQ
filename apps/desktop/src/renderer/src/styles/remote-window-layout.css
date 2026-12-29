@@ -39,7 +39,8 @@ html[data-weq-layout='single'] .app-shell-root.weq-web-shell {
 }
 
 .weq-preview-header[data-weq-window-chrome],
-.weq-profile-page-toolbar[data-weq-window-chrome] {
+.weq-profile-page-toolbar[data-weq-window-chrome],
+.weq-contact-overview-toolbar[data-weq-window-chrome] {
   min-height: calc(56px + max(var(--weq-window-safe-top), var(--weq-window-chrome-top)));
 }
 
