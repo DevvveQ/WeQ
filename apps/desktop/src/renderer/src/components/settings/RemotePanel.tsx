@@ -431,6 +431,7 @@ export function RemotePanel({
           }
         />
         <Row
+          settingId="remote-download"
           label="获取 WeQ Remote 客户端"
           desc="支持 Android 8.0+（APK）与 iOS 17+（IPA），在 GitHub Releases 获取最新版。"
           control={

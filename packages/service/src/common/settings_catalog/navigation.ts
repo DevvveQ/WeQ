@@ -944,6 +944,16 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
         '内网穿透',
       ],
       ['remote-pairing', 'remote', '配对新设备', '配对手机', '设备配对', '手机配对', '配对二维码'],
+      [
+        'remote-download',
+        'remote',
+        '获取 WeQ Remote 客户端',
+        '下载 WeQ Remote',
+        '手机客户端下载',
+        '扫码下载',
+        'APK',
+        'IPA',
+      ],
       ['remote-devices', 'remote', '已配对设备', '已配对手机', '设备授权', '撤销设备授权'],
     ] as const
   ).map(
