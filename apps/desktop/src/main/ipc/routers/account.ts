@@ -474,8 +474,8 @@ const directoryProcedure = procedure.use(({ next }) =>
   withDatabasePriority('background', () => next()),
 );
 
-// 消息窗口与会话目录共用同一份数据库。保留各自的优先级、取消信号和窗口统计。
-async function readMessageStore<T>(
+// 账号切换防串读守卫；msg.db 读前屏障已下沉至 AccountSession（并在窗口/目录入口协同检查）。
+async function withAccountRead<T>(
   input: { expectedAccountUin?: string; expectedAccountConfigId?: string } | undefined,
   read: (services: AccountServices) => Promise<T>,
   schedule?: (services: AccountServices, run: () => Promise<T>) => Promise<T>,
@@ -484,6 +484,7 @@ async function readMessageStore<T>(
     input?.expectedAccountUin,
     input?.expectedAccountConfigId,
   );
+  const account = getAppContext().account;
   const configId = services.accountConfig?.getRecord()?.configId;
   const assertCurrent = () => {
     if (
@@ -494,10 +495,9 @@ async function readMessageStore<T>(
       throw new Error('账号数据源已切换，已丢弃旧消息结果');
   };
   const guardedRead = () => {
-    const ready = services.beforeMessageWindowRead?.();
+    const ready = account?.beforeMessageWindowRead?.();
     if (ready === undefined || ready === true) return read(services);
     return Promise.resolve(ready).then((available) => {
-      // 释放连接时消息窗口可能已撤销，不能在旧账号或新窗口里补跑查询。
       databaseRequestSignal()?.throwIfAborted();
       assertCurrent();
       if (!available) throw new OperationError('消息库正在更新，请稍后重试。', 'unavailable');
@@ -518,7 +518,7 @@ function readMessageScope<T>(
   read: () => Promise<T>,
   priority: DatabasePriority = 'interactive',
 ): Promise<T> {
-  return readMessageStore(input, read, (services, run) =>
+  return withAccountRead(input, read, (services, run) =>
     withDatabaseRequest('message.window', () =>
       input.readWindow
         ? messageWindowsFor(services).run(input.readWindow, run, priority)
@@ -3508,7 +3508,7 @@ export const accountRouter = router({
         .default({}),
     )
     .query(({ input }) =>
-      readMessageStore(input, async (services) => {
+      withAccountRead(input, async (services) => {
         const svc = services.recentContacts;
         // 103 = 公众号, 118 = 服务号 (see @weq/codec chat_kind).
         const excludeChatTypes = [103, 118];
@@ -3547,7 +3547,7 @@ export const accountRouter = router({
         .merge(exportAccountBindingInput),
     )
     .query(({ input }) =>
-      readMessageStore(input, async (services) => {
+      withAccountRead(input, async (services) => {
         const rows = await withDatabasePriority('interactive', () =>
           input.includeSentPreview
             ? services.recentContacts.readPreviewTargets(input.targetUids)
@@ -3559,7 +3559,7 @@ export const accountRouter = router({
 
   /** 置顶会话（recent_contact_top_table），最近置顶的在前。 */
   listTopContacts: procedure.input(exportAccountBindingInput.optional()).query(({ input }) =>
-    readMessageStore(input, async (services) => {
+    withAccountRead(input, async (services) => {
       const tops = await services.recentContacts.getTopContacts();
       return tops.map(recentContactTopToWire);
     }),
@@ -3570,7 +3570,7 @@ export const accountRouter = router({
    * 供前端并入会话列表统一渲染、排序。
    */
   listHiddenSessions: directoryProcedure.query(() =>
-    readMessageStore(undefined, async (services) => {
+    withAccountRead(undefined, async (services) => {
       const hidden = await services.hiddenSessions.listHiddenSessions();
       return Promise.all(
         hidden.map(async (row) => ({
@@ -3593,7 +3593,7 @@ export const accountRouter = router({
    * markdown / ark / 引用…… 都在里面），交给前端按模板的 message 结构渲染。
    */
   listDrafts: procedure.input(exportAccountBindingInput.optional()).query(async ({ input }) => {
-    const drafts = await readMessageStore(input, (services) => services.drafts.listDrafts());
+    const drafts = await withAccountRead(input, (services) => services.drafts.listDrafts());
     if (!drafts.length) return [];
     const state = currentDraftState();
     return drafts.map((d) => {
@@ -3625,7 +3625,7 @@ export const accountRouter = router({
   listConversationDraftTimes: procedure
     .input(exportAccountBindingInput.optional())
     .query(({ input }) =>
-      readMessageStore(input, async (services) => {
+      withAccountRead(input, async (services) => {
         const map = await services.recentContacts.listDraftTimes();
         return [...map].map(([targetUid, draftTime]) => ({
           targetUid,
@@ -3702,7 +3702,7 @@ export const accountRouter = router({
    * 供前端在删除会话合并入口中显示。
    */
   listDeletedSessions: directoryProcedure.query(() =>
-    readMessageStore(undefined, async (services) => {
+    withAccountRead(undefined, async (services) => {
       const deleted = await services.deletedSessions.listDeletedSessions();
       return Promise.all(
         deleted.map(async (row) => ({
@@ -11091,7 +11091,7 @@ export const accountRouter = router({
 
   /** 轻量全量会话清单（供会话选择器与目标列表使用；跳过消息计数与 40051 预览解码）。 */
   listConversations: procedure.query(() =>
-    readMessageStore(undefined, async (services) => {
+    withAccountRead(undefined, async (services) => {
       const contacts = await withDatabasePriority('interactive', () =>
         services.recentContacts.getRecentContact(-1, 0, { summaryOnly: true }),
       );
@@ -11101,7 +11101,7 @@ export const accountRouter = router({
 
   /** 后台批量统计全量会话本地消息数（供导出页与漫游补拉异步回填，不阻塞选择器首屏）。 */
   listConversationCounts: procedure.query(() =>
-    readMessageStore(undefined, async (services) => {
+    withAccountRead(undefined, async (services) => {
       return withDatabasePriority('background', async () => {
         const contacts = (
           await services.recentContacts.getRecentContact(-1, 0, { summaryOnly: true })
@@ -11113,7 +11113,7 @@ export const accountRouter = router({
 
   /** List conversations with message counts (batch query). */
   listConversationsWithCount: procedure.query(() =>
-    readMessageStore(undefined, async (services) => {
+    withAccountRead(undefined, async (services) => {
       // 空 targetUid 的系统/占位会话既不能当消息分区键，也不是可导出目标 —— 直接剔除。
       // SQLite 的 LIMIT -1 读取全部会话；计数分批，避免超过绑定参数上限。
       const contacts = (

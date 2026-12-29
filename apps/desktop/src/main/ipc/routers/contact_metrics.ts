@@ -1,5 +1,6 @@
 import { z } from 'zod/v3';
 import { observable } from '@trpc/server/observable';
+import { CONTACT_METRICS } from '@weq/service/contact-metric-meta';
 import { procedure, router } from '../trpc';
 import type { ContactDirectoryRuntime } from '../../context/contact_metrics';
 
@@ -181,32 +182,7 @@ export function createContactMetricsRouter(
           target: z.enum(['metrics', 'groupMembers']).default('metrics'),
           foreground: z.boolean().optional(),
           pageId: z.string().uuid().optional(),
-          fields: z
-            .array(
-              z.enum([
-                'level',
-                'likeCount',
-                'addedAt',
-                'direction',
-                'commonFriends',
-                'commonGroups',
-                'friendCount',
-                'activityScore',
-                'energy',
-                'intimacy',
-                'intimacyScore',
-                'source',
-                'sourceGroup',
-                'schools',
-                'joinedAt',
-                'grade',
-                'freezeState',
-                'profileDetails',
-                'qqShow',
-                'groupList',
-              ]),
-            )
-            .optional(),
+          fields: z.array(z.enum(CONTACT_METRICS)).optional(),
         }),
       )
       .mutation(({ input }) =>

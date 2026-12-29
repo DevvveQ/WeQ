@@ -1,6 +1,7 @@
 import type { Element } from '@weq/codec';
 import { toGapMessage, type GapFetchedMessage } from '@weq/service/gap-history';
 import {
+  assessLiveMessageCompleteness,
   createMsgPushRegistry,
   decodeMessageBodies,
   decodePushEnvelope,
@@ -25,21 +26,6 @@ const pushRegistry = createMsgPushRegistry();
 const uidPattern = /^u_[A-Za-z0-9_-]+$/;
 const CHAT_PUSH_TYPES = new Set([82, 141, 166, 9, 208, 529]);
 const PRIVATE_CONTROL_COMMANDS = new Set([1, 73, 75, 129, 131, 133, 135, 192]);
-const LIVE_ELEMENT_FIELDS = new Set([
-  'text',
-  'bubble',
-  'generalFlags',
-  'replyElement',
-  'extraInfo',
-  'face',
-  'marketFace',
-  'videoFile',
-  'commonElem',
-  'transElem',
-  'richMsg',
-  'lightApp',
-  'wallet',
-]);
 
 function businessEvent(
   event: PushEvent | null,
@@ -115,60 +101,6 @@ function businessEvent(
 
 function hasMediaText(value: unknown) {
   return typeof value === 'string' && value.trim().length > 0;
-}
-
-function isLiveWireElement(
-  element: Record<string, unknown>,
-  siblings: readonly Record<string, unknown>[],
-): boolean {
-  const keys = Object.keys(element);
-  if (!keys.length || keys.some((key) => !LIVE_ELEMENT_FIELDS.has(key))) return false;
-  if ('videoFile' in element) {
-    // 老视频和新版 commonElem 可分别携带同一段视频。协议层按摘要去重；
-    // 缺摘要时仅凭相邻位置会误吞另一段视频，交给本地消息库确认。
-    const video = element.videoFile as Record<string, unknown> | undefined;
-    if (
-      keys.length !== 1 ||
-      !video ||
-      !hasMediaText(video.fileName) ||
-      !hasMediaText(video.fileUuid) ||
-      !(Number(video.fileTime) > 0)
-    )
-      return false;
-    if (video.fileMd5 !== undefined)
-      return video.fileMd5 instanceof Uint8Array && video.fileMd5.length === 16;
-    return !siblings.some(({ commonElem }) => {
-      const other = commonElem as { serviceType?: number; businessType?: number } | undefined;
-      return other?.serviceType === 48 && [11, 21].includes(other.businessType ?? 0);
-    });
-  }
-  const common = element.commonElem as
-    | {
-        serviceType?: number;
-        businessType?: number;
-        pbElem?: Uint8Array;
-      }
-    | undefined;
-  if (common?.serviceType === 48) {
-    // 一个视频元素同时带其他正文时，解码器可能只取其中一类。
-    if (
-      (common.businessType === 11 || common.businessType === 21) &&
-      keys.some((key) => !['commonElem', 'generalFlags', 'extraInfo', 'bubble'].includes(key))
-    )
-      return false;
-    return (
-      [10, 11, 12, 14, 20, 21, 22].includes(common.businessType ?? 0) && !!common.pbElem?.length
-    );
-  }
-  if (common)
-    return (
-      common.serviceType === 2 ||
-      ([3, 23, 33, 37, 45, 46].includes(common.serviceType ?? 0) && !!common.pbElem?.length)
-    );
-  const transfer = element.transElem as { elemType?: number; elemValue?: Uint8Array } | undefined;
-  if (transfer) return transfer.elemType === 24 && !!transfer.elemValue?.length;
-  const rich = element.richMsg as { serviceId?: number; template1?: Uint8Array } | undefined;
-  return !rich || (rich.serviceId === 35 && !!rich.template1?.length);
 }
 
 /** 裸回复没有正文，只有在原消息本身足以显示时才提前投影；嵌套引用仍等落库。 */
@@ -485,15 +417,14 @@ export function decodeLivePush(body: Uint8Array, selfUid: string, selfUin: strin
       !validMsgRoute ||
       age < -5000 ||
       age > LIVE_WINDOW_MS ||
-      wireElems?.some((element) => !isLiveWireElement(element, wireElems))
+      !assessLiveMessageCompleteness(raw).complete
     )
       continue;
     try {
       const event = decodeMessageBodies([raw])[0];
-      if (!event || !hasRenderableLiveElements(event.message.elements)) continue;
       if (
-        raw.body?.msgContent?.length &&
-        !event.message.elements.some((element) => element.kind === 'file')
+        !event?.message.liveCompleteness.complete ||
+        !hasRenderableLiveElements(event.message.elements)
       )
         continue;
       const tempSourceGroupCode = temporary

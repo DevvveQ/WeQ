@@ -17,12 +17,7 @@ import { withQqFileWrite } from '@weq/db';
  * 聊天背景与浮屏挂件则**一律离线可用**:QQ 同款背景的直链 bootstrap 时已存进 config,
  * 自定义背景是本地图片 / 视频,浮屏挂件是仓库里 bundle 的 Lottie。
  */
-import {
-  OperationError,
-  optionalReadFailure,
-  stopOptionalOnlineRead,
-  requireDevelopmentDressTools,
-} from '@weq/service';
+import { OperationError, optionalReadFailure, requireDevelopmentDressTools } from '@weq/service';
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { pickedBrowserFiles } from '../../browser_files';
@@ -41,8 +36,6 @@ import {
   DressAppId,
   normalizeMallItems,
   scanQqShowGallery,
-  toPeerDress,
-  toPeerDressFromUsing,
   type DressMallItem,
   type QqShowGalleryEvent,
 } from '@weq/service';
@@ -923,40 +916,17 @@ export const dressupRouter = router({
     .input(z.object({ uin: z.string().regex(/^\d{5,}$/) }).merge(exportAccountBindingInput))
     .query(async ({ input }) => {
       const services = requireServices(input);
-      let using: Awaited<ReturnType<typeof services.peerDress.getUsingDress>> | undefined;
-      let ssoError: unknown;
-      try {
-        using = await services.peerDress.getUsingDress(input.uin);
-      } catch (error) {
-        // 账号变化或明确拒绝时停止，只有临时故障才考虑已有的回退。
-        ssoError = error;
-      }
-      if (using) {
+      const checkCurrent = () => {
         if (requireServices(input) !== services) throw new Error('账号已切换，请重新读取资料');
-        // 空数组也直接返回：那是「对方没设可解析的装扮」，不是查询失败，绝不回退 SSR。
-        return toPeerDressFromUsing(using);
-      }
-
-      // SSO 期间若账号已切换、QQ 进程切换或处于安全模式，直接报错，不回退打 Android WebView SSR。
-      if (requireServices(input) !== services) throw new Error('账号已切换，请重新读取资料');
-      if (ssoError instanceof Error && /QQ 进程已切换|安全模式/.test(ssoError.message)) {
-        throw ssoError;
-      }
-
-      if (stopOptionalOnlineRead(ssoError)) throw optionalReadFailure('个性主页', ssoError);
-      if (!webQqOnline(services)) throw new Error(PEER_HOME_HINT);
-      let dress: Awaited<ReturnType<typeof services.webQuery.getFriendDress>>;
-      try {
-        dress = await services.webQuery.getFriendDress(input.uin);
-      } catch (error) {
-        if (requireServices(input) !== services) throw new Error('账号已切换，请重新读取资料');
-        throw optionalReadFailure('个性主页', error);
-      }
-      // null = 页面抠不出 __INITIAL_ASYNCDATA__(未登录态 / 风控 / 页面改版),
-      // 与网络失败同因同果,给同一句提示。
-      if (!dress) throw new Error(PEER_HOME_HINT);
-      if (requireServices(input) !== services) throw new Error('账号已切换，请重新读取资料');
-      return toPeerDress(dress);
+      };
+      const resolved = await services.peerDress.resolveFriendDress(input.uin, {
+        webQuery: services.webQuery,
+        allowSsr: webQqOnline(services),
+        checkCurrent,
+        includeSnapshot: true,
+      });
+      if (!resolved.snapshot) throw new Error(PEER_HOME_HINT);
+      return resolved.snapshot;
     }),
 
   /**

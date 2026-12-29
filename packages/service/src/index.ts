@@ -1064,8 +1064,6 @@ export type {
 export {
   createInitialMessageReadController,
   createNtMsgDbHook,
-  setInitialMessageReadCheck,
-  setProxyMessageReadSharing,
 } from './account/nt_msg_hook';
 export type {
   InitialMessageReadController,
@@ -1797,6 +1795,40 @@ export {
   isPersonalContactMetric,
 } from './account/contact_metrics';
 export { DirectoryTimeReader } from './account/directory_times';
+export { GroupDirectoryTimeCache } from './account/group_directory_times';
+export {
+  ContactDirectoryRuntime,
+  type ContactDirectoryHost,
+  type ContactDirectoryIntentSense,
+  type ContactDirectoryServices,
+  type ContactDirectoryTaskAction,
+  type ContactDirectoryTaskBridge,
+  type ContactDirectoryTaskSnapshot,
+} from './account/contact_directory_runtime';
+export {
+  activeGroupRoster,
+  fetchGroupMemberOrderMetrics,
+  loadGroupRosterProfiles,
+  memberOrderMetric,
+  queryOrderedGroupMembers,
+  type FetchGroupMemberOrderMetricsResult,
+  type GroupMemberBirthView,
+  type GroupMemberOnlineSortKey,
+  type GroupMemberOrderComparableValue,
+  type GroupMemberOrderDirectory,
+  type GroupMemberOrderHelpers,
+  type GroupMemberOrderServices,
+  type GroupMemberProfileView,
+  type GroupMemberSortKey,
+  type OrderedGroupMemberRow,
+  type OrderedGroupMembersResult,
+} from './account/group_member_order';
+export {
+  VipBadgeService,
+  type VipBadgeServiceOptions,
+  type VipChangedHandler,
+} from './account/vip_badge';
+export { inspectDatabase } from './account/db_checkup_core';
 export type {
   ContactMetric,
   ContactMetricMeta,

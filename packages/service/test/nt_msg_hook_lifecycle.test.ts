@@ -6,12 +6,7 @@ import {
   withDatabasePriority,
   type GroupMsg,
 } from '@weq/db';
-import {
-  createInitialMessageReadController,
-  createNtMsgDbHook,
-  setInitialMessageReadCheck,
-  setProxyMessageReadSharing,
-} from '../src/account/nt_msg_hook';
+import { createInitialMessageReadController, createNtMsgDbHook } from '../src/account/nt_msg_hook';
 import { toObservedRenderElements } from '../src/account/msg_view';
 import type { DbChange, DbWatchTask } from '../src/account/db_watch';
 
@@ -48,12 +43,18 @@ function fixture(prepare?: () => boolean | Promise<boolean>) {
     },
     groupMsgs: { listAfter, listBySeqsInPartition: boundary },
   } as unknown as AccountSession;
-  const resume = prepare ? setInitialMessageReadCheck(session, prepare) : undefined;
-  const hook = createNtMsgDbHook(session, { onDbChanged: () => {}, onNewMessages: notify });
+  const initialRead = prepare ? createInitialMessageReadController(prepare) : undefined;
+  const resume = initialRead ? () => initialRead.resume() : undefined;
+  const hook = createNtMsgDbHook(
+    session,
+    { onDbChanged: () => {}, onNewMessages: notify },
+    initialRead ? { initialRead } : undefined,
+  );
   hooks.push(hook);
   return {
     hook,
     session,
+    initialRead,
     resume,
     binding,
     readWatermarks,
@@ -112,8 +113,16 @@ it('首次连接被占用，手动打开聊天先恢复时不吞掉下一轮之�
 it('补齐首读仅覆盖未对齐的监听，同账号复用一次查询，卸载后不读', async () => {
   const f = fixture(() => false);
   const notify = vi.fn();
-  const other = createNtMsgDbHook(f.session, { onDbChanged: () => {}, onNewMessages: notify });
-  const cancelled = createNtMsgDbHook(f.session, { onDbChanged: () => {}, onNewMessages: vi.fn() });
+  const other = createNtMsgDbHook(
+    f.session,
+    { onDbChanged: () => {}, onNewMessages: notify },
+    f.initialRead ? { initialRead: f.initialRead } : undefined,
+  );
+  const cancelled = createNtMsgDbHook(
+    f.session,
+    { onDbChanged: () => {}, onNewMessages: vi.fn() },
+    f.initialRead ? { initialRead: f.initialRead } : undefined,
+  );
   hooks.push(other, cancelled);
   cancelled.dispose?.();
   await turn();
@@ -227,10 +236,13 @@ it('代理优化开启时同一观测只读一页正文，关闭后各订阅仍�
     },
     groupMsgs: { listAfter },
   } as unknown as AccountSession;
-  setProxyMessageReadSharing(session, () => enabled);
   const subscribers = Array.from({ length: 4 }, () => {
     const notify = vi.fn();
-    const hook = createNtMsgDbHook(session, { onDbChanged: () => {}, onNewMessages: notify });
+    const hook = createNtMsgDbHook(
+      session,
+      { onDbChanged: () => {}, onNewMessages: notify },
+      { proxyReadSharing: () => enabled },
+    );
     hooks.push(hook);
     return { hook, notify };
   });

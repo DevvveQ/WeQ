@@ -3,9 +3,9 @@ import {
   AutoOnlineCircuitOpenError,
   AutoOnlineCooldownStore,
   currentOnlineRequestOrigin,
+  markOptionalReadAuthRefused,
   type AccountConfigService,
   type WebNative,
-  fetchAccountVipInfo,
   WebAuthError,
 } from '@weq/service';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -14,20 +14,31 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VipBadgeService, type VipBadgeServiceOptions } from '../src/main/vip_badge';
 
-const loggerWarn = vi.fn();
-const loggerInfo = vi.fn();
+const { loggerWarn, loggerInfo, mockedFetchVip } = vi.hoisted(() => ({
+  loggerWarn: vi.fn(),
+  loggerInfo: vi.fn(),
+  mockedFetchVip: vi.fn(),
+}));
 
-vi.mock('@weq/service', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@weq/service')>();
+vi.mock('../../../packages/service/src/account/vip', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../packages/service/src/account/vip')>();
   return {
     ...actual,
-    fetchAccountVipInfo: vi.fn(),
+    fetchAccountVipInfo: mockedFetchVip,
+  };
+});
+
+vi.mock('../../../packages/service/src/common/logger', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../packages/service/src/common/logger')>();
+  return {
+    ...actual,
     getLogger: () => ({ child: () => ({ info: loggerInfo, warn: loggerWarn, debug: vi.fn() }) }),
     logErrorContext: () => ({}),
   };
 });
 
-const fetchVip = vi.mocked(fetchAccountVipInfo);
+const fetchVip = mockedFetchVip;
 const vip = { tier: 'svip', year: false, level: 5, fetchedAt: 1 } as const;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const RETRY_DELAY_MS = 5 * 60 * 1000;
@@ -161,7 +172,7 @@ describe('会员徽章后台刷新（显式开启 autoRefresh）', () => {
       f.credentialsReady(43);
       expect(fetchVip).toHaveBeenCalledTimes(1);
       if (valid) offline.resolve(vip);
-      else offline.reject(new WebAuthError('expired'));
+      else offline.reject(markOptionalReadAuthRefused(new WebAuthError('expired')));
       await vi.advanceTimersByTimeAsync(0);
 
       expect(fetchVip).toHaveBeenCalledTimes(1);

@@ -1,10 +1,6 @@
 // @vitest-environment node
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  clearMutualMarkCache,
-  MUTUAL_MARK_CACHE_TTL_MS,
-  mutualMarkRouter,
-} from '../src/main/ipc/routers/mutual_mark';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { mutualMarkRouter } from '../src/main/ipc/routers/mutual_mark';
 
 const state = vi.hoisted(() => ({
   configId: 'config-a',
@@ -30,7 +26,6 @@ vi.mock('../src/main/context/app_context', () => {
 });
 
 beforeEach(() => {
-  clearMutualMarkCache();
   state.configId = 'config-a';
   state.uin = 99999n;
   state.services = makeServices();
@@ -38,13 +33,8 @@ beforeEach(() => {
   state.attach.mockReset();
 });
 
-afterEach(() => {
-  vi.useRealTimers();
-  clearMutualMarkCache();
-});
-
 describe('mutualMarkRouter', () => {
-  it('账号绑定不匹配不发请求，等待期间切换账号不返回旧结果也不污染缓存', async () => {
+  it('账号绑定不匹配不发请求，等待期间切换账号不返回旧结果；透传 WebQueryService 实例缓存', async () => {
     const caller = mutualMarkRouter.createCaller({});
     const binding = {
       uin: '10001',
@@ -66,60 +56,21 @@ describe('mutualMarkRouter', () => {
     state.query.mockResolvedValueOnce({ categories: [], totalNum: 0 });
     await expect(caller.get(binding)).resolves.toEqual({ categories: [], totalNum: 0 });
     expect(state.query).toHaveBeenCalledTimes(2);
+    expect(state.query).toHaveBeenLastCalledWith('10001');
   });
 
-  it('TTL 有效期内命中内存缓存，过期后重新查询', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-12-29T10:00:00Z'));
-
+  it('路由层不再持有模块级缓存状态，直接交由 WebQueryService 实例管理缓存与单飞', async () => {
     const caller = mutualMarkRouter.createCaller({});
-    const firstPayload = { categories: [], totalNum: 1 };
-    const secondPayload = { categories: [], totalNum: 2 };
-    state.query.mockResolvedValueOnce(firstPayload).mockResolvedValueOnce(secondPayload);
+    state.query
+      .mockResolvedValueOnce({ categories: [], totalNum: 1 })
+      .mockResolvedValueOnce({ categories: [], totalNum: 2 });
 
-    await expect(caller.get({ uin: '10001' })).resolves.toEqual(firstPayload);
-    await expect(caller.get({ uin: '10001' })).resolves.toEqual(firstPayload);
-    expect(state.query).toHaveBeenCalledTimes(1);
-
-    vi.advanceTimersByTime(MUTUAL_MARK_CACHE_TTL_MS - 1);
-    await expect(caller.get({ uin: '10001' })).resolves.toEqual(firstPayload);
-    expect(state.query).toHaveBeenCalledTimes(1);
-
-    vi.advanceTimersByTime(1);
-    await expect(caller.get({ uin: '10001' })).resolves.toEqual(secondPayload);
+    await expect(caller.get({ uin: '10001' })).resolves.toEqual({ categories: [], totalNum: 1 });
+    await expect(caller.get({ uin: '10001' })).resolves.toEqual({ categories: [], totalNum: 2 });
     expect(state.query).toHaveBeenCalledTimes(2);
   });
 
-  it('同账号同目标并发请求合并为单飞，仅发起一次网络查询', async () => {
-    const caller = mutualMarkRouter.createCaller({});
-    let resolveQuery!: (value: unknown) => void;
-    let markStarted!: () => void;
-    const started = new Promise<void>((resolve) => {
-      markStarted = resolve;
-    });
-    state.query.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveQuery = resolve;
-          markStarted();
-        }),
-    );
-
-    const p1 = caller.get({ uin: '10002' });
-    const p2 = caller.get({ uin: '10002' });
-    await started;
-    // 给第二个并发 tRPC 调用一轮 microtask 进入同一 in-flight 桶。
-    await Promise.resolve();
-    expect(state.query).toHaveBeenCalledTimes(1);
-
-    resolveQuery({ categories: [], totalNum: 5 });
-    const [r1, r2] = await Promise.all([p1, p2]);
-    expect(r1).toEqual({ categories: [], totalNum: 5 });
-    expect(r2).toEqual({ categories: [], totalNum: 5 });
-    expect(state.query).toHaveBeenCalledTimes(1);
-  });
-
-  it('失败请求不缓存，后续重试正常发起新查询', async () => {
+  it('失败请求经 optionalReadFailure 转换为用户友好提示，不暴露底层异常', async () => {
     const caller = mutualMarkRouter.createCaller({});
     state.query
       .mockRejectedValueOnce(new Error('network error'))
@@ -127,57 +78,6 @@ describe('mutualMarkRouter', () => {
 
     await expect(caller.get({ uin: '10003' })).rejects.toThrow('读取互动标识失败，请稍后重试');
     await expect(caller.get({ uin: '10003' })).resolves.toEqual({ categories: [], totalNum: 3 });
-    expect(state.query).toHaveBeenCalledTimes(2);
-  });
-
-  it('按 (accountUin, targetUin) 隔离缓存，不同账号查同一好友互不串用', async () => {
-    const caller = mutualMarkRouter.createCaller({});
-    state.query
-      .mockResolvedValueOnce({ categories: [], totalNum: 11 })
-      .mockResolvedValueOnce({ categories: [], totalNum: 22 });
-
-    state.uin = '11111';
-    await expect(caller.get({ uin: '10001' })).resolves.toEqual({ categories: [], totalNum: 11 });
-
-    state.uin = '22222';
-    await expect(caller.get({ uin: '10001' })).resolves.toEqual({ categories: [], totalNum: 22 });
-    expect(state.query).toHaveBeenCalledTimes(2);
-
-    // 按 UIN 精准清理 11111，不影响 22222 的缓存。
-    clearMutualMarkCache('11111');
-    await expect(caller.get({ uin: '10001' })).resolves.toEqual({ categories: [], totalNum: 22 });
-    expect(state.query).toHaveBeenCalledTimes(2);
-
-    state.uin = '11111';
-    state.query.mockResolvedValueOnce({ categories: [], totalNum: 12 });
-    await expect(caller.get({ uin: '10001' })).resolves.toEqual({ categories: [], totalNum: 12 });
-    expect(state.query).toHaveBeenCalledTimes(3);
-  });
-
-  it('在途请求期间清理缓存后，晚返回的旧响应不会回填缓存', async () => {
-    const caller = mutualMarkRouter.createCaller({});
-    let resolveStale!: (value: unknown) => void;
-    let markStarted!: () => void;
-    const started = new Promise<void>((resolve) => {
-      markStarted = resolve;
-    });
-    state.query
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            resolveStale = resolve;
-            markStarted();
-          }),
-      )
-      .mockResolvedValueOnce({ categories: [], totalNum: 99 });
-
-    const stalePromise = caller.get({ uin: '10004' });
-    await started;
-    clearMutualMarkCache('99999');
-    resolveStale({ categories: [], totalNum: 1 });
-    await stalePromise;
-
-    await expect(caller.get({ uin: '10004' })).resolves.toEqual({ categories: [], totalNum: 99 });
     expect(state.query).toHaveBeenCalledTimes(2);
   });
 });

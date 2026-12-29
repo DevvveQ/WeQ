@@ -19,7 +19,6 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock('../src/main/context/app_context', () => {
   const services = {
-    beforeMessageWindowRead: () => fixture.beforeRead(),
     recentContacts: {
       getRecentContact: fixture.directory,
       countRecentContact: fixture.size,
@@ -46,7 +45,10 @@ vi.mock('../src/main/context/app_context', () => {
   return {
     accountEventBus: new EventEmitter(),
     getAppContext: () => ({
-      account: { context: { uin: '10001' } },
+      account: {
+        context: { uin: '10001' },
+        beforeMessageWindowRead: () => fixture.beforeRead(),
+      },
       services: fixture.switched ? other : services,
     }),
   };

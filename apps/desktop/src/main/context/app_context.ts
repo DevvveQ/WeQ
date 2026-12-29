@@ -176,6 +176,7 @@ import { startMcpServer, stopMcpServer } from '../mcp/server';
 import { desktopServiceCommand, hasDesktopServices } from '../desktop_services/host';
 import { botRuntime } from '../bot_runtime';
 import { resolveOneBotAppid } from '../bot_runtime/appid';
+import { wrapBindingWithMsgDbReadBarrier } from './msg_db_barrier';
 import { watchObservedMessages } from '../bot_runtime/observed_messages';
 import { SentVoiceTranscripts } from '../sent_voice_transcripts';
 import type { ControlOneBotConfig } from '@weqbot/control';
@@ -329,9 +330,9 @@ import {
   AccountWriteService,
   DbWatchService,
   checkAccountDatabaseFile,
+  createInitialMessageReadController,
   createNtMsgDbHook,
-  setInitialMessageReadCheck,
-  setProxyMessageReadSharing,
+  type NtMsgHookOptions,
   waitForUnreadWrites,
   formatDbHealthFailures,
   configureDressIndexResources,
@@ -377,7 +378,6 @@ import {
 } from '@weq/account';
 import { collectionItemToWire, collectionDetailToWire } from '../ipc/serde';
 import { registerContactSpecialCareCachePath } from '../ipc/routers/contact_special_care';
-import { clearMutualMarkCache } from '../ipc/routers/mutual_mark';
 import {
   createContactNoticeDoubtFriendInvalidator,
   invalidateDoubtFriendCacheForLiveBusiness,
@@ -468,10 +468,14 @@ export interface AccountForcedClosedEvent {
 export const accountEventBus = accountRuntimeEvents();
 const initializedRuntimes = new Set<AccountRuntime>();
 const runtimeState = accountRuntimeState(() => {
-  const messageReader: { path?: string; guard?: DatabaseReaderRefresh } = {};
+  const messageReader: {
+    path?: string;
+    guard?: DatabaseReaderRefresh;
+    hookOptions?: NtMsgHookOptions;
+  } = {};
   const dbWatch = new DbWatchService({
     baselineChanged: (path, sharedIndex) =>
-      path === messageReader.path && (messageReader.guard?.baselineChanged(sharedIndex) ?? false),
+      path === messageReader.path && (messageReader.guard?.syncBaseline(sharedIndex) ?? false),
     beforeChange: (path, sharedIndex) =>
       path === messageReader.path ? (messageReader.guard?.observe(sharedIndex) ?? true) : true,
   });
@@ -1010,156 +1014,168 @@ function mountDbWatch(session: AccountSession): void {
     usesSharedRead,
     isDbWatchBoosted,
   );
-  const messageWatch = createNtMsgDbHook(session, {
-    onDbChanged: (file) => {
-      if (!isCurrent()) return;
-      if (usesSharedRead()) deferredChanges.add(file);
-      return reconcile.onDbFileChangeHook(file);
-    },
-    onNewMessages: async (change: NewMessages) => {
-      const ctx = getAppContext();
-      if (!isCurrent()) return;
-      const source = ctx.accountIsStatic
-        ? undefined
-        : ctx.services?.accountConfig.getRecord()?.configId;
-      const statistics = overviewStatistics();
-      if (statistics && source) {
-        const self = { uid: session.selfUid, uin: session.context.uin };
+  const messageWatch = createNtMsgDbHook(
+    session,
+    {
+      onDbChanged: (file) => {
+        if (!isCurrent()) return;
+        if (usesSharedRead()) deferredChanges.add(file);
+        return reconcile.onDbFileChangeHook(file);
+      },
+      onNewMessages: async (change: NewMessages) => {
+        const ctx = getAppContext();
+        if (!isCurrent()) return;
+        const source = ctx.accountIsStatic
+          ? undefined
+          : ctx.services?.accountConfig.getRecord()?.configId;
+        const statistics = overviewStatistics();
+        if (statistics && source) {
+          const self = { uid: session.selfUid, uin: session.context.uin };
+          for (const row of change.c2c) {
+            if (isStoredIncomingMessage(row))
+              statistics.receive(
+                source,
+                self,
+                { ...row, kind: 'c2c', conv: row.targetUid },
+                change.file.at,
+                watchedSince,
+              );
+          }
+          for (const row of change.group) {
+            if (isStoredIncomingMessage(row))
+              statistics.receive(
+                source,
+                self,
+                { ...row, kind: 'group', conv: row.targetGroupCode },
+                change.file.at,
+                watchedSince,
+              );
+          }
+        }
+        session.groupMsgs.observeSenderNameMessages(change.group);
+        ctx.services?.contactDirectory?.prioritizeGroupTimes(
+          change.group.map((message) => message.targetGroupCode),
+        );
+        if (!deferredChanges.has(change.file)) {
+          try {
+            await ctx.services?.unreadInfo.observeNewMessages(change);
+          } catch (error) {
+            console.error('[unread] 保存本地未读状态失败', error);
+            throw error;
+          }
+        }
+        if (!isCurrent()) return;
+        const sync = ctx.services?.qqClientSync;
+        const live = sync?.isLiveEnabled() ? sync.liveMessages : undefined;
+        const now = Date.now();
+        const confirmedNotices = live ? new Set<object>() : undefined;
+        const c2c = new Set((change.dataline ?? []).map((message) => message.targetUid));
         for (const row of change.c2c) {
-          if (isStoredIncomingMessage(row))
-            statistics.receive(
-              source,
-              self,
-              { ...row, kind: 'c2c', conv: row.targetUid },
-              change.file.at,
-              watchedSince,
-            );
+          if (isStoredIncomingMessage(row) && row.senderUid && row.senderUid !== session.selfUid) {
+            const sendTimeSec = Number(row.sendTime);
+            ctx.services?.inputStatus.observeIncomingMessage(row.targetUid, now, {
+              sendTimeMs:
+                Number.isFinite(sendTimeSec) && sendTimeSec > 0
+                  ? sendTimeSec >= 1e12
+                    ? Math.floor(sendTimeSec)
+                    : Math.floor(sendTimeSec * 1000)
+                  : undefined,
+              msgRandom: row.msgRandom?.toString(),
+            });
+            if (source)
+              tryGetHost()?.dismissSystemNotification?.(
+                inputNotificationKey(source, row.targetUid),
+              );
+          }
+          sync?.observeStoredMessage(
+            'c2c',
+            row.targetUid,
+            row.msgSeq,
+            row.msgRandom,
+            row.senderUid,
+          );
+          const confirmed = live?.confirm(
+            {
+              kind: 'c2c',
+              conv: row.targetUid,
+              msgSeq: String(row.msgSeq),
+              senderUid: row.senderUid,
+              msgRandom: row.msgRandom?.toString(),
+            },
+            now,
+            row.elements,
+          );
+          if (confirmed?.receivedLive) confirmedNotices?.add(row);
+          if (!confirmed?.sameText) c2c.add(row.targetUid);
         }
+        const groups = new Set<string>();
         for (const row of change.group) {
-          if (isStoredIncomingMessage(row))
-            statistics.receive(
-              source,
-              self,
-              { ...row, kind: 'group', conv: row.targetGroupCode },
-              change.file.at,
-              watchedSince,
-            );
-        }
-      }
-      session.groupMsgs.observeSenderNameMessages(change.group);
-      ctx.services?.contactDirectory?.prioritizeGroupTimes(
-        change.group.map((message) => message.targetGroupCode),
-      );
-      if (!deferredChanges.has(change.file)) {
-        try {
-          await ctx.services?.unreadInfo.observeNewMessages(change);
-        } catch (error) {
-          console.error('[unread] 保存本地未读状态失败', error);
-          throw error;
-        }
-      }
-      if (!isCurrent()) return;
-      const sync = ctx.services?.qqClientSync;
-      const live = sync?.isLiveEnabled() ? sync.liveMessages : undefined;
-      const now = Date.now();
-      const confirmedNotices = live ? new Set<object>() : undefined;
-      const c2c = new Set((change.dataline ?? []).map((message) => message.targetUid));
-      for (const row of change.c2c) {
-        if (isStoredIncomingMessage(row) && row.senderUid && row.senderUid !== session.selfUid) {
-          const sendTimeSec = Number(row.sendTime);
-          ctx.services?.inputStatus.observeIncomingMessage(row.targetUid, now, {
-            sendTimeMs:
-              Number.isFinite(sendTimeSec) && sendTimeSec > 0
-                ? sendTimeSec >= 1e12
-                  ? Math.floor(sendTimeSec)
-                  : Math.floor(sendTimeSec * 1000)
-                : undefined,
-            msgRandom: row.msgRandom?.toString(),
-          });
-          if (source)
-            tryGetHost()?.dismissSystemNotification?.(inputNotificationKey(source, row.targetUid));
-        }
-        sync?.observeStoredMessage('c2c', row.targetUid, row.msgSeq, row.msgRandom, row.senderUid);
-        const confirmed = live?.confirm(
-          {
-            kind: 'c2c',
-            conv: row.targetUid,
-            msgSeq: String(row.msgSeq),
-            senderUid: row.senderUid,
-            msgRandom: row.msgRandom?.toString(),
-          },
-          now,
-          row.elements,
-        );
-        if (confirmed?.receivedLive) confirmedNotices?.add(row);
-        if (!confirmed?.sameText) c2c.add(row.targetUid);
-      }
-      const groups = new Set<string>();
-      for (const row of change.group) {
-        sync?.observeStoredMessage(
-          'group',
-          row.targetGroupCode,
-          row.msgSeq,
-          row.msgRandom,
-          row.senderUid,
-        );
-        const confirmed = live?.confirm(
-          {
-            kind: 'group',
-            conv: row.targetGroupCode,
-            msgSeq: String(row.msgSeq),
-            senderUid: row.senderUid,
-            msgRandom: row.msgRandom?.toString(),
-          },
-          now,
-          row.elements,
-        );
-        if (confirmed?.receivedLive) confirmedNotices?.add(row);
-        if (!confirmed?.sameText || row.setEmojiList?.length) groups.add(row.targetGroupCode);
-        if (!ctx.accountIsStatic) {
-          const sendTimeNum = Number(row.sendTime);
-          const updatedAt =
-            Number.isFinite(sendTimeNum) && sendTimeNum > 0
-              ? sendTimeNum >= 1e12
-                ? Math.floor(sendTimeNum)
-                : Math.floor(sendTimeNum * 1000)
-              : Date.now();
-          for (const el of row.elements) {
-            if (
-              el.kind === 'grayTipGroup' &&
-              el.groupTipType === TipGroupElementType.KGROUPNAMEMODIFIED &&
-              el.groupTipGroupName?.trim()
-            ) {
-              const nextName = el.groupTipGroupName.trim();
-              void ctx.services?.groupInfo
-                .recordConfirmedGroupField(row.targetGroupCode, 'name', nextName, {
-                  source: 'gray-tip',
-                  requireCurrent: true,
-                  updatedAt,
-                })
-                .then((changed) => {
-                  if (changed && isCurrent()) {
-                    dbEventBus.emit('group-info-changed', {
-                      at: Date.now(),
-                      groupCode: row.targetGroupCode,
-                      directory: false,
-                    });
-                  }
-                })
-                .catch(() => undefined);
+          sync?.observeStoredMessage(
+            'group',
+            row.targetGroupCode,
+            row.msgSeq,
+            row.msgRandom,
+            row.senderUid,
+          );
+          const confirmed = live?.confirm(
+            {
+              kind: 'group',
+              conv: row.targetGroupCode,
+              msgSeq: String(row.msgSeq),
+              senderUid: row.senderUid,
+              msgRandom: row.msgRandom?.toString(),
+            },
+            now,
+            row.elements,
+          );
+          if (confirmed?.receivedLive) confirmedNotices?.add(row);
+          if (!confirmed?.sameText || row.setEmojiList?.length) groups.add(row.targetGroupCode);
+          if (!ctx.accountIsStatic) {
+            const sendTimeNum = Number(row.sendTime);
+            const updatedAt =
+              Number.isFinite(sendTimeNum) && sendTimeNum > 0
+                ? sendTimeNum >= 1e12
+                  ? Math.floor(sendTimeNum)
+                  : Math.floor(sendTimeNum * 1000)
+                : Date.now();
+            for (const el of row.elements) {
+              if (
+                el.kind === 'grayTipGroup' &&
+                el.groupTipType === TipGroupElementType.KGROUPNAMEMODIFIED &&
+                el.groupTipGroupName?.trim()
+              ) {
+                const nextName = el.groupTipGroupName.trim();
+                void ctx.services?.groupInfo
+                  .recordConfirmedGroupField(row.targetGroupCode, 'name', nextName, {
+                    source: 'gray-tip',
+                    requireCurrent: true,
+                    updatedAt,
+                  })
+                  .then((changed) => {
+                    if (changed && isCurrent()) {
+                      dbEventBus.emit('group-info-changed', {
+                        at: Date.now(),
+                        groupCode: row.targetGroupCode,
+                        directory: false,
+                      });
+                    }
+                  })
+                  .catch(() => undefined);
+              }
             }
           }
         }
-      }
-      autoOcrController.observeNewMessages(change);
-      ctx.services?.interactionBadges.observeStoredMessages(change);
-      dbEventBus.emit('new', change, confirmedNotices);
-      notification.publishTargets(change.file, [
-        ...[...c2c].map((conv) => ({ kind: 'c2c' as const, conv })),
-        ...[...groups].map((conv) => ({ kind: 'group' as const, conv })),
-      ]);
+        autoOcrController.observeNewMessages(change);
+        ctx.services?.interactionBadges.observeStoredMessages(change);
+        dbEventBus.emit('new', change, confirmedNotices);
+        notification.publishTargets(change.file, [
+          ...[...c2c].map((conv) => ({ kind: 'c2c' as const, conv })),
+          ...[...groups].map((conv) => ({ kind: 'group' as const, conv })),
+        ]);
+      },
     },
-  });
+    state.messageReader.hookOptions,
+  );
   const coalescedMessageWatch = coalesceLiveDbWatch(
     {
       ...messageWatch,
@@ -1233,6 +1249,7 @@ function mountGroupKeyword(session: AccountSession, rules: GroupKeywordRules): v
   if (!state.groupKeyword) {
     state.groupKeyword = new GroupKeywordService(session, {
       watch: state.liveMessageObservers.consumer(session),
+      hookOptions: state.messageReader.hookOptions,
       onHit: async (hit) => {
         const { services, account, platform } = getAppContext();
         if (account !== session || accountRetired(session) || !services || !platform) return;
@@ -1556,6 +1573,7 @@ export async function syncAccountOneBot(
           canPublish,
           async (uid) => (await profile.getProfile(uid))?.nick,
           (message) => botRuntime.observeMessage(uin, sessionId, message),
+          state.messageReader.hookOptions,
         ),
       };
     }
@@ -1739,8 +1757,6 @@ export interface BootstrapServices {
 /** Services that are re-created whenever an account session opens. */
 export interface AccountServices {
   contactDirectory?: ContactDirectoryRuntime;
-  /** 本机消息库的读取屏障。静态备份没有监听连接。 */
-  beforeMessageWindowRead?: () => boolean | Promise<boolean>;
   msgs: MsgService;
   sentVoiceTranscripts?: SentVoiceTranscripts;
   recentContacts: RecentContactService;
@@ -2470,6 +2486,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       const readerSeq = state.dbHealthCheckSeq;
       state.messageReader.guard = undefined;
       state.messageReader.path = undefined;
+      state.messageReader.hookOptions = undefined;
       state.accountMonitor?.stop();
       state.accountMonitor = null;
       stopVipBadge();
@@ -2508,8 +2525,23 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       this.dbTolerance = dbTolerance;
       const exportConfigId = accountConfigId(accountCtx.uin, metadata.dataDir);
       let openedSession: AccountSession | undefined;
+      const liveMsgDbPath = platform.ntMsgDbPath(accountCtx.uin);
+      const msgDbBarrier = liveMsgDbPath
+        ? wrapBindingWithMsgDbReadBarrier(platform.native.ntHelper, liveMsgDbPath)
+        : null;
+      const barrierGuardedPlatform: Platform = msgDbBarrier
+        ? new Proxy(platform, {
+            get(target, prop) {
+              if (prop === 'native') {
+                return { ...target.native, ntHelper: msgDbBarrier.binding };
+              }
+              const value = Reflect.get(target, prop, target);
+              return typeof value === 'function' ? value.bind(target) : value;
+            },
+          })
+        : platform;
       const session = await openAccount(
-        platform,
+        barrierGuardedPlatform,
         accountCtx,
         (info): void => {
           const current = openedSession;
@@ -2558,12 +2590,23 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           if (check?.nextCheckAt !== undefined) check.nextCheckAt = 0;
           reportedDbDamage.delete(dbDamageKey(accountCtx.uin, exportConfigId, session.msgDbPath));
           logger.info('消息库共享索引已换新，已释放旧连接', { event: 'message-reader-refreshed' });
-          return resumeInitialReads();
+          return initialReadController.resume();
         },
         session.messageReaderOpening,
       );
       state.messageReader.guard = reader;
-      const resumeInitialReads = setInitialMessageReadCheck(session, () => reader.check());
+      const initialReadController = createInitialMessageReadController(() => reader.check());
+      // online 与代理模式下均存在多个 nt_msg.db 监听器（桌面、防撤回归档、群关键词、SSE、Bot），
+      // 同一 file.observation 共享正文读取与水位查询可避免重复解密同一批新消息。
+      state.messageReader.hookOptions = {
+        initialRead: initialReadController,
+        proxyReadSharing: () => true,
+      };
+      // 下沉消息库读前屏障至 AccountSession，使 msg.db 所有查询（窗口、目录、群入群、MCP、导出、分析）自动受护。
+      session.setMessageWindowReadBarrier?.(() =>
+        reader.beforeWindowRead(state.dbWatchHandle !== null),
+      );
+      msgDbBarrier?.handle.setBarrier(() => session.beforeMessageWindowRead?.() ?? true);
       // 即使用户关闭实时消息，也要在首次业务读取前排除打开账号期间换新的索引。
       const ready = reader.check();
       if (ready !== true) {
@@ -2777,6 +2820,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             session,
             () => antiRecall.protection().enabled,
           ),
+          hookOptions: state.messageReader.hookOptions,
           onArchiveChanged: (message) => {
             if (getAppContext().account !== session) return;
             this.services?.unreadInfo.invalidateRecall(message.kind, message.conv);
@@ -3072,9 +3116,6 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             : null;
         },
       });
-      // online 与代理模式下均存在多个 nt_msg.db 监听器（桌面、防撤回归档、群关键词、SSE、Bot），
-      // 同一 file.observation 共享正文读取与水位查询可避免重复解密同一批新消息。
-      setProxyMessageReadSharing(session, () => true);
       const unifiedSearch = new UnifiedSearchService(session, {
         searchMessageStates: (kind, conv, rows) => msgs.searchMessageStates(kind, conv, rows),
         searchContent: (category, keyword, limit, offset) =>
@@ -3099,7 +3140,6 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         ),
       });
       this.services = {
-        beforeMessageWindowRead: () => reader.beforeWindowRead(state.dbWatchHandle !== null),
         qqClientSync,
         proxyReactions,
         msgs,
@@ -4158,6 +4198,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       state.startupScheduler = null;
       state.messageReader.guard = undefined;
       state.messageReader.path = undefined;
+      state.messageReader.hookOptions = undefined;
       state.accountMonitor?.stop();
       state.accountMonitor = null;
       stopVipBadge();
@@ -5364,6 +5405,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       state.startupScheduler = null;
       state.messageReader.guard = undefined;
       state.messageReader.path = undefined;
+      state.messageReader.hookOptions = undefined;
       state.accountMonitor?.stop();
       state.accountMonitor = null;
       stopVipBadge();
@@ -5470,6 +5512,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           {
             debounceMs: config.debounceMs,
             massThreshold: config.massThreshold,
+            hookOptions: state.messageReader.hookOptions,
           },
           state.liveMessageObservers.consumer(session, () => state.ssePush?.hasTarget === true),
         );
@@ -5813,7 +5856,7 @@ export function visitOpenAccounts(visit: (ctx: AppContext) => void): void {
  */
 export function clearClosedAccountMutualMarkCache(previousUin: string | null | undefined): void {
   if (!previousUin) return;
-  clearMutualMarkCache(previousUin);
+  runtimeState().cached?.services?.webQuery.clearMutualMarkCache?.();
 }
 
 /**

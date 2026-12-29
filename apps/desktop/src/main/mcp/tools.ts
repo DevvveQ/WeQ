@@ -163,7 +163,6 @@ import {
   ocrCacheFor,
   ocrCacheKey,
   OperationError,
-  stopOptionalOnlineRead,
   resolveGroupSenderPage,
   logErrorContext,
 } from '@weq/service';
@@ -8127,31 +8126,30 @@ export const AI_TOOLS: AiTool[] = [
     run: async ({ targetUin }) => {
       const uin = targetUin.trim();
       const svc = services();
-      // 与 peerHome 路由同一条优先级：SSO 成功就不用再打 SSR（空数组也认，
-      // 那表示对方确实没设可解析的装扮，而不是查询失败）。
-      try {
-        const using = await svc.peerDress.getUsingDress(uin);
-        if (services() !== svc) throw new Error('账号已切换，请重新读取资料');
+      const resolved = await svc.peerDress.resolveFriendDress(uin, {
+        webQuery: svc.webQuery,
+        allowSsr: true,
+        checkCurrent: () => {
+          if (services() !== svc) throw new Error('账号已切换，请重新读取资料');
+        },
+      });
+      if (resolved.source === 'sso') {
         return {
           ok: true,
-          targetUin: using.targetUin,
+          targetUin: resolved.using.targetUin,
           source: 'sso' as const,
-          items: using.items.map((i) => ({
+          items: resolved.using.items.map((i) => ({
             kind: dressKind(i.appId),
             name: i.name,
             itemId: i.itemId,
             appId: i.appId,
           })),
-          ...(using.items.length === 0 ? { hint: '对方没有可解析到的装扮（或全是默认款）。' } : {}),
+          ...(resolved.using.items.length === 0
+            ? { hint: '对方没有可解析到的装扮（或全是默认款）。' }
+            : {}),
         };
-      } catch (error) {
-        if (stopOptionalOnlineRead(error))
-          throw new OperationError('个性主页查询已暂停，请稍后再试。', 'unavailable');
-        if (services() !== svc) throw new Error('账号已切换，请重新读取资料');
       }
-      const dress = await svc.webQuery.getFriendDress(uin);
-      if (services() !== svc) throw new Error('账号已切换，请重新读取资料');
-      if (!dress) {
+      if (!resolved.dress) {
         return {
           ok: false,
           targetUin,
@@ -8160,16 +8158,18 @@ export const AI_TOOLS: AiTool[] = [
       }
       return {
         ok: true,
-        targetUin: dress.targetUin,
+        targetUin: resolved.dress.targetUin,
         source: 'ssr' as const,
-        isSvip: dress.isSvip,
-        items: dress.items.map((i) => ({
+        isSvip: resolved.dress.isSvip,
+        items: resolved.dress.items.map((i) => ({
           kind: i.kind,
           name: i.name,
           itemId: i.itemId,
           ...(i.price ? { price: i.price } : {}),
         })),
-        ...(dress.items.length === 0 ? { hint: '对方没有可解析到的装扮（或全是默认款）。' } : {}),
+        ...(resolved.dress.items.length === 0
+          ? { hint: '对方没有可解析到的装扮（或全是默认款）。' }
+          : {}),
       };
     },
   }),

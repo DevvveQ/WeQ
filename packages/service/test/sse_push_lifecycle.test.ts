@@ -21,7 +21,6 @@ vi.mock('../src/account/db_watch', () => ({
   },
 }));
 vi.mock('../src/account/nt_msg_hook', () => ({
-  isProxyMessageReadSharingEnabled: () => state.share,
   createNtMsgDbHook: (_session: unknown, hooks: { onNewMessages: typeof state.receive }) => {
     state.receive = hooks.onNewMessages;
     return {};
@@ -70,7 +69,12 @@ function fixture(options: { massThreshold?: number; maxPending?: number } = {}) 
       groupMsgs: { listLatest: latest },
       forwardMsgs: { listGroupForward: forwards },
     } as unknown as AccountSession,
-    { debounceMs: 10, timeoutMs: 10_000, ...options },
+    {
+      debounceMs: 10,
+      timeoutMs: 10_000,
+      hookOptions: { proxyReadSharing: () => state.share },
+      ...options,
+    },
   );
   services.push(service);
   service.start();

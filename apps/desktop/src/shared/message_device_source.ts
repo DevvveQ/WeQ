@@ -126,9 +126,15 @@ export interface ResolveDeviceSourceOptions {
   allowLocalSendType?: boolean;
 }
 
+export type DeviceSourceEntityKind = 'bot' | 'bot-candidate' | 'official';
+
 export interface DeviceSourcePresentation {
   /** 主聊天流展示图标；机器人返回 null（由发言者行 .bot-badge 承担）。 */
   iconKind: DeviceSourceIconKind | null;
+  /** 特殊发信实体语义分类（消费方直接按结构化字段分流，无需嗅探 fromAppId 或中文文案）。 */
+  entityKind?: DeviceSourceEntityKind;
+  /** 是否属于推断/弱特征结果（非已核验构建、手动标注、本机宿主/客户端或明确官方 appId）。 */
+  inferred: boolean;
   /** 可区分的硬件形态角标（仅明确为平板时输出 'pad'，粗簇不补造）。 */
   iconForm?: DeviceSourceForm;
   /** 主聊天流图标悬停提示与无障碍名称。 */
@@ -372,6 +378,8 @@ function resolveClusterFallback(
     case 'bot':
       return {
         iconKind: null,
+        entityKind: 'bot',
+        inferred: true,
         iconLabel: null,
         menuLabel: '机器人',
         platformLabel: '机器人',
@@ -385,6 +393,7 @@ function resolveClusterFallback(
     case 'android-main':
       return {
         iconKind: 'android',
+        inferred: true,
         iconLabel: 'Android',
         menuLabel: menuLabel('Android'),
         platformLabel: 'Android 主线特征',
@@ -398,6 +407,7 @@ function resolveClusterFallback(
     case 'ios-ipad':
       return {
         iconKind: 'ios',
+        inferred: true,
         iconLabel: 'iOS / iPad',
         menuLabel: menuLabel('iOS / iPad'),
         platformLabel: 'iOS / iPad 特征',
@@ -411,6 +421,7 @@ function resolveClusterFallback(
     case 'desktop':
       return {
         iconKind: 'desktop',
+        inferred: true,
         iconLabel: '桌面端',
         menuLabel: menuLabel('桌面端'),
         platformLabel: '桌面端特征',
@@ -431,6 +442,7 @@ function resolveHostPlatformFallback(
   const label = PLATFORM_LABELS[hostPlatform];
   return {
     iconKind: hostPlatform,
+    inferred: false,
     iconLabel: label,
     menuLabel: label,
     platformLabel: platformLabelOf(hostPlatform),
@@ -445,6 +457,7 @@ function resolveHostPlatformFallback(
 function resolveLocalClientFallback(fromAppId: number | null): DeviceSourcePresentation {
   return {
     iconKind: 'desktop',
+    inferred: false,
     iconLabel: '本机 QQ',
     menuLabel: '本机 QQ',
     platformLabel: '本机 QQ 客户端',
@@ -547,6 +560,8 @@ function resolveDirectSource(
     }
     return {
       iconKind: null,
+      entityKind: 'bot-candidate',
+      inferred: true,
       iconLabel: null,
       menuLabel: '机器人候选',
       platformLabel: '机器人候选',
@@ -560,6 +575,8 @@ function resolveDirectSource(
   if (fromAppId === 1016) {
     return {
       iconKind: 'official',
+      entityKind: 'official',
+      inferred: false,
       iconLabel: '公众号',
       menuLabel: '公众号',
       platformLabel: '公众号',
@@ -586,6 +603,7 @@ function resolveDirectSource(
     const menuLabel = label || fallbackPlatform;
     return {
       iconKind,
+      inferred: false,
       ...(iconForm ? { iconForm } : {}),
       iconLabel: menuLabel,
       menuLabel,
@@ -605,6 +623,7 @@ function resolveDirectSource(
   if (fromAppId === 1 && (!fromInstId || fromInstId === '1')) {
     return {
       iconKind: 'windows',
+      inferred: true,
       iconLabel: 'Windows 经典端',
       menuLabel: 'Windows 经典端',
       platformLabel: '经典 Windows 桌面端（PCQQ / TIM）',
@@ -625,6 +644,7 @@ function resolveDirectSource(
       const { iconKind, iconForm } = iconMetaForPlatform(b.platform, b.product, b.forms);
       return {
         iconKind,
+        inferred: false,
         ...(iconForm ? { iconForm } : {}),
         iconLabel: menuLabel,
         menuLabel,
@@ -653,6 +673,7 @@ function resolveDirectSource(
       const { iconKind, iconForm } = iconMetaForPlatform(b.platform, b.product, b.forms);
       return {
         iconKind,
+        inferred: true,
         ...(iconForm ? { iconForm } : {}),
         iconLabel: menuLabel,
         menuLabel,
@@ -688,6 +709,7 @@ function resolveDirectSource(
   if (fromInstId) {
     return {
       iconKind: 'unknown',
+      inferred: true,
       iconLabel: `未知端 ${fromInstId}`,
       menuLabel: `未知端 ${fromInstId}`,
       platformLabel: '未知客户端',

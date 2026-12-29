@@ -1301,7 +1301,10 @@ it('全量刷新接入完整云端资料、详细资料、QQ 秀与云端群列�
   expect(getQqShow.mock.calls.map((c) => c[0])).toEqual(['12345']);
   expect(fetchOnlineGroupList).toHaveBeenCalledWith(true);
   expect((await runtime.cache.row('friend:2854196310')).qqShow).toBeUndefined();
-  expect((await runtime.cache.row('friend:12345')).qqShow?.value).toBe(1);
-  expect((await runtime.cache.row('friend:12345')).profileDetails?.value).toBe(1);
-  expect((await runtime.cache.row('group:10001')).groupList?.value).toBe(4);
+  expect((await runtime.cache.row('friend:12345')).qqShow).toMatchObject({ state: 'ready' });
+  expect((await runtime.cache.row('friend:12345')).qqShow?.updatedAt).toBeGreaterThan(0);
+  expect((await runtime.cache.row('friend:12345')).profileDetails).toMatchObject({
+    state: 'ready',
+  });
+  expect((await runtime.cache.row('group:10001')).groupList).toMatchObject({ state: 'ready' });
 });

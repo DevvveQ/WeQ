@@ -2,9 +2,9 @@ import { Worker } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile, readdir, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { StorageOptimizationEvent } from '@weq/db';
 import type { ContactMetricRows } from './contact_metrics';
 import { validGroupProfile, validGroupRosterMember } from './contact_cache_validation';
@@ -42,6 +42,21 @@ registerHooks({
 });
 `);
 
+function resolveContactHistoryModuleDir(): string | null {
+  try {
+    if (import.meta.url.startsWith('file:')) {
+      return dirname(fileURLToPath(import.meta.url));
+    }
+    const parsed = new URL(import.meta.url);
+    if (parsed.pathname.startsWith('/@fs/')) {
+      return dirname(decodeURIComponent(parsed.pathname.slice('/@fs'.length)));
+    }
+  } catch {
+    // 非标准 URL 时返回 null，交由下游回退
+  }
+  return null;
+}
+
 function resolveContactHistoryWorker(customPath?: string | URL): {
   workerPath: string | URL;
   execArgv: string[];
@@ -55,13 +70,16 @@ function resolveContactHistoryWorker(customPath?: string | URL): {
       execArgv: isTs ? ['--import', TS_EXTENSION_HOOK_URL] : [],
     };
   }
-  try {
-    const bundled = new URL('./contactHistoryWorker.mjs', import.meta.url);
-    if (existsSync(fileURLToPath(bundled))) {
-      return { workerPath: bundled, execArgv: [] };
+  const baseDir = resolveContactHistoryModuleDir();
+  if (baseDir) {
+    const bundledPath = join(baseDir, 'contactHistoryWorker.mjs');
+    if (existsSync(bundledPath)) {
+      return { workerPath: pathToFileURL(bundledPath), execArgv: [] };
     }
-  } catch {
-    // 非 file: URL 时回退源码路径
+    return {
+      workerPath: pathToFileURL(join(baseDir, 'contact_history_worker.ts')),
+      execArgv: ['--import', TS_EXTENSION_HOOK_URL],
+    };
   }
   return {
     workerPath: new URL('./contact_history_worker.ts', import.meta.url),

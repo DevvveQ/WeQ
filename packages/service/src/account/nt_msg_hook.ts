@@ -104,29 +104,6 @@ export function createInitialMessageReadController(
   };
 }
 
-// 过渡兼容层：供尚未切换显式 options 注入的调用方使用，待 Wave 2 全部迁移后移除。
-const legacyProxyReadSharing = new WeakMap<AccountSession, () => boolean>();
-const legacyInitialReadControllers = new WeakMap<AccountSession, InitialMessageReadController>();
-
-/** @deprecated 优先改用 `createInitialMessageReadController` + `createNtMsgDbHook(session, hooks, { initialRead })`。 */
-export function setInitialMessageReadCheck(
-  session: AccountSession,
-  check: InitialReadCheck,
-): () => Promise<void> {
-  const controller = createInitialMessageReadController(check);
-  legacyInitialReadControllers.set(session, controller);
-  return () => controller.resume();
-}
-
-/** @deprecated 优先改用 `createNtMsgDbHook(session, hooks, { proxyReadSharing })`。 */
-export function setProxyMessageReadSharing(session: AccountSession, enabled: () => boolean) {
-  legacyProxyReadSharing.set(session, enabled);
-}
-
-export function isProxyMessageReadSharingEnabled(session: AccountSession): boolean {
-  return legacyProxyReadSharing.get(session)?.() === true;
-}
-
 function readWatermarks(session: AccountSession): Promise<Watermarks> {
   return measureMessageWork(session.msgDbPath, 'messageWatchWatermarks', () =>
     session.recentContacts.listSeqWatermarks(),
@@ -328,11 +305,8 @@ export function createNtMsgDbHook(
     }, delay);
     timer.unref();
   };
-  const registration = options?.initialRead ?? legacyInitialReadControllers.get(session);
-  const proxySharing = () =>
-    options?.proxyReadSharing
-      ? options.proxyReadSharing() === true
-      : isProxyMessageReadSharingEnabled(session);
+  const registration = options?.initialRead;
+  const proxySharing = () => options?.proxyReadSharing?.() === true;
   let aligning: Promise<void> | undefined;
   // 连接就绪回调可能由下方首次 check 本身触发。不能在回调里反过来等待 initial。
   const align: InitialRead = (observation) => {

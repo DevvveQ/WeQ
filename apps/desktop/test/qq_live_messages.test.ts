@@ -34,7 +34,7 @@ import { mergeRoamingTimeline } from '@weq/service/roaming-timeline';
 import { INPUT_STATUS_MS } from '../src/shared/qq_live_business';
 import { decodeLivePush, LiveMessages } from '../src/main/qq_sync/live_messages';
 import { coalesceLiveDbWatch, createLiveMessageObservers } from '../src/main/qq_sync/live_db_watch';
-import { createNtMsgDbHook, setProxyMessageReadSharing, type DbWatchTask } from '@weq/service';
+import { createNtMsgDbHook, type DbWatchTask } from '@weq/service';
 import type { AccountSession } from '@weq/account';
 import { GroupReactionWatch } from '../src/main/qq_sync/group_reaction_watch';
 
@@ -728,15 +728,17 @@ it('有下游消费时桌面同步读取同一观测，保持独立交付且只�
     },
     groupMsgs: { listAfter },
   } as unknown as AccountSession;
-  setProxyMessageReadSharing(session, () => true);
+  const hookOptions = { proxyReadSharing: () => true };
   let readerEnabled = true;
   const desktop = vi.fn();
   const external = vi.fn();
   const downstream = coordinator
     .consumer(session, () => readerEnabled)
-    .mount(createNtMsgDbHook(session, { onDbChanged: () => {}, onNewMessages: external }));
+    .mount(
+      createNtMsgDbHook(session, { onDbChanged: () => {}, onNewMessages: external }, hookOptions),
+    );
   const primary = coalesceLiveDbWatch(
-    createNtMsgDbHook(session, { onDbChanged: () => {}, onNewMessages: desktop }),
+    createNtMsgDbHook(session, { onDbChanged: () => {}, onNewMessages: desktop }, hookOptions),
     () => !coordinator.hasConsumer(session),
   );
   watches.add(primary);

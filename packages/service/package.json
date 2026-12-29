@@ -30,6 +30,7 @@
     "./shared-preferences": "./src/common/shared_preferences.ts",
     "./console-output": "./src/common/console_output.ts",
     "./contact-card": "./src/common/contact_card.ts",
+    "./contact-metric-meta": "./src/common/contact_metric_meta.ts",
     "./client-preferences": "./src/common/client_preferences.ts",
     "./live-message": "./src/common/live_message.ts",
     "./client-state": "./src/bootstrap/client_state.ts",

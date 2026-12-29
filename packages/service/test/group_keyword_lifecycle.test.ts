@@ -15,7 +15,6 @@ vi.mock('../src/account/db_watch', () => ({
   },
 }));
 vi.mock('../src/account/nt_msg_hook', () => ({
-  isProxyMessageReadSharingEnabled: () => state.sharing,
   createNtMsgDbHook: (_session: unknown, hooks: { onNewMessages: typeof state.receive }) => {
     state.receive = hooks.onNewMessages;
     return {};
@@ -34,7 +33,10 @@ function deferred() {
   return { promise, resolve, reject };
 }
 function fixture(onHit: (hit: GroupKeywordHit) => void | Promise<void>) {
-  const service = new GroupKeywordService({} as AccountSession, { onHit });
+  const service = new GroupKeywordService({} as AccountSession, {
+    onHit,
+    hookOptions: { proxyReadSharing: () => state.sharing },
+  });
   services.push(service);
   service.setRules({ '123456': { keywords: [{ keyword: '提醒', memberUids: [] }] } });
   service.start();

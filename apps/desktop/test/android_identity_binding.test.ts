@@ -16,7 +16,7 @@ import {
   releaseClosedAccountAndroidIdentity,
   syncDefaultAndroidIdentity,
 } from '../src/main/context/app_context';
-import { clearMutualMarkCache, mutualMarkRouter } from '../src/main/ipc/routers/mutual_mark';
+import { mutualMarkRouter } from '../src/main/ipc/routers/mutual_mark';
 
 // CI test-suites 不拉取原生二进制；提供最小桩让 initAppContext 走完整初始化并注册多窗口 runtime。
 vi.mock('@weq/native', async (importOriginal) => ({
@@ -37,7 +37,6 @@ function makeTempDir(): string {
 
 afterEach(() => {
   setDefaultAndroidIdentity(null);
-  clearMutualMarkCache();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
     rmSync(dir, { recursive: true, force: true });
@@ -118,15 +117,17 @@ describe('单源 Android 画像按账号绑定', () => {
       const queryA = vi.fn().mockResolvedValue({ categories: [], totalNum: 7 });
       const queryB = vi.fn().mockResolvedValue({ categories: [], totalNum: 9 });
 
+      const clearA = vi.fn();
+      const clearB = vi.fn();
       ctxA.account = { context: { uin: '100001' }, dispose: vi.fn() } as never;
       ctxA.services = {
-        webQuery: { getFriendMutualMark: queryA },
+        webQuery: { getFriendMutualMark: queryA, clearMutualMarkCache: clearA },
         accountConfig: { getRecord: () => ({ configId: 'cfg-a' }) },
       } as never;
       syncDefaultAndroidIdentity('100001');
       const profileA = snapshotOf(getDefaultAndroidIdentity());
 
-      // 在窗口 A 写入一条 100001 的互动标识缓存。
+      // 在窗口 A 写入一条 100001 的互动标识查询。
       await runtimeA.run(async () => {
         const caller = mutualMarkRouter.createCaller({});
         await expect(caller.get({ uin: '55555' })).resolves.toEqual({
@@ -142,21 +143,14 @@ describe('单源 Android 画像按账号绑定', () => {
         releaseClosedAccountAndroidIdentity(ctxB.account?.context.uin);
       });
 
-      // 窗口 A 的 Android 画像与互动标识缓存均保持不受影响。
+      // 窗口 A 的 Android 画像与实例级互动标识缓存均保持不受影响。
+      expect(clearA).not.toHaveBeenCalled();
       expect(snapshotOf(getDefaultAndroidIdentity())).toEqual(profileA);
-      await runtimeA.run(async () => {
-        const caller = mutualMarkRouter.createCaller({});
-        await expect(caller.get({ uin: '55555' })).resolves.toEqual({
-          categories: [],
-          totalNum: 7,
-        });
-      });
-      expect(queryA).toHaveBeenCalledTimes(1);
 
-      // 窗口 B 打开账号 200002 并建立缓存，随后关闭窗口 B：仅清 200002 缓存，Android 画像回落至窗口 A 的 100001。
+      // 窗口 B 打开账号 200002 并建立实例级缓存，随后关闭窗口 B：仅清窗口 B 的 WebQueryService 缓存，不影响窗口 A。
       ctxB.account = { context: { uin: '200002' }, dispose: vi.fn() } as never;
       ctxB.services = {
-        webQuery: { getFriendMutualMark: queryB },
+        webQuery: { getFriendMutualMark: queryB, clearMutualMarkCache: clearB },
         accountConfig: { getRecord: () => ({ configId: 'cfg-b' }) },
       } as never;
       syncDefaultAndroidIdentity('200002');
@@ -176,9 +170,11 @@ describe('单源 Android 画像按账号绑定', () => {
         ctxB.services = null;
         releaseClosedAccountAndroidIdentity(closingUin);
       });
+      expect(clearB).toHaveBeenCalledTimes(1);
+      expect(clearA).not.toHaveBeenCalled();
       expect(snapshotOf(getDefaultAndroidIdentity())).toEqual(profileA);
 
-      // 窗口 A 的 100001 缓存依然命中。
+      // 窗口 A 仍可独立查询，不受窗口 B 关闭影响。
       await runtimeA.run(async () => {
         const caller = mutualMarkRouter.createCaller({});
         await expect(caller.get({ uin: '55555' })).resolves.toEqual({
@@ -186,7 +182,7 @@ describe('单源 Android 画像按账号绑定', () => {
           totalNum: 7,
         });
       });
-      expect(queryA).toHaveBeenCalledTimes(1);
+      expect(queryA).toHaveBeenCalledTimes(2);
 
       // 最后一个活跃窗口 A 也关闭后，重置回默认 Android 画像。
       runtimeA.run(() => {
@@ -196,6 +192,7 @@ describe('单源 Android 画像按账号绑定', () => {
         ctxA.services = null;
         releaseClosedAccountAndroidIdentity(closingUin);
       });
+      expect(clearA).toHaveBeenCalledTimes(1);
       expect(snapshotOf(getDefaultAndroidIdentity())).toEqual(fallback);
     } finally {
       ctxA.bootstrap = origBootstrapA;

@@ -92,13 +92,6 @@ export class DatabaseReaderRefresh {
     return identity !== this.identity;
   }
 
-  /**
-   * @deprecated 兼容过渡别名，请改用 {@link syncBaseline}（待 Wave 2 迁移 `app_context.ts` 后移除）。
-   */
-  baselineChanged(identity: string | undefined): boolean {
-    return this.syncBaseline(identity);
-  }
-
   /** 正常监听复用目录扫描得到的身份，不给逐条消息读取增加 stat。 */
   observe(identity: string | undefined): boolean | Promise<boolean> {
     if (!this.current()) return false;
