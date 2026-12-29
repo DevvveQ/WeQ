@@ -318,6 +318,7 @@ import {
   ocrCacheFor,
   warmJiebaDict,
 } from '@weq/service';
+import { bundledSystemFaceText } from '@weq/service/system-face-text';
 import { resolveResource } from '../resource';
 import { createDressNameResolver } from '../dress_names';
 import {
@@ -3060,7 +3061,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             const byId = new Map(entries.map((entry) => [entry.id, entry.desc]));
             const out: Record<number, string> = {};
             for (const id of ids) {
-              const desc = byId.get(id);
+              const desc = byId.get(id) ?? bundledSystemFaceText(id);
               if (desc) out[id] = desc;
             }
             return out;
@@ -3206,6 +3207,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             // face images used by the conversation into the bundle so they render.
             emojiDir: platform.emojiResourceDir(session.context.uin),
             emojiCacheDir: sysEmojiDownload.root(),
+            emojiBundledDir: resolveResource('emoji', 'classic'),
             // Platform-resolved nt_data (correct per-OS; linux has no `nt_qq`
             // middle segment). Preferred over deriving it from accountDir.
             ...(platform.ntDataDir(session.context.uin)
@@ -4318,7 +4320,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             const byId = new Map(entries.map((entry) => [entry.id, entry.desc]));
             const out: Record<number, string> = {};
             for (const id of ids) {
-              const desc = byId.get(id);
+              const desc = byId.get(id) ?? bundledSystemFaceText(id);
               if (desc) out[id] = desc;
             }
             return out;
@@ -4475,6 +4477,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             // account — HTML export then skips face images gracefully).
             emojiDir: staticPlatform.emojiResourceDir(session.context.uin),
             emojiCacheDir: sysEmojiDownload.root(),
+            emojiBundledDir: resolveResource('emoji', 'classic'),
             decodeSilk: (silk: string, dest: string) =>
               import('../voice').then((m) => m.decodeSilkToFile(silk, dest)),
             transcribe: transcribeSilk,

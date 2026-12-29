@@ -1,4 +1,5 @@
 // 使用 koishijs/QFace 的腾讯目录快照，仅提取元数据，不复制图片或程序代码。
+// 手表 QQ 离线静态表情与名称由配套脚本 scripts/update-watch-faces.mjs 单独维护（不混入 wa.qq.com 下载目录）。
 // https://github.com/koishijs/QFace/blob/f040ba23d94dd43f203ec2da75d6ee78a18b1dc4/public/assets/qq_emoji/_index.v2.json
 // pnpm exec node scripts/update-system-faces.mjs /path/to/_index.v2.json
 import { execFileSync } from 'node:child_process';

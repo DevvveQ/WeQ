@@ -26,6 +26,7 @@
 import { statSync } from 'node:fs';
 import { MessageAudit } from './message_audit';
 import { createExportWriter } from './stream_utils';
+import { systemFaceLabel } from '../../common/system_face_text';
 import type { MsgService } from '../msg';
 import type { RenderElement } from '../msg_view';
 import { toExportedMessage, type RoamMessageSource } from './message_source';
@@ -108,7 +109,7 @@ function renderContent(elements: RenderElement[]): string {
         out += el.data.textContent ?? '';
         break;
       case 'face':
-        out += el.data.faceText ? `[${el.data.faceText}]` : '[表情]';
+        out += systemFaceLabel(el.data.faceId, el.data.faceText);
         break;
       case 'pic':
         // 普通图片带文件名锚点，同语音：批量 OCR 跑完之后靠这个键把

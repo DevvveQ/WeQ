@@ -26,6 +26,7 @@ export async function collectContentResources(
     faces?: Iterable<string>;
     emojiDir?: string | null;
     emojiCacheDir?: string;
+    emojiBundledDir?: string | null;
     marketFaceVariants?: (pack: string, hash: string) => Promise<string[]>;
     signal?: AbortSignal;
     copyPrimary?: boolean;
@@ -155,7 +156,7 @@ export async function collectContentResources(
           face.slice(face.indexOf(':') + 1),
         )) ?? [])
       : await (async () => {
-          for (const root of [options.emojiDir, options.emojiCacheDir]) {
+          for (const root of [options.emojiDir, options.emojiCacheDir, options.emojiBundledDir]) {
             if (!root) continue;
             const variants = await localFaceVariants(root, face);
             if (variants.length) return variants;

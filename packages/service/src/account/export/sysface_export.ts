@@ -21,7 +21,7 @@
  * — the caller only collects numeric face ids.
  */
 
-import { copyFile, mkdir, readdir } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { MediaStageResult, StageProgress } from './media_export';
 
@@ -51,6 +51,12 @@ async function pickFaceImage(root: string, id: string): Promise<string | null> {
     if (files.length === 0) continue;
     return files.includes(`${id}.png`) ? exact : join(dir, files.sort()[0]!);
   }
+  const flat = join(root, `${id}.png`);
+  try {
+    if ((await stat(flat)).isFile()) return flat;
+  } catch {
+    /* 非随包平铺静态目录或缺失。 */
+  }
   return null;
 }
 
@@ -65,6 +71,14 @@ export async function localFaceVariants(root: string, id: string): Promise<strin
           files.push(join(directory, file.name));
     } catch {
       /* 未缓存该版本。 */
+    }
+  }
+  if (files.length === 0) {
+    const flat = join(root, `${id}.png`);
+    try {
+      if ((await stat(flat)).isFile()) files.push(flat);
+    } catch {
+      /* 未命中随包平铺静态图。 */
     }
   }
   return files.sort();

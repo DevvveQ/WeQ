@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { MediaCacheService } from '@weq/service';
+import watchFaces from '../../../resources/emoji/watch_faces.json';
 import {
   RESOURCE_PRIVILEGED_SCHEME,
   handleResourceRequest,
@@ -114,6 +115,20 @@ test('静态轻图路径 emoji/<id>/png/<id>.png 自动回退随包经典图并�
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('cache-control'), 'public, max-age=86400');
   assert.match(response.headers.get('content-type') ?? '', /^image\/png/);
+});
+
+test('随包补齐的手表 QQ 系统表情在 apng 与 png 路径均可离线返回 PNG', async () => {
+  assert.equal(watchFaces.length, 37);
+  for (const { id } of watchFaces) {
+    for (const variant of ['apng', 'png'] as const) {
+      const response = await handleResourceRequest(
+        new Request(`weq-asset://emoji/${id}/${variant}/${id}.png`),
+      );
+      assert.equal(response.status, 200, `watch face ${id} (${variant})`);
+      assert.equal(response.headers.get('cache-control'), 'public, max-age=86400');
+      assert.match(response.headers.get('content-type') ?? '', /^image\/png/);
+    }
+  }
 });
 
 test('Web 端 /_asset JSON 资源在客户端支持 gzip 时透明压缩返回', async () => {
