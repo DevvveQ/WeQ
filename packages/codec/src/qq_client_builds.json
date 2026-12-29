@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-29T00:40:10Z",
+  "updatedAt": "2026-12-29T12:41:54Z",
   "sources": {
     "qqdecoder": "https://github.com/CattaFish/qqDecoder/blob/main/data/qq_subid_map.json",
     "weq": "https://github.com/DevvveQ/WeQ/blob/dev/scripts/refresh-qq-client-builds.mjs",
@@ -806,6 +806,8 @@
     "537415280": {"platform":"android","versions":["9.5.5.44795"],"forms":["phone"],"channels":["GrayOne","official"],"beta":true,"releaseDates":["2026-12-24"],"sources":["qq-subid-supplement","qqdecoder","qqnt-patcher-android"]},
     "537415291": {"platform":"android","versions":["9.5.5.44795"],"forms":["pad"],"channels":["GrayOne","official"],"beta":true,"releaseDates":["2026-12-24"],"sources":["qq-subid-supplement","qqdecoder","qqnt-patcher-android"]},
     "537415742": {"platform":"android","versions":["9.5.5.44900"],"forms":["phone"],"channels":["official"],"sources":["official-android"]},
-    "537415781": {"platform":"android","versions":["9.5.5.44900"],"forms":["pad"],"channels":["official"],"sources":["official-android"]}
+    "537415743": {"platform":"android","versions":["9.5.5"],"forms":["phone"],"channels":["应用宝"],"sources":["android-store-yingyongbao"]},
+    "537415781": {"platform":"android","versions":["9.5.5.44900"],"forms":["pad"],"channels":["official"],"sources":["official-android"]},
+    "537415782": {"platform":"android","versions":["9.5.5"],"forms":["pad"],"channels":["应用宝"],"sources":["android-store-yingyongbao"]}
   }
 }
