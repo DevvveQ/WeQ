@@ -186,7 +186,12 @@ export class WebCredentialProvider {
     const mode = this.trackCapabilityMode();
     const online = qqCapabilityAllowsOnline(mode);
     if (!online && !this.options.isPtLoginEnabled?.())
-      return Promise.reject(new OperationError('低档位 pt_login 凭据选项未开启。', 'unavailable'));
+      return Promise.reject(
+        new OperationError(
+          '当前未启用 QQ 在线能力，且「检测本地 pt_login 端口」未开启。请在「设置 → QQ → 能力档位」切换为在线模式或开启该选项。',
+          'unavailable',
+        ),
+      );
     const source = online ? 'oidb-jump' : 'pt-login';
     if (!options?.force && this.skeyPid === pid && this.skey && this.skeySource === source)
       return Promise.resolve();
@@ -292,7 +297,10 @@ export class WebCredentialProvider {
         if (result.cookie) this.cookieByDomain.set(QZONE_DOMAIN, result.cookie);
       } else {
         if (!this.options.isPtLoginEnabled?.())
-          throw new OperationError('低档位 pt_login 凭据选项未开启。', 'unavailable');
+          throw new OperationError(
+            '当前未启用 QQ 在线能力，且「检测本地 pt_login 端口」未开启。请在「设置 → QQ → 能力档位」切换为在线模式或开启该选项。',
+            'unavailable',
+          );
         breaker?.assertAllowed(pid, 'web-skey');
         const result = await (breaker
           ? runWithBypassedNativeBreaker(breaker, () => skeyFromPtLogin(this.nt, pid, this.uin))
@@ -345,7 +353,11 @@ export class WebCredentialProvider {
       mode,
       ptLoginEnabled: this.options.isPtLoginEnabled?.() === true,
     });
-    if (!source) throw new OperationError('低档位 pt_login 凭据选项未开启。', 'unavailable');
+    if (!source)
+      throw new OperationError(
+        '当前未启用 QQ 在线能力，且「检测本地 pt_login 端口」未开启。请在「设置 → QQ → 能力档位」切换为在线模式或开启该选项。',
+        'unavailable',
+      );
     const breaker = this.options.circuitBreaker;
     breaker?.assertAllowed(pid, `web-pskey:${domain}`);
     const fetchPskey = () =>

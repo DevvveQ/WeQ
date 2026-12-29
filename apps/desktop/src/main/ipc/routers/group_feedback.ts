@@ -66,7 +66,9 @@ function requireOnlineQq(): {
     throw new Error('需要先登录该账号的 QQ 客户端。');
   }
   if (!fullModeAllowed(ctx)) {
-    throw new Error('已开启完全离线模式（自动读取 QQ 内存 已关闭），反馈发送需要在线 QQ。');
+    throw new Error(
+      '当前未启用 QQ 在线能力，发送反馈请在「QQ 能力档位」选择在线模式或完整模式后重试。',
+    );
   }
   return { nt, pid: record.qqPid, uin };
 }
@@ -170,7 +172,7 @@ export const groupFeedbackRouter = router({
           return {
             ok: false,
             reason: 'offline',
-            message: `读取 QQ 内存 hook 失败：${e instanceof Error ? e.message : String(e)}`,
+            message: `获取 QQ 在线会话凭据失败：${e instanceof Error ? e.message : String(e)}`,
           };
         }
 
@@ -263,7 +265,7 @@ export const groupFeedbackRouter = router({
           return {
             ok: false,
             reason: 'offline',
-            message: `读取 QQ 内存 hook 失败：${e instanceof Error ? e.message : String(e)}`,
+            message: `获取 QQ 在线会话凭据失败：${e instanceof Error ? e.message : String(e)}`,
           };
         }
         try {

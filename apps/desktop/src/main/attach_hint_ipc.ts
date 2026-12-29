@@ -35,7 +35,7 @@ const PROMPT_TIMEOUT_MS = 10 * 60 * 1000;
 
 const state = accountRuntimeState(() => ({
   pendingResolve: null as ((answer: AttachHintAnswer) => void) | null,
-  pendingSender: null as WebContents | null,
+  pendingSenders: new Set<WebContents>(),
   prompt: new SharedPrompt<AttachHintAnswer>({ choice: 'cancel', password: '' }),
   pendingToken: 0,
 }));
@@ -44,7 +44,7 @@ const state = accountRuntimeState(() => ({
 export function registerAttachHintIpc(): void {
   accountIpc.on(RESPOND_CHANNEL, (event, raw: unknown) => {
     const request = state();
-    if (event.sender !== request.pendingSender || event.senderFrame !== event.sender.mainFrame)
+    if (!request.pendingSenders.has(event.sender) || event.senderFrame !== event.sender.mainFrame)
       return;
     const payload = (raw ?? {}) as { token?: unknown; choice?: unknown; password?: unknown };
     if (payload.token !== request.pendingToken) return;
@@ -60,7 +60,10 @@ export function registerAttachHintIpc(): void {
     request.pendingResolve?.({ choice, password });
   });
 
-  setAttachHintPrompt((signal) => promptImpl(signal));
+  setAttachHintPrompt(
+    (signal) => promptImpl(signal),
+    () => state().pendingResolve !== null,
+  );
 }
 
 function promptImpl(signal?: AbortSignal): Promise<AttachHintAnswer> {
@@ -69,26 +72,42 @@ function promptImpl(signal?: AbortSignal): Promise<AttachHintAnswer> {
     const token = ++request.pendingToken;
     const owner = getMainWindow();
     const settings = getBootstrapSettingsWindow(owner);
-    const win = settings?.isFocused() ? settings : owner;
-    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) {
+    const windows = [settings, owner].filter((win): win is NonNullable<typeof owner> =>
+      Boolean(win && !win.isDestroyed() && !win.webContents.isDestroyed()),
+    );
+    const uniqueWindows = [...new Set(windows)];
+    if (uniqueWindows.length === 0) {
       finish({ choice: 'cancel', password: '' });
       return () => {};
     }
+    const alive = new Set(uniqueWindows);
+    const onClosed = (win: (typeof uniqueWindows)[number]) => (): void => {
+      alive.delete(win);
+      if (alive.size === 0) finish({ choice: 'cancel', password: '' });
+    };
+    const closedHandlers = new Map<(typeof uniqueWindows)[number], () => void>();
     request.pendingResolve = finish;
-    request.pendingSender = win.webContents;
-    const cancel = (): void => finish({ choice: 'cancel', password: '' });
-    const timer = setTimeout(cancel, PROMPT_TIMEOUT_MS);
-    win.once('closed', cancel);
-    win.webContents.send(CONFIRM_CHANNEL, { token });
+    request.pendingSenders = new Set(uniqueWindows.map((win) => win.webContents));
+    const timer = setTimeout(() => finish({ choice: 'cancel', password: '' }), PROMPT_TIMEOUT_MS);
+    for (const win of uniqueWindows) {
+      const handler = onClosed(win);
+      closedHandlers.set(win, handler);
+      win.once('closed', handler);
+      win.webContents.send(CONFIRM_CHANNEL, { token });
+    }
     return () => {
       clearTimeout(timer);
-      win.removeListener('closed', cancel);
+      for (const [win, handler] of closedHandlers) {
+        win.removeListener('closed', handler);
+      }
       if (request.pendingToken === token) {
         request.pendingResolve = null;
-        request.pendingSender = null;
+        request.pendingSenders.clear();
       }
-      if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
-        win.webContents.send('attach:cancel-hint', { token });
+      for (const win of uniqueWindows) {
+        if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+          win.webContents.send('attach:cancel-hint', { token });
+        }
       }
     };
   }, signal);

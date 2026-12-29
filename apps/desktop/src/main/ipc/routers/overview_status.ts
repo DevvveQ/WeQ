@@ -15,6 +15,7 @@ import { enhancementDownloadTask } from '../../enhancements/tasks';
 import { isMcpRunning, runningMcpConfig } from '../../mcp/server';
 import { qqSyncStatus } from '../../qq_sync/runtime';
 import { remoteRuntime } from '../../remote/runtime';
+import { isStartupSafeMode } from '../../startup_recovery';
 import { getUpdateActions, getUpdateState } from '../../update/state';
 import { sharedAntiRecallStatus } from './anti_recall';
 import {
@@ -34,13 +35,23 @@ async function qqCapabilityStatus(
   source: Source,
 ) {
   const mode = settings.qqCapabilityMode;
+  const safeMode = isStartupSafeMode();
   const record = ctx.services?.accountConfig.getRecord();
-  let pending: 'login' | 'credentials' | 'authorization' | 'proxy' | null = null;
+  let pending:
+    | 'login'
+    | 'credentials'
+    | 'authorization'
+    | 'qq-restart'
+    | 'multi-instance'
+    | 'proxy'
+    | null = null;
   let onlineReady = false;
   let proxyConnected = false;
-  if (source === 'live' && qqCapabilityAllowsOnline(mode)) {
-    if (!record?.qqOnline || !record.qqPid) pending = 'login';
-    else if (ctx.onlineCredentialsIssue()) pending = 'authorization';
+  if (source === 'live' && qqCapabilityAllowsOnline(mode) && !safeMode) {
+    const issue = ctx.onlineCredentialsIssue();
+    if (issue?.kind === 'qq-multi-instance-conflict') pending = 'multi-instance';
+    else if (!record?.qqOnline || !record.qqPid) pending = 'login';
+    else if (issue) pending = issue.kind === 'qq-restart-required' ? 'qq-restart' : 'authorization';
     else {
       const { qqPid, session, uid, guid } = record;
       onlineReady = Boolean(
@@ -59,7 +70,7 @@ async function qqCapabilityStatus(
       if (!proxyConnected) pending = 'proxy';
     }
   }
-  return { mode, source, onlineReady, proxyConnected, pending };
+  return { mode, source, safeMode, onlineReady, proxyConnected, pending };
 }
 
 function antiRecallState(

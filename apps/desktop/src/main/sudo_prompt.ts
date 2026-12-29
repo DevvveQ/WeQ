@@ -17,10 +17,20 @@ export type SudoPasswordPrompt = (
 ) => Promise<string | null>;
 
 let current: SudoPasswordPrompt | null = null;
+let pendingCheck: (() => boolean) | null = null;
 
 /** 注册桌面实现（见 `elevation_ipc.ts`）。 */
-export function setSudoPasswordPrompt(prompt: SudoPasswordPrompt | null): void {
+export function setSudoPasswordPrompt(
+  prompt: SudoPasswordPrompt | null,
+  hasPending?: (() => boolean) | null,
+): void {
   current = prompt;
+  pendingCheck = prompt ? (hasPending ?? null) : null;
+}
+
+/** 当前账号运行时是否有尚未响应的桌面管理员密码请求（供 Web / Remote 感知宿主授权态）。 */
+export function hasPendingSudoPasswordPrompt(): boolean {
+  return pendingCheck?.() ?? false;
 }
 
 /** 已注册的实现；headless 宿主为 null。 */

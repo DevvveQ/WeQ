@@ -30,7 +30,9 @@ function requireOnline(services = requireServices()): void {
     throw new Error('群礼物需要先登录该账号的 QQ 客户端。');
   }
   if (!fullModeAllowed(getAppContext())) {
-    throw new Error('已开启完全离线模式，群礼物需要在线 QQ 实例。');
+    throw new Error(
+      '当前未启用 QQ 在线能力，群礼物请在「QQ 能力档位」选择在线模式或完整模式后重试。',
+    );
   }
 }
 

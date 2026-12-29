@@ -82,6 +82,7 @@ import {
 } from '@weq/db';
 import { networkScope } from '@weq/service/network-scope';
 import { hostDataSaver } from '../../data_saver';
+import { isStartupSafeMode } from '../../startup_recovery';
 import { cardDisplayNames } from './card_display_names';
 import { readCachedContactSpecialCare } from './contact_special_care';
 import {
@@ -1019,7 +1020,7 @@ function ocrOnlineBlocker(services = requireServices()): string | null {
   const state = albumAccessState(services);
   if (!state.qqOnline) return '需要先登录该账号的 QQ 客户端才能识别文字。';
   if (!state.attachEnabled) {
-    return '已开启完全离线模式（自动读取 QQ 内存 已关闭），该功能需要在线 QQ 实例。';
+    return '当前未启用 QQ 在线能力，请在「QQ 能力档位」选择在线模式或完整模式后重试。';
   }
   if (!state.hasA2 || !state.hasD2 || !state.hasD2Key || !state.hasGuid) {
     return '本机账号物料不全（a2 / d2 / d2key / guid），暂时发不了包。';
@@ -6544,10 +6545,10 @@ export const accountRouter = router({
       const records =
         msgId === null || msgId <= 0n ? [] : await service.getLocal(input.kind, msgId);
       if (records.length === 0 && input.resId) {
-        // 40900 缓存为空 -> 走协议在线拉取。要求 QQ 在线且未开「完全离线模式」。
+        // 40900 缓存为空 -> 走协议在线拉取。要求 QQ 在线且已启用在线能力。
         const state = albumAccessState(requireServices());
         if (!state.qqOnline || !state.attachEnabled) {
-          throw new Error('QQ 未在线或处于完全离线模式，无法拉取合并转发');
+          throw new Error('QQ 未在线或未启用 QQ 在线能力，无法拉取合并转发。');
         }
         return finalizeMessageWires(
           requireServices(),
@@ -8078,15 +8079,22 @@ export const accountRouter = router({
       Boolean(getAppContext().platform) &&
       (probeCaptureBackend().available ||
         Boolean(record?.uin && (await onlineTranscriber.canUseQqSync(record.uin))));
+    const ctx = getAppContext();
     return {
       ...access,
       attachEnabled,
+      safeMode: isStartupSafeMode(),
+      accountIsStatic: ctx.accountIsStatic === true,
+      accountIsAndroidBackup: ctx.accountIsAndroidBackup === true,
       hasUid: Boolean(record?.uid),
       needsMemoryRead,
       ssoReady: attachEnabled && ssoReady,
       voiceOnlineAvailable: Boolean(access.qqOnline && attachEnabled && voiceOnlineBackendReady),
-      credentialsPending: getAppContext().onlineCredentialsPending(),
-      credentialsIssue: getAppContext().onlineCredentialsIssue(),
+      credentialsPending: ctx.onlineCredentialsPending(),
+      credentialsIssue: ctx.onlineCredentialsIssue(),
+      credentialsCancelled: ctx.onlineCredentialsCancelled?.() ?? false,
+      credentialsError: ctx.onlineCredentialsError?.() ?? null,
+      awaitingHostAuthorization: ctx.awaitingHostAuthorization?.() ?? false,
     };
   }),
 
@@ -8398,7 +8406,9 @@ export const accountRouter = router({
       const state = albumAccessState(services);
       if (!state.qqOnline) throw new Error('需要先登录该账号的 QQ 客户端。');
       if (!state.attachEnabled) {
-        throw new Error('已开启完全离线模式（自动读取 QQ 内存 已关闭），无法开启在线转写。');
+        throw new Error(
+          '当前未启用 QQ 在线能力，无法开启在线转写，请在「QQ 能力档位」选择在线模式或完整模式后重试。',
+        );
       }
       const uin = services.accountConfig.getRecord()?.uin;
       if (!uin || (input?.uin && input.uin !== uin))
@@ -9500,7 +9510,8 @@ export const accountRouter = router({
             return {
               ok: false,
               reason: 'offline',
-              message: '已开启完全离线模式（自动读取 QQ 内存 已关闭），闪传分享需要在线 QQ。',
+              message:
+                '当前未启用 QQ 在线能力，闪传分享请在「QQ 能力档位」选择在线模式或完整模式后重试。',
             };
           }
           return { ok: false, reason: 'offline' };
@@ -9531,7 +9542,9 @@ export const accountRouter = router({
       const record = services.accountConfig.getRecord();
       const offlineMode = !fullModeAllowed(ctx);
       if (offlineMode) {
-        throw new Error('已开启完全离线模式，无法读取闪传变更记录。');
+        throw new Error(
+          '当前未启用 QQ 在线能力，无法读取闪传变更记录，请在「QQ 能力档位」选择在线模式或完整模式后重试。',
+        );
       }
       if (!uin || !record?.qqOnline || !record.qqPid) {
         throw new Error('QQ 未在线，无法读取闪传变更记录。');

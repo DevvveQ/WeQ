@@ -148,6 +148,8 @@ export class AccountMonitorService {
   } | null = null;
   /** 需要用户处理的凭据问题（目前是长期授权助手需要修复）；不阻塞在线状态轮询。 */
   private credentialIssueState: OnlineCredentialIssue | null = null;
+  /** 最近一次凭据读取/登记失败时的用户可读原因（仅在退出 pending 后展示）。 */
+  private credentialErrorState: string | null = null;
   private ptLoginCredentialAttempt: { pid: number; retryAt: number; complete: boolean } | null =
     null;
   /** 每个 QQ 进程只自动拉一次主页装扮快照，不随 rkey 续期反复请求。 */
@@ -229,6 +231,16 @@ export class AccountMonitorService {
     return this.stopped ? null : this.credentialIssueState;
   }
 
+  /** 用户已明确取消授权，后台已暂停自动重试（需手动重试或重启 QQ 恢复）。 */
+  get credentialsCancelled(): boolean {
+    return !this.stopped && Boolean(this.harvestRetry?.cancelled);
+  }
+
+  /** 最近一次凭据获取失败的原因（仅在不再处于准备中时供受限详情展示）。 */
+  get credentialsError(): string | null {
+    return this.stopped ? null : this.credentialErrorState;
+  }
+
   private isSsoReady(pid: number): boolean {
     const owner = this.ssoOwners.get(pid);
     return owner !== undefined && this.ssoState(pid).owner === owner;
@@ -252,6 +264,7 @@ export class AccountMonitorService {
     try {
       await this.ensureAttached(pid, generation);
       this.credentialIssueState = null;
+      this.credentialErrorState = null;
     } catch (error) {
       if (this.isCurrent(generation, pid) && this.shouldAutoAttach()) this.deferHarvest(pid, error);
       throw error;
@@ -421,6 +434,7 @@ export class AccountMonitorService {
     this.harvestRetry = null;
     this.rkeyCircuitSkipUntil = null;
     this.credentialIssueState = null;
+    this.credentialErrorState = null;
     let credentialsReady = false;
     try {
       await this.ensureAttached(pid, generation);
@@ -440,7 +454,7 @@ export class AccountMonitorService {
       return true;
     } catch (error) {
       if (!this.isCurrent(generation, pid)) return false;
-      this.deferHarvest(pid, error, !credentialsReady);
+      this.deferHarvest(pid, error, !credentialsReady, true);
       this.logger.warn('failed to harvest rkeys on demand', {
         event: 'harvest-rkeys-now-failed',
         pid,
@@ -474,6 +488,7 @@ export class AccountMonitorService {
     this.homeDressSynced = false;
     this.harvestRetry = null;
     this.credentialIssueState = null;
+    this.credentialErrorState = null;
     this.ptLoginCredentialAttempt = null;
     this.homeDressHarvestedPid = null;
     this.packetSequenceResumedPid = null;
@@ -523,6 +538,7 @@ export class AccountMonitorService {
     this.harvestRetry = null;
     this.rkeyCircuitSkipUntil = null;
     this.credentialIssueState = null;
+    this.credentialErrorState = null;
     this.markOnline(pid);
     this.ensurePacketSequenceForOnlinePid(pid);
     this.logger.info('account detected online', { event: 'account-online', pid });
@@ -621,6 +637,7 @@ export class AccountMonitorService {
       if (this.credentialIssueState?.kind !== 'qq-multi-instance-conflict') {
         this.credentialIssueState = null;
       }
+      this.credentialErrorState = null;
       this.unconfirmedSince = null;
       this.missingPidPolls = 0;
       this.markOffline();
@@ -645,6 +662,7 @@ export class AccountMonitorService {
       this.harvestRetry = null;
       this.rkeyCircuitSkipUntil = null;
       this.credentialIssueState = null;
+      this.credentialErrorState = null;
       this.ptLoginCredentialAttempt = null;
       this.homeDressHarvestedPid = null;
       this.lastPersistedPacketSequence = null;
@@ -981,6 +999,7 @@ export class AccountMonitorService {
       this.assertCurrent(generation, pid);
       credentialsReady = true;
       this.credentialIssueState = null;
+      this.credentialErrorState = null;
       const rec = this.accountConfig.getRecord();
       this.scheduleGroupJoinEffects(pid, generation, rec);
       if (
@@ -1202,11 +1221,18 @@ export class AccountMonitorService {
     }
   }
 
-  private deferHarvest(pid: number, error: unknown, credentialsPending = true): void {
+  private deferHarvest(
+    pid: number,
+    error: unknown,
+    credentialsPending = true,
+    explicit = false,
+  ): void {
     const failures = (this.harvestRetry?.pid === pid ? this.harvestRetry.failures : 0) + 1;
+    const credentialsFailed = credentialsPending;
     const repair = error instanceof CredentialRepairRequiredError;
     const restartRequired = error instanceof QqRuntimeModulesMissingError;
-    if (error instanceof DebugReadUnavailableError) credentialsPending = false;
+    const debugUnavailable = error instanceof DebugReadUnavailableError;
+    if (debugUnavailable) credentialsPending = false;
     if (repair) {
       // 助手存在但需要修复：保留后台重试（修复后能自动恢复），但不再把界面
       // 挂在“正在启用 QQ 在线能力”上，直接把可操作原因交给「在线能力受限」详情。
@@ -1215,6 +1241,7 @@ export class AccountMonitorService {
         title: '长期授权需要修复',
         message: error.message,
       };
+      this.credentialErrorState = null;
       credentialsPending = false;
     } else if (restartRequired) {
       // 旧版本模块已被热更新清理：同一 PID 继续重试不可能恢复，等 QQ 重启换新 PID。
@@ -1226,6 +1253,7 @@ export class AccountMonitorService {
             : 'QQ 运行模块已失效',
         message: error.message,
       };
+      this.credentialErrorState = null;
       credentialsPending = false;
     }
     const cancelled =
@@ -1234,7 +1262,22 @@ export class AccountMonitorService {
     // 之后仍按原指数退避，避免持续失败时高频扫描进程内存。
     const instanceNotReady =
       error instanceof Error && error.message.includes(SESSION_INSTANCE_NOT_READY_MESSAGE);
+    const incompleteMaterial =
+      error instanceof Error && error.message.includes('SSO 会话凭据不完整');
     const fastRetry = instanceNotReady && failures <= HARVEST_STARTUP_RETRY_ATTEMPTS;
+    // 仅在启动期瞬时未就绪（堆实例尚未就绪或首次扫描不完整）且非手动重试时保留「正在启用」旋转态；
+    // 密码输错、非 root 无图形界面、缺 uid/guid、取消或连续失败直接退出 pending 并暴露原因与重试入口。
+    const keepPending =
+      credentialsPending &&
+      !explicit &&
+      !cancelled &&
+      (fastRetry || (failures === 1 && incompleteMaterial));
+    credentialsPending = keepPending;
+    if (cancelled || debugUnavailable) {
+      this.credentialErrorState = null;
+    } else if (credentialsFailed && !keepPending && !repair && !restartRequired) {
+      this.credentialErrorState = error instanceof Error ? error.message : String(error);
+    }
     const normalFailures = instanceNotReady
       ? Math.max(1, failures - HARVEST_STARTUP_RETRY_ATTEMPTS)
       : failures;
@@ -1311,6 +1354,7 @@ export class AccountMonitorService {
         await this.storeSsoSession(pid, stored, generation);
       this.assertCurrent(generation, pid);
       this.credentialIssueState = null;
+      this.credentialErrorState = null;
     } catch (error) {
       if (this.isCurrent(generation, pid)) this.deferHarvest(pid, error);
       return;

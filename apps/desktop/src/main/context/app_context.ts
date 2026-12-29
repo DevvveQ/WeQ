@@ -132,6 +132,8 @@ import { clientStateStore } from '../client_state_store';
 import { initBackupContext, resetBackupContextForRecovery } from './backup_context';
 import { resolveStartupQqSyncProxyAction } from './startup_qq_file_policy';
 import { isStartupSafeMode } from '../startup_recovery';
+import { hasPendingSudoPasswordPrompt } from '../sudo_prompt';
+import { hasPendingAttachHintPrompt } from '../attach_hint';
 import { fullModeAllowed, retireFullModeSource } from './full_mode';
 import { resolveSignerWrapper } from './signer_target';
 import { resolveBackupLocation, backupResourceRoots } from '../static_backup';
@@ -1268,7 +1270,9 @@ async function createRoamingBackfill(
         !record.qqPid ||
         record.uin !== session.context.uin
       )
-        throw new Error('当前账号 QQ 未在线，或完全离线模式已开启。请恢复在线后继续。');
+        throw new Error(
+          '当前账号未登录本机 QQ，或尚未启用 QQ 在线能力。请确认 QQ 在线并在「设置 → QQ → 能力档位」切换为在线模式或完整模式后继续。',
+        );
     },
     onMessages: (target, messages) => {
       if (getAppContext().account !== session) return;
@@ -1954,6 +1958,12 @@ export interface AppContext {
   onlineCredentialsPending(): boolean;
   /** 需要用户处理的凭据原因；有值时「在线能力受限」详情应直接展示，而不是继续等待。 */
   onlineCredentialsIssue(): OnlineCredentialIssue | null;
+  /** 用户是否已明确取消授权读取（后台暂停自动重试）。 */
+  onlineCredentialsCancelled(): boolean;
+  /** 最近一次凭据读取/登记失败的用户可读原因。 */
+  onlineCredentialsError(): string | null;
+  /** 宿主桌面端当前是否有尚未响应的管理员授权请求（供 Web / Remote 感知）。 */
+  awaitingHostAuthorization(): boolean;
   /** 等待当前账号的原生 SSO 登记，不刷新在线票据。 */
   ensureOnlineCredentials(): Promise<void>;
   /** 同步落盘当前账号在线发包序号水位（供应用退出清理路径调用）。 */
@@ -2014,6 +2024,15 @@ function unavailableContext(nativeError: NativeInitError | null, reason: string)
     },
     onlineCredentialsIssue(): OnlineCredentialIssue | null {
       return null;
+    },
+    onlineCredentialsCancelled(): boolean {
+      return false;
+    },
+    onlineCredentialsError(): string | null {
+      return null;
+    },
+    awaitingHostAuthorization(): boolean {
+      return false;
     },
     async ensureOnlineCredentials(): Promise<void> {
       throw new Error(reason);
@@ -2457,10 +2476,14 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       // Per-account export cache: tasks + outputs must NOT leak across accounts.
       // Keyed by the same (uin, dataDir) id the account record uses.
       const resolveOnlinePid = (): number => {
-        if (!fullModeAllowed(this, session)) throw new Error('本次运行尚未启用 QQ 在线能力。');
+        if (isStartupSafeMode()) throw new Error('安全模式下暂停 QQ 在线能力，请正常重启后重试。');
+        if (!fullModeAllowed(this, session))
+          throw new Error(
+            '当前未启用 QQ 在线能力，请在「设置 → QQ → 能力档位」切换为在线模式或完整模式后重试。',
+          );
         const record = accountConfig.getRecord();
         if (!record?.qqOnline || !record.qqPid) {
-          throw new Error('QQ account is not online.');
+          throw new Error('当前账号未登录本机 QQ，无法获取在线资源。');
         }
         return record.qqPid;
       };
@@ -2714,7 +2737,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         session,
         () => {
           if (!fullModeAllowed(this, session))
-            throw new Error('完全离线模式已开启，已停止漫游请求。');
+            throw new Error('当前未启用 QQ 在线能力，已停止漫游请求。');
           return resolveOnlinePid();
         },
         join(userConfig.cacheDir('roam-msg'), `${session.context.uin}.db`),
@@ -3359,13 +3382,13 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               },
               syncHistory: (signal) =>
                 !fullModeAllowed(this, session)
-                  ? Promise.reject(new Error('完全离线模式，不同步云端收藏历史。'))
+                  ? Promise.reject(new Error('当前未启用 QQ 在线能力，不同步云端收藏历史。'))
                   : collectionSvc.syncNetworkHistory(signal),
               canFetchDetails: () =>
                 fullModeAllowed(this, session) && accountConfig.getRecord()?.qqOnline === true,
               fetchDetails: async (cids, signal) => {
                 if (!fullModeAllowed(this, session))
-                  throw new Error('完全离线模式，不请求云端收藏详情。');
+                  throw new Error('当前未启用 QQ 在线能力，不请求云端收藏详情。');
                 const details = await collectionSvc.fetchDetails(cids, { signal });
                 return details.map((detail) => collectionDetailToWire(detail.cid, detail.content));
               },
@@ -4231,7 +4254,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         session,
         () => {
           if (!fullModeAllowed(this, session))
-            throw new Error('完全离线模式已开启，已停止漫游请求。');
+            throw new Error('当前未启用 QQ 在线能力，已停止漫游请求。');
           return livePid();
         },
         join(userConfig.cacheDir('roam-msg'), `${session.context.uin}.db`),
@@ -4625,13 +4648,13 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               },
               syncHistory: (signal) =>
                 !fullModeAllowed(this, session)
-                  ? Promise.reject(new Error('完全离线模式，不同步云端收藏历史。'))
+                  ? Promise.reject(new Error('当前未启用 QQ 在线能力，不同步云端收藏历史。'))
                   : collectionSvc.syncNetworkHistory(signal),
               canFetchDetails: () =>
                 fullModeAllowed(this, session) && accountConfig.getRecord()?.qqOnline === true,
               fetchDetails: async (cids, signal) => {
                 if (!fullModeAllowed(this, session))
-                  throw new Error('完全离线模式，不请求云端收藏详情。');
+                  throw new Error('当前未启用 QQ 在线能力，不请求云端收藏详情。');
                 const details = await collectionSvc.fetchDetails(cids, { signal });
                 return details.map((detail) => collectionDetailToWire(detail.cid, detail.content));
               },
@@ -5403,6 +5426,15 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
     onlineCredentialsIssue(): OnlineCredentialIssue | null {
       return state.accountMonitor?.credentialIssue ?? null;
     },
+    onlineCredentialsCancelled(): boolean {
+      return state.accountMonitor?.credentialsCancelled ?? false;
+    },
+    onlineCredentialsError(): string | null {
+      return state.accountMonitor?.credentialsError ?? null;
+    },
+    awaitingHostAuthorization(): boolean {
+      return hasPendingSudoPasswordPrompt() || hasPendingAttachHintPrompt();
+    },
     async ensureOnlineCredentials(): Promise<void> {
       const monitor = state.accountMonitor;
       const services = this.services;
@@ -5524,8 +5556,13 @@ export function visitOpenAccounts(visit: (ctx: AppContext) => void): void {
  */
 export function requireAttachEnabled(): void {
   const ctx = getAppContext();
+  if (isStartupSafeMode()) {
+    throw new Error('安全模式下暂停 QQ 在线能力，请正常重启后重试。');
+  }
   if (!fullModeAllowed(ctx)) {
-    throw new Error('本次运行尚未启用 QQ 在线能力，请在「在线能力受限」详情中启用后重试。');
+    throw new Error(
+      '当前未启用 QQ 在线能力，请在「设置 → QQ → 能力档位」切换为在线模式或完整模式后重试。',
+    );
   }
 }
 

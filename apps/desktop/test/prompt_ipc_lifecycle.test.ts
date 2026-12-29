@@ -163,21 +163,25 @@ describe.each([
     await expect(next).resolves.toEqual(dialog.cancelled);
   });
 
-  it('设置窗聚焦时在那里显示提示，并只接受该窗主页面的响应', async () => {
+  it('主窗口与设置窗同时存在时广播提示，任一窗口主页面响应后取消其余窗口，拒绝非主框架响应', async () => {
     const owner = fixture.win!;
     const settings = new PromptWindow();
     settings.focused = true;
     fixture.settings = settings;
     const result = dialog.request();
-    expect(owner.contents.send).not.toHaveBeenCalled();
+    expect(owner.contents.send).toHaveBeenCalledOnce();
     expect(settings.contents.send).toHaveBeenCalledOnce();
     const reply = fixture.handlers.get(dialog.responseChannel)!;
     const token = settings.contents.send.mock.calls[0][1].token;
     const payload = { ...dialog.response, token };
-    reply({ sender: owner.contents, senderFrame: owner.contents.mainFrame }, payload);
+    const stranger = new PromptWindow();
+    reply({ sender: stranger.contents, senderFrame: stranger.contents.mainFrame }, payload);
     reply({ sender: settings.contents, senderFrame: {} }, payload);
     expect(settings.listenerCount('closed')).toBe(1);
+    expect(owner.listenerCount('closed')).toBe(1);
     reply({ sender: settings.contents, senderFrame: settings.contents.mainFrame }, payload);
     await expect(result).resolves.toEqual(dialog.answer);
+    expect(owner.contents.send).toHaveBeenLastCalledWith(dialog.cancelChannel, { token });
+    expect(settings.contents.send).toHaveBeenLastCalledWith(dialog.cancelChannel, { token });
   });
 });

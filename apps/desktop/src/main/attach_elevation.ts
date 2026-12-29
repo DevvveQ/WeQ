@@ -81,9 +81,9 @@ const moduleDir = dirname(fileURLToPath(import.meta.url));
 
 /** 已尝试读取后给出可操作的入口，SIP 本身不再作为失败判据。 */
 export const SIP_ENABLED_MESSAGE =
-  '当前读取路径未能获得 QQ 调试权限。可在「设置 → QQ → QQ 在线能力 → 启用方式」创建并启动副本，' +
+  '当前读取路径未能获得 QQ 调试权限。可在「设置 → QQ → 能力档位」准备并启动 QQ 调试副本，' +
   '无需关闭 SIP；WeQ 读取端也需带调试权限，请使用支持该功能的桌面构建。' +
-  '也可改用扫码登录。管理员密码不能替代调试签名权限。';
+  '管理员密码不能替代调试签名权限。';
 
 /**
  * Locate the bundled `attachWorker.mjs`. electron-vite emits it next to the
@@ -453,8 +453,8 @@ export function createLinuxAttachHook(
         );
       }
       password = await requestSudoPassword(
-        '提权读取 QQ 内存',
-        '需要管理员权限读取正在运行的 QQ 进程内存（a2 / d2 / d2key）。请输入管理员密码。',
+        '提权读取 QQ 会话',
+        '需要管理员权限读取运行中的 QQ 会话凭据以启用在线能力。请输入管理员密码。',
         signal,
       );
     }

@@ -620,18 +620,23 @@ export const bootstrapRouter = router({
 
   /** Platform kind, so the renderer can branch linux-only key behaviour. */
   systemInfo: procedure.query(() => {
-    return { platformKind: process.platform as NodeJS.Platform };
+    return {
+      platformKind: process.platform as NodeJS.Platform,
+      hasDesktopHost: getHost().canReveal,
+      safeMode: isStartupSafeMode(),
+    };
   }),
 
   // ---- detection (via global config cache) ----
 
   qqDataAccess: procedure.query(() => {
+    const macHost = process.platform === 'darwin';
     const desktop = getHost().canReveal;
     return checkQqDataAccess({
-      kind: desktop ? requirePlatform().kind : 'web',
-      roots: desktop ? requirePlatform().tencentFilesRoots() : [],
+      kind: macHost ? requirePlatform().kind : 'web',
+      roots: macHost ? requirePlatform().tencentFilesRoots() : [],
       executable: getHost().currentExePath(),
-      launchApplicationPath: desktop ? macLaunchApplication() : null,
+      launchApplicationPath: macHost && desktop ? macLaunchApplication() : null,
     });
   }),
 
@@ -661,11 +666,17 @@ export const bootstrapRouter = router({
       const pid = currentLiveAccountPid();
       const switchable =
         switchableSourcePids ?? (sourceRunningPids.length === 1 ? sourceRunningPids : []);
+      const sipOffOriginal =
+        pid !== null &&
+        !runningPids.includes(pid) &&
+        sourceRunningPids.includes(pid) &&
+        (await readSipEnabledAsync()) === false;
       const switchingToDebugCopy =
-        pid !== null && runningPids.length === 0 && switchable.includes(pid);
+        !sipOffOriginal && pid !== null && runningPids.length === 0 && switchable.includes(pid);
       return {
         running: sourceRunningPids.length > 0 || runningPids.length > 0,
-        canRestart: switchingToDebugCopy || (pid !== null && runningPids.includes(pid)),
+        canRestart:
+          sipOffOriginal || switchingToDebugCopy || (pid !== null && runningPids.includes(pid)),
         switchingToDebugCopy,
         restarting: qqRestartInProgress() || phase !== 'idle',
       };
@@ -691,31 +702,36 @@ export const bootstrapRouter = router({
       return true;
     }),
 
-  restartQq: procedure.mutation(async () => {
-    if (qqRestartInProgress()) throw new Error('正在重新启动 QQ，请稍候。');
-    const platform = requirePlatform();
-    const uin = currentLiveAccountUin();
-    if (platform.kind === 'darwin' && (await qqDebugCopy.isConfigured())) {
-      const { runningPids, sourceRunningPids, switchableSourcePids } = await qqDebugCopy.status();
-      const switchable =
-        switchableSourcePids ?? (sourceRunningPids.length === 1 ? sourceRunningPids : []);
-      const pid = uin
-        ? await (platform.resolveQqPidAsync?.(uin) ?? platform.resolveQqPid(uin))
-        : null;
-      if (pid === null) throw new Error('尚未检测到当前账号登录 QQ，请先登录。');
-      if (runningPids.includes(pid)) {
-        await restartQq({ ...platform, qqExePath: () => qqDebugCopy.executablePath }, uin);
-      } else if (runningPids.length === 0 && switchable.includes(pid)) {
-        await qqDebugCopy.perform('switch', pid);
+  restartQq: procedure
+    .input(z.object({ original: z.boolean().optional() }).optional())
+    .mutation(async ({ input }) => {
+      if (qqRestartInProgress()) throw new Error('正在重新启动 QQ，请稍候。');
+      const platform = requirePlatform();
+      const uin = currentLiveAccountUin();
+      if (!input?.original && platform.kind === 'darwin' && (await qqDebugCopy.isConfigured())) {
+        const { runningPids, sourceRunningPids, switchableSourcePids } = await qqDebugCopy.status();
+        const switchable =
+          switchableSourcePids ?? (sourceRunningPids.length === 1 ? sourceRunningPids : []);
+        const pid = uin
+          ? await (platform.resolveQqPidAsync?.(uin) ?? platform.resolveQqPid(uin))
+          : null;
+        if (pid === null) throw new Error('尚未检测到当前账号登录 QQ，请先登录。');
+        if (runningPids.includes(pid)) {
+          await restartQq({ ...platform, qqExePath: () => qqDebugCopy.executablePath }, uin);
+        } else if (sourceRunningPids.includes(pid) && (await readSipEnabledAsync()) === false) {
+          // SIP 关闭且账号登录在原版 QQ 时，尊重用户对原版 QQ 的选择，不擅自切去历史副本。
+          await restartQq(platform, uin);
+        } else if (runningPids.length === 0 && switchable.includes(pid)) {
+          await qqDebugCopy.perform('switch', pid);
+        } else {
+          throw new Error('当前 QQ 进程状态已变化，请重新检查或打开 QQ 登录窗口。');
+        }
       } else {
-        throw new Error('当前 QQ 进程状态已变化，请重新检查或打开 QQ 登录窗口。');
+        if (!currentLiveAccountPid()) throw new Error('尚未检测到当前账号登录 QQ，请先登录。');
+        await restartQq(platform, uin);
       }
-    } else {
-      if (!currentLiveAccountPid()) throw new Error('尚未检测到当前账号登录 QQ，请先登录。');
-      await restartQq(platform, uin);
-    }
-    return true;
-  }),
+      return true;
+    }),
 
   // ---- 签名器（wrapper.node）诊断 ----
   //
