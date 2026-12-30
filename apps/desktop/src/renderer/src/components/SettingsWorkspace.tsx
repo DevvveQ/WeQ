@@ -16,6 +16,7 @@ import { AlertTriangle, ArrowLeft, ChevronRight, RotateCcw, Search, X } from 'lu
 import { z } from 'zod/v3';
 import { settingFeatureAllowed } from '../../../shared/feature_access';
 import { useMobileBack, mobileBack } from '../hooks/useMobileNavigation';
+import type { MobileBackOptions } from '../lib/mobileNavigation';
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import type { SettingsNavigation } from '../hooks/useSettingsNavigation';
 import { DraftCloseContext, useDraftClose } from '../lib/draftClose';
@@ -315,7 +316,13 @@ function SettingsContent({
     navigate: () => void;
     resolve?: (allow: boolean) => void;
   } | null>(null);
-  const swipeLeaveApproved = useRef(false);
+  useEffect(() => {
+    if (open) return;
+    setPendingNavigation((current) => {
+      current?.resolve?.(false);
+      return null;
+    });
+  }, [open]);
   const snapshotDraft = useCallback(
     () => ({ dirty: snapshots.hasDrafts(), busy: false }),
     [snapshots],
@@ -327,11 +334,10 @@ function SettingsContent({
     return 'clean';
   }, [activeSnapshots, guard.drafts, snapshotDraft]);
   const requestNavigation = useCallback(
-    (navigate: () => void): void | Promise<void> => {
+    (navigate: () => void, options?: MobileBackOptions): void | Promise<void> => {
       const check = () => {
         if (!alive.current) return;
-        if (swipeLeaveApproved.current) {
-          swipeLeaveApproved.current = false;
+        if (options?.swipeApproved) {
           navigate();
           return;
         }
@@ -438,13 +444,19 @@ function SettingsContent({
     }
   }, [nav, open, activePage, singleColumn, hasExplicitTarget]);
 
-  const requestClose = (): void | Promise<void> => {
+  const requestClose = (options?: MobileBackOptions): void | Promise<void> => {
+    const finish = () => {
+      if (!alive.current) return;
+      if (options?.swipeApproved) {
+        setClosing(true);
+        return;
+      }
+      guard.requestClose();
+    };
     if (hasPendingSettingsSaves()) {
-      return flushSettingsSaves().then(() => {
-        if (alive.current) guard.requestClose();
-      });
+      return flushSettingsSaves().then(finish);
     }
-    guard.requestClose();
+    finish();
   };
   const previousDetail = singleColumn ? detailReturns.at(-1) : undefined;
   const returnToDirectory =
@@ -468,9 +480,7 @@ function SettingsContent({
             return current;
           }
           return {
-            navigate: () => {
-              swipeLeaveApproved.current = true;
-            },
+            navigate: () => {},
             resolve,
           };
         });
@@ -478,7 +488,7 @@ function SettingsContent({
     }
     return true;
   };
-  const back = (): void | Promise<void> => {
+  const back = (options?: MobileBackOptions): void | Promise<void> => {
     if (searching) {
       closeSearch();
     } else if (previousDetail) {
@@ -486,14 +496,14 @@ function SettingsContent({
         setDetailReturns((current) => current.slice(0, -1));
         setActiveId(previousDetail.page);
         setLinkedTarget(previousDetail.target);
-      });
+      }, options);
     } else if (returnToDirectory) {
       return requestNavigation(() => {
         setLinkedTarget(null);
         setMobileDetailOpen(false);
-      });
-    } else if (beforeLogin) return requestClose();
-    else return requestNavigation(onClose);
+      }, options);
+    } else if (beforeLogin) return requestClose(options);
+    else return requestNavigation(onClose, options);
   };
   useMobileBack(
     Boolean(nav) &&
@@ -512,7 +522,9 @@ function SettingsContent({
     embedded && tabActive && open && !closing && Boolean(onClose),
     back,
     20,
-    () => pageRef.current,
+    () =>
+      pageRef.current?.closest<HTMLElement>('.weq-web-shell .app-shell > .chat-main') ??
+      pageRef.current,
     'page',
     beforeSwipeBack,
   );
@@ -813,6 +825,7 @@ function SettingsContent({
           onClose={closeOnEscape}
           onNavigate={onClose}
           onBack={back}
+          beforeSwipeBack={beforeSwipeBack}
           standalone
         >
           {settingsSection}

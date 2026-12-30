@@ -170,6 +170,8 @@ export function ChatShell({
   const moreUnderlay = Boolean(
     singleColumn && effectiveRootTab === 'more' && (mobileDetail || mobileWorkspace),
   );
+  const mobileBaseHasContent =
+    view === 'messages' || view === 'contacts' ? mainOpen : view !== 'more' && view !== 'tools';
   const focusVisibleShellTarget = () => {
     const target =
       root.current?.querySelector<HTMLElement>(
@@ -293,6 +295,7 @@ export function ChatShell({
       )}
       data-mobile-detail={mobileDetail || undefined}
       data-mobile-workspace={mobileWorkspace || undefined}
+      data-mobile-base-empty={singleColumn && !mobileBaseHasContent ? 'true' : undefined}
       data-mobile-root-view={view}
       data-weq-diagnostic-view={import.meta.env.DEV ? view : undefined}
     >

@@ -772,7 +772,12 @@ function OpenQzoneAlbumDialog({
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) void loadAlbumPage();
       },
-      { root: element.closest('.weq-qzn-scroll, .weq-qzone-album-body'), rootMargin: '300px' },
+      {
+        root: element.closest(
+          '.weq-qzone-album-list-layer, .weq-qzn-scroll, .weq-qzone-album-body',
+        ),
+        rootMargin: '300px',
+      },
     );
     observer.observe(element);
     return () => observer.disconnect();

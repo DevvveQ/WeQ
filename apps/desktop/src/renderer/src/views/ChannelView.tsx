@@ -493,6 +493,30 @@ export function ChannelView({
     messagesScrolledUp.current = false;
     if (subchannelKind !== 'text') activeScrollRef.current?.scrollTo(0, 0);
   }, [subchannelKind, viewKey, activeScrollRef]);
+  // 竖屏从搜索或外链切换进不同的频道/子频道时重置该层滚位，返回上层（变回 undefined）不动父层滚位。
+  const lastPortraitGuild = useRef<string | undefined>(guild);
+  useLayoutEffect(() => {
+    if (!isPortrait) {
+      lastPortraitGuild.current = guild;
+      return;
+    }
+    if (guild && guild !== lastPortraitGuild.current) {
+      guildContentRef.current?.scrollTo(0, 0);
+    }
+    lastPortraitGuild.current = guild;
+  }, [isPortrait, guild]);
+  const lastPortraitSubchannel = useRef<string | undefined>(channelId);
+  useLayoutEffect(() => {
+    if (!isPortrait) {
+      lastPortraitSubchannel.current = channelId;
+      return;
+    }
+    if (channelId && channelId !== lastPortraitSubchannel.current) {
+      messagesScrolledUp.current = false;
+      if (subchannelKind !== 'text') subchannelContentRef.current?.scrollTo(0, 0);
+    }
+    lastPortraitSubchannel.current = channelId;
+  }, [isPortrait, channelId, subchannelKind]);
   useEffect(() => {
     const root = activeScrollRef.current;
     if (subchannelKind !== 'text' || !root) return;
@@ -1255,8 +1279,8 @@ export function ChannelView({
           {showPortraitRoot ? (
             <div
               className="weq-channel-portrait-layer is-root"
-              inert={portraitScreen !== 'root' ? true : undefined}
-              aria-hidden={portraitScreen !== 'root' ? true : undefined}
+              inert={portraitSearchActive || portraitScreen !== 'root' ? true : undefined}
+              aria-hidden={portraitSearchActive || portraitScreen !== 'root' ? true : undefined}
             >
               <PortraitChannelHeader
                 screen="root"
@@ -1350,8 +1374,8 @@ export function ChannelView({
             <div
               ref={guildLayerRef}
               className="weq-channel-portrait-layer is-guild"
-              inert={portraitScreen !== 'guild' ? true : undefined}
-              aria-hidden={portraitScreen !== 'guild' ? true : undefined}
+              inert={portraitSearchActive || portraitScreen !== 'guild' ? true : undefined}
+              aria-hidden={portraitSearchActive || portraitScreen !== 'guild' ? true : undefined}
             >
               <PortraitChannelHeader
                 screen="guild"
@@ -1473,8 +1497,10 @@ export function ChannelView({
             <div
               ref={subchannelLayerRef}
               className="weq-channel-portrait-layer is-subchannel"
-              inert={portraitScreen !== 'subchannel' ? true : undefined}
-              aria-hidden={portraitScreen !== 'subchannel' ? true : undefined}
+              inert={portraitSearchActive || portraitScreen !== 'subchannel' ? true : undefined}
+              aria-hidden={
+                portraitSearchActive || portraitScreen !== 'subchannel' ? true : undefined
+              }
             >
               <PortraitChannelHeader
                 screen="subchannel"

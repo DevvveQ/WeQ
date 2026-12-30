@@ -230,12 +230,12 @@ try {
         .getByRole('button', { name: settingsPage, exact: true })
         .click();
       await page.waitForSelector('.weq-mobile-settings[data-mobile-detail]');
-      assert.equal(await swipe(160, 4, '.weq-settings-dialog'), 'translateX(160px)');
+      assert.equal(await swipe(160, 4, '.weq-settings-pages'), 'translateX(160px)');
       await page.waitForSelector('.weq-mobile-settings:not([data-mobile-detail])');
       await page.waitForFunction(() => !document.querySelector('[data-mobile-animating]'));
       assert.equal(await page.locator('.weq-settings-dialog').count(), 1);
       assert.equal(
-        await page.locator('.weq-settings-dialog').evaluate((node) => node.style.transform),
+        await page.locator('.weq-settings-pages').evaluate((node) => node.style.transform),
         '',
       );
     }

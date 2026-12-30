@@ -142,6 +142,7 @@ export function WorkspaceTools({
   const resetTaskBadges = useWorkspaceMenu((state) => state.resetTaskBadges);
   const syncTasks = useWorkspaceMenu((state) => state.syncTasks);
   const [expanded, setExpanded] = useState(false);
+  const [taskDetailOpen, setTaskDetailOpen] = useState(false);
   const taskOpenRequest = useWorkspaceMenu((state) => state.taskOpenRequest);
   const handledTaskOpenRequest = useRef(taskOpenRequest);
   const taskListOpen =
@@ -686,7 +687,11 @@ export function WorkspaceTools({
         labelledBy={expanded ? 'weq-workspace-menu-title' : undefined}
       >
         {expanded ? (
-          <header className="weq-workspace-menu-head">
+          <header
+            className="weq-workspace-menu-head"
+            inert={mobile && taskDetailOpen ? true : undefined}
+            aria-hidden={mobile && taskDetailOpen ? true : undefined}
+          >
             <h2 id="weq-workspace-menu-title">任务</h2>
             {!mobile && (
               <button
@@ -749,6 +754,7 @@ export function WorkspaceTools({
                     key={accountScope}
                     surface="tasks"
                     taskLayout={expanded ? (mobile ? 'page' : 'split') : 'compact'}
+                    onTaskDetailOpenChange={setTaskDetailOpen}
                     compactFallbackPreview={compactFallbackPreview}
                     onCompactLoadingChange={
                       compactMenuOpen ? handleCompactLoadingChange : undefined

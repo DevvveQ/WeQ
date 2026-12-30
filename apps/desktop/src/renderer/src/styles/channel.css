@@ -1448,26 +1448,31 @@ html[data-theme='dark'] .weq-channel-portrait-kind-pill {
   min-height: 0;
 }
 
-@media (max-width: 720px) {
-  .weq-guild-direct-body {
-    position: relative;
-  }
-  .weq-guild-direct .weq-guild-direct-side {
-    flex: 1;
-    border-right: 0;
-  }
-  .weq-guild-direct:not(.has-selected-session) .weq-guild-direct-detail {
-    display: none;
-  }
-  .weq-guild-direct.has-selected-session .weq-guild-direct-detail {
-    position: absolute;
-    inset: 0;
-    z-index: 3;
-    background: var(--weq-bg-surface);
-  }
-  .weq-guild-direct:not(.is-chat-only) .weq-guild-direct-empty[role='status'] {
-    display: none;
-  }
+/* 与 useMobileWebLayout（<= 760px）同源，避免 721–760px 区间侧栏 inert 但详情不叠盖。 */
+:where(html[data-weq-layout='single']) .weq-guild-direct-body {
+  position: relative;
+}
+:where(html[data-weq-layout='single']) .weq-guild-direct .weq-guild-direct-side {
+  flex: 1;
+  border-right: 0;
+}
+:where(html[data-weq-layout='single'])
+  .weq-guild-direct:not(.has-selected-session)
+  .weq-guild-direct-detail {
+  display: none;
+}
+:where(html[data-weq-layout='single'])
+  .weq-guild-direct.has-selected-session
+  .weq-guild-direct-detail {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: var(--weq-bg-surface);
+}
+:where(html[data-weq-layout='single'])
+  .weq-guild-direct:not(.is-chat-only)
+  .weq-guild-direct-empty[role='status'] {
+  display: none;
 }
 
 .weq-guild-direct-side-title {

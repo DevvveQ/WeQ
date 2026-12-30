@@ -520,7 +520,7 @@ export function useChatShellController({
         backStateRef.current.view === 'messages' &&
         Boolean(backStateRef.current.activeConversationId);
       if (!alreadyOpen) history.pushShellDetail();
-      if (fromChat) setMobileChatUnderlay(true);
+      setMobileChatUnderlay(fromChat);
       profileReturn.current = null;
       onlineStatusReturn.current = null;
       pageReturn.current = null;
@@ -562,7 +562,7 @@ export function useChatShellController({
     const returnSnapshot = fromContacts ? null : restoreRef.current();
     if (fromContacts) history.pushContactDirectoryDetail();
     else history.pushShellDetail();
-    if (fromChat) setMobileChatUnderlay(true);
+    setMobileChatUnderlay(fromChat);
     profileReturn.current = null;
     pageReturn.current = null;
     onlineStatusReturn.current = returnSnapshot;
@@ -608,6 +608,7 @@ export function useChatShellController({
   const selectContact = useCallback(
     (contact: Contact) => {
       history.pushContactDirectoryDetail();
+      setMobileChatUnderlay(false);
       profileReturn.current = null;
       onlineStatusReturn.current = null;
       setContactNotice(null);
@@ -629,6 +630,7 @@ export function useChatShellController({
   const selectGroup = useCallback(
     (conversationId: string) => {
       history.pushContactDirectoryDetail();
+      setMobileChatUnderlay(false);
       profileReturn.current = null;
       onlineStatusReturn.current = null;
       setContactNotice(null);
@@ -652,7 +654,7 @@ export function useChatShellController({
         backStateRef.current.view === 'messages' &&
         Boolean(backStateRef.current.activeConversationId);
       history.pushShellDetail();
-      if (fromChat) setMobileChatUnderlay(true);
+      setMobileChatUnderlay(fromChat);
       if (view !== 'contacts') profileReturn.current = restoreRef.current();
       onlineStatusReturn.current = null;
       setView('contacts');
@@ -687,7 +689,7 @@ export function useChatShellController({
         backStateRef.current.view === 'messages' &&
         Boolean(backStateRef.current.activeConversationId);
       history.pushShellDetail();
-      if (fromChat) setMobileChatUnderlay(true);
+      setMobileChatUnderlay(fromChat);
       if (view !== 'contacts') profileReturn.current = restoreRef.current();
       onlineStatusReturn.current = null;
       setView('contacts');

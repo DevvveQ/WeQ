@@ -15,6 +15,7 @@ import { TabActivity } from './RetainedTabs';
 import { PageSnapshotScope } from './PageSnapshots';
 import { PageScrollSnapshot } from './PageScrollSnapshot';
 import { useMobileBack } from '../hooks/useMobileNavigation';
+import type { MobileBackOptions } from '../lib/mobileNavigation';
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import '../styles/workspace-surfaces.css';
 import '../styles/page-chrome.css';
@@ -179,6 +180,7 @@ export function WorkspacePage({
   onClose,
   onNavigate,
   onBack,
+  beforeSwipeBack,
   children,
   placement = 'main',
   retainOnNavigate = false,
@@ -188,7 +190,8 @@ export function WorkspacePage({
   title: string;
   onClose?: () => void;
   onNavigate?: () => void;
-  onBack?: () => void;
+  onBack?: (options?: MobileBackOptions) => void | Promise<void>;
+  beforeSwipeBack?: () => boolean | Promise<boolean>;
   children: ReactNode;
   placement?: Placement;
   retainOnNavigate?: boolean;
@@ -204,6 +207,8 @@ export function WorkspacePage({
   navigateRef.current = onNavigate;
   const backRef = useRef(onBack);
   backRef.current = onBack;
+  const beforeSwipeBackRef = useRef(beforeSwipeBack);
+  beforeSwipeBackRef.current = beforeSwipeBack;
   const ref = useRef<HTMLDivElement>(null);
   const register = context?.register;
   useLayoutEffect(
@@ -241,9 +246,25 @@ export function WorkspacePage({
       : activeMainIndex === 0 && selected === id);
   useMobileBack(
     active && Boolean(onClose),
-    () => (backRef.current ?? closeRef.current)?.(),
+    (options) => (backRef.current ? backRef.current(options) : closeRef.current?.()),
     20,
-    () => ref.current,
+    () => {
+      const node = ref.current;
+      // 单栏从「更多」或未选会话的根标签进入第 1 层 WorkspacePage 时，
+      // 必须拖动整个 .chat-main 才能露出背后的 .weq-mobile-more / .sidebar。
+      if (
+        singleColumn &&
+        placement === 'main' &&
+        activeMainIndex === 0 &&
+        sidecars.length === 0 &&
+        node?.closest('.weq-web-shell[data-mobile-base-empty]')
+      ) {
+        return node.closest<HTMLElement>('.weq-web-shell .app-shell > .chat-main') ?? node;
+      }
+      return node;
+    },
+    'page',
+    beforeSwipeBack ? () => beforeSwipeBackRef.current?.() ?? true : undefined,
   );
   // 页面已登记 onBack；Esc 的关闭动作不再作为高优先级返回覆盖子页。
   useSurfaceEscape(ref, onClose, active, false, false);

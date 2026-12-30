@@ -1,5 +1,5 @@
 import { useTabPanelMotion } from '../hooks/useTabPanelMotion';
-import { useMobileBack } from '../hooks/useMobileNavigation';
+import { mobileBack, useMobileBack } from '../hooks/useMobileNavigation';
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import { filterByName } from '../lib/nameSearch';
 import { ToolbarLabel } from './CompactToolbar';
@@ -1386,7 +1386,9 @@ export function CollectionDialog({
         <button
           type="button"
           className="weq-collection-icon-btn"
-          onClick={closeDetail}
+          onClick={() => {
+            if (!mobileBack()) closeDetail();
+          }}
           title="返回收藏"
           aria-label="返回收藏"
         >

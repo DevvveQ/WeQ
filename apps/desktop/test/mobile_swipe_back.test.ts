@@ -584,3 +584,134 @@ it('异步提交（如设置防抖保存队列）期间保持滑出完成态，�
   expect(host.querySelector('[data-testid="async-save"]')).toBeNull();
   expect(isMobileNavigationBusy()).toBe(false);
 });
+
+it('守卫弹窗等待期间仅高度 resize 不中断守卫，确认后传递 swipeApproved，异步 reject 也能清理状态', async () => {
+  let resolveGuard!: (allow: boolean) => void;
+  let rejectPending!: (error: Error) => void;
+  const receivedOptions: Array<{ swipeApproved?: boolean } | undefined> = [];
+  const backSignals: string[] = [];
+  const onNavigate = (event: Event) => {
+    const detail = (event as CustomEvent<{ direction: string }>).detail;
+    if (detail.direction === 'back') backSignals.push('back');
+  };
+  function GuardedRejectFixture() {
+    const shell = useRef<HTMLDivElement>(null);
+    const page = useRef<HTMLDivElement>(null);
+    useMobileBack(
+      true,
+      (options) => {
+        receivedOptions.push(options);
+        return new Promise<void>((_resolve, reject) => {
+          rejectPending = reject;
+        });
+      },
+      30,
+      () => page.current,
+      'page',
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveGuard = resolve;
+        }),
+    );
+    return createElement(
+      'div',
+      { ref: shell },
+      createElement(MobileNavigationRuntime, { root: shell }),
+      createElement('div', { ref: page, 'data-testid': 'guarded-reject' }, '守卫失败页'),
+    );
+  }
+  window.addEventListener('weq-mobile-navigate', onNavigate);
+  try {
+    await act(async () => root.render(createElement(GuardedRejectFixture)));
+    animations = [];
+    const shell = host.firstElementChild as HTMLElement;
+    const page = host.querySelector('[data-testid="guarded-reject"]') as HTMLElement;
+
+    touch(page, 'touchstart', 4);
+    touch(page, 'touchmove', 164);
+    touch(page, 'touchend', 164);
+    // 软键盘收起引起的高度变化（innerWidth 不变）不应中断正在等待确认的守卫。
+    window.dispatchEvent(new Event('resize'));
+    expect(page.style.transform).toBe('translateX(160px)');
+
+    await act(async () => {
+      resolveGuard(true);
+      await Promise.resolve();
+    });
+    expect(animations).toHaveLength(1);
+    expect(page.style.transform).toBe('translateX(390px)');
+    await act(async () => animations[0]!.finish());
+    expect(receivedOptions).toEqual([{ swipeApproved: true }]);
+    expect(isMobileNavigationBusy()).toBe(true);
+    expect(shell.dataset.mobileAnimating).toBe('true');
+
+    // 异步保存 reject 时也能安静退出 completing / 繁忙态，且不产生未处理拒绝。
+    await act(async () => {
+      rejectPending(new Error('save failed'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(isMobileNavigationBusy()).toBe(false);
+    expect(shell.dataset.mobileAnimating).toBeUndefined();
+    expect(page.style.transform).toBe('');
+    expect(backSignals).toEqual(['back']);
+  } finally {
+    window.removeEventListener('weq-mobile-navigate', onNavigate);
+  }
+});
+
+it('超过 120ms 的慢异步保存完成并卸载页面时，不重复派发第二个 back 信号', async () => {
+  vi.useFakeTimers();
+  let finishSave!: () => void;
+  const backSignals: string[] = [];
+  const onNavigate = (event: Event) => {
+    const detail = (event as CustomEvent<{ direction: string }>).detail;
+    if (detail.direction === 'back') backSignals.push('back');
+  };
+  function SlowAsyncFixture() {
+    const shell = useRef<HTMLDivElement>(null);
+    const page = useRef<HTMLDivElement>(null);
+    const [open, setOpen] = useState(true);
+    useMobileBack(
+      open,
+      () =>
+        new Promise<void>((resolve) => {
+          finishSave = () => {
+            setOpen(false);
+            resolve();
+          };
+        }),
+      30,
+      () => page.current,
+    );
+    return createElement(
+      'div',
+      { ref: shell },
+      createElement(MobileNavigationRuntime, { root: shell }),
+      open && createElement('div', { ref: page, 'data-testid': 'slow-async' }, '慢保存页'),
+    );
+  }
+  window.addEventListener('weq-mobile-navigate', onNavigate);
+  try {
+    await act(async () => root.render(createElement(SlowAsyncFixture)));
+    animations = [];
+    const page = host.querySelector('[data-testid="slow-async"]') as HTMLElement;
+    touch(page, 'touchstart', 4);
+    touch(page, 'touchmove', 164);
+    touch(page, 'touchend', 164);
+    await act(async () => animations.at(-1)!.finish());
+    expect(backSignals).toEqual(['back']);
+
+    // 模拟保存队列耗时 300ms（超过原 120ms 窗口）后再卸载页面。
+    vi.advanceTimersByTime(300);
+    await act(async () => {
+      finishSave();
+      await Promise.resolve();
+    });
+    expect(host.querySelector('[data-testid="slow-async"]')).toBeNull();
+    expect(backSignals).toEqual(['back']);
+  } finally {
+    window.removeEventListener('weq-mobile-navigate', onNavigate);
+    vi.useRealTimers();
+  }
+});

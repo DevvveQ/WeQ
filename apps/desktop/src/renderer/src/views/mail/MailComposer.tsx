@@ -131,7 +131,6 @@ export function MailComposer({
     return () => window.removeEventListener('beforeunload', beforeUnload);
   }, [dirty]);
 
-  const swipeDiscardApproved = useRef(false);
   async function confirmDiscard(): Promise<boolean> {
     if (busy || uploading) return false;
     if (!dirty) return true;
@@ -145,19 +144,14 @@ export function MailComposer({
 
   async function close(): Promise<void> {
     if (busy || uploading) return;
-    if (swipeDiscardApproved.current) {
-      swipeDiscardApproved.current = false;
-      onClose();
-      return;
-    }
     if (!(await confirmDiscard())) return;
     onClose();
   }
   useMobileBack(
     !hidden,
-    () => {
-      if (swipeDiscardApproved.current) {
-        swipeDiscardApproved.current = false;
+    (options) => {
+      if (busy || uploading) return;
+      if (options?.swipeApproved) {
         onClose();
         return;
       }
@@ -169,10 +163,7 @@ export function MailComposer({
     () => {
       if (busy || uploading) return false;
       if (!dirty) return true;
-      return confirmDiscard().then((ok) => {
-        if (ok) swipeDiscardApproved.current = true;
-        return ok;
-      });
+      return confirmDiscard();
     },
   );
 

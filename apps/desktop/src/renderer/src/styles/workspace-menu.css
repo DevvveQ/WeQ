@@ -613,6 +613,14 @@ html[data-theme='dark'] .weq-workspace-controls .weq-rail-account-avatar {
   position: relative;
 }
 
+.weq-export-tool {
+  position: relative;
+}
+
+.weq-workspace-menu .weq-export-tool {
+  position: static;
+}
+
 .weq-task-list-underlay {
   display: flex;
   flex: 1;

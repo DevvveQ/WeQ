@@ -50,6 +50,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
     let animation: Animation | undefined;
     let animationCleanup: (() => void) | undefined;
     let completing = false;
+    let awaitingGuard = false;
     let backCommitted = false;
     const cancelSwipeMove = () => {
       if (swipeFrame) {
@@ -120,6 +121,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
         Object.assign(swipe.target.style, swipe.layout.style);
       }
       swipe = undefined;
+      awaitingGuard = false;
       backCommitted = false;
       delete element.dataset.mobileSwiping;
       delete element.dataset.mobileAnimating;
@@ -486,7 +488,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
         void completeRootTransition(current.distance, accepted, next);
         return;
       }
-      const runBackSlide = (shouldCommit: boolean) => {
+      const runBackSlide = (shouldCommit: boolean, guardApproved = false) => {
         const endDistance = shouldCommit ? sign * width : 0;
         const frames = reduceMotion
           ? [{ opacity: current.target.style.opacity || 1 }, { opacity: shouldCommit ? 0.6 : 1 }]
@@ -494,6 +496,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
               { transform: `translateX(${current.distance}px)` },
               { transform: `translateX(${endDistance}px)` },
             ];
+        awaitingGuard = false;
         completing = true;
         element.dataset.mobileAnimating = 'true';
         if (reduceMotion) current.target.style.opacity = shouldCommit ? '0.6' : '1';
@@ -511,7 +514,10 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
               if (shouldCommit) {
                 // 同步刷出退出后的 DOM 状态，再还原拖动节点，无需等待多余的 2-rAF 且不闪回。
                 flushSync(() => {
-                  pending = mobileBackWithPending(current.entryId).pending;
+                  pending = mobileBackWithPending(
+                    current.entryId,
+                    guardApproved ? { swipeApproved: true } : undefined,
+                  ).pending;
                 });
               }
             } catch (error) {
@@ -521,11 +527,12 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
             }
             if (pending) {
               // 异步保存收尾期间保持滑出完成态，避免提前重置 transform 造成瞬移弹回。
-              void pending.finally(() => {
+              const finishPending = () => {
                 if (token !== swipeToken) return;
                 completing = false;
                 clearSwipe();
-              });
+              };
+              void pending.then(finishPending, finishPending);
             } else {
               completing = false;
               clearSwipe();
@@ -543,6 +550,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       const entry = accepted ? mobileBackEntry() : undefined;
       if (accepted && entry && entry.id === current.entryId && entry.beforeSwipeBack) {
         completing = true;
+        awaitingGuard = true;
         const token = swipeToken;
         let decision: boolean | Promise<boolean>;
         try {
@@ -551,16 +559,17 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
           decision = false;
         }
         if (typeof decision === 'boolean') {
-          runBackSlide(decision);
+          runBackSlide(decision, decision);
         } else {
           void decision.then(
             (allow) => {
               if (token !== swipeToken) return;
-              runBackSlide(Boolean(allow));
+              const approved = Boolean(allow);
+              runBackSlide(approved, approved);
             },
             () => {
               if (token !== swipeToken) return;
-              runBackSlide(false);
+              runBackSlide(false, false);
             },
           );
         }
@@ -584,15 +593,12 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       const mobileNow = isMobileNavigation();
       const widthChanged = window.innerWidth !== lastWindowWidth;
       lastWindowWidth = window.innerWidth;
-      // 仅软键盘收起/地址栏伸缩引起的高度变化不中断正在播放的非手势页面滑入转场。
+      // 仅软键盘收起/地址栏伸缩引起的高度变化不中断正在播放的非手势页面滑入转场或等待确认的返回守卫。
       const keepPageTransition =
         !forceAbortTransition &&
         mobileNow &&
         !widthChanged &&
-        !completing &&
-        !rootTransition &&
-        !swipe &&
-        !swipeFrame;
+        (awaitingGuard || (!completing && !rootTransition && !swipe && !swipeFrame));
       if (
         !keepPageTransition &&
         (completing ||
@@ -604,6 +610,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
           animation)
       ) {
         completing = false;
+        awaitingGuard = false;
         pendingNavigate = false;
         navigationToken += 1;
         cancelAnimationFrame(frame);

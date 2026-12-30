@@ -382,6 +382,7 @@ export const QzoneWorkspace = memo(function QzoneWorkspace({
         <PageScrollSnapshot style={{ height: '100%', minHeight: 0 }}>
           <QzoneView
             active={active && parentActive}
+            underlay={active && !parentActive && parentKeepMounted}
             selfUin={selfUin}
             nickname={nickname}
             localProfiles={localProfiles}
@@ -495,6 +496,7 @@ export function QzoneView({
   nickname,
   localProfiles,
   active = true,
+  underlay = false,
   loadingPreview = false,
   spaceRequest,
   onSpaceChange,
@@ -505,6 +507,7 @@ export function QzoneView({
   nickname: string;
   localProfiles?: ReadonlyMap<string, QzoneLocalProfile>;
   active?: boolean;
+  underlay?: boolean;
   loadingPreview?: boolean;
   spaceRequest?: QzoneSpaceRequest | null;
   /** 当前正在看谁的空间（自己或好友的 QQ 号），供浮动工具按当前位置导出。 */
@@ -999,6 +1002,7 @@ export function QzoneView({
         {visited.includes('feeds') || tab === 'feeds' ? (
           <QzonePage
             active={active && tab === 'feeds'}
+            underlay={underlay && tab === 'feeds'}
             refreshKey={refreshes.feeds ?? 0}
             retainTimeline
           >
@@ -1006,18 +1010,27 @@ export function QzoneView({
           </QzonePage>
         ) : null}
         {visited.includes('related') || tab === 'related' ? (
-          <QzonePage active={active && tab === 'related'} refreshKey={refreshes.related ?? 0}>
+          <QzonePage
+            active={active && tab === 'related'}
+            underlay={underlay && tab === 'related'}
+            refreshKey={refreshes.related ?? 0}
+          >
             <FeedTimeline selfUin={selfUin} kind="related" onSpace={openSpace} />
           </QzonePage>
         ) : null}
         {visited.includes('public') || tab === 'public' ? (
-          <QzonePage active={active && tab === 'public'} refreshKey={refreshes.public ?? 0}>
+          <QzonePage
+            active={active && tab === 'public'}
+            underlay={underlay && tab === 'public'}
+            refreshKey={refreshes.public ?? 0}
+          >
             <QzonePublicPane selfUin={selfUin} onSpace={openSpace} />
           </QzonePage>
         ) : null}
         {visited.includes('posts') || tab === 'posts' ? (
           <SpaceContent
             active={active && tab === 'posts'}
+            underlay={underlay && tab === 'posts'}
             refreshKey={refreshes.posts ?? 0}
             selfUin={selfUin}
             hostUin={selfUin}
@@ -1033,6 +1046,7 @@ export function QzoneView({
           <SpaceContent
             key={uin}
             active={active && tab === 'space' && hostUin === uin}
+            underlay={underlay && tab === 'space' && hostUin === uin}
             refreshKey={refreshes[`space:${uin}`] ?? 0}
             selfUin={selfUin}
             hostUin={uin}
@@ -1054,6 +1068,7 @@ export function QzoneView({
             <QzonePage
               key={uin}
               active={active && tab === 'person-posts' && hostUin === uin}
+              underlay={underlay && tab === 'person-posts' && hostUin === uin}
               refreshKey={0}
             >
               <div className="weq-qzn-timeline">
@@ -1171,6 +1186,7 @@ type SpacePane = z.infer<typeof spacePaneSchema>;
 /** Each owner uses the same panes; retain data and scroll independently. */
 function SpaceContent({
   active,
+  underlay = false,
   refreshKey,
   selfUin,
   hostUin,
@@ -1182,6 +1198,7 @@ function SpaceContent({
   onOwnerNickname,
 }: {
   active: boolean;
+  underlay?: boolean;
   refreshKey: number;
   selfUin: string;
   hostUin: string;
@@ -1358,7 +1375,7 @@ function SpaceContent({
     }));
   }, [refreshKey, pane]);
   const content = (
-    <div className="weq-qzn-owner-space" hidden={!active}>
+    <div className="weq-qzn-owner-space" hidden={!active && !underlay}>
       <nav className="weq-qzn-owner-navigation" aria-label="空间内容" ref={navigationRef}>
         <button
           type="button"
@@ -1415,7 +1432,10 @@ function SpaceContent({
       <div className="weq-qzn-space-stage">
         <QzonePage
           active={active && pane === 'home'}
-          underlay={singleColumn && active && pane === 'albums' && albumOrigin === 'home'}
+          underlay={
+            (underlay && pane === 'home') ||
+            (singleColumn && (active || underlay) && pane === 'albums' && albumOrigin === 'home')
+          }
           refreshKey={refreshes.home ?? 0}
         >
           <QzoneSpaceHome
@@ -1436,7 +1456,10 @@ function SpaceContent({
         </QzonePage>
         <QzonePage
           active={active && pane === 'posts'}
-          underlay={singleColumn && active && pane === 'albums' && albumOrigin === 'posts'}
+          underlay={
+            (underlay && pane === 'posts') ||
+            (singleColumn && (active || underlay) && pane === 'albums' && albumOrigin === 'posts')
+          }
           refreshKey={refreshes.posts ?? 0}
           resetScrollKey={publication?.tid}
           retainTimeline
@@ -1456,7 +1479,10 @@ function SpaceContent({
         </QzonePage>
         <QzonePage
           active={active && pane === 'blogs'}
-          underlay={singleColumn && active && pane === 'albums' && albumOrigin === 'blogs'}
+          underlay={
+            (underlay && pane === 'blogs') ||
+            (singleColumn && (active || underlay) && pane === 'albums' && albumOrigin === 'blogs')
+          }
           refreshKey={refreshes.blogs ?? 0}
         >
           <QzoneBlogs key={hostUin} index={blogIndex} nickname={nickname} onSpace={onSpace} />
@@ -1465,7 +1491,10 @@ function SpaceContent({
           <QzonePage
             key={key}
             active={active && pane === key}
-            underlay={singleColumn && active && pane === 'albums' && albumOrigin === key}
+            underlay={
+              (underlay && pane === key) ||
+              (singleColumn && (active || underlay) && pane === 'albums' && albumOrigin === key)
+            }
             refreshKey={refreshes[key] ?? 0}
           >
             <QzoneMore
@@ -1481,6 +1510,7 @@ function SpaceContent({
         {visitedAlbums ? (
           <QzonePage
             active={active && pane === 'albums'}
+            underlay={underlay && pane === 'albums'}
             overlay={singleColumn && pane === 'albums'}
             overlayRef={albumsLayerRef}
             layeredContent={singleColumn}

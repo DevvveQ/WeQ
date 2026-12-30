@@ -478,6 +478,7 @@ function ExportToolBody({
   taskToolbarAction,
   compactFallbackPreview,
   onCompactLoadingChange,
+  onTaskDetailOpenChange,
   onNewSchedule,
   databaseTarget,
 }: {
@@ -490,6 +491,7 @@ function ExportToolBody({
   taskToolbarAction?: ReactNode;
   compactFallbackPreview?: CompactTaskFallbackPreview;
   onCompactLoadingChange?: (loading: boolean) => void;
+  onTaskDetailOpenChange?: (open: boolean) => void;
   onNewSchedule?: () => void;
   initialSelection?: ContentSelection;
   databaseTarget?: DatabaseExportTarget;
@@ -2237,6 +2239,17 @@ function ExportToolBody({
     </RetainedTabs>
   ) : null;
 
+  const [currentTaskDetailOpen, setCurrentTaskDetailOpen] = useState(false);
+  const taskDetailOverlayOpen = Boolean(
+    pagedTasks &&
+      (saveLocation ||
+        (visibleTaskTab === 'schedules' ? Boolean(activeSchedule) : currentTaskDetailOpen)),
+  );
+  useEffect(() => {
+    onTaskDetailOpenChange?.(taskDetailOverlayOpen);
+    return () => onTaskDetailOpenChange?.(false);
+  }, [taskDetailOverlayOpen, onTaskDetailOpenChange]);
+
   return (
     <div className={`weq-exp weq-export-tool is-${surface}`}>
       {report.dialog}
@@ -2857,7 +2870,11 @@ function ExportToolBody({
       {surface === 'tasks' && !saveLocationTask ? (
         <div className={`weq-task-workspace is-${taskLayout}`}>
           {taskLayout !== 'compact' ? (
-            <div className="weq-task-workspace-tabs">
+            <div
+              className="weq-task-workspace-tabs"
+              inert={taskDetailOverlayOpen || undefined}
+              aria-hidden={taskDetailOverlayOpen || undefined}
+            >
               <SegmentedControl<TaskPanelTab>
                 label="任务视图"
                 value={visibleTaskTab}
@@ -2918,6 +2935,7 @@ function ExportToolBody({
                 layout={taskLayout}
                 toolbarAction={taskToolbarAction}
                 onOpenArchivedTasks={onOpenArchivedTasks}
+                onDetailOpenChange={setCurrentTaskDetailOpen}
                 onOpenDetail={() => {
                   setTaskTab('tasks');
                   onTaskExpand?.();

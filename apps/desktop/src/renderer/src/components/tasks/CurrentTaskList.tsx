@@ -142,6 +142,7 @@ export function CurrentTaskList({
   archived = false,
   compactLoadingPreview,
   onCompactLoadingChange,
+  onDetailOpenChange,
 }: {
   exports: UiTask[];
   exportError?: string;
@@ -160,6 +161,7 @@ export function CurrentTaskList({
   archived?: boolean;
   compactLoadingPreview?: CompactTaskFallbackPreview;
   onCompactLoadingChange?: (loading: boolean) => void;
+  onDetailOpenChange?: (open: boolean) => void;
 }) {
   const { enabled: active } = useQQReadActivity(true, { onlineOnly: false });
   const archive = useTaskArchive(cleanupBinding, active);
@@ -1683,6 +1685,11 @@ export function CurrentTaskList({
       ) : null}
     </section>
   );
+  const detailOpen = Boolean(paged && selectedTask);
+  useEffect(() => {
+    onDetailOpenChange?.(detailOpen);
+    return () => onDetailOpenChange?.(false);
+  }, [detailOpen, onDetailOpenChange]);
   if (!paged) return list;
   return (
     <>

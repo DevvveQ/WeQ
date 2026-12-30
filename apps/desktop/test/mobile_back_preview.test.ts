@@ -1,9 +1,19 @@
-import { act, createElement as h, useState } from 'react';
+import { act, createElement as h, useContext, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Storage } from 'happy-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { SettingsWorkspace } from '../src/renderer/src/components/SettingsWorkspace';
-import { mobileBack, mobileBackTarget } from '../src/renderer/src/hooks/useMobileNavigation';
+import {
+  WorkspaceContent,
+  WorkspacePage,
+  WorkspacePages,
+} from '../src/renderer/src/components/WorkspacePages';
+import {
+  mobileBack,
+  mobileBackEntry,
+  mobileBackTarget,
+} from '../src/renderer/src/hooks/useMobileNavigation';
+import { DraftCloseContext } from '../src/renderer/src/lib/draftClose';
 import { stubNarrowViewport } from './support/narrowViewport';
 
 vi.mock('../src/renderer/src/trpc/client', () => ({
@@ -146,6 +156,102 @@ it('单栏非直达设置子页内跳转到另一设置页后，逐层回退不�
       'about',
     );
     expect(onClose).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it('beforeLogin 设置页侧滑守卫确认离开后不再弹出第二次关闭确认', async () => {
+  stubNarrowViewport();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const onClose = vi.fn();
+  function DirtyPage() {
+    const drafts = useContext(DraftCloseContext);
+    useEffect(() => {
+      const read = () => ({ dirty: true, busy: false });
+      drafts?.add(read);
+      return () => {
+        drafts?.delete(read);
+      };
+    }, [drafts]);
+    return h('div', null, '草稿表单');
+  }
+  try {
+    await act(async () =>
+      root.render(
+        h(SettingsWorkspace, {
+          open: true,
+          beforeLogin: true,
+          initialSection: 'overview',
+          onClose,
+          PageContent: () => h(DirtyPage),
+        }),
+      ),
+    );
+    const entry = mobileBackEntry();
+    expect(entry?.beforeSwipeBack).toBeTypeOf('function');
+    let decisionPromise!: Promise<boolean>;
+    await act(async () => {
+      decisionPromise = Promise.resolve(entry!.beforeSwipeBack!());
+    });
+    const leaveButton = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      (btn) => btn.textContent === '暂时离开',
+    );
+    expect(leaveButton).toBeDefined();
+    await act(async () => leaveButton!.click());
+    expect(await decisionPromise).toBe(true);
+
+    // 侧滑守卫确认通过后，以 swipeApproved=true 执行返回应直接关闭，不再弹第二次确认框。
+    await act(async () => {
+      expect(mobileBack(entry!.id, { swipeApproved: true })).toBe(true);
+    });
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(document.querySelector('#weq-settings-leave-title')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it('单栏从空底座（如更多页）进入第 1 层 WorkspacePage 时，侧滑返回目标为 .chat-main 以露出底层', async () => {
+  stubNarrowViewport();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const onClose = vi.fn();
+  function Fixture({ baseEmpty }: { baseEmpty: boolean }) {
+    return h(
+      'div',
+      {
+        className: 'weq-web-shell',
+        'data-mobile-base-empty': baseEmpty ? 'true' : undefined,
+      },
+      h(
+        'div',
+        { className: 'app-shell' },
+        h(
+          'main',
+          { className: 'chat-main' },
+          h(
+            WorkspacePages,
+            { navigationKey: 'root' },
+            h(WorkspaceContent, null, h('div', { 'data-testid': 'base' }, '底层')),
+            h(WorkspacePage, { title: '工具页', onClose }, h('div', null, '前景工具')),
+          ),
+        ),
+      ),
+    );
+  }
+  try {
+    await act(async () => root.render(h(Fixture, { baseEmpty: true })));
+    expect(mobileBackTarget()).toBe(host.querySelector('.chat-main'));
+
+    // 有真实底座（如聊天页）时仅拖动 .weq-workspace-page 本身以露出底层聊天页。
+    await act(async () => root.render(h(Fixture, { baseEmpty: false })));
+    expect(mobileBackTarget()).toBe(host.querySelector('.weq-workspace-page'));
   } finally {
     await act(async () => root.unmount());
     host.remove();
