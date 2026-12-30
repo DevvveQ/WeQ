@@ -9268,7 +9268,7 @@ html[data-theme='dark'] .weq-call-msg-recording-play {
 
 /* 用了自定义皮肤封面时：祝福语不再压在封面正中，改落在封面底部的红包红带上
    （「開」金盘下沿之下）。皮肤封面中部的花样与配色千差万别，米黄字压上去常被
-   浅色背景吞掉看不清；通用封面（normal_bag / password_bag）仍保持原居中位。 */
+   浅色背景吞掉看不清；通用封面（redbag-default / redbag-password）仍保持原居中位。 */
 .weq-redbag-card--skin .weq-redbag-title {
   top: auto;
   bottom: 6%;
