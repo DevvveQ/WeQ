@@ -122,6 +122,7 @@ const f = vi.hoisted(() => ({
   hiddenDeletionReply: undefined as (() => Promise<string[]>) | undefined,
   deletionSets: {} as { deleted?: Set<string>; hidden?: Set<string> },
   headRefreshes: 0,
+  draftInvalidations: [] as string[],
   topRefreshes: 0,
   recentInvalidations: 0,
   freshPreview: false,
@@ -359,6 +360,11 @@ vi.mock('../src/renderer/src/trpc/client', () => {
               return { items: f.recent, total: f.recent.length };
             if (key === 'invalidate' && path.at(-1) === 'listRecentContacts')
               f.recentInvalidations++;
+            if (
+              key === 'invalidate' &&
+              ['listDrafts', 'listConversationDraftTimes'].includes(path.at(-1) ?? '')
+            )
+              f.draftInvalidations.push(path.at(-1)!);
             if (path.at(-1) === 'peerQqShow') return null;
             if (path.at(-1) === 'prepareChatFont') return f.prepareChatFontReply?.();
             if (path.at(-1) === 'recordedGroupSenderNames')
@@ -725,6 +731,7 @@ afterEach(() => {
   f.hiddenDeletionReply = undefined;
   f.deletionSets = {};
   f.headRefreshes = 0;
+  f.draftInvalidations = [];
   f.topRefreshes = 0;
   f.recentInvalidations = 0;
   f.freshPreview = false;
@@ -1323,6 +1330,157 @@ it('切回前台先补当前聊天，合并焦点和可见事件后再校准会�
     client.clear();
     host.remove();
     clock.mockRestore();
+  }
+});
+
+it('隐藏时延后未知写入的草稿补查，明确草稿变更仍立即刷新', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', new Storage());
+  useViewState.getState().setOpenedUin('90001');
+  const root = createRoot(document.createElement('div'));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const show = (state: DocumentVisibilityState) =>
+    act(async () => {
+      visibility.mockReturnValue(state);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(100);
+    });
+  const pair = ['listConversationDraftTimes', 'listDrafts'];
+  try {
+    await act(async () =>
+      root.render(
+        h(QueryClientProvider, { client }, h(ContentSelectionProvider, null, h(MainView))),
+      ),
+    );
+    await act(async () => f.dbChanged!({ at: Date.now() }));
+    await show('hidden');
+    await act(async () => {
+      for (let i = 0; i < 4; i++) {
+        f.dbChanged!({ at: Date.now() });
+        await vi.advanceTimersByTimeAsync(15_000);
+      }
+    });
+    expect(f.draftInvalidations).toEqual([]);
+    await show('visible');
+    expect(f.draftInvalidations).toEqual(pair);
+    await show('hidden');
+    await act(async () => {
+      f.dbChanged!({ at: Date.now() });
+      f.dbChanged!({ at: Date.now(), draftChanged: true });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(f.draftInvalidations).toEqual([...pair, ...pair]);
+    await show('visible');
+    await act(async () => vi.advanceTimersByTimeAsync(15_000));
+    expect(f.draftInvalidations).toEqual([...pair, ...pair]);
+  } finally {
+    act(() => root.unmount());
+    client.clear();
+  }
+});
+
+it('窗口隐藏时合并已有会话的最新页查询，混入新会话仍立即校准', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', new Storage());
+  useViewState.getState().setOpenedUin('90001');
+  const root = createRoot(document.createElement('div'));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const change = (targets: MessageDbNotice['targets']) =>
+    act(async () => {
+      f.dbChanged!({ at: Date.now(), targets });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+  try {
+    await act(async () =>
+      root.render(
+        h(QueryClientProvider, { client }, h(ContentSelectionProvider, null, h(MainView))),
+      ),
+    );
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    expect(f.headEnabled).toBe(false);
+    const group = { kind: 'group', conv: '10002' } as const;
+    await change([group]);
+    expect(f.headRefreshes).toBe(1);
+    await change([group, { kind: 'c2c', conv: 'u_peer' }]);
+    expect(f.headRefreshes).toBe(1);
+    await change([group, { kind: 'group', conv: '10003' }]);
+    expect(f.headRefreshes).toBe(2);
+    await act(async () => vi.advanceTimersByTimeAsync(6000));
+    expect(f.headRefreshes).toBe(2);
+  } finally {
+    act(() => root.unmount());
+    client.clear();
+  }
+});
+
+it('隐藏时实时推送的新会话落库不按已知会话节流，切回前台合并为单次校准', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', new Storage());
+  useViewState.getState().setOpenedUin('90001');
+  const root = createRoot(document.createElement('div'));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const change = (targets: MessageDbNotice['targets']) =>
+    act(async () => {
+      f.dbChanged!({ at: Date.now(), targets });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+  try {
+    await act(async () =>
+      root.render(
+        h(QueryClientProvider, { client }, h(ContentSelectionProvider, null, h(MainView))),
+      ),
+    );
+    visibility.mockReturnValue('hidden');
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    const group = { kind: 'group', conv: '10002' } as const;
+    await change([group]);
+    expect(f.headRefreshes).toBe(1);
+    // 实时推送先合成临时新会话，随后落库仍必须立即校准会话头和通知策略。
+    await act(async () => {
+      f.liveConversation?.({
+        kind: 'group',
+        conv: '10099',
+        live: true,
+        livePeer: { peerUin: '10099', peerName: '新群' },
+        messages: [
+          {
+            msgId: 'm_live_new',
+            msgSeq: '1',
+            sendTime: '1794200001',
+            senderUid: 'u_peer',
+            senderUin: '20001',
+            elements: [{ type: 'text', data: { textContent: '你好' } }],
+            source: 'roaming',
+            sourceFormat: 'protocol',
+            livePush: true,
+          },
+        ],
+      });
+    });
+    await change([{ kind: 'group', conv: '10099' }]);
+    expect(f.headRefreshes).toBe(2);
+    // 已有会话再次变更进入挂起，切回前台交由主界面的 250ms 恢复路径单次刷新。
+    await change([group]);
+    expect(f.headRefreshes).toBe(2);
+    visibility.mockReturnValue('visible');
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(f.headRefreshes).toBe(2);
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(f.headRefreshes).toBe(3);
+    await act(async () => vi.advanceTimersByTimeAsync(6000));
+    expect(f.headRefreshes).toBe(3);
+  } finally {
+    act(() => root.unmount());
+    client.clear();
   }
 });
 
