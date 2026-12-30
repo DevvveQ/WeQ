@@ -3,6 +3,8 @@ import type { GraphPosition } from './graphLayout';
 import { PACKED_LINK_EDGE_THRESHOLD, packLinkEdges } from './graphLinkForce';
 import {
   GRAPH_POSITION_STRIDE,
+  type ConversationSimulationEdge,
+  type ConversationSimulationNode,
   type GraphSimulationCommand,
   type GraphSimulationEvent,
 } from './graphSimulationProtocol';
@@ -261,6 +263,154 @@ export function createGraphSimulationClient(
     },
     release(id: string) {
       const node = range ? range.nodes.find((node) => node.id === id) : nodes.get(id);
+      if (!node || stopped) return;
+      node.fx = null;
+      node.fy = null;
+      releasedAt.set(id, ++revision);
+      send({ type: 'release', id, revision });
+    },
+    stop,
+  };
+}
+
+export interface ConversationGraphSimulationClient<
+  TNode extends ConversationSimulationNode = ConversationSimulationNode,
+> {
+  nodes: () => TNode[];
+  setCenter: (x: number, y: number, opts?: { alpha?: number; instantTicks?: number }) => void;
+  pin: (id: string, x: number, y: number) => void;
+  release: (id: string) => void;
+  stop: () => void;
+}
+
+/** 复用群交集物理 Worker 计算小团体力图布局，避免在渲染主线程跑 d3-force。 */
+export function createConversationGraphSimulationClient<TNode extends ConversationSimulationNode>(
+  graph: { nodes: TNode[]; edges: ConversationSimulationEdge[] },
+  previous: GraphPosition[],
+  options: {
+    centerX: number;
+    centerY: number;
+    instantTicks?: number;
+    onFrame: (ended: boolean) => void;
+    onError: (message: string) => void;
+    factory?: () => GraphSimulationWorker;
+  },
+): ConversationGraphSimulationClient<TNode> {
+  let worker: GraphSimulationWorker | undefined;
+  let stopped = false;
+  let revision = 0;
+  const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
+  const releasedAt = new Map<string, number>();
+
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    for (const node of graph.nodes) {
+      node.fx = null;
+      node.fy = null;
+    }
+    if (!worker) return;
+    worker.onmessage = null;
+    worker.onerror = null;
+    worker.onmessageerror = null;
+    worker.terminate();
+  }
+  function fail(message: string) {
+    if (stopped) return;
+    stop();
+    options.onError(message);
+  }
+  function send(command: GraphSimulationCommand, transfer?: ArrayBuffer[]) {
+    if (stopped) return;
+    try {
+      worker?.postMessage(command, transfer ?? []);
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  try {
+    worker = (options.factory ?? createGraphWorker)();
+    worker.onmessage = ({ data }) => {
+      if (stopped) return;
+      if (data.type === 'error') {
+        fail(data.message);
+        return;
+      }
+      if (data.type !== 'frame') return;
+      if (data.buffer.byteLength !== graph.nodes.length * GRAPH_POSITION_STRIDE * 8) {
+        fail('小团体力图坐标数量不匹配');
+        return;
+      }
+      const positions = new Float64Array(data.buffer);
+      graph.nodes.forEach((node, i) => {
+        const release = releasedAt.get(node.id);
+        if (release !== undefined && data.revision < release) return;
+        releasedAt.delete(node.id);
+        const offset = i * GRAPH_POSITION_STRIDE;
+        node.x = node.fx ?? positions[offset]!;
+        node.y = node.fy ?? positions[offset + 1]!;
+        node.vx = positions[offset + 2]!;
+        node.vy = positions[offset + 3]!;
+      });
+      options.onFrame(data.ended && data.revision === revision);
+      send({ type: 'recycle', buffer: data.buffer }, [data.buffer]);
+    };
+    worker.onerror = (event) => {
+      event.preventDefault();
+      fail(event.message || '小团体力图布局线程启动失败');
+    };
+    worker.onmessageerror = () => fail('小团体力图布局消息读取失败');
+    send({
+      type: 'init-conversation',
+      nodes: graph.nodes.map((node) => ({
+        id: node.id,
+        radius: node.radius,
+        x: node.x,
+        y: node.y,
+        vx: node.vx,
+        vy: node.vy,
+        fx: node.fx,
+        fy: node.fy,
+      })),
+      edges: graph.edges.map((edge) => ({
+        source: edge.source,
+        target: edge.target,
+        dist: edge.dist,
+        strength: edge.strength,
+      })),
+      previous,
+      centerX: options.centerX,
+      centerY: options.centerY,
+      instantTicks: options.instantTicks,
+    });
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  }
+
+  return {
+    nodes: () => graph.nodes,
+    setCenter(x: number, y: number, opts?: { alpha?: number; instantTicks?: number }) {
+      send({
+        type: 'set-center',
+        x,
+        y,
+        alpha: opts?.alpha,
+        instantTicks: opts?.instantTicks,
+        revision: ++revision,
+      });
+    },
+    pin(id: string, x: number, y: number) {
+      const node = nodes.get(id);
+      if (!node || stopped) return;
+      node.fx = x;
+      node.fy = y;
+      node.x = x;
+      node.y = y;
+      send({ type: 'pin', id, x, y, revision: ++revision });
+    },
+    release(id: string) {
+      const node = nodes.get(id);
       if (!node || stopped) return;
       node.fx = null;
       node.fy = null;

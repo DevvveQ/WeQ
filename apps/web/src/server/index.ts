@@ -28,6 +28,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   weqBackupRestoreStatus,
+  disposeSharedAnalyticsWorker,
   setHost,
   initRuntimeLogging,
   configureDevelopmentLogging,
@@ -238,6 +239,7 @@ async function main(): Promise<void> {
     shuttingDown = true;
     stopAnnouncements();
     closeSockets();
+    disposeSharedAnalyticsWorker();
     getAppContext().bootstrap?.enhancements.updates.stop();
     void assistantResourceServer.shutdown();
     const qqSyncRoot = getAppContext().bootstrap?.qqSyncRoot;

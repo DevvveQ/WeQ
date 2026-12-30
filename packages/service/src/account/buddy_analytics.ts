@@ -9,9 +9,13 @@
  */
 
 import type { AccountSession } from '@weq/account';
-import { CONVERSATION_GAP_SECONDS, type C2cPartition } from '@weq/db';
+import { CONVERSATION_GAP_SECONDS, databaseRequestSignal, type C2cPartition } from '@weq/db';
 import { AnalyticsMessageSource, type AnalyticsCacheSource } from './analytics_source';
-import { segmentWords } from './text_segment';
+import {
+  createWordTallySession,
+  type AnnualReportWorkerClient,
+} from './annual_report/worker_client';
+import type { WordTallyResult } from './annual_report/worker_handler';
 import {
   analyticsDayParts,
   validateAnalyticsRange,
@@ -113,13 +117,6 @@ function topEmojis(tally: EmojiTally, n: number) {
   return [...tally.values()].sort((a, b) => b.count - a.count).slice(0, n);
 }
 
-function topWords(counts: Map<string, number>, n: number) {
-  return [...counts.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, n)
-    .map(([phrase, count]) => ({ phrase, count }));
-}
-
 function longestRun(days: number[]): { longest: number; current: number } {
   if (days.length === 0) return { longest: 0, current: 0 };
   const sorted = [...new Set(days)].sort((a, b) => a - b);
@@ -137,12 +134,18 @@ function longestRun(days: number[]): { longest: number; current: number } {
 
 export class BuddyAnalyticsService {
   private readonly analysis: AnalyticsMessageSource;
+  private analyticsWorker?: AnnualReportWorkerClient;
 
   constructor(
     private readonly session: AccountSession,
     cache?: AnalyticsCacheSource,
   ) {
     this.analysis = new AnalyticsMessageSource(session, cache);
+  }
+
+  /** 可选注入共享分析 Worker（默认自动复用全局配置的 annualReportWorker）。 */
+  setAnalyticsWorker(worker?: AnnualReportWorkerClient): void {
+    this.analyticsWorker = worker;
   }
 
   private c2cPartition(peerUid: string): C2cPartition {
@@ -262,11 +265,14 @@ export class BuddyAnalyticsService {
     const selfDays = new Set<number>();
     const peerDays = new Set<number>();
 
-    const phrasesSelf = new Map<string, number>();
-    const phrasesPeer = new Map<string, number>();
     const emojisSelf: EmojiTally = new Map();
     const emojisPeer: EmojiTally = new Map();
-    const wordCloud = new Map<string, number>();
+    const wordTally = createWordTallySession({
+      limit: 150,
+      splitLimits: { self: 12, peer: 12 },
+      signal: databaseRequestSignal(),
+      worker: this.analyticsWorker,
+    });
 
     const initiation = { self: 0, peer: 0, total: 0 };
     const replyAgg = {
@@ -278,131 +284,135 @@ export class BuddyAnalyticsService {
     let prevSender: 'self' | 'peer' | null = null;
     let prevTime = 0;
 
-    for await (const msg of this.analysis.messages('c2c', peerUid, {
-      messageIds: range.messageIds,
-    })) {
-      const isSelf = msg.senderUid !== peerUid;
-      if (!isSelf && !peerUin && msg.senderUin > 0n) peerUin = String(msg.senderUin);
-      if (!peerUin && msg.targetUin && msg.targetUin > 0n) peerUin = String(msg.targetUin);
+    let tallyResult: WordTallyResult;
+    try {
+      for await (const msg of this.analysis.messages('c2c', peerUid, {
+        messageIds: range.messageIds,
+      })) {
+        const isSelf = msg.senderUid !== peerUid;
+        if (!isSelf && !peerUin && msg.senderUin > 0n) peerUin = String(msg.senderUin);
+        if (!peerUin && msg.targetUin && msg.targetUin > 0n) peerUin = String(msg.targetUin);
 
-      const sendTime = Number(msg.sendTime);
+        const sendTime = Number(msg.sendTime);
 
-      // 全历史时间轴：不管是否落在所选区间都记 —— 绿墙 / 顶部周图看的是全史。
-      const calendar = analyticsDayParts(sendTime);
-      if (calendar) {
-        const key = calendar.day;
-        globalDaily.set(key, (globalDaily.get(key) ?? 0) + 1);
-        if (timelineFirst === null || sendTime < timelineFirst) timelineFirst = sendTime;
-        if (timelineLast === null || sendTime > timelineLast) timelineLast = sendTime;
-      }
+        // 全历史时间轴：不管是否落在所选区间都记 —— 绿墙 / 顶部周图看的是全史。
+        const calendar = analyticsDayParts(sendTime);
+        if (calendar) {
+          const key = calendar.day;
+          globalDaily.set(key, (globalDaily.get(key) ?? 0) + 1);
+          if (timelineFirst === null || sendTime < timelineFirst) timelineFirst = sendTime;
+          if (timelineLast === null || sendTime > timelineLast) timelineLast = sendTime;
+        }
 
-      if (
-        hasRange &&
-        (sendTime <= 0 ||
-          (startTime !== undefined && sendTime < startTime) ||
-          (endTime !== undefined && sendTime > endTime))
-      )
-        continue;
+        if (
+          hasRange &&
+          (sendTime <= 0 ||
+            (startTime !== undefined && sendTime < startTime) ||
+            (endTime !== undefined && sendTime > endTime))
+        )
+          continue;
 
-      stats.totalMessages++;
-      if (isSelf) stats.selfMessages++;
-      else stats.peerMessages++;
+        stats.totalMessages++;
+        if (isSelf) stats.selfMessages++;
+        else stats.peerMessages++;
 
-      // ---- element classification -------------------------------------
-      let hasText = false;
-      let hasImage = false;
-      let hasVoice = false;
-      let hasVideo = false;
-      let hasEmoji = false;
-      for (const el of msg.elements) {
-        switch (el.kind) {
-          case 'text':
-            hasText = true;
-            if (el.textContent) {
-              for (const word of segmentWords(String(el.textContent))) {
-                wordCloud.set(word, (wordCloud.get(word) ?? 0) + 1);
-                const bucket = isSelf ? phrasesSelf : phrasesPeer;
-                bucket.set(word, (bucket.get(word) ?? 0) + 1);
+        // ---- element classification -------------------------------------
+        let hasText = false;
+        let hasImage = false;
+        let hasVoice = false;
+        let hasVideo = false;
+        let hasEmoji = false;
+        for (const el of msg.elements) {
+          switch (el.kind) {
+            case 'text':
+              hasText = true;
+              if (el.textContent) {
+                await wordTally.add(String(el.textContent), isSelf ? 'self' : 'peer');
               }
+              break;
+            case 'at':
+              hasText = true;
+              break;
+            case 'pic':
+              hasImage = true;
+              break;
+            case 'ptt':
+              hasVoice = true;
+              break;
+            case 'video':
+              hasVideo = true;
+              break;
+            case 'face': {
+              hasEmoji = true;
+              const faceId = Number(el.faceId);
+              if (Number.isFinite(faceId)) {
+                bumpEmoji(
+                  isSelf ? emojisSelf : emojisPeer,
+                  faceId,
+                  el.faceText ? String(el.faceText) : '',
+                );
+              }
+              break;
             }
-            break;
-          case 'at':
-            hasText = true;
-            break;
-          case 'pic':
-            hasImage = true;
-            break;
-          case 'ptt':
-            hasVoice = true;
-            break;
-          case 'video':
-            hasVideo = true;
-            break;
-          case 'face': {
-            hasEmoji = true;
-            const faceId = Number(el.faceId);
-            if (Number.isFinite(faceId)) {
-              bumpEmoji(
-                isSelf ? emojisSelf : emojisPeer,
-                faceId,
-                el.faceText ? String(el.faceText) : '',
-              );
-            }
-            break;
+            case 'mface':
+            case 'emojiBounce':
+              hasEmoji = true;
+              break;
           }
-          case 'mface':
-          case 'emojiBounce':
-            hasEmoji = true;
-            break;
+        }
+
+        // Mutually-exclusive type for the ratio bar (media dominates a caption).
+        if (hasImage) messageTypes.image++;
+        else if (hasVideo) messageTypes.video++;
+        else if (hasVoice) messageTypes.voice++;
+        else if (hasText) messageTypes.text++;
+        else if (hasEmoji) messageTypes.emoji++;
+        else messageTypes.other++;
+
+        // ---- time-based aggregates --------------------------------------
+        const date = analyticsDayParts(sendTime);
+        if (date) {
+          if (stats.firstMessageTime === null || sendTime < stats.firstMessageTime) {
+            stats.firstMessageTime = sendTime;
+          }
+          if (stats.lastMessageTime === null || sendTime > stats.lastMessageTime) {
+            stats.lastMessageTime = sendTime;
+          }
+          const hour = date.hour;
+          if (isSelf) hourlySelf[hour] = (hourlySelf[hour] ?? 0) + 1;
+          else hourlyPeer[hour] = (hourlyPeer[hour] ?? 0) + 1;
+
+          const key = date.day;
+          daily.set(key, (daily.get(key) ?? 0) + 1);
+          (isSelf ? selfDays : peerDays).add(date.dayIndex);
+          const week = weekStartKey(new Date(sendTime * 1000));
+          const weekMap = isSelf ? weeklySelfCounts : weeklyPeerCounts;
+          weekMap.set(week, (weekMap.get(week) ?? 0) + 1);
+
+          // ---- conversation segmentation: initiation + reply latency ----
+          const sender: 'self' | 'peer' = isSelf ? 'self' : 'peer';
+          const gap = prevSender === null ? Infinity : sendTime - prevTime;
+          if (gap > CONVERSATION_GAP_SECONDS) {
+            // New conversation — this sender initiated it.
+            initiation[sender]++;
+            initiation.total++;
+          } else if (sender !== prevSender) {
+            // A genuine within-conversation reply to the other party.
+            const agg = replyAgg[sender];
+            agg.count++;
+            agg.sum += gap;
+            if (gap < agg.fastest) agg.fastest = gap;
+            if (gap > agg.slowest) agg.slowest = gap;
+          }
+          prevSender = sender;
+          prevTime = sendTime;
         }
       }
 
-      // Mutually-exclusive type for the ratio bar (media dominates a caption).
-      if (hasImage) messageTypes.image++;
-      else if (hasVideo) messageTypes.video++;
-      else if (hasVoice) messageTypes.voice++;
-      else if (hasText) messageTypes.text++;
-      else if (hasEmoji) messageTypes.emoji++;
-      else messageTypes.other++;
-
-      // ---- time-based aggregates --------------------------------------
-      const date = analyticsDayParts(sendTime);
-      if (date) {
-        if (stats.firstMessageTime === null || sendTime < stats.firstMessageTime) {
-          stats.firstMessageTime = sendTime;
-        }
-        if (stats.lastMessageTime === null || sendTime > stats.lastMessageTime) {
-          stats.lastMessageTime = sendTime;
-        }
-        const hour = date.hour;
-        if (isSelf) hourlySelf[hour] = (hourlySelf[hour] ?? 0) + 1;
-        else hourlyPeer[hour] = (hourlyPeer[hour] ?? 0) + 1;
-
-        const key = date.day;
-        daily.set(key, (daily.get(key) ?? 0) + 1);
-        (isSelf ? selfDays : peerDays).add(date.dayIndex);
-        const week = weekStartKey(new Date(sendTime * 1000));
-        const weekMap = isSelf ? weeklySelfCounts : weeklyPeerCounts;
-        weekMap.set(week, (weekMap.get(week) ?? 0) + 1);
-
-        // ---- conversation segmentation: initiation + reply latency ----
-        const sender: 'self' | 'peer' = isSelf ? 'self' : 'peer';
-        const gap = prevSender === null ? Infinity : sendTime - prevTime;
-        if (gap > CONVERSATION_GAP_SECONDS) {
-          // New conversation — this sender initiated it.
-          initiation[sender]++;
-          initiation.total++;
-        } else if (sender !== prevSender) {
-          // A genuine within-conversation reply to the other party.
-          const agg = replyAgg[sender];
-          agg.count++;
-          agg.sum += gap;
-          if (gap < agg.fastest) agg.fastest = gap;
-          if (gap > agg.slowest) agg.slowest = gap;
-        }
-        prevSender = sender;
-        prevTime = sendTime;
-      }
+      tallyResult = await wordTally.finish();
+    } catch (error) {
+      wordTally.abort();
+      throw error;
     }
 
     stats.activeDays = daily.size;
@@ -459,14 +469,17 @@ export class BuddyAnalyticsService {
       initiation,
       reply: { self: toReply(replyAgg.self), peer: toReply(replyAgg.peer) },
       streak,
-      phrasesSelf: topWords(phrasesSelf, 12),
-      phrasesPeer: topWords(phrasesPeer, 12),
+      phrasesSelf: (tallyResult.selfWords ?? []).map(({ word, count }) => ({
+        phrase: word,
+        count,
+      })),
+      phrasesPeer: (tallyResult.peerWords ?? []).map(({ word, count }) => ({
+        phrase: word,
+        count,
+      })),
       emojisSelf: topEmojis(emojisSelf, 12),
       emojisPeer: topEmojis(emojisPeer, 12),
-      wordCloud: [...wordCloud.entries()]
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 150)
-        .map(([word, count]) => ({ word, count })),
+      wordCloud: tallyResult.words,
     };
   }
 

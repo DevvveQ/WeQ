@@ -15,7 +15,7 @@ import {
   type ReportPageReadOptions,
 } from './cache';
 import { createReportQueries, type SharedSignalBinding } from './queries';
-import { AnnualReportWorkerClient } from './worker_client';
+import { AnnualReportWorkerClient, getSharedAnalyticsWorkerForPath } from './worker_client';
 import { ALL_TIME_YEAR, currentReportYear, normalizeReportYear, reportYearUnixRange } from './time';
 import { findReportPage, reportPages, resolveReportPageManifest } from './pages';
 import type { DevicesLiveSummary } from './pages/devices/types';
@@ -90,6 +90,7 @@ export class AnnualReportService {
   private readonly lifetime = new AbortController();
   private readonly cache = new AnnualReportCache();
   private readonly worker?: AnnualReportWorkerClient;
+  private readonly ownsWorker: boolean = false;
   /** One shared query surface: availability / compute / MIN share memoized scans. */
   private readonly queries: ReturnType<typeof createReportQueries>;
   private clearQueriesCache?: () => void;
@@ -120,7 +121,14 @@ export class AnnualReportService {
       this.disk = new ReportPageFiles(options.pageCacheDirectory);
     }
     if (options.workerPath) {
-      this.worker = new AnnualReportWorkerClient(options.workerPath);
+      const shared = getSharedAnalyticsWorkerForPath(options.workerPath);
+      if (shared) {
+        this.worker = shared;
+        this.ownsWorker = false;
+      } else {
+        this.worker = new AnnualReportWorkerClient(options.workerPath);
+        this.ownsWorker = true;
+      }
     }
     this.queries = createReportQueries(this.session, {
       resolveDressNames: options.resolveDressNames,
@@ -242,7 +250,7 @@ export class AnnualReportService {
 
   dispose(): void {
     this.lifetime.abort();
-    this.worker?.dispose();
+    if (this.ownsWorker) this.worker?.dispose();
     this.cache.clear();
     this.clearQueriesCache?.();
   }

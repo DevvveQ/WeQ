@@ -173,6 +173,7 @@ import { registerElevationIpc } from './elevation_ipc';
 import { registerLongTermAuthorizationIpc } from './authorization/ipc';
 import {
   weqBackupRestoreStatus,
+  disposeSharedAnalyticsWorker,
   flushFileLogger,
   getLogDir,
   getLogger,
@@ -2252,6 +2253,7 @@ app.on('will-quit', (event) => {
     return;
   }
   void databaseCheckups.cancelAll();
+  disposeSharedAnalyticsWorker();
   if (hasSingleInstanceLock) {
     try {
       const ctx = getAppContext();

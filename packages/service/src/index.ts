@@ -323,7 +323,11 @@ export type {
   GroupCallAudioListener,
   GroupCallVideoListener,
 } from './account/group_call_session';
-export { warmJiebaDict, segmentWords } from './account/text_segment';
+export { warmJiebaDict, setJiebaDictDirs, segmentWords } from './account/text_segment';
+export {
+  configureAnalyticsWorkerPath,
+  disposeSharedAnalyticsWorker,
+} from './account/annual_report/worker_client';
 export type { HomeDressSnapshot, PeerDressExtra, PeerDressSnapshot } from './account/home_dress';
 export {
   vipInfoFromPrivileges,

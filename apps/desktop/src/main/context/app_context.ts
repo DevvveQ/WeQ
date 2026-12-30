@@ -384,7 +384,8 @@ import {
   collectReceivedItems,
   downloadUrlToFile,
   ocrCacheFor,
-  warmJiebaDict,
+  setJiebaDictDirs,
+  configureAnalyticsWorkerPath,
 } from '@weq/service';
 import { bundledSystemFaceText } from '@weq/service/system-face-text';
 import { resolveResource } from '../resource';
@@ -2347,9 +2348,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
     }
     void qqSyncStatus(qqSyncRoot);
   }
-  // 词云 / 常用语的分词优先用 QQ 自带结巴词典，读不到时用随包的
-  // resources/jieba（进程级单例）。账号无关、非关键路径，fire-and-forget 即可。
-  void warmJiebaDict([platform.jiebaDictDir(), resolveResource('jieba')]);
+  // 词云 / 常用语的分词目录只做路径登记，结巴词典改由共享分析 Worker 按需加载，
+  // 避免启动时在主线程读盘并同步构建词典。
+  setJiebaDictDirs([platform.jiebaDictDir(), resolveResource('jieba')]);
+  configureAnalyticsWorkerPath(resolveAnnualReportWorkerPath());
   // QQ 秀表情目录：只读快照，进程内缓存。文件缺失时返回 null，由 ShowEmojiCatalog
   // 在真正被调用时明确报错（不在这里吞掉，否则 UI 只会显示「没有表情」）。
   const createShowEmojiCatalog = () =>

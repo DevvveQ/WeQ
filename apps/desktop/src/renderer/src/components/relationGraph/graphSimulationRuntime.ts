@@ -1,4 +1,12 @@
 import {
+  forceCenter,
+  forceCollide,
+  forceLink,
+  forceManyBody,
+  forceSimulation,
+  type Simulation,
+} from 'd3-force';
+import {
   createGraphSimulation,
   GRAPH_REPULSION,
   type GraphPosition,
@@ -17,9 +25,16 @@ import { buildCompactPeopleGraph, packCompactPeopleLinks } from './graphTopology
 import type { GNode } from './types';
 import {
   GRAPH_POSITION_STRIDE,
+  type ConversationSimulationEdge,
+  type ConversationSimulationNode,
   type GraphSimulationCommand,
   type GraphSimulationEvent,
 } from './graphSimulationProtocol';
+
+type SimulationNode = GNode | ConversationSimulationNode;
+type ManagedSimulation =
+  | ReturnType<typeof createGraphSimulation>
+  | Simulation<ConversationSimulationNode, undefined>;
 
 export const GRAPH_SIMULATION_FRAME_MS = 1000 / 60;
 export interface GraphSimulationClock {
@@ -39,13 +54,13 @@ export function createGraphSimulationRuntime(
   send: (event: GraphSimulationEvent, transfer: ArrayBuffer[]) => void,
   scheduler = clock,
 ) {
-  let simulation: ReturnType<typeof createGraphSimulation> | undefined;
+  let simulation: ManagedSimulation | undefined;
   let prepared: GraphSimulationGraph | undefined;
   let activeGraph: GraphSimulationGraph | undefined;
   let rangeLinks: ReturnType<typeof createGraphRangeLinks> | undefined;
   let rangeInput: GraphRangeInput | undefined;
   let rangeId: number | undefined;
-  let nodes = new Map<string, GNode>();
+  let nodes = new Map<string, SimulationNode>();
   let buffer: ArrayBuffer | undefined;
   let revision = 0;
   let ended = false;
@@ -70,8 +85,10 @@ export function createGraphSimulationRuntime(
     cancelTick = undefined;
     if (!simulation) return;
     if (pendingRepulsion !== undefined) {
-      simulation.setRepulsion(pendingRepulsion);
-      simulation.alpha(Math.max(simulation.alpha(), 0.3));
+      if ('setRepulsion' in simulation) {
+        simulation.setRepulsion(pendingRepulsion);
+        simulation.alpha(Math.max(simulation.alpha(), 0.3));
+      }
       pendingRepulsion = undefined;
     }
     const start = scheduler.now();
@@ -134,9 +151,70 @@ export function createGraphSimulationRuntime(
     enqueue(GRAPH_SIMULATION_FRAME_MS);
   }
 
+  function initConversation(
+    command: Extract<GraphSimulationCommand, { type: 'init-conversation' }>,
+  ) {
+    cancelTick?.();
+    cancelTick = undefined;
+    simulation?.stop();
+    revision = 0;
+    ended = false;
+    pendingRepulsion = undefined;
+    stepMs = 0;
+    activeGraph = undefined;
+    rangeLinks = undefined;
+    rangeInput = undefined;
+    rangeId = undefined;
+
+    const prevById = new Map(command.previous.map((node) => [node.id, node]));
+    const simNodes: ConversationSimulationNode[] = command.nodes.map((node) => {
+      const prev = prevById.get(node.id);
+      return prev && Number.isFinite(prev.x) && Number.isFinite(prev.y)
+        ? { ...node, x: prev.x, y: prev.y, vx: prev.vx, vy: prev.vy }
+        : { ...node };
+    });
+    const simEdges: ConversationSimulationEdge[] = command.edges.map((edge) => ({ ...edge }));
+
+    const sim = forceSimulation<ConversationSimulationNode>(simNodes)
+      .force(
+        'link',
+        forceLink<ConversationSimulationNode, ConversationSimulationEdge>(simEdges)
+          .id((node) => node.id)
+          .distance((edge) => edge.dist)
+          .strength((edge) => edge.strength),
+      )
+      .force('charge', forceManyBody<ConversationSimulationNode>().strength(-190))
+      .force(
+        'collide',
+        forceCollide<ConversationSimulationNode>()
+          .radius((node) => node.radius + 3)
+          .iterations(2),
+      )
+      .force('center', forceCenter<ConversationSimulationNode>(command.centerX, command.centerY))
+      .stop();
+
+    simulation = sim;
+    nodes = new Map(simNodes.map((node) => [node.id, node]));
+    buffer = new ArrayBuffer(simNodes.length * GRAPH_POSITION_STRIDE * 8);
+    sim.on('tick', onTick);
+    sim.on('end', onEnd);
+
+    if (command.instantTicks && command.instantTicks > 0) {
+      sim.tick(command.instantTicks);
+      ended = true;
+      dirty = true;
+      publish();
+      return;
+    }
+
+    dirty = true;
+    publish();
+    enqueue(GRAPH_SIMULATION_FRAME_MS);
+  }
+
   function resizeRange(command: Extract<GraphSimulationCommand, { type: 'resize-range' }>) {
-    if (!simulation) return;
-    const current = simulation.nodes();
+    if (!simulation || !('setGroupMode' in simulation)) return;
+    const current = simulation.nodes() as GNode[];
     const first = !rangeLinks;
     const next = first ? [current[current.length - 1]!, ...current.slice(0, -1)] : [...current];
     for (const added of command.added) {
@@ -201,6 +279,27 @@ export function createGraphSimulationRuntime(
         );
       } else if (command.type === 'init') {
         init(command.graph, command.previous, command.repulsion, command.alpha);
+      } else if (command.type === 'init-conversation') {
+        initConversation(command);
+      } else if (command.type === 'set-center') {
+        if (!simulation) return;
+        revision = command.revision;
+        simulation.force('center', forceCenter(command.x, command.y));
+        if (command.instantTicks && command.instantTicks > 0) {
+          cancelTick?.();
+          cancelTick = undefined;
+          simulation.alpha(1);
+          simulation.tick(command.instantTicks);
+          ended = true;
+          dirty = true;
+          publish();
+        } else {
+          ended = false;
+          if (command.alpha !== undefined) {
+            simulation.alpha(Math.max(simulation.alpha(), command.alpha));
+          }
+          enqueue(0);
+        }
       } else if (command.type === 'resize-range') {
         resizeRange(command);
       } else if (command.type === 'recycle') {

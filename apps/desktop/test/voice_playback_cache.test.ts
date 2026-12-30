@@ -8,9 +8,14 @@ import {
   decodeSilkToFile,
   decodeSilkToWav,
   decodeSilkToWav16kBuffer,
+  encodeFileToSilk,
   isSilkFile,
 } from '../src/main/voice';
-import { decodeBackgroundVoice, decodePlayback } from '../src/main/voice_playback_worker';
+import {
+  decodeBackgroundVoice,
+  decodePlayback,
+  encodeVoice,
+} from '../src/main/voice_playback_worker';
 
 const state = vi.hoisted(() => ({ root: '' }));
 vi.mock('../src/main/context/app_context', () => ({
@@ -21,6 +26,7 @@ vi.mock('../src/main/voice_playback_worker', async (importOriginal) => {
   return {
     decodePlayback: vi.fn(codec.decodePlayback),
     decodeBackgroundVoice: vi.fn(codec.decodeBackgroundVoice),
+    encodeVoice: vi.fn(codec.encodeVoice),
   };
 });
 
@@ -118,4 +124,52 @@ it('异步识别保留带前缀的魔数，失败批次之后可以重试', asyn
   ]);
   expect(await decodeSilkToWav(source)).toBeTruthy();
   expect(decodePlayback).toHaveBeenCalledTimes(2);
+});
+
+it('发送语音编码复用既有编解码线程并保持 WAV 原缓冲可用，已编码 SILK 与异常输入口径不变', async () => {
+  const wavPath = join(state.root, 'outgoing.wav');
+  const silkPath = join(state.root, 'already.silk');
+  const emptyPath = join(state.root, 'empty.wav');
+  const unknownPath = join(state.root, 'clip.mp3');
+
+  // 构造 0.2s 24kHz 16-bit mono WAV
+  const pcm = new Uint8Array(new Int16Array(4800).map((_, i) => (i % 29) * 1024 - 14_000).buffer);
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(24000, 24);
+  header.writeUInt32LE(48000, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(pcm.length, 40);
+  const wavBytes = Buffer.concat([header, pcm]);
+  await writeFile(wavPath, wavBytes);
+
+  const encoded = await encodeFileToSilk(wavPath);
+  expect(encodeVoice).toHaveBeenCalledOnce();
+  expect(encoded.silk.byteLength).toBeGreaterThan(10);
+  expect(Buffer.from(encoded.silk).includes(Buffer.from('#!SILK_V3'))).toBe(true);
+  expect(encoded.durationSec).toBeGreaterThanOrEqual(1);
+  expect(encoded.wav).toEqual(new Uint8Array(wavBytes));
+
+  // 已是 SILK 的文件直接返回，不触发编码线程
+  await writeFile(silkPath, encoded.silk);
+  const passthrough = await encodeFileToSilk(silkPath);
+  expect(encodeVoice).toHaveBeenCalledOnce();
+  expect(passthrough.wav).toBeNull();
+  expect(passthrough.silk).toEqual(encoded.silk);
+  expect(passthrough.durationSec).toBeGreaterThanOrEqual(1);
+
+  // 缺失、空文件与不支持格式
+  await expect(encodeFileToSilk(join(state.root, 'missing.wav'))).rejects.toThrow('音频文件不存在');
+  await writeFile(emptyPath, Buffer.alloc(0));
+  await expect(encodeFileToSilk(emptyPath)).rejects.toThrow('音频文件是空的');
+  await writeFile(unknownPath, Buffer.from('ID3fake-mp3-data'));
+  await expect(encodeFileToSilk(unknownPath)).rejects.toThrow('不认识的音频格式');
 });
