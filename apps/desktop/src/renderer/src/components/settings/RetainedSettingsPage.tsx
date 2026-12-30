@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { usePageState } from '../PageSnapshots.shared';
 import { pageValue } from '../../lib/pageSnapshots';
-import { useTabActive } from '../RetainedTabs.shared';
+import { useTabActive, useTabKeepMounted } from '../RetainedTabs.shared';
 import type { ResolvedSettingsTarget, SettingsPageId } from './navigation';
 import { revealSetting } from './searchTarget';
 import { SettingsResetProvider } from './SettingsReset';
@@ -21,6 +21,8 @@ export function RetainedSettingsPage({
   recordId?: string;
 }) {
   const active = useTabActive();
+  const keepMounted = useTabKeepMounted();
+  const visible = active || keepMounted;
   const root = useRef<HTMLDivElement>(null);
   const [applied, setApplied] = usePageState<string | null>(
     'search-applied',
@@ -57,11 +59,11 @@ export function RetainedSettingsPage({
   }, [active, section, item, settingId, pageId, request, setApplied, recordId]);
   return (
     <div
-      hidden={!active}
+      hidden={!visible}
       inert={!active}
       ref={root}
       data-settings-page={pageId}
-      className={`weq-settings-page${active ? ' weq-settings-body' : ''}`}
+      className={`weq-settings-page${visible ? ' weq-settings-body' : ''}`}
     >
       <SettingsResetProvider page={pageId}>{children}</SettingsResetProvider>
     </div>

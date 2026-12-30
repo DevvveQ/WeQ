@@ -305,7 +305,9 @@ html:where([data-weq-layout='single'])[data-component-style][data-theme]
   transition: none;
 }
 
-:where(html[data-weq-layout='single']) .weq-web-shell[data-mobile-workspace] .sidebar {
+:where(html[data-weq-layout='single'])
+  .weq-web-shell[data-mobile-workspace]
+  .sidebar:not([data-mobile-underlay]) {
   display: none;
 }
 
@@ -732,7 +734,7 @@ html:where([data-weq-layout='single'])[data-theme]
 
 :where(html[data-weq-layout='single']) .weq-mobile-more {
   position: absolute;
-  z-index: 38;
+  z-index: 32;
   inset: var(--weq-mobile-content-top) 0 var(--weq-mobile-tabs-height);
   overflow: auto;
   background: var(--weq-bg-surface);

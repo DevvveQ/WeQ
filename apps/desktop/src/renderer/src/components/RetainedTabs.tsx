@@ -1,13 +1,32 @@
 import { useId, useState, type ReactNode, type RefObject } from 'react';
 import { PageSnapshotScope } from './PageSnapshots';
 import { PageScrollSnapshot } from './PageScrollSnapshot';
-import { useTabActive, TabActivityContext } from './RetainedTabs.shared';
+import {
+  useTabActive,
+  useTabKeepMounted,
+  TabActivityContext,
+  TabKeepMountedContext,
+} from './RetainedTabs.shared';
 
-export function TabActivity({ active, children }: { active: boolean; children?: ReactNode }) {
+export function TabActivity({
+  active,
+  keepMounted = false,
+  children,
+}: {
+  active: boolean;
+  keepMounted?: boolean;
+  children?: ReactNode;
+}) {
   const parentActive = useTabActive();
+  const parentKeepMounted = useTabKeepMounted();
+  const nextActive = parentActive && active;
+  // 仅单栏紧邻顶层的 1 层底层通过 keepMounted 保留 DOM 挂载；内部非活动分支不因外层 keepMounted 而被复活。
+  const nextKeepMounted = active ? parentKeepMounted : parentActive && keepMounted;
   return (
-    <TabActivityContext.Provider value={parentActive && active}>
-      {children}
+    <TabActivityContext.Provider value={nextActive}>
+      <TabKeepMountedContext.Provider value={nextKeepMounted}>
+        {children}
+      </TabKeepMountedContext.Provider>
     </TabActivityContext.Provider>
   );
 }
@@ -31,10 +50,11 @@ export function RetainedTabs({
 }) {
   const id = useId();
   const active = useTabActive();
+  const keepMounted = useTabKeepMounted();
   const [motion, setMotion] = useState({ key: activeKey, switching: false });
   if (animateSwitch && motion.key !== activeKey)
     setMotion({ key: activeKey, switching: active && children != null });
-  if (!active || children == null) return null;
+  if ((!active && !keepMounted) || children == null) return null;
   return (
     <PageSnapshotScope key={activeKey} name={`${snapshotKey ?? id}:${activeKey}`}>
       <PageScrollSnapshot

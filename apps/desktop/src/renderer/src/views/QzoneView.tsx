@@ -53,7 +53,7 @@ import { usePageDataCache, usePageState } from '../components/PageSnapshots.shar
 import { isRecentPageRead } from '../lib/pageDataCache';
 import { PageScrollSnapshot } from '../components/PageScrollSnapshot';
 import { TabActivity } from '../components/RetainedTabs';
-import { useTabActive } from '../components/RetainedTabs.shared';
+import { useTabActive, useTabKeepMounted } from '../components/RetainedTabs.shared';
 import { pageValue } from '../lib/pageSnapshots';
 import {
   QzoneName,
@@ -342,6 +342,8 @@ export const QzoneWorkspace = memo(function QzoneWorkspace({
   onSpaceChange?: (uin: string) => void;
 }) {
   const parentActive = useTabActive();
+  const parentKeepMounted = useTabKeepMounted();
+  const visible = active && (parentActive || parentKeepMounted);
   const [loaded, setLoaded] = useState(readEnabled);
   if (readEnabled && !loaded) setLoaded(true);
   const settings = trpc.bootstrap.getSettings.useQuery(undefined, {
@@ -356,12 +358,12 @@ export const QzoneWorkspace = memo(function QzoneWorkspace({
       </TabActivity>
     );
   // 暂停数据读取不能撤销返回手势，否则退栈动画会再次暂停读取。
-  return active && parentActive && (loaded || readEnabled) ? (
+  return visible && (loaded || readEnabled) ? (
     <QzoneReadsEnabled.Provider value={readEnabled}>
       <PageSnapshotScope name="qzone">
         <PageScrollSnapshot style={{ height: '100%', minHeight: 0 }}>
           <QzoneView
-            active={active}
+            active={active && parentActive}
             selfUin={selfUin}
             nickname={nickname}
             localProfiles={localProfiles}

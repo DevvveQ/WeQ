@@ -7,10 +7,12 @@ import { RetainedTabs } from './RetainedTabs';
 /** 手机常用列表在空闲时预渲染，切页时复用节点；桌面仍只挂载当前列表。 */
 export function MobileSidebarPages({
   activeKey,
+  underlayKey,
   renderPage,
   renderFrame,
 }: {
   activeKey: MainView;
+  underlayKey?: MainView;
   renderFrame: (view: MainView, active: boolean, body: ReactNode) => ReactNode;
   renderPage: (view: MainView) => ReactNode;
 }) {
@@ -25,7 +27,13 @@ export function MobileSidebarPages({
     ]);
   }, [mobile]);
   const keys: MainView[] = mobile
-    ? [...new Set<MainView>([...(warm ? (['messages', 'contacts'] as const) : []), activeKey])]
+    ? [
+        ...new Set<MainView>([
+          ...(warm ? (['messages', 'contacts'] as const) : []),
+          ...(underlayKey ? [underlayKey] : []),
+          activeKey,
+        ]),
+      ]
     : [activeKey];
   return keys.map((key) => (
     <Fragment key={key}>

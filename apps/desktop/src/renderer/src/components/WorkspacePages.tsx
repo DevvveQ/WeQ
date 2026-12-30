@@ -15,6 +15,7 @@ import { TabActivity } from './RetainedTabs';
 import { PageSnapshotScope } from './PageSnapshots';
 import { PageScrollSnapshot } from './PageScrollSnapshot';
 import { useMobileBack } from '../hooks/useMobileNavigation';
+import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import '../styles/workspace-surfaces.css';
 import '../styles/page-chrome.css';
 import { type Page, PagesContext, type Placement } from './WorkspacePages.shared';
@@ -99,21 +100,30 @@ export function WorkspacePages({
 
 export function WorkspaceContent({ children }: { children: ReactNode }) {
   const context = useContext(PagesContext);
+  const singleColumn = useMobileWebLayout();
   const mainPages =
     context?.pages.filter((page) => !page.suspended && page.placement === 'main') ?? [];
   const sidecars =
     context?.pages.filter((page) => !page.suspended && page.placement === 'sidecar') ?? [];
-  const mainOpen = mainPages.some((page) => page.id === context?.active);
+  const activeMainIndex = mainPages.findIndex((page) => page.id === context?.active);
+  const mainOpen = activeMainIndex >= 0;
   const sidecarOpen = sidecars.length > 0 && !mainOpen;
+  // 单栏下紧邻顶层的 1 层底层保留挂载并 inert 冻结，2 层及以下仍沿用卸载策略。
+  const sidecarUnderlay = singleColumn && mainOpen && activeMainIndex === 0 && sidecars.length > 0;
+  const baseUnderlay = singleColumn && mainOpen && activeMainIndex === 0 && sidecars.length === 0;
   const base = useRef<HTMLDivElement>(null);
   const sidecar = useRef<HTMLElement>(null);
   const previousMainOpen = useRef(mainOpen);
+  const previousBaseUnderlay = useRef(baseUnderlay);
   const previousSidecarOpen = useRef(sidecarOpen);
-  // 主页面关闭时淡入重新露出的底层；侧栏关闭则直接恢复主区宽度。
+  // 主页面关闭时仅在底层曾被隐藏/卸载时淡入；单栏已保活的底层直接承接露出，避免闪暗。
   useLayoutEffect(() => {
-    if (previousMainOpen.current && !mainOpen) fadeInSurface(base.current, { from: 0.9 });
+    if (previousMainOpen.current && !mainOpen && !previousBaseUnderlay.current) {
+      fadeInSurface(base.current, { from: 0.9 });
+    }
     previousMainOpen.current = mainOpen;
-  }, [mainOpen]);
+    previousBaseUnderlay.current = baseUnderlay;
+  }, [mainOpen, baseUnderlay]);
   // 侧栏滑入只绑定宿主从关闭到打开，懒加载占位替换为正文或栏内切页时不重复滑入。
   useLayoutEffect(() => {
     const opened = !previousSidecarOpen.current && sidecarOpen;
@@ -136,14 +146,25 @@ export function WorkspaceContent({ children }: { children: ReactNode }) {
       <div className="weq-workspace-split">
         <div className="weq-workspace-primary">
           <div className="weq-workspace-page-host" ref={context?.setHost} hidden={!mainOpen} />
-          <div id="workspace-base-page" ref={base} className="weq-workspace-base" hidden={mainOpen}>
-            <TabActivity active={!mainOpen}>{children}</TabActivity>
+          <div
+            id="workspace-base-page"
+            ref={base}
+            className="weq-workspace-base"
+            hidden={mainOpen && !baseUnderlay}
+            inert={mainOpen || undefined}
+            data-mobile-underlay={baseUnderlay ? 'true' : undefined}
+          >
+            <TabActivity active={!mainOpen} keepMounted={baseUnderlay}>
+              {children}
+            </TabActivity>
           </div>
         </div>
         <aside
           ref={sidecar}
           className="weq-workspace-sidecar"
-          hidden={!sidecarOpen}
+          hidden={!sidecarOpen && !sidecarUnderlay}
+          inert={sidecarUnderlay || undefined}
+          data-mobile-underlay={sidecarUnderlay ? 'true' : undefined}
           aria-label="会话附属内容"
         >
           <div className="weq-workspace-sidecar-host" ref={context?.setSidecarHost} />
@@ -175,6 +196,7 @@ export function WorkspacePage({
   mobileChrome?: boolean;
 }) {
   const context = useContext(PagesContext);
+  const singleColumn = useMobileWebLayout();
   const id = useId();
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -198,19 +220,25 @@ export function WorkspacePage({
       }),
     [register, id, title, placement, retainOnNavigate, standalone, mobileChrome],
   );
+  const mainPages =
+    context?.pages.filter((page) => !page.suspended && page.placement === 'main') ?? [];
+  const sidecars =
+    context?.pages.filter((page) => !page.suspended && page.placement === 'sidecar') ?? [];
+  const activeMainIndex = mainPages.findIndex((page) => page.id === context?.active);
   const selected =
-    placement === 'sidecar'
-      ? (context?.activeSidecar ??
-        context?.pages.filter((page) => page.placement === 'sidecar').at(-1)?.id)
-      : context?.active;
+    placement === 'sidecar' ? (context?.activeSidecar ?? sidecars.at(-1)?.id) : context?.active;
   const host = placement === 'sidecar' ? context?.sidecarHost : context?.host;
   const active =
     !context?.pages.find((page) => page.id === id)?.suspended &&
     (!context || selected === id) &&
-    (placement !== 'sidecar' ||
-      !context?.pages.some(
-        (page) => !page.suspended && page.placement === 'main' && page.id === context.active,
-      ));
+    (placement !== 'sidecar' || activeMainIndex < 0);
+  const underlay =
+    singleColumn &&
+    !active &&
+    !context?.pages.find((page) => page.id === id)?.suspended &&
+    (placement === 'main'
+      ? activeMainIndex > 0 && mainPages[activeMainIndex - 1]?.id === id
+      : activeMainIndex === 0 && selected === id);
   useMobileBack(
     active && Boolean(onClose),
     () => (backRef.current ?? closeRef.current)?.(),
@@ -226,11 +254,13 @@ export function WorkspacePage({
       className={`weq-workspace-page${placement === 'sidecar' ? ' weq-workspace-sidecar-page' : ''}${context ? '' : ' weq-workspace-page-fallback'}`}
       role="region"
       aria-label={title}
-      hidden={!active}
+      hidden={!active && !underlay}
+      inert={underlay || undefined}
+      data-mobile-underlay={underlay ? 'true' : undefined}
       tabIndex={-1}
     >
-      <TabActivity active={active}>
-        {active || context?.preservedPages.has(id) ? (
+      <TabActivity active={active} keepMounted={underlay}>
+        {active || underlay || context?.preservedPages.has(id) ? (
           <PageSnapshotScope name={`workspace:${placement}:${title}`}>
             <PageScrollSnapshot
               style={{

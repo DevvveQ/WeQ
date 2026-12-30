@@ -55,6 +55,7 @@ export function MobileWebNavigation({
   view,
   showHome = true,
   hidden,
+  moreUnderlay = false,
   query,
   onQueryChange,
   regexSearch,
@@ -79,6 +80,7 @@ export function MobileWebNavigation({
   view: MainView;
   showHome?: boolean;
   hidden: boolean;
+  moreUnderlay?: boolean;
   query: string;
   onQueryChange: (query: string) => void;
   regexSearch?: boolean;
@@ -186,6 +188,7 @@ export function MobileWebNavigation({
     <section
       className="weq-mobile-more"
       data-mobile-root-page="more"
+      data-mobile-underlay={moreUnderlay && !moreOpen ? 'true' : undefined}
       inert={hidden || !moreOpen}
       aria-label="更多功能"
     >
