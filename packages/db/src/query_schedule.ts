@@ -42,7 +42,7 @@ export function configureDatabaseReadConcurrency(value: number): void {
   for (const queue of queues.values()) queue.pump?.();
 }
 export function prepareDatabaseReadBinding(binding: NtHelperBinding): void {
-  const root = (bindingAliases.get(binding) ?? binding) as NtHelperBinding;
+  const root = (bindingAliases.get(binding)?.root ?? binding) as NtHelperBinding;
   if (configuredBindings.has(root)) return;
   root.configureDatabaseReads?.(readConcurrency);
   configuredBindings.add(root);
@@ -282,16 +282,23 @@ export function demoteDatabaseSignal(signal: AbortSignal): void {
     queue.pump?.();
   }
 }
-const bindingAliases = new WeakMap<object, object>();
+type ReadGuard = <T>(path: string, run: () => Promise<T>) => Promise<T>;
+const bindingAliases = new WeakMap<object, { root: object; guard?: ReadGuard }>();
 const bindingIds = new WeakMap<object, number>();
 const defaultBinding = {};
 let nextBindingId = 1;
-export function aliasDatabaseBinding<T extends object>(binding: T, underlying: object): T {
-  bindingAliases.set(binding, bindingAliases.get(underlying) ?? underlying);
+export function aliasDatabaseBinding<T extends object>(
+  binding: T,
+  underlying: object,
+  guard?: ReadGuard,
+): T {
+  // 宽容读取和损坏诊断沿用当前账号的检查，不把它装到其他账号共用的原生对象上。
+  const parent = bindingAliases.get(underlying);
+  bindingAliases.set(binding, { root: parent?.root ?? underlying, guard: guard ?? parent?.guard });
   return binding;
 }
 function bindingId(binding: object) {
-  const root = bindingAliases.get(binding) ?? binding;
+  const root = bindingAliases.get(binding)?.root ?? binding;
   let id = bindingIds.get(root);
   if (id === undefined) {
     id = nextBindingId++;
@@ -386,16 +393,38 @@ function classifyDatabaseFailure(error: unknown): DatabaseFailureKind {
   return 'other';
 }
 
+type ScheduleOptions = {
+  read?: boolean;
+  bulk?: boolean;
+  buildingIndex?: boolean;
+  budgeted?: boolean;
+};
+
 /** JS 侧非抢占调度；不把 native Promise 总耗时冒称原生执行耗时。 */
 export function scheduleDatabase<T>(
   dbPath: string,
   run: () => Promise<T>,
   binding: object = defaultBinding,
   source?: QuerySource,
-  options: { read?: boolean; bulk?: boolean; buildingIndex?: boolean; budgeted?: boolean } = {},
+  options: ScheduleOptions = {},
 ): Promise<T> {
-  const path = resolve(dbPath),
-    key = `${bindingId(binding)}:${path}`,
+  const path = resolve(dbPath);
+  // 刷新可能需要同库独占。先检查再排队，否则在途读会等自己退出才能换连接。
+  const guard = options.read && bindingAliases.get(binding)?.guard;
+  if (guard && !databaseRequestSignal()?.aborted) {
+    return guard(path, () => enqueueDatabase(path, run, binding, source, options));
+  }
+  return enqueueDatabase(path, run, binding, source, options);
+}
+
+function enqueueDatabase<T>(
+  path: string,
+  run: () => Promise<T>,
+  binding: object,
+  source: QuerySource | undefined,
+  options: ScheduleOptions,
+): Promise<T> {
+  const key = `${bindingId(binding)}:${path}`,
     context = priority.getStore();
   const signal = context?.signal;
   const signalOverride = signal ? signalPriorityOverrides.get(signal) : undefined;

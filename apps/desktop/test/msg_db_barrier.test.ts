@@ -1,6 +1,15 @@
 // @vitest-environment node
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { scheduleDatabase, withDatabaseSignal } from '@weq/db';
+import {
+  aliasDatabaseBinding,
+  DatabaseReaderRefresh,
+  QqDb,
+  scheduleDatabase,
+  withDatabaseSignal,
+} from '@weq/db';
 import type { DatabaseReadRequest, NtHelperBinding } from '@weq/native';
 import { wrapBindingWithMsgDbReadBarrier } from '../src/main/context/msg_db_barrier';
 
@@ -153,4 +162,40 @@ it('拦截真实原生 executeDatabaseRead 与 executeSqlBudgeted，并保持 qu
   hold.resolve();
   await Promise.all([writeJob, readJob]);
   expect(order).toEqual(['write-start', 'write-end', 'read']);
+});
+
+it('消息查询或文件监听发现索引换新，都能排空同库队列并先恢复水位', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'weq-barrier-'));
+  const dbPath = join(dir, 'nt_msg.db');
+  const events: string[] = [];
+  const native = {
+    closeDb: () => events.push('close'),
+    executeSql: async (_path: string, sql: string) => {
+      events.push(sql);
+      return [];
+    },
+  } as unknown as NtHelperBinding;
+  try {
+    const { binding, handle } = wrapBindingWithMsgDbReadBarrier(native, dbPath);
+    const db = new QqDb(aliasDatabaseBinding(new Proxy(binding, {}), binding), { dbPath });
+    writeFileSync(dbPath + '-shm', '');
+    const reader = new DatabaseReaderRefresh(
+      dbPath,
+      native,
+      () => true,
+      async () => {
+        await db.query('watermark');
+      },
+    );
+    handle.setBarrier(() => reader.beforeWindowRead(false));
+    for (const fromWatcher of [false, true]) {
+      writeFileSync(dbPath + '.new', '');
+      renameSync(dbPath + '.new', dbPath + '-shm');
+      const ready = fromWatcher ? reader.check() : true;
+      await Promise.all([ready, db.query('history')]);
+      expect(events.splice(0)).toEqual(['close', 'watermark', 'history']);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
