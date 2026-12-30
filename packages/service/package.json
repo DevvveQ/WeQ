@@ -142,6 +142,6 @@
     "@types/ws": "^8.18.2",
     "@weq/testkit": "workspace:*",
     "qrcode": "^1.5.4",
-    "vitest": "^2.1.8"
+    "vitest": "^5.1.2"
   }
 }

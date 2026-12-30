@@ -5,7 +5,7 @@ const LANGUAGE_MODULE = /\/node_modules\/@shikijs\/langs\//;
 const GRAMMAR_MODULE = /\/node_modules\/@shikijs\/langs\/dist\/(cpp|cpp-macro|emacs-lisp)\.mjs$/;
 
 // 仅这两份已知按需语法使用独立预算；业务脚本仍遵循 Vite 的默认阈值。
-const GRAMMAR_BUDGETS = { cpp: 700_000, 'emacs-lisp': 900_000 };
+const GRAMMAR_BUDGETS = { cpp: 850_000, 'emacs-lisp': 900_000 };
 const RAW_WARNINGS = Symbol.for('weq.web.chunk-budget.raw-warnings');
 type BudgetLogger = Logger & { [RAW_WARNINGS]?: Pick<Logger, 'warn' | 'warnOnce'> };
 

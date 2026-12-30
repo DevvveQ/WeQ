@@ -242,7 +242,6 @@ export function buildVitestArgs(
     'run',
     ...files,
     `--maxWorkers=${workers}`,
-    '--minWorkers=1',
     '--bail=1',
     ...(isTTY ? [] : ['--reporter=dot']),
   ];
@@ -488,7 +487,6 @@ export function planFastChecks(
           changedFlag,
           '--passWithNoTests',
           `--maxWorkers=${workers}`,
-          '--minWorkers=1',
           '--bail=1',
         ],
         fixHint: '运行失败的 @weq/desktop 单测并同步更新断言或修复回归',
@@ -508,7 +506,6 @@ export function planFastChecks(
           changedFlag,
           '--passWithNoTests',
           `--maxWorkers=${workers}`,
-          '--minWorkers=1',
           '--bail=1',
         ],
         fixHint: `运行 pnpm --filter @weq/${pkg} test 定位失败用例`,

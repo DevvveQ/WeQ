@@ -15,13 +15,7 @@ it.each([
   ['test:changed', ['--changed', '--passWithNoTests', '--bail=1']],
 ] as const)('%s 有界并发且不因包依赖跳过下游单测', (name, flags) => {
   const args = scripts[name]!.split(' ');
-  for (const flag of [
-    '--no-sort',
-    '--workspace-concurrency=2',
-    '--maxWorkers=2',
-    '--minWorkers=1',
-    ...flags,
-  ])
+  for (const flag of ['--no-sort', '--workspace-concurrency=2', '--maxWorkers=2', ...flags])
     expect(args, name).toContain(flag);
   if (name !== 'test:changed') expect(args).not.toContain('--passWithNoTests');
 });

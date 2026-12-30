@@ -21,7 +21,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
-    "vitest": "^2.1.8"
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "@weq/network": "workspace:*",

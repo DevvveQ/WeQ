@@ -260,12 +260,13 @@ test('分片稳定、与输入顺序和 checkout 路径无关，新文件及失�
     config: { root: '/project' },
     cache: {
       getFileTestResults: () => undefined,
+      getTestSpecificationResult: () => undefined,
       getFileStats: (key) => ({ size: key.includes('large') ? 20 : 10 }),
     },
   };
   const localFiles = ['small', 'large'].map((name) => ({
     moduleId: `/project/${name}`,
-    project: { name: '' },
+    project: { name: '', config: { sequence: {} } },
   }));
   assert.deepEqual(
     await new BalancedSequencer(ctx).sort(localFiles),

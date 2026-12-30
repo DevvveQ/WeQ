@@ -5,17 +5,30 @@ export function fileCosts(root, files) {
   return Object.fromEntries(
     files
       .map((file) => {
-        const cost = [
-          file.prepareDuration,
-          file.environmentLoad,
-          file.collectDuration,
-          file.setupDuration,
-          file.result?.duration,
-        ].reduce(
-          (sum, duration) => sum + (Number.isFinite(duration) && duration > 0 ? duration : 0),
-          0,
-        );
-        return [relative(root, file.filepath).replaceAll('\\', '/'), Math.max(1, Math.round(cost))];
+        const diag = typeof file.diagnostic === 'function' ? file.diagnostic() : null;
+        const filepath = file.filepath ?? file.moduleId;
+        const cost = diag
+          ? [
+              diag.prepareDuration,
+              diag.environmentSetupDuration,
+              diag.collectDuration,
+              diag.setupDuration,
+              diag.duration,
+            ].reduce(
+              (sum, duration) => sum + (Number.isFinite(duration) && duration > 0 ? duration : 0),
+              0,
+            )
+          : [
+              file.prepareDuration,
+              file.environmentLoad,
+              file.collectDuration,
+              file.setupDuration,
+              file.result?.duration,
+            ].reduce(
+              (sum, duration) => sum + (Number.isFinite(duration) && duration > 0 ? duration : 0),
+              0,
+            );
+        return [relative(root, filepath).replaceAll('\\', '/'), Math.max(1, Math.round(cost))];
       })
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
   );
@@ -26,7 +39,7 @@ export default class TimingReporter {
     this.root = ctx.config.root;
   }
 
-  onFinished(files = []) {
+  writeTimings(files = []) {
     const output = process.env.WEQ_TEST_TIMINGS;
     if (!output) return;
     writeFileSync(
@@ -43,5 +56,9 @@ export default class TimingReporter {
         2,
       )}\n`,
     );
+  }
+
+  onTestRunEnd(testModules = []) {
+    this.writeTimings(testModules);
   }
 }

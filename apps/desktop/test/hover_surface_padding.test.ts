@@ -891,7 +891,7 @@ describe('透明悬停面与全站同心胶囊边距一致性', () => {
       'styles/page-chrome.css::html[data-theme] .weq-workspace-page .weq-wtools-brand',
       'styles/person-history.css::.weq-history-scroll',
       'styles/qzone.css::.weq-qzn-related-detail',
-      "styles/responsive-layout.css::html[data-weq-mobile-client='true'][data-weq-layout='wide'] :where( .app-shell-root[data-weq-compact-viewport] ) .chat-pane:not( .composer-collapsed, .selection-mode, .without-composer, .has-composer-media, .has-composer-extensions, .has-composer-panel-replaces-editor ) >> & > .composer:has(> .composer-send-controls) > .composer-editor",
+      "styles/responsive-layout.css::html[data-weq-mobile-client='true'][data-weq-layout='wide'] :where(.app-shell-root[data-weq-compact-viewport]) .chat-pane:not( .composer-collapsed, .selection-mode, .without-composer, .has-composer-media, .has-composer-extensions, .has-composer-panel-replaces-editor ) >> & > .composer:has(> .composer-send-controls) > .composer-editor",
       'styles/search-scope.css::.weq-search-contact-groups',
       'styles/settings-navigation.css::.weq-settings-nav-heading',
       'styles/settings-services.css::.weq-rkey-settings .weq-set-about-list',
