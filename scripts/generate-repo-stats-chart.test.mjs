@@ -247,6 +247,19 @@ test('renderStatsSvg produces valid light and dark SVGs with zero overlapping mi
     assert.ok(svg.includes('-2,125'));
     assert.equal(placedMilestones.length, 6);
 
+    // Ensure the entire Stars series (curve & endpoint) renders beneath the LOC curve & endpoint
+    const starColor = theme === 'light' ? '#D9480F' : '#F97316';
+    const locColor = theme === 'light' ? '#0047AB' : '#4D9BFF';
+    const starLineIdx = svg.indexOf(`stroke="${starColor}" stroke-width="2.1"`);
+    const starEndIdx = svg.indexOf(`r="3.6" fill="${starColor}"`);
+    const locLineIdx = svg.indexOf(`stroke="${locColor}" stroke-width="2.15"`);
+    const locEndIdx = svg.indexOf(`width="7" height="7" fill="${locColor}"`);
+    assert.ok(starLineIdx !== -1 && starEndIdx !== -1 && locLineIdx !== -1 && locEndIdx !== -1);
+    assert.ok(
+      starLineIdx < locLineIdx && starEndIdx < locLineIdx && locLineIdx < locEndIdx,
+      `${theme} SVG must render LOC curve and endpoint above Stars curve and endpoint`,
+    );
+
     // Assert zero pairwise overlap among placed milestone pills
     for (let i = 0; i < placedMilestones.length; i++) {
       for (let j = i + 1; j < placedMilestones.length; j++) {

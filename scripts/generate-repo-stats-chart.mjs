@@ -1504,7 +1504,10 @@ ${specContentsSvg.join('\n\n')}
   </g>
 
   <path d="${locAreaD}" fill="url(#${hatchId})"/>
-  <path d="${starLineD}" fill="none" stroke="${t.star}" stroke-width="2.1" stroke-linejoin="round"/>
+  <g>
+    <path d="${starLineD}" fill="none" stroke="${t.star}" stroke-width="2.1" stroke-linejoin="round"/>
+    <circle cx="${fmt(exStar)}" cy="${fmt(eyStar)}" r="3.6" fill="${t.star}" stroke="${t.bg}" stroke-width="1.5"/>
+  </g>
   <path d="${locLineD}" fill="none" stroke="${t.loc}" stroke-width="2.15" stroke-linejoin="round"/>
 
   <g>
@@ -1516,7 +1519,6 @@ ${specContentsSvg.join('\n\n')}
   <g>
     ${majorMarksSvg.join('\n    ')}
     <rect x="${fmt(exLoc - 3.5)}" y="${fmt(eyLoc - 3.5)}" width="7" height="7" fill="${t.loc}" stroke="${t.bg}" stroke-width="1.5"/>
-    <circle cx="${fmt(exStar)}" cy="${fmt(eyStar)}" r="3.6" fill="${t.star}" stroke="${t.bg}" stroke-width="1.5"/>
   </g>
   <g>
     ${tagsSvg.join('\n    ')}
