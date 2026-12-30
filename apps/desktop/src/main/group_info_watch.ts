@@ -6,6 +6,7 @@ export interface GroupInfoChange {
   at: number;
   groupCode?: string;
   directory?: boolean;
+  invitationGroups?: string[];
 }
 
 export interface GroupInfoSnapshot {

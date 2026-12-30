@@ -38,6 +38,9 @@ const groupInfoProcedures = new Set([
   'account.qqActions.groupPermissions',
 ]);
 
+const isInvitationQuery = (path: unknown) =>
+  path === 'group-member-invitations' || path === 'group-invitation-overview';
+
 export function groupInfoQueries(
   client: QueryClient,
   scope: string,
@@ -48,7 +51,8 @@ export function groupInfoQueries(
     if (
       path === 'chat-group-members' ||
       path === 'group-card-member-list' ||
-      path === 'group-member-roster'
+      path === 'group-member-roster' ||
+      isInvitationQuery(path)
     ) {
       const owner = path === 'chat-group-members' ? scope : cardScope;
       return options === owner && typeof id === 'string' && id ? id : undefined;
@@ -108,12 +112,15 @@ export function groupInfoQueries(
       }
       return groups;
     },
-    async refresh(groups: ReadonlySet<string>) {
-      if (!groups.size) return;
+    async refresh(groups: ReadonlySet<string>, invitationGroups?: ReadonlySet<string>) {
+      if (!groups.size && !invitationGroups?.size) return;
       const filters = {
         predicate: ({ queryKey }: { queryKey: readonly unknown[] }) => {
           const group = groupOf(queryKey);
-          return group !== undefined && groups.has(group);
+          if (group === undefined) return false;
+          if (groups.has(group)) return true;
+          if (!invitationGroups?.has(group)) return false;
+          return isInvitationQuery(queryKey[0]) || queryKey[0] === 'group-member-join-method';
         },
       };
       // 保留现有分页，取消变更前发出的读，防止旧结果最后到达。

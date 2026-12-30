@@ -488,6 +488,7 @@ export {
   type GroupConversationGraphReport,
   type GroupTodoView,
 } from './account/group_info';
+export { isGroupJoinTip } from './account/group_invitation_evidence';
 export {
   extractJoinEventsFromElements,
   parseJoinGrayTipXml,

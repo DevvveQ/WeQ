@@ -5529,6 +5529,7 @@ function MainWorkspace(): ReactElement {
     const binding = messageBindingRef.current;
     if (!messageScope || !binding) return;
     const queries = groupInfoQueries(queryClient, messageScope, binding);
+    const invitationGroups = new Set<string>();
     const changedGroups = new Set<string>();
     const detailChangedGroups = new Set<string>();
     let fileChanged = false;
@@ -5567,7 +5568,7 @@ function MainWorkspace(): ReactElement {
         for (const group of chatGroups) if (group) groups.add(group);
         fileChanged = false;
       }
-      if (!groups.size) return true;
+      if (!groups.size && !invitationGroups.size) return true;
       for (const group of groups) {
         groupMemberLookup.invalidate(group);
         invalidateCachedMembers(group);
@@ -5587,12 +5588,19 @@ function MainWorkspace(): ReactElement {
       }
       if (visibleConversationIds.some((group) => groups.has(group)))
         setGroupPreviewRevision((revision) => revision + 1);
-      await queries.refresh(groups);
+      const invitations = new Set(invitationGroups);
+      invitationGroups.clear();
+      await queries.refresh(groups, invitations);
       return true;
     }, 1000);
     const sub = client.account.onGroupInfoChanged.subscribe(binding, {
       onData(change) {
         if (messageScopeRef.current !== messageScope) return;
+        if (change.invitationGroups) {
+          for (const group of change.invitationGroups) invitationGroups.add(group);
+          refresh.request();
+          return;
+        }
         if (change.groupCode) {
           changedGroups.add(change.groupCode);
           detailChangedGroups.add(change.groupCode);

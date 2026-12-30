@@ -344,6 +344,7 @@ import {
   checkAccountDatabaseFile,
   createInitialMessageReadController,
   createNtMsgDbHook,
+  isGroupJoinTip,
   type NtMsgHookOptions,
   waitForUnreadWrites,
   formatDbHealthFailures,
@@ -1055,8 +1056,8 @@ function mountDbWatch(session: AccountSession): void {
           ? undefined
           : ctx.services?.accountConfig.getRecord()?.configId;
         const statistics = overviewStatistics();
+        const self = { uid: session.selfUid, uin: session.context.uin };
         if (statistics && source) {
-          const self = { uid: session.selfUid, uin: session.context.uin };
           for (const row of change.c2c) {
             if (isStoredIncomingMessage(row))
               statistics.receive(
@@ -1135,6 +1136,7 @@ function mountDbWatch(session: AccountSession): void {
           if (!confirmed?.sameText) c2c.add(row.targetUid);
         }
         const groups = new Set<string>();
+        const invitationGroups = new Set<string>();
         for (const row of change.group) {
           sync?.observeStoredMessage(
             'group',
@@ -1165,6 +1167,9 @@ function mountDbWatch(session: AccountSession): void {
                   : Math.floor(sendTimeNum * 1000)
                 : Date.now();
             for (const el of row.elements) {
+              if (!invitationGroups.has(row.targetGroupCode) && isGroupJoinTip(el, self)) {
+                invitationGroups.add(row.targetGroupCode);
+              }
               if (
                 el.kind === 'grayTipGroup' &&
                 el.groupTipType === TipGroupElementType.KGROUPNAMEMODIFIED &&
@@ -1190,6 +1195,13 @@ function mountDbWatch(session: AccountSession): void {
               }
             }
           }
+        }
+        // 补收灰条时群资料库未必变化。按批次通知，只刷新已打开的入群资料。
+        if (invitationGroups.size) {
+          dbEventBus.emit('group-info-changed', {
+            at: now,
+            invitationGroups: [...invitationGroups],
+          });
         }
         autoOcrController.observeNewMessages(change);
         ctx.services?.interactionBadges.observeStoredMessages(change);
