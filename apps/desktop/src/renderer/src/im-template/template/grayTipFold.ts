@@ -689,10 +689,14 @@ function classifyPoke(
     return classifyXmlReaction(parsedXml, message, ctx, eventTimeMs);
   }
 
+  const detailId = Number(data.detailedId ?? data.detailId);
+  const knownNonPokeDetail =
+    Number.isFinite(detailId) && detailId > 0 && detailId !== POKE_DETAILED_ID;
   const isPoke =
-    Number(data.detailedId) === POKE_DETAILED_ID ||
-    POKE_VERB_RE.test(plainText) ||
-    Boolean(data.actionInitiator && data.actionTarget);
+    !knownNonPokeDetail &&
+    (detailId === POKE_DETAILED_ID ||
+      POKE_VERB_RE.test(plainText) ||
+      (plainText === '' && Boolean(data.actionInitiator && data.actionTarget)));
 
   if (isPoke) {
     if (parsedXml && parsedXml.pokeVerbCount > 1) return { tier: 'hard-break' };
@@ -750,7 +754,10 @@ function classifyXml(
     return classifyXmlReaction(parsed, message, ctx, eventTimeMs);
   }
 
-  if (POKE_VERB_RE.test(parsed.text)) {
+  if (
+    Number(gt.el.data?.detailId ?? gt.el.data?.detailedId) === POKE_DETAILED_ID ||
+    POKE_VERB_RE.test(parsed.text)
+  ) {
     return classifyPoke(gt, message, ctx, eventTimeMs);
   }
 

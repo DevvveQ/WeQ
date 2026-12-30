@@ -1298,4 +1298,59 @@ describe('两档连续灰条分类、结构化摘要与交互投影', () => {
     expect(group.summary.text).not.toContain('4 次');
     expect(group.summary.text).not.toContain('若对方QQ版本过低');
   });
+
+  it('带双人 actionInitiator/actionTarget 的非戳一戳 subType=17 灰条（如红包领取）不误折为戳一戳', () => {
+    const redbagTips = [
+      baseMsg('rb1', {
+        qqElements: [
+          {
+            type: 'grayTipPoke',
+            data: {
+              detailedId: 19357,
+              actionId: 16,
+              actionInitiator: { uid: 'u_alice', nickname: '小明' },
+              actionTarget: { uid: 'u_bob', nickname: '小红' },
+              tipJson: JSON.stringify({
+                items: [
+                  { type: 'qq', uid: 'u_alice', nm: '小明' },
+                  { type: 'nor', txt: '领取了' },
+                  { type: 'qq', uid: 'u_bob', nm: '小红' },
+                  { type: 'nor', txt: '的红包' },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+      baseMsg('rb2', {
+        qqElements: [
+          {
+            type: 'grayTipPoke',
+            data: {
+              detailedId: 19357,
+              actionId: 16,
+              actionInitiator: { uid: 'u_alice', nickname: '小明' },
+              actionTarget: { uid: 'u_bob', nickname: '小红' },
+              tipJson: JSON.stringify({
+                items: [
+                  { type: 'qq', uid: 'u_alice', nm: '小明' },
+                  { type: 'nor', txt: '领取了' },
+                  { type: 'qq', uid: 'u_bob', nm: '小红' },
+                  { type: 'nor', txt: '的红包' },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+    ];
+
+    const proj = buildGrayTipFoldProjection(redbagTips, {
+      enabled: true,
+      threshold: 2,
+      conversation: groupConv,
+      user: selfUser,
+    });
+    expect(proj.groups.size).toBe(0);
+  });
 });

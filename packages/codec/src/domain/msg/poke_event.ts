@@ -21,6 +21,7 @@ type Person = {
   uid: string;
   uin: string;
   name: string;
+  tp: string;
   index: number;
   position: number;
 };
@@ -34,7 +35,13 @@ export const POKE_RECALL_WINDOW_MS = 2 * 60 * 1000;
 export const POKE_RECALL_COMPAT_TEXT = '若对方QQ版本过低，可能无法撤回。';
 export const POKE_RECALL_COMPAT_TOOLTIP = '若对方 QQ 版本过低，可能无法撤回';
 export const POKE_RECALL_FALLBACK_TEXT = '你撤回了一条戳一戳';
-const pokeVerb = /拍了拍|戳了戳/;
+/**
+ * 常见中文戳一戳动词：默认「拍了拍 / 戳了戳」及装扮自定义「X了X」叠词动作
+ * （如「喷了喷」「捏了捏」「揉了揉」「抱了抱」「踹了踹」等）。
+ */
+const pokeVerb = /拍了拍|戳了戳|([\u4e00-\u9fff])了\1/;
+/** 装扮/特效戳一戳内嵌图片节点特征（含动图特效与装扮商城跳转）。 */
+const pokeImgPattern = /(?:nudgeaction|nudgeeffect|nudgeMall)/i;
 
 export interface PokeRecallInspectInput extends PokePartiesInput {
   detailedId?: unknown;
@@ -149,6 +156,7 @@ function person(
   id: string,
   uinHint: string,
   name: string,
+  tp: string,
   index: number,
   position: number,
 ): Person {
@@ -156,12 +164,33 @@ function person(
     uid: uin(id) ? '' : id,
     uin: uin(uinHint) || uin(id),
     name,
+    tp,
     index,
     position,
   };
 }
 
-function xmlPeople(poke: PokePartiesInput | null | undefined): TipPeople {
+function findXmlSeparator(between: string, actionStr: string, altStr: string): number {
+  const verbOffset = between.search(pokeVerb);
+  if (verbOffset >= 0) return verbOffset;
+  if (actionStr) {
+    const offset = between.indexOf(actionStr);
+    if (offset >= 0) return offset;
+  }
+  if (altStr) {
+    const offset = between.indexOf(altStr);
+    if (offset >= 0) return offset;
+  }
+  const imgOffset = between.search(pokeImgPattern);
+  if (imgOffset >= 0) return imgOffset;
+  return -1;
+}
+
+function xmlPeople(
+  poke: PokePartiesInput | null | undefined,
+  actionStr: string,
+  altStr: string,
+): TipPeople {
   const xml = text(poke?.grayTipXmlContent);
   const people: Person[] = [];
   let index = 0;
@@ -169,12 +198,12 @@ function xmlPeople(poke: PokePartiesInput | null | undefined): TipPeople {
   let previousEnd = -1;
   for (const match of xml.matchAll(/<qq(?=\s|\/?>)[^>]*>/gi)) {
     if (previousEnd >= 0 && verb < 0) {
-      const offset = xml.slice(previousEnd, match.index).search(pokeVerb);
+      const offset = findXmlSeparator(xml.slice(previousEnd, match.index), actionStr, altStr);
       if (offset >= 0) verb = previousEnd + offset;
     }
     previousEnd = match.index + match[0].length;
     const attrs = new Map(
-      [...match[0].matchAll(/\b(uid|uin|jp|nm)\s*=\s*(["'])(.*?)\2/gi)].map((m) => [
+      [...match[0].matchAll(/\b(uid|uin|jp|nm|tp)\s*=\s*(["'])(.*?)\2/gi)].map((m) => [
         m[1]!.toLowerCase(),
         m[3]!.trim(),
       ]),
@@ -184,6 +213,7 @@ function xmlPeople(poke: PokePartiesInput | null | undefined): TipPeople {
       id,
       attrs.get('jp') || attrs.get('uin') || '',
       attrs.get('nm') || '',
+      attrs.get('tp') || '',
       index++,
       match.index,
     );
@@ -192,7 +222,11 @@ function xmlPeople(poke: PokePartiesInput | null | undefined): TipPeople {
   return { people, verb };
 }
 
-function jsonPeople(poke: PokePartiesInput | null | undefined): TipPeople {
+function jsonPeople(
+  poke: PokePartiesInput | null | undefined,
+  actionStr: string,
+  altStr: string,
+): TipPeople {
   const people: Person[] = [];
   let verb = -1;
   try {
@@ -202,7 +236,23 @@ function jsonPeople(poke: PokePartiesInput | null | undefined): TipPeople {
     let index = 0;
     for (const [position, item] of value.items.entries()) {
       if (!item || typeof item !== 'object') continue;
-      if (verb < 0 && item.type === 'nor' && pokeVerb.test(text(item.txt))) verb = position;
+      if (verb < 0 && people.length > 0) {
+        if (item.type === 'nor') {
+          const txt = text(item.txt);
+          if (pokeVerb.test(txt) || (actionStr !== '' && txt.includes(actionStr))) verb = position;
+        } else if (item.type === 'img') {
+          const src = text(item.src);
+          const jp = text(item.jp);
+          const alt = text(item.alt);
+          if (
+            pokeImgPattern.test(src) ||
+            pokeImgPattern.test(jp) ||
+            (altStr !== '' && alt.includes(altStr))
+          ) {
+            verb = position;
+          }
+        }
+      }
       if (item.type !== 'qq' && item.type !== 'url') continue;
       const param = Array.isArray(item.param) ? text(item.param[0]) : '';
       const id =
@@ -212,7 +262,8 @@ function jsonPeople(poke: PokePartiesInput | null | undefined): TipPeople {
         (item.type === 'qq' ? param : '');
       // 普通 URL 文字不是参与者。与 WeQ 灰条渲染的识别口径一致。
       if (item.type === 'url' && !id) continue;
-      const p = person(id, text(item.uin), text(item.nm) || text(item.txt), index++, position);
+      const tp = typeof item.tp === 'number' ? String(item.tp) : text(item.tp);
+      const p = person(id, text(item.uin), text(item.nm) || text(item.txt), tp, index++, position);
       if (p.uid || p.uin || p.name) people.push(p);
     }
   } catch {
@@ -222,15 +273,28 @@ function jsonPeople(poke: PokePartiesInput | null | undefined): TipPeople {
 }
 
 function pairedPeople({ people, verb }: TipPeople): [Person, Person] | undefined {
-  if (verb < 0) return undefined;
-  const actor = people.find((p) => p.position < verb);
-  const target = people.find((p) => p.position > verb);
-  return actor && target ? [actor, target] : undefined;
+  if (verb >= 0) {
+    const actor = people.find((p) => p.position < verb);
+    const target = people.find((p) => p.position > verb);
+    if (actor && target) return [actor, target];
+  }
+  // QQ 戳一戳灰条中，被戳者节点恒带 `tp="0"`（戳他人）或 `tp="1"`（自戳），发起者不带 `tp`。
+  if (
+    people.length >= 2 &&
+    people[0]!.tp === '' &&
+    (people[1]!.tp === '0' || people[1]!.tp === '1')
+  ) {
+    return [people[0]!, people[1]!];
+  }
+  return undefined;
 }
 
-function pokeEvidence(poke: PokePartiesInput | null | undefined) {
-  const xml = xmlPeople(poke);
-  const json = jsonPeople(poke);
+function pokeEvidence(poke: PokePartiesInput | null | undefined, attrs?: Map<string, string>) {
+  const map = attrs ?? attrMap(poke);
+  const actionStr = map.get('action_str') ?? '';
+  const altStr = map.get('alt_str1') ?? '';
+  const xml = xmlPeople(poke, actionStr, altStr);
+  const json = jsonPeople(poke, actionStr, altStr);
   return {
     xml: xml.people,
     json: json.people,
@@ -258,7 +322,7 @@ export function parsePokeDirection(poke: PokePartiesInput): [string, string] {
 export function parsePokeParties(poke: PokePartiesInput | null | undefined): PokeParties {
   const attrs = attrMap(poke);
   const attr = (key: string): string => attrs.get(key) ?? '';
-  const { xml, json, xmlPair, jsonPair } = pokeEvidence(poke);
+  const { xml, json, xmlPair, jsonPair } = pokeEvidence(poke, attrs);
   const pair = xmlPair ?? jsonPair;
   const resolve = (role: 'initiator' | 'target', index: number, directed?: Person) => {
     const action = role === 'initiator' ? poke?.actionInitiator : poke?.actionTarget;

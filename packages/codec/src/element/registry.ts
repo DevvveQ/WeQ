@@ -112,6 +112,20 @@ export function decodeElement(wire: ProtoDecodeStructType<typeof ElementWire>): 
                   ? 'grayTipTempSession'
                   : null;
     if (!kind) return makeUnknown(wire, wire.elementType ?? 0);
+    if (kind === 'grayTipPoke' || kind === 'grayTipXml') {
+      const { actionUsers, ...rest } = wire;
+      const actionInitiator = actionUsers?.[0];
+      const actionTarget = wire.actionTarget ?? actionUsers?.[1];
+      return {
+        kind,
+        ...rest,
+        ...(kind === 'grayTipXml' && wire.detailedId !== undefined
+          ? { detailId: wire.detailedId }
+          : {}),
+        ...(actionInitiator ? { actionInitiator } : {}),
+        ...(actionTarget ? { actionTarget } : {}),
+      } as Element;
+    }
     return { kind, ...wire } as Element;
   }
 
@@ -217,6 +231,30 @@ export function encodeElement(el: Element): ProtoEncodeStructType<typeof Element
       ...restWithoutRows,
       keyboardRows,
       ...(flagJson !== undefined ? { recommendedFlagJson: flagJson } : {}),
+      elementType: KIND_TO_TYPE[kind as KnownKind],
+    } as ProtoEncodeStructType<typeof ElementWire>;
+  }
+  if (kind === 'grayTipPoke' || kind === 'grayTipXml') {
+    const { actionInitiator, actionTarget, detailId, ...restWithoutActionUsers } = rest as {
+      actionInitiator?: { uid?: string; nickname?: string };
+      actionTarget?: { uid?: string; nickname?: string };
+      detailId?: number;
+      detailedId?: number;
+    } & Record<string, unknown>;
+    const actionUsers = actionInitiator
+      ? actionTarget
+        ? [actionInitiator, actionTarget]
+        : [actionInitiator]
+      : undefined;
+    return {
+      ...restWithoutActionUsers,
+      ...(kind === 'grayTipXml' &&
+      detailId !== undefined &&
+      restWithoutActionUsers.detailedId === undefined
+        ? { detailedId: detailId }
+        : {}),
+      ...(actionUsers ? { actionUsers } : {}),
+      ...(!actionInitiator && actionTarget ? { actionTarget } : {}),
       elementType: KIND_TO_TYPE[kind as KnownKind],
     } as ProtoEncodeStructType<typeof ElementWire>;
   }

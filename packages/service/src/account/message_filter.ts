@@ -3,6 +3,7 @@ import {
   classifyBotMessage,
   isRecalledPokeTip,
   matchBotUinRange,
+  POKE_DETAILED_ID,
   parsePokeParties,
   TipGroupElementType,
   type BotSourceClassification,
@@ -380,6 +381,7 @@ function matchesUnattributedGrayTipActor(
       if (isRecalledPokeTip(element.data as PokeRecallInspectInput)) continue;
       const isPokeTip =
         element.type === 'grayTipPoke' ||
+        Number(element.data.detailId) === POKE_DETAILED_ID ||
         /拍了拍|戳了戳/.test(
           `${typeof element.data.grayTipXmlContent === 'string' ? element.data.grayTipXmlContent : ''}${typeof element.data.tipJson === 'string' ? element.data.tipJson : ''}`,
         );
