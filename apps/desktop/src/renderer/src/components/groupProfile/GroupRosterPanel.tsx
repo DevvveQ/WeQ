@@ -10,6 +10,7 @@ import type { GroupMember } from '../../im-template/template/types';
 import { displayUserName } from '../../im-template/template/user';
 import { RelationshipDirectoryContext } from '../../lib/contactRelationship';
 import { PROFILE_QUERY_OPTIONS } from '../../lib/profileQuery';
+import { isMemberUin } from '../../lib/groupMemberRefresh';
 import { useGroupMemberRosterOrder } from '../../lib/groupMemberRosterOrder';
 import { client } from '../../trpc/client';
 import type { GroupMemberWire } from '../../../../main/ipc/serde';
@@ -231,6 +232,11 @@ function ScopedGroupRosterPanel({
         if (result.has(row.uid)) continue;
         // 资料库已确认号码不符时，也不能从工作区缓存补回旧备注或机器人标志。
         const member = (!profileMismatch && mapMember?.(row)) || previewMemberView(row, owner);
+        const botUin = isMemberUin(row.uin)
+          ? row.uin
+          : member.uin && isMemberUin(member.uin)
+            ? member.uin
+            : undefined;
         result.set(row.uid, {
           member: {
             ...member,
@@ -240,9 +246,14 @@ function ScopedGroupRosterPanel({
                 ? remark?.trim() || nick?.trim() || ''
                 : displayGroupMemberName(row.card, remark, nick, ''),
             kind:
-              botProfileType !== undefined &&
-              resolveGroupBotPresentation({ profileType: botProfileType }).isBot
-                ? 'bot'
+              botProfileType !== undefined
+                ? resolveGroupBotPresentation({
+                    profileType: botProfileType,
+                    titleDisplay: row.titleDisplay ?? member.titleDisplay ?? null,
+                    ...(botUin ? { uin: botUin } : {}),
+                  }).isBot
+                  ? 'bot'
+                  : 'human'
                 : member.kind,
             botProfileType: botProfileType ?? member.botProfileType,
             role: owner === row.uid ? 'owner' : member.role,

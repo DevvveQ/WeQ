@@ -164,7 +164,9 @@ function groupBotIdentity(
     ? message.senderUin
     : member?.uin && isMemberUin(member.uin)
       ? member.uin
-      : profile?.uin;
+      : profile?.uin && isMemberUin(profile.uin)
+        ? profile.uin
+        : undefined;
   const presentation = resolveGroupBotPresentation({
     profileType,
     titleDisplay,
@@ -221,9 +223,9 @@ export function messageSender(
       id: isMine ? user.id : message.senderUid || `sender:${message.senderUin}`,
       uin: isMine
         ? (user.uin ?? (user.identityLabel === 'QQ' ? user.identityValue : undefined))
-        : message.senderUin && message.senderUin !== '0'
+        : isMemberUin(message.senderUin)
           ? message.senderUin
-          : (botUin ?? member?.uin),
+          : (botUin ?? (member?.uin && isMemberUin(member.uin) ? member.uin : undefined)),
       identityLabel: isMine
         ? user.identityLabel
         : message.senderUin && message.senderUin !== '0'

@@ -189,13 +189,38 @@ it.each([
 );
 
 it.each([
-  ['66600000', '66600000', '小Q'],
-  ['66600000', '0', '小Q'],
-  ['2854196310', '2854196310', '来源未确认'],
-] as const)('群内固定号 %s 与消息号码 %s 叠加资料类型 2 显示 %s', (profileUin, number, label) => {
-  const row = show({ profileType: 2, profileUin, memberUin: number, senderUin: number });
-  expect(row.badge?.textContent).toBe(label);
-  expect(row.icon).toBeNull();
+  ['66600000', '66600000', '小Q', 'bot'],
+  ['66600000', '0', '小Q', 'bot'],
+  ['2854196310', '2854196310', '来源未确认', 'human'],
+  ['2854196310', '0', '来源未确认', 'human'],
+] as const)(
+  '群内固定号 %s 与消息号码 %s 叠加资料类型 2 显示 %s 且成员身份为 %s',
+  (profileUin, number, label, kind) => {
+    const row = show({ profileType: 2, profileUin, memberUin: number, senderUin: number });
+    expect(row.badge?.textContent).toBe(label);
+    expect(row.member.kind).toBe(kind);
+    expect(row.sender?.kind).toBe(kind);
+    expect(row.icon).toBeNull();
+  },
+);
+
+it('310 与第三方资料类型冲突时名册成员也不标为 bot，缺号且资料号为 0 时不写入 0', () => {
+  expect(show({ profileType: 1, title: 310 }).member.kind).toBe('human');
+  const zeroEverywhere = show({
+    profileType: 2,
+    profileUin: '0',
+    memberUin: '0',
+    senderUin: '0',
+    title: null,
+  });
+  expect(zeroEverywhere.sender?.uin).toBeUndefined();
+  const profileOnlyFixed = show({
+    profileType: 2,
+    profileUin: '66600000',
+    memberUin: '0',
+    senderUin: '0',
+  });
+  expect(profileOnlyFixed.member.uin).toBe('66600000');
 });
 
 it.each([
