@@ -294,7 +294,7 @@ function PackDetailPane({
             title="下载这一整套到本地文件夹"
           >
             {saving ? <Loader2 size={14} className="weq-emb-spin" /> : <Download size={14} />}
-            <ToolbarLabel>一键下载</ToolbarLabel>
+            <ToolbarLabel>下载整套</ToolbarLabel>
           </button>
         ) : null}
       </div>

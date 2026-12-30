@@ -448,7 +448,7 @@ export function PhoneBackupConversationPane({
               !loading && result && messages.length === 0 ? (
                 <EmptyState
                   title="这个会话没有消息"
-                  body="这份手机备份里的该会话表为空。"
+                  body="这份手机备份里没有这个会话的消息。"
                   icon={<History />}
                 />
               ) : undefined

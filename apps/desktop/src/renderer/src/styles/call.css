@@ -1,7 +1,7 @@
 /* ================= 语音通话窗口 =================
  *
  * 颜色全部走 token：
- *   --weq-accent-effective  用户选的主题色（强调、光环、接通态）
+ *   --weq-accent-effective  用户选的主题色（强调、光环、接通态、已开启媒体）
  *   --weq-bg-surface        卡片底
  *   --weq-fg-primary / --weq-fg-secondary / --weq-fg-muted  文字
  *   --weq-border-subtle / --weq-shadow-card                 描边与投影
@@ -18,6 +18,7 @@
   position: fixed;
   inset: 0;
   display: flex;
+  flex-direction: column;
   overflow: auto;
   background: var(--weq-bg-surface);
 }
@@ -34,21 +35,213 @@
 }
 
 .weq-call-inline .weq-call-backdrop,
-.weq-call-inline .weq-call-locked {
+.weq-call-inline .weq-call-locked,
+.weq-call-loading-inline {
   position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
 }
 
+.weq-call-loading-inline {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--weq-bg-surface);
+}
+
+.weq-call-inline-chrome {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.weq-call-inline-chip,
+.weq-call-inline-close {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid var(--weq-border-subtle);
+  background: color-mix(in srgb, var(--weq-bg-surface) 84%, transparent);
+  backdrop-filter: blur(10px);
+  color: var(--weq-fg-secondary);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.weq-call-inline-chip {
+  padding: 0 11px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.weq-call-inline-close {
+  width: 32px;
+  padding: 0;
+}
+
+.weq-call-inline-chip:hover,
+.weq-call-inline-close:hover {
+  background: var(--weq-bg-hover);
+  border-color: var(--weq-border-strong);
+  color: var(--weq-fg-primary);
+}
+
+/* 视频态下左上角放了头像/名字/共享角标，内联顶栏收拢到右上角并适配视频暗底。 */
 .weq-call-inline
+  .weq-call-card:has(.weq-call-stage:not([data-layout='audio']))
+  .weq-call-inline-chrome {
+  top: 14px;
+  left: auto;
+  right: 14px;
+  justify-content: flex-end;
+}
+
+.weq-call-inline
+  .weq-call-card:has(.weq-call-stage:not([data-layout='audio']))
+  :is(.weq-call-inline-chip, .weq-call-inline-close) {
+  background: rgb(10 10 12 / 0.56);
+  border-color: rgb(255 255 255 / 0.22);
+  color: rgb(255 255 255 / 0.92);
+}
+
+.weq-call-inline
+  .weq-call-card:has(.weq-call-stage:not([data-layout='audio']))
+  :is(.weq-call-inline-chip:hover, .weq-call-inline-close:hover) {
+  background: rgb(10 10 12 / 0.76);
+  border-color: rgb(255 255 255 / 0.36);
+  color: #fff;
+}
+
+.weq-call-inline .weq-call-stage:not([data-layout='audio']) :is(.weq-call-name, .weq-call-status) {
+  right: 124px;
+}
+
+@media (max-width: 480px) {
+  .weq-call-inline
+    .weq-call-stage:not([data-layout='audio'])
+    :is(.weq-call-name, .weq-call-status) {
+    right: 108px;
+  }
+}
+
+.weq-call-minimized-bar {
+  position: fixed;
+  left: 50%;
+  bottom: max(16px, var(--weq-safe-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 1190;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 24px);
+  padding: 6px 8px 6px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--weq-border-strong);
+  background: color-mix(in srgb, var(--weq-bg-surface) 92%, transparent);
+  backdrop-filter: blur(14px);
+  box-shadow: var(--weq-shadow-card, 0 10px 28px rgba(0, 0, 0, 0.24));
+}
+
+html[data-weq-layout='single'] .weq-call-minimized-bar {
+  bottom: calc(max(14px, var(--weq-safe-bottom, 0px)) + 64px);
+}
+
+/* 单栏进入会话页时，底部为输入区与浮层，把通话悬浮条锚定到聊天顶栏下方避免遮挡。 */
+html[data-weq-layout='single']:has(.weq-web-shell[data-mobile-detail], .chat-main.chat-main-open)
+.weq-call-minimized-bar {
+  top: calc(var(--weq-safe-top, env(safe-area-inset-top, 0px)) + 62px);
+  bottom: auto;
+}
+
+.weq-call-minimized-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--weq-fg-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.weq-call-minimized-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.weq-call-minimized-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.weq-call-minimized-text strong {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 160px;
+}
+
+.weq-call-minimized-text span {
+  font-size: 11px;
+  color: var(--weq-fg-secondary);
+  white-space: nowrap;
+}
+
+.weq-call-minimized-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid var(--weq-border-subtle);
+  background: var(--weq-bg-elevated, var(--weq-bg-surface));
+  color: var(--weq-fg-primary);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.weq-call-minimized-action.is-hangup {
+  border-color: transparent;
+  background: var(--weq-danger, #e5484d);
+  color: #fff;
+}
+
+.weq-call-card
   :is(
     .weq-call-avatar,
     .weq-call-name,
     .weq-call-status,
     .weq-call-wave,
     .weq-call-actions,
-    .weq-call-details
+    .weq-call-drawer,
+    .weq-call-recording,
+    .weq-call-recording-card,
+    .weq-call-recording-error
   ) {
   flex-shrink: 0;
 }
@@ -58,8 +251,13 @@
     padding: 8px 16px;
     gap: 8px;
   }
-  .weq-call-inline .weq-call-actions {
+  .weq-call-inline .weq-call-actions[data-layout='bar'] {
     gap: 8px;
+  }
+  .weq-call-inline .weq-call-actions[data-layout='arc'] {
+    --arc-radius: 86px;
+    --arc-btn: 40px;
+    --arc-hangup: 54px;
   }
   .weq-call-inline
     .weq-call-stage[data-layout='audio']
@@ -71,7 +269,7 @@
     font-size: 17px;
     line-height: 24px;
   }
-  .weq-call-inline .weq-call-wave {
+  .weq-call-inline .weq-call-wave.is-visible {
     height: 20px;
   }
 }
@@ -91,13 +289,12 @@
   width: 100%;
   min-height: 100%;
   flex-shrink: 0;
-  padding: 32px 20px 16px;
+  padding: 28px 20px 14px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  /* 抽屉展开后卡片会长高：用 space-between 让抽屉自然贴底，舞台留在视觉中心。 */
-  justify-content: center;
-  gap: 12px;
+  justify-content: flex-start;
+  gap: 10px;
   border-radius: 0;
   background:
     radial-gradient(
@@ -108,6 +305,15 @@
     var(--weq-bg-surface);
   overflow: hidden;
   animation: weq-call-rise 220ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+/* 语音态：上方的头像/姓名/状态/波形在可用空间内垂直居中，底部半圆弧控件与抽屉自然锚定。 */
+.weq-call-stage[data-layout='audio'] .weq-call-avatar {
+  margin-top: auto;
+}
+
+.weq-call-stage[data-layout='audio'] .weq-call-wave {
+  margin-bottom: auto;
 }
 
 /* ── 个性化通话背景 ──
@@ -135,7 +341,6 @@
   filter: saturate(1.1) brightness(0.96);
 }
 
-/* 压暗层：保证文字对比度。深浅两套单独调（见文件末尾）。 */
 /* 压暗层只做「保证文字读得清」这一件事：
  * 顶部和底部各压一档（那里有名字和按钮），中间几乎不动，让素材自己说话。
  * 用渐变而不是整体加一层色 —— 整体加会把动态背景变成一块灰。 */
@@ -162,19 +367,28 @@
 /* 有背景时给文字加一层柔和投影：素材明暗不可控，光靠压暗层仍有漏网的时候。 */
 .weq-call-card.has-backdrop .weq-call-name,
 .weq-call-card.has-backdrop .weq-call-status,
-.weq-call-card.has-backdrop .weq-call-details summary {
+.weq-call-card.has-backdrop .weq-call-btn-label,
+.weq-call-card.has-backdrop .weq-call-drawer-toggle {
   text-shadow: 0 1px 3px color-mix(in srgb, var(--weq-bg-surface) 85%, transparent);
 }
 
 html[data-theme='dark'] .weq-call-card.has-backdrop .weq-call-name,
 html[data-theme='dark'] .weq-call-card.has-backdrop .weq-call-status,
-html[data-theme='dark'] .weq-call-card.has-backdrop .weq-call-details summary {
+html[data-theme='dark'] .weq-call-card.has-backdrop .weq-call-btn-label,
+html[data-theme='dark'] .weq-call-card.has-backdrop .weq-call-drawer-toggle {
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
 }
 
 .weq-call-card.has-backdrop .weq-call-halo {
   /* 背景已经很花，光环收敛，避免叠成一片。 */
   opacity: calc(0.15 + var(--peer-level, 0) * 0.25);
+}
+
+.weq-call-card.has-backdrop
+  .weq-call-actions[data-layout='arc']
+  .weq-call-btn:not(.is-hangup):not(.is-off):not(.is-active):not(.is-recording) {
+  background: color-mix(in srgb, var(--weq-bg-surface) 72%, transparent);
+  backdrop-filter: blur(10px);
 }
 
 /* 呼吸光环：呼叫中缓慢脉动，接通后跟随对端音量。 */
@@ -233,6 +447,7 @@ html[data-theme='dark'] .weq-call-card.has-backdrop .weq-call-details summary {
 .weq-call-name {
   position: relative;
   z-index: 1;
+  margin-top: 2px;
   font-size: 19px;
   font-weight: 600;
   letter-spacing: 0;
@@ -276,17 +491,20 @@ html[data-theme='dark'] .weq-call-card.has-backdrop .weq-call-details summary {
   /* 柱子按比例分宽而不是写死 4px + 3px：48 根挤在 340px 的最小窗宽里会溢出，
      两侧的柱子被 flex 收缩压成亚像素宽，看起来就是「少了两根」。 */
   gap: 2px;
-  height: 44px;
+  height: 0;
   width: 100%;
   max-width: 100%;
   padding: 0 2px;
   box-sizing: border-box;
   overflow: hidden;
   opacity: 0;
-  transition: opacity 240ms ease;
+  transition:
+    opacity 240ms ease,
+    height 220ms ease;
 }
 
 .weq-call-wave.is-visible {
+  height: 36px;
   opacity: 1;
 }
 
@@ -295,7 +513,7 @@ html[data-theme='dark'] .weq-call-card.has-backdrop .weq-call-details summary {
   min-width: 2px;
   max-width: 4px;
   min-height: 4px;
-  height: calc(var(--bar, 0.2) * 40px);
+  height: calc(var(--bar, 0.2) * 34px);
   border-radius: 999px;
   background: color-mix(in srgb, var(--weq-accent-effective) 55%, transparent);
   transition: height 90ms linear;
@@ -318,37 +536,136 @@ html[data-theme='dark'] .weq-call-card.has-backdrop .weq-call-details summary {
   display: flex;
   align-items: center;
   justify-content: center;
-  /* 四个按钮（麦克风 / 录音 / 挂断 / 扬声器）在 340px 最小窗宽下也要放得下：
-     54 + 54 + 66 + 54 + 3×16 = 276，留足余量。未来加摄像头 / 屏幕共享时靠
-     `flex-wrap` 换行，不至于把挂断挤出屏幕。 */
+}
+
+.weq-call-actions[data-layout='bar'] {
   flex-wrap: wrap;
-  gap: 16px;
+  gap: 14px;
   margin-top: 4px;
+}
+
+/* 语音态半圆弧布局：功能键沿上弧排开，挂断按钮独立居中于圆心下方。 */
+.weq-call-actions[data-layout='arc'] {
+  --arc-radius: clamp(106px, 33cqi, 122px);
+  --arc-btn: 48px;
+  --arc-hangup: 64px;
+  container-type: inline-size;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  margin-top: 6px;
+}
+
+@container (max-width: 320px) {
+  .weq-call-arc-stage {
+    --arc-radius: 106px;
+    --arc-btn: 42px;
+    --arc-hangup: 56px;
+  }
+}
+
+.weq-call-arc-stage {
+  position: relative;
+  width: calc(var(--arc-radius) * 2 + var(--arc-btn) + 18px);
+  max-width: 100%;
+  height: calc(var(--arc-radius) + var(--arc-btn) / 2 + var(--arc-hangup) / 2 + 12px);
+  flex-shrink: 0;
+}
+
+/* 细弧轨线：圆心与挂断按钮圆心重合、半径与 --arc-radius 一致，视觉上把五个功能键串成一条柔和半圆弧。 */
+.weq-call-arc-track {
+  position: absolute;
+  left: 50%;
+  top: calc(100% - var(--arc-hangup) / 2 - 8px - var(--arc-radius));
+  width: calc(var(--arc-radius) * 2);
+  height: var(--arc-radius);
+  transform: translateX(-50%);
+  border-radius: 999px 999px 0 0;
+  border: 1px solid color-mix(in srgb, var(--weq-fg-primary) 9%, transparent);
+  border-bottom: 0;
+  pointer-events: none;
+  mask-image: linear-gradient(to bottom, #000 45%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 45%, transparent 100%);
+}
+
+.weq-call-arc-slot {
+  position: absolute;
+  left: 50%;
+  top: calc(100% - var(--arc-hangup) / 2 - 8px);
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  transform: translate(
+    calc(-50% + var(--arc-x) * var(--arc-radius)),
+    calc(var(--arc-btn) / -2 + var(--arc-y) * var(--arc-radius))
+  );
+}
+
+.weq-call-arc-center {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  z-index: 2;
+  transform: translateX(-50%);
+}
+
+.weq-call-arc-extra {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.weq-call-btn-wrap {
+  display: inline-flex;
+  border-radius: 999px;
+}
+
+.weq-call-btn-label {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--weq-fg-secondary);
+  white-space: nowrap;
+  user-select: none;
+  pointer-events: none;
+}
+
+.weq-call-btn-label.is-disabled {
+  color: var(--weq-fg-muted);
+  opacity: 0.65;
 }
 
 .weq-call-btn {
   display: grid;
   place-items: center;
-  width: 54px;
-  height: 54px;
+  width: 52px;
+  height: 52px;
   border-radius: 999px;
   border: 1px solid var(--weq-border-subtle);
-  background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+  background: color-mix(in srgb, var(--weq-fg-primary) 7%, var(--weq-bg-surface));
   color: var(--weq-fg-primary);
   cursor: pointer;
   transition:
     transform 140ms ease,
     background 160ms ease,
     border-color 160ms ease,
-    color 160ms ease;
+    color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.weq-call-actions[data-layout='arc'] .weq-call-btn:not(.is-hangup) {
+  width: var(--arc-btn);
+  height: var(--arc-btn);
 }
 
 .weq-call-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--weq-fg-primary) 11%, transparent);
+  background: color-mix(in srgb, var(--weq-fg-primary) 13%, var(--weq-bg-surface));
 }
 
 .weq-call-btn:active:not(:disabled) {
-  transform: scale(0.96);
+  transform: scale(0.95);
 }
 
 .weq-call-btn:focus-visible {
@@ -356,103 +673,66 @@ html[data-theme='dark'] .weq-call-card.has-backdrop .weq-call-details summary {
   outline-offset: 2px;
 }
 
+/* 禁用态释放指针事件给外层 .weq-call-btn-wrap，确保 HoverTooltip 能显示「接通后可用」提示；
+   同时保持按钮底色不透明，只淡化图标与边框，避免底部细弧线穿透按钮底面。 */
 .weq-call-btn:disabled {
-  opacity: 0.45;
+  border-color: color-mix(in srgb, var(--weq-border-subtle) 60%, transparent);
+  background: color-mix(in srgb, var(--weq-fg-primary) 4%, var(--weq-bg-surface));
   cursor: default;
+  pointer-events: none;
 }
 
-/* 屏幕共享中：与「静音 / 关声」同一套高亮，但语义是「正在生效」。
-   用主题色而不是固定色 —— 用户换主题色时按钮要跟着变（见 AGENTS.md §5）。 */
+.weq-call-btn:disabled svg {
+  opacity: 0.36;
+}
+
+/* 功能已开启（摄像头开启 / 屏幕共享中 / 画面已旋转）：主题色高亮。 */
 .weq-call-btn.is-active {
-  background: color-mix(in srgb, var(--weq-accent-effective) 22%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective) 20%, var(--weq-bg-surface));
   border-color: color-mix(in srgb, var(--weq-accent-effective) 55%, transparent);
   color: var(--weq-accent-effective);
 }
 
-/* 静音 / 关声：用「按下」的视觉，而不是红色（红色只留给挂断）。 */
-.weq-call-btn.is-off {
-  background: color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 42%, transparent);
-  color: var(--weq-accent-effective);
+.weq-call-btn.is-active:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--weq-accent-effective) 28%, var(--weq-bg-surface));
 }
 
-/* 录音键：录音中用固定红（与挂断同一个理由 —— 任何主题色下都要一眼认出来），
-   外加一圈缓慢脉动，提示「正在录」。 */
+/* 音频抑制态（已静音 / 已关声）：高对比反色实底，与「主题色开启态」明确区分。 */
+.weq-call-btn.is-off {
+  background: var(--weq-fg-primary);
+  border-color: transparent;
+  color: var(--weq-bg-surface);
+}
+
+.weq-call-btn.is-off:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--weq-fg-primary) 88%, var(--weq-bg-surface));
+}
+
+/* 录音键：录音中用固定危险红（任何主题色下都要一眼认出来），外加缓慢脉动。 */
 .weq-call-btn-record.is-recording {
-  background: color-mix(in srgb, #e5484d 20%, transparent);
-  border-color: color-mix(in srgb, #e5484d 55%, transparent);
-  color: #e5484d;
+  background: color-mix(in srgb, var(--weq-danger, #e5484d) 20%, var(--weq-bg-surface));
+  border-color: color-mix(in srgb, var(--weq-danger, #e5484d) 58%, transparent);
+  color: var(--weq-danger, #e5484d);
   animation: weq-call-record-pulse 1.8s ease-in-out infinite;
 }
 
 .weq-call-btn.is-hangup {
-  width: 66px;
-  height: 66px;
+  width: 64px;
+  height: 64px;
   border-color: transparent;
-  /* 挂断是唯一用固定红色的地方：它必须在任何主题色下都被一眼认出来。 */
-  background: #e5484d;
+  /* 挂断用固定危险红：在任何主题色下都能一眼辨认。 */
+  background: var(--weq-danger, #e5484d);
   color: #fff;
-  box-shadow: 0 10px 26px color-mix(in srgb, #e5484d 40%, transparent);
+  box-shadow: 0 10px 26px color-mix(in srgb, var(--weq-danger, #e5484d) 38%, transparent);
+}
+
+.weq-call-actions[data-layout='arc'] .weq-call-btn.is-hangup {
+  width: var(--arc-hangup);
+  height: var(--arc-hangup);
 }
 
 .weq-call-btn.is-hangup:hover:not(:disabled) {
-  background: #d93d42;
-}
-
-/* ── 底部信息（默认收起）── */
-.weq-call-details {
-  position: relative;
-  z-index: 1;
-  width: 100%;
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--weq-fg-muted);
-}
-
-.weq-call-details summary {
-  cursor: pointer;
-  text-align: center;
-  list-style: none;
-  user-select: none;
-  padding: 4px;
-  border-radius: 8px;
-}
-
-.weq-call-details summary::-webkit-details-marker {
-  display: none;
-}
-
-.weq-call-details summary:hover {
-  color: var(--weq-fg-secondary);
-}
-
-.weq-call-details dl {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  margin: 8px 0 2px;
-  padding: 10px;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--weq-fg-primary) 4%, transparent);
-}
-
-.weq-call-details dl > div {
-  min-width: 0;
-  text-align: center;
-}
-
-.weq-call-details dt {
-  font-size: 11px;
-  opacity: 0.75;
-}
-
-.weq-call-details dd {
-  margin: 2px 0 0;
-  font-variant-numeric: tabular-nums;
-  color: var(--weq-fg-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  background: color-mix(in srgb, var(--weq-danger, #e5484d) 88%, #000);
 }
 
 /* ── 动画 ── */
@@ -495,10 +775,10 @@ html[data-theme='dark'] .weq-call-card.has-backdrop .weq-call-details summary {
 @keyframes weq-call-record-pulse {
   0%,
   100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, #e5484d 34%, transparent);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--weq-danger, #e5484d) 34%, transparent);
   }
   50% {
-    box-shadow: 0 0 0 8px color-mix(in srgb, #e5484d 0%, transparent);
+    box-shadow: 0 0 0 8px color-mix(in srgb, var(--weq-danger, #e5484d) 0%, transparent);
   }
 }
 
@@ -540,24 +820,57 @@ html[data-theme='dark'] .weq-call-card {
   border-color: color-mix(in srgb, #fff 10%, transparent);
 }
 
-html[data-theme='dark'] .weq-call-btn:not(.is-hangup):not(.is-off):not(.is-active) {
-  background: color-mix(in srgb, #fff 7%, transparent);
+html[data-theme='dark'] .weq-call-inline-chip,
+html[data-theme='dark'] .weq-call-inline-close {
+  background: color-mix(in srgb, #181a1f 74%, transparent);
+  border-color: color-mix(in srgb, #fff 14%, transparent);
+  color: color-mix(in srgb, #fff 84%, transparent);
+}
+
+html[data-theme='dark'] .weq-call-inline-chip:hover,
+html[data-theme='dark'] .weq-call-inline-close:hover {
+  background: color-mix(in srgb, #fff 14%, var(--weq-bg-surface));
+  border-color: color-mix(in srgb, #fff 24%, transparent);
+  color: #fff;
+}
+
+html[data-theme='dark'] .weq-call-minimized-bar {
+  background: color-mix(in srgb, var(--weq-bg-elevated, #1c1f26) 92%, transparent);
+  border-color: color-mix(in srgb, #fff 14%, transparent);
+}
+
+html[data-theme='dark'] .weq-call-arc-track {
   border-color: color-mix(in srgb, #fff 10%, transparent);
 }
 
 html[data-theme='dark']
-  .weq-call-btn:not(.is-hangup):not(.is-off):not(.is-active):hover:not(:disabled) {
-  background: color-mix(in srgb, #fff 13%, transparent);
+  .weq-call-btn:not(.is-hangup):not(.is-off):not(.is-active):not(.is-recording) {
+  background: color-mix(in srgb, #fff 8%, var(--weq-bg-surface));
+  border-color: color-mix(in srgb, #fff 12%, transparent);
 }
 
-/* 深色下主题色的对比度会掉一档，把高亮底和描边都提一点。 */
+html[data-theme='dark']
+  .weq-call-btn:not(.is-hangup):not(.is-off):not(.is-active):not(.is-recording):disabled {
+  background: color-mix(in srgb, #fff 4%, var(--weq-bg-surface));
+  border-color: color-mix(in srgb, #fff 7%, transparent);
+}
+
+html[data-theme='dark']
+  .weq-call-btn:not(.is-hangup):not(.is-off):not(.is-active):not(.is-recording):hover:not(
+    :disabled
+  ) {
+  background: color-mix(in srgb, #fff 14%, var(--weq-bg-surface));
+}
+
+/* 深色下主题色对比度略降，提亮图标与底色。 */
 html[data-theme='dark'] .weq-call-btn.is-active {
-  background: color-mix(in srgb, var(--weq-accent-effective) 30%, transparent);
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 62%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective) 28%, var(--weq-bg-surface));
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 66%, transparent);
+  color: color-mix(in srgb, var(--weq-accent-effective) 68%, #fff);
 }
 
-html[data-theme='dark'] .weq-call-details dl {
-  background: color-mix(in srgb, #fff 5%, transparent);
+html[data-theme='dark'] .weq-call-btn.is-active:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--weq-accent-effective) 36%, var(--weq-bg-surface));
 }
 
 /* ── 减少动态效果 ── */
@@ -570,6 +883,7 @@ html[data-theme='dark'] .weq-call-details dl {
     animation: none;
     opacity: 0.45;
   }
+  .weq-call-wave,
   .weq-call-wave-bar {
     transition: none;
   }

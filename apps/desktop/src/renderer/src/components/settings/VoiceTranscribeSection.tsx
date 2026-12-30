@@ -566,9 +566,11 @@ export function TtsProvidersCard(): ReactElement {
                   的真实语音作参考音频。此处「测试」仅校验连通性。
                 </p>
               ) : null}
+              <div className="weq-provider-test-note">
+                <ConnectionTestStatus testKey={testKey} />
+              </div>
             </div>
 
-            <ConnectionTestStatus testKey={testKey} />
             <div className="weq-provider-modal-actions">
               <button
                 type="submit"

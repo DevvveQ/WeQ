@@ -1,0 +1,202 @@
+<svg width="432" height="648" viewBox="0 0 432 648" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <!-- Lower envelope body: deep imperial crimson -->
+    <linearGradient id="bodyBg" x1="216" y1="440" x2="216" y2="648" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#AF141A"/>
+      <stop offset="52%" stop-color="#8F0E15"/>
+      <stop offset="100%" stop-color="#6F0910"/>
+    </linearGradient>
+
+    <!-- Upper envelope flap: warm vermilion-to-crimson with balanced mid-tone contrast -->
+    <linearGradient id="flapBg" x1="216" y1="0" x2="216" y2="514" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E33B30"/>
+      <stop offset="38%" stop-color="#D12524"/>
+      <stop offset="82%" stop-color="#BC181D"/>
+      <stop offset="100%" stop-color="#AD1319"/>
+    </linearGradient>
+
+    <!-- Subtle top warm glow for silk paper depth -->
+    <radialGradient id="topSilkGlow" cx="216" cy="96" r="280" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF7857" stop-opacity="0.22"/>
+      <stop offset="58%" stop-color="#E23A30" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#B0141A" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Gentle center calm vignette so #fbe4b5 / #ffe7c2 overlaid text always pops -->
+    <radialGradient id="textCalmVignette" cx="216" cy="300" r="230" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7D0A10" stop-opacity="0.18"/>
+      <stop offset="65%" stop-color="#8C0D14" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#8C0D14" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Subtle warm radial glow behind the gold seal -->
+    <radialGradient id="sealAmbientGlow" cx="216" cy="507" r="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFD480" stop-opacity="0.22"/>
+      <stop offset="60%" stop-color="#E39C42" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#8F0E15" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Gold trim along curved flap edge -->
+    <linearGradient id="flapGoldRim" x1="0" y1="462" x2="432" y2="462" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F6D084" stop-opacity="0.28"/>
+      <stop offset="25%" stop-color="#FCE3A8" stop-opacity="0.74"/>
+      <stop offset="50%" stop-color="#FFF2CC" stop-opacity="0.94"/>
+      <stop offset="75%" stop-color="#FCE3A8" stop-opacity="0.74"/>
+      <stop offset="100%" stop-color="#F6D084" stop-opacity="0.28"/>
+    </linearGradient>
+
+    <!-- Fine gold frame gradient following flap contour -->
+    <linearGradient id="frameGold" x1="216" y1="20" x2="216" y2="500" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE5AD" stop-opacity="0.34"/>
+      <stop offset="50%" stop-color="#F2C97D" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#FDE5AD" stop-opacity="0.32"/>
+    </linearGradient>
+
+    <!-- Metallic warm-gold circular seal: outer specular rim -->
+    <linearGradient id="coinRim" x1="172" y1="454" x2="262" y2="560" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF7DF"/>
+      <stop offset="32%" stop-color="#F9DC96"/>
+      <stop offset="68%" stop-color="#DDA64C"/>
+      <stop offset="100%" stop-color="#B97D28"/>
+    </linearGradient>
+
+    <!-- Metallic warm-gold circular seal: brushed face -->
+    <radialGradient id="coinFace" cx="204" cy="488" r="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF9E8"/>
+      <stop offset="38%" stop-color="#FCE4A8"/>
+      <stop offset="78%" stop-color="#ECC06B"/>
+      <stop offset="100%" stop-color="#D79E43"/>
+    </radialGradient>
+
+    <!-- Inner engraved ring highlight -->
+    <linearGradient id="coinInnerRing" x1="216" y1="460" x2="216" y2="554" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A86B1A" stop-opacity="0.48"/>
+      <stop offset="50%" stop-color="#C78A2D" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#FFF8E2" stop-opacity="0.65"/>
+    </linearGradient>
+
+    <!-- Crisp crimson glyph gradient for 開 -->
+    <linearGradient id="kaiInk" x1="216" y1="482" x2="216" y2="532" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#CF201E"/>
+      <stop offset="100%" stop-color="#9A0E14"/>
+    </linearGradient>
+
+    <!-- Soft cast shadow under curved upper flap -->
+    <filter id="flapShadow" x="-10%" y="-8%" width="120%" height="124%">
+      <feDropShadow dx="0" dy="10" stdDeviation="11" flood-color="#4A0408" flood-opacity="0.48"/>
+    </filter>
+
+    <!-- Soft tactile elevation shadow for gold seal -->
+    <filter id="coinShadow" x="-26%" y="-24%" width="152%" height="156%">
+      <feDropShadow dx="0" dy="6" stdDeviation="7.5" flood-color="#4A0408" flood-opacity="0.46"/>
+    </filter>
+
+    <!-- Clip region for upper flap ornamentation -->
+    <clipPath id="flapClip">
+      <path d="M0 0H432V462Q216 552 0 462Z"/>
+    </clipPath>
+
+    <!-- Reusable vector glyph for 開 (100x100 local grid, clean Song-geometric strokes) -->
+    <g id="glyph-kai">
+      <!-- Left door pillar & upper left panel -->
+      <path d="M13 11H44V41.5H19V90.5H13V11ZM19 16.5V24.5H38V16.5H19ZM19 29.5V36.5H38V29.5H19Z"/>
+      <!-- Right door pillar & upper right panel with classic hooked terminal -->
+      <path d="M56 11H87V84.5C87 89.2 84.3 91.5 79.4 91.5H72.5L70.8 85.8H78.2C80.1 85.8 81 84.8 81 82.8V41.5H56V11ZM62 16.5V24.5H81V16.5H62ZM62 29.5V36.5H81V29.5H62Z"/>
+      <!-- Inner 开: upper bar, wider lower bar, graceful left sweep, right vertical -->
+      <path d="M30 49.5H70V55H62V65.5H74.5V71H62V87.5H56.2V71H43.6C42.9 78.6 39.2 84.1 31.6 88.2L27.8 83.6C34 80.4 37.2 76.2 37.9 71H25.5V65.5H38.2V55H30V49.5ZM44 55V65.5H56.2V55H44Z"/>
+    </g>
+  </defs>
+
+  <!-- 1. Lower envelope pocket body -->
+  <rect width="432" height="648" fill="url(#bodyBg)"/>
+
+  <!-- Subtle tone-on-tone corner geometry in lower pocket -->
+  <g opacity="0.18" stroke="#F8D896" stroke-width="1.2">
+    <path d="M22 574V626H74"/>
+    <path d="M410 574V626H358"/>
+    <path d="M30 594V618H54" opacity="0.65"/>
+    <path d="M402 594V618H378" opacity="0.65"/>
+  </g>
+  <circle cx="216" cy="507" r="96" fill="url(#sealAmbientGlow)"/>
+
+  <!-- 2. Upper curved envelope flap with cast depth shadow -->
+  <g filter="url(#flapShadow)">
+    <path d="M0 0H432V462Q216 552 0 462Z" fill="url(#flapBg)"/>
+  </g>
+
+  <!-- 3. Upper flap surface lighting & tone-on-tone auspicious motifs -->
+  <g clip-path="url(#flapClip)">
+    <rect width="432" height="530" fill="url(#topSilkGlow)"/>
+    <rect width="432" height="530" fill="url(#textCalmVignette)"/>
+
+    <!-- Large architectural tone-on-tone auspicious silk rings (top-left & bottom-right flanks) -->
+    <g stroke="#8F0B12" stroke-opacity="0.24" fill="none">
+      <circle cx="42" cy="54" r="108" stroke-width="1.8"/>
+      <circle cx="42" cy="54" r="82" stroke-width="1.2"/>
+      <circle cx="42" cy="54" r="56" stroke-width="1"/>
+      <circle cx="394" cy="404" r="138" stroke-width="1.8"/>
+      <circle cx="394" cy="404" r="108" stroke-width="1.2"/>
+      <circle cx="394" cy="404" r="78" stroke-width="1"/>
+    </g>
+
+    <!-- Stylized auspicious cloud ribbons (祥云) hugging upper-right & lower-left flanks -->
+    <g fill="#920C14" fill-opacity="0.26">
+      <!-- Upper-right cloud -->
+      <path d="M316 70C316 57 327 47 340 47C346 47 351 49 355 53C361 42 373 35 387 35C405 35 420 48 423 66H438V82H312C314 78 316 74 316 70Z"/>
+      <path d="M342 91H434V100H352C345 100 340 96 342 91Z" fill-opacity="0.20"/>
+      <!-- Lower-left cloud above curved flap -->
+      <path d="M-8 386H74C86 386 96 394 98 405C108 406 116 414 116 424C116 435 107 444 96 444H-8V386Z"/>
+      <path d="M16 370H86C92 370 96 374 96 378H10C10 373 13 370 16 370Z" fill-opacity="0.20"/>
+    </g>
+
+    <!-- Refined gold cloud spiral accents -->
+    <g stroke="#FCE3AD" stroke-opacity="0.20" stroke-width="1.2" stroke-linecap="round" fill="none">
+      <path d="M324 70C325 59 334 52 344 53C350 53 355 56 357 60C359 64 356 68 351 68C347 68 345 65 346 62"/>
+      <path d="M362 46C369 40 378 37 388 38C402 39 413 48 417 60"/>
+      <path d="M16 392H72C82 392 90 398 92 407"/>
+      <path d="M74 426C80 426 84 421 84 416C84 411 79 407 74 407C69 407 66 410 66 414C66 417 69 419 72 419"/>
+    </g>
+
+    <!-- Subtle recessed auspicious diamond-knot medallion at upper-center (text-safe, refined) -->
+    <g stroke="#FCE2A8" stroke-opacity="0.24" stroke-width="1.2" fill="none">
+      <path d="M216 146L244 174L216 202L188 174Z"/>
+      <path d="M216 154L236 174L216 194L196 174Z" stroke-opacity="0.28"/>
+      <path d="M216 163L227 174L216 185L205 174Z" fill="#FCE2A8" fill-opacity="0.14"/>
+      <!-- Delicate flanking cloud-knot bars -->
+      <path d="M158 174H180M252 174H274" stroke-linecap="round" stroke-opacity="0.22"/>
+      <circle cx="152" cy="174" r="2" fill="#FCE2A8" fill-opacity="0.26" stroke="none"/>
+      <circle cx="280" cy="174" r="2" fill="#FCE2A8" fill-opacity="0.26" stroke="none"/>
+    </g>
+
+    <!-- Refined inset geometric gold border tracing the exact curved flap contour -->
+    <path d="M22 22H410V450Q216 532 22 450Z" stroke="url(#frameGold)" stroke-width="1.2" fill="none"/>
+    <path d="M30 30H402V442Q216 520 30 442Z" stroke="#FCE3AD" stroke-opacity="0.11" stroke-width="0.9" fill="none"/>
+
+    <!-- Corner stepped-fret ornaments (top-left & top-right) -->
+    <g stroke="#FDE4AB" stroke-opacity="0.32" stroke-width="1.3" stroke-linecap="square">
+      <path d="M22 52H36V38H50V22"/>
+      <path d="M410 52H396V38H382V22"/>
+    </g>
+
+    <!-- Subtle inner highlight just inside the curved flap rim -->
+    <path d="M0 457Q216 547 432 457" stroke="#FF8B6A" stroke-opacity="0.16" stroke-width="1.5"/>
+  </g>
+
+  <!-- 4. Luminous warm-gold trim tracing the curved flap seam -->
+  <path d="M0 462Q216 552 432 462" stroke="url(#flapGoldRim)" stroke-width="2.4" fill="none"/>
+
+  <!-- 5. Crisp metallic warm-gold circular seal centered at (216, 507), r=55 -->
+  <g filter="url(#coinShadow)">
+    <circle cx="216" cy="507" r="55" fill="url(#coinRim)"/>
+    <circle cx="216" cy="507" r="51.2" fill="url(#coinFace)"/>
+  </g>
+  <circle cx="216" cy="507" r="51.2" stroke="#FFF9EA" stroke-opacity="0.55" stroke-width="1"/>
+  <circle cx="216" cy="507" r="45.2" stroke="url(#coinInnerRing)" stroke-width="1.2"/>
+  <circle cx="216" cy="507" r="42.4" stroke="#B67A22" stroke-opacity="0.20" stroke-width="0.8" stroke-dasharray="2.5 3.5"/>
+
+  <!-- Clean vector 開 typography with subtle stamped emboss -->
+  <g transform="translate(190 481) scale(0.52)">
+    <use href="#glyph-kai" transform="translate(0 1.8)" fill="#FFF8E6" fill-opacity="0.58"/>
+    <use href="#glyph-kai" fill="url(#kaiInk)"/>
+  </g>
+</svg>

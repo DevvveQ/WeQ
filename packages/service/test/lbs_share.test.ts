@@ -39,11 +39,11 @@ function fakeNative() {
 }
 
 const PID = 4321;
-const SELF = 2863253201;
-const PEER = 1707889225;
-const GROUP = 673646675;
-const LNG = 103.931543;
-const LAT = 30.75535;
+const SELF = 3000000001;
+const PEER = 10001;
+const GROUP = 70001;
+const LNG = 116.4;
+const LAT = 39.9;
 
 function makeService(nt: ReturnType<typeof fakeNative>) {
   return new LocationShareService(nt, () => PID);
@@ -67,6 +67,7 @@ describe('LocationShareService', () => {
         latitude: LAT,
         ...hint,
       };
+      await expect(service.stop(input)).rejects.toThrow('临时会话');
       await expect(service.start(input)).rejects.toThrow('临时会话');
       await expect(service.report(input)).rejects.toThrow('临时会话');
       await expect(service.query(input)).rejects.toThrow('临时会话');
@@ -139,7 +140,7 @@ describe('LocationShareService', () => {
     });
 
     const body = decode(StartLocationShare.reqSchema, nt.trpc[0]!.body);
-    expect(body.session).toEqual({ scene: 1, uinA: BigInt(GROUP) });
+    expect(body.session).toEqual({ scene: 1, uinA: BigInt(GROUP), uinB: 0n });
   });
 
   it('report(group) 的会话键仍是 {scene:2, peer:群号, selfUin}', async () => {
@@ -181,7 +182,7 @@ describe('LocationShareService', () => {
 
     expect(nt.trpc[0]!.cmd).toBe('QQLBSShareSvc.room_query');
     const body = decode(QueryLocation.reqSchema, nt.trpc[0]!.body);
-    expect(body.session).toEqual({ scene: 1, uinA: BigInt(GROUP) });
+    expect(body.session).toEqual({ scene: 1, uinA: BigInt(GROUP), uinB: 0n });
     expect(body.mode).toBe(1);
   });
 
@@ -239,4 +240,35 @@ describe('buildShareLocationElements', () => {
     const text = new TextDecoder().decode(tip!.elem.commonElem.pbElem.subarray(2));
     expect(text).toBe('发起了位置共享');
   });
+});
+
+it('加入与显式退房沿用发起会话键和最后坐标', async () => {
+  const nt = fakeNative();
+  const svc = makeService(nt);
+  for (const scene of ['group', 'c2c'] as const) {
+    const input = {
+      scene,
+      peer: scene === 'group' ? GROUP : PEER,
+      selfUin: SELF,
+      longitude: LNG,
+      latitude: LAT,
+    };
+    await svc.start({ ...input, join: true });
+    await svc.stop(input);
+    for (const op of [2, 3]) {
+      const call = nt.trpc.shift()!;
+      expect(call.cmd).toBe('QQLBSShareSvc.room_operation');
+      expect(decode(StartLocationShare.reqSchema, call.body)).toMatchObject({
+        op,
+        longitude: LNG,
+        latitude: LAT,
+        interval: 2,
+        session: {
+          scene: scene === 'group' ? 1 : 2,
+          uinA: BigInt(input.peer),
+          uinB: scene === 'group' ? 0n : BigInt(SELF),
+        },
+      });
+    }
+  }
 });

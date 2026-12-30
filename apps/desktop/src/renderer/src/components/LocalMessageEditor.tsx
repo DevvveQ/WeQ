@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Info } from 'lucide-react';
 import { ElementType, FaceSubType } from '@weq/codec';
 import type { Conversation, User } from '../im-template/template/types';
 import { toWireElements } from './compose/composeModel';
@@ -12,11 +13,28 @@ import {
   type MfSegKind,
 } from './mergeForward/model';
 import type { MfPerson } from './mergeForward/SenderPicker';
+import '../styles/msg-element-editor.css';
 
 type EditableElement = Readonly<Record<string, unknown>> & { kind: string };
 type OriginalSegment = { segment: MfSeg; element: EditableElement };
 const editableKinds: MfSegKind[] = ['text', 'reply', 'face', 'ark', 'markdown'];
 const groupEditableKinds: MfSegKind[] = ['text', 'at', ...editableKinds.slice(1)];
+
+export interface LocalMessageEditorProps {
+  elements: readonly EditableElement[];
+  group: boolean;
+  user: User;
+  conversation?: Conversation;
+  saving: boolean;
+  onSave: (elements: EditableElement[]) => Promise<void>;
+  onCancel: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  onSwitchToRawEdit?: () => void;
+}
+
+function serializeSegs(segs: readonly MfSeg[]): string {
+  return JSON.stringify(segs, (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v));
+}
 
 function person(user: User): MfPerson {
   return {
@@ -175,15 +193,9 @@ export default function LocalMessageEditor({
   saving,
   onSave,
   onCancel,
-}: {
-  elements: readonly EditableElement[];
-  group: boolean;
-  user: User;
-  conversation?: Conversation;
-  saving: boolean;
-  onSave: (elements: EditableElement[]) => Promise<void>;
-  onCancel: () => void;
-}) {
+  onDirtyChange,
+  onSwitchToRawEdit,
+}: LocalMessageEditorProps) {
   const [originals] = useState(
     () =>
       new Map(
@@ -192,6 +204,9 @@ export default function LocalMessageEditor({
           return [segment.id, { segment, element }];
         }),
       ),
+  );
+  const [initialSnapshot] = useState(() =>
+    serializeSegs(Array.from(originals.values(), ({ segment }) => segment)),
   );
   const [segs, setSegs] = useState(() => Array.from(originals.values(), ({ segment }) => segment));
   const [error, setError] = useState<string>();
@@ -207,6 +222,19 @@ export default function LocalMessageEditor({
   );
   const fields = useRef<HTMLFieldSetElement>(null);
   useEffect(() => fields.current?.focus({ preventScroll: true }), []);
+
+  const dirty = useMemo(() => serializeSegs(segs) !== initialSnapshot, [segs, initialSnapshot]);
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  useEffect(() => {
+    onDirtyChangeRef.current?.(dirty);
+  }, [dirty]);
+  useEffect(
+    () => () => {
+      onDirtyChangeRef.current?.(false);
+    },
+    [],
+  );
 
   async function save() {
     if (saving) return;
@@ -239,6 +267,22 @@ export default function LocalMessageEditor({
   const hasReply = segs.some((seg) => seg.t === 'reply');
   return (
     <div className="weq-mf-inline-editor weq-message-detail-visual-editor">
+      <div className="weq-local-editor-notice" role="note">
+        <span className="weq-local-editor-notice-text">
+          <Info size={14} aria-hidden="true" />
+          <span>仅修改本机 QQ 数据库，不会同步到服务器。</span>
+        </span>
+        {onSwitchToRawEdit ? (
+          <button
+            type="button"
+            className="weq-local-editor-switch"
+            disabled={saving}
+            onClick={onSwitchToRawEdit}
+          >
+            切换到底层字段编辑
+          </button>
+        ) : null}
+      </div>
       <fieldset
         ref={fields}
         className="weq-message-detail-visual-fields"

@@ -115,7 +115,7 @@ export function OcrTextPanel({ blocks, source, cached, onExit }: OcrTextPanelPro
           onClick={() => void copy(blocks.map((b) => b.text).join('\n'), setCopiedAll)}
         >
           {copiedAll ? <Check size={14} /> : <Copy size={14} />}
-          <ToolbarLabel>{copiedAll ? '已复制' : '一键复制'}</ToolbarLabel>
+          <ToolbarLabel>{copiedAll ? '已复制' : '复制全部'}</ToolbarLabel>
         </button>
       </div>
     </div>

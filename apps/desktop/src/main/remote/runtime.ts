@@ -38,6 +38,12 @@ const networkEvent = z.object({
   derpRegions: z.array(tailscaleDerpRegion).max(128).optional(),
 });
 
+type LanHelperStartupResult =
+  | { ok: true }
+  | { ok: false; error: string }
+  | { ok: 'timeout' }
+  | { ok: 'cancelled' };
+
 export class RemoteRuntime {
   constructor(private readonly launch: typeof spawn = spawn) {}
   readonly pairing = new RemotePairing();
@@ -56,6 +62,7 @@ export class RemoteRuntime {
   private starting = false;
   private revision = 0;
   private lanRevision = 0;
+  private cancelLanStartup: (() => void) | null = null;
   private store: RemoteStore | null = null;
   private mode: RemoteConnectionMode = 'lan';
   private closing: Promise<void> = Promise.resolve();
@@ -154,8 +161,21 @@ export class RemoteRuntime {
     await this.restartLan(previousPort);
   }
 
-  private launchLanHelper(server: Server, backendPort: number, rollbackPort?: number): void {
+  private launchLanHelper(
+    server: Server,
+    backendPort: number,
+    options?: {
+      rollbackPort?: number;
+      awaitStartup?: boolean;
+      handleStartupFailure?: boolean;
+      startupTimeoutMs?: number;
+    },
+  ): Promise<LanHelperStartupResult> {
     if (!this.config) throw new Error('远程连接配置不可用。');
+    const rollbackPort = options?.rollbackPort;
+    const awaitStartup = options?.awaitStartup ?? false;
+    const handleStartupFailure = options?.handleStartupFailure ?? false;
+    const startupTimeoutMs = options?.startupTimeoutMs ?? 3000;
     const child = this.launch(
       this.config.helper,
       [
@@ -182,6 +202,28 @@ export class RemoteRuntime {
     let lastError: string | undefined;
     let becameOnline = false;
     let exited = false;
+    let startupSettled = !awaitStartup;
+    let startupTimer: ReturnType<typeof setTimeout> | undefined;
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
+    let resolveStartup: ((result: LanHelperStartupResult) => void) | undefined;
+    const cancelSelf = () => settleStartup({ ok: 'cancelled' });
+    const settleStartup = (result: LanHelperStartupResult) => {
+      if (startupSettled) return;
+      startupSettled = true;
+      if (startupTimer) clearTimeout(startupTimer);
+      if (flushTimer) clearTimeout(flushTimer);
+      if (this.cancelLanStartup === cancelSelf) this.cancelLanStartup = null;
+      resolveStartup?.(result);
+    };
+    const startupPromise = awaitStartup
+      ? new Promise<LanHelperStartupResult>((resolve) => {
+          resolveStartup = resolve;
+          this.cancelLanStartup?.();
+          this.cancelLanStartup = cancelSelf;
+          startupTimer = setTimeout(() => settleStartup({ ok: 'timeout' }), startupTimeoutMs);
+        })
+      : Promise.resolve<LanHelperStartupResult>({ ok: true });
+
     const rollbackIfUnbound = () => {
       if (becameOnline || rollbackPort === undefined || !this.store) return;
       this.store.save({ lanPort: rollbackPort });
@@ -193,14 +235,15 @@ export class RemoteRuntime {
         const event = networkEvent.parse(JSON.parse(line));
         if (this.child !== child) {
           // 端口绑定失败等错误可能在 exit 事件后才从管道冲刷出来，仅补齐同次失败的文案。
-          if (
-            exited &&
-            event.state === 'error' &&
-            event.error &&
-            this.revision === failureRevision + 1 &&
-            this.state.state === 'error'
-          ) {
-            this.state = { state: 'error', error: event.error };
+          if (exited && event.state === 'error' && event.error) {
+            lastError = event.error;
+            if (!startupSettled) {
+              settleStartup({ ok: false, error: event.error });
+              return;
+            }
+            if (this.revision === failureRevision + 1 && this.state.state === 'error') {
+              this.state = { state: 'error', error: event.error };
+            }
           }
           return;
         }
@@ -213,34 +256,52 @@ export class RemoteRuntime {
             ))
         )
           return;
-        if (event.state === 'online') becameOnline = true;
+        if (event.state === 'online') {
+          becameOnline = true;
+          this.state = event;
+          settleStartup({ ok: true });
+          if (this.store?.read().tailscaleEnabled) void this.startTailscale();
+          return;
+        }
         if (event.state === 'error' && event.error) lastError = event.error;
         this.state = event;
-        if (event.state === 'online' && this.store?.read().tailscaleEnabled)
-          void this.startTailscale();
       } catch {
         /* 只接受辅助程序的结构化事件。 */
       }
     });
-    child.stdout.once('close', () => lines.close());
-    child.once('error', () => {
+    const onChildEnded = (defaultMessage: string) => {
       if (this.child !== child || this.server !== server) return;
       exited = true;
-      rollbackIfUnbound();
       const previousError =
         lastError ?? (this.state.state === 'error' ? this.state.error : undefined);
-      this.stop();
-      this.state = { state: 'error', error: previousError ?? '网络辅助程序启动失败。' };
-    });
-    child.once('exit', () => {
-      if (this.child !== child || this.server !== server) return;
-      exited = true;
+      if (handleStartupFailure && !becameOnline && !startupSettled) {
+        // 新端口启动阶段失败由 restartLan 接管回滚与恢复，不连带关停 Remote 与 Tailscale。
+        this.child = null;
+        if (previousError) {
+          settleStartup({ ok: false, error: previousError });
+        } else {
+          // 留极短窗口让 stdout 里尚未冲刷完的结构化 error 行到达 readline。
+          flushTimer = setTimeout(() => {
+            settleStartup({ ok: false, error: lastError ?? defaultMessage });
+          }, 50);
+        }
+        return;
+      }
       rollbackIfUnbound();
-      const previousError =
-        lastError ?? (this.state.state === 'error' ? this.state.error : undefined);
       this.stop();
-      this.state = { state: 'error', error: previousError ?? '网络辅助程序已退出。' };
+      const message = previousError ?? defaultMessage;
+      this.state = { state: 'error', error: message };
+      settleStartup({ ok: false, error: message });
+    };
+    child.stdout.once('close', () => {
+      lines.close();
+      if (exited && !startupSettled) {
+        settleStartup({ ok: false, error: lastError ?? '网络辅助程序已退出。' });
+      }
     });
+    child.once('error', () => onChildEnded('网络辅助程序启动失败。'));
+    child.once('exit', () => onChildEnded('网络辅助程序已退出。'));
+    return startupPromise;
   }
 
   private async restartLan(rollbackPort?: number): Promise<void> {
@@ -248,34 +309,57 @@ export class RemoteRuntime {
     const bound = server?.address();
     if (!server || !this.config || !bound || typeof bound === 'string') return;
     const lanRevision = ++this.lanRevision;
+    this.cancelLanStartup?.();
     const previousChild = this.child;
+    const previousFingerprint = this.state.fingerprint;
     this.child = null;
     // 保留指纹避免专用 Tailscale 在局域网重启期间被误报离线。
-    this.state = { state: 'starting', fingerprint: this.state.fingerprint };
-    if (previousChild && previousChild.exitCode === null) {
-      this.closing = new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 3000);
-        previousChild.once('exit', () => {
-          clearTimeout(timer);
-          resolve();
-        });
-      });
-    }
-    previousChild?.stdin.end();
-    previousChild?.kill();
+    this.state = { state: 'starting', fingerprint: previousFingerprint };
+    const closing = this.stopChildGracefully(previousChild);
+    if (closing) this.closing = closing;
     await this.closing;
     if (lanRevision !== this.lanRevision || this.server !== server || this.child) return;
+
+    let startup: Promise<LanHelperStartupResult>;
     try {
-      this.launchLanHelper(server, bound.port, rollbackPort);
-    } catch (error) {
-      if (rollbackPort !== undefined && this.store) {
-        this.store.save({ lanPort: rollbackPort });
-        if (this.config && this.config.lanPort !== undefined) this.config.lanPort = rollbackPort;
-      }
-      this.stop();
-      this.state = { state: 'error', error: '网络辅助程序启动失败。' };
-      throw error;
+      startup = this.launchLanHelper(server, bound.port, {
+        rollbackPort,
+        awaitStartup: true,
+        handleStartupFailure: rollbackPort !== undefined,
+      });
+    } catch {
+      startup = Promise.resolve({ ok: false, error: '网络辅助程序启动失败。' });
     }
+
+    const result = await startup;
+    if (lanRevision !== this.lanRevision || this.server !== server) return;
+    if (result.ok === true || result.ok === 'timeout' || result.ok === 'cancelled') return;
+
+    const failureMessage = result.error;
+    if (rollbackPort === undefined) {
+      throw new Error(failureMessage);
+    }
+
+    // 新端口监听失败：回滚端口并用原端口恢复局域网入口，不关停 Remote 总开关与已在线的 Tailscale。
+    if (this.store) this.store.save({ lanPort: rollbackPort });
+    if (this.config && this.config.lanPort !== undefined) this.config.lanPort = rollbackPort;
+    this.state = { state: 'starting', fingerprint: previousFingerprint };
+
+    let rollbackStartup: Promise<LanHelperStartupResult>;
+    try {
+      rollbackStartup = this.launchLanHelper(server, bound.port, { awaitStartup: true });
+    } catch {
+      this.stop();
+      this.state = { state: 'error', error: failureMessage };
+      throw new Error(failureMessage);
+    }
+
+    const rollbackResult = await rollbackStartup;
+    if (lanRevision !== this.lanRevision || this.server !== server) return;
+    if (rollbackResult.ok === false) {
+      this.state = { state: 'error', error: failureMessage };
+    }
+    throw new Error(failureMessage);
   }
 
   async setMode(mode: RemoteConnectionMode): Promise<void> {
@@ -598,25 +682,55 @@ export class RemoteRuntime {
     }
   }
 
+  private stopChildGracefully(child: ChildProcessWithoutNullStreams | null): Promise<void> | null {
+    if (!child) return null;
+    if (child.exitCode !== null) {
+      child.stdin.end();
+      if (process.platform !== 'win32') child.kill();
+      return null;
+    }
+    let settled = false;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    let closeTimer: ReturnType<typeof setTimeout> | undefined;
+    const closing = new Promise<void>((resolve) => {
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (killTimer) clearTimeout(killTimer);
+        if (closeTimer) clearTimeout(closeTimer);
+        resolve();
+      };
+      closeTimer = setTimeout(finish, 3000);
+      child.once('exit', finish);
+    });
+    child.stdin.end();
+    if (!settled) {
+      if (process.platform === 'win32') {
+        // Windows 上 child.kill() 会直接 TerminateProcess，先留短暂窗口让辅助程序收到 stdin EOF 并发出 mDNS goodbye。
+        killTimer = setTimeout(() => {
+          if (!settled && child.exitCode === null) {
+            child.kill();
+          }
+        }, 300);
+      } else {
+        child.kill();
+      }
+    }
+    return closing;
+  }
+
   stop(disable = false): void {
     this.revision++;
     this.lanRevision++;
+    this.cancelLanStartup?.();
     this.web?.close();
     this.web = null;
     this.stopTailscale();
     if (disable) this.store?.save({ enabled: false });
     const child = this.child;
     this.child = null;
-    if (child && child.exitCode === null)
-      this.closing = new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 3000);
-        child.once('exit', () => {
-          clearTimeout(timer);
-          resolve();
-        });
-      });
-    child?.stdin.end();
-    child?.kill();
+    const closing = this.stopChildGracefully(child);
+    if (closing) this.closing = closing;
     const server = this.server;
     this.server = null;
     server?.close();

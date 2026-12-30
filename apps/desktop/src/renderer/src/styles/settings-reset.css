@@ -159,6 +159,12 @@
   font-size: 12px;
   line-height: 1.6;
 }
+@media (max-width: 560px) {
+  .weq-settings-reset-preview {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px 0;
+  }
+}
 .weq-settings-reset-preview > div {
   display: contents;
 }

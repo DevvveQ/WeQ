@@ -157,7 +157,7 @@ function RedBagDetailDialog({
   const cover =
     target.skinId && !coverBroken
       ? redbagSkinUrl(String(target.skinId))
-      : resourceUrl('img', 'normal_bag.png');
+      : resourceUrl('img', 'redbag-default.svg');
 
   const selfUin = detail?.selfUin ?? '';
   const hasOwnClaim = Boolean(detail?.selfClaim);

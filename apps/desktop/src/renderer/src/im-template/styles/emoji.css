@@ -1514,9 +1514,9 @@ html[data-theme='dark'] .qq-flash-cover {
   color: #ffffff;
 }
 
-/* Voice transcription: wrapper around the play strip + hover 转文字 button and
-   the result bubble below it. The button stays hidden until the wrapper is
-   hovered, mirroring QQ's on-demand transcription affordance. */
+/* Voice transcription: wrapper around the play strip and result bubble below it.
+   Standalone/inline voices fall back to a non-layout-shifting hover button; lone
+   voice bubbles route the button into MessageSideSlot so metadata stays flush. */
 .qq-voice-wrap {
   --weq-voice-gap: 6px;
   display: inline-flex;
@@ -1530,13 +1530,14 @@ html[data-theme='dark'] .qq-flash-cover {
 }
 
 .qq-voice-row {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 7px;
 }
 
-/* On my own (right-aligned) messages the 转文字 button sits to the LEFT of the
-   strip; flip the row so the play strip stays hugging the bubble edge. */
+/* On my own (right-aligned) messages an inline always-visible button sits to the
+   LEFT of the strip so the play strip hugs the bubble edge. */
 .message-line.mine .qq-voice-row {
   flex-direction: row-reverse;
 }
@@ -1549,37 +1550,81 @@ html[data-theme='dark'] .qq-flash-cover {
   padding: 4px 10px;
   border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 35%, transparent);
   border-radius: 999px;
-  background: var(--weq-bg-elevated, #ffffff);
+  background: var(--weq-bg-elevated, var(--weq-bg-surface, #ffffff));
   color: var(--weq-accent-effective, #0099ff);
   font-size: 12px;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-  opacity: 0;
-  transform: scale(0.94);
   transition:
     opacity 120ms ease,
     transform 120ms ease,
     background 120ms ease;
 }
 
-.qq-voice-wrap:hover .qq-voice-transcribe-btn,
+.qq-voice-transcribe-btn:hover {
+  background: color-mix(
+    in srgb,
+    var(--weq-accent-effective) 12%,
+    var(--weq-bg-elevated, var(--weq-bg-surface, #ffffff))
+  );
+}
+
 .qq-voice-transcribe-btn:focus-visible {
-  opacity: 1;
-  transform: scale(1);
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
 }
 
-.qq-voice-transcribe-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--weq-accent-effective) 12%, var(--weq-bg-elevated, #fff));
+/* Standalone/inline fallback hover button: absolutely positioned so it never
+   widens the voice row while hidden; pseudo-element bridges the 7px gap. */
+.qq-voice-row > .qq-voice-transcribe-btn.is-hover-only {
+  position: absolute;
+  inset-inline-start: calc(100% + 7px);
+  top: 50%;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%) scale(0.94);
+  z-index: 1;
 }
 
-.qq-voice-transcribe-btn:disabled {
+.qq-voice-row > .qq-voice-transcribe-btn.is-hover-only::before {
+  content: '';
+  position: absolute;
+  inset-block: -4px;
+  inset-inline-start: -9px;
+  width: 9px;
+}
+
+.message-line.mine .qq-voice-row > .qq-voice-transcribe-btn.is-hover-only {
+  inset-inline-start: auto;
+  inset-inline-end: calc(100% + 7px);
+}
+
+.message-line.mine .qq-voice-row > .qq-voice-transcribe-btn.is-hover-only::before {
+  inset-inline-start: auto;
+  inset-inline-end: -9px;
+}
+
+.message-line:hover .qq-voice-row > .qq-voice-transcribe-btn.is-hover-only,
+.qq-voice-wrap:hover > .qq-voice-row > .qq-voice-transcribe-btn.is-hover-only,
+.qq-voice-row > .qq-voice-transcribe-btn.is-hover-only:hover,
+.qq-voice-row > .qq-voice-transcribe-btn.is-hover-only:focus-visible {
   opacity: 1;
-  cursor: progress;
-  color: #999999;
-  border-color: rgba(0, 0, 0, 0.12);
-  background: rgba(0, 0, 0, 0.03);
+  pointer-events: auto;
+  transform: translateY(-50%) scale(1);
+}
+
+@media (hover: none) {
+  .qq-voice-transcribe-btn.is-hover-only {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qq-voice-transcribe-btn {
+    transition: none;
+  }
 }
 
 .qq-message-text-result {
@@ -1595,6 +1640,12 @@ html[data-theme='dark'] .qq-flash-cover {
   line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+html[data-theme='dark'] .qq-message-text-result {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, var(--weq-bg-surface, #1f242d));
+  color: var(--weq-fg-primary, #eef2f7);
 }
 
 /* Keep the transcript reading light-on-... it stays a light bubble even under my
@@ -1613,6 +1664,53 @@ html[data-theme='dark'] .qq-flash-cover {
   background: #fdf2f2;
   border-color: rgba(220, 80, 80, 0.25);
   color: #c0392b;
+}
+
+html[data-theme='dark'] .qq-message-text-result.is-error {
+  background: color-mix(in srgb, #ff6b6b 14%, var(--weq-bg-surface, #1f242d));
+  border-color: rgba(255, 107, 107, 0.3);
+  color: #ff9b9b;
+}
+
+.qq-voice-result-status,
+.qq-voice-result-error {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.qq-voice-result-status {
+  color: var(--weq-fg-secondary, #5b6472);
+  white-space: nowrap;
+}
+
+.qq-voice-result-action {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--weq-accent-effective, #0099ff);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.qq-message-text-result.is-error .qq-voice-result-action {
+  color: inherit;
+}
+
+.qq-voice-result-action:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.qq-voice-result-action:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
 }
 
 /* 语气徽标：情绪 + 识别到的非语音声音事件（来自 SenseVoice 富标签）。 */
@@ -1640,6 +1738,18 @@ html[data-theme='dark'] .qq-flash-cover {
   border-color: color-mix(in srgb, var(--weq-accent-effective) 26%, transparent);
   background: color-mix(in srgb, var(--weq-accent-effective) 10%, white);
   color: color-mix(in srgb, var(--weq-accent-effective) 70%, #1f2937);
+}
+
+html[data-theme='dark'] .qq-voice-tone-chip {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--weq-fg-secondary, #b8c0cc);
+}
+
+html[data-theme='dark'] .qq-voice-tone-chip.is-emotion {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 38%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
+  color: color-mix(in srgb, var(--weq-accent-effective) 78%, #ffffff);
 }
 
 /* Gray broken-media box shown when a file is missing on disk and via CDN. */

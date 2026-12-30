@@ -84,3 +84,13 @@ html[data-theme='dark'] .weq-group-gift-fallback {
 html[data-theme='dark'] .weq-group-gift-note {
   border-color: var(--weq-border-strong);
 }
+
+@media (max-width: 640px) {
+  .weq-group-gift-mode {
+    margin-left: 0;
+  }
+
+  .weq-group-gift-fallback {
+    margin: 8px 12px 0;
+  }
+}

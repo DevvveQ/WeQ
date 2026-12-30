@@ -196,7 +196,7 @@ it('商城表情在页签内离线搜索和清空，切换页签保留独立关�
   }
 });
 
-it('普通模式可浏览商城表情目录与详情，但隐藏一键下载与多选批量下载', async () => {
+it('普通模式可浏览商城表情目录与详情，但隐藏下载整套与多选批量下载', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   saveState.developmentTools = false;
   const search = vi.mocked(client.account.marketEmoji.searchCatalog.query);
@@ -242,7 +242,7 @@ it('商城详情只保留下载主按钮，按全局偏好保存，不展开保�
     expect(host.querySelector('.weq-export-save-control')).toBeNull();
     expect(host.querySelector('.weq-save-options')).toBeNull();
     const choose = [...host.querySelectorAll<HTMLButtonElement>('button')].find(
-      (node) => node.textContent === '一键下载',
+      (node) => node.textContent === '下载整套',
     )!;
     await act(async () => choose.click());
     expect(document.querySelector('[aria-label="附带完整性报告"]')).not.toBeNull();

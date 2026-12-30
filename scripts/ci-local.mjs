@@ -13,7 +13,7 @@
  *   pnpm ci:local --fail-fast     # 任一步失败即停
  *   pnpm ci:local --list          # 只打印将要跑的步骤，不执行
  *
- * 注：CI 的 `build-linux` job 已移除 —— 打包链路由 release 流水线兜底，本地
+ * 注：CI 的 `build-linux` job 已移除 —— 打包链路由 release 流水线负责，本地
  * 用 `pnpm --filter @weq/desktop build:unpack` 单独验即可，不塞进这个快检查里。
  */
 
@@ -140,7 +140,7 @@ for (const r of results) {
 if (skipped > 0) console.log(yellow(`  ⏭ 因 --fail-fast 跳过 ${skipped} 步`));
 
 if (failed.length === 0) {
-  console.log(green(bold(`\n全部通过（${results.length} 步）🎉`)));
+  console.log(green(bold(`\n全部通过（${results.length} 步）`)));
   process.exit(0);
 }
 

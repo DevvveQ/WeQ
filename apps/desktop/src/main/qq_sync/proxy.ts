@@ -2,6 +2,7 @@ import { createServer, connect, type Server, type Socket } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import {
   MSG_PUSH_COMMAND,
+  decodeLocationReqPush,
   buildServerFrame,
   buildServerPlain,
   parseServerFrame,
@@ -587,6 +588,16 @@ export class QqSyncProxy {
       }
       const inner = parseServerPlain(outer.plain);
       this.applyVerifiedFrame(tunnel, outer, inner, credential.generation);
+      if (inner.command === 'OnlinePush.ReqPush') {
+        const subscriber = this.live.get(uin);
+        if (subscriber?.generation === credential.generation) {
+          for (const location of decodeLocationReqPush(decodedBody(inner))) {
+            if (subscriber.socket.writableLength > 512 * 1024) break;
+            subscriber.socket.write(`${JSON.stringify({ location })}\n`);
+          }
+        }
+        return frame;
+      }
       if (inner.command !== MSG_PUSH_COMMAND) return frame;
       const policy = this.recallPolicy(uin);
       const live = this.live.get(uin);

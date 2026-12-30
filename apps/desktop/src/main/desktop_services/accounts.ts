@@ -31,6 +31,7 @@ import {
 } from './control';
 
 export const PRIVATE_ACCOUNT_HEADER = 'x-weq-desktop-account-session';
+export const WINDOW_BUSY_FOR_OPEN_HERE = '此窗口已打开账号或所属账号已变化。';
 const configIdSchema = z.string().regex(/^[a-z\d][a-z\d_-]{0,127}$/i);
 
 export interface LiveAccount {
@@ -45,6 +46,8 @@ interface ParticipantState {
   remote: ServiceEndpoint;
   mcp: ServiceEndpoint;
   assignedUin?: string;
+  startupConfigId?: string;
+  busy?: boolean;
   webRelease?: string;
 }
 
@@ -57,6 +60,8 @@ export async function registerAccountWorker(options: {
   watchClosing: (callback: () => void) => () => void;
   launch: (configId: string) => Promise<void>;
   assignedUin?: string;
+  startupConfigId?: string;
+  isBusy?: () => boolean;
   openHere: (configId: string) => Promise<void>;
   reveal: () => void;
 }): Promise<() => void> {
@@ -247,6 +252,8 @@ export async function registerAccountWorker(options: {
             remote: remote.endpoint,
             mcp: { port: mcpPort, token: mcpToken },
             assignedUin: options.assignedUin,
+            ...(options.startupConfigId ? { startupConfigId: options.startupConfigId } : {}),
+            ...(options.isBusy?.() ? { busy: true } : {}),
             webRelease: release === lookup?.cachedWebRelease ? release : undefined,
           };
         }
@@ -278,6 +285,7 @@ export type RoutedAccount = ParticipantState & {
 
 export class DesktopAccountRoutes {
   private readonly pending = new Map<string, Promise<RoutedAccount>>();
+  private readonly claimingWindows = new Set<number>();
 
   constructor(
     private readonly dataRoot: string,
@@ -332,24 +340,7 @@ export class DesktopAccountRoutes {
     return pending;
   }
 
-  private async openAccount(configId: string): Promise<RoutedAccount> {
-    const target = this.list().find((account) => account.configId === configId);
-    if (!target) throw new Error('账号数据源不存在。');
-    const windows = await this.windows();
-    const current = windows.find((window) => window.account?.configId === configId);
-    if (current?.account) return { ...current, account: current.account };
-    const idle = windows.find((window) => !window.account && window.assignedUin === target.uin);
-    if (idle) {
-      await callControl(idle.control, 'openHere', configId);
-      const opened = await this.find(configId);
-      if (!opened) throw new Error('账号尚未就绪。');
-      return opened;
-    }
-    if (accountIsRunning(this.dataRoot, target.uin))
-      throw new Error('此 QQ 号已被另一窗口或数据源使用。');
-    const launcher = windows.at(0);
-    if (!launcher) throw new Error('请先打开 WeQ 桌面。');
-    await callControl(launcher.control, 'open', configId, AbortSignal.timeout(5000));
+  private async waitForOpened(configId: string): Promise<RoutedAccount> {
     const deadline = Date.now() + 30_000;
     while (Date.now() < deadline) {
       const opened = await this.find(configId);
@@ -357,6 +348,78 @@ export class DesktopAccountRoutes {
       await pause(250);
     }
     throw new Error('账号未就绪，请在桌面窗口检查启动结果。');
+  }
+
+  private async openAccount(configId: string): Promise<RoutedAccount> {
+    const target = this.list().find((account) => account.configId === configId);
+    if (!target) throw new Error('账号数据源不存在。');
+    let windows = await this.windows();
+    const current = windows.find((window) => window.account?.configId === configId);
+    if (current?.account) return { ...current, account: current.account };
+    const startingDedicated = windows.find(
+      (window) =>
+        !window.account &&
+        window.busy &&
+        window.assignedUin === target.uin &&
+        window.startupConfigId === configId,
+    );
+    if (startingDedicated) return this.waitForOpened(configId);
+    const assignedIdle = windows.find(
+      (window) => !window.account && !window.busy && window.assignedUin === target.uin,
+    );
+    if (assignedIdle) {
+      await callControl(assignedIdle.control, 'openHere', configId);
+      const opened = await this.find(configId);
+      if (!opened) throw new Error('账号尚未就绪。');
+      return opened;
+    }
+    if (accountIsRunning(this.dataRoot, target.uin))
+      throw new Error('此 QQ 号已被另一窗口或数据源使用。');
+    const pickerIdle = windows.find(
+      (window) =>
+        !window.account &&
+        !window.assignedUin &&
+        !window.busy &&
+        !this.claimingWindows.has(window.control.port),
+    );
+    if (pickerIdle) {
+      this.claimingWindows.add(pickerIdle.control.port);
+      let fellBack = false;
+      try {
+        await callControl(pickerIdle.control, 'openHere', configId);
+      } catch (error) {
+        const opened = await this.find(configId);
+        if (opened) return opened;
+        if (error instanceof Error && error.message === WINDOW_BUSY_FOR_OPEN_HERE) {
+          fellBack = true;
+        } else {
+          // 空选号窗可能在探测与 openHere 之间刚被关闭；若控制端口已消失则刷新窗口表走回退。
+          const refreshed = await this.windows();
+          const stillAlive = refreshed.some(
+            (window) => window.control.port === pickerIdle.control.port,
+          );
+          if (stillAlive) throw error;
+          windows = refreshed;
+          fellBack = true;
+        }
+      } finally {
+        this.claimingWindows.delete(pickerIdle.control.port);
+      }
+      if (!fellBack) {
+        const opened = await this.find(configId);
+        if (!opened) throw new Error('账号尚未就绪。');
+        return opened;
+      }
+      windows = await this.windows();
+      const matched = windows.find((window) => window.account?.configId === configId);
+      if (matched?.account) return { ...matched, account: matched.account };
+      if (accountIsRunning(this.dataRoot, target.uin))
+        throw new Error('此 QQ 号已被另一窗口或数据源使用。');
+    }
+    const launcher = windows.at(0);
+    if (!launcher) throw new Error('请先打开 WeQ 桌面。');
+    await callControl(launcher.control, 'open', configId, AbortSignal.timeout(5000));
+    return this.waitForOpened(configId);
   }
 }
 

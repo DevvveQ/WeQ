@@ -31,7 +31,7 @@
 <p align="center">
   <img src="./.github/readme-assets/chat.png" alt="WeQ 聊天界面" width="920">
   <br>
-  <sub>桌面端主界面：还原私聊与群聊气泡、字体、挂件、搜索与群资料面板</sub>
+  <sub>桌面端主界面：还原私聊与群聊气泡、字体和挂件，支持搜索与群资料面板</sub>
 </p>
 
 <br>
@@ -69,7 +69,7 @@
     <td width="50%" align="center" valign="top">
       <img src="./.github/readme-assets/export.png" alt="选择导出范围、格式和媒体">
       <br>
-      <sub><b>统一导出</b>：按时间范围、多格式与媒体选项灵活归档</sub>
+      <sub><b>统一导出</b>：按时间范围、导出格式和媒体选项归档聊天记录</sub>
     </td>
     <td width="50%" align="center" valign="top">
       <img src="./.github/readme-assets/annual-report.png" alt="WeQ 年度报告封面">

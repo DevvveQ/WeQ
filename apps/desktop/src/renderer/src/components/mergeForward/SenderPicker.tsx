@@ -175,14 +175,16 @@ export function SenderPicker({
               <QqAvatar uin={manualUin.trim()} size={34} />
               <input
                 className="weq-mf-input"
-                placeholder="QQ 号"
+                placeholder="QQ 号（留空则匿名）"
                 inputMode="numeric"
                 value={manualUin}
                 onChange={(e) => setManualUin(e.target.value.replace(/\D/g, ''))}
               />
               <input
                 className="weq-mf-input"
-                placeholder="昵称"
+                placeholder={
+                  manualUin.trim().length === 0 ? '昵称（留空显示 QQ用户）' : '昵称（可选）'
+                }
                 value={manualName}
                 onChange={(e) => setManualName(e.target.value)}
               />
@@ -190,17 +192,17 @@ export function SenderPicker({
             <CompositionButton
               type="button"
               className="weq-mf-primary"
-              disabled={manualUin.trim().length < 5}
-              disabledReason="请输入至少五位 QQ 号"
+              disabled={manualUin.trim().length > 0 && manualUin.trim().length < 5}
+              disabledReason="QQ 号需至少五位，或留空以匿名发送"
               onClick={() =>
                 onPick({
                   uid: '',
                   uin: manualUin.trim(),
-                  name: manualName.trim() || manualUin.trim(),
+                  name: manualName.trim(),
                 })
               }
             >
-              使用这个身份
+              {manualUin.trim().length === 0 ? '使用匿名身份' : '使用这个身份'}
             </CompositionButton>
           </div>
         ) : (
@@ -210,7 +212,7 @@ export function SenderPicker({
             onClick={() => setManualOpen(true)}
           >
             <UserPlus size={15} />
-            直接填写 QQ 号和昵称
+            直接填写 QQ 号 / 匿名昵称
           </CompositionButton>
         )}
       </div>

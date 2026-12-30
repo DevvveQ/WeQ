@@ -10,17 +10,9 @@
  *   {@link report}  周期上报自己的坐标 —— **必须持续调用**，否则房间超时结束
  *   {@link query}   拉取房间里所有成员的坐标 —— 唯一能拿到别人位置的途径
  *
- * ## 没有「退出共享」
+ *   {@link stop}    显式退出，停止上报只作为断线兜底。
  *
- * 房间靠上报续命，停止上报约 60 秒后服务端自己把状态置为
- * {@link LbsRoomStatus.ENDED}。所以退出 = 停掉心跳，不需要额外命令。
- *
- * ## 卡片要单独发
- *
- * 真实客户端发起后，服务端会推一条「发起了位置共享」消息；但 WeQ 的 SSO 是
- * 「发一包就断」，服务端判定发起方不在线就不投递。所以这里额外提供
- * {@link sendShareCard}，由调用方自己发消息卡片（元素见
- * `buildShareLocationElements`）。
+ * 没有实时推送连接时，由发起方调用 {@link buildShareCardElements} 补发通知卡。
  *
  * ## 调用方注意
  *
@@ -54,6 +46,7 @@ export interface LocationShareTarget extends ChatRouteHints {
 
 /** 发起共享的参数。 */
 export interface StartLocationShareServiceParams extends LocationShareTarget {
+  join?: boolean;
   /** 经度（GCJ-02，**经度在前**）。 */
   longitude: number;
   /** 纬度（GCJ-02）。 */
@@ -74,7 +67,7 @@ export interface ReportLocationServiceParams extends LocationShareTarget {
 
 /** 查询房间的参数。 */
 export interface QueryLocationServiceParams extends LocationShareTarget {
-  /** `0` = 首次，`1` = 轮询（缺省）。 */
+  /** `0` = 轮询，`1` = 首次或事件刷新（缺省）。 */
   mode?: 0 | 1;
 }
 
@@ -102,6 +95,7 @@ export class LocationShareService {
   async start(params: StartLocationShareServiceParams): Promise<LocationShareStartResult> {
     assertShareRoute(params);
     return StartLocationShare.invoke(this.nt, this.resolvePid(), {
+      operation: params.join ? 2 : 1,
       scene: params.scene,
       peer: params.peer,
       selfUin: params.selfUin,
@@ -109,6 +103,11 @@ export class LocationShareService {
       latitude: params.latitude,
       ...(params.interval !== undefined ? { interval: params.interval } : {}),
     });
+  }
+
+  async stop(params: StartLocationShareServiceParams): Promise<LocationShareStartResult> {
+    assertShareRoute(params);
+    return StartLocationShare.invoke(this.nt, this.resolvePid(), { ...params, operation: 3 });
   }
 
   /**

@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { Check, Download, MessagesSquare } from 'lucide-react';
 import {
   conversationBatchTargets,
@@ -12,7 +12,8 @@ import { ServerSavePrompt } from '../../components/ServerSavePrompt';
 import { LoadingIndicator } from '../../components/LoadingIndicator';
 import { CheckPillGroup } from '../../components/settings/controls';
 import type { ExportAuthorizationIndicatorState } from './authorization';
-import { ExportLightbox, type LightboxResult } from './ExportLightbox';
+import type { LightboxResult } from './ExportLightbox';
+import { lazyPanel } from '../../lib/lazyPanel';
 import { StructuredExportControls } from './StructuredExportControls';
 import { ExportReportControl } from './ExportReportControl';
 import { TimeRangePicker } from './TimeRangePicker';
@@ -41,6 +42,13 @@ const LABELS: Record<ConversationBatchTarget['kind'], string> = {
   cloneGroup: '克隆群',
   assistant: 'WeQ 助手',
 };
+
+const LazyExportLightbox = lazyPanel<
+  ComponentProps<typeof import('./ExportLightbox').ExportLightbox>
+>(
+  () => import('./ExportLightbox').then((m) => ({ default: m.ExportLightbox })),
+  () => <LoadingIndicator>读取导出配置</LoadingIndicator>,
+);
 
 export function ConversationBatchExportPane({
   initialSelection,
@@ -71,6 +79,9 @@ export function ConversationBatchExportPane({
   const [formats, setFormats] = useState<ExportFormat[]>(['json']);
   const pending = parsed.targets.filter((target) => !created.has(target.id));
   const generatedOnly = parsed.targets.every(isGeneratedConversationTarget);
+  useEffect(() => {
+    if (!generatedOnly) void LazyExportLightbox.preload();
+  }, [generatedOnly]);
   const hasQq = pending.some((target) => !isGeneratedConversationTarget(target));
   const canRoam = pending.some((target) => target.kind === 'c2c' || target.kind === 'group');
   const validationId = useId();
@@ -232,7 +243,7 @@ export function ConversationBatchExportPane({
       ) : presets.isLoading ? (
         <LoadingIndicator>读取导出配置</LoadingIndicator>
       ) : (
-        <ExportLightbox
+        <LazyExportLightbox
           embedded
           variant={canRoam ? 'full' : 'guild'}
           headline="会话批量导出"

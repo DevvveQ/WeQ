@@ -1,20 +1,37 @@
+/* 独立弹窗模式（提供 onClose 时）保持按数量收敛的紧凑宽度 */
 .weq-profile-dialog.weq-decoration-card {
   width: min(600px, 100%);
   padding: 16px;
 }
 
-.weq-decoration-card[data-decoration-count='0'],
-.weq-decoration-card[data-decoration-count='1'] {
+.weq-profile-dialog.weq-decoration-card[data-decoration-count='0'],
+.weq-profile-dialog.weq-decoration-card[data-decoration-count='1'] {
   width: min(300px, 100%);
 }
 
-.weq-decoration-card[data-decoration-count='2'] {
+.weq-profile-dialog.weq-decoration-card[data-decoration-count='2'] {
   width: min(420px, 100%);
+}
+
+/* 嵌入消息详情面板模式：占满面板宽度、无冗余内边距 */
+.weq-decoration-card.is-embedded {
+  width: 100%;
+  padding: 0;
 }
 
 .weq-decoration-card .weq-decoration-card-titlebar {
   gap: 8px;
   margin-bottom: 12px;
+}
+
+.weq-decoration-card.is-embedded .weq-decoration-card-titlebar {
+  justify-content: flex-end;
+  padding-right: 0;
+  margin-bottom: 10px;
+}
+
+.weq-decoration-card .weq-decoration-card-titlebar:empty {
+  display: none;
 }
 
 .weq-decoration-card .weq-decoration-card-title {
@@ -28,59 +45,188 @@
 }
 
 .weq-decoration-card .weq-decoration-card-grid {
-  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(156px, 100%), 1fr));
   gap: 12px;
 }
 
+.weq-decoration-card.is-embedded .weq-decoration-card-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(176px, 100%), 1fr));
+}
+
 .weq-decoration-card .weq-decoration-card-slot {
-  gap: 6px;
-}
-
-.weq-decoration-card-actions {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 4px;
-}
-
-.weq-decoration-card-actions :is(.weq-set-btn, .weq-decoration-card-save) {
-  min-height: 32px;
-  padding-inline: 7px;
-  font-size: 12.5px;
-  white-space: nowrap;
-}
-
-.weq-decoration-card .weq-decoration-card-item {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
   gap: 8px;
+}
+
+/* 覆盖 index.css 中的旧渐变与阴影，统一为原生检查器语义表面 */
+.weq-decoration-card .weq-decoration-card-item,
+html[data-theme='dark'] .weq-decoration-card .weq-decoration-card-item {
+  gap: 10px;
   padding: 10px;
-  border-radius: 8px;
+  border-radius: var(--weq-radius-card, 8px);
+  background: var(--weq-bg-elevated);
+  border: 1px solid var(--weq-border-subtle);
+  box-shadow: none;
+  transition: border-color 140ms ease;
+}
+
+.weq-decoration-card .weq-decoration-card-item:hover,
+html[data-theme='dark'] .weq-decoration-card .weq-decoration-card-item:hover {
+  background: var(--weq-bg-elevated);
+  border-color: var(--weq-border-strong);
+  box-shadow: none;
 }
 
 .weq-decoration-card .weq-decoration-card-header {
+  display: flex;
+  align-items: center;
   gap: 8px;
+  min-width: 0;
+}
+
+.weq-decoration-card .weq-decoration-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  font-size: 0;
+  line-height: 0;
+  color: var(--weq-fg-secondary);
 }
 
 .weq-decoration-card .weq-decoration-card-info {
   flex: 1;
   min-width: 0;
+  display: flex;
   flex-direction: row;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 2px 8px;
 }
 
-.weq-decoration-card .weq-decoration-card-preview {
+.weq-decoration-card .weq-decoration-card-label {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--weq-fg-primary);
+}
+
+.weq-decoration-card .weq-decoration-card-id {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  margin-block: -2px;
+  margin-inline-end: -6px;
+  border: 0;
+  border-radius: var(--weq-radius-inset, 4px);
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  font-family: var(--weq-mono, ui-monospace, monospace);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.weq-decoration-card .weq-decoration-card-id:hover {
+  background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+  color: var(--weq-fg-primary);
+}
+
+html[data-theme='dark'] .weq-decoration-card .weq-decoration-card-id:hover {
+  background: color-mix(in srgb, var(--weq-fg-primary) 10%, transparent);
+}
+
+.weq-decoration-card .weq-decoration-card-id.is-copied {
+  color: var(--weq-accent-text, var(--weq-accent-ink, var(--weq-accent-effective)));
+}
+
+.weq-decoration-card .weq-decoration-card-preview,
+html[data-theme='dark'] .weq-decoration-card .weq-decoration-card-preview {
   height: 156px;
   aspect-ratio: auto;
-  border-radius: 4px;
+  border-radius: var(--weq-radius-inset, 4px);
+  background: var(--weq-bg-surface);
+  border: 1px solid var(--weq-border-subtle);
+}
+
+.weq-decoration-card .weq-decoration-card-item:hover .weq-decoration-card-preview img {
+  transform: none;
 }
 
 .weq-decoration-card .weq-decoration-card-font-preview {
-  padding: 6px;
+  padding: 6px 8px;
+}
+
+.weq-decoration-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.weq-decoration-card-actions > .weq-set-btn {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+
+.weq-decoration-card-actions > .weq-save-action-group {
+  flex: none;
+}
+
+.weq-decoration-card.is-embedded[data-decoration-count='1'] .weq-decoration-card-actions {
+  justify-content: flex-end;
+}
+
+.weq-decoration-card.is-embedded[data-decoration-count='1']
+  .weq-decoration-card-actions
+  > .weq-set-btn {
+  flex: 0 0 auto;
+  min-width: 92px;
+}
+
+.weq-decoration-card-actions :is(.weq-set-btn, .weq-decoration-card-save),
+.weq-decoration-card .weq-decoration-card-save-all {
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: var(--weq-radius-control, 6px);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 .weq-decoration-card .weq-decoration-card-empty-state {
-  gap: 8px;
-  padding: 24px 12px;
+  gap: 10px;
+  padding: 28px 16px;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-decoration-card.is-embedded .weq-decoration-card-empty-state {
+  min-height: 220px;
+  padding: 36px 16px;
+  text-align: center;
+}
+
+.weq-decoration-card .weq-decoration-card-empty-state span {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+@container (max-width: 380px) {
+  .weq-decoration-card.is-embedded .weq-decoration-card-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .weq-decoration-card.is-embedded[data-decoration-count='1']
+    .weq-decoration-card-actions
+    > .weq-set-btn {
+    flex: 1 1 auto;
+  }
 }

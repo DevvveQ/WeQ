@@ -15,7 +15,8 @@
 import { NumericText } from '../NumericText';
 import { useId, useState } from 'react';
 import { AnimatedDisclosure } from '../AnimatedDisclosure';
-import { ChevronDown, Settings2 } from 'lucide-react';
+import { ChevronRight, Settings2 } from 'lucide-react';
+import { isRemoteClient } from '../../lib/remoteClient';
 
 export interface CallSettingsDrawerProps {
   roomId: string | null;
@@ -54,8 +55,8 @@ export function CallSettingsDrawer({
         aria-expanded={open}
         aria-controls={bodyId}
       >
-        <ChevronDown size={14} className="weq-call-drawer-chevron" aria-hidden />
-        <span>通话信息</span>
+        <ChevronRight size={14} className="weq-call-drawer-chevron" aria-hidden />
+        <span>通话信息与设置</span>
       </button>
 
       <AnimatedDisclosure id={bodyId} open={open}>
@@ -108,7 +109,9 @@ export function CallSettingsDrawer({
               <span>录音与通话设置</span>
             </button>
             <span className="weq-call-drawer-hint">
-              录音模式、电脑声音与保存位置在设置页统一管理
+              {isRemoteClient()
+                ? '录音模式在设置页统一管理'
+                : '录音模式、电脑声音与保存位置在设置页统一管理'}
             </span>
           </section>
         </div>

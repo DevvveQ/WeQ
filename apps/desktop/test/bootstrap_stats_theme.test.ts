@@ -59,4 +59,9 @@ it('数据库条形和图例共用主题取色，不改变名称、大小或比�
   expect(host.textContent).toContain('profile_info.db');
   expect(host.textContent).toContain('2 KB');
   expect(host.textContent).toContain('1 KB');
+
+  const logo = host.querySelector('.weq-stats-logo');
+  expect(logo).not.toBeNull();
+  expect(logo?.querySelector('svg')).not.toBeNull();
+  expect(logo?.querySelector('img')).toBeNull();
 });

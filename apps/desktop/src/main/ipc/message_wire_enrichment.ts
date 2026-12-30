@@ -1,18 +1,21 @@
 import type { DressService } from '@weq/service';
 import type { MessageDeviceSourceWire } from '../../shared/message_device_source';
-import type { MessageDeviceSourceStore } from '../message_device_sources';
 import { withMessageBubbles } from './message_bubbles';
-import { withMessageDeviceSources } from './message_device_sources';
+import { withMessageDeviceSources, type DeviceSourceLookupStore } from './message_device_sources';
 
 interface MessageWireEnrichable {
   msgSeq?: string;
+  msgRandom?: string;
+  clientSeq?: string;
+  sendType?: string;
+  elements?: unknown[];
   sentFromWeq?: true;
   deviceSource?: MessageDeviceSourceWire;
 }
 
 export interface MessageWireEnrichmentServices {
   dressInstall?: Pick<DressService, 'messageBubble'>;
-  deviceSources?: Pick<MessageDeviceSourceStore, 'lookupBatch'>;
+  deviceSources?: DeviceSourceLookupStore;
 }
 
 /** 统一补齐消息气泡缓存与实时设备来源，避免各读路由手工拼装后漏字段。 */

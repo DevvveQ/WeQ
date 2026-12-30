@@ -390,8 +390,7 @@ export async function scanKeyElevated(options: ElevatedKeyScanOptions): Promise<
     if (signal?.aborted) return cancelled();
     const entered = await requestSudoPassword(
       '提权扫描密钥',
-      '读取正在运行的 QQ 进程内存需要管理员权限，而 WeQ 不能以管理员身份运行 —— ' +
-        '请授权一个临时的管理员子进程来完成扫描。请输入你的管理员密码。',
+      '读取 QQ 进程内存需要管理员权限，WeQ 不以管理员身份运行。请输入管理员密码，授权临时子进程完成扫描。',
       signal,
     );
     if (signal?.aborted) return cancelled();

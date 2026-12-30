@@ -1,5 +1,6 @@
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import {
+  FRIEND_ACCEPT_GREETING_TEXT,
   inferOfflineClientClusterFromBlob,
   type ConfirmedBotSourceKind,
   type OfflineClientClusterScope,
@@ -92,7 +93,7 @@ function mergeGroupRawRows(
 }
 
 // 只将短提示候选交给 codec 核对全文，避免历史扫描传输所有私聊文本。
-const promptBody = `CASE WHEN length("40800") <= 512 AND instr("40800", CAST('请' AS BLOB)) > 0 THEN "40800" END`;
+const promptBody = `CASE WHEN length("40800") <= 512 AND (instr("40800", CAST('请' AS BLOB)) > 0 OR instr("40800", CAST('添加为好友' AS BLOB)) > 0) THEN "40800" END`;
 export const privateDeviceBody = `CASE WHEN "40011" = 2 THEN CASE
   WHEN "40012" IN (2,4096) THEN "40800"
   WHEN "40012" = 1 THEN ${promptBody} END END`;
@@ -576,6 +577,90 @@ export async function tallyClientClustersFromTable(
   return classifyRawClientClusterGroups('group', rows);
 }
 
+/**
+ * 按 `(40027, 40003)` 轻量核对候选私聊 `seq` 是否属于好友验证消息上下文：
+ * 同 `seq` 存在「以上为验证消息」灰条（`40011=5, 40012=12`），
+ * 或 `seq + 1` 为好友通过自动打招呼（`40011=2, 40012=1, 40005=10` + 固定文案）。
+ */
+export async function findFriendVerifyContextSeqs(
+  db: QqDb,
+  partition: string | bigint,
+  seqs: readonly (bigint | number | string)[],
+  table = 'c2c_msg_table',
+): Promise<Set<string>> {
+  const unique: bigint[] = [];
+  const seen = new Set<string>();
+  for (const raw of seqs) {
+    let seq: bigint;
+    try {
+      seq = typeof raw === 'bigint' ? raw : BigInt(raw);
+    } catch {
+      continue;
+    }
+    if (seq <= 0n) continue;
+    const key = seq.toString();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(seq);
+  }
+  const matched = new Set<string>();
+  if (!unique.length) return matched;
+  const cols = await db.tableColumns(table);
+  if (
+    !cols.has('40027') ||
+    !cols.has('40003') ||
+    !cols.has('40011') ||
+    !cols.has('40012') ||
+    !cols.has('40800')
+  ) {
+    return matched;
+  }
+  const hasClientSeq = cols.has('40005');
+  const partValue: SqlValue = typeof partition === 'bigint' ? partition : partition;
+  if (partValue === 0n || partValue === '0') return matched;
+  const CHUNK_SIZE = 400;
+  for (let offset = 0; offset < unique.length; offset += CHUNK_SIZE) {
+    const chunk = unique.slice(offset, offset + CHUNK_SIZE);
+    const seqPlaceholders = chunk.map(() => '?').join(',');
+    const tipRows = await db.query(
+      `SELECT DISTINCT "40003" FROM ${table}
+        WHERE "40027" = ?
+          AND "40003" IN (${seqPlaceholders})
+          AND "40011" = 5
+          AND "40012" = 12
+          AND instr("40800", CAST('以上为验证消息' AS BLOB)) > 0`,
+      [partValue, ...chunk],
+    );
+    for (const [seq] of tipRows) {
+      if (seq != null) matched.add(String(seq));
+    }
+  }
+  if (hasClientSeq && matched.size < unique.length) {
+    const remaining = unique.filter((s) => !matched.has(s.toString()));
+    for (let offset = 0; offset < remaining.length; offset += CHUNK_SIZE) {
+      const nextSeqs = remaining.slice(offset, offset + CHUNK_SIZE).map((s) => s + 1n);
+      const nextPlaceholders = nextSeqs.map(() => '?').join(',');
+      const greetingRows = await db.query(
+        `SELECT DISTINCT "40003" FROM ${table}
+          WHERE "40027" = ?
+            AND "40003" IN (${nextPlaceholders})
+            AND "40011" = 2
+            AND "40012" = 1
+            AND "40005" = 10
+            AND length("40800") <= 512
+            AND instr("40800", CAST(? AS BLOB)) > 0`,
+        [partValue, ...nextSeqs, FRIEND_ACCEPT_GREETING_TEXT],
+      );
+      for (const [nextSeq] of greetingRows) {
+        if (nextSeq == null) continue;
+        const prev = BigInt(nextSeq as bigint | number | string) - 1n;
+        if (prev > 0n && seen.has(prev.toString())) matched.add(prev.toString());
+      }
+    }
+  }
+  return matched;
+}
+
 /** 按会话索引限定窗口。群里先截取最近消息，再筛发言人，避免为不活跃成员遍历大群。 */
 export async function readContactDeviceSamples(
   db: QqDb,
@@ -595,10 +680,12 @@ export async function readContactDeviceSamples(
      ORDER BY "40003", "40050", "40001"`,
     [partition, uid],
   );
-  return rows.map(([seq, clientSeq, time, blob, type, sub, body]) => ({
+  const samples = rows.map(([seq, clientSeq, time, blob, type, sub, body]) => ({
     seq: String(seq),
     clientSeq: scope === 'c2c' ? Number(clientSeq) : 0,
     time: Number(time),
+    msgType: Number(type),
+    subType: Number(sub),
     cluster:
       blob instanceof Uint8Array
         ? inferOfflineClientClusterFromBlob(
@@ -611,5 +698,33 @@ export async function readContactDeviceSamples(
             { seq: Number(seq), clientSeq: Number(clientSeq) },
           )?.kind
         : undefined,
+  }));
+  if (scope === 'c2c') {
+    const verifyCandidates = samples
+      .filter(
+        (s) =>
+          s.cluster === 'desktop' &&
+          s.clientSeq === 1 &&
+          Number(s.seq) > 1 &&
+          s.msgType === 2 &&
+          s.subType === 1,
+      )
+      .map((s) => s.seq);
+    if (verifyCandidates.length > 0) {
+      const verified = await findFriendVerifyContextSeqs(db, partition, verifyCandidates, table);
+      if (verified.size > 0) {
+        for (const s of samples) {
+          if (s.cluster === 'desktop' && s.clientSeq === 1 && verified.has(s.seq)) {
+            s.cluster = undefined;
+          }
+        }
+      }
+    }
+  }
+  return samples.map(({ seq, clientSeq, time, cluster }) => ({
+    seq,
+    clientSeq,
+    time,
+    cluster,
   }));
 }

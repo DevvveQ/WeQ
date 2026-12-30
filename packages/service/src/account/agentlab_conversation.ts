@@ -1,7 +1,7 @@
 /**
  * 与克隆体 / WeQ 助手的对话持久化（按账号隔离，落 JSON）。
  *
- * 注意：这不是 QQ 聊天记录，而是「我们和 agent 的对话」——刷新/重开不丢，
+ * 保存用户与 agent 的对话（非 QQ 聊天记录），刷新或重开不丢失，
  * 也为未来导出 bot client 持续积累。按 agentId（personaId 或 'assistant'）分桶。
  */
 

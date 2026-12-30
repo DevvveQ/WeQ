@@ -30,6 +30,29 @@ vi.mock('../src/renderer/src/hooks/useQQWriteSession', () => ({
 vi.mock('../src/renderer/src/components/SelfOnlineStatusEditor', () => ({
   default: () => h('p', null, '统一状态编辑器'),
 }));
+vi.mock('../src/renderer/src/components/ProfileExtras', () => ({
+  ProfileExtraDialog: ({
+    uin,
+    view,
+    anchorPlacement,
+    onClose,
+  }: {
+    uin: string;
+    view: string;
+    anchorPlacement?: string;
+    onClose: () => void;
+  }) =>
+    h(
+      'section',
+      {
+        'aria-label': '个性签名历史浮窗',
+        'data-uin': uin,
+        'data-view': view,
+        'data-placement': anchorPlacement,
+      },
+      h('button', { type: 'button', 'aria-label': '关闭个性签名浮窗', onClick: onClose }, '关闭'),
+    ),
+}));
 vi.mock('../src/renderer/src/components/Dialog', () => ({
   Modal: ({ children }: { children: ReactNode }) => children,
 }));
@@ -119,11 +142,12 @@ describe('标题栏在线状态', () => {
   });
   it('状态提示组位于签名右侧、搜索框左侧，签名保留全文提示且受限状态可收拢', () => {
     const f = fixture();
-    const signature = f.host.querySelector('.app-title-bar-signature')!;
+    const signature = f.host.querySelector<HTMLButtonElement>('.app-title-bar-signature')!;
     const statusGroup = f.host.querySelector('.app-title-bar-status-group')!;
     const search = f.host.querySelector('.weq-titlebar-search')!;
     const dataSaver = f.host.querySelector('.weq-data-saver-entry')!;
     const restriction = f.host.querySelector('.weq-titlebar-restriction')!;
+    expect(signature.tagName).toBe('BUTTON');
     expect(signature.getAttribute('title')).toBe(f.user.signature);
     expect(
       signature.compareDocumentPosition(statusGroup) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -164,6 +188,35 @@ describe('标题栏在线状态', () => {
         `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>${styles}</style><style>body{margin:0;background:var(--background);color:var(--foreground);font-family:system-ui}.app-title-bar{box-sizing:border-box;width:100%;}</style><body>${f.host.innerHTML}</body></html>`,
       );
     }
+  });
+  it('多行签名压成单行并以空格替换换行，点击签名胶囊打开本人签名历史浮窗', async () => {
+    const f = fixture();
+    f.user.signature = '第一行签名\n第二行签名\r\n\r\n第三行签名';
+    f.render();
+    const signature = f.host.querySelector<HTMLButtonElement>('.app-title-bar-signature')!;
+    expect(signature.tagName).toBe('BUTTON');
+    expect(signature.textContent).toBe('第一行签名 第二行签名 第三行签名');
+    expect(signature.getAttribute('title')).toBe('第一行签名\n第二行签名\r\n\r\n第三行签名');
+    expect(signature.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(signature.getAttribute('aria-expanded')).toBe('false');
+
+    await act(async () => signature.click());
+    const dialog = document.querySelector('[aria-label="个性签名历史浮窗"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.getAttribute('data-uin')).toBe('10001');
+    expect(dialog?.getAttribute('data-view')).toBe('signatures');
+    expect(dialog?.getAttribute('data-placement')).toBe('below');
+    expect(signature.getAttribute('aria-expanded')).toBe('true');
+
+    act(() =>
+      document.querySelector<HTMLButtonElement>('[aria-label="关闭个性签名浮窗"]')!.click(),
+    );
+    expect(document.querySelector('[aria-label="个性签名历史浮窗"]')).toBeNull();
+    expect(signature.getAttribute('aria-expanded')).toBe('false');
+
+    f.user.signature = '  \n\r\n  ';
+    f.render();
+    expect(f.host.querySelector('.app-title-bar-signature')).toBeNull();
   });
   it('在昵称与签名之间显示本人状态，并定期刷新本地记录', () => {
     const f = fixture();

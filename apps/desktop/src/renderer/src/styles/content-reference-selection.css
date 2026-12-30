@@ -34,6 +34,9 @@
   outline-offset: 2px;
 }
 .weq-reference-export {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   padding: 16px;
   min-width: 0;
 }
@@ -44,7 +47,7 @@
   line-height: 1.5;
 }
 .weq-reference-export .weq-reference-export-head {
-  margin: 0 0 12px;
+  margin: 0;
   flex-wrap: wrap;
 }
 .weq-reference-export-head .weq-exp-tool {

@@ -12,7 +12,14 @@
  */
 
 import { deriveModelBudgets } from '@weq/agentlab';
-import { decodeElement, type MsgCacheRecord, withFlashPhotoFlag } from '@weq/codec';
+import {
+  decodeElement,
+  isPlaceholderForwardSender,
+  recordDisplayName,
+  sanitizeForwardRecords,
+  type MsgCacheRecord,
+  withFlashPhotoFlag,
+} from '@weq/codec';
 import type { ForwardCacheKind } from '@weq/db';
 import { formatUnixTime } from '@weq/time';
 import {
@@ -99,6 +106,8 @@ interface CacheRecordFields {
   senderUid?: string;
   sendTime?: number | bigint;
   sendNick?: string;
+  sendMemberName?: string;
+  senderSanitization?: 'identity' | 'full';
   msgType?: number;
   msgSubType?: number;
   elements?: unknown[];
@@ -127,8 +136,11 @@ function formatSentAt(raw: number | bigint | undefined): string | undefined {
 }
 
 function resolveRecordSender(rec: CacheRecordFields): string | undefined {
-  const nick = nonempty(rec.sendNick);
-  if (nick) return truncateText(nick, MAX_SENDER_NAME_CHARS);
+  const display = recordDisplayName(rec);
+  if (display) return truncateText(display, MAX_SENDER_NAME_CHARS);
+  if (rec.senderSanitization || isPlaceholderForwardSender(rec.senderUid, rec.senderUin)) {
+    return undefined;
+  }
   const uin = rec.senderUin == null ? 0 : Number(rec.senderUin);
   if (Number.isFinite(uin) && uin > 0) return String(uin);
   const uid = nonempty(rec.senderUid);
@@ -245,6 +257,7 @@ export function expandForwardRecordsForAi(
   if (!Array.isArray(records) || records.length === 0) {
     return { status: 'unavailable' };
   }
+  const sanitizedRecords = sanitizeForwardRecords(records);
   let remainingChars = Math.max(200, budgets.forwardCharBudget);
   let remainingMsgs = Math.max(1, budgets.forwardMaxMessages);
   let truncated = false;
@@ -304,15 +317,15 @@ export function expandForwardRecordsForAi(
     return out;
   };
 
-  const messages = walk(records, 1);
+  const messages = walk(sanitizedRecords, 1);
   if (!messages.length) {
     return { status: 'unavailable' };
   }
   return {
     status: 'expanded',
-    totalCount: records.length,
+    totalCount: sanitizedRecords.length,
     messages,
-    ...(truncated || messages.length < records.length ? { truncated: true } : {}),
+    ...(truncated || messages.length < sanitizedRecords.length ? { truncated: true } : {}),
   };
 }
 

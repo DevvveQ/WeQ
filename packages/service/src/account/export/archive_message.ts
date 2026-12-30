@@ -19,6 +19,7 @@ import type { RenderElement } from '../msg_view';
 import {
   iterateConv,
   fallbackSender,
+  isSyntheticForwardSenderKey,
   withRecordedSenderName,
   resolveGroupSenders,
   resolveC2cSenders,
@@ -42,7 +43,7 @@ import type { ExportResult } from './types';
 import { nativeValue, sourceValue, unixTime } from './archive_value';
 import { attachNativeMessageSource } from './archive_native';
 import { withDatabasePriority } from '@weq/db';
-import { decodeMsgCacheColumn } from '@weq/codec';
+import { decodeMsgCacheColumn, isPlaceholderForwardSender } from '@weq/codec';
 import type { ContactsExportDeps } from './contacts_export';
 import type { ResourceDirectoryEntry } from './archive_directory';
 import { normalizeExportContent } from '../../common/export_content';
@@ -193,11 +194,14 @@ export async function archiveContent(
             ? await orderedMap(nested, async (value, nodeIndex) => {
                 const row = value as Record<string, unknown>;
                 const id = nodeIds[nodeIndex]!;
+                const rawUin = String(row.senderUin ?? '');
+                const rawUid = String(row.senderUid ?? '');
+                const placeholder = isPlaceholderForwardSender(rawUid, rawUin);
                 return {
                   id,
                   sender: actor(
-                    String(row.senderUin ?? ''),
-                    String(row.senderUid ?? ''),
+                    placeholder ? undefined : rawUin,
+                    placeholder || isSyntheticForwardSenderKey(rawUid) ? undefined : rawUid,
                     typeof row.senderName === 'string' ? row.senderName : undefined,
                   ),
                   sentAt: unixTime(String(row.sendTime ?? '')),
@@ -532,7 +536,13 @@ export async function exportArchiveConversation(
           : undefined,
       );
       audit.observe(exported.elements);
-      opts.collectSenders?.add(exported.senderUin);
+      if (
+        exported.senderUin &&
+        exported.senderUin !== '0' &&
+        !isPlaceholderForwardSender(exported.senderUid, exported.senderUin)
+      ) {
+        opts.collectSenders?.add(exported.senderUin);
+      }
       if (opts.collectFaces) collectFaceIds(exported.elements, opts.collectFaces);
       if (exported.senderUid) participants.set(exported.senderUid, exported.senderUin);
       if (policy && opts.onResource) {
@@ -725,7 +735,16 @@ export async function exportArchiveConversation(
                   : [],
                 ...(sender.sourceName === undefined ? {} : { name: sender.sourceName }),
               }
-            : actor(exported.senderUin, exported.senderUid, sender.sourceName),
+            : actor(
+                isPlaceholderForwardSender(exported.senderUid, exported.senderUin)
+                  ? undefined
+                  : exported.senderUin,
+                isSyntheticForwardSenderKey(exported.senderUid) ||
+                  isPlaceholderForwardSender(exported.senderUid, exported.senderUin)
+                  ? undefined
+                  : exported.senderUid,
+                sender.sourceName,
+              ),
           content,
         },
         {

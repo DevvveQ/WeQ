@@ -228,6 +228,7 @@ function chatMessagePageFor(settingId: string): SettingsPageId {
       'animate-inline-faces',
       'multi-image-layout',
       'collapse-long-messages',
+      'show-forward-omitted-context',
       'message-seq',
       'message-date',
       'message-time',
@@ -246,6 +247,7 @@ function chatMessagePageFor(settingId: string): SettingsPageId {
       'link-preview-auto-fetch',
       'link-screenshot',
       'auto-transcribe-voice',
+      'voice-transcribe-button',
     ].includes(settingId)
   ) {
     return 'message-content';
@@ -1307,6 +1309,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['quote-backspace-remove', '按退格键移除引用', '退格取消引用', 'Backspace'],
       ['quote-bare-reply', '允许发送裸引用', '空引用', '单独引用', '裸 reply'],
       ['auto-transcribe-voice', '语音消息自动转文字', '语音自动识别'],
+      ['voice-transcribe-button', '语音转文字按钮', '显示转文字按钮', '转文字按钮'],
       ['custom-message-display', '消息样式与预览', '内容显示', '自定义消息显示'],
       ['group-consecutive-messages', '合并连续发言', '连续发言分组', '消息分组'],
       [
@@ -1349,6 +1352,13 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['animate-inline-faces', '播放小表情动画', '系统表情', '动图', '静态图', 'APNG'],
       ['multi-image-layout', '多图排版', '九宫格', '逐张顺序', '多图合并', '图文顺序'],
       ['collapse-long-messages', '自动折叠超长消息', '长消息折叠', '展开全文', '长文本收起'],
+      [
+        'show-forward-omitted-context',
+        '合并转发中显示被省略的本地上下文',
+        '合并转发',
+        '省略上下文',
+        '本地上下文',
+      ],
       ['message-seq', '显示消息序号（seq）', '消息序号（seq）'],
       ['message-date', '显示发送日期', '日期'],
       ['message-time', '显示发送时间', '显示发送时间（精确到秒）', '时间'],

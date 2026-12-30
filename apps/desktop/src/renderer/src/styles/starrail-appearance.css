@@ -1,13 +1,11 @@
 /* 星穹铁道短信 HUD：半透明面板、低圆角与偏移细线、装饰角标、金棕/灰白气泡。
  * 主题色、背景和密度继续沿用 WeQ 的语义变量；这里只替换组件皮肤。 */
-@font-face {
-  font-family: 'StarRailFont';
-  src: url('../assets/starrail/StarRailFont.ttf') format('truetype');
-  font-display: swap;
-}
-
 html[data-component-style='starrail'][data-theme],
 .weq-style-preview[data-component-preview='starrail'] {
+  --weq-sr-font:
+    'Bahnschrift', 'Avenir Next', 'Segoe UI Variable Display', 'PingFang SC', 'HarmonyOS Sans SC',
+    'MiSans', 'Microsoft YaHei UI', 'Noto Sans CJK SC', var(--im-font-body, system-ui),
+    -apple-system, sans-serif;
   --weq-sr-gold: #d1bd95;
   --weq-sr-gold-soft: #e7d9ba;
   --weq-sr-gold-strong: #a98d5a;
@@ -68,9 +66,9 @@ html[data-component-style='starrail'][data-theme],
   --weq-sr-bubble-shadow: rgb(120 122 128 / 72%);
   --weq-sr-tool-ink: #4a3818;
   --weq-sr-accent-ink: color-mix(in srgb, var(--weq-accent-ink) 60%, var(--weq-fg-primary));
-  --weq-sr-decoration-opacity: 0.55;
-  --weq-sr-decor-filter: brightness(0.62) contrast(1.15);
-  --weq-sr-tip-filter: brightness(0.5) contrast(1.25);
+  --weq-sr-decoration-opacity: 0.72;
+  --weq-sr-decor-filter: brightness(0.76) contrast(1.08);
+  --weq-sr-tip-filter: brightness(0.68) contrast(1.12);
   --weq-field-bg: var(--weq-sr-input);
   --weq-field-fg: var(--weq-fg-primary);
   --weq-field-border: var(--weq-sr-line);
@@ -180,18 +178,26 @@ html[data-theme='dark'] .weq-style-preview[data-component-preview='starrail'] {
   --weq-sr-bubble-mine: #c7ad7d;
   --weq-sr-bubble-shadow: rgb(0 0 0 / 70%);
   --weq-sr-tool-ink: #d9c08a;
-  --weq-sr-decoration-opacity: 0.4;
-  --weq-sr-decor-filter: brightness(1.12);
-  --weq-sr-tip-filter: brightness(1.12);
+  --weq-sr-decoration-opacity: 0.56;
+  --weq-sr-decor-filter: brightness(1.18);
+  --weq-sr-tip-filter: brightness(1.14);
   --weq-chat-bubble-active: color-mix(in srgb, var(--weq-accent-effective) 18%, #252b36);
   --weq-skin-popup-shadow: 3px 3px 0 var(--weq-sr-shadow-line), 0 16px 38px -20px rgb(0 0 0 / 72%);
   --weq-shadow-card: 3px 3px 0 var(--weq-sr-shadow-line), 0 20px 46px -24px rgb(0 0 0 / 64%);
 }
 
-/* 主题字体、加粗大字的短信界面气质。 */
+/* 几何无衬线字体与等宽数字，保留克制利落的星穹 HUD 短信气质。 */
 html[data-component-style='starrail'][data-theme] body,
 .weq-style-preview[data-component-preview='starrail'] {
-  font-family: 'StarRailFont', var(--im-font-body, system-ui), sans-serif;
+  font-family: var(--weq-sr-font);
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  -webkit-font-smoothing: antialiased;
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  :is(.row-meta, .message-time, .message-time-divider, .weq-unread-badge, .weq-set-mono) {
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 html[data-component-style='starrail'][data-theme]
@@ -207,7 +213,7 @@ html[data-component-style='starrail'][data-theme]
     .weq-modal h2
   ) {
   font-weight: 700;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.025em;
 }
 
 /* 窗口外框、侧栏与顶栏：浅色下用半透明浅灰 HUD，深色下用半透明深蓝黑 HUD。 */
@@ -468,7 +474,7 @@ html[data-component-style='starrail'][data-theme] body .weq-chat-backdrop-media:
     left: 0;
     width: 130px;
     height: 130px;
-    background: url('../assets/starrail/img_header.png') 0 0 / 130px 130px no-repeat;
+    background: url('../assets/starrail/hud-corner.svg') 0 0 / 130px 130px no-repeat;
     filter: var(--weq-sr-decor-filter, none);
     opacity: var(--weq-sr-decoration-opacity);
     content: '';
@@ -604,11 +610,11 @@ html[data-component-style='starrail'][data-theme]
   position: relative;
   padding: var(--weq-bubble-padding-y, 10px) 16px 9px 16px;
   border: 1px solid color-mix(in srgb, var(--weq-sr-line) 72%, transparent);
-  font-family: 'StarRailFont', var(--im-font-body, system-ui), sans-serif;
+  font-family: var(--weq-sr-font);
   font-size: 14px;
   font-weight: 600;
-  line-height: 1.42;
-  letter-spacing: 0.01em;
+  line-height: 1.44;
+  letter-spacing: 0.015em;
 }
 
 html[data-component-style='starrail'][data-theme]
@@ -663,10 +669,10 @@ html[data-component-style='starrail'][data-theme]
   position: absolute;
   inset: 0;
   border: solid transparent;
-  border-width: 8px 10px;
-  border-image: url('../assets/starrail/bubbleStyle4.svg') 49% / 8px 10px stretch;
+  border-width: 14px;
+  border-image: url('../assets/starrail/bubble-frame.svg') 14 / 14px stretch;
   content: '';
-  opacity: 0.88;
+  opacity: 0.94;
   pointer-events: none;
 }
 
@@ -838,7 +844,7 @@ html[data-component-style='starrail'][data-theme]
   width: 18px;
   height: 18px;
   margin-right: 8px;
-  background: url('../assets/starrail/icon_tip.svg') center / contain no-repeat;
+  background: url('../assets/starrail/hud-tip.svg') center / contain no-repeat;
   filter: var(--weq-sr-tip-filter, none);
   vertical-align: middle;
   content: '';
@@ -1669,7 +1675,7 @@ html[data-component-style='starrail'][data-theme] body .weq-toast-icon {
   padding: 7px 8px;
   border: 1px solid var(--weq-sr-line);
   background:
-    url('../assets/starrail/img_header.png') 0 0 / 72px 72px no-repeat,
+    url('../assets/starrail/hud-corner.svg') 0 0 / 72px 72px no-repeat,
     linear-gradient(
       135deg,
       color-mix(in srgb, var(--weq-sr-gold-strong) 12%, transparent),
@@ -1714,8 +1720,9 @@ html[data-component-style='starrail'][data-theme] body .weq-toast-icon {
 
 .weq-style-preview[data-component-preview='starrail'] .weq-style-preview-bubble.is-mine {
   border: solid transparent;
-  border-width: 3px 4px;
-  border-image: url('../assets/starrail/bubbleStyle4.svg') 49% / 3px 4px stretch;
+  border-width: 4px 5px;
+  border-radius: 5px 1px 5px 5px;
+  border-image: url('../assets/starrail/bubble-frame.svg') 14 / 5px stretch;
   background: var(--weq-sr-bubble-mine);
   color: var(--weq-sr-bubble-mine-ink);
   box-shadow: 1px 1px 0 var(--weq-sr-bubble-shadow);

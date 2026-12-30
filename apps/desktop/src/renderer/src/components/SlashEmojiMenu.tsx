@@ -32,9 +32,11 @@ export function SlashEmojiMenu({
   const rect = editor.getBoundingClientRect();
   const ownerWindow = editor.ownerDocument.defaultView ?? window;
   const viewport = ownerWindow.visualViewport;
+  const viewportTop = viewport?.offsetTop ?? 0;
   const viewportHeight = viewport?.height ?? ownerWindow.innerHeight;
   const width = Math.min(224, ownerWindow.innerWidth - 16);
-  const height = Math.min(250, items.length * 30 + 10, viewportHeight - 16);
+  const itemHeight = editor.ownerDocument.documentElement.dataset.weqInput === 'touch' ? 40 : 30;
+  const height = Math.min(250, items.length * itemHeight + 10, viewportHeight - 16);
   const selection = editor.ownerDocument.getSelection();
   const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
   const caret =
@@ -43,8 +45,8 @@ export function SlashEmojiMenu({
     ? (caret?.height ? caret.bottom : rect.top + 32) + 6
     : rect.top - height - 6;
   const top = Math.max(
-    (viewport?.offsetTop ?? 0) + 8,
-    Math.min(preferredTop, viewportHeight - height - 8),
+    viewportTop + 8,
+    Math.min(preferredTop, viewportTop + viewportHeight - height - 8),
   );
   return createPortal(
     <div

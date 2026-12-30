@@ -17,7 +17,7 @@ import { FolderOpen, Layers } from 'lucide-react';
 import { formatUnixTime } from '@weq/time';
 import { client, trpc } from '../../trpc/client';
 import type { DirSizeProgress, GlobalInstallInfo } from '@weq/service';
-import logoUrl from '@resources/img/QQ.png';
+import { WeqInstallEmblem } from '../../components/WeqBrandMark';
 
 /** 图例与条形共用主题色阶，混入前景色使浅主题色在浅背景上仍可分辨。 */
 const SHADE_WEIGHTS = [55, 20, 45, 10, 50, 25, 40, 15];
@@ -57,7 +57,9 @@ export function StatsPanel({
     <div className="weq-stats">
       {/* Hero: QQ identity + version + data dir */}
       <section className="weq-stats-head">
-        <img src={logoUrl} alt="" className="weq-stats-logo" width={56} height={56} />
+        <span className="weq-stats-logo" aria-hidden="true">
+          <WeqInstallEmblem />
+        </span>
         <div className="weq-stats-head-info">
           <span className="weq-stats-title-label">QQ 版本</span>
           <span className="weq-stats-version">

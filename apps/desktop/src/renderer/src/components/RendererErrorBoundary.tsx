@@ -47,7 +47,7 @@ function firstStackLocation(stack?: string): string {
   return '';
 }
 
-function summarizeRendererError(error: unknown, componentStack?: string | null): string {
+export function summarizeRendererError(error: unknown, componentStack?: string | null): string {
   const metadata: string[] = [];
   let name = '';
   let rawMessage = '';

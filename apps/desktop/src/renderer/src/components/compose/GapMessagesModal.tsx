@@ -569,7 +569,7 @@ export function GapMessagesModal({
           ) : null}
         </header>
         {notice ? (
-          <p role="status" style={{ color: 'var(--weq-fg-secondary)', padding: '0 16px' }}>
+          <p role="status" style={{ color: 'var(--weq-fg-secondary)', padding: '8px 16px' }}>
             {notice}
           </p>
         ) : null}

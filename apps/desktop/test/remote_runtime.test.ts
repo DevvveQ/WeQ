@@ -569,7 +569,7 @@ describe('远程服务的故障关闭', () => {
     }
   });
 
-  it('修改局域网端口持久化并仅重启局域网辅助进程，同时保留退出前的具体报错', async () => {
+  it('修改局域网端口会等待新监听就绪；端口占用失败时回滚并恢复原端口，不中断 Tailscale', async () => {
     const children: ChildProcessWithoutNullStreams[] = [];
     const launch = vi.fn(() => {
       const child = Object.assign(new EventEmitter(), {
@@ -610,7 +610,13 @@ describe('远程服务的故障关闭', () => {
       expect(launch).toHaveBeenCalledTimes(2);
       const oldInvite = await runtime.invite({ mode: 'lan' });
       expect(runtime.status().invitationExpiresAt).toBe(oldInvite.expiresAt);
-      await runtime.setLanPort(9691);
+
+      // 场景 1：切换到占用端口 9691，辅助进程退出后才冲刷错误行 -> setLanPort 抛具体错误，自动回滚并重启原端口 8691，Remote 与 Tailscale 均保持在线。
+      const failingChange = runtime.setLanPort(9691).then(
+        () => null,
+        (err: unknown) => err,
+      );
+      await setImmediate();
       expect(runtime.status().invitationExpiresAt).toBeNull();
       expect(launch).toHaveBeenCalledTimes(3);
       expect(children[0].kill).toHaveBeenCalledOnce();
@@ -621,16 +627,99 @@ describe('远程服务的故障关闭', () => {
         state: 'error',
         error: '端口 9691 无法监听，可能已被占用或没有权限。',
       });
-      expect(runtime.status().enabled).toBe(false);
+      await setImmediate();
+      expect(launch).toHaveBeenCalledTimes(4);
+      expect(launch.mock.calls[3]?.[1]).toEqual(expect.arrayContaining(['--lan-port', '8691']));
+      await send(children[3], {
+        state: 'online',
+        addresses: ['https://192.168.1.8:8691'],
+        fingerprint: 'f'.repeat(64),
+      });
+      const failure = await failingChange;
+      expect(failure).toBeInstanceOf(Error);
+      expect((failure as Error).message).toBe('端口 9691 无法监听，可能已被占用或没有权限。');
+      expect(runtime.status().enabled).toBe(true);
       expect(runtime.status().lanPort).toBe(8691);
+      expect(children[1].kill).not.toHaveBeenCalled();
       expect(JSON.parse(readFileSync(join(dir, 'devices.json'), 'utf8'))).toMatchObject({
         lanPort: 8691,
       });
-      expect(runtime.status().network).toMatchObject({
-        state: 'error',
-        error: '端口 9691 无法监听，可能已被占用或没有权限。',
+      expect(runtime.status().network.addresses).toEqual(['https://192.168.1.8:8691']);
+
+      // 场景 2：切换到可用端口 9692，等新 helper 上报 online 后才 resolve。
+      let resolved = false;
+      const succeedingChange = runtime.setLanPort(9692).then(() => {
+        resolved = true;
       });
+      await setImmediate();
+      expect(resolved).toBe(false);
+      expect(launch).toHaveBeenCalledTimes(5);
+      expect(launch.mock.calls[4]?.[1]).toEqual(expect.arrayContaining(['--lan-port', '9692']));
+      await send(children[4], {
+        state: 'online',
+        addresses: ['https://192.168.1.8:9692'],
+        fingerprint: 'f'.repeat(64),
+      });
+      await succeedingChange;
+      expect(resolved).toBe(true);
+      expect(runtime.status().lanPort).toBe(9692);
+      expect(runtime.status().network.addresses).toEqual(['https://192.168.1.8:9692']);
+      expect(children[1].kill).not.toHaveBeenCalled();
     } finally {
+      runtime.stop();
+      for (const child of children) {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        child.stdin.destroy();
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('Windows 上先关闭 stdin 留出优雅退出窗口，再在超时后强杀辅助进程', async () => {
+    const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    const children: ChildProcessWithoutNullStreams[] = [];
+    let autoExitOnStdinEnd = true;
+    const launch = vi.fn(() => {
+      const stdin = new PassThrough();
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        stdin,
+        exitCode: null as number | null,
+        kill: vi.fn(function (this: EventEmitter & { exitCode: number | null }) {
+          this.exitCode = 0;
+          this.emit('exit', 0);
+          return true;
+        }),
+      }) as unknown as ChildProcessWithoutNullStreams;
+      if (autoExitOnStdinEnd) {
+        stdin.once('finish', () => {
+          setTimeout(() => {
+            (child as unknown as { exitCode: number | null }).exitCode = 0;
+            child.emit('exit', 0);
+          }, 15);
+        });
+      }
+      children.push(child);
+      return child;
+    });
+    const runtime = new RemoteRuntime(launch as typeof spawn);
+    const dir = mkdtempSync(join(tmpdir(), 'weq-win32-graceful-'));
+    runtime.configure({ helper: process.execPath, stateDir: dir });
+    try {
+      // 场景 1：辅助进程在收到 stdin EOF 后于宽限期内自行退出，不触发强杀。
+      await runtime.start();
+      await runtime.shutdown();
+      expect(children[0].kill).not.toHaveBeenCalled();
+
+      // 场景 2：辅助进程忽略 stdin EOF 时，300ms 宽限期后兜底调用 kill() 结束进程。
+      autoExitOnStdinEnd = false;
+      await runtime.start();
+      await runtime.shutdown();
+      expect(children[1].kill).toHaveBeenCalledOnce();
+    } finally {
+      platformSpy.mockRestore();
       runtime.stop();
       for (const child of children) {
         child.stdout.destroy();

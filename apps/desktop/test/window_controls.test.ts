@@ -13,10 +13,12 @@ afterEach(() => {
 });
 
 it.each(['darwin', 'linux', 'win32'])(
-  '%s 的账号选择始终统一，主界面只在支持平台使用偏好',
+  '%s 的窗口按钮策略：macOS 登录页统一自绘、Linux 登录页与主窗一致避免重建、Windows 始终自绘',
   (platform) => {
     for (const enabled of [false, true]) {
-      expect(windowControlsStyle(platform, enabled, 'home')).toBe('windows');
+      expect(windowControlsStyle(platform, enabled, 'home')).toBe(
+        platform === 'linux' && !enabled ? 'native' : 'windows',
+      );
       expect(windowControlsStyle(platform, enabled, 'chat')).toBe(
         platform === 'win32' || enabled ? 'windows' : 'native',
       );

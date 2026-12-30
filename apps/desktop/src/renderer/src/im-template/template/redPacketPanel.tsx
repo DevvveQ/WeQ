@@ -310,7 +310,10 @@ export function RedPacketPanel({
   // 封面图直接当输入位：字就写在封面正中，改字即改封面（所见即所发）。
   const coverText = passwordOn ? password : wishing;
   const coverPlaceholder = passwordOn ? '输入口令' : '恭喜发财';
-  const defaultCoverSrc = resourceUrl('img', passwordOn ? 'password_bag.png' : 'normal_bag.png');
+  const defaultCoverSrc = resourceUrl(
+    'img',
+    passwordOn ? 'redbag-password.svg' : 'redbag-default.svg',
+  );
   // 自定义封面优先；图挂了就自动回退当前类型的默认封面，但仍然记住选过的名字。
   const coverFailed = selectedCover !== null && brokenCoverId === selectedCover.id;
   const usingCustomCover = selectedCover !== null && !coverFailed;

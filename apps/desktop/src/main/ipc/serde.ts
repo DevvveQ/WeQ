@@ -31,12 +31,14 @@ import {
   decodeMsgDressWire,
   inferOfflineClientClusterFromBlob,
   withFlashPhotoFlag,
+  type ForwardSenderSanitization,
   type MsgCacheRecord,
   type SetEmojiItem,
 } from '@weq/codec';
 import {
   toRenderElements,
   type FormattedOnlineStatus,
+  type ForwardSupplementMeta,
   type RenderC2cMsg,
   type RenderGroupMsg,
   type RecallInfo,
@@ -353,6 +355,10 @@ export interface ChatMsgWire {
   deletedKind?: 'weq' | 'qq';
   /** Drives the in-chat 撤回 tag and the 撤回列表 panel. */
   recall?: RecallInfo;
+  /** 来自 WeQ 自有辅助库合并转发手动补全层的只读投影标记（零污染 QQ 原库）。 */
+  forwardSupplement?: ForwardSupplementMeta;
+  /** 补全消息（脱敏/外源快照）无法查本地资料时的回退展示名。 */
+  senderName?: string;
   /**
    * Per-message decoration from column 40801: bubbleId / fontId / widgetId.
    * All three are itemIds (0 = not set). Omitted entirely when the column is
@@ -482,6 +488,8 @@ export function c2cMsgToWire(m: RenderC2cMsg): ChatMsgWire {
       : {}),
     deletedKind: m.deletedKind,
     recall: m.recall,
+    ...(m.forwardSupplement ? { forwardSupplement: m.forwardSupplement } : {}),
+    ...(m.forwardSupplement && m.senderName ? { senderName: m.senderName } : {}),
     decoration: m.decoration,
     ...(m.offlineDeviceCluster ? { offlineDeviceCluster: m.offlineDeviceCluster } : {}),
     ...(m.sendType !== undefined ? { sendType: m.sendType.toString() } : {}),
@@ -505,6 +513,8 @@ export function groupMsgToWire(m: RenderGroupMsg): ChatMsgWire {
     setEmojiList: m.setEmojiList,
     deletedKind: m.deletedKind,
     recall: m.recall,
+    ...(m.forwardSupplement ? { forwardSupplement: m.forwardSupplement } : {}),
+    ...(m.forwardSupplement && m.senderName ? { senderName: m.senderName } : {}),
     decoration: m.decoration,
     ...(m.offlineDeviceCluster ? { offlineDeviceCluster: m.offlineDeviceCluster } : {}),
     ...(m.sendType !== undefined ? { sendType: m.sendType.toString() } : {}),
@@ -1011,7 +1021,11 @@ export function onlineStatusToWire(status: FormattedOnlineStatus): OnlineStatusW
  * passed through {@link sanitize} so bigints / bytes survive IPC.
  */
 export function forwardRecordToWire(
-  record: MsgCacheRecord,
+  record: MsgCacheRecord & {
+    recordIdentity?: string;
+    senderSanitization?: ForwardSenderSanitization;
+    senderAvatarKey?: string;
+  },
   fallbackScope: 'c2c' | 'group' = 'c2c',
 ): unknown {
   const scope = record.chatType === 2 ? 'group' : record.chatType === 1 ? 'c2c' : fallbackScope;
@@ -1040,6 +1054,7 @@ export function forwardRecordToWire(
   } = record as unknown as Record<string, unknown>;
   const carrier = sanitizeWireValue(rest) as Record<string, unknown>;
   if (record.senderUin !== undefined) carrier.senderUin = String(record.senderUin);
+  if (record.targetUin !== undefined) carrier.targetUin = String(record.targetUin);
   if (record.flag40005) carrier.clientSeq = String(record.flag40005);
   if (typeof record.msgSubType === 'number') carrier.msgSubType = record.msgSubType;
   if (record.sendType !== undefined) carrier.sendType = record.sendType.toString();
@@ -1062,7 +1077,7 @@ export function forwardRecordToWire(
       : null;
   return {
     ...carrier,
-    recordIdentity: forwardCacheIdentity(record),
+    recordIdentity: record.recordIdentity ?? forwardCacheIdentity(record),
     elements,
     subMsgs,
     ...(decoration ? { decoration } : {}),

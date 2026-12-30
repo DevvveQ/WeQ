@@ -64,11 +64,13 @@ export function ProfileExtraDialog({
   view,
   onClose,
   anchor,
+  anchorPlacement = 'side',
 }: {
   uin: string;
   view: ProfileExtraView;
   onClose: () => void;
   anchor?: HTMLElement | null;
+  anchorPlacement?: 'above' | 'below' | 'side';
 }) {
   const id = useId();
   const title = {
@@ -85,7 +87,8 @@ export function ProfileExtraDialog({
       className={`weq-extras-dialog${view === 'signatures' ? ' weq-signature-history-dialog' : ''}`}
       presentation={view === 'signatures' || view === 'education' ? 'popover' : 'modal'}
       anchor={anchor}
-      anchorPlacement="side"
+      anchorPlacement={anchorPlacement}
+      fitAnchorHeight={anchorPlacement === 'below'}
     >
       <header className="weq-extras-header">
         <h2 id={id}>{title}</h2>

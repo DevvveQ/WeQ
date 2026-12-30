@@ -24,6 +24,7 @@ import { bigintReplacer } from './serialize';
 import {
   avatarUrlForUin,
   fallbackSender,
+  isSyntheticForwardSenderKey,
   withRecordedSenderName,
   iterateConv,
   resolveC2cSenders,
@@ -31,7 +32,7 @@ import {
   type ResolvedSender,
   type SenderResolveDeps,
 } from './sender_resolve';
-import type { MsgDecoration } from '@weq/codec';
+import { isPlaceholderForwardSender, type MsgDecoration } from '@weq/codec';
 import type {
   ConvKind,
   ExportedMessage,
@@ -82,24 +83,38 @@ export interface JsonExportedMessage extends ExportedMessage {
 }
 
 function toMember(uid: string, s: ResolvedSender): JsonExportedMember {
+  const safeUid =
+    isSyntheticForwardSenderKey(uid) || isPlaceholderForwardSender(uid, s.platformId) ? '' : uid;
+  const platformId =
+    isSyntheticForwardSenderKey(s.platformId) ||
+    isPlaceholderForwardSender(s.platformId, s.platformId)
+      ? ''
+      : s.platformId;
   return {
-    uid,
-    platformId: s.platformId,
+    uid: safeUid,
+    platformId,
     accountName: s.accountName,
     ...(s.groupNickname ? { groupNickname: s.groupNickname } : {}),
     ...(s.role ? { role: s.role } : {}),
-    // 频道私聊先走注入的公开头像覆盖；否则只有真实 uin 才有可用的 qlogo CDN。
+    // 频道私聊先走注入的公开头像覆盖；否则只有真实非占位 uin 才有可用的 qlogo CDN。
     ...(s.avatar
       ? { avatar: s.avatar }
-      : /^\d+$/.test(s.platformId)
-        ? { avatar: avatarUrlForUin(s.platformId) }
+      : /^\d+$/.test(platformId) && !isPlaceholderForwardSender(undefined, platformId)
+        ? { avatar: avatarUrlForUin(platformId) }
         : {}),
   };
 }
 
 function toJsonMessage(m: ExportedMessage, sender: ResolvedSender): JsonExportedMessage {
+  const safeSenderUid =
+    isSyntheticForwardSenderKey(m.senderUid) || isPlaceholderForwardSender(m.senderUid, m.senderUin)
+      ? ''
+      : m.senderUid;
+  const safeSenderUin = isPlaceholderForwardSender(m.senderUid, m.senderUin) ? '' : m.senderUin;
   return {
     ...m,
+    senderUid: safeSenderUid,
+    senderUin: safeSenderUin,
     senderName: sender.accountName,
     ...(sender.groupNickname ? { groupNickname: sender.groupNickname } : {}),
     ...(sender.role ? { role: sender.role } : {}),
@@ -168,7 +183,12 @@ export async function exportJsonConversation(
         const exported = toExportedMessage(raw, opts.useRecordedSenderName);
         const dec = exported.forwardSource ? undefined : opts.dressLookup?.(exported.msgId);
         if (dec) exported.decoration = dec;
-        opts.collectSenders?.add(exported.senderUin);
+        if (
+          exported.senderUin &&
+          exported.senderUin !== '0' &&
+          !isPlaceholderForwardSender(exported.senderUid, exported.senderUin)
+        )
+          opts.collectSenders?.add(exported.senderUin);
         if (opts.collectFaces) collectFaceIds(exported.elements, opts.collectFaces);
         await expandForwards(msgs, opts.kind, exported);
         audit.observe(exported.elements);
@@ -195,7 +215,12 @@ export async function exportJsonConversation(
         const exported = toExportedMessage(raw, opts.useRecordedSenderName);
         const dec = exported.forwardSource ? undefined : opts.dressLookup?.(exported.msgId);
         if (dec) exported.decoration = dec;
-        opts.collectSenders?.add(exported.senderUin);
+        if (
+          exported.senderUin &&
+          exported.senderUin !== '0' &&
+          !isPlaceholderForwardSender(exported.senderUid, exported.senderUin)
+        )
+          opts.collectSenders?.add(exported.senderUin);
         if (opts.collectFaces) collectFaceIds(exported.elements, opts.collectFaces);
         await expandForwards(msgs, opts.kind, exported);
         audit.observe(exported.elements);

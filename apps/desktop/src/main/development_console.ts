@@ -46,6 +46,12 @@ function benignSystemInputDiagnostic(message: string): boolean {
 // QQ wrapper.node 直接链接的 ScreenCaptureAgent 在 dlopen 时打印加载提示；仅收起完整原文，DEBUG 保留。
 const benignScreenCaptureDiagnostic = '[ScreenCaptureAgent] framework loaded';
 
+// macOS Metal 首次连 MTLCompilerService 编译着色器时，GPU 子进程受 Chromium gpu.sb 沙盒限制，
+// 会对不存在的 Electron Helper.app/Contents/Resources 签发扩展令牌失败；随后着色器仍从源码正常编译。
+// 仅收起该确切路径与 EPERM，其他路径或错误码保留为 ERROR；DEBUG 保留。
+const benignMetalHelperSandboxDiagnostic =
+  /^sandbox_extension_issue_file failed for \/[^\r\n]+\/Electron\.app\/Contents\/Frameworks\/Electron Helper\.app\/Contents\/Resources: 1 \(Operation not permitted\)$/;
+
 const pluginTimingPattern =
   /\[PLUGIN_TIMINGS\] JavaScript callbacks ran for ([\d.]+s) of this ([\d.]+s) build \(([^)]+)\)\./;
 
@@ -111,9 +117,13 @@ export function createDevelopmentOutput(
       sink(`${color ? line : text}\n`);
       return;
     }
-    const system = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+ (\S+)\[\d+:\d+\] (.*)$/.exec(text);
-    const benignInput = Boolean(system && benignSystemInputDiagnostic(system[2]!));
-    const benignFramework = (system ? system[2] : text) === benignScreenCaptureDiagnostic;
+    const system =
+      /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+ (\S(?:[^[\]]*\S)?)\[\d+:\d+\] (.*)$/.exec(text);
+    const systemBody = system ? system[2]! : text;
+    const benignInput = Boolean(system && benignSystemInputDiagnostic(systemBody));
+    const benignFramework =
+      systemBody === benignScreenCaptureDiagnostic ||
+      benignMetalHelperSandboxDiagnostic.test(systemBody);
     if (!debug && (benignInput || benignFramework)) return;
     const vite = /^\s*(?:\d{1,2}:\d{2}:\d{2}(?:\s*[AP]M)?\s+)?\[vite\]\s*(.*)$/.exec(text);
     const chromium = /^\[\d+:(?:\d+:)?\d{4}\/\d{6}\.\d+:(INFO|WARNING|ERROR|FATAL):[^\]]+\] /.exec(

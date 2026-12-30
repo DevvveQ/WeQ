@@ -987,7 +987,7 @@ export async function* iterateSalvageWindows(o: SalvageWindowOptions): AsyncGene
  * 分块扫描的可选附件：已知坏区间与跳过回调。
  *
  * 两者成对出现的原因很直接：`hints` 是"上次已知的坏"，`onSkipped` 是"这次新发现的坏"，
- * 而上层通常只做一件事 —— 把 `onSkipped` 收到的区间攒下来，下次当作 `hints` 回填。
+ * 上层通常只需把 `onSkipped` 收到的区间攒下来，下次当作 `hints` 回填。
  */
 export interface SalvageWindowExtras {
   /** 已知坏区间（上次扫描的 `skipped` 原样回填即可）。 */

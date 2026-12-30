@@ -136,7 +136,7 @@ export function observeRemoteWindowLayout(doc: Document): () => void {
     // 直接按其自身基准宽度解析，避免角部占位随窗口宽度等比拉扯后回弹。
     const corners = windowCornerRects(
       nativeChrome?.layout ?? win.weqRemoteWindowLayout,
-      nativeChrome ? nativeChrome.layout.width : viewport?.width || doc.documentElement.clientWidth,
+      nativeChrome?.layout?.width ?? (viewport?.width || doc.documentElement.clientWidth),
     ).map((rect) => ({
       left: rect.left + (viewport?.offsetLeft || 0),
       right: rect.right + (viewport?.offsetLeft || 0),

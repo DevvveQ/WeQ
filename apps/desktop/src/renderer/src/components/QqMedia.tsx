@@ -13,6 +13,7 @@ import { formatBytes as formatSize } from '../lib/format';
 import {
   useEffect,
   useContext,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -72,6 +73,8 @@ import { WebAvatarScope } from '../hooks/useAvatarImage';
 import { sharedAccountScope } from '../lib/remoteCacheBridge';
 import { MessageTextResult } from './MessageTextResult';
 import { MessageExpansion, MessageLayoutChange } from './MessageExpansion';
+import { MessageSideVoiceActionContext } from './MessageProvenance.shared';
+import { usePreferenceValue } from '../lib/clientPreferences';
 import { useTabActive } from './RetainedTabs.shared';
 import { mediaRetryUrl } from '../lib/mediaRetryUrl';
 import { useTransferProgress } from '../lib/transferActivity';
@@ -1384,6 +1387,7 @@ export function QqVoice({
   mediaMsgId = '',
   conv = '',
   fwd,
+  useMessageSideSlot = false,
 }: {
   data: Data;
   sendTimeMs: number;
@@ -1391,6 +1395,7 @@ export function QqVoice({
   mediaMsgId?: string;
   conv?: string;
   fwd?: ForwardRef;
+  useMessageSideSlot?: boolean;
 }) {
   const name = str(data, 'fileName');
   const token = str(data, 'fileToken');
@@ -1543,11 +1548,46 @@ export function QqVoice({
   // wave area also clips as a hard safety net; see .qq-media-voice-wave).
   const barCount = Math.max(12, Math.min(28, 8 + Math.round(seconds)));
   const bars = sampleBars(waveform, barCount);
+  const buttonMode = usePreferenceValue('voiceTranscribeButtonMode');
+  const registerSideAction = useContext(MessageSideVoiceActionContext);
+  const useBubbleSideSlot = Boolean(useMessageSideSlot && registerSideAction);
   const shownTranscript = (result?.success ? (result.text ?? '') : null) ?? storedTranscript;
   const hasResult = shownTranscript !== null || transcribeError !== null;
-  const showResult = hasResult && !transcribe.collapsed;
-  const canExpand = transcribe.collapsed && hasResult;
-  const transcribeLabel = canExpand ? '展开文字' : transcribeError ? '重试转文字' : '转文字';
+  const showBusy = transcribe.busy;
+  const showResult = !showBusy && hasResult && !transcribe.collapsed;
+  const showExpansion = showBusy || showResult;
+  const canExpand = !showBusy && transcribe.collapsed && hasResult;
+  const canShowSideButton =
+    !showBusy && buttonMode !== 'off' && (canExpand || (canTranscribe && !hasResult));
+  const transcribeLabel = canExpand ? '展开文字' : '转文字';
+  const transcribeTitle = canExpand ? '展开转文字结果' : '转文字';
+  const activateTranscribeRef = useRef<() => void>(() => undefined);
+  activateTranscribeRef.current = () => {
+    if (canExpand) transcribe.setCollapsed(false);
+    else transcribe.run();
+  };
+
+  useLayoutEffect(() => {
+    if (!useBubbleSideSlot || !registerSideAction) return;
+    if (!canShowSideButton) {
+      registerSideAction(null);
+      return;
+    }
+    registerSideAction({
+      mode: buttonMode,
+      label: transcribeLabel,
+      title: transcribeTitle,
+      onActivate: () => activateTranscribeRef.current(),
+    });
+    return () => registerSideAction(null);
+  }, [
+    useBubbleSideSlot,
+    registerSideAction,
+    canShowSideButton,
+    buttonMode,
+    transcribeLabel,
+    transcribeTitle,
+  ]);
 
   return (
     <div className="qq-voice-wrap" ref={wrapRef}>
@@ -1557,7 +1597,8 @@ export function QqVoice({
           ['.qq-media-play-error', playError],
           [
             '.qq-voice-wrap > .weq-message-expansion',
-            showResult,
+            showExpansion,
+            showBusy,
             showResult && shownTranscript,
             showResult && transcribeError,
             showResult && result,
@@ -1602,25 +1643,22 @@ export function QqVoice({
             </span>
           ) : null}
         </button>
-        {canExpand || (canTranscribe && (shownTranscript === null || transcribeError)) ? (
+        {!useBubbleSideSlot && canShowSideButton ? (
           <button
             type="button"
-            className="qq-voice-transcribe-btn"
-            title={transcribe.busy ? '取消语音转写' : canExpand ? '展开转文字结果' : '转文字'}
-            aria-label={transcribe.busy ? '取消语音转写' : canExpand ? '展开转文字结果' : '转文字'}
+            className={cn(
+              'qq-voice-transcribe-btn',
+              buttonMode === 'hover' ? 'is-hover-only' : 'is-always',
+            )}
+            title={transcribeTitle}
+            aria-label={transcribeTitle}
             onClick={(event) => {
               event.stopPropagation();
-              if (transcribe.busy) transcribe.cancel();
-              else if (canExpand) transcribe.setCollapsed(false);
-              else transcribe.run();
+              activateTranscribeRef.current();
             }}
           >
-            {transcribe.busy ? (
-              <Loader2 size={13} strokeWidth={2} className="weq-spin" aria-hidden />
-            ) : (
-              <FileText size={13} strokeWidth={2} aria-hidden />
-            )}
-            <span>{transcribe.busy ? '取消' : transcribeLabel}</span>
+            <FileText size={13} strokeWidth={2} aria-hidden />
+            <span>{transcribeLabel}</span>
           </button>
         ) : null}
       </div>
@@ -1632,34 +1670,75 @@ export function QqVoice({
       ) : null}
 
       <MessageExpansion>
-        {showResult ? (
+        {showExpansion ? (
           <MessageTextResult
             label="转文字结果"
-            error={Boolean(transcribeError)}
-            onCollapse={() => transcribe.setCollapsed(true)}
+            className={showBusy ? 'is-busy' : undefined}
+            error={!showBusy && Boolean(transcribeError)}
+            collapseLabel={showBusy ? '取消转写' : '收起'}
+            onCollapse={showBusy ? () => transcribe.cancel() : () => transcribe.setCollapsed(true)}
           >
-            {!transcribeError && (method || emotion || events.length > 0) ? (
-              <div className="qq-voice-tone">
-                {method ? <span className="qq-voice-tone-chip">{method}</span> : null}
-                {emotion ? (
-                  <span className="qq-voice-tone-chip is-emotion">
-                    {emotion.emoji ? `${emotion.emoji} ` : ''}
-                    {emotion.label}
+            {showBusy ? (
+              <div className="qq-voice-result-status" role="status">
+                <Loader2 size={13} strokeWidth={2} className="weq-spin" aria-hidden />
+                <span>正在转文字…</span>
+                <button
+                  type="button"
+                  className="qq-voice-result-action"
+                  title="取消语音转写"
+                  aria-label="取消语音转写"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    transcribe.cancel();
+                  }}
+                >
+                  取消
+                </button>
+              </div>
+            ) : (
+              <>
+                {!transcribeError && (method || emotion || events.length > 0) ? (
+                  <div className="qq-voice-tone">
+                    {method ? <span className="qq-voice-tone-chip">{method}</span> : null}
+                    {emotion ? (
+                      <span className="qq-voice-tone-chip is-emotion">
+                        {emotion.emoji ? `${emotion.emoji} ` : ''}
+                        {emotion.label}
+                      </span>
+                    ) : null}
+                    {events.map((ev) => (
+                      <span key={ev} className="qq-voice-tone-chip">
+                        {ev}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+                {shownTranscript !== null ? (
+                  <span data-privacy-sensitive={Boolean(shownTranscript) || undefined}>
+                    {shownTranscript || '（未识别到内容）'}
                   </span>
                 ) : null}
-                {events.map((ev) => (
-                  <span key={ev} className="qq-voice-tone-chip">
-                    {ev}
-                  </span>
-                ))}
-              </div>
-            ) : null}
-            {shownTranscript !== null ? (
-              <span data-privacy-sensitive={Boolean(shownTranscript) || undefined}>
-                {shownTranscript || '（未识别到内容）'}
-              </span>
-            ) : null}
-            {transcribeError ? <span role="status">{transcribeError}</span> : null}
+                {transcribeError ? (
+                  <div className="qq-voice-result-error" role="status">
+                    <span>{transcribeError}</span>
+                    {canTranscribe ? (
+                      <button
+                        type="button"
+                        className="qq-voice-result-action"
+                        title="重试转文字"
+                        aria-label="重试转文字"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          transcribe.run();
+                        }}
+                      >
+                        重试
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </>
+            )}
           </MessageTextResult>
         ) : null}
       </MessageExpansion>

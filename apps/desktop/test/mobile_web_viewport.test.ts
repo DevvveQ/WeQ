@@ -3,6 +3,10 @@ import {
   handoffMobileKeyboardToPanel,
   observeMobileWebViewport,
 } from '../src/renderer/src/hooks/useMobileWebViewport';
+import {
+  isVisualViewportPinchZoomed,
+  visibleViewport,
+} from '../src/renderer/src/lib/visibleViewport';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -685,5 +689,39 @@ it('原生键盘 start 动画中途切底部面板，保护窗内 focusin/resize
     delete window.weqRemoteKeyboard;
     delete (window as unknown as { webkit?: unknown }).webkit;
     element.remove();
+  }
+});
+
+it('原生 Remote 固定界面缩放不误判为双指放大，仍按键盘与可视视口计算', () => {
+  const viewport = Object.assign(new EventTarget(), {
+    width: 574,
+    height: 1249,
+    offsetLeft: 0,
+    offsetTop: 0,
+    scale: 0.7,
+  });
+  vi.stubGlobal('visualViewport', viewport);
+  vi.stubGlobal('innerWidth', 574);
+  vi.stubGlobal('innerHeight', 1249);
+  window.weqRemotePageZoom = 0.7;
+  window.weqRemoteKeyboard = {
+    phase: 'settle',
+    height: 400,
+    target: 400,
+    durationMs: 0,
+    easing: '',
+    safeBottom: 48.57,
+  };
+  try {
+    expect(isVisualViewportPinchZoomed(window)).toBe(false);
+    const rect = visibleViewport(window);
+    expect(rect.width).toBe(574);
+    expect(rect.height).toBe(849);
+
+    viewport.scale = 1.4;
+    expect(isVisualViewportPinchZoomed(window)).toBe(true);
+  } finally {
+    delete window.weqRemotePageZoom;
+    delete window.weqRemoteKeyboard;
   }
 });

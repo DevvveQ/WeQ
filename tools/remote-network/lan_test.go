@@ -12,11 +12,24 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
+func disableRealMDNSForTest(t *testing.T) {
+	t.Helper()
+	prev := newLANMDNSResponder
+	newLANMDNSResponder = func(context.Context, string, int, []string) *mdnsResponder {
+		return nil
+	}
+	t.Cleanup(func() {
+		newLANMDNSResponder = prev
+	})
+}
+
 func TestLANActuallyNegotiatesHTTP2(t *testing.T) {
+	disableRealMDNSForTest(t)
 	probe, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -139,5 +152,128 @@ func TestLANReportsOccupiedPortError(t *testing.T) {
 	err = runLAN(context.Background(), t.TempDir(), port, http.NotFoundHandler(), func(event) {})
 	if err == nil || !strings.HasPrefix(err.Error(), "lan:端口 ") {
 		t.Fatalf("expected user-facing lan port error, got %v", err)
+	}
+}
+
+func TestLANSkipsMDNSWhenPortZero(t *testing.T) {
+	var called atomic.Int32
+	prev := newLANMDNSResponder
+	newLANMDNSResponder = func(context.Context, string, int, []string) *mdnsResponder {
+		called.Add(1)
+		return nil
+	}
+	t.Cleanup(func() { newLANMDNSResponder = prev })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready := make(chan event, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- runLAN(ctx, t.TempDir(), 0, http.NotFoundHandler(), func(e event) { ready <- e })
+	}()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatal(err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("listener did not start")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("listener did not stop")
+	}
+	if called.Load() != 0 {
+		t.Fatalf("expected port 0 not to start mDNS responder, called %d times", called.Load())
+	}
+}
+
+func TestLANRetriesMDNSStartupAndClosesOnCancel(t *testing.T) {
+	prevStarter := newLANMDNSResponder
+	prevRefresh := lanMDNSRefreshInterval
+	lanMDNSRefreshInterval = 20 * time.Millisecond
+	t.Cleanup(func() {
+		newLANMDNSResponder = prevStarter
+		lanMDNSRefreshInterval = prevRefresh
+	})
+
+	en0 := makeTestMulticastInterface(4, "en0", "192.168.1.20/24")
+	tr := newMockMDNSTransport()
+	started := make(chan struct{}, 1)
+	var attempts atomic.Int32
+	newLANMDNSResponder = func(ctx context.Context, fingerprint string, port int, addresses []string) *mdnsResponder {
+		if attempts.Add(1) == 1 {
+			return nil
+		}
+		cfg, ok := newMDNSServiceConfig(fingerprint, port)
+		if !ok {
+			return nil
+		}
+		r := newMDNSResponder(ctx, cfg, tr, addresses, func() ([]multicastInterface, error) {
+			return []multicastInterface{en0}, nil
+		})
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		return r
+	}
+
+	probe, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := probe.Addr().(*net.TCPAddr).Port
+	_ = probe.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready := make(chan event, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- runLAN(ctx, t.TempDir(), port, http.NotFoundHandler(), func(e event) { ready <- e })
+	}()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatal(err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("listener did not start")
+	}
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected runLAN to retry mDNS startup after initial nil")
+	}
+	tr.waitSentCount(t, 1)
+	tr.drainSent()
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("listener did not stop")
+	}
+
+	goodbyes := tr.drainSent()
+	if len(goodbyes) == 0 {
+		t.Fatal("expected retried responder to send goodbye on runLAN shutdown")
+	}
+	_, ttls, anyFlush := extractARecords(t, goodbyes[len(goodbyes)-1].data)
+	for _, ttl := range ttls {
+		if ttl != 0 {
+			t.Fatalf("expected goodbye TTL=0, got %d", ttl)
+		}
+	}
+	if anyFlush {
+		t.Fatal("expected goodbye without cache-flush bit")
 	}
 }

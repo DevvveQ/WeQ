@@ -5,19 +5,23 @@ import { ConversationActionsMenu } from './ConversationActionsMenu';
 
 export function MessageTextResult({
   label,
+  className,
   error,
+  collapseLabel = '收起',
   onCollapse,
   children,
 }: {
   label: string;
+  className?: string;
   error?: boolean;
+  collapseLabel?: string;
   onCollapse: () => void;
   children: ReactNode;
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   return (
     <div
-      className={cn('qq-message-text-result', error && 'is-error')}
+      className={cn('qq-message-text-result', error && 'is-error', className)}
       role="group"
       aria-label={label}
       tabIndex={0}
@@ -43,7 +47,11 @@ export function MessageTextResult({
           label={`${label}操作`}
           onClose={() => setMenu(null)}
           actions={[
-            { label: '收起', icon: <ChevronsUp size={16} aria-hidden />, action: onCollapse },
+            {
+              label: collapseLabel,
+              icon: <ChevronsUp size={16} aria-hidden />,
+              action: onCollapse,
+            },
           ]}
         />
       ) : null}

@@ -1,4 +1,4 @@
-import type { MessageBotType } from './client_cluster';
+import { systemDeviceFromAppIdKind, type MessageBotType } from './client_cluster';
 
 /**
  * 统一的、可解释的 QQ 机器人来源分类器。
@@ -740,7 +740,12 @@ function collectMessageEvidence(
   }
 
   if (!live3091 && !offlineExt && obs.offlineCluster !== 'bot' && obs.liveCluster !== 'bot') {
-    if (obs.fromAppId === 1016 || obs.sentFromWeq) return;
+    if (
+      obs.fromAppId === 1016 ||
+      obs.sentFromWeq ||
+      systemDeviceFromAppIdKind(obs.fromAppId) !== null
+    )
+      return;
     if (
       (obs.fromAppId === 1001 || obs.fromAppId === 1) &&
       (obs.hasVerifiedHumanBuild || isPositiveInt(obs.fromInstId))

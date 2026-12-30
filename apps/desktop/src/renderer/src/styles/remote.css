@@ -31,6 +31,12 @@
   font-size: 12px;
   color: var(--weq-fg-secondary);
 }
+.weq-set-row-ctrl > .weq-remote-addresses {
+  justify-content: flex-end;
+}
+.weq-remote-address-btn code {
+  color: inherit;
+}
 .weq-remote-key-form {
   display: grid;
   gap: 16px;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ProtoMsg } from '../src/core';
+import { decodeMsgCacheColumn } from '../src/domain/msg/msg_cache';
 import { MsgCache, MsgCacheBody } from '../src/proto/msg/40900';
 
 const cache = new ProtoMsg(MsgCache);
@@ -44,5 +45,50 @@ describe('MsgCache 行级字段', () => {
       new Uint8Array(),
     );
     expect(cache.decode(cache.encode({}))).not.toHaveProperty('proto40722');
+  });
+
+  it('40030 targetUin（含 >2^31 大数）、40090 sendMemberName、40094 peerName 编解码无损', () => {
+    const encoded = cache.encode({
+      targetUin: 3889000123,
+      sendMemberName: '群名片甲',
+      peerName: '测试群',
+    });
+    const decoded = cache.decode(encoded);
+    expect(decoded.targetUin).toBe(3889000123);
+    expect(decoded.sendMemberName).toBe('群名片甲');
+    expect(decoded.peerName).toBe('测试群');
+  });
+
+  it('decodeMsgCacheColumn 递归过滤 sendType=5 附带的 0 字节空壳并保留有效节点与嵌套', () => {
+    const blob = body.encode({
+      msgs: [
+        {},
+        {
+          msgId: 101n,
+          msgType: 2,
+          sendType: 5,
+          sendNick: '本机自发',
+          elements: [{ elementType: 1, textContent: '正文' }],
+          subMsgs: [
+            {},
+            {
+              msgId: 102n,
+              msgType: 2,
+              sendNick: '被引用人',
+              elements: [{ elementType: 1, textContent: '被引用正文' }],
+              subMsgs: [{}],
+            },
+            {},
+          ],
+        },
+        {},
+      ],
+    });
+    const records = decodeMsgCacheColumn(blob);
+    expect(records).toHaveLength(1);
+    expect(records[0]?.msgId).toBe(101n);
+    expect(records[0]?.subMsgs).toHaveLength(1);
+    expect((records[0]?.subMsgs?.[0] as { msgId?: bigint; subMsgs?: unknown[] })?.msgId).toBe(102n);
+    expect((records[0]?.subMsgs?.[0] as { subMsgs?: unknown[] })?.subMsgs).toEqual([]);
   });
 });

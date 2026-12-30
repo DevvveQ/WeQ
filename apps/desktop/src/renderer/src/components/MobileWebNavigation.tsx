@@ -45,6 +45,7 @@ import {
   type AppNavigationTarget,
 } from '../lib/appNavigation';
 import '../styles/mobile-web.css';
+import '../styles/titlebar-search.css';
 
 const switchAccountPath = accountGatewayPath('/_weq/switch-account');
 
@@ -258,6 +259,11 @@ export function MobileWebNavigation({
             )}
           </div>
         </div>
+        <div className="weq-mobile-header-status-group">
+          <DataSaverMenu />
+          {statusIndicators}
+          <RestrictedModeIndicator />
+        </div>
         <TitleBarSearch
           regexSearch={regexSearch}
           onRegexSearch={onRegexSearch}
@@ -267,9 +273,6 @@ export function MobileWebNavigation({
           onSearchDismiss={onSearchDismiss}
           results={searchPanel}
         />
-        <DataSaverMenu />
-        {statusIndicators}
-        <RestrictedModeIndicator />
         <RemoteShellMenuButton />
       </header>
       {moreHost ? createPortal(moreContent, moreHost) : mobile || moreOpen ? moreContent : null}

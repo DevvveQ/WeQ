@@ -263,8 +263,15 @@ export function GroupConversationGraph({
   const didInitViewRef = useRef(false);
   const drawRafRef = useRef(0);
   const hoverRef = useRef<GNode | null>(null);
-  const dragNodeRef = useRef<GNode | null>(null);
-  const panRef = useRef<{ x: number; y: number } | null>(null);
+  const dragNodeRef = useRef<{ pointerId: number; node: GNode } | null>(null);
+  const panRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+  const pointersRef = useRef(new Map<number, { x: number; y: number }>());
+  const pinchRef = useRef<{
+    x: number;
+    y: number;
+    distance: number;
+    view: { scale: number; x: number; y: number };
+  } | null>(null);
   const movedRef = useRef(0);
   const drawRef = useRef(() => {});
   const centerViewRef = useRef(() => {});
@@ -521,21 +528,54 @@ export function GroupConversationGraph({
     drawRef.current();
   }, [privacy]);
 
+  function pointerPair() {
+    const [a, b] = [...pointersRef.current.values()];
+    if (!a || !b) return null;
+    return {
+      x: (a.x + b.x) / 2,
+      y: (a.y + b.y) / 2,
+      distance: Math.hypot(a.x - b.x, a.y - b.y),
+    };
+  }
+
+  function releaseDragNode() {
+    const active = dragNodeRef.current;
+    if (active) {
+      active.node.fx = null;
+      active.node.fy = null;
+      simulationRef.current?.alphaTarget(0);
+    }
+    dragNodeRef.current = null;
+  }
+
   function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (!pointersRef.current.has(e.pointerId) && pointersRef.current.size >= 2) return;
     const rect = wrapRef.current!.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
-    (e.target as Element).setPointerCapture?.(e.pointerId);
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    pointersRef.current.set(e.pointerId, { x: sx, y: sy });
+
+    if (pointersRef.current.size === 2) {
+      releaseDragNode();
+      panRef.current = null;
+      movedRef.current = 999;
+      const pair = pointerPair();
+      if (pair) pinchRef.current = { ...pair, view: { ...viewRef.current } };
+      return;
+    }
+
     movedRef.current = 0;
     const hit = nodeAt(sx, sy);
     if (hit) {
-      dragNodeRef.current = hit;
+      dragNodeRef.current = { pointerId: e.pointerId, node: hit };
       const world = screenToWorld(sx, sy);
       hit.fx = world.x;
       hit.fy = world.y;
       simulationRef.current?.alphaTarget(0.3).restart();
     } else {
-      panRef.current = { x: e.clientX, y: e.clientY };
+      panRef.current = { pointerId: e.pointerId, x: sx, y: sy };
     }
   }
 
@@ -544,22 +584,43 @@ export function GroupConversationGraph({
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
 
-    if (dragNodeRef.current) {
-      movedRef.current += Math.abs(e.movementX) + Math.abs(e.movementY);
-      const world = screenToWorld(sx, sy);
-      dragNodeRef.current.fx = world.x;
-      dragNodeRef.current.fy = world.y;
-      return;
-    }
-    if (panRef.current) {
-      movedRef.current += Math.abs(e.movementX) + Math.abs(e.movementY);
-      viewRef.current.x += e.clientX - panRef.current.x;
-      viewRef.current.y += e.clientY - panRef.current.y;
-      panRef.current = { x: e.clientX, y: e.clientY };
+    const tracked = pointersRef.current.has(e.pointerId);
+    if (tracked) pointersRef.current.set(e.pointerId, { x: sx, y: sy });
+
+    const pinch = pinchRef.current;
+    if (tracked && pinch && pointersRef.current.size >= 2) {
+      const pair = pointerPair();
+      if (!pair) return;
+      if (pinch.distance < 1) {
+        pinchRef.current = { ...pair, view: { ...viewRef.current } };
+        return;
+      }
+      const next = Math.min(Math.max((pinch.view.scale * pair.distance) / pinch.distance, 0.25), 4);
+      const ratio = next / pinch.view.scale;
+      viewRef.current.scale = next;
+      viewRef.current.x = pair.x - (pinch.x - pinch.view.x) * ratio;
+      viewRef.current.y = pair.y - (pinch.y - pinch.view.y) * ratio;
       draw();
       return;
     }
 
+    if (tracked && dragNodeRef.current && dragNodeRef.current.pointerId === e.pointerId) {
+      movedRef.current += Math.abs(e.movementX) + Math.abs(e.movementY);
+      const world = screenToWorld(sx, sy);
+      dragNodeRef.current.node.fx = world.x;
+      dragNodeRef.current.node.fy = world.y;
+      return;
+    }
+    if (tracked && panRef.current && panRef.current.pointerId === e.pointerId) {
+      movedRef.current += Math.hypot(sx - panRef.current.x, sy - panRef.current.y);
+      viewRef.current.x += sx - panRef.current.x;
+      viewRef.current.y += sy - panRef.current.y;
+      panRef.current = { pointerId: e.pointerId, x: sx, y: sy };
+      draw();
+      return;
+    }
+
+    if (e.pointerType === 'touch' || pointersRef.current.size > 0) return;
     const hit = nodeAt(sx, sy);
     if (hit !== hoverRef.current) {
       hoverRef.current = hit;
@@ -573,15 +634,28 @@ export function GroupConversationGraph({
     if (wrapRef.current) wrapRef.current.style.cursor = hit ? 'pointer' : 'grab';
   }
 
-  function endPointer() {
-    const node = dragNodeRef.current;
-    if (node) {
-      node.fx = null;
-      node.fy = null;
-      simulationRef.current?.alphaTarget(0);
+  function endPointer(e?: React.PointerEvent<HTMLDivElement>) {
+    if (e) {
+      if (!pointersRef.current.has(e.pointerId)) return;
+      pointersRef.current.delete(e.pointerId);
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      if (pinchRef.current && pointersRef.current.size === 1) {
+        pinchRef.current = null;
+        const remaining = pointersRef.current.entries().next().value;
+        panRef.current = remaining
+          ? { pointerId: remaining[0], x: remaining[1].x, y: remaining[1].y }
+          : null;
+        return;
+      }
+      if (pointersRef.current.size > 0) return;
+    } else {
+      pointersRef.current.clear();
     }
-    dragNodeRef.current = null;
+    releaseDragNode();
     panRef.current = null;
+    pinchRef.current = null;
   }
 
   function onWheel(e: React.WheelEvent<HTMLDivElement>) {
@@ -603,9 +677,7 @@ export function GroupConversationGraph({
 
   if (report.nodes.length === 0) {
     return (
-      <p className="ga-placeholder">
-        这个群还没聊出成对的对话 —— 要么消息太少，要么基本都是各说各的。
-      </p>
+      <p className="ga-placeholder">这个群暂无成对互动记录，可能消息较少或成员多为各自发言。</p>
     );
   }
 
@@ -617,8 +689,9 @@ export function GroupConversationGraph({
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={endPointer}
-        onPointerLeave={() => {
-          endPointer();
+        onPointerCancel={endPointer}
+        onPointerLeave={(e) => {
+          if (!e.currentTarget.hasPointerCapture?.(e.pointerId)) endPointer(e);
           hoverRef.current = null;
           setHoverNode(null);
         }}

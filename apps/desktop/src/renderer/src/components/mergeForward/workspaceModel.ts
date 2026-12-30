@@ -189,13 +189,18 @@ export function compositionText(draft: MfDraft): string {
         if (segment.t === 'at')
           return segment.all ? '@全体成员' : `@${segment.name || segment.uin || segment.uid}`;
         if (segment.t === 'markdown') return segment.content;
-        if (segment.t === 'reply')
-          return `> ${segment.senderName || ''} ${segment.summary || '引用消息'}\n`;
-        if (segment.t === 'node') return `\n${segment.nickname}\n${text(segment.segs)}\n`;
+        if (segment.t === 'reply') {
+          const sender = segment.senderName?.trim();
+          return `> ${sender ? `${sender} ` : ''}${segment.summary || '引用消息'}\n`;
+        }
+        if (segment.t === 'node')
+          return `\n${segment.nickname.trim() || 'QQ用户'}\n${text(segment.segs)}\n`;
         return `[${segLabel(segment)}]`;
       })
       .join('');
-  return draft.nodes.map((node) => `${node.sender.name}\n${text(node.segs)}`).join('\n\n');
+  return draft.nodes
+    .map((node) => `${node.sender.name.trim() || 'QQ用户'}\n${text(node.segs)}`)
+    .join('\n\n');
 }
 
 export function compositionMessages(draft: MfDraft): Message[] {

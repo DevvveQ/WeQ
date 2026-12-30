@@ -65,8 +65,8 @@ export function ExternalSiteView({
         </button>
         <p className="weq-extsite-hint">
           {autoLogin === false
-            ? '当前账号的 QQ 未在线，无法免登录跳转 —— 新标签里需要自己登录一次。'
-            : '会带上当前账号的登录跳转，在新标签里直接是登录态。'}
+            ? '当前账号的 QQ 未在线，无法免登录跳转，需在新标签页手动登录。'
+            : '将在新标签页自动登录当前账号。'}
         </p>
       </div>
     </div>

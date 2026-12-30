@@ -30,7 +30,11 @@ export function WindowAppearanceCard() {
       <Row
         settingId="windows-style-controls"
         label="使用仿 Windows 窗口按钮"
-        desc={`在右上角使用最小化、最大化和关闭按钮，替代系统窗口按钮；账号选择页保持统一样式。${platform === 'linux' ? '主窗口重新进入账号后生效，独立窗口下次打开时生效。' : '主窗口立即生效，独立窗口下次打开时生效。'}`}
+        desc={
+          platform === 'linux'
+            ? '在右上角使用最小化、最大化和关闭按钮，替代系统窗口按钮；账号选择页与主窗口统一跟随此设置，重新进入账号或重启后生效，独立窗口下次打开时生效。'
+            : '在右上角使用最小化、最大化和关闭按钮，替代系统窗口按钮；账号选择页保持统一样式，主窗口立即生效，独立窗口下次打开时生效。'
+        }
         control={
           <Toggle
             label="使用仿 Windows 窗口按钮"

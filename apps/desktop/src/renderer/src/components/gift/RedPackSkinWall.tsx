@@ -128,7 +128,7 @@ export function RedPackSkinWall(): ReactElement {
             <span>
               {keyword
                 ? '换个关键词试试，或者清空搜索看全部。'
-                : 'resources/redpack/skins.json 不存在或没有条目 —— 运行 pnpm tsx scripts/fetch_red_pack_skins.ts 抓一份。'}
+                : '本地红包封面目录缺失或为空，请检查资源文件。'}
             </span>
           </div>
         ) : (

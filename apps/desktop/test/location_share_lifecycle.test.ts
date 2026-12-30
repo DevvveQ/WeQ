@@ -6,11 +6,13 @@ import { locationShareTargetOf } from '@renderer/lib/conversationIdentity';
 import { createTemplateDemoData } from './support/templateDemoData';
 
 const start = vi.hoisted(() => vi.fn());
+const stop = vi.hoisted(() => vi.fn());
 const report = vi.hoisted(() => vi.fn());
 const query = vi.hoisted(() => vi.fn());
 vi.mock('@renderer/trpc/client', () => ({
   client: {
     account: {
+      locationShareStop: { mutate: stop },
       locationShareStart: { mutate: start },
       locationShareReport: { mutate: report },
       locationShareQuery: { query },
@@ -36,6 +38,7 @@ it('房间等待期间目标变成临时会话，迟到成功不能发卡或启�
   const host = document.createElement('div');
   const root = createRoot(host);
   const sendCard = vi.fn();
+  stop.mockResolvedValue({ ok: true });
   const source = createTemplateDemoData().conversations.find((row) => row.type === 'direct')!;
   const direct = {
     ...source,
@@ -89,6 +92,7 @@ it('房间等待期间目标变成临时会话，迟到成功不能发卡或启�
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3000);
     });
+    expect(stop).toHaveBeenCalledTimes(1);
     expect(sendCard).not.toHaveBeenCalled();
     expect(report).not.toHaveBeenCalled();
     expect(query).not.toHaveBeenCalled();
@@ -118,9 +122,73 @@ it('房间等待期间目标变成临时会话，迟到成功不能发卡或启�
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3000);
     });
+    expect(stop).toHaveBeenCalledTimes(2);
     expect(report).toHaveBeenCalledTimes(1);
     expect(query).toHaveBeenCalledTimes(1);
   } finally {
     act(() => root.unmount());
   }
+});
+
+it('主动加入不补卡，推送刷新、限流退避和定时查询各自只发送一次，停止后不再请求', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const onSendCard = vi.fn();
+  start.mockResolvedValue({ ok: true });
+  stop.mockResolvedValue({ ok: true });
+  report.mockResolvedValue({ ok: true, interval: 2 });
+  query.mockResolvedValue({ ok: true, status: 1, members: [], interval: 5 });
+  const render = (operation: 1 | 2) =>
+    root.render(
+      h(LocationSharePanel, {
+        scene: 'group',
+        peer: 70001,
+        selfUin: 10001,
+        selfName: '我',
+        conversationName: '群',
+        onSendCard,
+        event: {
+          scene: 'group',
+          peer: 70001,
+          operatorUin: 20002,
+          operation,
+          timestampMs: Date.now(),
+        },
+      }),
+    );
+  const advance = async (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  try {
+    act(() => render(1));
+    expect(start).not.toHaveBeenCalled();
+    await act(async () => host.querySelector<HTMLButtonElement>('.lbs-idle .lbs-back')!.click());
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ join: true }));
+    expect(onSendCard).not.toHaveBeenCalled();
+    await advance(1500);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenLastCalledWith(expect.objectContaining({ mode: 1 }));
+    query.mockResolvedValueOnce({ ok: false, code: 10102 });
+    act(() => render(2));
+    await advance(100);
+    expect(query).toHaveBeenCalledTimes(2);
+    await advance(4900);
+    expect(query).toHaveBeenCalledTimes(2);
+    await advance(100);
+    expect(query).toHaveBeenLastCalledWith(expect.objectContaining({ mode: 0 }));
+    expect(report).toHaveBeenCalledTimes(4);
+    await act(async () => host.querySelector<HTMLButtonElement>('.lbs-stop')!.click());
+    await advance(10000);
+    expect(query).toHaveBeenCalledTimes(3);
+    expect(report).toHaveBeenCalledTimes(4);
+  } finally {
+    act(() => root.unmount());
+  }
+  expect(stop).toHaveBeenCalledTimes(1);
+  expect(stop).toHaveBeenCalledWith(
+    expect.objectContaining({ scene: 'group', peer: 70001, selfUin: 10001 }),
+  );
 });

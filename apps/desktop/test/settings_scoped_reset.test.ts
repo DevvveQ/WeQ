@@ -307,7 +307,7 @@ describe('设置预设', () => {
     });
     expect(await api.presetMatch()).toBeNull();
     const friendlyPreview = await api.previewPreset('friendly');
-    expect(friendlyPreview.items).toHaveLength(101);
+    expect(friendlyPreview.items).toHaveLength(102);
     expect(
       friendlyPreview.items.some((item) => item.id === 'message-content:animateInlineFaces'),
     ).toBe(false);
@@ -335,6 +335,17 @@ describe('设置预设', () => {
       { label: '当前', text: '仅未发送' },
       { label: '应用后', text: '不显示' },
     ]);
+    expect(
+      describeSettingsReset(
+        friendlyPreview.items.find(
+          (item) => item.id === 'message-content:voiceTranscribeButtonMode',
+        )!,
+        '应用后',
+      ),
+    ).toEqual([
+      { label: '当前', text: '悬停显示' },
+      { label: '应用后', text: '关闭' },
+    ]);
     expect(config.getSetting('startupPage')).toBe('home');
     await api.applyPreset({ preset: 'friendly', revision: friendlyPreview.revision });
     expect(await api.presetMatch()).toBe('friendly');
@@ -350,6 +361,7 @@ describe('设置预设', () => {
       stickyMessageAvatar: false,
       showReactionEvents: false,
       showInputStatusEvents: 'off',
+      voiceTranscribeButtonMode: 'off',
       multiImageLayout: 'sequence',
       collapseLongMessages: false,
       stickerClickModeWide: 'insert',
@@ -369,7 +381,7 @@ describe('设置预设', () => {
     });
 
     const { items, revision } = await api.previewPreset('geek');
-    expect(items).toHaveLength(102);
+    expect(items).toHaveLength(103);
     for (const item of items) {
       const lines = describeSettingsReset(item, '应用后');
       expect(lines.length, item.id).toBeGreaterThan(0);
@@ -401,6 +413,7 @@ describe('设置预设', () => {
       collapseConsecutiveGrayTips: true,
       showReactionEvents: true,
       showInputStatusEvents: 'unsent',
+      voiceTranscribeButtonMode: 'hover',
       multiImageLayout: 'grid',
       collapseLongMessages: true,
       sendBareReply: true,

@@ -23,7 +23,7 @@ import { getDefaultClientIdentity } from '@weqbot/protocol';
  * URL 里的时间戳每个表情不同（多数 1712825561，但 148/55 是 1719222678，443 更
  * 走 `test/sysemoji/v2/` 另一条路径），**必须从库里读，不能拼**。
  *
- * 库读不到时退到 `sys_emoji_fallback.ts` 的硬编码表。这不是可选的锦上添花：实测
+ * 库读不到时退到 `sys_emoji_fallback.ts` 的硬编码表。这条回退必需：实测
  * 存在 `base_sys_emoji_table` **表在但 0 行**的环境（QQ 从没在该机器上同步过内置
  * 表情），此时 QQ 的资源目录同样是空的 —— 两头皆空，没有兜底就一个表情都渲染不出。
  */

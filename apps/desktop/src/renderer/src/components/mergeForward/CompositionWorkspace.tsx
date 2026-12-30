@@ -7,6 +7,7 @@ import { useTabPanelMotion } from '../../hooks/useTabPanelMotion';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   Copy,
   Download,
   FilePlus2,
@@ -15,6 +16,7 @@ import {
   ListPlus,
   RefreshCw,
   Share2,
+  ShieldCheck,
   Trash2,
   X,
   ExternalLink,
@@ -68,6 +70,15 @@ import {
 } from './model';
 import type { MfPerson } from './SenderPicker';
 import {
+  anonymizeForwardDraft,
+  anonymizeModeLabel,
+  type ForwardAnonymizeMode,
+  type ForwardAnonymizeOptions,
+} from './anonymize';
+import { expandExternalCardsInDraft, hydrateForwardCardMedia } from './expandExternalCards';
+import { ForwardAnonymizeBar } from './ForwardAnonymizeBar';
+import type { ForwardRecordWire } from '../../state/forwardWindow';
+import {
   appendCompositionNodes,
   compositionMessages,
   compositionText,
@@ -86,6 +97,8 @@ type ArchiveKind = 'material' | 'history';
 interface SendRequest {
   draft: MfDraft;
   mode: 'merged' | 'sequential';
+  anonymizeMode?: ForwardAnonymizeMode;
+  unexpandedCardCount?: number;
 }
 
 export function CompositionWorkspace(props: Parameters<typeof CompositionWorkspaceBody>[0]) {
@@ -183,9 +196,47 @@ function CompositionWorkspaceBody({
     { enabled: visible && Boolean(binding), refetchOnWindowFocus: false },
   );
   const [draft, setDraft] = useState<MfDraft>(createEmptyDraft);
+  const [anonDraftId, setAnonDraftId] = useState<string | null>(null);
+  const [anonOptions, setAnonOptions] = useState<ForwardAnonymizeOptions>({ mode: 'alias' });
+  const [expandedAnon, setExpandedAnon] = useState<{ source: MfDraft; draft: MfDraft } | null>(
+    null,
+  );
+  const [expandingCards, setExpandingCards] = useState(false);
+  const [expandFeedback, setExpandFeedback] = useState<string | null>(null);
+  const expandTokenRef = useRef(0);
   const [progress, setProgress] = useState<MfDraft | null>(null);
   const progressRef = useRef<MfDraft | null>(null);
   const working = progress ?? draft;
+  const anonActive = anonDraftId === draft.id;
+  const anonBaseDraft =
+    expandedAnon && expandedAnon.source === working ? expandedAnon.draft : working;
+  const anonymized = useMemo(
+    () => (anonActive ? anonymizeForwardDraft(anonBaseDraft, anonOptions) : null),
+    [anonActive, anonBaseDraft, anonOptions],
+  );
+  const displayDraft = anonymized ? anonymized.draft : working;
+  const unexpandedCardCount =
+    anonymized?.warnings.find((w) => w.kind === 'external-card')?.count ?? 0;
+  const exitAnonymize = useCallback(() => {
+    expandTokenRef.current += 1;
+    setExpandingCards(false);
+    setExpandedAnon(null);
+    setExpandFeedback(null);
+    setAnonDraftId(null);
+  }, []);
+  useEffect(() => {
+    if (!anonActive || !visible) {
+      expandTokenRef.current += 1;
+      setExpandingCards(false);
+      setExpandedAnon(null);
+      setExpandFeedback(null);
+      return;
+    }
+    return () => {
+      expandTokenRef.current += 1;
+      setExpandingCards(false);
+    };
+  }, [anonActive, visible, working]);
   const latestWorking = useRef(working);
   latestWorking.current = working;
   const sharedVersions = useRef(new Map<string, string | null>());
@@ -240,6 +291,13 @@ function CompositionWorkspaceBody({
   const disposing = useRef(false);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
+  const confirmingUnexpandedRef = useRef(false);
+  useEffect(() => {
+    if (!visible && confirmingUnexpandedRef.current) {
+      confirmingUnexpandedRef.current = false;
+      useDialog.getState().close();
+    }
+  }, [visible]);
   const pushToast = useToast((state) => state.push);
   const onProgress = useCallback((value: MfDraft | null) => {
     if (value || progressRef.current) {
@@ -407,10 +465,27 @@ function CompositionWorkspaceBody({
       setBusy(false);
     }
   };
-  const archive = async (value = working) => {
+  const confirmUnexpandedCards = async (count: number, actionLabel: string): Promise<boolean> => {
+    if (count <= 0) return true;
+    confirmingUnexpandedRef.current = true;
+    try {
+      const ok = await useDialog
+        .getState()
+        .confirm(
+          '存在未展开的嵌套聊天记录',
+          `当前仍有 ${count} 条嵌套聊天记录未展开，直接${actionLabel}会保留其中的真实昵称和账号。建议先返回点「展开嵌套记录」。`,
+          { okLabel: '仍然继续', cancelLabel: '返回处理', ownerDocument },
+        );
+      return ok && visibleRef.current && !popup?.closed;
+    } finally {
+      confirmingUnexpandedRef.current = false;
+    }
+  };
+  const archive = async (value = working, unexpanded = 0) => {
     if (!binding) throw new Error('正在核对合成窗口账号');
     if (!value.nodes.some((node) => node.segs.some(segHasContent)))
       throw new Error('没有可保存的消息内容');
+    if (!(await confirmUnexpandedCards(unexpanded, '保存'))) return null;
     const result = await client.mergeForward.archiveAppend.mutate({
       ...binding,
       kind: 'material',
@@ -444,10 +519,11 @@ function CompositionWorkspaceBody({
       throw new Error('剪贴板不可用');
     setStatus('已复制文本');
   };
-  const download = async (value: MfDraft) => {
+  const download = async (value: MfDraft, unexpanded = 0) => {
     if (!binding || exportingComposition.current) return;
     exportingComposition.current = true;
     try {
+      if (!(await confirmUnexpandedCards(unexpanded, '导出'))) return;
       const snapshot = structuredClone(value);
       const policy = await exportSave.prepareSave(undefined, {
         kind: 'bundle',
@@ -470,14 +546,32 @@ function CompositionWorkspaceBody({
       exportingComposition.current = false;
     }
   };
-  const requestSend = async (value: MfDraft, mode: SendRequest['mode']) => {
+  const requestSend = async (
+    value: MfDraft,
+    mode: SendRequest['mode'],
+    anonMeta?: { mode: ForwardAnonymizeMode; unexpandedCardCount: number },
+  ) => {
     const problem = validateDraft(value);
     if (problem) throw new Error(problem);
-    if (binding && value.id === working.id) await persist(structuredClone(value), binding);
+    const isCurrentDraft = value.id === latestWorking.current.id;
+    if (mode === 'merged' && anonMeta && anonMeta.unexpandedCardCount > 0) {
+      if (!(await confirmUnexpandedCards(anonMeta.unexpandedCardCount, '发送'))) return;
+      if (isCurrentDraft && latestWorking.current.id !== value.id) return;
+    }
+    if (binding && isCurrentDraft && latestWorking.current.id === value.id) {
+      if (!anonMeta) await persist(structuredClone(value), binding);
+      else if (dirtyRef.current) await persist(structuredClone(latestWorking.current), binding);
+    }
     const snapshot = structuredClone(value);
     setSelected(new Set());
     accepted.current.clear();
-    setSend({ draft: snapshot, mode });
+    setSend({
+      draft: snapshot,
+      mode,
+      ...(anonMeta
+        ? { anonymizeMode: anonMeta.mode, unexpandedCardCount: anonMeta.unexpandedCardCount }
+        : {}),
+    });
   };
   const sendMerged = async () => {
     if (!send || !binding) return;
@@ -959,7 +1053,7 @@ function CompositionWorkspaceBody({
                     data.kind !== kind
                   )
                     throw new Error('素材来源已变化');
-                  if (busy) throw new Error('当前操作尚未完成');
+                  if (busy || anonActive) throw new Error('当前操作尚未完成');
                   const entry = library.find((item) => item.id === data.id);
                   if (!entry)
                     throw new Error(
@@ -979,43 +1073,164 @@ function CompositionWorkspaceBody({
               <input
                 className="weq-composition-title"
                 aria-label="聊天记录标题"
-                placeholder={draftTitle(draft.nodes)}
-                value={draft.title}
-                disabled={busy}
-                title={busy ? '正在处理当前操作，请稍后' : '修改聊天记录标题'}
+                placeholder={draftTitle(anonymized ? anonymized.draft.nodes : draft.nodes)}
+                value={anonymized ? anonymized.draft.title : draft.title}
+                disabled={busy || anonActive}
+                title={
+                  busy
+                    ? '正在处理当前操作，请稍后'
+                    : anonActive
+                      ? '脱敏预览中，还原后可修改标题'
+                      : '修改聊天记录标题'
+                }
                 onChange={(event) => change({ ...draft, title: event.target.value })}
               />
+              {anonymized ? (
+                <ForwardAnonymizeBar
+                  options={anonOptions}
+                  warnings={anonymized.warnings}
+                  textNameMatchCount={anonymized.textNameMatchCount}
+                  onChangeOptions={setAnonOptions}
+                  onRestore={exitAnonymize}
+                  expandingCards={expandingCards}
+                  expandDisabled={busy}
+                  expandFeedback={expandFeedback}
+                  onExpandExternalCards={() => {
+                    if (expandingCards || busy) return;
+                    const token = ++expandTokenRef.current;
+                    const sourceSnapshot = working;
+                    const baseSnapshot = anonBaseDraft;
+                    setExpandingCards(true);
+                    setExpandFeedback(null);
+                    void expandExternalCardsInDraft(baseSnapshot, {
+                      loadRecords: async ({ resId, sourceMsgId }) =>
+                        (await client.account.getForwardMessages.query({
+                          msgId: sourceMsgId || 'forward-card',
+                          resId,
+                        })) as ForwardRecordWire[],
+                      hydrateMedia: (elements, sendTimeMs) =>
+                        hydrateForwardCardMedia(
+                          (input) => client.account.mediaResource.findLocalFile.query(input),
+                          elements,
+                          sendTimeMs,
+                        ),
+                    })
+                      .then((result) => {
+                        if (
+                          expandTokenRef.current !== token ||
+                          !visibleRef.current ||
+                          latestWorking.current !== sourceSnapshot
+                        )
+                          return;
+                        if (result.expandedCount > 0) {
+                          setExpandedAnon({ source: sourceSnapshot, draft: result.draft });
+                        }
+                        if (result.remainingCount === 0 && result.failures.length === 0) {
+                          setExpandFeedback(null);
+                          pushToast({
+                            tone: 'success',
+                            durationKind: 'success',
+                            title: `已展开 ${result.expandedCount} 条嵌套聊天记录并脱敏`,
+                          });
+                        } else {
+                          const firstReason = result.failures[0]?.reason ?? '未能获取内容';
+                          const unexpandedCount = Math.max(
+                            result.remainingCount,
+                            result.failures.length,
+                          );
+                          const message =
+                            result.expandedCount > 0
+                              ? `已展开 ${result.expandedCount} 条，仍有 ${unexpandedCount} 条嵌套记录未展开：${firstReason}`
+                              : `未能展开嵌套聊天记录：${firstReason}`;
+                          setExpandFeedback(message);
+                          pushToast({ tone: 'warning', title: message });
+                        }
+                      })
+                      .catch((cause) => {
+                        if (
+                          expandTokenRef.current !== token ||
+                          !visibleRef.current ||
+                          latestWorking.current !== sourceSnapshot
+                        )
+                          return;
+                        const message = cause instanceof Error ? cause.message : String(cause);
+                        setExpandFeedback(`展开嵌套聊天记录失败：${message}`);
+                        pushToast({ tone: 'warning', title: `展开嵌套聊天记录失败：${message}` });
+                      })
+                      .finally(() => {
+                        if (expandTokenRef.current === token) setExpandingCards(false);
+                      });
+                  }}
+                />
+              ) : null}
               <div
                 className="weq-composition-canvas"
                 inert={busy}
                 title={busy ? '正在发送，完成后可继续编辑' : undefined}
               >
                 <MergeForwardComposer
-                  key={`${draft.id}:${editorVersion}`}
-                  draft={draft}
+                  key={`${draft.id}:${editorVersion}:${anonActive ? 'anon' : 'edit'}`}
+                  draft={anonymized ? anonymized.draft : draft}
                   onChange={change}
-                  onProgress={onProgress}
+                  onProgress={anonActive ? undefined : onProgress}
                   self={self}
                   senderMode="global"
                   arkContext={arkContext}
-                  dropAt={dropAt}
+                  dropAt={anonActive ? null : dropAt}
+                  readOnly={anonActive}
+                  forceShowTime={anonActive && Boolean(anonOptions.shiftTimestamps)}
                 />
               </div>
               <footer className="weq-composition-actions">
                 <span>
-                  {<span className="weq-number weq-number-inherit">{working.nodes.length}</span>}{' '}
+                  {
+                    <span className="weq-number weq-number-inherit">
+                      {displayDraft.nodes.length}
+                    </span>
+                  }{' '}
                   条，
-                  {dirty ? '未保存' : persisted ? '已保存' : '新记录'}
+                  {anonActive ? '脱敏预览' : dirty ? '未保存' : persisted ? '已保存' : '新记录'}
                 </span>
                 <CompositionButton
                   type="button"
-                  title="保存到素材库"
-                  aria-label="保存到素材库"
-                  disabled={busy || !working.nodes.length}
+                  className="weq-composition-anon-btn"
+                  title={anonActive ? '还原脱敏前内容' : '脱敏预览（不修改已保存原稿）'}
+                  aria-label="一键脱敏当前合成"
+                  aria-pressed={anonActive}
+                  disabled={busy || (!anonActive && !working.nodes.length)}
                   disabledReason={busy ? '正在处理当前操作，请稍后' : '当前合成还没有消息'}
+                  onClick={() => {
+                    if (anonActive) {
+                      exitAnonymize();
+                      return;
+                    }
+                    if (progressRef.current) {
+                      const committed = progressRef.current;
+                      progressRef.current = null;
+                      setProgress(null);
+                      setDraft(committed);
+                    }
+                    setEditorVersion((value) => value + 1);
+                    setAnonDraftId(draft.id);
+                  }}
+                >
+                  <ShieldCheck size={16} /> 脱敏
+                </CompositionButton>
+                <CompositionButton
+                  type="button"
+                  title={anonActive ? '保存脱敏版到素材库' : '保存到素材库'}
+                  aria-label="保存到素材库"
+                  disabled={busy || expandingCards || !displayDraft.nodes.length}
+                  disabledReason={
+                    expandingCards
+                      ? '正在展开嵌套聊天记录'
+                      : busy
+                        ? '正在处理当前操作，请稍后'
+                        : '当前合成还没有消息'
+                  }
                   onClick={() =>
                     void perform(async () => {
-                      await archive();
+                      await archive(displayDraft, anonActive ? unexpandedCardCount : 0);
                     })
                   }
                 >
@@ -1025,17 +1240,25 @@ function CompositionWorkspaceBody({
                   type="button"
                   title="复制文本"
                   aria-label="复制当前合成文本"
-                  disabled={!working.nodes.length}
-                  disabledReason="当前合成还没有消息"
-                  onClick={() => void perform(() => copy(working))}
+                  disabled={expandingCards || !displayDraft.nodes.length}
+                  disabledReason={expandingCards ? '正在展开嵌套聊天记录' : '当前合成还没有消息'}
+                  onClick={() => void perform(() => copy(displayDraft))}
                 >
                   <Copy size={17} />
                 </CompositionButton>
                 <CompositionButton
                   type="button"
-                  title="导出记录与媒体资源包"
+                  title={anonActive ? '导出脱敏记录与媒体资源包' : '导出记录与媒体资源包'}
                   aria-label="导出当前合成资源包"
-                  onClick={() => void download(working)}
+                  disabled={busy || expandingCards || !displayDraft.nodes.length}
+                  disabledReason={
+                    expandingCards
+                      ? '正在展开嵌套聊天记录'
+                      : busy
+                        ? '正在处理当前操作，请稍后'
+                        : '当前合成还没有消息'
+                  }
+                  onClick={() => void download(displayDraft, anonActive ? unexpandedCardCount : 0)}
                 >
                   <Download size={17} />
                 </CompositionButton>
@@ -1043,15 +1266,25 @@ function CompositionWorkspaceBody({
                   type="button"
                   title="逐条发送"
                   aria-label="逐条发送当前合成"
-                  disabled={!sendAvailable || busy || !working.nodes.length}
-                  disabledReason={
-                    busy
-                      ? '正在发送，请稍后'
-                      : !working.nodes.length
-                        ? '当前合成还没有消息'
-                        : '在线能力受限，无法逐条发送消息'
+                  disabled={
+                    !sendAvailable ||
+                    busy ||
+                    expandingCards ||
+                    anonActive ||
+                    !displayDraft.nodes.length
                   }
-                  onClick={() => void perform(() => requestSend(working, 'sequential'))}
+                  disabledReason={
+                    anonActive
+                      ? '脱敏模式请使用合并转发、复制或导出'
+                      : expandingCards
+                        ? '正在展开嵌套聊天记录'
+                        : busy
+                          ? '正在发送，请稍后'
+                          : !displayDraft.nodes.length
+                            ? '当前合成还没有消息'
+                            : '在线能力受限，无法逐条发送消息'
+                  }
+                  onClick={() => void perform(() => requestSend(displayDraft, 'sequential'))}
                 >
                   <Forward size={17} />
                 </CompositionButton>
@@ -1059,15 +1292,25 @@ function CompositionWorkspaceBody({
                   type="button"
                   title="合并转发"
                   aria-label="合并转发当前合成"
-                  disabled={!sendAvailable || busy || !working.nodes.length}
+                  disabled={!sendAvailable || busy || expandingCards || !displayDraft.nodes.length}
                   disabledReason={
-                    busy
-                      ? '正在发送，请稍后'
-                      : !working.nodes.length
-                        ? '当前合成还没有消息'
-                        : '在线能力受限，无法合并转发消息'
+                    expandingCards
+                      ? '正在展开嵌套聊天记录'
+                      : busy
+                        ? '正在发送，请稍后'
+                        : !displayDraft.nodes.length
+                          ? '当前合成还没有消息'
+                          : '在线能力受限，无法合并转发消息'
                   }
-                  onClick={() => void perform(() => requestSend(working, 'merged'))}
+                  onClick={() =>
+                    void perform(() =>
+                      requestSend(
+                        displayDraft,
+                        'merged',
+                        anonActive ? { mode: anonOptions.mode, unexpandedCardCount } : undefined,
+                      ),
+                    )
+                  }
                 >
                   <Share2 size={17} />
                 </CompositionButton>
@@ -1156,7 +1399,19 @@ function CompositionWorkspaceBody({
         <Modal onClose={busy ? undefined : () => setSend(null)} width={480}>
           <section className="weq-composition-send">
             <header>
-              <strong>合并转发</strong>
+              <div className="weq-mf-head-title-row">
+                <strong>合并转发</strong>
+                {send.anonymizeMode ? (
+                  <span className="weq-mf-anon-pill">
+                    <ShieldCheck size={12} /> 脱敏发送 · {anonymizeModeLabel(send.anonymizeMode)}
+                  </span>
+                ) : null}
+                {send.anonymizeMode && (send.unexpandedCardCount ?? 0) > 0 ? (
+                  <span className="weq-mf-anon-pill is-warn">
+                    <AlertTriangle size={12} /> 含未展开嵌套
+                  </span>
+                ) : null}
+              </div>
               <CompositionButton
                 type="button"
                 title="关闭"

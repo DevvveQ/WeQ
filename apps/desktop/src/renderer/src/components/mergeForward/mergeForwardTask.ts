@@ -58,6 +58,7 @@ export async function runMergeForwardTask({
   const rejected: MfTarget[] = [];
   const unconfirmed: MfTarget[] = [];
   const reports: string[] = [];
+  const problemReports: string[] = [];
   let plan = resume?.plan;
   if (!plan && navigator.locks) {
     try {
@@ -110,7 +111,9 @@ export async function runMergeForwardTask({
       }
       if (entry?.state === 'submitting' || entry?.state === 'unconfirmed') {
         unconfirmed.push(target);
-        reports.push(`${target.name}：结果待核对，继续时已跳过`);
+        const line = `${target.name}：结果待核对，继续时已跳过`;
+        reports.push(line);
+        problemReports.push(line);
         continue;
       }
       if (entry?.state === 'skipped' || !isCurrent()) {
@@ -124,7 +127,9 @@ export async function runMergeForwardTask({
           writeForwardPlan(id, plan);
         } catch {
           entry.state = 'pending';
-          reports.push('续作记录暂时无法保存，已停止后续转发。');
+          const line = '续作记录暂时无法保存，已停止后续转发。';
+          reports.push(line);
+          problemReports.push(line);
           break;
         }
       }
@@ -148,9 +153,9 @@ export async function runMergeForwardTask({
         const explicit = error instanceof MergeForwardRejected;
         if (entry) entry.state = explicit ? 'pending' : 'unconfirmed';
         (explicit ? rejected : unconfirmed).push(target);
-        reports.push(
-          `${target.name}：${explicit ? '未发送' : '结果待核对'}，${error instanceof Error ? error.message : String(error)}`,
-        );
+        const line = `${target.name}：${explicit ? '未发送' : '结果待核对'}，${error instanceof Error ? error.message : String(error)}`;
+        reports.push(line);
+        problemReports.push(line);
       }
       localBackgroundTasks.update(id, {
         progress: ((index + 1) / targets.length) * 100,
@@ -172,7 +177,9 @@ export async function runMergeForwardTask({
         try {
           writeForwardPlan(id, plan);
         } catch {
-          reports.push('续作记录暂时无法保存，已停止后续转发。');
+          const line = '续作记录暂时无法保存，已停止后续转发。';
+          reports.push(line);
+          problemReports.push(line);
           break;
         }
       }
@@ -200,10 +207,11 @@ export async function runMergeForwardTask({
             : status === 'cancelled'
               ? '已停止转发'
               : '转发失败';
+  const note = `成功 ${sent.length}，未发送 ${rejected.length + stopped}，待核对 ${unconfirmed.length}`;
   localBackgroundTasks.finish(id, status, {
     statusLabel: label,
     needsConfirmation: unconfirmed.length > 0,
-    note: `成功 ${sent.length}，未发送 ${rejected.length + stopped}，待核对 ${unconfirmed.length}`,
+    note,
     forwardTargets: [...sent, ...unconfirmed],
     details: reports,
   });
@@ -229,12 +237,15 @@ export async function runMergeForwardTask({
       ),
     });
   } else if (status === 'failed' || (canContinue && problem)) {
+    const detail = (problemReports.length > 0 ? problemReports : reports).join('\n');
     toast.push({
       key: toastKey,
       taskId,
       event: 'taskFailure',
       tone: 'warning',
       title: `${label}：${title}`,
+      ...(targets.length > 1 ? { summary: note } : {}),
+      ...(detail ? { detail } : {}),
       source: taskSource,
     });
   } else {
