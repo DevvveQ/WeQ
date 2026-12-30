@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "checkerVersion": "0.1.0",
+  "status": "pending-controlled-release",
+  "compatibility": {
+    "hostApiVersion": 1,
+    "role": "compat",
+    "selfCheckCapability": "compat.selfcheck",
+    "checkSignerRepeat": 3,
+    "requiredSucceeded": 3,
+    "requiredFailures": 0,
+    "nativeRole": "compat",
+    "nativePinRule": "native/pinned.json 指向带 compat 角色的受控正式组件"
+  },
+  "build": {
+    "workflow": ".github/workflows/compat-checker.yml",
+    "entry": "scripts/compat-checker-entry.mjs",
+    "script": "scripts/build-compat-checker.mjs",
+    "signScript": "scripts/sign-compat-checker.mjs",
+    "publishScript": "scripts/publish-compat-checker.mjs",
+    "signingKeyEnv": "WEQ_RELEASE_SIGNING_KEY"
+  },
+  "release": {
+    "repository": "DevvveQ/WeQ",
+    "tag": "compat-checker-v0.1.0",
+    "targets": {
+      "win32-x64": {
+        "asset": "weq-compat-win32-x64.exe",
+        "proofAsset": "weq-compat-win32-x64.exe.sig",
+        "sha256": null,
+        "proofSha256": null
+      },
+      "linux-x64": {
+        "asset": "weq-compat-linux-x64",
+        "proofAsset": "weq-compat-linux-x64.sig",
+        "sha256": null,
+        "proofSha256": null
+      },
+      "linux-arm64": {
+        "asset": "weq-compat-linux-arm64",
+        "proofAsset": "weq-compat-linux-arm64.sig",
+        "sha256": null,
+        "proofSha256": null
+      },
+      "darwin-x64": {
+        "asset": "weq-compat-darwin-x64",
+        "proofAsset": "weq-compat-darwin-x64.sig",
+        "sha256": null,
+        "proofSha256": null
+      },
+      "darwin-arm64": {
+        "asset": "weq-compat-darwin-arm64",
+        "proofAsset": "weq-compat-darwin-arm64.sig",
+        "sha256": null,
+        "proofSha256": null
+      }
+    }
+  }
+}

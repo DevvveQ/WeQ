@@ -12,6 +12,7 @@
  *   VERSIONS        refresh job 输出的五平台最新版本 JSON（重试平台显示版本号用）
  *   REPORTS_DIR     compat job 报告目录，默认 `reports`（artifact 落成 reports/<name>/result.json）
  *   COMPAT_RESULT   compat job 的 result（success / failure / skipped / cancelled）
+ *   RECORD_RESULT   record job 的 result（success / failure / skipped / cancelled）
  *   RUN_URL         本轮 Actions 运行地址，可选
  *   VERSIONS_URL    版本清单页面地址，可选
  *
@@ -22,6 +23,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const LABELS = {
   'windows-x64': 'Windows x64',
@@ -57,7 +59,7 @@ function truncate(text, limit = ERROR_LIMIT) {
 }
 
 /** 把一个平台的 compat 报告归成「通过 / 失败 / 待验证 / 未知」四类。 */
-function classify(report, compatResult) {
+export function classify(report, compatResult) {
   if (!report) {
     switch (compatResult) {
       case 'skipped':
@@ -87,17 +89,34 @@ function classify(report, compatResult) {
     return { kind: 'ok', text: `✅ 通过（${how}）` };
   }
   const reason = report.error ? `：${truncate(report.error)}` : '';
-  return { kind: 'fail', text: `❌ 验证失败${reason}` };
+  switch (report.classification) {
+    case 'incompatible':
+      return { kind: 'fail', text: `❌ 签名不兼容${reason}` };
+    case 'rejected':
+      return { kind: 'fail', text: `❌ 被拒绝${reason}` };
+    case 'missing-artifact':
+      return { kind: 'fail', text: `❌ 缺少受控产物${reason}` };
+    case 'timeout':
+      return { kind: 'fail', text: `❌ 执行超时${reason}` };
+    case 'crash':
+      return { kind: 'fail', text: `❌ 执行崩溃${reason}` };
+    case 'format-error':
+      return { kind: 'fail', text: `❌ 报告格式异常${reason}` };
+    case 'workdir-error':
+      return { kind: 'fail', text: `❌ 隔离工作目录异常${reason}` };
+    default:
+      return { kind: 'fail', text: `❌ 验证失败${reason}` };
+  }
 }
 
-function writeOutput(name, value) {
+export function writeOutput(name, value) {
   const file = process.env.GITHUB_OUTPUT;
   if (!file) return;
   const delimiter = `${name.toUpperCase()}_EOF`;
   fs.appendFileSync(file, `${name}<<${delimiter}\n${value}\n${delimiter}\n`);
 }
 
-function main() {
+export function main() {
   const changes = JSON.parse(process.env.CHANGES || '[]');
   const upgrades = changes.filter((change) => change && change.kind === 'upgrade');
   const upgradeByPlatform = new Map(upgrades.map((change) => [change.key, change]));
@@ -105,6 +124,8 @@ function main() {
   const versions = JSON.parse(process.env.VERSIONS || '{}');
   const reports = readReports(process.env.REPORTS_DIR || 'reports');
   const compatResult = process.env.COMPAT_RESULT || '';
+  const recordResult = process.env.RECORD_RESULT || '';
+  const recordDone = recordResult === 'success';
 
   // 升级的平台 + 本轮 compat 实际会跑的平台（可能包含上一轮没验完的 pending）。
   const platforms = [...new Set([...upgradeByPlatform.keys(), ...unverified])];
@@ -140,7 +161,11 @@ function main() {
   let title;
   if (hasFailure) title = '## ❌ QQ 客户端新版本验证失败';
   else if (hasUnknown) title = '## ⚠️ QQ 客户端新版本验证未完成';
-  else if (hasPending) title = '## ⏳ QQ 客户端新版本待验证';
+  else if (hasPending)
+    title = recordDone
+      ? '## ⏳ QQ 客户端新版本待验证'
+      : '## ⏳ QQ 客户端新版本待验证（登记未完成）';
+  else if (!recordDone) title = '## ⚠️ QQ 客户端新版本已验证，但版本登记未完成';
   else title = '## ✅ QQ 客户端新版本可用';
 
   const lines = [title];
@@ -161,7 +186,23 @@ function main() {
     lines.push(`- ${label}${retry}：${item.status.text}`);
   }
 
-  if (hasFailure || hasUnknown) {
+  if (!recordDone) {
+    const statusText =
+      recordResult === 'failure'
+        ? '失败'
+        : recordResult === 'skipped'
+          ? '被跳过'
+          : recordResult === 'cancelled'
+            ? '被取消'
+            : recordResult || '未提供结果';
+    lines.push(
+      '',
+      '**版本登记**',
+      `- 未完成（record=${statusText}）：本轮不会写入 \`versions/supported.json\`，请人工复核或重跑。`,
+    );
+  }
+
+  if (hasFailure || hasUnknown || !recordDone) {
     lines.push('', '需要人工确认，详见 Actions 日志。');
   }
 
@@ -185,4 +226,6 @@ function main() {
   }
 }
 
-main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main();
+}
