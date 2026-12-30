@@ -248,6 +248,7 @@ function buildCardTree(spec: CardSpec, width: number, height: number): El {
         left: 0,
         width,
         height,
+        boxSizing: 'border-box',
         display: 'flex',
         flexDirection: 'column',
         padding: '46px 48px',

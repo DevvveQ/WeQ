@@ -4,7 +4,7 @@ import { lstat, open, readdir } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { once } from 'node:events';
 import { pipeline } from 'node:stream/promises';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 
 async function* entries(
   root: string,
@@ -37,7 +37,7 @@ export async function streamArchiveDownload(
     if (!res.writableFinished) controller.abort();
   };
   res.on('close', onClose);
-  const archive = archiver('zip', { zlib: { level: 1 } });
+  const archive = new ZipArchive({ zlib: { level: 1 } });
   archive.on('warning', (error) => archive.destroy(error));
   res.setHeader('Content-Type', 'application/zip');
   res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(name)}`);

@@ -23,7 +23,6 @@ import {
   ExternalLink,
   Eye,
   FileCode2,
-  Github,
   Info,
   Loader2,
   PencilLine,
@@ -38,6 +37,7 @@ import { openExternalLink } from '../../lib/openExternalLink';
 import { useTabActive } from '../RetainedTabs.shared';
 import { useDialog } from '../Dialog.shared';
 import { useToast } from '../Toast.shared';
+import { Github } from '../../lib/reactIcons';
 import { shikiCodeHighlighter } from '../../views/agentlab/shikiHighlighter';
 import { IconPicker } from '../ui/iconPicker';
 import { useThemeStore } from '../../state/theme';

@@ -15,7 +15,6 @@ import {
   Bug,
   CircleAlert,
   Eye,
-  Github,
   GitPullRequest,
   Loader2,
   MessageCircle,
@@ -30,6 +29,7 @@ import { client } from '../trpc/client';
 import { Modal } from './Dialog';
 import { useDialog } from './Dialog.shared';
 import { useToast } from './Toast.shared';
+import { Github } from '../lib/reactIcons';
 import { IconPicker } from './ui/iconPicker';
 import { shikiCodeHighlighter } from '../views/agentlab/shikiHighlighter';
 import { useThemeStore } from '../state/theme';

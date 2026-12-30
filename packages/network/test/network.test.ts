@@ -1,4 +1,4 @@
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import { connect } from 'node:net';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
@@ -74,7 +74,25 @@ it('环境代理与 NO_PROXY 通过实际 HTTP 隧道验证', async () => {
       }),
     );
   });
-  const proxy = createServer();
+  const proxy = createServer((clientReq, clientRes) => {
+    tunnels++;
+    const target = new URL(clientReq.url!);
+    const upstreamReq = httpRequest(
+      {
+        hostname: target.hostname,
+        port: target.port,
+        path: `${target.pathname}${target.search}`,
+        method: clientReq.method,
+        headers: clientReq.headers,
+      },
+      (upstreamRes) => {
+        clientRes.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers);
+        upstreamRes.pipe(clientRes);
+      },
+    );
+    upstreamReq.on('error', () => clientRes.destroy());
+    clientReq.pipe(upstreamReq);
+  });
   proxy.on('connect', (request, socket, head) => {
     tunnels++;
     const [host, port] = request.url!.split(':');
