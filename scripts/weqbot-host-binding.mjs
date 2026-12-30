@@ -190,6 +190,7 @@ export function createHostBinding({ stageDir, platform, arch, version, sourceCom
   if (!hostBytes.includes(manifestBytes))
     throw new Error('宿主可执行文件未包含与 stage 清单一致的嵌入清单');
   const hostSha256 = createHash('sha256').update(hostBytes).digest('hex');
+  const nativeKey = `${manifest.nativeDir}/nt_helper.node`;
   return {
     schemaVersion: 1,
     role: 'bot',
@@ -201,9 +202,19 @@ export function createHostBinding({ stageDir, platform, arch, version, sourceCom
     embeddedManifestSha256,
     // 保留嵌入清单完整结构（含公钥/roots）以便核对嵌入字节，可执行文件摘要单独在 host 字段。
     manifest,
+    // 受保护 native 是已定稿的正式产物来源：字节、平台摘要与密封必须保持不变。
+    native: {
+      path: nativeKey,
+      sha256: manifest.files[nativeKey],
+      protected: true,
+      source: 'protected-native-release',
+    },
+    // host.sha256/buildSha256 是构建期已定稿的宿主字节摘要（受控签名前必须完全一致）；
+    // 独立受控步骤签名后的最终实际摘要由签名记录单独输出，不覆盖构建来源摘要。
     host: {
       path: hostName,
       sha256: hostSha256,
+      buildSha256: hostSha256,
       size: hostBytes.length,
       mode: 0o755,
     },
@@ -262,14 +273,24 @@ export function verifyHostBindingFiles({
     throw new Error('WeqBot 宿主绑定缺少有效版本或源码提交');
   if (
     binding.host?.path !== hostNameFor(platform) ||
-    !/^[a-f0-9]{64}$/.test(String(binding.host?.sha256))
+    !/^[a-f0-9]{64}$/.test(String(binding.host?.sha256)) ||
+    !/^[a-f0-9]{64}$/.test(String(binding.host?.buildSha256)) ||
+    binding.host.buildSha256 !== binding.host.sha256
   )
-    throw new Error('WeqBot 宿主绑定缺少可执行文件最终摘要');
+    throw new Error('WeqBot 宿主绑定缺少可执行文件构建摘要');
   if (!/^[a-f0-9]{64}$/.test(String(binding.embeddedManifestSha256 ?? '')))
     throw new Error('WeqBot 宿主绑定缺少嵌入清单摘要');
   const { prefix } = validateManifestShape(binding.manifest, platform, binding.arch);
   if (String(binding.manifest.version) !== String(binding.version))
     throw new Error('WeqBot 宿主绑定版本与嵌入清单版本不符');
+  const nativeKey = `${binding.manifest.nativeDir}/nt_helper.node`;
+  if (
+    binding.native?.path !== nativeKey ||
+    binding.native?.protected !== true ||
+    binding.native?.sha256 !== binding.manifest.files[nativeKey] ||
+    !/^[a-f0-9]{64}$/.test(String(binding.native?.sha256))
+  )
+    throw new Error('WeqBot 宿主绑定缺少受保护 native 来源摘要');
   const manifestBytes = Buffer.from(JSON.stringify(binding.manifest));
   if (createHash('sha256').update(manifestBytes).digest('hex') !== binding.embeddedManifestSha256)
     throw new Error('WeqBot 宿主绑定嵌入清单摘要不符');
@@ -304,7 +325,13 @@ export function verifyHostBindingFiles({
     );
   if (platform !== 'win32' && !(hostStat.mode & 0o111))
     throw new Error('WeqBot 宿主最终成品可执行文件缺少执行权限');
-  return { host, manifest: binding.manifest, hostSha256 };
+  return {
+    host,
+    manifest: binding.manifest,
+    hostSha256,
+    nativePath: binding.native.path,
+    nativeSha256: binding.native.sha256,
+  };
 }
 
 /** beforePack 预构建复用：核对仓库内 stage 与 native 源文件仍与绑定一致。 */
@@ -351,9 +378,19 @@ export function verifyPrebuiltHostBinding({ root, platform, arch, bindingFile, e
   }
   if (
     binding.host?.path !== hostNameFor(platform) ||
-    !/^[a-f0-9]{64}$/.test(String(binding.host?.sha256))
+    !/^[a-f0-9]{64}$/.test(String(binding.host?.sha256)) ||
+    !/^[a-f0-9]{64}$/.test(String(binding.host?.buildSha256)) ||
+    binding.host.buildSha256 !== binding.host.sha256
   )
-    throw new Error('预构建固定宿主绑定缺少可执行文件摘要');
+    throw new Error('预构建固定宿主绑定缺少可执行文件构建摘要');
+  const nativeKey = `${binding.manifest.nativeDir}/nt_helper.node`;
+  if (
+    binding.native?.path !== nativeKey ||
+    binding.native?.protected !== true ||
+    binding.native?.sha256 !== binding.manifest.files[nativeKey] ||
+    !/^[a-f0-9]{64}$/.test(String(binding.native?.sha256))
+  )
+    throw new Error('预构建固定宿主绑定缺少受保护 native 来源摘要');
   const host = resolveInside(stageRoot, binding.host.path);
   const hostInfo = verifyFileDigest(host, binding.host.sha256, '预构建固定宿主');
   if (!readFileSync(host).includes(manifestBytes))

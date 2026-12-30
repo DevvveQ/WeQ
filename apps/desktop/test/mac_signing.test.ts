@@ -27,6 +27,19 @@ describe('macOS 无证书构建签名', () => {
       entitlements: '/build/main.plist',
       timestamp: 'none',
     });
+    expect(signed.ignore('/build/weQ.app/Contents/Resources/resources/weqbot/weq-bot')).toBe(true);
+    expect(
+      signed.ignore('/build/weQ.app/Contents/Resources/native/darwin/arm64/nt_helper.node'),
+    ).toBe(true);
+    expect(signed.ignore('/build/weQ.app/Contents/Frameworks/Electron Framework.framework')).toBe(
+      false,
+    );
+    const withExisting = macSigningOptions(
+      { ...options, ignore: (file: string) => file.endsWith('/custom.bin') },
+      { WEQ_MAC_SIGNING_MODE: 'self-signed' },
+    );
+    expect(withExisting.ignore('/build/weQ.app/Contents/Resources/custom.bin')).toBe(true);
+    expect(withExisting.ignore('/build/weQ.app/Contents/Resources/other.bin')).toBe(false);
   });
   it('正式模式缺钥匙串或模式拼错时拒绝，不能静默降级', () => {
     const options = { app: '/build/weQ.app', platform: 'darwin' };

@@ -144,7 +144,7 @@ async function makeHostFixture({
     platform === 'win32'
       ? Buffer.from('MZ', 'ascii')
       : platform === 'darwin'
-        ? Buffer.from([0xcf, 0xfa, 0xed, 0xfe])
+        ? Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0])
         : Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
   const files = new Map();
   function writeStage(rel, bytes, mode = 0o644) {
@@ -162,7 +162,12 @@ async function makeHostFixture({
   const nativeDir = `native/${platform}/${arch}`;
   const nativeFile = join(root, 'native', platform, arch, 'nt_helper.node');
   mkdirSync(join(nativeFile, '..'), { recursive: true });
-  writeFileSync(nativeFile, `synthetic native ${platform}-${arch}\n`);
+  writeFileSync(
+    nativeFile,
+    platform === 'darwin'
+      ? Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0])
+      : Buffer.from(`synthetic native ${platform}-${arch}\n`),
+  );
   const marker = join(root, 'native', '.installed.json');
   const pin = join(root, 'native', 'pinned.json');
   writeFileSync(marker, '{"tag":"fixture"}\n');
@@ -357,6 +362,16 @@ test('宿主绑定：外部文件清单与可执行最终摘要分开，缺件/�
       false,
     );
     assert.equal(fixture.binding.host.sha256, sha256File(fixture.hostPath));
+    assert.equal(fixture.binding.host.buildSha256, fixture.binding.host.sha256);
+    assert.equal(
+      fixture.binding.native.path,
+      `native/${fixture.platform}/${fixture.arch}/nt_helper.node`,
+    );
+    assert.equal(
+      fixture.binding.native.sha256,
+      fixture.binding.manifest.files[fixture.binding.native.path],
+    );
+    assert.equal(fixture.binding.native.protected, true);
     const appRoot = await materializeFixtureApp(fixture, base);
     const verified = verifyHostBindingFiles({
       appRoot,
@@ -609,6 +624,7 @@ test('macOS 受控签名核对 codesign 前后绑定与最终实际字节，记�
       sourceCommit: 'c'.repeat(40),
       privateKey: keys.privateKey,
       publicKeys,
+      codesignHost: async () => {},
     };
     const originalHost = await readFile(hostPath);
     const originalExternal = await readFile(join(hostRoot, 'packages/node/src/cli.mjs'));
@@ -658,6 +674,8 @@ test('macOS 受控签名核对 codesign 前后绑定与最终实际字节，记�
     });
     assert.equal(codesignCalls, 1);
     assert.equal(signed.hostSha256Before, fixture.binding.host.sha256);
+    assert.equal(signed.hostSha256Before, fixture.binding.host.buildSha256);
+    assert.equal(signed.nativeSha256, fixture.binding.native.sha256);
     assert.equal(signed.hostSha256, sha256File(hostPath));
     assert.equal(signed.hostSha256Before, signed.hostSha256);
     assert.equal(signed.manifestFilesVerified, Object.keys(fixture.manifest.files).length);
@@ -765,5 +783,176 @@ test('macOS 受控签名核对 codesign 前后绑定与最终实际字节，记�
     );
   } finally {
     await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('macOS 真实首轮打包签名顺序：osx-sign 枚举跳过受保护 native 与固定宿主，受控步骤再定稿宿主最终摘要', async () => {
+  const { createHash, createPublicKey, generateKeyPairSync } = await import('node:crypto');
+  const { createRequire } = await import('node:module');
+  const { appendFile } = await import('node:fs/promises');
+  const { join, dirname, resolve } = await import('node:path');
+  const { verifyHost } = await import('../vendor/weqbot/scripts/host-proof.mjs');
+  const { signMacosWeqbotHost } = await import('./sign-macos-weqbot-host.mjs');
+  const { macSigningOptions, isProtectedMacSignPath } = await import('./sign-macos.mjs');
+  const { sha256File, verifyHostBindingFiles } = await import('./weqbot-host-binding.mjs');
+  const desktopRequire = createRequire(new URL('../apps/desktop/package.json', import.meta.url));
+  const builderRequire = createRequire(desktopRequire.resolve('electron-builder'));
+  const libraryRequire = createRequire(builderRequire.resolve('app-builder-lib'));
+  const { load } = libraryRequire('js-yaml');
+  const { MacTargetHelper } = libraryRequire('app-builder-lib/out/mac/MacTargetHelper');
+  const { Arch } = desktopRequire('electron-builder');
+  const osxSignDir = dirname(desktopRequire.resolve('@electron/osx-sign'));
+  const { walkAsync } = desktopRequire(join(osxSignDir, 'util.js'));
+  const config = load(
+    await readFile(new URL('../apps/desktop/electron-builder.yml', import.meta.url), 'utf8'),
+  );
+  assert.ok(Array.isArray(config.mac.signIgnore), 'electron-builder 必须配置 mac.signIgnore');
+  assert.ok(config.mac.signIgnore.length >= 2);
+  const buildResourcesDir = resolve(new URL('../apps/desktop/build', import.meta.url).pathname);
+
+  async function firstPassSignatureOptions(app, arch) {
+    const handler = new MacTargetHelper({
+      config: { electronVersion: '38.0.0' },
+      resourceList: Promise.resolve([]),
+      platformSpecificBuildOptions: config.mac,
+      getResource: async () => undefined,
+      expandArch: (dest) => (Array.isArray(dest) ? dest : [dest]),
+      info: { buildResourcesDir },
+    });
+    const signOptions = await handler.buildSignOptions(
+      app,
+      { name: '-' },
+      'distribution',
+      false,
+      config.mac,
+      '/fixture/keychain',
+      Arch[arch],
+    );
+    return macSigningOptions(signOptions, { WEQ_MAC_SIGNING_MODE: 'self-signed' });
+  }
+
+  for (const arch of ['x64', 'arm64']) {
+    const base = await mkdtemp(join(tmpdir(), `weq-mac-first-pass-${arch}-`));
+    try {
+      const fixture = await makeHostFixture({ base, platform: 'darwin', arch });
+      const app = await materializeFixtureApp(fixture, base, 'weQ.app');
+      const hostRel = '/Contents/Resources/resources/weqbot/weq-bot';
+      const nativeRel = `/Contents/Resources/native/darwin/${arch}/nt_helper.node`;
+      assert.equal(isProtectedMacSignPath(`${app}${hostRel}`), true);
+      assert.equal(isProtectedMacSignPath(`${app}${nativeRel}`), true);
+      assert.equal(
+        isProtectedMacSignPath(
+          `${app}/Contents/Frameworks/Electron Framework.framework/Electron Framework`,
+        ),
+        false,
+      );
+      const firstPassOptions = await firstPassSignatureOptions(app, arch);
+      const files = await walkAsync(join(app, 'Contents'));
+      const hostFile = files.find((file) => file.endsWith(hostRel));
+      const nativeFile = files.find((file) => file.endsWith(nativeRel));
+      assert.ok(hostFile, `真实 osx-sign 枚举应包含宿主：${files.join(', ')}`);
+      assert.ok(nativeFile, `真实 osx-sign 枚举应包含受保护 native：${files.join(', ')}`);
+      assert.equal(firstPassOptions.ignore(hostFile), true);
+      assert.equal(firstPassOptions.ignore(nativeFile), true);
+      assert.equal(firstPassOptions.ignore(`${app}/Contents/Resources/unrelated.node`), false);
+      const hostBefore = await readFile(hostFile);
+      const nativeBefore = await readFile(nativeFile);
+      // 模拟 electron-builder 首轮 @electron/osx-sign：非忽略二进制会被重签改动，受保护两项必须跳过。
+      for (const file of files) {
+        if (firstPassOptions.ignore(file)) continue;
+        await appendFile(file, '\nsynthetic first-pass code signature\n');
+      }
+      assert.deepEqual(await readFile(hostFile), hostBefore);
+      assert.deepEqual(await readFile(nativeFile), nativeBefore);
+
+      // 首轮签名之后进入独立受控步骤：核对构建绑定后完成宿主最终签名/weq-bot.sig/外层封存。
+      const bindingFile = join(base, 'binding.json');
+      const bindingBytes = Buffer.from(`${JSON.stringify(fixture.binding)}\n`);
+      await writeFile(bindingFile, bindingBytes);
+      const keys = generateKeyPairSync('ed25519');
+      const publicKeys = [createPublicKey(keys.privateKey).export({ type: 'spki', format: 'pem' })];
+      let hostSignCalls = 0;
+      let outerCalls = 0;
+      const result = await signMacosWeqbotHost({
+        app,
+        bindingFile,
+        expectedBindingSha256: createHash('sha256').update(bindingBytes).digest('hex'),
+        target: `darwin-${arch}`,
+        version: fixture.version,
+        sourceCommit: fixture.sourceCommit,
+        privateKey: keys.privateKey,
+        publicKeys,
+        keychain: '/fixture/keychain',
+        codesignHost: async ({ host }) => {
+          hostSignCalls += 1;
+          await appendFile(host, '\nsynthetic final fixed-cert host code signature\n');
+        },
+        codesign: async () => {
+          outerCalls += 1;
+        },
+      });
+      assert.equal(hostSignCalls, 1);
+      assert.equal(outerCalls, 1);
+      assert.equal(result.hostSha256Before, fixture.binding.host.buildSha256);
+      assert.notEqual(result.hostSha256, result.hostSha256Before);
+      assert.equal(result.hostSha256, sha256File(hostFile));
+      assert.equal(result.nativeSha256, fixture.binding.native.sha256);
+      assert.equal(sha256File(nativeFile), fixture.binding.native.sha256);
+      verifyHost(join(app, 'Contents/Resources/resources/weqbot'), 'bot', publicKeys, 'darwin');
+      verifyHostBindingFiles({
+        appRoot: app,
+        platform: 'darwin',
+        binding: fixture.binding,
+        expected: { version: fixture.version, sourceCommit: fixture.sourceCommit },
+        expectedHostSha256: result.hostSha256,
+      });
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  }
+
+  // 首轮若错误改动受保护 native 或宿主，受控步骤必须在宿主最终签名前拒绝，不得信任当前磁盘字节。
+  for (const [label, rel] of [
+    ['native', '/Contents/Resources/native/darwin/x64/nt_helper.node'],
+    ['host', '/Contents/Resources/resources/weqbot/weq-bot'],
+  ]) {
+    const base = await mkdtemp(join(tmpdir(), `weq-mac-first-pass-bad-${label}-`));
+    try {
+      const fixture = await makeHostFixture({ base, platform: 'darwin', arch: 'x64' });
+      const app = await materializeFixtureApp(fixture, base, 'weQ.app');
+      await appendFile(join(app, rel), '\nunexpected first-pass mutation\n');
+      const bindingFile = join(base, 'binding.json');
+      const bindingBytes = Buffer.from(`${JSON.stringify(fixture.binding)}\n`);
+      await writeFile(bindingFile, bindingBytes);
+      const keys = generateKeyPairSync('ed25519');
+      const publicKeys = [createPublicKey(keys.privateKey).export({ type: 'spki', format: 'pem' })];
+      let hostSignCalls = 0;
+      let outerCalls = 0;
+      await assert.rejects(
+        () =>
+          signMacosWeqbotHost({
+            app,
+            bindingFile,
+            expectedBindingSha256: createHash('sha256').update(bindingBytes).digest('hex'),
+            target: 'darwin-x64',
+            version: fixture.version,
+            sourceCommit: fixture.sourceCommit,
+            privateKey: keys.privateKey,
+            publicKeys,
+            keychain: '/fixture/keychain',
+            codesignHost: async () => {
+              hostSignCalls += 1;
+            },
+            codesign: async () => {
+              outerCalls += 1;
+            },
+          }),
+        /摘要不符|构建绑定|受保护 native/,
+      );
+      assert.equal(hostSignCalls, 0, `${label} 变更时不得进入宿主最终签名`);
+      assert.equal(outerCalls, 0, `${label} 变更时不得进入外层封存`);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
   }
 });
