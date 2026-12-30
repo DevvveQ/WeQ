@@ -1,6 +1,7 @@
 import { plainContentText } from '@weq/service/message-plain-text';
 import type { Message } from '../im-template/template/types';
 import type { RepeatElement } from './messageRepeat';
+import { privateReplySequence } from './replyPreview';
 
 export type ForwardChatKind = 'group' | 'c2c';
 
@@ -56,8 +57,7 @@ export function forwardReplyData(message: Message) {
 export function forwardReplyLookup(kind: ForwardChatKind, data: Record<string, unknown>) {
   return {
     index: positive(kind === 'group' ? data.origMsgSeq : data.origMsgIndex),
-    clientSeq:
-      kind === 'c2c' ? (positive(data.origClientSeq) ?? positive(data.origMsgSeq)) : undefined,
+    clientSeq: kind === 'c2c' ? privateReplySequence(data) : undefined,
     senderUin: positive(data.origSenderUin),
     sendTime: positive(data.origMsgTime),
   };

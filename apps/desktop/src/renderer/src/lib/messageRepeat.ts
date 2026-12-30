@@ -5,6 +5,7 @@ import type { ComposerSendPlan, SuperStickerEntry } from '../im-template/templat
 import { grayTipOf } from '../im-template/template/messageRow.shared';
 import { localFileUrl, mediaUrl, videoCoverUrl } from './resourceUrl';
 import { flashPicUrl } from './cdn';
+import { privateReplySequence } from './replyPreview';
 
 /** 本地路径经账号代理验证；路径失效时回退消息图片代理，不直接读取路径字符串。 */
 export async function repeatImageSources(
@@ -348,9 +349,8 @@ function sendElement(
     // 群聊 srcMsg.origSeqs[0] 是群内 seq (origMsgSeq)；
     // 私聊 srcMsg.origSeqs[0] 是发送方 clientSeq (origClientSeq ?? origMsgSeq)，
     // 绝不能把会话级序号 origMsgIndex (47419) 填进 origMsgSeq。
-    const rawSeq = group ? data.origMsgSeq : (data.origClientSeq ?? data.origMsgSeq);
-    const seq = Number(rawSeq);
-    if (!Number.isSafeInteger(seq) || seq <= 0) throw new Error('引用缺少有效原消息指针。');
+    const seq = group ? Number(data.origMsgSeq) : privateReplySequence(data);
+    if (!seq || !Number.isSafeInteger(seq) || seq <= 0) throw new Error('引用缺少有效原消息指针。');
     const index = Number(data.origMsgIndex);
     const origMsgIndex = !group && Number.isSafeInteger(index) && index > 0 ? index : undefined;
     const origSenderUid =

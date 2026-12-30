@@ -11,7 +11,7 @@ import {
   type MessageGroupPosition,
 } from '../im-template/template/chatTimelineModel';
 import { grayTipOf } from '../im-template/template/messageRow.shared';
-import { chooseReplySource } from './replyPreview';
+import { chooseReplySource, privateReplySequence } from './replyPreview';
 import { isArkMultiMsg } from '../components/ForwardWindow.shared';
 
 export type ForwardEntry = {
@@ -64,11 +64,19 @@ function resolveForwardReplies(entries: ForwardEntry[]) {
     const cachedMatches = byId.get(cachedId ?? '')?.filter((row) => row.index < entry.index);
     const matchesReply = ({ index, record: row }: ForwardEntry) =>
       index < entry.index && !grayTipOf(row);
-    const seqMatches = bySeq.get(positiveNumberKey(data.origMsgIndex) ?? '')?.filter(matchesReply);
-    const replySeq = positiveNumberKey(data.origClientSeq) ?? positiveNumberKey(data.origMsgSeq);
+    const replySeq = privateReplySequence(data)?.toString();
+    const replyIndexSeq = positiveNumberKey(data.origMsgIndex);
+    const seqMatches = bySeq.get(replyIndexSeq ?? '')?.filter((row) => {
+      const client = positiveNumberKey(row.record.clientSeq);
+      return matchesReply(row) && (!replySeq || !client || client === replySeq);
+    });
     const matches = seqMatches?.length
       ? seqMatches
-      : byReplySeq.get(replySeq ?? '')?.filter(matchesReply);
+      : byReplySeq
+          .get(replySeq ?? '')
+          ?.filter(
+            (row) => matchesReply(row) && (!replyIndexSeq || !positiveNumberKey(row.record.msgSeq)),
+          );
     const target =
       cachedMatches?.length === 1
         ? cachedMatches[0]

@@ -52,6 +52,7 @@ it('私聊重发引用保留 clientSeq 作为 origMsgSeq 并透传 origMsgIndex�
       {
         type: 'reply',
         data: {
+          origClientSeq: 0,
           origMsgSeq: 11,
           origMsgIndex: 22,
           origSenderUid: 'u_sender',
