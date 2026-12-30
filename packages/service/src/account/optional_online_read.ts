@@ -137,8 +137,9 @@ class OptionalReadPaused extends OperationError {
   constructor(
     readonly retryAfterMs = 0,
     readonly kind: Refusal | 'busy' = 'busy',
+    message = `已暂停此项在线查询，${waitHint(retryAfterMs)}`,
   ) {
-    super(`已暂停此项在线查询，${waitHint(retryAfterMs)}`, 'unavailable');
+    super(message, 'unavailable');
   }
 }
 
@@ -217,14 +218,19 @@ export function optionalReadFailure(label: string, error: unknown): OperationErr
   const stop = readStop(error);
   if (stop?.kind === 'cancelled') return new OperationError(`读取${label}已取消。`, 'cancelled');
   if (stop?.kind === 'busy')
-    return new OperationError(
+    return new OptionalReadPaused(
+      stop.delay,
+      stop.kind,
       `正在读取其他资料，已暂停读取${label}，${waitHint(stop.delay)}`,
-      'unavailable',
     );
   if (stop) {
     const reason =
       stop.kind === 'rate-limit' ? `${label}查询过于频繁` : `服务拒绝了读取${label}的请求`;
-    return new OperationError(`${reason}，已暂停查询。${waitHint(stop.delay)}`, 'unavailable');
+    return new OptionalReadPaused(
+      stop.delay,
+      stop.kind,
+      `${reason}，已暂停查询。${waitHint(stop.delay)}`,
+    );
   }
   return new OperationError(`读取${label}失败，请稍后重试。`, 'read-failure');
 }

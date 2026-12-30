@@ -298,6 +298,7 @@ function statusText(value?: string) {
 
 export class OnlineStatusService {
   private readonly statusCooldown: OptionalReadCooldown;
+  private readonly liveReads: OptionalOnlineRead<UserOnlineStatus | null>;
   private readonly detailReads: OptionalOnlineRead<OnlineStatusData['customStatus']>;
   private readonly stepReads: OptionalOnlineRead<{ count: number; wording: string } | undefined>;
   /** 仅记录瞬时空结果或瞬时错误的短期负缓存截止时间；正向缓存、并发去重与冷却均交由 detailReads 单一承载。 */
@@ -423,6 +424,7 @@ export class OnlineStatusService {
         : DEFAULT_ONLINE_STATUS_PRIME_COOLDOWN_MS;
     const resolvePid = () => this.onlinePid();
     this.statusCooldown = new OptionalReadCooldown(selfPresence?.uin, 'online-status', resolvePid);
+    this.liveReads = new OptionalOnlineRead(0, this.statusCooldown);
     this.detailReads = new OptionalOnlineRead(PEER_DETAIL_CACHE_TTL_MS, this.statusCooldown, {
       maxEntries: 64,
     });
@@ -580,7 +582,8 @@ export class OnlineStatusService {
     } else if (
       raw.type === OnlineType.ONLINE &&
       raw.subType === STEPS_STATUS &&
-      raw.source === 'protocol'
+      raw.source === 'protocol' &&
+      !options?.localOnly
     ) {
       // 仅协议读回的今日步数补查步数；数据库缓存的今日步数保持本地结果，不再发包。
       steps = await this.fetchSteps(raw.uin);
@@ -737,6 +740,11 @@ export class OnlineStatusService {
     }
     const generation = self.generation?.();
     const uid = self.uid;
+    const current = () =>
+      self.isOnline() &&
+      self.uid === uid &&
+      this.onlinePid() === pid &&
+      self.generation?.() === generation;
     const existing = this.currentRefresh();
     if (existing) {
       try {
@@ -745,23 +753,23 @@ export class OnlineStatusService {
         if (!overview) throw new Error('账号已下线，在线状态结果已失效。');
         return overview;
       } catch (error) {
-        if (!(origin === 'user' && error instanceof AutoOnlineCircuitOpenError)) {
+        if (
+          origin !== 'user' ||
+          existing.origin !== 'auto' ||
+          !(error instanceof AutoOnlineCircuitOpenError) ||
+          !current()
+        ) {
           throw error;
         }
-        // 在途的 'auto' 请求被熔断时，用户手动刷新继续按 'user' 执行。
+        // 预热熔断后重新检查在途请求，让同时等待的手动刷新共用同一份结果。
+        return this.refreshOnlineStatusListInternal(origin);
       }
     }
     let tracked: Promise<OnlineStatusOverviewEntry[]>;
     tracked = this.listReads
       .read(JSON.stringify([generation, pid, uid]), async () => {
         const items = await GetContactOnlineStatusList.invoke(nt, pid, uid);
-        if (
-          this.listRefresh?.promise !== tracked ||
-          !self.isOnline() ||
-          this.selfPresence?.uid !== uid ||
-          this.onlinePid() !== pid ||
-          self.generation?.() !== generation
-        ) {
+        if (this.listRefresh?.promise !== tracked || !current()) {
           throw new Error('账号已下线，在线状态结果已丢弃。');
         }
         const fetchedAt = Date.now();
@@ -895,7 +903,13 @@ export class OnlineStatusService {
       return true;
     }
 
-    const observed = await GetContactOnlineStatus.invoke(this.online.nt, pid, self.uid);
+    this.statusCooldown.requireReady();
+    const observed = await GetContactOnlineStatus.invoke(this.online.nt, pid, self.uid).catch(
+      (error) => {
+        this.statusCooldown.record(error, current());
+        throw error;
+      },
+    );
     if (!current() || observed?.uid !== self.uid) return false;
     const status: OnlineStatusRecord = {
       uid: self.uid,
@@ -938,6 +952,16 @@ export class OnlineStatusService {
    */
   async fetchOnlineStatus(uin: number): Promise<UserOnlineStatus | null> {
     const { nt, resolvePid } = this.requireOnline();
-    return GetUserOnlineStatus.invoke(nt, resolvePid(), { uin });
+    const pid = resolvePid();
+    const self = this.selfPresence;
+    const generation = self?.generation?.();
+    return this.liveReads.read(
+      JSON.stringify([generation, pid, uin]),
+      () => GetUserOnlineStatus.invoke(nt, pid, { uin }),
+      () =>
+        (!self || self.isOnline()) &&
+        self?.generation?.() === generation &&
+        this.onlinePid() === pid,
+    );
   }
 }

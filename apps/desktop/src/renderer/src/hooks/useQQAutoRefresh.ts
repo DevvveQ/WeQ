@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { TRPCClientError } from '@trpc/client';
 import { useTabActive } from '../components/RetainedTabs.shared';
 import { useRenderDocument } from '../lib/renderDocument';
 import { useRemoteClient } from '../lib/remoteClient';
@@ -77,7 +78,15 @@ export function useQQAutoRefresh(available: boolean, options?: { onlineOnly?: bo
 export function qqAutoRefreshOptions(enabled: boolean) {
   return {
     enabled,
-    retry: 2,
+    retry: (attempt: number, error: unknown) => {
+      if (attempt >= 2) return false;
+      if (!(error instanceof TRPCClientError)) return true;
+      const data = error.data;
+      return (
+        !data?.skipAutoRetry &&
+        !['UNAUTHORIZED', 'FORBIDDEN', 'TOO_MANY_REQUESTS'].includes(data?.code)
+      );
+    },
     retryDelay: (attempt: number) => Math.min(1000 * 2 ** attempt, 4000),
     staleTime: QQ_AUTO_REFRESH_STALE_MS,
     refetchOnMount: true,

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, createElement as h, useEffect } from 'react';
+import { TRPCClientError } from '@trpc/client';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -204,6 +205,32 @@ describe('QQ 自动读取', () => {
     act(() => window.dispatchEvent(new Event('online')));
     await act(async () => {});
     expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it('服务端暂停或拒绝查询后不再自动重发', async () => {
+    vi.useFakeTimers();
+    const read = vi
+      .fn()
+      .mockRejectedValueOnce(
+        TRPCClientError.from({
+          error: { code: -32603, message: '稍后重试', data: { skipAutoRetry: true } },
+        }),
+      )
+      .mockRejectedValue(
+        TRPCClientError.from({
+          error: { code: -32029, message: '限流', data: { code: 'TOO_MANY_REQUESTS' } },
+        }),
+      );
+    const f = fixture(read);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(read).toHaveBeenCalledOnce();
+    f.render('b');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(read).toHaveBeenCalledTimes(2);
   });
 
   it('读取失败最多重试两次，切换来源后停止旧查询重试', async () => {
