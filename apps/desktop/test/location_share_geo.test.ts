@@ -7,7 +7,15 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { offsetLatLng } from '../src/renderer/src/im-template/template/locationShareJoystick.shared';
+import {
+  computeJoystickVector,
+  describeJoystickSpeed,
+  MAX_JOYSTICK_SPEED,
+  MIN_JOYSTICK_SPEED,
+  offsetLatLng,
+  sliderToSpeed,
+  speedToSlider,
+} from '../src/renderer/src/im-template/template/locationShareJoystick.shared';
 import {
   clampView,
   computePinchMapView,
@@ -47,6 +55,37 @@ describe('offsetLatLng', () => {
     const next = offsetLatLng(0, 179.999, 0, 10_000);
     expect(next.longitude).toBeGreaterThanOrEqual(-180);
     expect(next.longitude).toBeLessThan(180);
+  });
+});
+
+describe('computeJoystickVector / 无极对数速度映射', () => {
+  it('死区内归零，超过半径任意远均稳定夹在单位圆上', () => {
+    expect(computeJoystickVector(2, 1, 50)).toEqual({ x: 0, y: 0 });
+    const far = computeJoystickVector(500, 0, 48);
+    expect(far.x).toBeCloseTo(1, 6);
+    expect(far.y).toBeCloseTo(0, 6);
+    const diag = computeJoystickVector(300, -300, 48);
+    expect(Math.hypot(diag.x, diag.y)).toBeCloseTo(1, 6);
+    expect(diag.x).toBeCloseTo(Math.SQRT1_2, 5);
+    expect(diag.y).toBeCloseTo(-Math.SQRT1_2, 5);
+  });
+
+  it('speedToSlider 与 sliderToSpeed 双向对数互逆，覆盖慢走到高速全区间', () => {
+    expect(speedToSlider(MIN_JOYSTICK_SPEED)).toBe(0);
+    expect(speedToSlider(MAX_JOYSTICK_SPEED)).toBe(1);
+    expect(sliderToSpeed(0)).toBe(MIN_JOYSTICK_SPEED);
+    expect(sliderToSpeed(1)).toBe(MAX_JOYSTICK_SPEED);
+    for (const mps of [0.8, 1.4, 4, 8, 22, 40]) {
+      expect(sliderToSpeed(speedToSlider(mps))).toBeCloseTo(mps, 2);
+    }
+    // 0..1000 全区间受控回算严格单调，无键盘左右微调卡死
+    for (let step = 0; step <= 1000; step++) {
+      const roundTrip = Math.round(speedToSlider(sliderToSpeed(step / 1000)) * 1000);
+      expect(roundTrip).toBe(step);
+    }
+    expect(describeJoystickSpeed(1.4)).toMatchObject({ kmhText: '5.0 km/h', label: '步行' });
+    expect(describeJoystickSpeed(22)).toMatchObject({ kmhText: '79 km/h', label: '驾车' });
+    expect(describeJoystickSpeed(45)).toMatchObject({ kmhText: '162 km/h', label: '高速' });
   });
 });
 

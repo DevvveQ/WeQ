@@ -92,9 +92,11 @@ export const accountLocationProcedures = {
   locationShareStart: locationProcedure
     .input(operation.extend({ join: z.boolean().optional() }))
     .mutation(async ({ input, ctx }) => {
-      const { locationShare, qqClientSync } = ctx.accountLocation.services;
+      const { locationShare } = ctx.accountLocation.services;
       const result = await locationShare.start(input);
-      return { ...result, sendCard: !input.join && !qqClientSync?.isLiveConnected() };
+      // WeQ 经 nt_helper 借用桌面端凭据走未注册旁路连接建房，服务端不会自动投递通知卡
+      // （本机 QQ 代理实时推送仅监听下行，不改变建房链路），因此发起时始终需补发卡片。
+      return { ...result, sendCard: !input.join };
     }),
 
   locationShareStop: locationProcedure

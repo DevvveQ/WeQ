@@ -12,7 +12,8 @@
  *
  *   {@link stop}    显式退出，停止上报只作为断线兜底。
  *
- * 没有实时推送连接时，由发起方调用 {@link buildShareCardElements} 补发通知卡。
+ * WeQ 经旁路 SSO 连接建房时服务端不会自动投递「发起了位置共享」气泡，
+ * 发起方需调用 {@link buildShareCardElements} 补发通知卡。
  *
  * ## 调用方注意
  *

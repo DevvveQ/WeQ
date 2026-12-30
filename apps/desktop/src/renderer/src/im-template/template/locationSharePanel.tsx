@@ -20,14 +20,13 @@ import {
   ArrowLeft,
   ChevronDown,
   Crosshair,
-  Footprints,
   Gamepad2,
+  Gauge,
   Loader2,
   LocateFixed,
   MapPin,
   Maximize2,
   Play,
-  RefreshCw,
   Search,
   Square,
   Users,
@@ -48,8 +47,16 @@ import {
   formatDistance,
   formatReportAge,
 } from './locationShareMap.shared';
-import { JOYSTICK_SPEEDS, offsetLatLng } from './locationShareJoystick.shared';
-import { LocationShareJoystick, type JoystickSpeedId } from './locationShareJoystick';
+import {
+  clampJoystickSpeed,
+  DEFAULT_JOYSTICK_SPEED,
+  describeJoystickSpeed,
+  JOYSTICK_SPEEDS,
+  offsetLatLng,
+  sliderToSpeed,
+  speedToSlider,
+} from './locationShareJoystick.shared';
+import { LocationShareJoystick } from './locationShareJoystick';
 import { DEFAULT_CENTER, DEFAULT_ZOOM } from './locationPicker.shared';
 
 /** 心跳兜底间隔（服务端没给 interval 时）。 */
@@ -64,6 +71,12 @@ const REPORT_THROTTLE_MS = 900;
 const SEARCH_DEBOUNCE_MS = 300;
 /** 上次主动选择的起始定位缓存键。 */
 const LAST_POINT_STORAGE_KEY = 'weq:location-share:last-point';
+/** 上次设定的无极移动速度缓存键（米/秒）。 */
+const LAST_SPEED_STORAGE_KEY = 'weq:location-share:speed';
+/** 服务端房间已关闭/不存在的错误码（Android 9.5.0 LocationShareViewModel 0x2774）。 */
+const ROOM_CLOSED_CODE = 10100;
+/** 无极速度滑条分辨率。 */
+const SPEED_SLIDER_STEPS = 1000;
 
 export type LocationSharePhase = 'idle' | 'starting' | 'active';
 
@@ -175,6 +188,30 @@ function saveStartPoint(point: SavedStartPoint): void {
   }
 }
 
+function readSavedSpeed(): number {
+  try {
+    const raw = window.localStorage.getItem(LAST_SPEED_STORAGE_KEY);
+    if (!raw) return DEFAULT_JOYSTICK_SPEED;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0
+      ? clampJoystickSpeed(parsed)
+      : DEFAULT_JOYSTICK_SPEED;
+  } catch {
+    return DEFAULT_JOYSTICK_SPEED;
+  }
+}
+
+function saveSpeed(metersPerSecond: number): void {
+  try {
+    window.localStorage.setItem(
+      LAST_SPEED_STORAGE_KEY,
+      String(clampJoystickSpeed(metersPerSecond)),
+    );
+  } catch {
+    // 隐私模式或存储受限时静默忽略
+  }
+}
+
 function createInitialSession(saved: SavedStartPoint | null): ShareSession {
   return {
     self: saved
@@ -242,10 +279,11 @@ export function LocationSharePanel({
 }: LocationSharePanelProps) {
   const initialSaved = useMemo(() => readSavedStartPoint(), []);
   const [phase, setPhase] = useState<LocationSharePhase>('idle');
+  const [startingMode, setStartingMode] = useState<'start' | 'join'>('start');
   const [session, setSession] = useState<ShareSession>(() => createInitialSession(initialSaved));
   const [hasCustomStart, setHasCustomStart] = useState<boolean>(() => Boolean(initialSaved));
   const [selfLabel, setSelfLabel] = useState<string>(() => initialSaved?.label ?? '');
-  const [speed, setSpeed] = useState<JoystickSpeedId>('walk');
+  const [speedMps, setSpeedMps] = useState<number>(() => readSavedSpeed());
   const [view, setView] = useState<MapView>(() => ({
     lng: initialSaved?.longitude ?? DEFAULT_CENTER.lng,
     lat: initialSaved?.latitude ?? DEFAULT_CENTER.lat,
@@ -256,6 +294,8 @@ export function LocationSharePanel({
   const [waitingTargetUin, setWaitingTargetUin] = useState<number | null>(null);
   const [pickEnabled, setPickEnabled] = useState(false);
   const [showJoystick, setShowJoystick] = useState(false);
+  const [joinExpired, setJoinExpired] = useState(false);
+  const [cardWarning, setCardWarning] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   // 地点搜索（idle 选初始点 + active 选点时快速跳转共用）
@@ -266,15 +306,21 @@ export function LocationSharePanel({
   const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(-1);
   const searchSeqRef = useRef(0);
 
-  // idle 态主动探查当前房间（仅用户手动点击「刷新状态」触发，不破坏默认无自动 query 的契约）
+  // idle 态打开面板或收到新推送后自动静默探查房间状态（不再把「查房间」暴露为手动按钮）
   const [roomProbe, setRoomProbe] = useState<{
     loading: boolean;
     checked: boolean;
     checkedAt: number;
     active: boolean;
     members: RoomMemberSnapshot[];
-    error: string | null;
-  }>({ loading: false, checked: false, checkedAt: 0, active: false, members: [], error: null });
+  }>({ loading: false, checked: false, checkedAt: 0, active: false, members: [] });
+  const probeSeqRef = useRef(0);
+  const lastProbedEventTsRef = useRef(0);
+  const skipNextIdleProbeRef = useRef(false);
+  const collapsedRef = useRef(collapsed);
+  collapsedRef.current = collapsed;
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
 
   const clearSearch = useCallback(() => {
     setSearchKeyword('');
@@ -283,14 +329,14 @@ export function LocationSharePanel({
     setActiveSuggestionIndex(-1);
   }, []);
 
-  const resetRoomProbe = useCallback(() => {
+  const resetRoomProbe = useCallback((markEmptyChecked = false) => {
+    probeSeqRef.current++;
     setRoomProbe({
       loading: false,
-      checked: false,
-      checkedAt: 0,
+      checked: markEmptyChecked,
+      checkedAt: markEmptyChecked ? Date.now() : 0,
       active: false,
       members: [],
-      error: null,
     });
   }, []);
 
@@ -323,6 +369,15 @@ export function LocationSharePanel({
   viewRef.current = view;
   const followTargetRef = useRef(followTarget);
   followTargetRef.current = followTarget;
+  const speedMpsRef = useRef(speedMps);
+  speedMpsRef.current = speedMps;
+
+  const updateSpeedMps = useCallback((next: number) => {
+    const clamped = clampJoystickSpeed(next);
+    speedMpsRef.current = clamped;
+    setSpeedMps(clamped);
+    saveSpeed(clamped);
+  }, []);
 
   /** uin → 昵称 / 头像。成员表优先，自己单独覆盖。 */
   const memberInfoByUin = useMemo(() => {
@@ -488,9 +543,13 @@ export function LocationSharePanel({
       }
       // 房间已结束（停上报超时）→ 回到 idle，别让用户以为还在共享。
       if (room.status === 2 && phaseRef.current === 'active') {
+        startingRef.current = null;
         activeRef.current = null;
         stopTicking();
-        resetRoomProbe();
+        skipNextIdleProbeRef.current = true;
+        setJoinExpired(true);
+        setCardWarning(null);
+        resetRoomProbe(true);
         clearSearch();
         setShowJoystick(false);
         setPickEnabled(false);
@@ -509,56 +568,58 @@ export function LocationSharePanel({
     }
   }, [scene, peer, selfUin, expectedAccountConfigId, stopTicking, resetRoomProbe, clearSearch]);
 
-  /** idle 态手动检查当前房间状态。 */
-  const handleProbeRoom = useCallback(async () => {
-    if (disabled || phaseRef.current !== 'idle' || roomProbe.loading) return;
-    setRoomProbe((prev) => ({ ...prev, loading: true, error: null }));
-    try {
-      const room = await client.account.locationShareQuery.query({
+  /** 后台静默探查当前房间状态，用于自动决定主按钮为「开始共享」还是「加入位置共享」。 */
+  const probeRoomSilently = useCallback(() => {
+    if (disabledRef.current || collapsedRef.current || phaseRef.current !== 'idle') return;
+    const seq = ++probeSeqRef.current;
+    setRoomProbe((prev) => ({ ...prev, loading: true }));
+    void client.account.locationShareQuery
+      .query({
         scene,
         peer,
         selfUin,
         expectedAccountConfigId,
         mode: 1,
-      });
-      if (room.code === 10102) {
-        setRoomProbe((prev) => ({
-          ...prev,
+      })
+      .then((room) => {
+        if (seq !== probeSeqRef.current || phaseRef.current !== 'idle') return;
+        if (!room || room.code === 10102 || room.ok === false) {
+          setRoomProbe((prev) => ({ ...prev, loading: false }));
+          return;
+        }
+        const membersList = Array.isArray(room.members) ? room.members : [];
+        const isRoomActive = room.status === 1 && membersList.length > 0;
+        if (isRoomActive) setJoinExpired(false);
+        setRoomProbe({
           loading: false,
           checked: true,
           checkedAt: Date.now(),
-          error: '查询过于频繁，请稍后再试',
-        }));
-        return;
-      }
-      if (room.ok === false) {
-        throw Error(room.message || `查询失败（${room.code}）`);
-      }
-      const isRoomActive = room.status === 1 && room.members.length > 0;
-      setRoomProbe({
-        loading: false,
-        checked: true,
-        checkedAt: Date.now(),
-        active: isRoomActive,
-        members: isRoomActive ? room.members : [],
-        error: null,
+          active: isRoomActive,
+          members: isRoomActive ? membersList : [],
+        });
+      })
+      .catch(() => {
+        if (seq !== probeSeqRef.current) return;
+        setRoomProbe((prev) => ({ ...prev, loading: false }));
       });
-    } catch (error) {
-      setRoomProbe((prev) => ({
-        ...prev,
-        loading: false,
-        checked: true,
-        checkedAt: Date.now(),
-        error: error instanceof Error ? error.message : String(error),
-      }));
+  }, [scene, peer, selfUin, expectedAccountConfigId]);
+
+  // 面板在 idle 态展开时自动静默探查一次；刚主动停止/结束回 idle 时跳过首轮避免重复查询或撞残留。
+  useEffect(() => {
+    if (disabled || collapsed || phase !== 'idle') return;
+    if (skipNextIdleProbeRef.current) {
+      skipNextIdleProbeRef.current = false;
+      return;
     }
-  }, [disabled, roomProbe.loading, scene, peer, selfUin, expectedAccountConfigId]);
+    probeRoomSilently();
+  }, [disabled, collapsed, phase, probeRoomSilently]);
 
   /**
    * 心跳循环。
    *
    * 用单个 100ms 的 tick 同时驱动「摇杆移动」与「按服务端间隔上报 / 定期查询」：
    * 两个独立定时器会让「摇杆停下但心跳还在跑」这类状态很难对齐。
+   * 速度经 `speedMpsRef` 读取，拖动无极滑条时不会重置定时器。
    */
   const startTicking = useCallback(() => {
     stopTicking();
@@ -569,12 +630,11 @@ export function LocationSharePanel({
       const now = Date.now();
       const current = sessionRef.current;
 
-      // ① 摇杆位移：按速度档位把「米/秒」换成经纬度增量。
+      // ① 摇杆位移：按无极速度（米/秒）换算经纬度增量。
       const move = moveRef.current;
       if (move && (move.x !== 0 || move.y !== 0)) {
-        const speedSpec = JOYSTICK_SPEEDS.find((item) => item.id === speed) ?? JOYSTICK_SPEEDS[0];
         const seconds = JOYSTICK_TICK_MS / 1000;
-        const meters = speedSpec.metersPerSecond * seconds;
+        const meters = speedMpsRef.current * seconds;
         // 屏幕 y 向下为正，地理上「向上」= 北。
         const next = offsetLatLng(
           current.self.latitude,
@@ -583,7 +643,7 @@ export function LocationSharePanel({
           move.x * meters,
         );
         setSession((prev) => ({ ...prev, self: next }));
-        if (followTarget === 'self') {
+        if (followTargetRef.current === 'self') {
           setView((v) => ({ ...v, lng: next.longitude, lat: next.latitude }));
         }
       }
@@ -604,9 +664,8 @@ export function LocationSharePanel({
         void doQuery();
       }
     }, JOYSTICK_TICK_MS);
-  }, [speed, followTarget, doReport, doQuery, stopTicking]);
+  }, [doReport, doQuery, stopTicking]);
 
-  // 摇杆 / 跟随 / 速度变了要重建 tick（闭包捕获了它们）。
   useEffect(() => {
     if (phase !== 'active') return;
     startTicking();
@@ -675,7 +734,10 @@ export function LocationSharePanel({
     if (activeRef.current) {
       if (event.operation === 3 && event.operatorUin === selfUin) {
         finish(false);
-        resetRoomProbe();
+        skipNextIdleProbeRef.current = true;
+        setJoinExpired(true);
+        setCardWarning(null);
+        resetRoomProbe(true);
         clearSearch();
         setShowJoystick(false);
         setPickEnabled(false);
@@ -687,20 +749,20 @@ export function LocationSharePanel({
       }
       return;
     }
-    // idle 态收到更新的房间推送时作废较早的手动探查快照，避免旧结果盖过新事件。
-    setRoomProbe((prev) =>
-      prev.checked && event.timestampMs > prev.checkedAt
-        ? {
-            loading: false,
-            checked: false,
-            checkedAt: 0,
-            active: false,
-            members: [],
-            error: null,
-          }
-        : prev,
-    );
-  }, [event, selfUin, finish, resetRoomProbe, clearSearch]);
+    // idle 态收到更新的房间推送时重置过期标记，并在有更新事件时静默刷新房间成员。
+    if (event.operation !== 3 && event.operatorUin !== selfUin) {
+      setJoinExpired(false);
+    }
+    if (event.timestampMs > lastProbedEventTsRef.current) {
+      lastProbedEventTsRef.current = event.timestampMs;
+      setRoomProbe((prev) => {
+        if (prev.checked && event.timestampMs > prev.checkedAt) {
+          queueMicrotask(() => probeRoomSilently());
+        }
+        return prev;
+      });
+    }
+  }, [event, selfUin, finish, resetRoomProbe, clearSearch, probeRoomSilently]);
 
   // 关闭面板或切换目标时，迟到的建房回执不能再触发通知卡或新心跳。
   useLayoutEffect(() => {
@@ -717,16 +779,22 @@ export function LocationSharePanel({
       if (disabled || startingRef.current || phaseRef.current !== 'idle') return;
       const request = Symbol();
       startingRef.current = request;
+      // 取消在途静默探查并同步清除 loading，避免建房失败退回 idle 后顶部永久转圈。
+      probeSeqRef.current++;
+      setRoomProbe((prev) => (prev.loading ? { ...prev, loading: false } : prev));
+      setCardWarning(null);
+      setStartingMode(join ? 'join' : 'start');
       setPhase('starting');
       setSession((current) => ({ ...current, error: null }));
       const start = sessionRef.current.self;
       try {
-        const reply = await client.account.locationShareStart.mutate({
+        let actualJoin = join;
+        let reply = await client.account.locationShareStart.mutate({
           scene,
           peer,
           selfUin,
           expectedAccountConfigId,
-          join,
+          join: actualJoin,
           longitude: start.longitude,
           latitude: start.latitude,
         });
@@ -734,23 +802,64 @@ export function LocationSharePanel({
           if (reply.ok) void leave(start);
           return;
         }
+        // 对齐官方 Android LocationShareViewModel 兜底：进房遇到 10100（房间已关闭）时，
+        // 先作废旧房态快照；聊天主入口自动转建房，历史共享卡片入口提示已结束并切换为「开始共享」。
+        if (!reply.ok && actualJoin && reply.code === ROOM_CLOSED_CODE) {
+          setRoomProbe({
+            loading: false,
+            checked: true,
+            checkedAt: Date.now(),
+            active: false,
+            members: [],
+          });
+          if (entryMode !== 'join') {
+            actualJoin = false;
+            setStartingMode('start');
+            reply = await client.account.locationShareStart.mutate({
+              scene,
+              peer,
+              selfUin,
+              expectedAccountConfigId,
+              join: false,
+              longitude: start.longitude,
+              latitude: start.latitude,
+            });
+            if (startingRef.current !== request) {
+              if (reply.ok) void leave(start);
+              return;
+            }
+          } else {
+            skipNextIdleProbeRef.current = true;
+            setJoinExpired(true);
+            setSession((current) => ({
+              ...current,
+              error: '该位置共享已结束，可点击下方按钮重新开始共享',
+            }));
+            setPhase('idle');
+            return;
+          }
+        }
         if (!reply.ok) {
+          skipNextIdleProbeRef.current = true;
           setSession((current) => ({
             ...current,
-            error: reply.message || `发起失败（${reply.code}）`,
+            error: reply.message || `${actualJoin ? '加入' : '发起'}失败（${reply.code}）`,
           }));
           setPhase('idle');
           return;
         }
-        activeRef.current = {
+        const run = {
           querying: false,
           reporting: false,
           nextQuery: 0,
           lastQuery: 0,
           refresh: true,
         };
+        activeRef.current = run;
+        startingRef.current = null;
         autoFittedRef.current = false;
         userMovedMapRef.current = false;
+        setJoinExpired(false);
         resetRoomProbe();
         setFollowTarget('self');
         setSelectedMemberId(null);
@@ -765,14 +874,20 @@ export function LocationSharePanel({
         nextReportRef.current = 0;
         lastReportSentRef.current = 0;
         setView((v) => ({ ...v, lng: start.longitude, lat: start.latitude }));
-        // 发卡片：失败不影响共享本身（房间已经建好了）。
-        try {
-          if (!join && reply.sendCard !== false) await onSendCard?.();
-        } catch {
-          /* 卡片失败静默 —— 房间已建立，对方仍可通过其他方式加入 */
+        // 发起方补发「发起了位置共享」通知卡；失败不影响已建立的房间，使用独立告警不被后续上报清空。
+        if (!actualJoin && reply.sendCard !== false && onSendCard) {
+          try {
+            await onSendCard();
+          } catch (cardError) {
+            if (activeRef.current === run) {
+              const reason = cardError instanceof Error ? cardError.message : String(cardError);
+              setCardWarning(`已开始共享，但通知卡片发送失败（对方可能收不到提醒）：${reason}`);
+            }
+          }
         }
       } catch (error) {
         if (startingRef.current !== request) return;
+        skipNextIdleProbeRef.current = true;
         setSession((current) => ({
           ...current,
           error: error instanceof Error ? error.message : String(error),
@@ -788,6 +903,7 @@ export function LocationSharePanel({
       peer,
       selfUin,
       expectedAccountConfigId,
+      entryMode,
       onSendCard,
       leave,
       resetRoomProbe,
@@ -797,7 +913,10 @@ export function LocationSharePanel({
 
   const handleStop = useCallback(() => {
     finish(true);
-    resetRoomProbe();
+    skipNextIdleProbeRef.current = true;
+    setJoinExpired(true);
+    setCardWarning(null);
+    resetRoomProbe(true);
     clearSearch();
     setPhase('idle');
     setShowJoystick(false);
@@ -1094,10 +1213,16 @@ export function LocationSharePanel({
   // ─────────────────────────── idle 房间状态摘要 ───────────────────────────
 
   const eventOperator = event ? memberInfoByUin.get(event.operatorUin) : undefined;
+  // 权威探查已确认房态后，不再让更早的缓存推送覆盖当前结果。
+  const eventFresh = Boolean(
+    event && (!roomProbe.checked || event.timestampMs > roomProbe.checkedAt),
+  );
   const eventIsActiveInvite = Boolean(
-    event && event.operation !== 3 && event.operatorUin !== selfUin,
+    !joinExpired && eventFresh && event && event.operation !== 3 && event.operatorUin !== selfUin,
   );
   const idleHasLiveRoom = eventIsActiveInvite || roomProbe.active;
+  const primaryWillJoin =
+    !joinExpired && (idleHasLiveRoom || (entryMode === 'join' && !roomProbe.checked));
 
   const idleRoomSummary = useMemo(() => {
     if (roomProbe.active && roomProbe.members.length > 0) {
@@ -1110,7 +1235,7 @@ export function LocationSharePanel({
           : `（共 ${roomProbe.members.length} 人）`;
       return `${names.join('、')}${extra}正在共享位置`;
     }
-    if (event) {
+    if (!joinExpired && eventFresh && event) {
       const who = eventOperator?.name ?? String(event.operatorUin);
       const countPart =
         typeof event.memberCount === 'number' && event.memberCount > 0
@@ -1120,13 +1245,20 @@ export function LocationSharePanel({
       if (event.operation === 2) return `${who} 加入了位置共享${countPart}`;
       return `${who} 退出了位置共享${countPart}`;
     }
-    if (roomProbe.checked && !roomProbe.active && !roomProbe.error) {
+    if (roomProbe.loading) {
+      return '正在检查当前会话共享状态…';
+    }
+    if (roomProbe.checked && !roomProbe.active) {
       return '当前暂无进行中的位置共享';
     }
     return scene === 'group'
       ? '发起前可先搜地点或点地图选定初始位置'
       : '发起前可先选定初始位置再与对方共享';
-  }, [roomProbe, event, eventOperator, memberInfoByUin, scene]);
+  }, [roomProbe, joinExpired, eventFresh, event, eventOperator, memberInfoByUin, scene]);
+
+  const speedInfo = useMemo(() => describeJoystickSpeed(speedMps), [speedMps]);
+  const speedSliderValue = Math.round(speedToSlider(speedMps) * SPEED_SLIDER_STEPS);
+  const speedSliderPercent = `${(speedSliderValue / SPEED_SLIDER_STEPS) * 100}%`;
 
   const followedMemberId =
     followTarget === 'self'
@@ -1266,23 +1398,14 @@ export function LocationSharePanel({
         <div className={cn('lbs-idle')}>
           <div className={cn('lbs-room-status', idleHasLiveRoom && 'is-live')}>
             <span className={cn('lbs-room-status-dot', idleHasLiveRoom && 'is-live')} aria-hidden />
-            <span className={cn('lbs-room-status-text')}>
-              {roomProbe.error ? roomProbe.error : idleRoomSummary}
-            </span>
-            <button
-              type="button"
-              className={cn('lbs-probe-btn')}
-              disabled={disabled || roomProbe.loading || phase === 'starting'}
-              title="查询当前房间状态"
-              onClick={() => void handleProbeRoom()}
-            >
-              <RefreshCw
+            <span className={cn('lbs-room-status-text')}>{idleRoomSummary}</span>
+            {roomProbe.loading ? (
+              <Loader2
                 size={12}
                 strokeWidth={2.2}
-                className={cn(roomProbe.loading && 'lbs-spin')}
+                className={cn('lbs-spin', 'lbs-room-status-spin')}
               />
-              {roomProbe.loading ? '查询中' : '查房间'}
-            </button>
+            ) : null}
           </div>
 
           {roomProbe.active && roomProbe.members.length > 0 ? (
@@ -1363,27 +1486,35 @@ export function LocationSharePanel({
           <div className={cn('lbs-idle-actions')}>
             <button
               type="button"
-              className={cn('lbs-primary')}
+              className={cn('lbs-primary', primaryWillJoin && 'is-join')}
               disabled={disabled || phase === 'starting'}
-              title={disabled ? disabledHint : '开始共享'}
-              onClick={() => void handleStart(false)}
+              title={disabled ? disabledHint : primaryWillJoin ? '加入位置共享' : '开始共享'}
+              onClick={() => void handleStart(primaryWillJoin)}
             >
               <Play size={14} strokeWidth={2.4} />
-              {phase === 'starting' ? '发起中…' : '开始共享'}
-            </button>
-            <button
-              type="button"
-              className={cn(
-                'lbs-secondary',
-                'lbs-back',
-                (idleHasLiveRoom || entryMode === 'join') && 'is-highlighted',
-              )}
-              disabled={disabled || phase === 'starting'}
-              onClick={() => void handleStart(true)}
-            >
-              {idleHasLiveRoom ? '有人正在共享，点击加入' : '加入已有共享'}
+              {phase === 'starting'
+                ? startingMode === 'join'
+                  ? '加入中…'
+                  : '发起中…'
+                : primaryWillJoin
+                  ? '加入位置共享'
+                  : '开始共享'}
             </button>
           </div>
+          {cardWarning ? (
+            <div className={cn('lbs-card-warning')} role="alert">
+              <span>{cardWarning}</span>
+              <button
+                type="button"
+                className={cn('lbs-card-warning-close')}
+                title="关闭提示"
+                aria-label="关闭卡片发送失败提示"
+                onClick={() => setCardWarning(null)}
+              >
+                <X size={12} strokeWidth={2.4} />
+              </button>
+            </div>
+          ) : null}
           {session.error ? <span className={cn('lbs-error')}>{session.error}</span> : null}
           {disabled && disabledHint ? <span className={cn('lbs-hint')}>{disabledHint}</span> : null}
         </div>
@@ -1536,21 +1667,60 @@ export function LocationSharePanel({
           {waitingHint ? <div className={cn('lbs-waiting-note')}>{waitingHint}</div> : null}
 
           {showJoystick ? (
-            <div className={cn('lbs-controls')}>
+            <div className={cn('lbs-controls')} data-no-swipe-back="">
               <LocationShareJoystick onMove={handleJoystickMove} disabled={!active} />
-              <div className={cn('lbs-speed')}>
-                {JOYSTICK_SPEEDS.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={cn('lbs-speed-chip', speed === item.id && 'is-on')}
-                    title={`${item.label}（${item.metersPerSecond} 米/秒）`}
-                    onClick={() => setSpeed(item.id)}
+              <div className={cn('lbs-speed-control')}>
+                <div className={cn('lbs-speed-head')}>
+                  <span className={cn('lbs-speed-title')}>
+                    <Gauge size={13} strokeWidth={2.1} />
+                    <span>移动速度</span>
+                  </span>
+                  <span
+                    className={cn('lbs-speed-readout')}
+                    title={`${speedInfo.kmhText}（${speedInfo.mpsText}）`}
                   >
-                    {item.id === 'walk' ? <Footprints size={13} strokeWidth={2.2} /> : null}
-                    <span>{item.label}</span>
-                  </button>
-                ))}
+                    <NumericText>{speedInfo.kmhText}</NumericText>
+                    <span className={cn('lbs-speed-tag')}>{speedInfo.label}</span>
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  className={cn('lbs-speed-slider')}
+                  data-no-swipe-back=""
+                  aria-label="移动速度"
+                  aria-valuetext={`${speedInfo.kmhText}，${speedInfo.label}`}
+                  min={0}
+                  max={SPEED_SLIDER_STEPS}
+                  step={1}
+                  value={speedSliderValue}
+                  style={
+                    {
+                      '--weq-range-fill': speedSliderPercent,
+                      '--lbs-speed-progress': speedSliderPercent,
+                    } as React.CSSProperties
+                  }
+                  onChange={(e) => {
+                    const ratio = Number(e.target.value) / SPEED_SLIDER_STEPS;
+                    updateSpeedMps(sliderToSpeed(ratio));
+                  }}
+                />
+                <div className={cn('lbs-speed')} role="group" aria-label="快捷速度预设">
+                  {JOYSTICK_SPEEDS.map((item) => {
+                    const isMatch =
+                      Math.abs(speedMps - item.metersPerSecond) / item.metersPerSecond < 0.08;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className={cn('lbs-speed-chip', isMatch && 'is-on')}
+                        title={`${item.label}（${(item.metersPerSecond * 3.6).toFixed(0)} km/h）`}
+                        onClick={() => updateSpeedMps(item.metersPerSecond)}
+                      >
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           ) : null}
@@ -1587,6 +1757,20 @@ export function LocationSharePanel({
               </button>
             </div>
           </footer>
+          {cardWarning ? (
+            <div className={cn('lbs-card-warning')} role="alert">
+              <span>{cardWarning}</span>
+              <button
+                type="button"
+                className={cn('lbs-card-warning-close')}
+                title="关闭提示"
+                aria-label="关闭卡片发送失败提示"
+                onClick={() => setCardWarning(null)}
+              >
+                <X size={12} strokeWidth={2.4} />
+              </button>
+            </div>
+          ) : null}
           {session.error ? <span className={cn('lbs-error')}>{session.error}</span> : null}
         </>
       )}

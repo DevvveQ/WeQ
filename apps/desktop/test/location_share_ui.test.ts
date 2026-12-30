@@ -4,6 +4,7 @@ import { act, createElement as h, createRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LocationShareMap, type MapView } from '@renderer/im-template/template/locationShareMap';
+import { LocationShareJoystick } from '@renderer/im-template/template/locationShareJoystick';
 import { LocationPicker } from '@renderer/im-template/template/locationPicker';
 import { LocationSharePanel } from '@renderer/im-template/template/locationSharePanel';
 import { QqMessageContent } from '@renderer/components/QqMessageContent';
@@ -318,7 +319,7 @@ describe('LocationShareMap 缩放与成员交互', () => {
 });
 
 describe('LocationSharePanel 初始选点、成员列表与收起保活', () => {
-  it('idle 态可搜地点选定初始点并上报所选坐标（不再强制天安门），支持手动查房间', async () => {
+  it('idle 态自动静默探查房间（无「查房间」按钮与双按钮），可搜地点选定初始点并上报所选坐标', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.useFakeTimers();
     stubResizeObserver(440, 260);
@@ -352,7 +353,7 @@ describe('LocationSharePanel 初始选点、成员列表与收起保活', () => 
     });
 
     try {
-      act(() => {
+      await act(async () => {
         root.render(
           h(LocationSharePanel, {
             scene: 'c2c',
@@ -366,16 +367,16 @@ describe('LocationSharePanel 初始选点、成员列表与收起保活', () => 
         );
       });
 
-      // 默认提示用户尚未选择初始位置
+      // 默认提示用户尚未选择初始位置，且不再存在手动「查房间」按钮和双发起按钮
       expect(host.querySelector('.lbs-start-point')?.textContent).toContain('北京天安门');
+      expect(host.querySelector('.lbs-probe-btn')).toBeNull();
+      expect(host.querySelectorAll('.lbs-idle-actions button')).toHaveLength(1);
 
-      // 手动点击「查房间」查看当前房间成员
-      const probeBtn = host.querySelector<HTMLButtonElement>('.lbs-probe-btn')!;
-      await act(async () => {
-        probeBtn.click();
-      });
+      // 自动静默探查完成后，顶部展示正在共享的成员并把唯一主按钮切为「加入位置共享」
       expect(query).toHaveBeenCalledTimes(1);
       expect(host.textContent).toContain('小明');
+      const primaryBtn = host.querySelector<HTMLButtonElement>('.lbs-primary')!;
+      expect(primaryBtn.textContent).toContain('加入位置共享');
 
       // 搜索并选择「上海虹桥站」
       const input = host.querySelector<HTMLInputElement>('.lbs-search input')!;
@@ -393,12 +394,13 @@ describe('LocationSharePanel 初始选点、成员列表与收起保活', () => 
       act(() => item.click());
       expect(host.querySelector('.lbs-start-point')?.textContent).toContain('上海虹桥站');
 
-      // 点击开始共享，发送的是上海虹桥站坐标而非天安门
+      // 点击唯一主按钮，发送的是上海虹桥站坐标且自动走 join: true
       await act(async () => {
-        host.querySelector<HTMLButtonElement>('button[title="开始共享"]')!.click();
+        primaryBtn.click();
       });
       expect(start).toHaveBeenCalledWith(
         expect.objectContaining({
+          join: true,
           longitude: 121.32045,
           latitude: 31.19412,
         }),
@@ -453,21 +455,31 @@ describe('LocationSharePanel 初始选点、成员列表与收起保活', () => 
     };
 
     try {
-      act(() => renderPanel(false));
+      await act(async () => renderPanel(false));
       await act(async () => {
-        host.querySelector<HTMLButtonElement>('button[title="开始共享"]')!.click();
+        host.querySelector<HTMLButtonElement>('.lbs-primary')!.click();
       });
       await act(async () => {
         await vi.advanceTimersByTimeAsync(200);
       });
 
-      // 摇杆默认折叠
+      // 摇杆默认折叠；展开后同时渲染无极速度滑条并支持连续调速且持久化
       expect(host.querySelector('.lbs-joystick')).toBeNull();
       const joystickToggle = [...host.querySelectorAll<HTMLButtonElement>('.lbs-map-action')].find(
         (btn) => btn.textContent?.includes('摇杆'),
       )!;
       act(() => joystickToggle.click());
       expect(host.querySelector('.lbs-joystick')).not.toBeNull();
+      const speedSlider = host.querySelector<HTMLInputElement>('.lbs-speed-slider')!;
+      expect(speedSlider).not.toBeNull();
+      expect(host.querySelector('.lbs-speed-readout')?.textContent).toContain('km/h');
+      act(() => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+        setter.call(speedSlider, '850');
+        speedSlider.dispatchEvent(new Event('input', { bubbles: true }));
+        speedSlider.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      expect(Number(window.localStorage.getItem('weq:location-share:speed'))).toBeGreaterThan(20);
 
       // 参与成员栏包含自己、已定位的小红、等待上报的小蓝
       const chips = [...host.querySelectorAll<HTMLButtonElement>('.lbs-member-chip')];
@@ -578,7 +590,7 @@ describe('LocationSharePanel 初始选点、成员列表与收起保活', () => 
     });
 
     try {
-      act(() => {
+      await act(async () => {
         root.render(
           h(LocationSharePanel, {
             scene: 'c2c',
@@ -595,18 +607,15 @@ describe('LocationSharePanel 初始选点、成员列表与收起保活', () => 
         );
       });
 
-      // idle 态手动查房间后，可点击已定位成员胶囊预览位置，但起点仍是默认起点
-      await act(async () => {
-        host.querySelector<HTMLButtonElement>('.lbs-probe-btn')!.click();
-      });
+      // idle 态自动探查后，可点击已定位成员胶囊预览位置，但起点仍是默认起点
       const idleMemberBtn = host.querySelector<HTMLButtonElement>('button.lbs-idle-member-pill')!;
       expect(idleMemberBtn).toBeTruthy();
       act(() => idleMemberBtn.click());
       expect(host.querySelector('.lbs-start-point')?.textContent).toContain('北京天安门');
 
-      // 开始共享 -> 打开「设位置」输入搜索词 -> 取消选点 -> 停止共享
+      // 点击主按钮进入共享 -> 打开「设位置」输入搜索词 -> 取消选点 -> 停止共享
       await act(async () => {
-        host.querySelector<HTMLButtonElement>('button[title="开始共享"]')!.click();
+        host.querySelector<HTMLButtonElement>('.lbs-primary')!.click();
       });
       const pickBtn = [...host.querySelectorAll<HTMLButtonElement>('.lbs-map-action')].find((btn) =>
         btn.textContent?.includes('设位置'),
@@ -628,6 +637,122 @@ describe('LocationSharePanel 初始选点、成员列表与收起保活', () => 
         host.querySelector<HTMLButtonElement>('.lbs-stop')!.click();
       });
       expect(host.querySelector('.lbs-idle-members')).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+});
+
+describe('LocationShareJoystick 触屏滑远与抗中断', () => {
+  it('触屏大幅滑出底座且捕获不可用时仍经 window 连续追踪，忽略副手指并在抬手/取消时归零', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const onMove = vi.fn();
+
+    try {
+      act(() => {
+        root.render(h(LocationShareJoystick, { onMove }));
+      });
+      const joy = host.querySelector<HTMLDivElement>('.lbs-joystick')!;
+      expect(joy.hasAttribute('data-no-swipe-back')).toBe(true);
+      expect(joy.hasAttribute('data-no-touch-context-menu')).toBe(true);
+
+      vi.spyOn(joy, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 200, 96, 96));
+      // 模拟部分 WebView setPointerCapture 抛错的场景
+      joy.setPointerCapture = vi.fn(() => {
+        throw new Error('NotSupportedError');
+      });
+
+      // 主手指在圆心按下
+      act(() => {
+        joy.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            bubbles: true,
+            cancelable: true,
+            pointerId: 11,
+            pointerType: 'touch',
+            isPrimary: true,
+            clientX: 148,
+            clientY: 248,
+          }),
+        );
+      });
+      expect(joy.classList.contains('is-dragging')).toBe(true);
+
+      // 副手指同时触碰应被忽略，不影响主手指
+      act(() => {
+        joy.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            bubbles: true,
+            cancelable: true,
+            pointerId: 22,
+            pointerType: 'touch',
+            isPrimary: false,
+            clientX: 100,
+            clientY: 200,
+          }),
+        );
+      });
+
+      // 主手指瞬间大幅滑出圆盘外（向右远超 5 倍半径）：window 级监听仍准确输出 (1, 0)
+      act(() => {
+        window.dispatchEvent(
+          new PointerEvent('pointermove', {
+            bubbles: true,
+            cancelable: true,
+            pointerId: 11,
+            pointerType: 'touch',
+            isPrimary: true,
+            clientX: 600,
+            clientY: 248,
+          }),
+        );
+      });
+      expect(onMove).toHaveBeenLastCalledWith(1, 0);
+
+      // 再甩到很远的上方：应平稳切到 (0, -1)
+      act(() => {
+        window.dispatchEvent(
+          new PointerEvent('pointermove', {
+            bubbles: true,
+            cancelable: true,
+            pointerId: 11,
+            pointerType: 'touch',
+            isPrimary: true,
+            clientX: 148,
+            clientY: -300,
+          }),
+        );
+      });
+      expect(onMove).toHaveBeenLastCalledWith(0, -1);
+
+      // 副手指抬起不打断主手指
+      act(() => {
+        window.dispatchEvent(
+          new PointerEvent('pointerup', {
+            bubbles: true,
+            pointerId: 22,
+            pointerType: 'touch',
+          }),
+        );
+      });
+      expect(joy.classList.contains('is-dragging')).toBe(true);
+
+      // 主手指抬手（即使在窗口外）立即释放并归零
+      act(() => {
+        window.dispatchEvent(
+          new PointerEvent('pointerup', {
+            bubbles: true,
+            pointerId: 11,
+            pointerType: 'touch',
+          }),
+        );
+      });
+      expect(joy.classList.contains('is-dragging')).toBe(false);
+      expect(onMove).toHaveBeenLastCalledWith(0, 0);
     } finally {
       act(() => root.unmount());
       host.remove();

@@ -180,11 +180,12 @@ describe('ChatPane 位置共享入口、收起保活与状态条端到端交互'
     expect(panel).toBeTruthy();
     expect(getComputedStyle(panel).display).not.toBe('none');
 
-    // 点击加入已有共享 -> 顶部状态条出现
+    // 点击单一主按钮加入已有共享 -> 顶部状态条出现
     await act(async () => {
-      host.querySelector<HTMLButtonElement>('.lbs-idle .lbs-back')!.click();
+      host.querySelector<HTMLButtonElement>('.lbs-primary')!.click();
     });
     expect(lbsStart).toHaveBeenCalledTimes(1);
+    expect(lbsStart).toHaveBeenCalledWith(expect.objectContaining({ join: true }));
     const banner = host.querySelector<HTMLElement>('.lbs-chat-banner.is-active')!;
     expect(banner).toBeTruthy();
     expect(banner.textContent).toContain('正在共享位置');
@@ -315,10 +316,8 @@ describe('ChatPane 位置共享入口、收起保活与状态条端到端交互'
     });
     await settleLazyPanels();
 
-    // 点「查房间」验证私聊对端显示为「林晚晚」而非「20002」
-    await act(async () => {
-      host.querySelector<HTMLButtonElement>('.lbs-probe-btn')!.click();
-    });
+    // 打开后自动静默探查房间，验证私聊对端显示为「林晚晚」而非「20002」，且无手动查房间按钮
+    expect(host.querySelector('.lbs-probe-btn')).toBeNull();
     expect(host.querySelector('.lbs-idle-members')?.textContent).toContain('林晚晚');
     expect(host.querySelector('.lbs-idle-members')?.textContent).not.toContain('20002');
   });

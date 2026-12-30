@@ -178,10 +178,10 @@ it('sendLocationShareCard 接入 outgoingProcedure 后响应发送取消并传�
   );
 });
 
-it('仅未连接实时推送的发起者需要补发卡片', async () => {
+it('发起位置共享始终补发通知卡（即使实时推送已连接），加入已有共享不补发', async () => {
   calls.locationShare.start.mockResolvedValue({ ok: true });
   expect((await api.locationShareStart(room)).sendCard).toBe(true);
   calls.qqClientSync.isLiveConnected.mockReturnValueOnce(true);
-  expect((await api.locationShareStart(room)).sendCard).toBe(false);
+  expect((await api.locationShareStart(room)).sendCard).toBe(true);
   expect((await api.locationShareStart({ ...room, join: true })).sendCard).toBe(false);
 });
