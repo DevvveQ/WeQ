@@ -54,7 +54,7 @@ function fixture() {
     serviceAssistantContacts: {
       listContacts: async () => [{ appId: 77n, displayName: '服务号', avatarUrl: null }],
     },
-    profileInfo: { getProfile: async () => null },
+    profileInfo: { memberNamesByUids: async () => [] },
   } as unknown as AccountSession;
   return session;
 }
