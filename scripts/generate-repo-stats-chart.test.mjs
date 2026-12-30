@@ -4,11 +4,13 @@ import {
   buildDevLineage,
   computeDualScales,
   computeMonthlyTicks,
+  findLatestRelease,
   formatLocTick,
   formatStarTick,
   isCodePath,
   isMajorReleaseTag,
   isSemverMajorTag,
+  parseDiffNumstat,
   renderStatsSvg,
   simplifyPolyline,
 } from './generate-repo-stats-chart.mjs';
@@ -115,6 +117,36 @@ test('simplifyPolyline preserves endpoints and bends while removing collinear cl
   ]);
 });
 
+test('findLatestRelease prefers the most recently published release and falls back to commitTs', () => {
+  assert.equal(findLatestRelease([]), null);
+  assert.equal(
+    findLatestRelease([
+      { tag: 'v2.8.13', commitTs: 200, publishedTs: 210 },
+      { tag: 'v2.8.14', commitTs: 190, publishedTs: 300 },
+    ]).tag,
+    'v2.8.14',
+  );
+  assert.equal(
+    findLatestRelease([
+      { tag: 'v1.0.0', commitTs: 100 },
+      { tag: 'v1.1.0', commitTs: 200 },
+    ]).tag,
+    'v1.1.0',
+  );
+});
+
+test('parseDiffNumstat sums only code paths and skips binaries and bundled runtimes', () => {
+  const sample = [
+    '120\t15\tapps/desktop/src/main.ts',
+    '40\t10\tpackages/service/index.ts',
+    '500\t200\tresources/bot-runtime/bot.mjs',
+    '30\t5\tREADME.md',
+    '-\t-\tresources/brand/logo.png',
+    '12\t3\tpackages/codec/foo.mts',
+  ].join('\n');
+  assert.deepEqual(parseDiffNumstat(sample), { additions: 172, deletions: 28 });
+});
+
 test('renderStatsSvg produces valid light and dark SVGs with zero overlapping milestone pills', () => {
   const baseTs = Math.floor(Date.parse('2026-06-07T00:00:00Z') / 1000);
   const day = 86400;
@@ -139,7 +171,13 @@ test('renderStatsSvg produces valid light and dark SVGs with zero overlapping mi
   for (let i = 1; i <= 420; i++) {
     stars.push({ ts: baseTs + Math.floor((i / 420) * 180 * day), stars: i });
   }
-  const dataset = { createdTs: baseTs, commits, releases, stars };
+  const dataset = {
+    createdTs: baseTs,
+    commits,
+    releases,
+    sinceLatestRelease: { tag: 'v2.3.0', additions: 19_567, deletions: 2_125 },
+    stars,
+  };
 
   for (const theme of ['light', 'dark']) {
     const { svg, placedMilestones } = renderStatsSvg(dataset, theme);
@@ -152,6 +190,9 @@ test('renderStatsSvg produces valid light and dark SVGs with zero overlapping mi
     );
     assert.ok(svg.includes('v1.0.0'));
     assert.ok(svg.includes('v2.3.0'));
+    assert.ok(svg.includes('SINCE <tspan class="spec-k-tag">v2.3.0</tspan>'));
+    assert.ok(svg.includes('+19,567'));
+    assert.ok(svg.includes('-2,125'));
     assert.equal(placedMilestones.length, 6);
 
     // Assert zero pairwise overlap among placed milestone pills
@@ -168,4 +209,12 @@ test('renderStatsSvg produces valid light and dark SVGs with zero overlapping mi
       }
     }
   }
+
+  // Also verify graceful fallback when sinceLatestRelease is absent
+  const { svg: noDeltaSvg } = renderStatsSvg(
+    { createdTs: baseTs, commits, releases, stars },
+    'light',
+  );
+  assert.equal(noDeltaSvg.includes('SINCE '), false);
+  assert.ok(noDeltaSvg.includes('LINES OF CODE'));
 });

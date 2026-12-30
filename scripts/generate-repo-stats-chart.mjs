@@ -5,6 +5,7 @@
  *   - Exact timestamped GitHub Star history
  *   - All GitHub Releases marked as hollow dots, with x.x.0 milestones labeled
  *     via deterministic collision-free placement
+ *   - Code additions & deletions since the latest GitHub Release (same code-file filter)
  *
  * Zero external dependencies (Node.js >= 24 built-ins only).
  */
@@ -277,6 +278,60 @@ export function buildDevLineage(order, meta, totals) {
   return series;
 }
 
+export function findLatestRelease(releases) {
+  if (!Array.isArray(releases) || releases.length === 0) return null;
+  let latest = releases[0];
+  for (let i = 1; i < releases.length; i++) {
+    const r = releases[i];
+    const rPub = r.publishedTs ?? r.commitTs ?? 0;
+    const lPub = latest.publishedTs ?? latest.commitTs ?? 0;
+    if (rPub > lPub || (rPub === lPub && (r.commitTs ?? 0) > (latest.commitTs ?? 0))) {
+      latest = r;
+    }
+  }
+  return latest;
+}
+
+export function parseDiffNumstat(output) {
+  let additions = 0;
+  let deletions = 0;
+  for (const rawLine of output.split('\n')) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (!line) continue;
+    const firstTab = line.indexOf('\t');
+    if (firstTab === -1) continue;
+    const secondTab = line.indexOf('\t', firstTab + 1);
+    if (secondTab === -1) continue;
+    const addStr = line.slice(0, firstTab);
+    const delStr = line.slice(firstTab + 1, secondTab);
+    if (addStr === '-' || delStr === '-') continue;
+    const filePath = line.slice(secondTab + 1);
+    if (!isCodePath(filePath)) continue;
+    additions += Number.parseInt(addStr, 10) || 0;
+    deletions += Number.parseInt(delStr, 10) || 0;
+  }
+  return { additions, deletions };
+}
+
+function computeSinceLatestRelease(repoDir, headSha, releases) {
+  const latest = findLatestRelease(releases);
+  if (!latest?.sha || !headSha) return null;
+  if (latest.sha === headSha) {
+    return { tag: latest.tag, sha: latest.sha, additions: 0, deletions: 0 };
+  }
+  const output = runGit(repoDir, [
+    '-c',
+    'core.quotepath=false',
+    'diff',
+    '--numstat',
+    '--no-renames',
+    latest.sha,
+    headSha,
+  ]);
+  const { additions, deletions } = parseDiffNumstat(output);
+  return { tag: latest.tag, sha: latest.sha, additions, deletions };
+}
+
 export async function collectGitHistory(repoDir, ref, ghReleases) {
   let targetRef = ref;
   try {
@@ -402,7 +457,9 @@ export async function collectGitHistory(repoDir, ref, ghReleases) {
   releases.sort((a, b) => a.commitTs - b.commitTs);
 
   const devChain = buildDevLineage(order, meta, totals);
-  return { devChain, releases, totalCommitsScanned: order.length };
+  const headSha = devChain[devChain.length - 1]?.sha ?? null;
+  const sinceLatestRelease = computeSinceLatestRelease(repoDir, headSha, releases);
+  return { devChain, releases, sinceLatestRelease, totalCommitsScanned: order.length };
 }
 
 function resolveGithubToken() {
@@ -1016,6 +1073,9 @@ const THEMES = {
     locHatchOpacity: 0.11,
     star: '#D9480F',
     starAxis: '#C2410C',
+    add: '#157F4A',
+    del: '#C92A2A',
+    specTag: '#3F3F46',
     logoStart: '#1D5EFF',
     logoMid: '#1A84FF',
     logoEnd: '#18B4FF',
@@ -1048,6 +1108,9 @@ const THEMES = {
     locHatchOpacity: 0.14,
     star: '#F97316',
     starAxis: '#FB923C',
+    add: '#3FB950',
+    del: '#F85149',
+    specTag: '#C9D1D9',
     logoStart: '#2F81F7',
     logoMid: '#3B9EFF',
     logoEnd: '#38BDF8',
@@ -1105,7 +1168,7 @@ export function renderStatsSvg(dataset, themeName = 'light') {
   const t = THEMES[themeName];
   if (!t) throw new Error(`Unknown theme: ${themeName}`);
 
-  const { commits, releases, stars, createdTs } = dataset;
+  const { commits, releases, stars, createdTs, sinceLatestRelease } = dataset;
   if (!commits?.length) throw new Error('Dataset has no commits');
 
   const W = 1160;
@@ -1275,6 +1338,88 @@ export function renderStatsSvg(dataset, themeName = 'light') {
     ? `<text x="70" y="52"><tspan class="brand-owner">${escapeXml(repoOwner)}</tspan><tspan class="brand-slash" dx="6">/</tspan><tspan class="brand" dx="6">${escapeXml(repoName)}</tspan></text>`
     : `<text x="70" y="52" class="brand">${escapeXml(repoOwner || 'WeQ')}</text>`;
 
+  // Dynamic right-aligned header spec cells so large numbers or tags never overflow
+  const locStr = lastCommit.total.toLocaleString('en-US');
+  const starStr = lastStar.stars.toLocaleString('en-US');
+  const relStr = releases.length.toLocaleString('en-US');
+  const specPadL = 18;
+  const specPadR = 22;
+  const charW18 = 10.9;
+  const charWLabel = 6.7;
+  const deltaGap = 11;
+
+  const specCells = [
+    {
+      w: Math.max(
+        164,
+        Math.ceil(Math.max(locStr.length * charW18, 18 + 'LINES OF CODE'.length * charWLabel)) +
+          specPadL +
+          specPadR,
+      ),
+      render: (x) =>
+        `  <rect x="${x + specPadL}" y="27" width="12" height="3" fill="${t.loc}"/>\n` +
+        `  <text x="${x + specPadL + 18}" y="32" class="spec-k">LINES OF CODE</text>\n` +
+        `  <text x="${x + specPadL}" y="58" class="spec-loc">${locStr}</text>`,
+    },
+    {
+      w: Math.max(
+        114,
+        Math.ceil(Math.max(starStr.length * charW18, 18 + 'STARS'.length * charWLabel)) +
+          specPadL +
+          specPadR,
+      ),
+      render: (x) =>
+        `  <rect x="${x + specPadL}" y="27" width="12" height="3" fill="${t.star}"/>\n` +
+        `  <text x="${x + specPadL + 18}" y="32" class="spec-k">STARS</text>\n` +
+        `  <text x="${x + specPadL}" y="58" class="spec-star">${starStr}</text>`,
+    },
+    {
+      w: Math.max(
+        122,
+        Math.ceil(Math.max(relStr.length * charW18, 18 + 'RELEASES'.length * charWLabel)) +
+          specPadL +
+          specPadR,
+      ),
+      render: (x) =>
+        `  <rect x="${x + specPadL + 2}" y="25" width="6" height="6" transform="rotate(45 ${x + specPadL + 5} 28)" fill="${t.ink}"/>\n` +
+        `  <text x="${x + specPadL + 16}" y="32" class="spec-k">RELEASES</text>\n` +
+        `  <text x="${x + specPadL}" y="58" class="spec-rel">${relStr}</text>`,
+    },
+  ];
+
+  if (sinceLatestRelease?.tag) {
+    const addStr = `+${Math.max(0, sinceLatestRelease.additions || 0).toLocaleString('en-US')}`;
+    const delStr = `-${Math.max(0, sinceLatestRelease.deletions || 0).toLocaleString('en-US')}`;
+    const relTag = sinceLatestRelease.tag;
+    const deltaValW = (addStr.length + delStr.length) * charW18 + deltaGap;
+    const deltaLabelW = 18 + `SINCE ${relTag}`.length * charWLabel;
+    specCells.push({
+      w: Math.max(200, Math.ceil(Math.max(deltaValW, deltaLabelW)) + specPadL + specPadR),
+      render: (x) => {
+        const bx = x + specPadL;
+        return (
+          `  <rect x="${bx}" y="27" width="5.5" height="3" fill="${t.add}"/>\n` +
+          `  <rect x="${bx + 6.5}" y="27" width="5.5" height="3" fill="${t.del}"/>\n` +
+          `  <text x="${bx + 18}" y="32" class="spec-k">SINCE <tspan class="spec-k-tag">${escapeXml(relTag)}</tspan></text>\n` +
+          `  <text x="${bx}" y="58" class="spec-delta"><tspan class="spec-add">${addStr}</tspan><tspan dx="${deltaGap}" class="spec-del">${delStr}</tspan></text>`
+        );
+      },
+    });
+  }
+
+  const specRightEdge = W - 14;
+  const specTotalW = specCells.reduce((sum, cell) => sum + cell.w, 0);
+  let specCurX = specRightEdge - specTotalW;
+  const specDividersSvg = [];
+  const specContentsSvg = [];
+  for (const cell of specCells) {
+    specDividersSvg.push(
+      `  <line x1="${specCurX}" y1="14" x2="${specCurX}" y2="74" stroke="${t.frameOuter}" stroke-width="0.9"/>`,
+    );
+    specContentsSvg.push(cell.render(specCurX));
+    specCurX += cell.w;
+  }
+
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escapeXml(dataset.repo || 'DevvveQ/WeQ')} Lines of Code and GitHub Stars">
   <defs>
     <pattern id="${hatchId}" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
@@ -1294,9 +1439,13 @@ export function renderStatsSvg(dataset, themeName = 'light') {
       .brand-owner { font-family: ${sansFont}; font-size: 22px; font-weight: 500; fill: ${t.inkSub}; letter-spacing: -0.015em; }
       .brand-slash { font-family: ${monoFont}; font-size: 20px; font-weight: 400; fill: ${t.inkMuted}; }
       .spec-k { font-family: ${monoFont}; font-size: 9.5px; font-weight: 600; fill: ${t.inkMuted}; letter-spacing: 0.1em; }
+      .spec-k-tag { fill: ${t.specTag}; letter-spacing: 0.04em; }
       .spec-loc { font-family: ${monoFont}; font-size: 18px; font-weight: 700; fill: ${t.loc}; }
       .spec-star { font-family: ${monoFont}; font-size: 18px; font-weight: 700; fill: ${t.star}; }
       .spec-rel { font-family: ${monoFont}; font-size: 18px; font-weight: 700; fill: ${t.ink}; }
+      .spec-delta { font-family: ${monoFont}; font-size: 18px; font-weight: 700; }
+      .spec-add { fill: ${t.add}; }
+      .spec-del { fill: ${t.del}; }
       .ax-l { font-family: ${monoFont}; font-size: 11px; font-weight: 500; fill: ${t.loc}; }
       .ax-r { font-family: ${monoFont}; font-size: 11px; font-weight: 500; fill: ${t.starAxis}; }
       .ax-x { font-family: ${monoFont}; font-size: 11px; font-weight: 500; fill: ${t.inkSub}; }
@@ -1316,21 +1465,9 @@ export function renderStatsSvg(dataset, themeName = 'light') {
   </g>
   ${titleSvg}
 
-  <line x1="726" y1="14" x2="726" y2="74" stroke="${t.frameOuter}" stroke-width="0.9"/>
-  <line x1="896" y1="14" x2="896" y2="74" stroke="${t.frameOuter}" stroke-width="0.9"/>
-  <line x1="1020" y1="14" x2="1020" y2="74" stroke="${t.frameOuter}" stroke-width="0.9"/>
+${specDividersSvg.join('\n')}
 
-  <rect x="740" y="27" width="12" height="3" fill="${t.loc}"/>
-  <text x="758" y="32" class="spec-k">LINES OF CODE</text>
-  <text x="740" y="58" class="spec-loc">${lastCommit.total.toLocaleString('en-US')}</text>
-
-  <rect x="910" y="27" width="12" height="3" fill="${t.star}"/>
-  <text x="928" y="32" class="spec-k">STARS</text>
-  <text x="910" y="58" class="spec-star">${lastStar.stars.toLocaleString('en-US')}</text>
-
-  <rect x="1036" y="25" width="6" height="6" transform="rotate(45 1039 28)" fill="${t.ink}"/>
-  <text x="1050" y="32" class="spec-k">RELEASES</text>
-  <text x="1034" y="58" class="spec-rel">${releases.length.toLocaleString('en-US')}</text>
+${specContentsSvg.join('\n\n')}
 
   <rect x="${ML}" y="${MT}" width="${PW}" height="${PH}" fill="url(#${dotsId})"/>
   <rect x="${ML}" y="${MT}" width="${PW}" height="${PH}" fill="none" stroke="${t.plotFrame}" stroke-width="0.9" stroke-opacity="${t.plotFrameOpacity}"/>
@@ -1412,6 +1549,7 @@ async function main() {
       createdTs: gh.createdTs,
       commits: gitData.devChain,
       releases: gitData.releases,
+      sinceLatestRelease: gitData.sinceLatestRelease,
       stars: gh.stars,
     };
     if (opts.writeJson) {
@@ -1432,8 +1570,11 @@ async function main() {
   const elapsed = ((Date.now() - t0) / 1000).toFixed(2);
   const lastCommit = dataset.commits[dataset.commits.length - 1];
   const lastStar = dataset.stars[dataset.stars.length - 1];
+  const deltaSummary = dataset.sinceLatestRelease
+    ? `, since ${dataset.sinceLatestRelease.tag}=+${dataset.sinceLatestRelease.additions}/-${dataset.sinceLatestRelease.deletions}`
+    : '';
   console.log(
-    `Generated light (${Buffer.byteLength(light.svg)} B) & dark (${Buffer.byteLength(dark.svg)} B) SVGs in ${elapsed}s | commits=${dataset.commits.length}, releases=${dataset.releases.length}, loc=${lastCommit.total}, stars=${lastStar?.stars ?? 0}`,
+    `Generated light (${Buffer.byteLength(light.svg)} B) & dark (${Buffer.byteLength(dark.svg)} B) SVGs in ${elapsed}s | commits=${dataset.commits.length}, releases=${dataset.releases.length}, loc=${lastCommit.total}, stars=${lastStar?.stars ?? 0}${deltaSummary}`,
   );
 }
 
