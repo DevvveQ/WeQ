@@ -17,11 +17,12 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Minimize2, PhoneOff, X } from 'lucide-react';
 import type { CallVideoEncoding } from '@weq/service';
 import { trpc } from '../trpc/client';
 import { resourceUrl } from '../lib/resourceUrl';
 import { requestOpenSettings } from '../lib/callSettingsBridge';
-import { prefersInlineToolWindow } from '../hooks/useCompositionWindow';
+import { AvatarPicture } from './AvatarPicture';
 import { Modal } from './Dialog';
 import { useCallAudio } from '../hooks/useCallAudio';
 import { nextRotation } from '../lib/callVideo';
@@ -166,15 +167,19 @@ export function CallWindow(props: CallWindowProps) {
 export function CallWindowContent({
   info,
   tool,
+  inlinePreferred,
   requestHangup,
+  dismissCall,
   closeWindow,
   hangupPending,
+  hangupFailed,
   notificationToast,
 }: CallWindowContentProps) {
   const locked = useAppLock((state) => state.locked);
   const [muted, setMuted] = useState(false);
   const [speakerOff, setSpeakerOff] = useState(false);
   const [backdropFailed, setBackdropFailed] = useState(false);
+  const [minimized, setMinimized] = useState(false);
   /**
    * 对端画面的旋转角度（用户手动切）。
    *
@@ -304,6 +309,9 @@ export function CallWindowContent({
   // 结束后停留一会儿让用户看到结果。录过音就不自动关 —— 录音卡片要留给用户操作。
   const hasRecording = Boolean(recorder.finished);
   useEffect(() => {
+    if (hasRecording) setMinimized(false);
+  }, [hasRecording, finished]);
+  useEffect(() => {
     if (!finished || hasRecording) return;
     const timer = window.setTimeout(closeWindow, 1600);
     return () => window.clearTimeout(timer);
@@ -415,10 +423,14 @@ export function CallWindowContent({
     void switchSource(screenSharing ? 'camera' : 'screen');
   }, [screenSharing, switchSource]);
 
-  /** 打开设置页的「通话与录音」。通话窗口不关，用户回来还能继续。 */
+  const popup = tool.popup;
+  const inline = tool.fallback && inlinePreferred;
+
+  /** 打开设置页的「通话与录音」。内联模式下自动收起通话页，避免遮罩挡住设置页。 */
   const openSettings = useCallback(() => {
+    if (inline) setMinimized(true);
     requestOpenSettings('callRecording');
-  }, []);
+  }, [inline]);
   const openFolder = trpc.help.openFolder.useMutation();
   const handleOpenFolder = useCallback(() => {
     const dir = settings.dir;
@@ -442,10 +454,9 @@ export function CallWindowContent({
     },
   ];
 
-  const popup = tool.popup;
-  const inline = tool.fallback && prefersInlineToolWindow();
   if ((!popup || popup.closed) && !inline) return null;
 
+  const currentStatus = statusText(info);
   const content = (
     <RenderDocumentContext.Provider value={inline ? document : popup!.document}>
       <div
@@ -463,10 +474,38 @@ export function CallWindowContent({
           }`}
           data-state={info.state}
         >
+          {inline ? (
+            <div className="weq-call-inline-chrome">
+              {!finished ? (
+                <button
+                  type="button"
+                  className="weq-call-inline-chip"
+                  onClick={() => setMinimized(true)}
+                  title="收起通话页"
+                  aria-label="收起通话页"
+                >
+                  <Minimize2 size={14} aria-hidden />
+                  <span>收起</span>
+                </button>
+              ) : (
+                <span />
+              )}
+              <button
+                type="button"
+                className="weq-call-inline-close"
+                onClick={finished ? closeWindow : dismissCall}
+                title={finished ? '关闭' : '挂断并关闭'}
+                aria-label={finished ? '关闭通话' : '挂断并关闭'}
+              >
+                <X size={16} aria-hidden />
+              </button>
+            </div>
+          ) : null}
+
           <CallStage
             peers={peers}
             state={info.state}
-            status={statusText(info)}
+            status={currentStatus}
             selfLevel={level}
             backgroundUrl={info.backgroundUrl}
             backgroundVideoUrl={info.backgroundVideoUrl}
@@ -540,17 +579,52 @@ export function CallWindowContent({
       {!inline && <HoverTooltip />}
     </RenderDocumentContext.Provider>
   );
+  const minimizedCanClose = finished || hangupFailed || hangupPending;
+  const minimizedBar =
+    inline && minimized && !locked
+      ? createPortal(
+          <div className="weq-call-minimized-bar" role="region" aria-label="通话悬浮条">
+            <button
+              type="button"
+              className="weq-call-minimized-main"
+              onClick={() => setMinimized(false)}
+              title="展开通话页"
+            >
+              <AvatarPicture className="weq-call-minimized-avatar" src={info.peerAvatar} eager />
+              <span className="weq-call-minimized-text">
+                <strong>{info.peerName || info.peerUin}</strong>
+                <span>{currentStatus}</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              className={`weq-call-minimized-action${minimizedCanClose ? '' : ' is-hangup'}`}
+              onClick={minimizedCanClose ? closeWindow : handleHangup}
+              title={minimizedCanClose ? '关闭通话' : '挂断'}
+              aria-label={minimizedCanClose ? '关闭通话' : '挂断'}
+            >
+              {minimizedCanClose ? <X size={15} aria-hidden /> : <PhoneOff size={15} aria-hidden />}
+            </button>
+          </div>,
+          document.body,
+        )
+      : null;
+
   return inline ? (
-    <Modal
-      onClose={finished ? closeWindow : handleHangup}
-      width="min(720px, 100%)"
-      className="weq-call-inline"
-      centered
-      dismissOnOutside={false}
-      title="语音通话"
-    >
-      {content}
-    </Modal>
+    <>
+      <Modal
+        open={!minimized}
+        onClose={finished || hangupFailed || hangupPending ? closeWindow : handleHangup}
+        width="min(720px, 100%)"
+        className="weq-call-inline"
+        centered
+        dismissOnOutside={false}
+        title="语音通话"
+      >
+        {content}
+      </Modal>
+      {minimizedBar}
+    </>
   ) : (
     createPortal(content, popup!.document.body)
   );

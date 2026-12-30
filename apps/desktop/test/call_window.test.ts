@@ -5,16 +5,35 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { applicationToolPopupOptions } from '../src/main/tool_window';
 import { CallWindow } from '../src/renderer/src/components/CallWindow';
 import { CallWindowHost } from '../src/renderer/src/components/call/CallWindowHost';
+import { CallWindowLoading } from '../src/renderer/src/components/call/CallWindowLoading';
 import { GroupCallWindowHost } from '../src/renderer/src/components/call/GroupCallWindowHost';
 import { useAppLock } from '../src/renderer/src/state/lock';
+import { useWebConnection } from '../src/renderer/src/state/webConnection';
 
 type CallInfo = Parameters<typeof CallWindow>[0]['initial'];
 const mocks = vi.hoisted(() => ({
   web: false,
   hangup: vi.fn(),
+  hangupPending: false,
+  currentCall: vi.fn(async (): Promise<CallInfo | null> => null),
   leaveGroup: vi.fn(async () => {}),
-  hangupError: null as null | (() => void),
-  state: null as null | { onData: (call: CallInfo) => void },
+  hangupSuccess: null as null | (() => void),
+  hangupError: null as null | ((error?: Error) => void),
+  state: null as null | { onData: (call: CallInfo | null) => void },
+  recordingEvent: null as null | { onData: (entry: unknown) => void },
+  stopRecording: vi.fn(async () => ({
+    id: 'rec-1',
+    fileName: 'rec-1.wav',
+    durationSec: 12,
+    mode: 'mixed',
+    systemAudio: false,
+    startedAt: 1,
+    endedAt: 13000,
+    kind: 'c2c',
+    conv: 'u_fixture',
+    peerUin: '10001',
+    peerName: '合成好友',
+  })),
   /** 摄像头开关。 */
   setCamera: vi.fn(),
   /** 采集源切换（摄像头 ↔ 屏幕共享）。 */
@@ -42,13 +61,17 @@ vi.mock('../src/renderer/src/lib/target.shared', async (original) => ({
   },
 }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
-  client: { groupCall: { leave: { mutate: mocks.leaveGroup } } },
+  client: {
+    call: { current: { query: mocks.currentCall } },
+    groupCall: { leave: { mutate: mocks.leaveGroup } },
+  },
   trpc: {
     call: {
       hangup: {
-        useMutation: (options: { onError: () => void }) => {
+        useMutation: (options: { onSuccess?: () => void; onError: (error?: Error) => void }) => {
+          mocks.hangupSuccess = options.onSuccess ?? null;
           mocks.hangupError = options.onError;
-          return { mutate: mocks.hangup, isPending: false };
+          return { mutate: mocks.hangup, isPending: mocks.hangupPending };
         },
       },
       pushAudio: { useMutation: () => ({ mutate: vi.fn() }) },
@@ -59,7 +82,11 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       },
       onCallAudio: { useSubscription: () => {} },
       onCallVideo: { useSubscription: () => {} },
-      onCallRecording: { useSubscription: () => {} },
+      onCallRecording: {
+        useSubscription: (_input: unknown, options: typeof mocks.recordingEvent) => {
+          mocks.recordingEvent = options;
+        },
+      },
       onCallError: { useSubscription: () => {} },
       setCamera: { useMutation: () => ({ mutate: mocks.setCamera, isPending: false }) },
       // 屏幕共享换档：这些用例只关心布局与生命周期，切源一律当作成功。
@@ -72,7 +99,9 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       startRecording: {
         useMutation: () => ({ mutateAsync: mocks.startRecording, isLoading: false }),
       },
-      stopRecording: { useMutation: () => ({ mutateAsync: vi.fn(), isLoading: false }) },
+      stopRecording: {
+        useMutation: () => ({ mutateAsync: mocks.stopRecording, isLoading: false }),
+      },
       pushSystemAudio: { useMutation: () => ({ mutate: vi.fn() }) },
       recordingCapabilities: {
         useQuery: () => ({ data: { systemAudio: mocks.systemAudio, dir: null }, refetch: vi.fn() }),
@@ -123,9 +152,22 @@ const initial: CallInfo = {
 
 afterEach(() => {
   mocks.web = false;
+  mocks.hangupPending = false;
   mocks.systemAudio = 'unsupported';
   mocks.startRecording.mockClear();
+  mocks.stopRecording.mockClear();
+  mocks.currentCall.mockReset();
+  mocks.currentCall.mockResolvedValue(null);
+  mocks.hangupSuccess = null;
+  mocks.hangupError = null;
+  mocks.recordingEvent = null;
   useAppLock.getState().unlock();
+  useWebConnection.setState({
+    status: 'connected',
+    connectedBefore: true,
+    recovery: 0,
+    foregroundRevision: 0,
+  });
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -730,5 +772,271 @@ it('语音态操作栏使用半圆弧布局，切入视频态后收平为横栏�
   } finally {
     await app.dispose();
     for (const popup of popups) popup.close();
+  }
+});
+
+it('挂断 HTTP 成功但漏掉状态推送时，前端自动收敛为已挂断并关闭页内通话', async () => {
+  vi.useFakeTimers();
+  mocks.web = true;
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('WeQRemote/fixture');
+  const app = mount();
+  try {
+    act(() =>
+      document.querySelector<HTMLButtonElement>('.weq-call-inline [title="挂断"]')!.click(),
+    );
+    expect(mocks.hangup).toHaveBeenCalledOnce();
+    expect(document.querySelector('.weq-call-inline')?.textContent).toContain('正在挂断');
+    act(() => mocks.hangupSuccess?.());
+    expect(document.querySelector('.weq-call-inline')?.textContent).toContain('已挂断');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1600);
+    });
+    expect(app.onClose).toHaveBeenCalledOnce();
+  } finally {
+    await app.dispose();
+  }
+});
+
+it('订阅重连收到 null（服务端通话已结束）时自动收敛并关闭', async () => {
+  vi.useFakeTimers();
+  mocks.web = true;
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('WeQRemote/fixture');
+  const app = mount();
+  try {
+    act(() => mocks.state?.onData(null));
+    expect(document.querySelector('.weq-call-inline')?.textContent).toContain('通话结束');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1600);
+    });
+    expect(app.onClose).toHaveBeenCalledOnce();
+  } finally {
+    await app.dispose();
+  }
+});
+
+it('Remote 切回前台恢复时通过 call.current 对账并同步已结束状态', async () => {
+  vi.useFakeTimers();
+  mocks.web = true;
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('WeQRemote/fixture');
+  mocks.currentCall.mockResolvedValue(null);
+  const app = mount();
+  try {
+    await act(async () => {
+      useWebConnection.getState().foregroundVerified();
+      await Promise.resolve();
+    });
+    expect(mocks.currentCall).toHaveBeenCalledOnce();
+    expect(document.querySelector('.weq-call-inline')?.textContent).toContain('通话结束');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1600);
+    });
+    expect(app.onClose).toHaveBeenCalledOnce();
+  } finally {
+    await app.dispose();
+  }
+});
+
+it('已挂断终态不可逆：迟到的旧 connected 推送和对账响应不会复活通话页', async () => {
+  vi.useFakeTimers();
+  mocks.web = true;
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('WeQRemote/fixture');
+  let resolveCurrent!: (value: CallInfo | null) => void;
+  mocks.currentCall.mockReturnValue(
+    new Promise<CallInfo | null>((resolve) => {
+      resolveCurrent = resolve;
+    }),
+  );
+  const app = mount();
+  try {
+    act(() => useWebConnection.getState().foregroundVerified());
+    act(() =>
+      document.querySelector<HTMLButtonElement>('.weq-call-inline [title="挂断"]')!.click(),
+    );
+    act(() => mocks.hangupSuccess?.());
+    expect(document.querySelector('.weq-call-inline')?.textContent).toContain('已挂断');
+
+    // 迟到的旧 WS 心跳和旧 HTTP 对账结果到达，均不应盖回 connected。
+    act(() => mocks.state?.onData({ ...initial, state: 'connected', durationSec: 9 }));
+    await act(async () => {
+      resolveCurrent({ ...initial, state: 'connected', durationSec: 10 });
+      await Promise.resolve();
+    });
+    expect(document.querySelector('.weq-call-inline')?.textContent).toContain('已挂断');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1600);
+    });
+    expect(app.onClose).toHaveBeenCalledOnce();
+  } finally {
+    await app.dispose();
+  }
+});
+
+it('中途停录后收起再结束通话，会自动展开通话页保留录音卡片', async () => {
+  vi.useFakeTimers();
+  mocks.web = true;
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('WeQRemote/fixture');
+  const app = mount();
+  try {
+    act(() => mocks.state?.onData({ ...initial, state: 'connected' }));
+    act(() =>
+      mocks.recordingEvent?.onData({
+        id: 'rec-1',
+        fileName: 'rec-1.wav',
+        durationSec: 12,
+        mode: 'mixed',
+        systemAudio: false,
+        startedAt: 1,
+        endedAt: 13000,
+        kind: 'c2c',
+        conv: 'u_fixture',
+        peerUin: '10001',
+        peerName: '合成好友',
+      }),
+    );
+    act(() =>
+      document
+        .querySelector<HTMLButtonElement>('.weq-call-inline [aria-label="收起通话页"]')!
+        .click(),
+    );
+    expect(document.querySelector('[aria-label="通话悬浮条"]')).not.toBeNull();
+
+    act(() => mocks.state?.onData({ ...initial, state: 'ended', endReason: 'peer_hangup' }));
+    expect(document.querySelector('[aria-label="通话悬浮条"]')).toBeNull();
+    expect(document.querySelector<HTMLElement>('.weq-dialog-layer')?.hasAttribute('hidden')).toBe(
+      false,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(app.onClose).not.toHaveBeenCalled();
+  } finally {
+    await app.dispose();
+  }
+});
+
+it('已强制关闭后挂断失败不弹错误，挂断中按 Esc 可直接逃生关闭', async () => {
+  mocks.web = true;
+  mocks.hangupPending = true;
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('WeQRemote/fixture');
+  const app = mount();
+  try {
+    act(() =>
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
+    );
+    expect(app.onClose).toHaveBeenCalledOnce();
+    // 已关闭后慢请求失败不应抛错或重复触发关闭。
+    act(() => mocks.hangupError?.(new Error('network timeout')));
+    expect(app.onClose).toHaveBeenCalledOnce();
+  } finally {
+    await app.dispose();
+  }
+});
+
+it('移动端浏览器竖屏内联挂载后切宽屏不会卸载通话页', async () => {
+  mocks.web = true;
+  let narrow = true;
+  vi.spyOn(window, 'matchMedia').mockImplementation(
+    (query) =>
+      ({
+        matches: query.includes('max-width') ? narrow : false,
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }) as unknown as MediaQueryList,
+  );
+  const app = mount();
+  try {
+    expect(document.querySelector('.weq-call-inline [aria-label="语音通话"]')).not.toBeNull();
+    narrow = false;
+    act(() => mocks.state?.onData({ ...initial, state: 'connected' }));
+    expect(document.querySelector('.weq-call-inline [aria-label="语音通话"]')).not.toBeNull();
+  } finally {
+    await app.dispose();
+  }
+});
+
+it('Remote 内联通话页右上角关闭按钮可直接挂断并关闭，不被挂起请求卡住', async () => {
+  mocks.web = true;
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('WeQRemote/fixture');
+  const app = mount();
+  try {
+    const closeBtn = document.querySelector<HTMLButtonElement>(
+      '.weq-call-inline [aria-label="挂断并关闭"]',
+    );
+    expect(closeBtn).not.toBeNull();
+    act(() => closeBtn!.click());
+    expect(mocks.hangup).toHaveBeenCalledOnce();
+    expect(app.onClose).toHaveBeenCalledOnce();
+  } finally {
+    await app.dispose();
+  }
+});
+
+it('Remote 内联模式点「录音与通话设置」自动收起为悬浮条，且抽屉提示不提电脑本机项', async () => {
+  mocks.web = true;
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('WeQRemote/fixture');
+  const app = mount();
+  try {
+    act(() =>
+      document
+        .querySelector<HTMLButtonElement>('.weq-call-inline .weq-call-drawer-toggle')!
+        .click(),
+    );
+    const hint = document.querySelector('.weq-call-drawer-hint')?.textContent ?? '';
+    expect(hint).toContain('录音模式');
+    expect(hint).not.toContain('电脑声音');
+    expect(hint).not.toContain('保存位置');
+
+    act(() =>
+      document.querySelector<HTMLButtonElement>('.weq-call-inline .weq-call-drawer-link')!.click(),
+    );
+    expect(document.querySelector('[aria-label="通话悬浮条"]')).not.toBeNull();
+    expect(document.querySelector<HTMLElement>('.weq-dialog-layer')?.hasAttribute('hidden')).toBe(
+      true,
+    );
+
+    act(() =>
+      document
+        .querySelector<HTMLButtonElement>('[aria-label="通话悬浮条"] .weq-call-minimized-main')!
+        .click(),
+    );
+    expect(document.querySelector('[aria-label="通话悬浮条"]')).toBeNull();
+    expect(document.querySelector<HTMLElement>('.weq-dialog-layer')?.hasAttribute('hidden')).toBe(
+      false,
+    );
+  } finally {
+    await app.dispose();
+  }
+});
+
+it('Remote 内联加载态提供关闭按钮，点击可关闭', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  mocks.web = true;
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const onClose = vi.fn();
+  try {
+    act(() =>
+      root.render(
+        h(CallWindowLoading, {
+          popup: null,
+          inline: true,
+          onClose,
+          title: '语音通话',
+          width: 'min(720px, 100%)',
+          className: 'weq-call-inline',
+        }),
+      ),
+    );
+    const closeBtn = document.querySelector<HTMLButtonElement>(
+      '.weq-call-inline [aria-label="关闭通话"]',
+    );
+    expect(closeBtn).not.toBeNull();
+    act(() => closeBtn!.click());
+    expect(onClose).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
   }
 });
