@@ -113,7 +113,8 @@ export class AccountQqSync {
     };
     this.locationListeners.add(listener);
     const latest = this.locations.get(`${scene}:${peer}`);
-    if (latest && Date.now() - latest.timestampMs < 60000) listener(latest);
+    if (latest && latest.operation !== 4 && Date.now() - latest.timestampMs < 60000)
+      listener(latest);
     return () => {
       this.locationListeners.delete(listener);
     };

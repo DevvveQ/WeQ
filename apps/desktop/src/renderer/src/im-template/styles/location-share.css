@@ -155,6 +155,19 @@
   color: var(--weq-fg-primary, #111111);
 }
 
+.lbs-room-status.has-members {
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.lbs-room-status-head {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
 .lbs-room-status-dot {
   width: 7px;
   height: 7px;
@@ -180,23 +193,31 @@
 }
 
 .lbs-idle-members {
-  display: flex;
+  display: inline-flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 
 .lbs-idle-member-pill {
   display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
   align-items: center;
   gap: 5px;
   padding: var(--weq-pill-sm-pad) var(--weq-pill-sm-end) var(--weq-pill-sm-pad)
     var(--weq-pill-sm-pad);
-  border: 0;
+  border: 1px solid color-mix(in srgb, #2fbf71 24%, transparent);
   border-radius: var(--weq-radius-pill);
-  background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 10%, transparent);
+  background: color-mix(in srgb, var(--im-color-surface, #ffffff) 74%, transparent);
   color: var(--weq-fg-primary, #111111);
   font-family: inherit;
   font-size: 11.5px;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
 }
 
 button.lbs-idle-member-pill {
@@ -204,15 +225,29 @@ button.lbs-idle-member-pill {
 }
 
 button.lbs-idle-member-pill:hover {
-  background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 18%, transparent);
+  border-color: color-mix(in srgb, #2fbf71 46%, transparent);
+  background: color-mix(in srgb, var(--im-color-surface, #ffffff) 94%, transparent);
+}
+
+button.lbs-idle-member-pill:focus-visible {
+  outline: 2px solid color-mix(in srgb, #2fbf71 75%, transparent);
+  outline-offset: 1px;
 }
 
 .lbs-idle-member-avatar {
   display: grid;
+  flex: none;
   width: 18px;
   height: 18px;
   overflow: hidden;
   border-radius: 50%;
+}
+
+.lbs-idle-member-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .lbs-idle-member-avatar .avatar {
@@ -1597,13 +1632,23 @@ html[data-theme='dark'] .lbs-member-dot {
 
 html[data-theme='dark'] .lbs-joystick,
 html[data-theme='dark'] .lbs-speed-chip,
-html[data-theme='dark'] .lbs-room-status,
+html[data-theme='dark'] .lbs-room-status:not(.is-live),
 html[data-theme='dark'] .lbs-search,
 html[data-theme='dark'] .lbs-suggest,
 html[data-theme='dark'] .lbs-member-chip,
 html[data-theme='dark'] .lbs-collapse-btn,
 html[data-theme='dark'] .lbs-map-member-card {
   border-color: rgba(255, 255, 255, 0.1);
+}
+
+html[data-theme='dark'] .lbs-idle-member-pill {
+  border-color: color-mix(in srgb, #2fbf71 30%, transparent);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+html[data-theme='dark'] button.lbs-idle-member-pill:hover {
+  border-color: color-mix(in srgb, #2fbf71 52%, transparent);
+  background: rgba(255, 255, 255, 0.15);
 }
 
 html[data-theme='dark'] .lbs-badge.is-live,

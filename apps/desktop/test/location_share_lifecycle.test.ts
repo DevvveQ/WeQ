@@ -355,3 +355,59 @@ it('权威空房探查压过旧缓存事件，且 entryMode=join 停止共享回
     act(() => root.unmount());
   }
 });
+
+it('收到群房间关闭推送 operation=4 时，结束活跃共享并清空 idle 邀请态', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  start.mockResolvedValue({ ok: true });
+  stop.mockResolvedValue({ ok: true });
+  report.mockResolvedValue({ ok: true, interval: 2 });
+  query.mockResolvedValue({
+    ok: true,
+    status: 1,
+    interval: 5,
+    members: [{ uin: 20002, longitude: 116.4, latitude: 39.9, joinedAt: 1, reportedAt: 1 }],
+  });
+
+  const renderPanel = (operation?: 1 | 2 | 3 | 4) =>
+    root.render(
+      h(LocationSharePanel, {
+        scene: 'group',
+        peer: 70001,
+        selfUin: 10001,
+        selfName: '我',
+        conversationName: '测试群',
+        event: operation
+          ? {
+              scene: 'group',
+              peer: 70001,
+              operatorUin: operation === 4 ? 0 : 20002,
+              operation,
+              timestampMs: Date.now() + 1000,
+            }
+          : undefined,
+      }),
+    );
+
+  try {
+    await act(async () => renderPanel(1));
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('.lbs-primary')!.click();
+    });
+    expect(host.querySelector('.lbs-panel')?.classList.contains('is-active')).toBe(true);
+
+    // 收到 operation=4 关房推送：自动退出活跃态并回到可重新发起的空房 idle 态
+    await act(async () => renderPanel(4));
+    expect(host.querySelector('.lbs-panel')?.classList.contains('is-active')).toBe(false);
+    expect(host.querySelector('.lbs-room-status')?.textContent).toContain(
+      '当前暂无进行中的位置共享',
+    );
+    expect(host.querySelector<HTMLButtonElement>('.lbs-primary')?.textContent).toContain(
+      '开始共享',
+    );
+  } finally {
+    act(() => root.unmount());
+  }
+});

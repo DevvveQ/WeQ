@@ -105,14 +105,21 @@ export interface LocationSharePanelProps {
   }>;
   /** 地点搜索与逆地址解析能力（与发送位置面板共用）。 */
   location?: ArkLocationProvider;
-  /** 共享实时推送事件。 */
-  event?: import('@weqbot/protocol').LocationShareEvent;
+  /** 共享实时推送事件（宿主可附带本地接收时间 `receivedAt` 避免客户端/服务端时钟差）。 */
+  event?: import('@weqbot/protocol').LocationShareEvent & { receivedAt?: number };
   /** 入口意图：从他人卡片 / 状态条进入时突出加入动作。 */
   entryMode?: 'open' | 'join';
   /** 收起浮层但保持共享与心跳继续运行。 */
   collapsed?: boolean;
   /** 同步给宿主：当前是否在共享中以及参与人数（用于聊天顶部状态条）。 */
   onActiveChange?: (state: { active: boolean; memberCount: number }) => void;
+  /** 同步给宿主：idle 态静默探查或房态终结后的权威房间快照（用于校准顶部横幅人数与显隐）。 */
+  onRoomProbeChange?: (probe: {
+    checkedAt: number;
+    active: boolean;
+    memberCount: number;
+    memberUins: number[];
+  }) => void;
   /** 暴露给宿主的显式停止句柄（顶部状态条「停止共享」按钮调用）。 */
   stopRef?: React.MutableRefObject<(() => void) | null>;
   /** 发送「发起了位置共享」卡片；由宿主转交 MessageSendService。 */
@@ -271,6 +278,7 @@ export function LocationSharePanel({
   entryMode = 'open',
   collapsed = false,
   onActiveChange,
+  onRoomProbeChange,
   stopRef,
   onSendCard,
   onClose,
@@ -316,6 +324,9 @@ export function LocationSharePanel({
   }>({ loading: false, checked: false, checkedAt: 0, active: false, members: [] });
   const probeSeqRef = useRef(0);
   const lastProbedEventTsRef = useRef(0);
+  const mountedEventRef = useRef(event);
+  const eventRef = useRef(event);
+  eventRef.current = event;
   const skipNextIdleProbeRef = useRef(false);
   const collapsedRef = useRef(collapsed);
   collapsedRef.current = collapsed;
@@ -360,6 +371,8 @@ export function LocationSharePanel({
     nextQuery: number;
     refresh: boolean;
     lastQuery: number;
+    startEvent: LocationSharePanelProps['event'];
+    startEventTs: number;
   } | null>(null);
   const sessionRef = useRef(session);
   sessionRef.current = session;
@@ -572,6 +585,7 @@ export function LocationSharePanel({
   const probeRoomSilently = useCallback(() => {
     if (disabledRef.current || collapsedRef.current || phaseRef.current !== 'idle') return;
     const seq = ++probeSeqRef.current;
+    const startedAt = Date.now();
     setRoomProbe((prev) => ({ ...prev, loading: true }));
     void client.account.locationShareQuery
       .query({
@@ -593,7 +607,7 @@ export function LocationSharePanel({
         setRoomProbe({
           loading: false,
           checked: true,
-          checkedAt: Date.now(),
+          checkedAt: startedAt,
           active: isRoomActive,
           members: isRoomActive ? membersList : [],
         });
@@ -731,8 +745,15 @@ export function LocationSharePanel({
 
   useEffect(() => {
     if (!event) return;
+    const eventTime = event.receivedAt ?? event.timestampMs;
     if (activeRef.current) {
-      if (event.operation === 3 && event.operatorUin === selfUin) {
+      if (
+        event === activeRef.current.startEvent ||
+        event.timestampMs < activeRef.current.startEventTs
+      ) {
+        return;
+      }
+      if (event.operation === 4 || (event.operation === 3 && event.operatorUin === selfUin)) {
         finish(false);
         skipNextIdleProbeRef.current = true;
         setJoinExpired(true);
@@ -749,14 +770,25 @@ export function LocationSharePanel({
       }
       return;
     }
+    if (mountedEventRef.current === event) {
+      mountedEventRef.current = undefined;
+      lastProbedEventTsRef.current = Math.max(lastProbedEventTsRef.current, eventTime);
+      return;
+    }
+    mountedEventRef.current = undefined;
+    if (event.operation === 4) {
+      setJoinExpired(true);
+      resetRoomProbe(true);
+      return;
+    }
     // idle 态收到更新的房间推送时重置过期标记，并在有更新事件时静默刷新房间成员。
     if (event.operation !== 3 && event.operatorUin !== selfUin) {
       setJoinExpired(false);
     }
-    if (event.timestampMs > lastProbedEventTsRef.current) {
-      lastProbedEventTsRef.current = event.timestampMs;
+    if (eventTime > lastProbedEventTsRef.current) {
+      lastProbedEventTsRef.current = eventTime;
       setRoomProbe((prev) => {
-        if (prev.checked && event.timestampMs > prev.checkedAt) {
+        if (prev.loading || (prev.checked && eventTime > prev.checkedAt)) {
           queueMicrotask(() => probeRoomSilently());
         }
         return prev;
@@ -854,6 +886,8 @@ export function LocationSharePanel({
           nextQuery: 0,
           lastQuery: 0,
           refresh: true,
+          startEvent: eventRef.current,
+          startEventTs: eventRef.current?.timestampMs ?? 0,
         };
         activeRef.current = run;
         startingRef.current = null;
@@ -995,6 +1029,16 @@ export function LocationSharePanel({
   useEffect(() => {
     onActiveChange?.({ active, memberCount: active ? participants.length : 0 });
   }, [active, participants.length, onActiveChange]);
+
+  useEffect(() => {
+    if (!roomProbe.checked || roomProbe.loading) return;
+    onRoomProbeChange?.({
+      checkedAt: roomProbe.checkedAt,
+      active: roomProbe.active,
+      memberCount: roomProbe.active ? roomProbe.members.length : 0,
+      memberUins: roomProbe.active ? roomProbe.members.map((m) => m.uin) : [],
+    });
+  }, [roomProbe, onRoomProbeChange]);
 
   /** 地图标记：仅画有有效坐标的成员（idle 态同时画自己选的起点 + 探查到的房间成员）。 */
   const mapMembers: MapMember[] = useMemo(() => {
@@ -1213,37 +1257,32 @@ export function LocationSharePanel({
   // ─────────────────────────── idle 房间状态摘要 ───────────────────────────
 
   const eventOperator = event ? memberInfoByUin.get(event.operatorUin) : undefined;
+  const eventTime = event ? (event.receivedAt ?? event.timestampMs) : 0;
   // 权威探查已确认房态后，不再让更早的缓存推送覆盖当前结果。
-  const eventFresh = Boolean(
-    event && (!roomProbe.checked || event.timestampMs > roomProbe.checkedAt),
-  );
+  const eventFresh = Boolean(event && (!roomProbe.checked || eventTime > roomProbe.checkedAt));
   const eventIsActiveInvite = Boolean(
-    !joinExpired && eventFresh && event && event.operation !== 3 && event.operatorUin !== selfUin,
+    !joinExpired &&
+      eventFresh &&
+      event &&
+      event.operation !== 3 &&
+      event.operation !== 4 &&
+      event.operatorUin !== selfUin,
   );
+  const hasProbedMembers = roomProbe.active && roomProbe.members.length > 0;
   const idleHasLiveRoom = eventIsActiveInvite || roomProbe.active;
   const primaryWillJoin =
     !joinExpired && (idleHasLiveRoom || (entryMode === 'join' && !roomProbe.checked));
 
   const idleRoomSummary = useMemo(() => {
-    if (roomProbe.active && roomProbe.members.length > 0) {
-      const names = roomProbe.members
-        .slice(0, 3)
-        .map((m) => memberInfoByUin.get(m.uin)?.name ?? String(m.uin));
-      const extra =
-        roomProbe.members.length > 3
-          ? ` 等 ${roomProbe.members.length} 人`
-          : `（共 ${roomProbe.members.length} 人）`;
-      return `${names.join('、')}${extra}正在共享位置`;
+    if (hasProbedMembers) {
+      return '正在共享位置';
     }
     if (!joinExpired && eventFresh && event) {
+      if (event.operation === 4) return '当前暂无进行中的位置共享';
       const who = eventOperator?.name ?? String(event.operatorUin);
-      const countPart =
-        typeof event.memberCount === 'number' && event.memberCount > 0
-          ? `（当前 ${event.memberCount} 人）`
-          : '';
-      if (event.operation === 1) return `${who} 发起了位置共享${countPart}`;
-      if (event.operation === 2) return `${who} 加入了位置共享${countPart}`;
-      return `${who} 退出了位置共享${countPart}`;
+      if (event.operation === 1) return `${who} 发起了位置共享`;
+      if (event.operation === 2) return `${who} 加入了位置共享`;
+      return `${who} 退出了位置共享`;
     }
     if (roomProbe.loading) {
       return '正在检查当前会话共享状态…';
@@ -1254,7 +1293,7 @@ export function LocationSharePanel({
     return scene === 'group'
       ? '发起前可先搜地点或点地图选定初始位置'
       : '发起前可先选定初始位置再与对方共享';
-  }, [roomProbe, joinExpired, eventFresh, event, eventOperator, memberInfoByUin, scene]);
+  }, [hasProbedMembers, roomProbe, joinExpired, eventFresh, event, eventOperator, scene]);
 
   const speedInfo = useMemo(() => describeJoystickSpeed(speedMps), [speedMps]);
   const speedSliderValue = Math.round(speedToSlider(speedMps) * SPEED_SLIDER_STEPS);
@@ -1385,7 +1424,13 @@ export function LocationSharePanel({
         </div>
         <span
           className={cn('lbs-count')}
-          title={active ? `当前房间共 ${participants.length} 人` : '未开始共享'}
+          title={
+            active
+              ? `当前房间共 ${participants.length} 人`
+              : roomProbe.active
+                ? `当前房间共 ${roomProbe.members.length} 人正在共享`
+                : '当前暂无共享成员'
+          }
         >
           <Users size={13} strokeWidth={2} />
           <span className="weq-number weq-number-inherit">
@@ -1396,60 +1441,84 @@ export function LocationSharePanel({
 
       {!active ? (
         <div className={cn('lbs-idle')}>
-          <div className={cn('lbs-room-status', idleHasLiveRoom && 'is-live')}>
-            <span className={cn('lbs-room-status-dot', idleHasLiveRoom && 'is-live')} aria-hidden />
-            <span className={cn('lbs-room-status-text')}>{idleRoomSummary}</span>
-            {roomProbe.loading ? (
-              <Loader2
-                size={12}
-                strokeWidth={2.2}
-                className={cn('lbs-spin', 'lbs-room-status-spin')}
-              />
-            ) : null}
+          <div
+            className={cn(
+              'lbs-room-status',
+              idleHasLiveRoom && 'is-live',
+              hasProbedMembers && 'has-members',
+            )}
+          >
+            {hasProbedMembers ? (
+              <>
+                <span className={cn('lbs-room-status-head')}>
+                  <span className={cn('lbs-room-status-dot', 'is-live')} aria-hidden />
+                  <span className={cn('lbs-room-status-text')}>{idleRoomSummary}</span>
+                  {roomProbe.loading ? (
+                    <Loader2
+                      size={12}
+                      strokeWidth={2.2}
+                      className={cn('lbs-spin', 'lbs-room-status-spin')}
+                    />
+                  ) : null}
+                </span>
+                <div className={cn('lbs-idle-members')} aria-label="当前房间成员">
+                  {roomProbe.members.map((m) => {
+                    const info = memberInfoByUin.get(m.uin);
+                    const name = info?.name ?? String(m.uin);
+                    const positioned = hasValidCoords(m);
+                    const content = (
+                      <>
+                        <span className={cn('lbs-idle-member-avatar')}>
+                          <Avatar
+                            name={name}
+                            avatarUrl={info?.avatarUrl ?? null}
+                            seed={info?.uid ?? String(m.uin)}
+                          />
+                        </span>
+                        <span className={cn('lbs-idle-member-name')}>{name}</span>
+                      </>
+                    );
+                    return positioned ? (
+                      <button
+                        key={m.uin}
+                        type="button"
+                        className={cn('lbs-idle-member-pill')}
+                        title={`在预览地图上查看 ${name} 的位置`}
+                        onClick={() =>
+                          setView((v) => ({
+                            lng: m.longitude,
+                            lat: m.latitude,
+                            zoom: Math.max(v.zoom, 15),
+                          }))
+                        }
+                      >
+                        {content}
+                      </button>
+                    ) : (
+                      <span key={m.uin} className={cn('lbs-idle-member-pill')}>
+                        {content}
+                      </span>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              <>
+                <span
+                  className={cn('lbs-room-status-dot', idleHasLiveRoom && 'is-live')}
+                  aria-hidden
+                />
+                <span className={cn('lbs-room-status-text')}>{idleRoomSummary}</span>
+                {roomProbe.loading ? (
+                  <Loader2
+                    size={12}
+                    strokeWidth={2.2}
+                    className={cn('lbs-spin', 'lbs-room-status-spin')}
+                  />
+                ) : null}
+              </>
+            )}
           </div>
-
-          {roomProbe.active && roomProbe.members.length > 0 ? (
-            <div className={cn('lbs-idle-members')} aria-label="当前房间成员">
-              {roomProbe.members.map((m) => {
-                const info = memberInfoByUin.get(m.uin);
-                const name = info?.name ?? String(m.uin);
-                const positioned = hasValidCoords(m);
-                const content = (
-                  <>
-                    <span className={cn('lbs-idle-member-avatar')}>
-                      <Avatar
-                        name={name}
-                        avatarUrl={info?.avatarUrl ?? null}
-                        seed={info?.uid ?? String(m.uin)}
-                      />
-                    </span>
-                    <span>{name}</span>
-                  </>
-                );
-                return positioned ? (
-                  <button
-                    key={m.uin}
-                    type="button"
-                    className={cn('lbs-idle-member-pill')}
-                    title={`在预览地图上查看 ${name} 的位置`}
-                    onClick={() =>
-                      setView((v) => ({
-                        lng: m.longitude,
-                        lat: m.latitude,
-                        zoom: Math.max(v.zoom, 15),
-                      }))
-                    }
-                  >
-                    {content}
-                  </button>
-                ) : (
-                  <span key={m.uin} className={cn('lbs-idle-member-pill')}>
-                    {content}
-                  </span>
-                );
-              })}
-            </div>
-          ) : null}
 
           {renderPlaceSearch('搜索起始地点（支持地名、街道、小区）')}
 

@@ -1551,6 +1551,12 @@ function ChatPaneContent({
     active: boolean;
     memberCount: number;
   }>({ active: false, memberCount: 0 });
+  const [locationShareRoomProbe, setLocationShareRoomProbe] = useState<{
+    checkedAt: number;
+    active: boolean;
+    memberCount: number;
+    memberUins: number[];
+  } | null>(null);
   const [shareInvitationDismissedTs, setShareInvitationDismissedTs] = useState<number | null>(null);
 
   // 图片内联进正文；文件和视频在托盘中排队，提交时各自交给现有发送队列。
@@ -1750,7 +1756,8 @@ function ChatPaneContent({
       ? joinEffectBinding.expectedAccountConfigId
       : undefined;
   const [shareNotice, setShareNotice] = useState<
-    (import('@weqbot/protocol').LocationShareEvent & { configId: string }) | null
+    | (import('@weqbot/protocol').LocationShareEvent & { configId: string; receivedAt: number })
+    | null
   >(null);
   const shareScene = locationShareTarget?.scene;
   const sharePeer = locationShareTarget?.peer;
@@ -1777,7 +1784,7 @@ function ChatPaneContent({
       {
         onData(event) {
           if (!live) return;
-          setShareNotice({ ...event, configId: locationConfigId });
+          setShareNotice({ ...event, configId: locationConfigId, receivedAt: Date.now() });
           clearTimeout(expiry);
           expiry = setTimeout(() => setShareNotice(null), 60000);
         },
@@ -1799,10 +1806,79 @@ function ChatPaneContent({
     shareNotice.peer === sharePeer
       ? shareNotice
       : undefined;
-  const shareInvitation =
+  const rawShareInvitation = Boolean(
     shareEvent &&
-    shareEvent.operatorUin !== Number(user.identityValue) &&
-    shareEvent.operation !== 3;
+      shareEvent.operatorUin !== Number(user.identityValue) &&
+      shareEvent.operation !== 3 &&
+      shareEvent.operation !== 4,
+  );
+  // 推送里的 uint32_join_nums 只是发生瞬间的非权威快照，面板或静默查询拿到最新房态后以其为准。
+  const locationShareProbeAuthoritative = Boolean(
+    locationShareRoomProbe &&
+      (!shareEvent || locationShareRoomProbe.checkedAt >= shareEvent.receivedAt),
+  );
+  const shareInvitation =
+    rawShareInvitation &&
+    (!locationShareProbeAuthoritative || Boolean(locationShareRoomProbe?.active));
+  useEffect(() => {
+    if (
+      !rawShareInvitation ||
+      !shareEvent ||
+      locationShareProbeAuthoritative ||
+      !tabActive ||
+      restrictedSource ||
+      !locationConfigId ||
+      !shareScene ||
+      !sharePeer ||
+      !Number(user.identityValue) ||
+      locationShareLive.active ||
+      locationShareOpen
+    ) {
+      return;
+    }
+    const queryFn = client.account.locationShareQuery?.query;
+    if (!queryFn) return;
+    let cancelled = false;
+    const startedAt = Date.now();
+    void Promise.resolve(
+      queryFn({
+        scene: shareScene,
+        peer: sharePeer,
+        selfUin: Number(user.identityValue),
+        expectedAccountConfigId: locationConfigId,
+        mode: 1,
+      }),
+    )
+      .then((room) => {
+        if (cancelled || !room || room.ok === false || room.code === 10102) return;
+        const members = Array.isArray(room.members) ? room.members : [];
+        const active = room.status === 1 && members.length > 0;
+        setLocationShareRoomProbe({
+          checkedAt: startedAt,
+          active,
+          memberCount: active ? members.length : 0,
+          memberUins: active ? members.map((m) => m.uin) : [],
+        });
+      })
+      .catch(() => {
+        // 静默校准失败时不阻塞邀请条，保持不展示非权威人数。
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    rawShareInvitation,
+    shareEvent,
+    locationShareProbeAuthoritative,
+    tabActive,
+    restrictedSource,
+    locationConfigId,
+    shareScene,
+    sharePeer,
+    user.identityValue,
+    locationShareLive.active,
+    locationShareOpen,
+  ]);
   const noticeGroupCode =
     conversation?.type === 'group' && !conversation.generated
       ? conversation.group.identityValue || conversation.id
@@ -3446,6 +3522,7 @@ function ChatPaneContent({
     setLocationCardOpen(false);
     setLocationShareOpen(false);
     setLocationShareLive({ active: false, memberCount: 0 });
+    setLocationShareRoomProbe(null);
     setShareInvitationDismissedTs(null);
     setSendButtonMenu(null);
     setContextMenu(null);
@@ -3898,6 +3975,7 @@ function ChatPaneContent({
   useEffect(() => {
     setLocationShareOpen(false);
     setLocationShareLive({ active: false, memberCount: 0 });
+    setLocationShareRoomProbe(null);
     setShareInvitationDismissedTs(null);
   }, [locationConfigId, user.identityValue, shareScene, sharePeer]);
 
@@ -8061,13 +8139,23 @@ function ChatPaneContent({
     }
     return undefined;
   }, [conversation, locationShareTarget?.targetId]);
+  const shareInvitationCount =
+    locationShareProbeAuthoritative && locationShareRoomProbe?.active
+      ? locationShareRoomProbe.memberCount
+      : 0;
   const shareOperatorName = useMemo(() => {
     if (!shareEvent) return '';
-    const hit = locationShareMembers?.find(
-      (m) => Number(m.identityValue) === shareEvent.operatorUin,
-    );
-    return hit?.displayName || String(shareEvent.operatorUin);
-  }, [shareEvent, locationShareMembers]);
+    const activeUins =
+      locationShareProbeAuthoritative && locationShareRoomProbe?.active
+        ? locationShareRoomProbe.memberUins
+        : null;
+    const targetUin =
+      activeUins && activeUins.length > 0 && !activeUins.includes(shareEvent.operatorUin)
+        ? activeUins[0]!
+        : shareEvent.operatorUin;
+    const hit = locationShareMembers?.find((m) => Number(m.identityValue) === targetUin);
+    return hit?.displayName || String(targetUin);
+  }, [shareEvent, locationShareProbeAuthoritative, locationShareRoomProbe, locationShareMembers]);
   const locationShareEntryAction = useMemo<LocationShareEntryAction | null>(() => {
     if (restrictedSource || selectionMode) return null;
     const disabledReason =
@@ -9867,9 +9955,7 @@ function ChatPaneContent({
               {locationShareBannerMode === 'active'
                 ? `正在共享位置${locationShareLive.memberCount > 0 ? ` · ${locationShareLive.memberCount} 人` : ''}`
                 : `${shareOperatorName} 正在共享位置${
-                    shareEvent?.memberCount && shareEvent.memberCount > 0
-                      ? ` · ${shareEvent.memberCount} 人`
-                      : ''
+                    shareInvitationCount > 0 ? ` · ${shareInvitationCount} 人` : ''
                   }`}
             </span>
           </button>
@@ -11034,6 +11120,7 @@ function ChatPaneContent({
               entryMode={locationShareEntryMode}
               collapsed={!locationSharePanelActive}
               onActiveChange={setLocationShareLive}
+              onRoomProbeChange={setLocationShareRoomProbe}
               stopRef={locationShareStopRef}
               onSendCard={sendLocationShareCard}
               onClose={() => setLocationShareOpen(false)}

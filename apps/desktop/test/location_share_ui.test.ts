@@ -372,9 +372,13 @@ describe('LocationSharePanel 初始选点、成员列表与收起保活', () => 
       expect(host.querySelector('.lbs-probe-btn')).toBeNull();
       expect(host.querySelectorAll('.lbs-idle-actions button')).toHaveLength(1);
 
-      // 自动静默探查完成后，顶部展示正在共享的成员并把唯一主按钮切为「加入位置共享」
+      // 自动静默探查完成后，状态条与成员胶囊合一展示（不重复人名/人数），并把唯一主按钮切为「加入位置共享」
       expect(query).toHaveBeenCalledTimes(1);
-      expect(host.textContent).toContain('小明');
+      const statusBar = host.querySelector<HTMLElement>('.lbs-room-status')!;
+      expect(statusBar.classList.contains('has-members')).toBe(true);
+      expect(statusBar.querySelector('.lbs-room-status-text')?.textContent).toBe('正在共享位置');
+      expect(statusBar.querySelector('.lbs-idle-members')?.textContent).toContain('小明');
+      expect(statusBar.textContent?.match(/小明/g)).toHaveLength(1);
       const primaryBtn = host.querySelector<HTMLButtonElement>('.lbs-primary')!;
       expect(primaryBtn.textContent).toContain('加入位置共享');
 

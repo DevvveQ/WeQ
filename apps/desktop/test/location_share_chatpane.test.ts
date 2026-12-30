@@ -12,6 +12,9 @@ const lbsStart = vi.hoisted(() => vi.fn());
 const lbsStop = vi.hoisted(() => vi.fn());
 const lbsReport = vi.hoisted(() => vi.fn());
 const lbsQuery = vi.hoisted(() => vi.fn());
+const lbsEventCallbacks = vi.hoisted(
+  () => new Set<(event: import('@weqbot/protocol').LocationShareEvent) => void>(),
+);
 
 vi.mock('../src/renderer/src/trpc/client', () => {
   const proxy = (): unknown =>
@@ -23,13 +26,44 @@ vi.mock('../src/renderer/src/trpc/client', () => {
             ? () => ({ mutate: vi.fn(), isLoading: false })
             : proxy(),
     });
+  const trpcAccountProxy = new Proxy(
+    {
+      getAccountConfig: {
+        useQuery: () => ({ data: { uin: '10001', configId: 'cfg-test' }, isLoading: false }),
+      },
+    } as Record<string, unknown>,
+    {
+      get(target, key) {
+        if (typeof key === 'string' && key in target) return target[key];
+        return proxy();
+      },
+    },
+  );
+  const trpcProxy = new Proxy({ account: trpcAccountProxy } as Record<string, unknown>, {
+    get(target, key) {
+      if (typeof key === 'string' && key in target) return target[key];
+      return proxy();
+    },
+  });
   const accountProxy = new Proxy(
     {
       locationShareStart: { mutate: lbsStart },
       locationShareStop: { mutate: lbsStop },
       locationShareReport: { mutate: lbsReport },
       locationShareQuery: { query: lbsQuery },
-      locationShareEvents: { subscribe: () => ({ unsubscribe: vi.fn() }) },
+      locationShareEvents: {
+        subscribe: (
+          _input: unknown,
+          opts: { onData?: (event: import('@weqbot/protocol').LocationShareEvent) => void },
+        ) => {
+          if (opts.onData) lbsEventCallbacks.add(opts.onData);
+          return {
+            unsubscribe: vi.fn(() => {
+              if (opts.onData) lbsEventCallbacks.delete(opts.onData);
+            }),
+          };
+        },
+      },
     } as Record<string, unknown>,
     {
       get(target, key) {
@@ -44,12 +78,13 @@ vi.mock('../src/renderer/src/trpc/client', () => {
       return proxy();
     },
   });
-  return { trpc: proxy(), client: clientProxy };
+  return { trpc: trpcProxy, client: clientProxy };
 });
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
+  lbsEventCallbacks.clear();
   vi.resetAllMocks();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -367,6 +402,110 @@ describe('ChatPane 位置共享入口、收起保活与状态条端到端交互'
     } finally {
       delete document.documentElement.dataset.weqLayout;
     }
+  });
+
+  it('顶部邀请横幅不轻信推送里的陈旧 memberCount，经权威房间查询校准为真实人数并在关房/空房时收起', async () => {
+    const demo = createTemplateDemoData();
+    const rawGroup = demo.conversations.find((row) => row.type === 'group')!;
+    const groupConv = {
+      ...rawGroup,
+      group: { ...rawGroup.group, identityValue: '880011' },
+      members: [
+        { ...rawGroup.members[0]!, identityValue: '20002', displayName: '_snowyrain' },
+        ...rawGroup.members.slice(1),
+      ],
+    };
+
+    let resolveQuery!: (value: unknown) => void;
+    lbsQuery.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveQuery = resolve;
+        }),
+    );
+
+    const { host } = mountChat({ conversation: groupConv });
+    expect(lbsEventCallbacks.size).toBe(1);
+
+    // 推送带着过时的 memberCount=2：校准返回前不得错误展示「2 人」
+    act(() => {
+      for (const emit of lbsEventCallbacks) {
+        emit({
+          scene: 'group',
+          peer: 880011,
+          operation: 2,
+          operatorUin: 20002,
+          timestampMs: Date.now(),
+          memberCount: 2,
+        });
+      }
+    });
+    const bannerBefore = host.querySelector<HTMLElement>('.lbs-chat-banner.is-invitation')!;
+    expect(bannerBefore).toBeTruthy();
+    expect(bannerBefore.textContent).toContain('_snowyrain 正在共享位置');
+    expect(bannerBefore.textContent).not.toContain('2 人');
+
+    // 权威 room_query 返回实际只有 1 人：顶部横幅立刻更新为「1 人」
+    await act(async () => {
+      resolveQuery({
+        ok: true,
+        status: 1,
+        interval: 5,
+        members: [{ uin: 20002, longitude: 119.3, latitude: 26.08, joinedAt: 1, reportedAt: 1 }],
+      });
+    });
+    expect(host.querySelector('.lbs-chat-banner')?.textContent).toContain(
+      '_snowyrain 正在共享位置 · 1 人',
+    );
+    expect(lbsQuery).toHaveBeenCalledTimes(1);
+
+    // 点开浮层并收起：浮层探查回写权威房态后，关闭浮层不再重复触发 chatPane 静默校准
+    lbsQuery.mockResolvedValueOnce({
+      ok: true,
+      status: 1,
+      interval: 5,
+      members: [{ uin: 20002, longitude: 119.3, latitude: 26.08, joinedAt: 1, reportedAt: 1 }],
+    });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('.lbs-chat-banner-btn.is-primary')!.click();
+    });
+    await settleLazyPanels();
+    expect(lbsQuery).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('.lbs-back')!.click();
+    });
+    expect(lbsQuery).toHaveBeenCalledTimes(2);
+
+    // 收到房间正常关闭推送 operation=4：邀请横幅立即消失
+    act(() => {
+      for (const emit of lbsEventCallbacks) {
+        emit({
+          scene: 'group',
+          peer: 880011,
+          operation: 4,
+          operatorUin: 0,
+          timestampMs: Date.now() + 500,
+          memberCount: 0,
+        });
+      }
+    });
+    expect(host.querySelector('.lbs-chat-banner')).toBeNull();
+
+    // 若收到邀请推送但权威查询返回空房 status=2，同样应自动收起横幅
+    lbsQuery.mockResolvedValueOnce({ ok: true, status: 2, interval: 5, members: [] });
+    await act(async () => {
+      for (const emit of lbsEventCallbacks) {
+        emit({
+          scene: 'group',
+          peer: 880011,
+          operation: 1,
+          operatorUin: 20002,
+          timestampMs: Date.now() + 1000,
+          memberCount: 2,
+        });
+      }
+    });
+    expect(host.querySelector('.lbs-chat-banner')).toBeNull();
   });
 });
 
