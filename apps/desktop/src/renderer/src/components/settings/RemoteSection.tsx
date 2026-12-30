@@ -335,16 +335,24 @@ function RemoteConnectionSection() {
       onLanPort={async (port) => {
         const previousPort = status.data?.lanPort ?? DEFAULT_REMOTE_LAN_PORT;
         const result = await act(() => lanPort.mutateAsync({ port }));
-        if (result) {
+        if (!result) return false;
+        if (result.lanPort !== undefined && result.lanPort !== port) {
           pushToast({
-            tone: 'success',
-            title:
-              result.enabled && previousPort !== port
-                ? `局域网端口已更新为 ${port}，正在重启局域网入口`
-                : `局域网端口已保存为 ${port}`,
+            tone: 'error',
+            title: '局域网端口更新失败',
+            message: result.network.error || `无法监听端口 ${port}，已回退为 ${result.lanPort}`,
+            key: 'remote-service-error',
           });
+          return false;
         }
-        return result !== undefined;
+        pushToast({
+          tone: 'success',
+          title:
+            result.enabled && previousPort !== port
+              ? `局域网端口已更新为 ${port} 并生效`
+              : `局域网端口已保存为 ${port}`,
+        });
+        return true;
       }}
       onLogin={() => void act(() => login.mutateAsync())}
       onTailscale={(enabled) => void act(() => tailscale.mutateAsync({ enabled }))}

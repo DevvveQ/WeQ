@@ -127,3 +127,39 @@ it('Android 壳接口晚于初始状态就绪时仍补报已有的实时断连',
   await act(async () => window.dispatchEvent(new Event('weq-remote-shell-ready')));
   expect(connectionFailed).toHaveBeenCalledOnce();
 });
+
+it('手机壳上报固定地址断连时提示切回自动选路，兼容未携带该字段的旧壳', async () => {
+  window.weqRemoteConnection = { state: 'connection' };
+  await act(async () => window.dispatchEvent(new Event('weq-remote-connection')));
+  expect(useToast.getState().toasts[0]).toMatchObject({
+    title: '与电脑的连接已中断',
+    summary: '正在重新连接电脑…',
+  });
+  const id = useToast.getState().toasts[0]!.id;
+
+  window.weqRemoteConnection = { state: 'connection', pinned: true };
+  await act(async () => window.dispatchEvent(new Event('weq-remote-connection')));
+  expect(useToast.getState().toasts).toHaveLength(1);
+  expect(useToast.getState().toasts[0]).toMatchObject({
+    id,
+    title: '与电脑的连接已中断',
+    summary: '当前已固定地址，无法自动切换；请点「查看当前连接」切回自动选路或更换地址',
+  });
+
+  // 手机自身断网时优先提示手机网络已断开。
+  window.weqRemoteConnection = { state: 'network', pinned: true };
+  await act(async () => window.dispatchEvent(new Event('weq-remote-connection')));
+  expect(useToast.getState().toasts[0]).toMatchObject({
+    id,
+    title: '手机网络已断开',
+    summary: '网络恢复后会自动重连',
+  });
+
+  // 已连接状态下切换 pinned 不误报重连成功。
+  window.weqRemoteConnection = { state: 'connected', pinned: true };
+  await act(async () => window.dispatchEvent(new Event('weq-remote-connection')));
+  useToast.setState({ toasts: [], leaving: [], seq: 0 });
+  window.weqRemoteConnection = { state: 'connected', pinned: false };
+  await act(async () => window.dispatchEvent(new Event('weq-remote-connection')));
+  expect(useToast.getState().toasts).toHaveLength(0);
+});

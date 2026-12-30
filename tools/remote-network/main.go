@@ -131,8 +131,10 @@ func run() error {
 	}
 	lanUpdates := make(chan event, 1)
 	if *mode == "lan" || *mode == "both" {
+		lanDone := make(chan struct{})
 		failed := make(chan error, 1)
 		go func() {
+			defer close(lanDone)
 			failed <- runLAN(ctx, *lanState, *lanPort, handler, func(value event) {
 				select {
 				case <-lanUpdates:
@@ -140,6 +142,11 @@ func run() error {
 				}
 				lanUpdates <- value
 			})
+		}()
+		// 退出前短暂等待 runLAN 收尾，确保 mDNS TTL=0 goodbye 报文完整发出。
+		defer func() {
+			cancel()
+			waitForLANShutdown(lanDone, 500*time.Millisecond)
 		}()
 		select {
 		case lan = <-lanUpdates:
@@ -298,6 +305,18 @@ func run() error {
 		case lan = <-lanUpdates:
 		case <-ticker.C:
 		}
+	}
+}
+
+func waitForLANShutdown(done <-chan struct{}, timeout time.Duration) {
+	if done == nil {
+		return
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
 	}
 }
 

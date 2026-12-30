@@ -65,6 +65,12 @@ func newHTTPSServer(handler http.Handler, cert tls.Certificate) *http.Server {
 	}
 }
 
+var (
+	lanAddressRefreshInterval = 5 * time.Second
+	lanMDNSRefreshInterval    = 60 * time.Second
+	newLANMDNSResponder       = startMDNSResponder
+)
+
 func runLAN(ctx context.Context, dir string, port int, handler http.Handler, ready func(event)) error {
 	cert, err := lanCertificate(dir)
 	if err != nil {
@@ -93,15 +99,23 @@ func runLAN(ctx context.Context, dir string, port int, handler http.Handler, rea
 	}
 	digest := sha256.Sum256(cert.Certificate[0])
 	fingerprint := hex.EncodeToString(digest[:])
-	// 仅在正式监听端口（或可用组播环境）按需广播局域网发现线索；失败静默降级不影响 HTTPS 服务。
-	responder := startMDNSResponder(ctx, fingerprint, boundAddr.Port, addresses)
-	defer responder.Close()
+	// 仅在显式非零端口启动局域网 mDNS 发现广播（port == 0 用于隔离测试）；失败静默降级并在后续轮询重试。
+	mdnsEnabled := port > 0
+	var responder *mdnsResponder
+	if mdnsEnabled {
+		responder = newLANMDNSResponder(ctx, fingerprint, boundAddr.Port, addresses)
+	}
+	defer func() {
+		responder.Close()
+	}()
 	ready(event{State: "online", Addresses: addresses, Fingerprint: fingerprint})
 	done := make(chan error, 1)
 	// ServeTLS 配置 ALPN 与 HTTP/2；手动 tls.Listen + Serve 不会完成这一步。
 	go func() { done <- server.ServeTLS(listener, "", "") }()
-	ticker := time.NewTicker(5 * time.Second)
+	ticker := time.NewTicker(lanAddressRefreshInterval)
 	defer ticker.Stop()
+	mdnsTicker := time.NewTicker(lanMDNSRefreshInterval)
+	defer mdnsTicker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -109,10 +123,30 @@ func runLAN(ctx context.Context, dir string, port int, handler http.Handler, rea
 		case err := <-done:
 			return err
 		case <-ticker.C:
+			if ctx.Err() != nil {
+				return nil
+			}
 			if current, err := lanAddresses(boundPort); err == nil && !slices.Equal(addresses, current) {
 				addresses = current
-				responder.UpdateAddresses(addresses)
+				if mdnsEnabled {
+					if responder == nil {
+						responder = newLANMDNSResponder(ctx, fingerprint, boundAddr.Port, addresses)
+					} else {
+						responder.UpdateAddresses(addresses)
+					}
+				}
 				ready(event{State: "online", Addresses: addresses, Fingerprint: fingerprint})
+			}
+		case <-mdnsTicker.C:
+			if ctx.Err() != nil {
+				return nil
+			}
+			if mdnsEnabled {
+				if responder == nil {
+					responder = newLANMDNSResponder(ctx, fingerprint, boundAddr.Port, addresses)
+				} else {
+					responder.Refresh()
+				}
 			}
 		}
 	}
