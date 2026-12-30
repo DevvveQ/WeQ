@@ -16,8 +16,6 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
-  LoaderCircle,
-  Monitor,
   RefreshCw,
   Reply,
   RotateCcw,
@@ -26,9 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { MessageSelectionMark } from '../../components/MessageSelectionMark';
-import { TransferRing } from '../../components/TransferRing';
-import { outgoingTransferProgress, transferLabel } from '../../lib/transferPresentation';
-import { useTransferProgress } from '../../lib/transferActivity';
+import { OutgoingSendProgress } from '../../components/OutgoingSendProgress';
 import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import {
   defaultMessageRenderers,
@@ -75,40 +71,6 @@ import {
 const swipeReplySlop = 10;
 const swipeReplyDistance = 59;
 const swipeReplyMaxOffset = 89;
-
-function OutgoingSendProgress({
-  transferId,
-  outgoingToHost,
-}: Pick<Message, 'transferId' | 'outgoingToHost'>) {
-  const transfer = useTransferProgress(transferId);
-  const progress = outgoingTransferProgress(transfer, outgoingToHost);
-  const toHost = progress?.phase === 'to-host';
-  const label = progress ? transferLabel(progress) : '发送中';
-  const monitor = toHost ? (
-    <Monitor className="weq-message-send-host" size={10} aria-hidden />
-  ) : undefined;
-  return (
-    <span
-      className={cn('weq-message-sending', toHost && 'is-to-host')}
-      role="status"
-      aria-label={label}
-      title={label}
-    >
-      {transferId ? (
-        <TransferRing
-          progress={progress ?? { phase: 'preparing' }}
-          label={label}
-          center={monitor}
-        />
-      ) : (
-        <>
-          <LoaderCircle className="weq-message-send-spinner" size={toHost ? 22 : 16} aria-hidden />
-          {monitor}
-        </>
-      )}
-    </span>
-  );
-}
 
 export const MessageStickyAvatar = memo(function MessageStickyAvatar({
   message,
@@ -948,15 +910,14 @@ function MessageBubbleBody({
         }
       />
     ) : null;
-  const sideAction =
-    optimistic === 'sending' ? (
-      <OutgoingSendProgress
-        transferId={message.transferId}
-        outgoingToHost={message.outgoingToHost}
-      />
-    ) : (
-      repeatAction
-    );
+  const sendingState =
+    optimistic === 'sending'
+      ? {
+          transferId: message.transferId,
+          outgoingToHost: message.outgoingToHost,
+        }
+      : null;
+  const sideAction = sendingState ? null : repeatAction;
   return (
     <div
       ref={lineRef}
@@ -1131,6 +1092,7 @@ function MessageBubbleBody({
           {hasSideMetadata ? (
             <MessageSideSlot
               action={sideAction}
+              sendingState={sendingState}
               message={message}
               conversation={conversation}
               surface={effectiveSurface}
@@ -1142,6 +1104,13 @@ function MessageBubbleBody({
                   : undefined
               }
             />
+          ) : sendingState ? (
+            <div className="weq-message-side">
+              <OutgoingSendProgress
+                transferId={sendingState.transferId}
+                outgoingToHost={sendingState.outgoingToHost}
+              />
+            </div>
           ) : sideAction ? (
             <div className="weq-message-side">{sideAction}</div>
           ) : null}

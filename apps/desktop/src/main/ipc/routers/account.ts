@@ -244,6 +244,7 @@ import { contactDevices } from '../../contact_devices';
 import { getQqClientBuildCatalogCached } from '../../qq_client_builds';
 import {
   analyzeOfflineClientCluster,
+  nodeHostPlatform,
   type OfflineClientClusterAnalysis,
   type MessageDeviceSourceRecord,
 } from '../../../shared/message_device_source';
@@ -6197,6 +6198,7 @@ export const accountRouter = router({
     return {
       catalog,
       overrides: getClientBuildOverrideStore(appDataRoot).listOverrides(),
+      hostPlatform: nodeHostPlatform(),
     };
   }),
 

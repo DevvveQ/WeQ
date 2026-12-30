@@ -34,6 +34,7 @@ export function MessageDeviceDirectoryProvider({
   });
   const allowLocalSendType = !(accountConfig.data?.static || accountConfig.data?.mobile);
   const query = useDeviceBuildDirectoryQuery(accountOpen && (deviceMode !== 'off' || requested));
+  const hostPlatform = query.data?.hostPlatform ?? defaultMessageDeviceDirectory.hostPlatform;
   const value = useMemo(
     () =>
       query.data
@@ -41,10 +42,11 @@ export function MessageDeviceDirectoryProvider({
             catalog: query.data.catalog,
             overrides: query.data.overrides,
             allowLocalSendType,
+            hostPlatform,
             ensureLoaded,
           }
-        : { ...defaultMessageDeviceDirectory, allowLocalSendType, ensureLoaded },
-    [query.data, allowLocalSendType, ensureLoaded],
+        : { ...defaultMessageDeviceDirectory, allowLocalSendType, hostPlatform, ensureLoaded },
+    [query.data, allowLocalSendType, hostPlatform, ensureLoaded],
   );
   return (
     <MessageDeviceDirectoryContext.Provider value={value}>
