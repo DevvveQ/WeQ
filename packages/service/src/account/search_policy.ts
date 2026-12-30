@@ -127,9 +127,9 @@ export function searchNameRank(keyword: string, ...names: string[]): number {
   for (const name of names) {
     const text = normalizedSearchText(name);
     if (text === needle) return 4;
-    const length = [...text].length;
     const at = text.indexOf(needle);
     if (at >= 0) {
+      const length = [...text].length;
       const compactness = 1 / (length + 1);
       const lengthStep = compactness - 1 / (length + 2);
       // 位置仅作同长度的细分，其加分始终小于相邻长度的差值。
@@ -139,7 +139,21 @@ export function searchNameRank(keyword: string, ...names: string[]): number {
       );
       continue;
     }
-    if (rank >= 3 || length < characters.length) continue;
+    if (rank >= 3 || text.length < characters.length) continue;
+    // 子序列存在性快检：绝大多数不命中项无需拆码点或分配 DP 数组。
+    let cursor = 0;
+    let isSubsequence = true;
+    for (const ch of characters) {
+      const found = text.indexOf(ch, cursor);
+      if (found < 0) {
+        isSubsequence = false;
+        break;
+      }
+      cursor = found + ch.length;
+    }
+    if (!isSubsequence) continue;
+    const length = [...text].length;
+    if (length < characters.length) continue;
     // 倒序更新各前缀的最近起点，重复字符不能复用同一位置；保留最紧完整窗口。
     const starts = new Array<number>(characters.length).fill(-1);
     let span = Number.POSITIVE_INFINITY;

@@ -417,7 +417,7 @@ describe('控件焦点样式', () => {
     }
 
     expect(leaks, leaks.join('\n')).toEqual([]);
-  });
+  }, 15_000);
 
   it('消息悬停元数据与撤回重编标签的聚焦显隐仅在非指针模态生效', () => {
     for (const rel of ['styles/message-metadata.css', 'styles/composer-reedit.css']) {

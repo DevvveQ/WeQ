@@ -227,8 +227,20 @@ function searchableEntryPath(entry: AppSearchEntry): string {
   return entry.path === '设置' ? '' : entry.path;
 }
 
+type TokenMatcher = {
+  lower: string;
+  pinyin: ReturnType<typeof createPinyinMatcher>;
+};
+
+function buildTokenMatchers(tokens: readonly string[]): readonly TokenMatcher[] {
+  return tokens.map((token) => ({
+    lower: token.toLocaleLowerCase(),
+    pinyin: createPinyinMatcher(token),
+  }));
+}
+
 function matchesMultiTokenQuery(
-  tokens: readonly string[],
+  tokens: readonly TokenMatcher[],
   title: string,
   keywords: readonly string[],
   path: string,
@@ -237,9 +249,7 @@ function matchesMultiTokenQuery(
   const lowerTitle = title.toLocaleLowerCase();
   const lowerFields = fields.map((field) => field.toLocaleLowerCase());
   let allInTitle = true;
-  for (const token of tokens) {
-    const lowerToken = token.toLocaleLowerCase();
-    const tokenPinyin = createPinyinMatcher(token);
+  for (const { lower: lowerToken, pinyin: tokenPinyin } of tokens) {
     const inTitle = lowerTitle.includes(lowerToken) || Boolean(tokenPinyin?.test(title));
     if (inTitle) continue;
     allInTitle = false;
@@ -268,10 +278,9 @@ export function matchedAppEntryHint(
   if (matchedAlias) return matchedAlias;
   const tokens = query.split(/\s+/).filter(Boolean);
   if (tokens.length >= 2) {
+    const tokenMatchers = buildTokenMatchers(tokens);
     const tokenAlias = entry.keywords.find((alias) =>
-      tokens.some((token) => {
-        const lowerToken = token.toLocaleLowerCase();
-        const tokenPinyin = createPinyinMatcher(token);
+      tokenMatchers.some(({ lower: lowerToken, pinyin: tokenPinyin }) => {
         const matchesAlias =
           alias.toLocaleLowerCase().includes(lowerToken) || Boolean(tokenPinyin?.test(alias));
         if (!matchesAlias) return false;
@@ -297,6 +306,7 @@ export function rankAppEntries(
   const lowerQuery = query.toLowerCase();
   const pinyin = createPinyinMatcher(query);
   const tokens = query.split(/\s+/).filter(Boolean);
+  const tokenMatchers = tokens.length >= 2 ? buildTokenMatchers(tokens) : null;
   const ranked = appSearchEntries
     .filter((entry) => showHome || !(entry.target.kind === 'view' && entry.target.view === 'home'))
     .filter((entry) => searchEntryAllowed(entry, surface))
@@ -314,8 +324,8 @@ export function rankAppEntries(
           pinyin?.rank(entry.title) ||
           (path ? searchNameRank(query, path) : 0) ||
           (pinyin ? pinyin.rank(...entry.keywords) * 0.5 : 0) ||
-          (tokens.length >= 2
-            ? matchesMultiTokenQuery(tokens, entry.title, entry.keywords, path)
+          (tokenMatchers
+            ? matchesMultiTokenQuery(tokenMatchers, entry.title, entry.keywords, path)
             : 0),
       };
     })

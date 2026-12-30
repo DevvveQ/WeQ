@@ -15,6 +15,23 @@ type NamePart = { spellings: readonly string[]; hasAlternateReadings?: boolean }
 
 const normalizeName = (name: string) => name.normalize('NFKC').toLowerCase();
 
+const MAX_CACHED_PARTS = 8192;
+const cachedParts = new Map<string, NamePart>();
+
+function getNamePart(char: string): NamePart {
+  const known = cachedParts.get(char);
+  if (known) return known;
+  const readings = HAN.test(char)
+    ? (polyphonic(char, SPELLING)[0] ?? []).filter((reading) => ASCII_SYLLABLE.test(reading))
+    : [];
+  const result: NamePart = {
+    spellings: spellingsFor(char, readings),
+    hasAlternateReadings: readings.length > 1,
+  };
+  if (cachedParts.size < MAX_CACHED_PARTS) cachedParts.set(char, result);
+  return result;
+}
+
 function spellingsFor(char: string, readings: readonly string[]): readonly string[] {
   const spellings = new Set([char]);
   for (const reading of readings) {
@@ -59,29 +76,14 @@ export function createPinyinMatcher(keyword: string) {
     .replace(/[\s'’]+/gu, '');
   if (!PINYIN_INPUT.test(query) || !ASCII_LETTER.test(query)) return undefined;
 
-  // 同一查询复用字典查找结果，逐字的全拼和首字母各只比较一次。
-  const cachedParts = new Map<string, NamePart>();
-  const getPart = (char: string): NamePart => {
-    const known = cachedParts.get(char);
-    if (known) return known;
-    const readings = HAN.test(char)
-      ? (polyphonic(char, SPELLING)[0] ?? []).filter((reading) => ASCII_SYLLABLE.test(reading))
-      : [];
-    const result = {
-      spellings: spellingsFor(char, readings),
-      hasAlternateReadings: readings.length > 1,
-    };
-    cachedParts.set(char, result);
-    return result;
-  };
-  const nameParts = (name: string) => Array.from(name.replace(/\s+/gu, ''), getPart);
+  const nameParts = (name: string) => Array.from(name.replace(/\s+/gu, ''), getNamePart);
   const findRanges = (name: string): TextRange[] => {
     if (!HAN.test(name)) return [];
     const parts: NamePart[] = [];
     const positions: TextRange[] = [];
     for (const { 0: segment, index } of name.matchAll(/\P{M}\p{M}*|\p{M}+/gu)) {
       for (const char of normalizeName(segment).replace(/\s+/gu, '')) {
-        parts.push(getPart(char));
+        parts.push(getNamePart(char));
         positions.push([index, index + segment.length]);
       }
     }
