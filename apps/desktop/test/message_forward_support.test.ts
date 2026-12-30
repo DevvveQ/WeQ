@@ -134,6 +134,33 @@ it('闪传缺少文件集身份时不可降级 Markdown；普通 Markdown 不受
   expect(
     forwardUnsupportedReason([{ type: 'markdown', data: { markdownContent: '正文' } }]),
   ).toBeNull();
+  expect(
+    repeatSendPlan(
+      [
+        {
+          type: 'markdown',
+          data: {
+            markdownContent:
+              '[](%7B%22version%22%3A2%7D)\n## WeQ 发布\n\n- **重点**：见 [Release 页面](https://example.com/rel)',
+          },
+        },
+        {
+          type: 'text',
+          data: { textContent: 'WeQ 发布\n- 重点：见 Release 页面' },
+        },
+      ],
+      new Map(),
+      false,
+    ),
+  ).toEqual({
+    kind: 'elements',
+    elements: [
+      {
+        kind: 'text',
+        textContent: 'WeQ 发布\n\n- 重点：见 Release 页面 (https://example.com/rel)',
+      },
+    ],
+  });
 });
 
 it.each([false, true])(

@@ -11,6 +11,7 @@
  */
 
 import { isPlaceholderForwardSender, recordDisplayName } from '@weq/codec';
+import { normalizeBotMarkdownElements } from '@weq/service/bot-markdown';
 import { grayTipOf } from '../../im-template/template/messageRow.shared';
 import type { ForwardRecordWire } from '../../state/forwardWindow';
 import {
@@ -184,8 +185,9 @@ export async function expandExternalCardsInDraft(
     depth: number,
     ancestors: ReadonlySet<string>,
   ): Promise<MfNodeSeg[]> {
-    const elements = Array.isArray(record.elements) ? record.elements : [];
-    if (grayTipOf({ qqElements: elements })) return [];
+    const rawElements = Array.isArray(record.elements) ? record.elements : [];
+    if (grayTipOf({ qqElements: rawElements })) return [];
+    const elements = normalizeBotMarkdownElements(rawElements);
 
     const time = parseUnixSeconds(record.sendTime);
     const realUin = recordRealUin(record);

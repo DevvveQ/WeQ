@@ -1,5 +1,6 @@
 import type { SendElement } from '@weqbot/protocol';
 import { FaceSubType } from '@weq/codec';
+import { normalizeBotMarkdownElements } from '@weq/service/bot-markdown';
 import { cleanNtPath, codecElementToSeg, segToSendElement } from '../components/mergeForward/model';
 import type { ComposerSendPlan, SuperStickerEntry } from '../im-template/template/composerSend';
 import { grayTipOf } from '../im-template/template/messageRow.shared';
@@ -241,7 +242,9 @@ function withoutEmptyTextElements(elements: readonly RepeatElement[]): RepeatEle
 
 /** 逐条转发的静态预检；图片下载、表情目录与网络失败仍由真实发送结果处理。 */
 export function forwardUnsupportedReason(elements: readonly RepeatElement[]): string | null {
-  const content = withoutEmptyTextElements(elements).filter((element) => element.type !== 'reply');
+  const content = normalizeBotMarkdownElements(withoutEmptyTextElements(elements)).filter(
+    (element) => element.type !== 'reply',
+  );
   if (!content.length) return '消息没有可重发的内容';
   for (const element of content) {
     if (element.type === 'pic') continue;
@@ -398,7 +401,9 @@ function sendElement(
       ...(text(data.templateName) ? { templateName: text(data.templateName) } : {}),
     };
   }
-  return segToSendElement(segment);
+  return segToSendElement(segment, group ? 'group' : 'c2c', undefined, {
+    degradeMarkdownToText: true,
+  });
 }
 
 export function repeatNeedsStickerCatalog(elements: RepeatElement[]): boolean {
@@ -419,7 +424,7 @@ export function repeatSendPlan(
   images = new Map<RepeatElement, Uint8Array>(),
   dataline = false,
 ): ComposerSendPlan {
-  const content = withoutEmptyTextElements(elements);
+  const content = normalizeBotMarkdownElements(withoutEmptyTextElements(elements));
   const reason = forwardUnsupportedReason(content);
   if (reason) throw new Error(reason);
   const flash = content.find(

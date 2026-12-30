@@ -4421,11 +4421,7 @@ function MainWorkspace(): ReactElement {
               }
             }
           }
-          segs = snapshot.flatMap((raw, index) => {
-            const element = renderElements[index];
-            const seg = codecElementToSeg(raw, element);
-            return seg ? [seg] : [];
-          });
+          segs = codecElementsToSegs(snapshot, renderElements);
         } else if (msgId && !isLocalOutgoingMessage(message)) {
           try {
             const raw = await client.account.getRawElements.query({ msgId });
