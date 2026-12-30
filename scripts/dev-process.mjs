@@ -3,7 +3,9 @@ import { constants } from 'node:os';
 import { StringDecoder } from 'node:string_decoder';
 import { stripVTControlCharacters } from 'node:util';
 import {
+  durationTone,
   formatConsoleHeader,
+  formatDuration,
   terminalColor,
 } from '../packages/service/src/common/console_header.mjs';
 
@@ -11,20 +13,43 @@ export function startupLog(
   message,
   level = 'info',
   scope = 'startup',
-  { continuation = false } = {},
+  { continuation = false, fields } = {},
 ) {
   if (level === 'debug' && process.env.WEQ_LOG_LEVEL !== 'debug') return;
   const stream = level === 'error' || level === 'warn' ? 'stderr' : 'stdout';
   const sink = process[stream];
   const color = terminalColor(stream);
+  let first = true;
   for (const line of String(message).split(/\r?\n/)) {
-    if (line.trim())
-      sink.write(
-        continuation
-          ? `         ${line}\n`
-          : `${formatConsoleHeader(level, line, scope, { now: Date.now(), color })}\n`,
-      );
+    if (!line.trim()) continue;
+    sink.write(
+      continuation
+        ? `         ${line}\n`
+        : `${formatConsoleHeader(level, line, scope, {
+            now: Date.now(),
+            color,
+            fields: first ? fields : undefined,
+          })}\n`,
+    );
+    first = false;
   }
+}
+
+function isRoutineToolLine(scope, text) {
+  const trimmed = text.trim();
+  if (/^\$ node scripts\/build-(?:bot|weqbot-daemon)\.mjs\b/.test(trimmed)) return true;
+  if (scope === 'native' && /^ {3,}(?:Compiling|Checking|Finished|Running|Fresh)\s/.test(text))
+    return true;
+  if (scope === 'build' && /^\[weqbot-daemon\]\s+[\d.]+\s*(?:B|KB|MB)\s*→\s*.+\.mjs$/.test(trimmed))
+    return true;
+  if (
+    scope === 'dependencies' &&
+    /^(?:Scope: all \d+ workspace projects$|(?:[✓·]\s+)?Lockfile (?:passes |is up to date)|Already up to date$|Progress:\s+resolved\s+\d+|Done in \d[\d.\smsh]* using pnpm\b)/.test(
+      trimmed,
+    )
+  )
+    return true;
+  return false;
 }
 
 /** 子进程输出有界分行，兼容 UTF-8 分块和覆盖式进度；已有应用日志不再套行头。 */
@@ -40,11 +65,7 @@ export function commandOutput(log, scope, { env = process.env } = {}) {
     pending = '';
     if (!text.trim()) return;
     const debug = env.WEQ_LOG_LEVEL === 'debug';
-    if (
-      !debug &&
-      ((scope === 'native' && /^ {3,}(?:Compiling|Checking|Finished|Running|Fresh)\s/.test(text)) ||
-        /^\$ node scripts\/build-bot\.mjs\b/.test(text))
-    ) {
+    if (!debug && isRoutineToolLine(scope, text)) {
       recent.push(text.slice(-2048));
       if (recent.length > 12) recent.shift();
       return;
@@ -119,15 +140,12 @@ export function runCommand(
     const started = performance.now();
     const progress =
       !capture && env.WEQ_LOG_LEVEL !== 'debug'
-        ? setInterval(
-            () =>
-              log(
-                `${command === 'cargo' ? '构建任务' : '任务'}仍在进行（已耗时 ${Math.round((performance.now() - started) / 1000)}s）`,
-                'info',
-                scope,
-              ),
-            progressIntervalMs,
-          ).unref()
+        ? setInterval(() => {
+            const elapsed = performance.now() - started;
+            log(`${command === 'cargo' ? '构建任务' : '任务'}仍在进行`, 'info', scope, {
+              fields: [['耗时', formatDuration(elapsed), durationTone(elapsed)]],
+            });
+          }, progressIntervalMs).unref()
         : undefined;
     const collect = (stream, output, isError) =>
       stream.on('data', (chunk) => {

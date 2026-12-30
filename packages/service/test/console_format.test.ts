@@ -73,7 +73,9 @@ describe('终端可读排版', () => {
       },
       options,
     );
-    expect(line).toBe('00:00:00 WARN  trpc  慢请求  account.getUnreadInfos  耗时 2.28s\n');
+    expect(line).toBe(
+      '00:00:00 WARN  trpc             慢请求  account.getUnreadInfos  耗时 2.28s\n',
+    );
     for (const noise of [
       '{',
       '}',
@@ -103,7 +105,7 @@ describe('终端可读排版', () => {
     };
     const plain = formatConsoleRecord('warn', '数据库慢操作', context, options);
     expect(plain).toBe(
-      '00:00:00 WARN  database  慢操作  FixtureReader.read  原生阶段合计 3.2s  受影响查询 28  最长阻塞 3.1s\n',
+      '00:00:00 WARN  database         慢操作  FixtureReader.read  原生阶段合计 3.2s  受影响查询 28  最长阻塞 3.1s\n',
     );
     expect(
       stripVTControlCharacters(
@@ -142,7 +144,7 @@ describe('终端可读排版', () => {
         { scope: 'database', event: 'database-slow', outcome },
         options,
       ),
-    ).toBe(`00:00:00 WARN  database  ${title}\n`);
+    ).toBe(`00:00:00 WARN  database         ${title}\n`);
   });
   it('级别、模块、数值与时间使用不同颜色，关闭颜色后内容相同', () => {
     for (const [level, code] of [
@@ -157,13 +159,47 @@ describe('终端可读排版', () => {
         color: true,
       });
       expect(line).toContain(`\x1b[${code}m${level.toUpperCase()}`);
-      expect(line).toContain('\x1b[36mdatabase');
+      expect(line).toContain('\x1b[36mdatabase\x1b[0m');
       expect(line).toContain('\x1b[90m00:00:00');
-      expect(line).toContain('\x1b[33m1.68s');
+      expect(line).toContain('\x1b[90m原生请求等待\x1b[0m \x1b[33m1.68s');
       expect(stripVTControlCharacters(line)).toBe(
         formatConsoleRecord(level, '数据库等待超过阈值', context, options),
       );
     }
+    const startupLine = formatConsoleRecord(
+      'info',
+      'WeQ 启动',
+      {
+        scope: 'desktop-main',
+        event: 'startup',
+        version: '2.8.15',
+        mode: 'development',
+        platform: 'darwin',
+        arch: 'arm64',
+      },
+      { ...options, color: true },
+    );
+    expect(stripVTControlCharacters(startupLine)).toBe(
+      '00:00:00 INFO  desktop-main     WeQ 启动  版本 2.8.15  模式 开发  darwin/arm64\n',
+    );
+    expect(startupLine).toContain('\x1b[36mdesktop-main\x1b[0m');
+    expect(startupLine).toContain('\x1b[90m版本\x1b[0m \x1b[32m2.8.15\x1b[0m');
+    expect(startupLine).toContain('\x1b[90m模式\x1b[0m \x1b[34m开发\x1b[0m');
+    const viteLine = formatConsoleRecord(
+      'info',
+      '开发服务已启动',
+      { scope: 'vite-renderer', url: 'http://localhost:5173/' },
+      { ...options, color: true },
+    );
+    expect(viteLine).toContain('\x1b[35mvite-renderer\x1b[0m');
+    expect(viteLine).toContain('\x1b[90m地址\x1b[0m \x1b[34mhttp://localhost:5173/\x1b[0m');
+    const prepLine = formatConsoleRecord(
+      'info',
+      '运行环境就绪',
+      { scope: 'startup' },
+      { ...options, color: true },
+    );
+    expect(prepLine).toContain('\x1b[34mstartup\x1b[0m');
   });
   it('媒体数量、来源和大小转成短文本，空值及无价值字段不展示', () => {
     const line = formatConsoleRecord(
@@ -361,7 +397,7 @@ describe('终端可读排版', () => {
         { scope: 'startup', event: 'qq-version-detected', qqVersion: '7.0.6-55723' },
         options,
       ),
-    ).toBe('00:00:00 INFO  startup  QQ 客户端版本检测结果  QQ 版本 7.0.6-55723\n');
+    ).toBe('00:00:00 INFO  startup          QQ 客户端版本检测结果  QQ 版本 7.0.6-55723\n');
     expect(
       formatConsoleRecord(
         'info',
@@ -369,7 +405,7 @@ describe('终端可读排版', () => {
         { scope: 'startup', event: 'qq-version-detected', qqVersion: null },
         options,
       ),
-    ).toBe('00:00:00 INFO  startup  QQ 客户端版本检测结果  QQ 版本 未检测到\n');
+    ).toBe('00:00:00 INFO  startup          QQ 客户端版本检测结果  QQ 版本 未检测到\n');
   });
 });
 

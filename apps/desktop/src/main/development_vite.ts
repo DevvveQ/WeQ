@@ -10,7 +10,6 @@ import {
 
 type Target = 'main' | 'preload' | 'web' | 'renderer';
 type InitialSummary = (target: Target, durationMs: number) => boolean;
-const duration = (ms: number) => (ms < 1000 ? `${ms}ms` : `${Number((ms / 1000).toFixed(2))}s`);
 
 /** 仅同一开发配置中的首次主进程和预加载构建共享摘要。 */
 export function developmentBuildSummary(
@@ -22,11 +21,11 @@ export function developmentBuildSummary(
     completed.set(target, durationMs);
     if (completed.size === 2)
       sink(
-        developmentRecord(
-          'info',
-          `初始构建完成  主进程 ${duration(completed.get('main')!)}；预加载 ${duration(completed.get('preload')!)}`,
-          { scope: 'build' },
-        ),
+        developmentRecord('info', '初始构建完成', {
+          scope: 'vite',
+          mainDurationMs: completed.get('main')!,
+          preloadDurationMs: completed.get('preload')!,
+        }),
       );
     return true;
   };
@@ -164,9 +163,10 @@ export function developmentViteLogging(
           ))
       )
         remember(clean);
-      else if (/^➜\s+Local:\s+/.test(clean))
-        write('info', clean.replace(/^➜\s+Local:\s+/, '开发服务已启动  '));
-      else if (clean) write('info', clean);
+      else if (/^➜\s+Local:\s+/.test(clean)) {
+        const url = clean.replace(/^➜\s+Local:\s+/, '').trim();
+        sink(developmentRecord('info', '开发服务已启动', { scope, url }));
+      } else if (clean) write('info', clean);
     },
     warn(text) {
       const clean = stripVTControlCharacters(text);
@@ -248,7 +248,12 @@ export function developmentViteLogging(
       started = now();
       stopProgress();
       const report = () => {
-        write('info', `${title}仍在进行  已耗时 ${duration(Math.round(now() - started))}`);
+        sink(
+          developmentRecord('info', `${title}仍在进行`, {
+            scope,
+            durationMs: Math.round(now() - started),
+          }),
+        );
         progress = setTimeout(report, 15_000).unref();
       };
       progress = setTimeout(report, 3000).unref();

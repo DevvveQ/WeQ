@@ -1,5 +1,10 @@
 import type { LoggerContext, LogLevel } from './logger';
-import { formatConsoleHeader, levelColors } from './console_header.mjs';
+import {
+  durationTone,
+  formatConsoleHeader,
+  formatDuration,
+  levelColors,
+} from './console_header.mjs';
 
 export const consoleTimingLabels = {
   durationMs: '耗时',
@@ -41,6 +46,8 @@ const labels: Record<string, string> = {
   port: '端口',
   reason: '原因',
   ...consoleTimingLabels,
+  mainDurationMs: '主进程',
+  preloadDurationMs: '预加载',
   affectedQueryCount: '受影响查询',
   maxBlockedMs: '最长阻塞',
   count: '共',
@@ -135,8 +142,7 @@ const eventTitles: Record<string, Record<string, string>> = {
     'database-cancelled': '操作已取消',
   },
 };
-const duration = (value: number) =>
-  value < 1000 ? `${Math.round(value)}ms` : `${Number((value / 1000).toFixed(2))}s`;
+const duration = formatDuration;
 function formatSummary(
   summary: ConsoleSummary,
   { compact = false, hideQueue = false } = {},
@@ -232,13 +238,6 @@ export function formatConsoleRecord(
   const parts: string[] = [];
   if (typeof context.path === 'string') parts.push(paint(36, plain(context.path)));
   else if (databaseCaller) parts.push(paint(36, databaseCaller));
-  if (typeof context.platform === 'string')
-    parts.push(
-      paint(
-        90,
-        `${plain(context.platform)}${typeof context.arch === 'string' ? `/${plain(context.arch)}` : ''}`,
-      ),
-    );
   if (slowSummary && options.summary)
     parts.push(
       ...formatSummary(options.summary, { compact: true, hideQueue: databaseOperation }).map(
@@ -259,17 +258,17 @@ export function formatConsoleRecord(
     if (text.length > maxLength) text = `${text.slice(0, maxLength - 1)}…`;
     const tone =
       typeof value === 'number' && key.endsWith('Ms')
-        ? value >= 1000
-          ? 33
-          : 36
+        ? durationTone(value)
         : key === 'errorMessage' || key === 'errorValue' || key === 'reason'
           ? levelColors[level]
           : key === 'failed' && value !== 0
             ? 31
             : key === 'count' || key === 'artifactCount' || key === 'version' || key === 'qqVersion'
               ? 32
-              : 36;
-    parts.push(`${paint(37, label)} ${paint(tone, text)}`);
+              : key === 'url' || key === 'address' || key === 'mode'
+                ? 34
+                : 36;
+    parts.push(`${paint(90, label)} ${paint(tone, text)}`);
   };
   // 常见诊断字段优先，其他标量仅在 DEBUG 中展示，避免对象转储占满屏幕。
   for (const key of new Set([
@@ -325,11 +324,18 @@ export function formatConsoleRecord(
     if (options.summary && key in consoleTimingLabels) continue;
     if (key === 'failed' && context[key] === 0) continue;
     if (key === 'qqVersion' && context[key] === null) {
-      parts.push(`${paint(37, labels.qqVersion ?? 'QQ 版本')} ${paint(33, '未检测到')}`);
+      parts.push(`${paint(90, labels.qqVersion ?? 'QQ 版本')} ${paint(33, '未检测到')}`);
       continue;
     }
     add(key, context[key]);
   }
+  if (typeof context.platform === 'string')
+    parts.push(
+      paint(
+        90,
+        `${plain(context.platform)}${typeof context.arch === 'string' ? `/${plain(context.arch)}` : ''}`,
+      ),
+    );
   const failures = context.failures;
   if (failures && typeof failures === 'object' && !Array.isArray(failures)) {
     const summary = Object.entries(failures)

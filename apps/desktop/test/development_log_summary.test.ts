@@ -49,7 +49,9 @@ it('首次主进程和预加载构建合并，后续构建独立报告，失败�
   time = 530;
   hook(preload.plugins[0]!, 'writeBundle');
   hook(preload.plugins[0]!, 'closeBundle');
-  expect(sink.mock.calls.flat().join('')).toContain('初始构建完成 主进程 500ms；预加载 30ms');
+  const summaryOutput = sink.mock.calls.flat().join('');
+  expect(summaryOutput).toContain('vite');
+  expect(summaryOutput).toContain('初始构建完成  主进程 500ms  预加载 30ms');
   sink.mockClear();
   hook(main.plugins[0]!, 'buildStart');
   time = 560;

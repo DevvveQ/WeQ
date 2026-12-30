@@ -127,7 +127,7 @@ it('一次慢操作在终端和文件中仅记一条，定位真实操作并汇�
   release();
   await Promise.all([first, ...waiting]);
   expect(f.lines).toEqual([
-    '00:00:00 WARN  database  等待过久  FixtureReader.read  原生请求等待 3.2s  受影响查询 20  最长阻塞 3.1s\n',
+    '00:00:00 WARN  database         等待过久  FixtureReader.read  原生请求等待 3.2s  受影响查询 20  最长阻塞 3.1s\n',
   ]);
   expect(await f.records()).toEqual([
     expect.objectContaining({

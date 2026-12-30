@@ -14,6 +14,7 @@ import {
   prepareNetwork,
   ProcessLockBusy,
 } from './dev-prepare.mjs';
+import { durationTone, formatDuration } from '../packages/service/src/common/console_header.mjs';
 import { nativePlatform, prepareNative } from './dev-native.mjs';
 import { runCommand, startupLog } from './dev-process.mjs';
 import { openRunningDevelopmentWindow } from './dev-window.mjs';
@@ -180,8 +181,12 @@ export async function startDevelopment({
     )
       launchArgs.push(developmentPickerArg);
   }
+  const elapsed = performance.now() - started;
   log(
-    `运行环境就绪${nativeResult?.fallback ? '（使用旧 native，本次源码改动未生效）' : ''}  耗时 ${((performance.now() - started) / 1000).toFixed(1)}s`,
+    `运行环境就绪${nativeResult?.fallback ? '（使用旧 native，本次源码改动未生效）' : ''}`,
+    'info',
+    'startup',
+    { fields: [['耗时', formatDuration(elapsed), durationTone(elapsed)]] },
   );
   // 继续使用现有宿主准备、内置 Web 构建、Vite 热更新及进程树清理。
   if (windowEndpoint) childEnv.WEQ_DEV_WINDOW_ENDPOINT = windowEndpoint;

@@ -386,7 +386,8 @@ describe('开发构建摘要', () => {
       logging.config.customLogger!.info('(client) hmr update /App.tsx');
       vi.advanceTimersByTime(100);
       expect(sink.mock.calls).toHaveLength(1);
-      expect(sink.mock.calls[0]![0]).toContain(`vite-${target}  已推送热更新 1 个文件`);
+      expect(sink.mock.calls[0]![0]).toContain(`vite-${target}`);
+      expect(sink.mock.calls[0]![0]).toContain('已推送热更新 1 个文件');
     }
   });
   it('真实 Vite 大包告警只显示阈值摘要，不输出通用建议', async () => {
@@ -411,7 +412,8 @@ describe('开发构建摘要', () => {
         },
       });
       const output = sink.mock.calls.flat().join('');
-      expect(output).toContain('WARN  vite-web  部分构建块压缩后超过 1 kB');
+      expect(output).toContain('WARN  vite-web');
+      expect(output).toContain('部分构建块压缩后超过 1 kB');
       expect(output).not.toContain('Consider:');
       expect(output).not.toContain('code-split');
     } finally {

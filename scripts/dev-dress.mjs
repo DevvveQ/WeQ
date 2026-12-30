@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdtemp, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { durationTone, formatDuration } from '../packages/service/src/common/console_header.mjs';
 import { hashFile, readCache, writeJson } from './dev-prepare.mjs';
 
 const kinds = ['font', 'bubble', 'widget'];
@@ -75,7 +76,7 @@ export async function prepareDress(source, target, commit, jobs, { run, env, log
   const output = join(staging, 'output');
   try {
     const started = performance.now();
-    log('正在独立加工装扮资源（仅输入或打包工具变化时执行）', 'info', 'native');
+    log('正在打包装扮资源', 'info', 'native');
     await run(
       'cargo',
       [
@@ -100,11 +101,10 @@ export async function prepareDress(source, target, commit, jobs, { run, env, log
     await writeJson(join(output, '.weq-dev.json'), { fingerprint, seed: commit });
     await rm(directory, { recursive: true, force: true });
     await rename(output, directory);
-    log(
-      `装扮资源准备完成（耗时 ${((performance.now() - started) / 1000).toFixed(1)}s）`,
-      'info',
-      'native',
-    );
+    const elapsed = performance.now() - started;
+    log('装扮资源打包完成', 'info', 'native', {
+      fields: [['耗时', formatDuration(elapsed), durationTone(elapsed)]],
+    });
     return { directory, seed: commit, fingerprint };
   } finally {
     await rm(staging, { recursive: true, force: true });
