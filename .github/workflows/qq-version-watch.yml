@@ -428,6 +428,24 @@ jobs:
           TIMEOUT_MS: '300000'
         run: node scripts/run-compat-check.mjs
 
+      # 固定 compat checker 角色只允许 checkSigner（nt_helper 明确拒绝 compat 扫表），
+      # 所以提取签名列表放在独立步骤：按 native pin 与发布清单校验 pinned native 后，
+      # 在隔离目录里以普通 Node 角色只读调用 scanSignList，并把结果附加到本轮报告。
+      # 即使签名自检失败也尽力提取，方便在通知里看到签名列表是否有变化。
+      - name: Extract signature list
+        id: sign_list
+        if: ${{ !cancelled() && (steps.extract.outputs.wrapper != '' || steps.extract_win.outputs.wrapper != '') }}
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          PLATFORM: ${{ matrix.platform }}
+          WRAPPER_PATH: ${{ steps.extract.outputs.wrapper || steps.extract_win.outputs.wrapper }}
+          NATIVE_DIR: ${{ runner.temp }}/compat-inputs/native
+          PIN_FILE: native/pinned.json
+          OUTPUT_PATH: ${{ runner.temp }}/qq/result.json
+          WORK_ROOT: ${{ runner.temp }}/compat-scan
+        run: node scripts/scan-qq-sign-list.mjs
+
       - name: Append compat summary
         if: always()
         shell: bash
@@ -555,6 +573,8 @@ jobs:
         with:
           ref: main
           persist-credentials: false
+          # 对比扫描出的签名列表与仓库内置签名表（vendor/weqbot 子模块）。
+          submodules: recursive
 
       - name: Setup Node
         uses: actions/setup-node@v5

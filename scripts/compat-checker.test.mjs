@@ -1866,6 +1866,55 @@ test('工作流环境变量驱动 CLI：pending/released 预检、native 缺件�
   );
 });
 
+test('报告合并拒绝签名列表提取失败或摘要不符', () => {
+  const now = Date.UTC(2026, 11, 30, 12, 0, 0);
+  const env = fixtureMergeEnv(now);
+  const validate = (report) =>
+    validateVersionReport(report, {
+      directory: 'signcheck-linux-x64',
+      latest: env.latest,
+      pin: env.pin,
+      anchor: env.anchor,
+      now,
+    });
+  assert.throws(
+    () =>
+      validate(
+        env.reportFor('linux-x64', {
+          signList: { ok: false, target: 'linux-x64', error: '解析失败' },
+        }),
+      ),
+    /签名列表提取未通过/,
+  );
+  assert.throws(
+    () =>
+      validate(
+        env.reportFor('linux-x64', {
+          signList: {
+            ok: true,
+            target: 'linux-x64',
+            mode2: [],
+            mode3: ['A'],
+            wrapperSha256: 'f'.repeat(64),
+          },
+        }),
+      ),
+    /wrapper/,
+  );
+  const valid = validate(
+    env.reportFor('linux-x64', {
+      signList: {
+        ok: true,
+        target: 'linux-x64',
+        mode2: [],
+        mode3: ['A'],
+        wrapperSha256: '2'.repeat(64),
+      },
+    }),
+  );
+  assert.equal(valid.kind, 'verified');
+});
+
 function fsExists(file) {
   try {
     lstatSync(file);

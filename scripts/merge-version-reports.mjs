@@ -207,6 +207,18 @@ export function validateVersionReport(
     );
   if (report.vmDirect !== isVmDirect(normalized))
     throw invalid(reportPath, 'vmDirect 与报告内容不一致');
+  if (report.signList !== undefined) {
+    const list = report.signList;
+    if (!list || typeof list !== 'object' || Array.isArray(list) || list.ok !== true)
+      throw invalid(reportPath, '签名列表提取未通过');
+    if (list.target !== target || !Array.isArray(list.mode2) || !Array.isArray(list.mode3))
+      throw invalid(reportPath, '签名列表格式或目标与报告不一致');
+    if (
+      typeof list.wrapperSha256 === 'string' &&
+      list.wrapperSha256.toLowerCase() !== report.wrapperSha256.toLowerCase()
+    )
+      throw invalid(reportPath, '签名列表 wrapper 摘要与报告不一致');
+  }
   return { kind: 'verified', platform, target, report, normalized };
 }
 

@@ -8,6 +8,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { COMPAT_TARGETS } from './compat-contract.mjs';
 import { validateCheckerAnchor } from './run-compat-check.mjs';
+import { classifySignList, diffSignLists } from './qq-version-report.mjs';
+import { validateSignScanResult } from './scan-qq-sign-list.mjs';
 
 const root = new URL('..', import.meta.url);
 const desktopRequire = createRequire(new URL('../apps/desktop/package.json', import.meta.url));
@@ -109,6 +111,19 @@ test('qq-version-watch 保留刷新/五端矩阵/force/同版换包/通知，com
   assert.match(runCheck.env.NATIVE_DIR, /runner\.temp/);
   assert.match(runCheck.env.CHECKER_DIR, /runner\.temp/);
   assert.match(runCheck.env.WORK_ROOT, /compat-run/);
+  const scanSignList = compat.steps.find((step) => step.name === 'Extract signature list');
+  assert.equal(scanSignList.run, 'node scripts/scan-qq-sign-list.mjs');
+  assert.match(scanSignList.if, /!cancelled\(\)/);
+  assert.match(scanSignList.if, /steps\.extract\.outputs\.wrapper/);
+  assert.match(scanSignList.if, /steps\.extract_win\.outputs\.wrapper/);
+  assert.match(scanSignList.env.TARGET, /^\$\{\{ matrix\.target \}\}$/);
+  assert.match(scanSignList.env.WRAPPER_PATH, /steps\.extract/);
+  assert.match(scanSignList.env.OUTPUT_PATH, /runner\.temp/);
+  assert.match(scanSignList.env.NATIVE_DIR, /runner\.temp/);
+  const scanIndex = compat.steps.indexOf(scanSignList);
+  const summaryIndex = compat.steps.findIndex((step) => step.name === 'Append compat summary');
+  assert.ok(compat.steps.indexOf(runCheck) < scanIndex);
+  assert.ok(scanIndex < summaryIndex);
   assert.equal(
     compat.steps.find((step) => step.id === 'download').if,
     "steps.target.outputs.skip != 'true'",
@@ -136,6 +151,11 @@ test('qq-version-watch 保留刷新/五端矩阵/force/同版换包/通知，com
   assert.match(reportStep.env.RECORD_RESULT, /^\$\{\{ needs\.record\.result \}\}$/);
   assert.match(reportStep.env.COMPAT_RESULT, /^\$\{\{ needs\.compat\.result \}\}$/);
   assert.match(workflow.jobs.notify.if, /has_upgrade == 'true'/);
+  const notifyCheckout = workflow.jobs.notify.steps.find((step) =>
+    step.uses?.startsWith('actions/checkout@'),
+  );
+  assert.equal(notifyCheckout.with['persist-credentials'], false);
+  assert.equal(notifyCheckout.with.submodules, 'recursive');
   const notifySend = workflow.jobs.notify.steps.find(
     (step) => step.name === 'Send QQ notification',
   );
@@ -379,7 +399,17 @@ test('通知接 record 实际结果：自检通过但登记失败/跳过/取消�
   mkdirSync(join(reports, 'signcheck-linux-x64'), { recursive: true });
   writeFileSync(
     join(reports, 'signcheck-linux-x64', 'result.json'),
-    JSON.stringify({ ok: true, report: { pathUsed: 'vm' } }),
+    JSON.stringify({
+      target: 'linux-x64',
+      ok: true,
+      report: { pathUsed: 'vm' },
+      signList: {
+        ok: true,
+        target: 'linux-x64',
+        mode2: [],
+        mode3: [],
+      },
+    }),
   );
   const render = (extraEnv = {}) => {
     const output = join(dir, `out-${Math.random().toString(16).slice(2)}.txt`);
@@ -460,7 +490,17 @@ test('通知保留 CDN pending、单端失败、同版本重试语义且不误�
   );
   writeFileSync(
     join(reports, 'signcheck-linux-x64', 'result.json'),
-    JSON.stringify({ ok: true, report: { pathUsed: 'sign-core' } }),
+    JSON.stringify({
+      target: 'linux-x64',
+      ok: true,
+      report: { pathUsed: 'sign-core' },
+      signList: {
+        ok: true,
+        target: 'linux-x64',
+        mode2: [],
+        mode3: [],
+      },
+    }),
   );
   rendered = render({
     CHANGES: JSON.stringify([
@@ -502,4 +542,108 @@ test('通知保留 CDN pending、单端失败、同版本重试语义且不误�
   });
   assert.match(rendered.stdout, /本轮没有探测到新版本/);
   assert.doesNotMatch(rendered.stdout, /可用/);
+});
+
+test('签名列表校验拒绝未排序/重复/自检失败/摘要不符，diff 与通知展示更新和失败', (t) => {
+  const base = {
+    schemaVersion: 1,
+    target: 'linux-x64',
+    wrapperSha256: '5a8a031ed53f591c7a4a9f5adc52f6cc5eff70f3d5dea83e94f30da9c8789513',
+    mode2: [],
+    mode3: ['OidbSvc.0xcd5', 'trpc.test.Cmd'],
+    scannerVersion: '1',
+    selfCheck: true,
+    elapsedMs: 12,
+  };
+  const valid = validateSignScanResult(base, {
+    target: 'linux-x64',
+    wrapperSha256: base.wrapperSha256.toUpperCase(),
+    declaredScannerVersion: '1',
+  });
+  assert.deepEqual(valid.mode3, base.mode3);
+  assert.equal(valid.wrapperSha256, base.wrapperSha256);
+  assert.throws(() => validateSignScanResult({ ...base, selfCheck: false }), /selfCheck/);
+  assert.throws(() => validateSignScanResult({ ...base, mode3: ['b', 'a'] }), /升序/);
+  assert.throws(() => validateSignScanResult({ ...base, mode3: ['a', 'a'] }), /重复/);
+  assert.throws(() => validateSignScanResult({ ...base, mode2: ['x'] }), /mode2 必须为空/);
+  assert.throws(
+    () => validateSignScanResult({ ...base, mode2: ['x'], mode3: ['x'] }),
+    /冲突|mode2/,
+  );
+  assert.throws(
+    () => validateSignScanResult(base, { wrapperSha256: 'f'.repeat(64) }),
+    /wrapperSha256/,
+  );
+  assert.throws(
+    () => validateSignScanResult(base, { declaredScannerVersion: '2' }),
+    /scannerVersion/,
+  );
+
+  const builtin = { mode2: [], mode3: ['OidbSvc.0xcd5', 'Old.Cmd'] };
+  const diff = diffSignLists(base, builtin);
+  assert.equal(diff.changed, true);
+  assert.deepEqual(diff.mode3.added, ['trpc.test.Cmd']);
+  assert.deepEqual(diff.mode3.removed, ['Old.Cmd']);
+  assert.equal(
+    classifySignList({ ok: true, signList: { ok: true, ...base } }, builtin).text,
+    '🔄 有更新（mode3 +1/-1）',
+  );
+  assert.equal(
+    classifySignList({ ok: true, signList: { ok: true, ...base, mode3: builtin.mode3 } }, builtin)
+      .text,
+    '✅ 无更新（与仓库内置表一致）',
+  );
+  assert.match(
+    classifySignList({ ok: true, signList: { ok: false, error: '解析失败' } }, builtin).text,
+    /提取失败.*解析失败/,
+  );
+
+  const dir = mkdtempSync(join(tmpdir(), 'weq-watch-sign-list-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const tables = join(dir, 'tables.mjs');
+  writeFileSync(
+    tables,
+    `export const BUILTIN_SIGN_TABLE_SOURCES = ${JSON.stringify({ 'linux-x64': builtin })};\n`,
+  );
+  const reports = join(dir, 'reports');
+  mkdirSync(join(reports, 'signcheck-linux-x64'), { recursive: true });
+  const reportFile = join(reports, 'signcheck-linux-x64', 'result.json');
+  const render = (report) => {
+    const output = join(dir, `out-${Math.random().toString(16).slice(2)}.txt`);
+    writeFileSync(reportFile, JSON.stringify(report));
+    const result = spawnSync(process.execPath, ['scripts/qq-version-report.mjs'], {
+      cwd: fileURLToPath(root),
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        CHANGES: JSON.stringify([
+          { kind: 'upgrade', key: 'linux-x64', from: '3.2.35', to: '3.2.36' },
+        ]),
+        UNVERIFIED: JSON.stringify(['linux-x64']),
+        COMPAT_RESULT: 'success',
+        RECORD_RESULT: 'success',
+        REPORTS_DIR: reports,
+        SIGN_BUILTIN_TABLES: tables,
+        GITHUB_OUTPUT: output,
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return readFileSync(output, 'utf8');
+  };
+  const updated = render({
+    target: 'linux-x64',
+    ok: true,
+    report: { pathUsed: 'vm' },
+    signList: { ok: true, ...base },
+  });
+  assert.match(updated, /\*\*签名列表\*\*/);
+  assert.match(updated, /Linux x64：🔄 有更新（mode3 \+1\/-1）/);
+  const failed = render({
+    target: 'linux-x64',
+    ok: true,
+    report: { pathUsed: 'vm' },
+    signList: { ok: false, target: 'linux-x64', error: '解析失败' },
+  });
+  assert.match(failed, /## ❌ QQ 客户端新版本验证失败/);
+  assert.match(failed, /Linux x64：❌ 提取失败：解析失败/);
 });

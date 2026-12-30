@@ -23,7 +23,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { targetForPlatform } from './compat-contract.mjs';
 
 const LABELS = {
   'windows-x64': 'Windows x64',
@@ -109,6 +110,94 @@ export function classify(report, compatResult) {
   }
 }
 
+/**
+ * 对比扫描得到的签名列表与仓库当前的内置表。
+ * added = 新 wrapper 扫描出、仓库内置表里没有的命令；removed = 仓库有、新 wrapper 没有的命令。
+ */
+export function diffSignLists(extracted, builtin) {
+  const diffMode = (name) => {
+    const current = new Set(Array.isArray(extracted?.[name]) ? extracted[name] : []);
+    const baseline = new Set(Array.isArray(builtin?.[name]) ? builtin[name] : []);
+    return {
+      added: [...current].filter((command) => !baseline.has(command)),
+      removed: [...baseline].filter((command) => !current.has(command)),
+    };
+  };
+  const mode2 = diffMode('mode2');
+  const mode3 = diffMode('mode3');
+  return {
+    changed:
+      mode2.added.length + mode2.removed.length + mode3.added.length + mode3.removed.length > 0,
+    mode2,
+    mode3,
+  };
+}
+
+const SIGN_BUILTIN_TABLES_FILE = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..',
+  'vendor',
+  'weqbot',
+  'packages',
+  'protocol',
+  'src',
+  'sign-builtin-tables.ts',
+);
+
+async function loadBuiltinSignTables() {
+  const file = process.env.SIGN_BUILTIN_TABLES
+    ? path.resolve(process.env.SIGN_BUILTIN_TABLES)
+    : SIGN_BUILTIN_TABLES_FILE;
+  if (!fs.existsSync(file)) return null;
+  try {
+    const mod = await import(pathToFileURL(file).href);
+    return mod.BUILTIN_SIGN_TABLE_SOURCES ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** 把一个平台的签名列表提取/对比结果归成通知里的一行。 */
+export function classifySignList(report, builtin) {
+  if (!report) return { kind: 'pending', text: '⏳ 未提取（验证未执行）' };
+  if (report.skipped) {
+    const reason =
+      report.skipped === 'cdn-not-ready' ? 'CDN 暂未放出该版本' : truncate(report.skipped);
+    return { kind: 'pending', text: `⏳ 未提取（${reason}）` };
+  }
+  const list = report.signList;
+  if (!list || typeof list !== 'object' || Array.isArray(list)) {
+    return { kind: 'unknown', text: '⚠️ 未产出签名列表' };
+  }
+  if (list.ok !== true) {
+    const reason = list.error ? `：${truncate(list.error)}` : '';
+    return { kind: 'fail', text: `❌ 提取失败${reason}` };
+  }
+  if (
+    typeof list.target !== 'string' ||
+    (typeof report.target === 'string' && list.target !== report.target) ||
+    !Array.isArray(list.mode2) ||
+    !Array.isArray(list.mode3)
+  ) {
+    return { kind: 'unknown', text: '⚠️ 签名列表格式异常' };
+  }
+  if (!builtin || !Array.isArray(builtin.mode2) || !Array.isArray(builtin.mode3)) {
+    return { kind: 'unknown', text: '⚠️ 仓库内置表不可用，无法对比' };
+  }
+  const diff = diffSignLists(list, builtin);
+  if (!diff.changed) return { kind: 'same', text: '✅ 无更新（与仓库内置表一致）' };
+  const parts = [];
+  for (const [name, value] of [
+    ['mode2', diff.mode2],
+    ['mode3', diff.mode3],
+  ]) {
+    if (value.added.length || value.removed.length) {
+      parts.push(`${name} +${value.added.length}/-${value.removed.length}`);
+    }
+  }
+  return { kind: 'changed', text: `🔄 有更新（${parts.join('，')}）` };
+}
+
 export function writeOutput(name, value) {
   const file = process.env.GITHUB_OUTPUT;
   if (!file) return;
@@ -116,7 +205,7 @@ export function writeOutput(name, value) {
   fs.appendFileSync(file, `${name}<<${delimiter}\n${value}\n${delimiter}\n`);
 }
 
-export function main() {
+export async function main() {
   const changes = JSON.parse(process.env.CHANGES || '[]');
   const upgrades = changes.filter((change) => change && change.kind === 'upgrade');
   const upgradeByPlatform = new Map(upgrades.map((change) => [change.key, change]));
@@ -126,18 +215,27 @@ export function main() {
   const compatResult = process.env.COMPAT_RESULT || '';
   const recordResult = process.env.RECORD_RESULT || '';
   const recordDone = recordResult === 'success';
+  const builtinTables = await loadBuiltinSignTables();
 
   // 升级的平台 + 本轮 compat 实际会跑的平台（可能包含上一轮没验完的 pending）。
   const platforms = [...new Set([...upgradeByPlatform.keys(), ...unverified])];
   const items = platforms
     .map((platform) => {
       const change = upgradeByPlatform.get(platform);
+      const report = reports.get(platform);
+      let target;
+      try {
+        target = typeof report?.target === 'string' ? report.target : targetForPlatform(platform);
+      } catch {
+        target = null;
+      }
       return {
         platform,
         isNew: Boolean(change),
         from: change?.from ?? null,
         to: change?.to ?? versions[platform]?.version ?? '未知',
-        status: classify(reports.get(platform), compatResult),
+        status: classify(report, compatResult),
+        signList: classifySignList(report, target ? builtinTables?.[target] : null),
       };
     })
     .sort((a, b) => {
@@ -154,8 +252,12 @@ export function main() {
     return;
   }
 
-  const hasFailure = items.some((item) => item.status.kind === 'fail');
-  const hasUnknown = items.some((item) => item.status.kind === 'unknown');
+  const hasFailure =
+    items.some((item) => item.status.kind === 'fail') ||
+    items.some((item) => item.signList.kind === 'fail');
+  const hasUnknown =
+    items.some((item) => item.status.kind === 'unknown') ||
+    items.some((item) => item.signList.kind === 'unknown');
   const hasPending = items.some((item) => item.status.kind === 'pending');
 
   let title;
@@ -184,6 +286,13 @@ export function main() {
     const label = LABELS[item.platform] ?? item.platform;
     const retry = item.isNew ? '' : `（重试 \`${item.to}\`）`;
     lines.push(`- ${label}${retry}：${item.status.text}`);
+  }
+
+  lines.push('', '**签名列表**');
+  for (const item of items) {
+    const label = LABELS[item.platform] ?? item.platform;
+    const retry = item.isNew ? '' : `（重试 \`${item.to}\`）`;
+    lines.push(`- ${label}${retry}：${item.signList.text}`);
   }
 
   if (!recordDone) {
@@ -227,5 +336,5 @@ export function main() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main();
+  await main();
 }
