@@ -86,7 +86,7 @@ function cssDocument(text: string): Document {
   return { refs, render: () => tree.toString(), dynamic: false };
 }
 async function jsDocument(text: string): Promise<Document> {
-  await init;
+  await init();
   const [entries] = imports(text);
   const tree = parseJavaScript(text, { sourceType: 'unambiguous' });
   let runtime = false;

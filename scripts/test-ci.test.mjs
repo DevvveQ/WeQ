@@ -322,8 +322,18 @@ test('耗时权重包含模块收集、环境、准备和执行，不将并行�
         collectDuration: Number.NaN,
         result: { duration: -1 },
       },
+      {
+        moduleId: '/project/test/c.test.ts',
+        diagnostic: () => ({
+          prepareDuration: 11,
+          environmentSetupDuration: 22,
+          collectDuration: 33,
+          setupDuration: 4,
+          duration: 8,
+        }),
+      },
     ]),
-    { 'test/a.test.ts': 72, 'test/b.test.ts': 1 },
+    { 'test/a.test.ts': 72, 'test/b.test.ts': 1, 'test/c.test.ts': 78 },
   );
 });
 

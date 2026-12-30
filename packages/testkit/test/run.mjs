@@ -13,7 +13,7 @@ if (!existsSync(tsxCli)) {
   process.exit(1);
 }
 
-// 兼容 `pnpm -r test --maxWorkers=2 --minWorkers=1` 透传的 Vitest 参数：仅保留显式测试文件路径。
+// 兼容 `pnpm -r test --maxWorkers=2` 透传的 Vitest 参数：仅保留显式测试文件路径。
 const rawArgs = process.argv.slice(2);
 const requestedFiles = rawArgs.filter((arg) => !arg.startsWith('-') && arg.endsWith('.test.ts'));
 const testFiles =
