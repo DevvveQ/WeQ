@@ -27,6 +27,8 @@ import { useAccountSwitch } from '../state/accountSwitch';
 import { confirmMailAccountLeave } from '../state/mailDraft';
 import { purgeAccountQueries } from './leaveAccount';
 import { runAccountWarmup } from './accountWarmup';
+import { IS_WEB } from './target.shared';
+import { setWindowLayout } from './windowLayout';
 
 type Utils = ReturnType<typeof trpc.useUtils>;
 
@@ -128,13 +130,38 @@ export async function switchAccount(options: SwitchAccountOptions): Promise<Swit
     // 起步。预热必须排在这之后。
     purgeAccountQueries(queryClient);
     useAccountSwitch.getState().setHint(`正在载入 ${target.displayName || target.uin}…`);
-    await runAccountWarmup(utils, useAccountSwitch.getState().setProgress);
+    const prefetchExtras = Promise.all([
+      utils.account?.getAccountConfig?.fetch?.(undefined).catch(() => undefined),
+      !IS_WEB
+        ? utils.account?.getHomeDress?.fetch?.(undefined).catch(() => undefined)
+        : Promise.resolve(),
+    ]);
+    let extrasTimer: ReturnType<typeof setTimeout> | undefined;
+    const boundedExtras = Promise.race([
+      prefetchExtras.then(() => undefined),
+      new Promise<void>((resolve) => {
+        extrasTimer = setTimeout(resolve, 10_000);
+      }),
+    ]).finally(() => {
+      if (extrasTimer !== undefined) clearTimeout(extrasTimer);
+    });
+    await Promise.all([
+      runAccountWarmup(utils, (progress) =>
+        useAccountSwitch.getState().setProgress({
+          ...progress,
+          done: progress.done + 1,
+          total: progress.total + 1,
+        }),
+      ),
+      boundedExtras,
+    ]);
     view.setOpenedUin(target.uin);
     return { switched: true };
   } catch (error) {
-    // 会话已经关了，留在主界面只会看到空壳 —— 回首页让用户重新进入。
+    // 会话已经关了，留在主界面只会看到空壳 —— 先调回竖窗再回首页，避免宽窗闪一帧。
     purgeAccountQueries(queryClient);
     view.setOpenedUin(null);
+    if (!IS_WEB) await setWindowLayout('home', { wait: true });
     view.goTo('bootstrap');
     onError?.(error);
     return { switched: false, reason: 'failed' };

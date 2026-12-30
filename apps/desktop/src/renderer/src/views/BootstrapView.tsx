@@ -48,6 +48,17 @@ const SelectScreen = lazyPanel<
   () => import('./bootstrap/SelectScreen').then((module) => ({ default: module.SelectScreen })),
   'startup',
 );
+let selectScreenPreloaded = false;
+function preloadSelectScreen(): Promise<void> {
+  if (selectScreenPreloaded) return Promise.resolve();
+  return SelectScreen.preload()
+    .then(() => {
+      selectScreenPreloaded = true;
+    })
+    .catch(() => {
+      selectScreenPreloaded = true;
+    });
+}
 import '../styles/startup-shell.css';
 import { WebStartupCache, WEB_STARTUP_CACHE_KEY } from '../lib/webStartupCache';
 import { advanceStartup } from '../state/startupProgress';
@@ -74,6 +85,17 @@ export function BootstrapView(): ReactElement {
   /** 非 null 时 splash 显示预热进度条（自动进入的第二段）。 */
   const [warmup, setWarmup] = useState<WarmupProgress | null>(null);
   const [backupOpen, setBackupOpen] = useState(false);
+  const [selectLoaded, setSelectLoaded] = useState(() => selectScreenPreloaded);
+  useEffect(() => {
+    if (selectLoaded || homeStage === 'booting') return;
+    let active = true;
+    void preloadSelectScreen().then(() => {
+      if (active) setSelectLoaded(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [selectLoaded, homeStage]);
 
   const useDesktopBootstrap = !IS_WEB && homeStage === 'booting';
   const desktopBootstrap = trpc.startup.desktopBootstrap.useQuery(undefined, {
@@ -137,7 +159,8 @@ export function BootstrapView(): ReactElement {
       ? currentAccount.error
       : null;
   const needsStartup =
-    nativeOk && (homeStage !== 'booting' || (currentAccountSuccess && !currentAccountData));
+    nativeOk &&
+    (homeStage !== 'booting' || (IS_WEB && currentAccountSuccess && !currentAccountData));
 
   const dataAccess = trpc.bootstrap.qqDataAccess.useQuery(undefined, {
     enabled: needsStartup && IS_MAC,
@@ -236,12 +259,24 @@ export function BootstrapView(): ReactElement {
       return;
     }
     if (useDesktopBootstrap && desktopBootstrap.isSuccess && desktopBootstrap.data) {
-      // 切到账号页前把单次握手拿到的 nativeStatus / desktopStartup / currentAccount 写入缓存，
-      // 避免切换后 nativeStatus 重拉引发 splash 闪烁或重复弹错。
+      // 切到账号页或主窗前把单次握手拿到的状态写入缓存，避免切换后重拉引发闪烁或二次加载态。
       utils.bootstrap?.nativeStatus?.setData?.(undefined, desktopBootstrap.data.native);
       if (desktopBootstrap.data.native === null) {
         utils.bootstrap?.desktopStartup?.setData?.(undefined, desktopBootstrap.data.startup);
         utils.bootstrap?.currentAccount?.setData?.(undefined, desktopBootstrap.data.current);
+        if (desktopBootstrap.data.settings !== undefined)
+          utils.bootstrap?.getSettings?.setData?.(undefined, desktopBootstrap.data.settings);
+        const home = desktopBootstrap.data.home;
+        if (home) {
+          if (home.install !== undefined)
+            utils.bootstrap?.describeInstall?.setData?.(undefined, home.install);
+          if (home.configs !== undefined)
+            utils.bootstrap?.listAccountConfigs?.setData?.(undefined, home.configs);
+          if (home.autoTarget !== undefined)
+            utils.bootstrap?.getAutoEnter?.setData?.(undefined, home.autoTarget);
+          if (home.dataAccess !== undefined)
+            utils.bootstrap?.qqDataAccess?.setData?.(undefined, home.dataAccess);
+        }
       }
     }
     if (nativeErr) {
@@ -276,15 +311,18 @@ export function BootstrapView(): ReactElement {
         }
       }
       if (currentAccountData) {
-        // 只接回实际账号，不重开数据库或切号；桌面单次握手已带回配置与本人资料时直接入缓存。
+        // 只接回实际账号，不重开数据库或切号；桌面单次握手已带回配置、本人资料与装扮快照时直接入缓存。
         booted.current = true;
         const uin = currentAccountData.uin;
         const bootConfig = useDesktopBootstrap ? desktopBootstrap.data?.config : undefined;
         const bootProfile = useDesktopBootstrap ? desktopBootstrap.data?.selfProfile : undefined;
+        const bootHomeDress = useDesktopBootstrap ? desktopBootstrap.data?.homeDress : undefined;
         if (bootConfig !== undefined)
           utils.account.getAccountConfig.setData?.(undefined, bootConfig);
         if (bootProfile !== undefined)
           utils.account.getSelfProfile?.setData?.(undefined, bootProfile);
+        if (bootHomeDress !== undefined)
+          utils.account.getHomeDress?.setData?.(undefined, bootHomeDress);
         void (async () => {
           advanceStartup('identity');
           if (
@@ -292,15 +330,16 @@ export function BootstrapView(): ReactElement {
             (!initialSnapshot || utils.account.getAccountConfig.getData()?.uin !== uin)
           )
             await utils.account.getAccountConfig.fetch();
-          // Web 只等待挂载必需配置；桌面端若单次握手尚未带回本人资料再补读。
+          // Web 只等待挂载必需配置；桌面端先等待窗口尺寸就位，若单次握手尚未带回本人资料再补读。
           if (!IS_WEB) {
-            setWindowLayout('chat');
+            const layoutReady = setWindowLayout('chat', { wait: true });
             if (bootProfile === undefined) {
               await runDesktopStartupWarmup(utils, (progress) => {
                 setWarmup(progress);
                 advanceStartup('identity', progress.done / Math.max(1, progress.total));
               });
             }
+            await layoutReady;
           }
           useViewState.setState({ startupPage });
           setOpenedUin(uin);
@@ -315,11 +354,16 @@ export function BootstrapView(): ReactElement {
         return;
       }
       if (!IS_WEB) {
-        // 后台已完成本轮自动进入；未打开或失败都回首页，不由界面再试一次。
+        // 后台已完成本轮自动进入；未打开或失败都先缩回竖窗并等账号页模块就绪再切出，避免宽窗闪一帧。
         booted.current = true;
         useViewState.setState({ startupPage });
-        setHomeStage('home');
-        if (desktopStartupData?.error) showError('自动进入失败', desktopStartupData.error);
+        const errorMessage = desktopStartupData?.error;
+        void (async () => {
+          await Promise.all([setWindowLayout('home', { wait: true }), preloadSelectScreen()]);
+          setSelectLoaded(true);
+          setHomeStage('home');
+          if (errorMessage) showError('自动进入失败', errorMessage);
+        })();
         return;
       }
     }
@@ -476,7 +520,7 @@ export function BootstrapView(): ReactElement {
 
   if (homeStage === 'booting' || nativeLoading) {
     return (
-      <BootstrapShell showRestrictedIndicator={false}>
+      <BootstrapShell showWindowActions={false} pending>
         <WarmupSplash
           progress={warmup}
           hint={
@@ -491,9 +535,49 @@ export function BootstrapView(): ReactElement {
     );
   }
 
-  if (!install.data) {
+  if (!useDesktopBootstrap && nativeStatus.isError) {
     return (
-      <BootstrapShell showRestrictedIndicator={false}>
+      <BootstrapShell ready>
+        <Centered>
+          <img src={logoUrl} alt="" width={84} height={84} className="opacity-40 grayscale" />
+          <p className="mt-4 text-[14px] text-muted-foreground">读取运行环境状态失败，请重试。</p>
+          <div className="mt-3 flex items-center gap-2">
+            <button
+              type="button"
+              className="weq-set-btn"
+              onClick={() => void nativeStatus.refetch()}
+            >
+              重试
+            </button>
+            {!IS_WEB ? <StartupLogButton /> : null}
+          </div>
+        </Centered>
+      </BootstrapShell>
+    );
+  }
+
+  if (install.isError && !install.data) {
+    return (
+      <BootstrapShell ready>
+        <Centered>
+          <img src={logoUrl} alt="" width={84} height={84} className="opacity-40 grayscale" />
+          <p className="mt-4 text-[14px] text-muted-foreground">
+            读取本地 QQ 安装信息失败，请重试。
+          </p>
+          <div className="mt-3 flex items-center gap-2">
+            <button type="button" className="weq-set-btn" onClick={() => void install.refetch()}>
+              重试
+            </button>
+            {!IS_WEB ? <StartupLogButton /> : null}
+          </div>
+        </Centered>
+      </BootstrapShell>
+    );
+  }
+
+  if (!install.data || !selectLoaded) {
+    return (
+      <BootstrapShell showWindowActions={false} pending>
         <WarmupSplash hint="正在加载账号列表" />
       </BootstrapShell>
     );
@@ -518,19 +602,23 @@ export function BootstrapShell({
   showWindowActions = true,
   showRestrictedIndicator = true,
   ready = false,
+  pending = false,
 }: {
   children: ReactNode;
   showWindowActions?: boolean;
   showRestrictedIndicator?: boolean;
   ready?: boolean;
+  pending?: boolean;
 }): ReactElement {
   const root = useRef<HTMLElement>(null);
   const singleColumn = useMobileWebLayout();
   return (
     <main
       ref={root}
-      className="weq-home-shell h-screen overflow-hidden font-sans text-foreground"
+      className={`weq-home-shell h-screen overflow-hidden font-sans text-foreground${pending ? ' weq-initial-startup' : ''}`}
       data-weq-startup-surface={ready || undefined}
+      data-weq-startup-pending={pending || undefined}
+      data-weq-startup-page={pending || undefined}
     >
       {ready && (IS_WEB || singleColumn) && <MobileNavigationRuntime root={root} />}
       {showWindowActions && (

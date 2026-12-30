@@ -18,7 +18,8 @@
 
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, KeyRound, Loader2, QrCode, X } from 'lucide-react';
+import { ArrowRight, KeyRound, QrCode, X } from 'lucide-react';
+import { LoadingSpinner } from '../../components/LoadingIndicator';
 import { client, trpc } from '../../trpc/client';
 import { Modal } from '../../components/Dialog';
 import { useDialog } from '../../components/Dialog.shared';
@@ -469,9 +470,6 @@ export function LoginPanel({
 
           {status && (
             <div className="weq-login-status" role="status">
-              {busy && (
-                <Loader2 className="animate-spin" size={13} strokeWidth={1.85} aria-hidden />
-              )}
               {status}
             </div>
           )}
@@ -488,11 +486,7 @@ export function LoginPanel({
             onClick={selected.static ? () => void enter() : onAction}
             disabled={working}
           >
-            {busy ? (
-              <Loader2 className="weq-spin" size={17} aria-hidden />
-            ) : (
-              <ArrowRight size={17} aria-hidden />
-            )}
+            {busy ? <LoadingSpinner size={17} /> : <ArrowRight size={17} aria-hidden />}
             {busy ? '正在处理…' : '打开账号'}
           </button>
 

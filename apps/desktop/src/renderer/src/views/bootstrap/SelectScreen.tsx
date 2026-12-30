@@ -6,11 +6,11 @@ import {
   FolderInput,
   FolderOpen,
   History,
-  Loader2,
   RefreshCw,
   UserPlus,
   X,
 } from 'lucide-react';
+import { LoadingSpinner } from '../../components/LoadingIndicator';
 import { trpc, client } from '../../trpc/client';
 import { Modal } from '../../components/Dialog';
 import { useDialog } from '../../components/Dialog.shared';
@@ -22,6 +22,7 @@ import { QqDataAccessNotice } from './QqDataAccessNotice';
 import { StaticBackupPanel } from './StaticBackupPanel';
 import { StatsPanel } from './StatsPanel';
 import { IS_MAC, IS_WEB } from '../../lib/target.shared';
+import { enterWorkspace } from '../../lib/enterWorkspace';
 import { useRemoteClient } from '../../lib/remoteClient';
 import { BootstrapWindowActions } from '../../components/BootstrapWindowActions';
 import { useDocumentBodyFlag } from '../../lib/documentSurfaceFlags';
@@ -40,8 +41,6 @@ export function SelectScreen({
   const mode = useViewState((s) => s.selectMode);
   useDocumentBodyFlag('data-weq-account-tools', mode !== 'backup');
   const enterSelect = useViewState((s) => s.enterSelect);
-  const goTo = useViewState((s) => s.goTo);
-  const setOpenedUin = useViewState((s) => s.setOpenedUin);
   const showError = useDialog((s) => s.showError);
   const confirm = useDialog((s) => s.confirm);
   const utils = trpc.useUtils();
@@ -126,9 +125,7 @@ export function SelectScreen({
   }
 
   function onEntered(uin: string): void {
-    setOpenedUin(uin);
-    useViewState.getState().backHome();
-    goTo('main');
+    void enterWorkspace({ uin, utils });
   }
 
   async function onDeleteAccount(acc: UiAccount): Promise<void> {
@@ -297,7 +294,7 @@ export function SelectScreen({
                 )}
                 {accountQuery.isLoading ? (
                   <div className="weq-account-empty" role="status">
-                    <Loader2 className="weq-spin" size={20} aria-hidden />
+                    <LoadingSpinner size={20} />
                     正在准备账号…
                   </div>
                 ) : accounts.length ? (

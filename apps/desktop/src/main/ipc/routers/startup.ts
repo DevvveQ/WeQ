@@ -44,7 +44,7 @@ export const startupRouter = router({
           : null;
       return { backup, snapshot: { native, current, settings, config, home, preferences } };
     }),
-  /** 桌面启动单次握手：合并 nativeStatus、desktopStartup、currentAccount、账号配置与本人资料。 */
+  /** 桌面启动单次握手：合并 nativeStatus、desktopStartup、currentAccount、设置、账号页快照与本人资料。 */
   desktopBootstrap: procedure.query(async ({ ctx }) => {
     const boot = bootstrapRouter.createCaller(ctx);
     const native = await boot.nativeStatus();
@@ -53,28 +53,65 @@ export const startupRouter = router({
         native,
         startup: null,
         current: null,
+        settings: undefined,
+        home: null,
         config: undefined,
         selfProfile: undefined,
+        homeDress: undefined,
       };
     }
     const startup = await boot.desktopStartup();
     const current = await boot.currentAccount();
+    const settings = await Promise.resolve()
+      .then(() => boot.getSettings())
+      .catch(() => undefined);
     if (!current) {
+      const [install, configs, autoTarget, dataAccess] = await Promise.all([
+        Promise.resolve()
+          .then(() => boot.describeInstall())
+          .catch(() => undefined),
+        Promise.resolve()
+          .then(() => boot.listAccountConfigs())
+          .catch(() => undefined),
+        Promise.resolve()
+          .then(() => boot.getAutoEnter())
+          .catch(() => undefined),
+        process.platform === 'darwin'
+          ? Promise.resolve()
+              .then(() => boot.qqDataAccess())
+              .catch(() => undefined)
+          : Promise.resolve(undefined),
+      ]);
       return {
         native: null,
         startup,
         current: null,
+        settings,
+        home: { install, configs, autoTarget, dataAccess },
         config: undefined,
         selfProfile: undefined,
+        homeDress: undefined,
       };
     }
     const account = accountRouter.createCaller(ctx);
-    const [config, selfProfile] = await Promise.all([
+    const [config, selfProfile, homeDress] = await Promise.all([
       Promise.resolve()
         .then(() => account.getAccountConfig())
         .catch(() => undefined),
       account.getSelfProfile().catch(() => undefined),
+      Promise.resolve()
+        .then(() => account.getHomeDress())
+        .catch(() => undefined),
     ]);
-    return { native: null, startup, current, config, selfProfile };
+    return {
+      native: null,
+      startup,
+      current,
+      settings,
+      home: null,
+      config,
+      selfProfile,
+      homeDress,
+    };
   }),
 });

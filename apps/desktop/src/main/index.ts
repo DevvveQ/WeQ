@@ -115,6 +115,7 @@ import { registerChannelIpc } from './channel';
 import { registerQzoneIpc } from './qzone';
 import { getMainWindow, setMainWindow } from './main_window';
 import { windowControlsStyle, type WindowControlsStyle } from '../shared/window_controls';
+import { resolveStartupBackground, resolveStartupThemeMode } from '../shared/startup_surface';
 import { installWindowChrome, publishWindowChrome, registerWindowChromeIpc } from './window_chrome';
 import { installMacForceClick } from './force_click';
 import {
@@ -676,11 +677,21 @@ function registerWindowLayoutIpc(): void {
   });
 
   const windowThemeColors = new WeakMap<BrowserWindow, string>();
-  accountIpc.on('window:set-theme-mode', (event, mode: unknown) => {
+  accountIpc.on('window:set-theme-mode', (event, payload: unknown) => {
+    const mode =
+      payload === 'light' || payload === 'dark'
+        ? payload
+        : payload && typeof payload === 'object'
+          ? (payload as { mode?: unknown }).mode
+          : undefined;
     if (mode !== 'light' && mode !== 'dark') return;
+    const componentStyle =
+      payload && typeof payload === 'object'
+        ? (payload as { componentStyle?: unknown }).componentStyle
+        : undefined;
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win || win.isDestroyed()) return;
-    const color = mode === 'dark' ? '#14161a' : '#f0f0f0';
+    const color = resolveStartupBackground(mode, componentStyle);
     if (windowThemeColors.get(win) === color) return;
     windowThemeColors.set(win, color);
     win.setBackgroundColor(color);
@@ -967,13 +978,19 @@ function createWindow(
   // is the least invasive one that Hyprland/sway treat as floating (unlike
   // 'splash', it keeps the taskbar entry). Opt-out with WEQ_WINDOW_TYPE=normal
   // (or override to another value) so this can be disabled per-environment.
+  const clientPrefs = getAppContext().bootstrap?.userConfig.getSharedPreference('client');
+  const initialThemeMode = resolveStartupThemeMode(
+    clientPrefs?.preference,
+    nativeTheme.shouldUseDarkColors,
+  );
+  const initialBackground = resolveStartupBackground(initialThemeMode, clientPrefs?.componentStyle);
   const win = new BrowserWindow({
     ...WINDOW_LAYOUTS[layout],
     useContentSize: true,
     show: false,
     title: entry.title ?? 'WeQ Desktop',
     autoHideMenuBar: true,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#14161a' : '#f0f0f0',
+    backgroundColor: initialBackground,
     titleBarStyle: process.platform === 'linux' && controls === 'native' ? 'default' : 'hidden',
     ...floatingWindowTypeOption(),
     ...(icon ? { icon } : {}),

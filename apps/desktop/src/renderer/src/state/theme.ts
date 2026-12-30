@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { changePreference, preferenceValue, PREFERENCES_CHANGED } from '../lib/clientPreferences';
 import { accentColors, normalizeHex } from '../../../shared/theme_colors';
+import { useStartupProgress } from './startupProgress';
 import '../styles/component-appearance.css';
 import '../styles/qqnt-appearance.css';
 import '../styles/retro-appearance.css';
@@ -214,7 +215,7 @@ function applyTheme({
   // Safe when no such window is open; the bridge may be absent in non-electron
   // contexts (tests), hence the optional chaining.
   try {
-    window.weq?.setWindowTheme?.(resolved);
+    window.weq?.setWindowTheme?.(resolved, componentStyle);
     window.weq?.channel?.setTheme?.(preference);
     window.weq?.qzone?.setTheme?.(preference);
     // The 每日推文 ARK 封面 / 跳转页 render in the main process (no localStorage),
@@ -401,7 +402,12 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
         nativeAccentSettings: nativeThemeAccent() !== undefined,
       });
     };
-    if (prev.initialized && prev.resolved !== resolved && canRunThemeRipple()) {
+    if (
+      prev.initialized &&
+      prev.resolved !== resolved &&
+      !useStartupProgress.getState().active &&
+      canRunThemeRipple()
+    ) {
       runThemeRipple(commit);
       return;
     }

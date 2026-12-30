@@ -15,11 +15,17 @@
 
 .weq-loading-indicator-spinner {
   display: inline-flex;
-  flex: 0 0 16px;
-  width: 16px;
-  height: 16px;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 var(--weq-spinner-size, 16px);
+  width: var(--weq-spinner-size, 16px);
+  height: var(--weq-spinner-size, 16px);
   color: var(--weq-accent-ink);
   animation: weq-loading-indicator-spin 900ms linear infinite;
+}
+
+button .weq-loading-indicator-spinner {
+  color: currentColor;
 }
 
 .weq-panel-loading {

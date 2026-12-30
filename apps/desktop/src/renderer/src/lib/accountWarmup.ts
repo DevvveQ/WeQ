@@ -62,6 +62,8 @@ export interface WarmupProgress {
   total: number;
   /** 尚未完成的第一步，用于「正在载入 X…」。全部完成时为 null。 */
   pending: string | null;
+  /** 显式阶段提示文案（如进入/切号过渡的自定义阶段文案）；未设置时按 pending 推导。 */
+  label?: string;
 }
 
 export const WARMUP_TOTAL = STEPS.length;

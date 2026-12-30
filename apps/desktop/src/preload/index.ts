@@ -82,8 +82,8 @@ const weqBridge = {
     newWindow: () => ipcRenderer.invoke('account-instances:new-window'),
   } satisfies AccountInstanceBridge,
   windowChrome: windowChromeBridge,
-  setWindowTheme: (mode: 'light' | 'dark'): void => {
-    ipcRenderer.send('window:set-theme-mode', mode);
+  setWindowTheme: (mode: 'light' | 'dark', componentStyle?: string): void => {
+    ipcRenderer.send('window:set-theme-mode', componentStyle ? { mode, componentStyle } : mode);
   },
   onForceClick: process.platform === 'darwin' ? onForceClick : undefined,
   rendererRecovery: rendererRecoveryBridge,

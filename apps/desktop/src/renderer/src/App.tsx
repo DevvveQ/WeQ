@@ -11,6 +11,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useSyncExternalStore,
   type ReactElement,
   type ReactNode,
@@ -97,9 +98,21 @@ import {
 import { RendererRecoveryNotice } from './components/RendererRecoveryNotice';
 import { RemoteStartupReporter } from './components/RemoteStartupReporter';
 import { StartupProgressReporter } from './components/StartupProgressReporter';
-import { loadMainWorkspace } from './lib/mainWorkspaceLoader';
+import { getLoadedMainWorkspace, loadMainWorkspace } from './lib/mainWorkspaceLoader';
 
-const MainView = lazy(loadMainWorkspace);
+const LazyMainView = lazy(loadMainWorkspace);
+
+/** 模块已预载完成时首帧同步直出，避免 React.lazy 再抛一次挂起闪出一帧加载页。 */
+function MainViewHost(): ReactElement {
+  const syncTargetRef = useRef(getLoadedMainWorkspace());
+  const SyncTarget = syncTargetRef.current;
+  if (SyncTarget) return <SyncTarget />;
+  return (
+    <Suspense fallback={<WorkspaceStartupLoading />}>
+      <LazyMainView />
+    </Suspense>
+  );
+}
 
 /**
  * 把两个「气泡渲染」开关广播给所有消息气泡：纯文本 Markdown、链接预览卡片。
@@ -331,10 +344,10 @@ function WorkspaceApp(): ReactElement {
   const switchProgress = useAccountSwitch((s) => s.progress);
 
   useEffect(() => {
-    // 启动探测期间可能正在接回原窗口中的账号，不能先缩成首页尺寸。
-    if (view === 'main' || homeStage !== 'booting')
-      setWindowLayout(view === 'main' ? 'chat' : 'home');
-  }, [view, homeStage]);
+    // 启动探测或切号过渡期间由各自事务控制窗口尺寸，不提前缩回或抢跑。
+    if (!switching && (view === 'main' || homeStage !== 'booting'))
+      void setWindowLayout(view === 'main' ? 'chat' : 'home');
+  }, [view, homeStage, switching]);
 
   // Key MainView by openedUin so account switches (without going through
   // bootstrap) force a remount — drops the old onDbChanged subscription and
@@ -352,16 +365,14 @@ function WorkspaceApp(): ReactElement {
           <ActiveWidgetProvider accountOpen={view === 'main' && !switching}>
             <MessageDeviceDirectoryProvider accountOpen={view === 'main' && !switching}>
               {switching ? (
-                <main className="weq-home-shell h-screen overflow-hidden font-sans text-[#142235]">
+                <main className="weq-home-shell weq-initial-startup h-screen overflow-hidden font-sans text-foreground">
                   <WarmupSplash progress={switchProgress} hint={switchHint} />
                 </main>
               ) : view === 'bootstrap' ? (
                 <BootstrapView />
               ) : (
                 <ContentSelectionProvider key={openedUin ?? ''}>
-                  <Suspense fallback={<WorkspaceStartupLoading />}>
-                    <MainView />
-                  </Suspense>
+                  <MainViewHost />
                 </ContentSelectionProvider>
               )}
               <RemoteDataCacheDialog />
