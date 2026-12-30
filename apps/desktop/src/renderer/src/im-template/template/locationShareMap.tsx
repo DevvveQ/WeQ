@@ -22,10 +22,13 @@ import { cn } from './classNames';
 import { Avatar } from './primitives';
 import { project, tileUrl, unproject } from './locationPicker.shared';
 import {
+  type MapPinchSession,
   type MapView,
   MIN_ZOOM,
   MAX_ZOOM,
   clampView,
+  computePinchMapView,
+  computePinchPair,
   createWheelZoomState,
   distanceMeters,
   formatDistance,
@@ -36,6 +39,9 @@ import {
 const TILE_SIZE = 256;
 /** 拖拽判定阈值（像素）：超过就不算「点击落点」。 */
 const CLICK_SLOP = 5;
+/** 触摸双击放大窗口（毫秒 / 像素）。 */
+const DOUBLE_TAP_MS = 300;
+const DOUBLE_TAP_SLOP = 28;
 
 /** 地图上的一个成员标记。 */
 export interface MapMember {
@@ -246,23 +252,97 @@ export function LocationShareMap({
     lat: number;
     moved: number;
   } | null>(null);
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<MapPinchSession | null>(null);
+  const hadPinchRef = useRef(false);
+  const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
+  const lastTouchDoubleTapAtRef = useRef(0);
+  const [pinchScale, setPinchScale] = useState(1);
+
+  const getFirstPair = useCallback(() => {
+    const iter = pointersRef.current.values();
+    const a = iter.next().value;
+    const b = iter.next().value;
+    if (!a || !b) return null;
+    return computePinchPair(a, b);
+  }, []);
+
+  const offsetFromCenter = useCallback((clientX: number, clientY: number) => {
+    const host = hostRef.current;
+    if (!host) return { x: 0, y: 0 };
+    const rect = host.getBoundingClientRect();
+    return {
+      x: clientX - rect.left - rect.width / 2,
+      y: clientY - rect.top - rect.height / 2,
+    };
+  }, []);
 
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>): void {
-    if (event.button !== 0) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
     // 按钮、成员标记与浮窗自己处理点击，不能被地图容器捕获指针拦截。
-    if ((event.target as Element | null)?.closest('button, [data-map-interactive]')) return;
-    dragRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      lng: viewRef.current.lng,
-      lat: viewRef.current.lat,
-      moved: 0,
-    };
-    event.currentTarget.setPointerCapture(event.pointerId);
+    if ((event.target as Element | null)?.closest('button, [data-map-interactive]')) {
+      lastTapRef.current = null;
+      return;
+    }
+    if (!pointersRef.current.has(event.pointerId) && pointersRef.current.size >= 2) return;
+    pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+
+    if (pointersRef.current.size === 2) {
+      hadPinchRef.current = true;
+      dragRef.current = null;
+      lastTapRef.current = null;
+      const pair = getFirstPair();
+      if (pair) {
+        pinchRef.current = {
+          startDist: Math.max(1, pair.dist),
+          startZoom: viewRef.current.zoom,
+          anchorGeo: geoAt(pair.midX, pair.midY),
+        };
+      }
+      return;
+    }
+
+    if (pointersRef.current.size === 1) {
+      hadPinchRef.current = false;
+      dragRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        lng: viewRef.current.lng,
+        lat: viewRef.current.lat,
+        moved: 0,
+      };
+    }
   }
 
   function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (!pointersRef.current.has(event.pointerId)) return;
+    pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+    if (pointersRef.current.size >= 2 && pinchRef.current) {
+      const pair = getFirstPair();
+      if (!pair) return;
+      if (pinchRef.current.startDist < 2 && pair.dist >= 2) {
+        pinchRef.current = {
+          startDist: pair.dist,
+          startZoom: viewRef.current.zoom,
+          anchorGeo: geoAt(pair.midX, pair.midY),
+        };
+        return;
+      }
+      const offset = offsetFromCenter(pair.midX, pair.midY);
+      const { view: nextView, visualScale } = computePinchMapView(
+        pinchRef.current,
+        pair.dist,
+        offset.x,
+        offset.y,
+      );
+      setPinchScale(visualScale);
+      onViewChange(nextView);
+      return;
+    }
+
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     const dx = event.clientX - drag.startX;
@@ -273,26 +353,101 @@ export function LocationShareMap({
     onViewChange(clampView({ ...viewRef.current, lng: next.lng, lat: next.lat }));
   }
 
-  function handlePointerUp(event: ReactPointerEvent<HTMLDivElement>): void {
+  function finishPointer(event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean): void {
+    if (!pointersRef.current.has(event.pointerId)) return;
+    const pinchBefore = pinchRef.current;
+    const pairBefore = pinchBefore && pointersRef.current.size >= 2 ? getFirstPair() : null;
+    pointersRef.current.delete(event.pointerId);
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+
+    if (pinchBefore && pointersRef.current.size < 2) {
+      let committed = viewRef.current;
+      if (pairBefore && pinchBefore.startDist >= 2 && pairBefore.dist >= 2) {
+        const offset = offsetFromCenter(pairBefore.midX, pairBefore.midY);
+        committed = computePinchMapView(pinchBefore, pairBefore.dist, offset.x, offset.y, {
+          commitScaleOne: true,
+        }).view;
+        onViewChange(committed);
+      }
+      pinchRef.current = null;
+      setPinchScale(1);
+      if (pointersRef.current.size === 1) {
+        const remaining = pointersRef.current.entries().next().value;
+        if (remaining) {
+          const [remId, remPos] = remaining;
+          dragRef.current = {
+            pointerId: remId,
+            startX: remPos.x,
+            startY: remPos.y,
+            lng: committed.lng,
+            lat: committed.lat,
+            moved: CLICK_SLOP + 1,
+          };
+        }
+      } else {
+        dragRef.current = null;
+        hadPinchRef.current = false;
+      }
+      return;
+    }
+
     const drag = dragRef.current;
     dragRef.current = null;
-    if (!drag || drag.pointerId !== event.pointerId) return;
+    const hadPinch = hadPinchRef.current;
+    if (pointersRef.current.size === 0) {
+      hadPinchRef.current = false;
+    }
+    if (cancelled || hadPinch || !drag || drag.pointerId !== event.pointerId) {
+      lastTapRef.current = null;
+      return;
+    }
     // 拖动过就不是点击。
-    if (drag.moved > CLICK_SLOP) return;
+    if (drag.moved > CLICK_SLOP) {
+      lastTapRef.current = null;
+      return;
+    }
     if (pickEnabled && onPick) {
+      lastTapRef.current = null;
       const geo = geoAt(event.clientX, event.clientY);
       onPick(geo.lng, geo.lat);
       return;
+    }
+    if (event.pointerType !== 'mouse') {
+      const now = Date.now();
+      const prev = lastTapRef.current;
+      if (
+        prev &&
+        now - prev.time <= DOUBLE_TAP_MS &&
+        Math.hypot(event.clientX - prev.x, event.clientY - prev.y) <= DOUBLE_TAP_SLOP
+      ) {
+        lastTapRef.current = null;
+        lastTouchDoubleTapAtRef.current = now;
+        zoomBy(1, geoAt(event.clientX, event.clientY));
+        return;
+      }
+      lastTapRef.current = { time: now, x: event.clientX, y: event.clientY };
     }
     if (selectedMember && onSelectMember) {
       onSelectMember(null);
     }
   }
 
+  function handlePointerUp(event: ReactPointerEvent<HTMLDivElement>): void {
+    finishPointer(event, false);
+  }
+
+  function handlePointerCancel(event: ReactPointerEvent<HTMLDivElement>): void {
+    finishPointer(event, true);
+  }
+
   function handleDoubleClick(event: ReactMouseEvent<HTMLDivElement>): void {
     if (pickEnabled) return;
     if ((event.target as Element | null)?.closest('button, [data-map-interactive]')) return;
     event.preventDefault();
+    // 触屏/触控笔双击可能紧接着派发兼容性 dblclick，450ms 内不重复放大。
+    if (Date.now() - lastTouchDoubleTapAtRef.current < 450) return;
     zoomBy(1, geoAt(event.clientX, event.clientY));
   }
 
@@ -303,10 +458,14 @@ export function LocationShareMap({
 
   const tiles: Array<{ key: string; src: string; left: number; top: number }> = [];
   if (size.width > 0 && size.height > 0) {
-    const startX = Math.floor(originX / TILE_SIZE);
-    const endX = Math.floor((originX + size.width) / TILE_SIZE);
-    const startY = Math.floor(originY / TILE_SIZE);
-    const endY = Math.floor((originY + size.height) / TILE_SIZE);
+    // 捏合缩小时（pinchScale < 1）向外扩充瓦片覆盖区，避免视野边缘露白。
+    const padScale = pinchScale < 1 ? 1 / pinchScale : 1;
+    const halfSpanW = (size.width / 2) * padScale;
+    const halfSpanH = (size.height / 2) * padScale;
+    const startX = Math.floor((centerPx.x - halfSpanW) / TILE_SIZE);
+    const endX = Math.floor((centerPx.x + halfSpanW) / TILE_SIZE);
+    const startY = Math.floor((centerPx.y - halfSpanH) / TILE_SIZE);
+    const endY = Math.floor((centerPx.y + halfSpanH) / TILE_SIZE);
     for (let tx = startX; tx <= endX; tx += 1) {
       for (let ty = startY; ty <= endY; ty += 1) {
         if (ty < 0 || ty >= tileCount) continue;
@@ -337,14 +496,20 @@ export function LocationShareMap({
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      onPointerCancel={() => {
-        dragRef.current = null;
-      }}
+      onPointerCancel={handlePointerCancel}
+      onLostPointerCapture={handlePointerCancel}
       onDoubleClick={handleDoubleClick}
       role="application"
       aria-label="位置共享地图"
     >
-      <div className={cn('lbs-map-tiles')}>
+      <div
+        className={cn('lbs-map-tiles')}
+        style={
+          pinchScale !== 1
+            ? { transform: `scale(${pinchScale})`, transformOrigin: 'center center' }
+            : undefined
+        }
+      >
         {tiles.map((tile) => (
           <img
             key={tile.key}
@@ -360,8 +525,8 @@ export function LocationShareMap({
 
       {members.map((member) => {
         const px = project(member.longitude, member.latitude, safeView.zoom);
-        const left = px.x - originX;
-        const top = px.y - originY;
+        const left = size.width / 2 + (px.x - centerPx.x) * pinchScale;
+        const top = size.height / 2 + (px.y - centerPx.y) * pinchScale;
         // 视野外的标记不渲染 —— 否则它们会以「贴在边缘」的假位置出现。
         if (left < -80 || top < -80 || left > size.width + 80 || top > size.height + 80) {
           return null;

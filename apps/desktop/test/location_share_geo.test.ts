@@ -10,6 +10,8 @@ import { describe, expect, it } from 'vitest';
 import { offsetLatLng } from '../src/renderer/src/im-template/template/locationShareJoystick.shared';
 import {
   clampView,
+  computePinchMapView,
+  computePinchPair,
   createWheelZoomState,
   distanceMeters,
   fitView,
@@ -17,6 +19,7 @@ import {
   formatReportAge,
   stepWheelZoom,
 } from '../src/renderer/src/im-template/template/locationShareMap.shared';
+import { project } from '../src/renderer/src/im-template/template/locationPicker.shared';
 
 describe('offsetLatLng', () => {
   it('向北 111.32 米约等于 +0.001 度纬度', () => {
@@ -180,5 +183,61 @@ describe('stepWheelZoom', () => {
     // 双指捏合 ctrlKey=true 在较小累计量即可触发
     const pinch = stepWheelZoom(createWheelZoomState(), -22, 0, true, 2000);
     expect(pinch.delta).toBe(1);
+  });
+});
+
+describe('computePinchPair / computePinchMapView', () => {
+  it('双指放大与缩小平滑切换整数级别并保持锚点在双指中点下', () => {
+    const pair = computePinchPair({ x: 100, y: 120 }, { x: 200, y: 120 });
+    expect(pair).toEqual({ midX: 150, midY: 120, dist: 100 });
+
+    const session = {
+      startDist: 100,
+      startZoom: 15,
+      anchorGeo: { lng: 116.397428, lat: 39.90923 },
+    };
+
+    // 拉大到 1.3 倍：还在 zoom=15，visualScale=1.3，锚点偏离中心 (40, -20) 仍准确对齐
+    const mid = computePinchMapView(session, 130, 40, -20);
+    expect(mid.view.zoom).toBe(15);
+    expect(mid.visualScale).toBeCloseTo(1.3, 4);
+    const midCenterPx = project(mid.view.lng, mid.view.lat, mid.view.zoom);
+    const midAnchorPx = project(session.anchorGeo.lng, session.anchorGeo.lat, mid.view.zoom);
+    expect((midAnchorPx.x - midCenterPx.x) * mid.visualScale).toBeCloseTo(40, 2);
+    expect((midAnchorPx.y - midCenterPx.y) * mid.visualScale).toBeCloseTo(-20, 2);
+
+    // 拉大到 2.0 倍：切到 zoom=16，visualScale=1
+    const zoomIn = computePinchMapView(session, 200, 40, -20);
+    expect(zoomIn.view.zoom).toBe(16);
+    expect(zoomIn.visualScale).toBeCloseTo(1, 4);
+
+    // 缩小到 0.5 倍：切到 zoom=14，松手 commitScaleOne 收口到 visualScale=1 且不漂移
+    const zoomOut = computePinchMapView(session, 50, -30, 15, { commitScaleOne: true });
+    expect(zoomOut.view.zoom).toBe(14);
+    expect(zoomOut.visualScale).toBe(1);
+    const outCenterPx = project(zoomOut.view.lng, zoomOut.view.lat, zoomOut.view.zoom);
+    const outAnchorPx = project(session.anchorGeo.lng, session.anchorGeo.lat, zoomOut.view.zoom);
+    expect(outAnchorPx.x - outCenterPx.x).toBeCloseTo(-30, 2);
+    expect(outAnchorPx.y - outCenterPx.y).toBeCloseTo(15, 2);
+  });
+
+  it('捏合到极限缩放级时夹在 [3, 18] 区间内', () => {
+    const maxSession = {
+      startDist: 100,
+      startZoom: 18,
+      anchorGeo: { lng: 116.4, lat: 39.9 },
+    };
+    const overMax = computePinchMapView(maxSession, 400, 0, 0);
+    expect(overMax.view.zoom).toBe(18);
+    expect(overMax.visualScale).toBeLessThanOrEqual(2 ** 0.35 + 1e-6);
+
+    const minSession = {
+      startDist: 100,
+      startZoom: 3,
+      anchorGeo: { lng: 116.4, lat: 39.9 },
+    };
+    const underMin = computePinchMapView(minSession, 20, 0, 0);
+    expect(underMin.view.zoom).toBe(3);
+    expect(underMin.visualScale).toBeGreaterThanOrEqual(2 ** -0.35 - 1e-6);
   });
 });

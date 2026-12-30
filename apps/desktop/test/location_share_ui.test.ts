@@ -4,6 +4,7 @@ import { act, createElement as h, createRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LocationShareMap, type MapView } from '@renderer/im-template/template/locationShareMap';
+import { LocationPicker } from '@renderer/im-template/template/locationPicker';
 import { LocationSharePanel } from '@renderer/im-template/template/locationSharePanel';
 import { QqMessageContent } from '@renderer/components/QqMessageContent';
 import { isLegacyShareLocationText } from '@renderer/components/QqShareLocation';
@@ -656,6 +657,258 @@ describe('位置共享消息入口识别与点击加入', () => {
       expect(forwardedCard.classList.contains('is-interactive')).toBe(false);
       act(() => forwardedCard.click());
       expect(open).toHaveBeenCalledTimes(2);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('LocationShareMap 支持双指捏合缩放且松手回落单指不误触发选点', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    stubResizeObserver();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    let currentView: MapView = { lng: 116.397428, lat: 39.90923, zoom: 15 };
+    const onPick = vi.fn();
+
+    const renderMap = () => {
+      root.render(
+        h(LocationShareMap, {
+          view: currentView,
+          onViewChange: (next) => {
+            currentView = next;
+            renderMap();
+          },
+          members: [
+            {
+              id: 'self',
+              name: '我',
+              longitude: 116.397428,
+              latitude: 39.90923,
+              isSelf: true,
+            },
+          ],
+          pickEnabled: true,
+          onPick,
+        }),
+      );
+    };
+
+    try {
+      act(renderMap);
+      const mapEl = host.querySelector<HTMLElement>('.lbs-map')!;
+      vi.spyOn(mapEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 300));
+      Object.defineProperty(mapEl, 'clientWidth', { configurable: true, value: 400 });
+      Object.defineProperty(mapEl, 'clientHeight', { configurable: true, value: 300 });
+      mapEl.setPointerCapture = vi.fn();
+      mapEl.hasPointerCapture = vi.fn(() => true);
+      mapEl.releasePointerCapture = vi.fn();
+
+      const dispatchPointer = (
+        type: string,
+        pointerId: number,
+        clientX: number,
+        clientY: number,
+      ) => {
+        const ev = new Event(type, { bubbles: true, cancelable: true }) as PointerEvent;
+        Object.defineProperties(ev, {
+          pointerId: { value: pointerId },
+          pointerType: { value: 'touch' },
+          button: { value: 0 },
+          clientX: { value: clientX },
+          clientY: { value: clientY },
+        });
+        mapEl.dispatchEvent(ev);
+      };
+
+      // 双指落下：间距 100px
+      act(() => {
+        dispatchPointer('pointerdown', 1, 150, 150);
+        dispatchPointer('pointerdown', 2, 250, 150);
+      });
+      // 双指外扩到 220px：放大一级（zoom 15 -> 16）
+      act(() => {
+        dispatchPointer('pointermove', 1, 90, 150);
+        dispatchPointer('pointermove', 2, 310, 150);
+      });
+      expect(currentView.zoom).toBe(16);
+
+      // 先松开一指，剩下一指继续平移再松开：不误触发 onPick，且瓦片层恢复未缩放状态
+      const lngBeforeSinglePan = currentView.lng;
+      act(() => {
+        dispatchPointer('pointerup', 2, 310, 150);
+        dispatchPointer('pointermove', 1, 130, 150);
+        dispatchPointer('pointerup', 1, 130, 150);
+      });
+      expect(currentView.lng).not.toBeCloseTo(lngBeforeSinglePan, 6);
+      expect(onPick).not.toHaveBeenCalled();
+      const tilesEl = host.querySelector<HTMLElement>('.lbs-map-tiles')!;
+      expect(tilesEl.style.transform).toBe('');
+
+      // 捏合中途 pointercancel 立即复原瓦片缩放
+      act(() => {
+        dispatchPointer('pointerdown', 3, 150, 150);
+        dispatchPointer('pointerdown', 4, 250, 150);
+        dispatchPointer('pointermove', 4, 280, 150);
+      });
+      expect(tilesEl.style.transform).toContain('scale(');
+      act(() => {
+        dispatchPointer('pointercancel', 4, 280, 150);
+        dispatchPointer('pointercancel', 3, 150, 150);
+      });
+      expect(tilesEl.style.transform).toBe('');
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('LocationShareMap 触屏双击紧接兼容性 dblclick 时只放大一级', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    stubResizeObserver();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    let currentView: MapView = { lng: 116.397428, lat: 39.90923, zoom: 14 };
+
+    const renderMap = () => {
+      root.render(
+        h(LocationShareMap, {
+          view: currentView,
+          onViewChange: (next) => {
+            currentView = next;
+            renderMap();
+          },
+          members: [],
+          pickEnabled: false,
+        }),
+      );
+    };
+
+    try {
+      act(renderMap);
+      const mapEl = host.querySelector<HTMLElement>('.lbs-map')!;
+      vi.spyOn(mapEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 300));
+      mapEl.setPointerCapture = vi.fn();
+      mapEl.hasPointerCapture = vi.fn(() => true);
+      mapEl.releasePointerCapture = vi.fn();
+
+      const tap = (pointerId: number) => {
+        for (const type of ['pointerdown', 'pointerup']) {
+          const ev = new Event(type, { bubbles: true, cancelable: true }) as PointerEvent;
+          Object.defineProperties(ev, {
+            pointerId: { value: pointerId },
+            pointerType: { value: 'touch' },
+            button: { value: 0 },
+            clientX: { value: 200 },
+            clientY: { value: 150 },
+          });
+          mapEl.dispatchEvent(ev);
+        }
+      };
+
+      act(() => {
+        tap(1);
+        tap(2);
+        mapEl.dispatchEvent(
+          new MouseEvent('dblclick', {
+            bubbles: true,
+            cancelable: true,
+            clientX: 200,
+            clientY: 150,
+          }),
+        );
+      });
+      expect(currentView.zoom).toBe(15);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('LocationPicker 选点地图支持双指捏合缩放，且中途禁用会清理缩放态与指针', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    stubResizeObserver();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const onPick = vi.fn();
+    const renderPicker = (disabled: boolean) => {
+      root.render(
+        h(LocationPicker, {
+          latitude: '39.909230',
+          longitude: '116.397428',
+          onPick,
+          disabled,
+        }),
+      );
+    };
+
+    try {
+      act(() => renderPicker(false));
+      const mapEl = host.querySelector<HTMLElement>('.ark-map')!;
+      vi.spyOn(mapEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 150));
+      Object.defineProperty(mapEl, 'clientWidth', { configurable: true, value: 320 });
+      Object.defineProperty(mapEl, 'clientHeight', { configurable: true, value: 150 });
+      mapEl.setPointerCapture = vi.fn();
+      mapEl.hasPointerCapture = vi.fn(() => true);
+      mapEl.releasePointerCapture = vi.fn();
+
+      const dispatchPointer = (
+        type: string,
+        pointerId: number,
+        clientX: number,
+        clientY: number,
+      ) => {
+        const ev = new Event(type, { bubbles: true, cancelable: true }) as PointerEvent;
+        Object.defineProperties(ev, {
+          pointerId: { value: pointerId },
+          pointerType: { value: 'touch' },
+          button: { value: 0 },
+          clientX: { value: clientX },
+          clientY: { value: clientY },
+        });
+        mapEl.dispatchEvent(ev);
+      };
+
+      const initialSrc = host.querySelector<HTMLImageElement>('.ark-map-tile')?.src ?? '';
+      expect(initialSrc).toContain('z=15');
+
+      act(() => {
+        dispatchPointer('pointerdown', 1, 110, 75);
+        dispatchPointer('pointerdown', 2, 210, 75);
+      });
+      act(() => {
+        dispatchPointer('pointermove', 1, 50, 75);
+        dispatchPointer('pointermove', 2, 270, 75);
+      });
+      expect(host.querySelector<HTMLImageElement>('.ark-map-tile')?.src ?? '').toContain('z=16');
+
+      act(() => {
+        dispatchPointer('pointerup', 2, 270, 75);
+        dispatchPointer('pointerup', 1, 50, 75);
+      });
+      expect(onPick).not.toHaveBeenCalled();
+      expect(host.querySelector<HTMLElement>('.ark-map-tiles')!.style.transform).toBe('');
+
+      // 捏合中途切为 disabled=true：立刻复原瓦片缩放，重新启用后单指落点恢复正常
+      act(() => {
+        dispatchPointer('pointerdown', 3, 120, 75);
+        dispatchPointer('pointerdown', 4, 200, 75);
+        dispatchPointer('pointermove', 4, 224, 75);
+      });
+      expect(host.querySelector<HTMLElement>('.ark-map-tiles')!.style.transform).toContain(
+        'scale(',
+      );
+      act(() => renderPicker(true));
+      expect(host.querySelector<HTMLElement>('.ark-map-tiles')!.style.transform).toBe('');
+      act(() => renderPicker(false));
+      act(() => {
+        dispatchPointer('pointerdown', 5, 160, 75);
+        dispatchPointer('pointerup', 5, 160, 75);
+      });
+      expect(onPick).toHaveBeenCalledTimes(1);
     } finally {
       act(() => root.unmount());
       host.remove();

@@ -169,3 +169,61 @@ export function stepWheelZoom(
   acc = 0;
   return { delta, nextState: { acc, lastStepAt: now, lastEventAt: now } };
 }
+
+export interface PinchPoint {
+  x: number;
+  y: number;
+}
+
+export interface MapPinchSession {
+  startDist: number;
+  startZoom: number;
+  anchorGeo: { lng: number; lat: number };
+}
+
+/** 计算双指中点与间距（屏幕/容器坐标均可，只需与后续调用保持同一坐标系）。 */
+export function computePinchPair(
+  a: PinchPoint,
+  b: PinchPoint,
+): { midX: number; midY: number; dist: number } {
+  return {
+    midX: (a.x + b.x) / 2,
+    midY: (a.y + b.y) / 2,
+    dist: Math.hypot(a.x - b.x, a.y - b.y),
+  };
+}
+
+/**
+ * 双指捏合缩放计算（供高德整数瓦片地图共用）：
+ * - 按 `Math.log2(dist / startDist)` 平滑跨整数级切换 `zoom`，
+ * - 同时输出相对当前整数 `zoom` 的 `visualScale`（范围约 0.5~2，边界带柔和阻尼），
+ * - 并保证起始捏合点 `anchorGeo` 始终贴合当前双指中点 `(offsetX, offsetY)`（相对容器中心）。
+ *
+ * `commitScaleOne` 为真时按 `visualScale = 1` 解算最终落稳中心（用于松手收口，避免回弹漂移）。
+ */
+export function computePinchMapView(
+  session: MapPinchSession,
+  currentDist: number,
+  offsetX: number,
+  offsetY: number,
+  options?: { commitScaleOne?: boolean },
+): { view: MapView; visualScale: number } {
+  const safeStart = Math.max(1, session.startDist);
+  const ratio = Math.max(0.05, currentDist / safeStart);
+  const rawContinuousZoom = session.startZoom + Math.log2(ratio);
+  const clampedContinuous = Math.max(MIN_ZOOM - 0.35, Math.min(MAX_ZOOM + 0.35, rawContinuousZoom));
+  const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(clampedContinuous)));
+  const visualScale = options?.commitScaleOne
+    ? 1
+    : Math.max(0.5, Math.min(2, 2 ** (clampedContinuous - zoom)));
+  const anchorPx = project(session.anchorGeo.lng, session.anchorGeo.lat, zoom);
+  const center = unproject(
+    anchorPx.x - offsetX / visualScale,
+    anchorPx.y - offsetY / visualScale,
+    zoom,
+  );
+  return {
+    view: clampView({ lng: center.lng, lat: center.lat, zoom }),
+    visualScale,
+  };
+}

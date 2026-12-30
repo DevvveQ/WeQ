@@ -29,6 +29,13 @@ import {
   TILE_SIZE,
   tileUrl,
 } from './locationPicker.shared';
+import {
+  type MapPinchSession,
+  computePinchMapView,
+  computePinchPair,
+  createWheelZoomState,
+  stepWheelZoom,
+} from './locationShareMap.shared';
 
 const MIN_ZOOM = 3;
 const MAX_ZOOM = 18;
@@ -74,6 +81,7 @@ export function LocationPicker({
   // 原生滚轮监听里要读「当前视野」，但又不想让 Effect 跟着 view 重挂 —— 走 ref。
   const viewRef = useRef(view);
   viewRef.current = view;
+  const wheelStateRef = useRef(createWheelZoomState());
   /** 最近一次**地图内**落点的坐标签名：自己点的不用再「飞过去」，否则地图会在光标下跳。 */
   const internalPickRef = useRef<string | null>(null);
 
@@ -147,14 +155,30 @@ export function LocationPicker({
     });
   }, []);
 
-  // 滚轮缩放要 preventDefault，React 的合成 wheel 是 passive 的 —— 挂原生监听。
+  // 滚轮/触控板缩放要 preventDefault，React 的合成 wheel 是 passive 的 —— 挂原生监听。
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
     const onWheel = (event: WheelEvent): void => {
       if (disabled) return;
+      if (
+        event.deltaY === 0 ||
+        (!event.ctrlKey && Math.abs(event.deltaX) > Math.abs(event.deltaY) * 2)
+      ) {
+        return;
+      }
       event.preventDefault();
-      zoomBy(event.deltaY < 0 ? 1 : -1, geoAt(event.clientX, event.clientY));
+      const { delta, nextState } = stepWheelZoom(
+        wheelStateRef.current,
+        event.deltaY,
+        event.deltaMode,
+        event.ctrlKey,
+        Date.now(),
+      );
+      wheelStateRef.current = nextState;
+      if (delta !== 0) {
+        zoomBy(delta, geoAt(event.clientX, event.clientY));
+      }
     };
     host.addEventListener('wheel', onWheel, { passive: false });
     return () => host.removeEventListener('wheel', onWheel);
@@ -168,23 +192,102 @@ export function LocationPicker({
     lat: number;
     moved: number;
   } | null>(null);
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<MapPinchSession | null>(null);
+  const hadPinchRef = useRef(false);
+  const [pinchScale, setPinchScale] = useState(1);
+
+  // 交互中途被禁用（如触发发送）时立即清理手势状态，避免残留缩放或泄漏指针。
+  useEffect(() => {
+    if (!disabled) return;
+    pointersRef.current.clear();
+    pinchRef.current = null;
+    dragRef.current = null;
+    hadPinchRef.current = false;
+    setPinchScale(1);
+  }, [disabled]);
+
+  const getFirstPair = useCallback(() => {
+    const iter = pointersRef.current.values();
+    const a = iter.next().value;
+    const b = iter.next().value;
+    if (!a || !b) return null;
+    return computePinchPair(a, b);
+  }, []);
+
+  const offsetFromCenter = useCallback((clientX: number, clientY: number) => {
+    const host = hostRef.current;
+    if (!host) return { x: 0, y: 0 };
+    const rect = host.getBoundingClientRect();
+    return {
+      x: clientX - rect.left - rect.width / 2,
+      y: clientY - rect.top - rect.height / 2,
+    };
+  }, []);
 
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>): void {
-    if (disabled || event.button !== 0) return;
+    if (disabled || (event.pointerType === 'mouse' && event.button !== 0)) return;
     // 按钮自己处理点击，不能让地图捕获其指针并误把缩放当成选点。
     if ((event.target as Element).closest('button')) return;
-    dragRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      lng: view.lng,
-      lat: view.lat,
-      moved: 0,
-    };
-    event.currentTarget.setPointerCapture(event.pointerId);
+    if (!pointersRef.current.has(event.pointerId) && pointersRef.current.size >= 2) return;
+    pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+
+    if (pointersRef.current.size === 2) {
+      hadPinchRef.current = true;
+      dragRef.current = null;
+      const pair = getFirstPair();
+      if (pair) {
+        pinchRef.current = {
+          startDist: Math.max(1, pair.dist),
+          startZoom: viewRef.current.zoom,
+          anchorGeo: geoAt(pair.midX, pair.midY),
+        };
+      }
+      return;
+    }
+
+    if (pointersRef.current.size === 1) {
+      hadPinchRef.current = false;
+      dragRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        lng: viewRef.current.lng,
+        lat: viewRef.current.lat,
+        moved: 0,
+      };
+    }
   }
 
   function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (disabled) return;
+    if (!pointersRef.current.has(event.pointerId)) return;
+    pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+    if (pointersRef.current.size >= 2 && pinchRef.current) {
+      const pair = getFirstPair();
+      if (!pair) return;
+      if (pinchRef.current.startDist < 2 && pair.dist >= 2) {
+        pinchRef.current = {
+          startDist: pair.dist,
+          startZoom: viewRef.current.zoom,
+          anchorGeo: geoAt(pair.midX, pair.midY),
+        };
+        return;
+      }
+      const offset = offsetFromCenter(pair.midX, pair.midY);
+      const { view: nextView, visualScale } = computePinchMapView(
+        pinchRef.current,
+        pair.dist,
+        offset.x,
+        offset.y,
+      );
+      setPinchScale(visualScale);
+      setView(nextView);
+      return;
+    }
+
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     const dx = event.clientX - drag.startX;
@@ -195,10 +298,53 @@ export function LocationPicker({
     setView((current) => clampView({ ...current, lng: next.lng, lat: next.lat }));
   }
 
-  function handlePointerUp(event: ReactPointerEvent<HTMLDivElement>): void {
+  function finishPointer(event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean): void {
+    if (!pointersRef.current.has(event.pointerId)) return;
+    const pinchBefore = pinchRef.current;
+    const pairBefore = pinchBefore && pointersRef.current.size >= 2 ? getFirstPair() : null;
+    pointersRef.current.delete(event.pointerId);
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+
+    if (pinchBefore && pointersRef.current.size < 2) {
+      let committed = viewRef.current;
+      if (pairBefore && pinchBefore.startDist >= 2 && pairBefore.dist >= 2) {
+        const offset = offsetFromCenter(pairBefore.midX, pairBefore.midY);
+        committed = computePinchMapView(pinchBefore, pairBefore.dist, offset.x, offset.y, {
+          commitScaleOne: true,
+        }).view;
+        setView(committed);
+      }
+      pinchRef.current = null;
+      setPinchScale(1);
+      if (pointersRef.current.size === 1) {
+        const remaining = pointersRef.current.entries().next().value;
+        if (remaining) {
+          const [remId, remPos] = remaining;
+          dragRef.current = {
+            pointerId: remId,
+            startX: remPos.x,
+            startY: remPos.y,
+            lng: committed.lng,
+            lat: committed.lat,
+            moved: CLICK_SLOP + 1,
+          };
+        }
+      } else {
+        dragRef.current = null;
+        hadPinchRef.current = false;
+      }
+      return;
+    }
+
     const drag = dragRef.current;
     dragRef.current = null;
-    if (!drag || drag.pointerId !== event.pointerId) return;
+    const hadPinch = hadPinchRef.current;
+    if (pointersRef.current.size === 0) {
+      hadPinchRef.current = false;
+    }
+    if (cancelled || hadPinch || !drag || drag.pointerId !== event.pointerId) return;
     // 拖动过就不是落点；没拖动 → 这一下就是「落点」。
     if (disabled || drag.moved > CLICK_SLOP) return;
     const geo = geoAt(event.clientX, event.clientY);
@@ -208,6 +354,14 @@ export function LocationPicker({
     onPick(lat, lng);
   }
 
+  function handlePointerUp(event: ReactPointerEvent<HTMLDivElement>): void {
+    finishPointer(event, false);
+  }
+
+  function handlePointerCancel(event: ReactPointerEvent<HTMLDivElement>): void {
+    finishPointer(event, true);
+  }
+
   const centerPx = project(view.lng, view.lat, view.zoom);
   const originX = centerPx.x - size.width / 2;
   const originY = centerPx.y - size.height / 2;
@@ -215,10 +369,13 @@ export function LocationPicker({
 
   const tiles: Array<{ key: string; src: string; left: number; top: number }> = [];
   if (size.width > 0 && size.height > 0) {
-    const startX = Math.floor(originX / TILE_SIZE);
-    const endX = Math.floor((originX + size.width) / TILE_SIZE);
-    const startY = Math.floor(originY / TILE_SIZE);
-    const endY = Math.floor((originY + size.height) / TILE_SIZE);
+    const padScale = pinchScale < 1 ? 1 / pinchScale : 1;
+    const halfSpanW = (size.width / 2) * padScale;
+    const halfSpanH = (size.height / 2) * padScale;
+    const startX = Math.floor((centerPx.x - halfSpanW) / TILE_SIZE);
+    const endX = Math.floor((centerPx.x + halfSpanW) / TILE_SIZE);
+    const startY = Math.floor((centerPx.y - halfSpanH) / TILE_SIZE);
+    const endY = Math.floor((centerPx.y + halfSpanH) / TILE_SIZE);
     for (let tx = startX; tx <= endX; tx += 1) {
       for (let ty = startY; ty <= endY; ty += 1) {
         if (ty < 0 || ty >= tileCount) continue;
@@ -242,13 +399,19 @@ export function LocationPicker({
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      onPointerCancel={() => {
-        dragRef.current = null;
-      }}
+      onPointerCancel={handlePointerCancel}
+      onLostPointerCapture={handlePointerCancel}
       role="application"
       aria-label="位置选点地图"
     >
-      <div className={cn('ark-map-tiles')}>
+      <div
+        className={cn('ark-map-tiles')}
+        style={
+          pinchScale !== 1
+            ? { transform: `scale(${pinchScale})`, transformOrigin: 'center center' }
+            : undefined
+        }
+      >
         {tiles.map((tile) => (
           <img
             key={tile.key}
@@ -265,7 +428,10 @@ export function LocationPicker({
       {markerPx ? (
         <span
           className={cn('ark-map-pin')}
-          style={{ left: `${markerPx.x - originX}px`, top: `${markerPx.y - originY}px` }}
+          style={{
+            left: `${size.width / 2 + (markerPx.x - centerPx.x) * pinchScale}px`,
+            top: `${size.height / 2 + (markerPx.y - centerPx.y) * pinchScale}px`,
+          }}
           aria-hidden
         >
           <svg viewBox="0 0 24 24" width="24" height="24">
