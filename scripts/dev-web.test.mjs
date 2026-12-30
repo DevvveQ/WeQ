@@ -4,7 +4,13 @@ import { mkdtemp, mkdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { tsImport } from 'tsx/esm/api';
 import { prepareWebAssets } from './dev-web.mjs';
+
+const { developmentTailwindSourceMaps } = await tsImport(
+  '../apps/web/scripts/development-assets.ts',
+  import.meta.url,
+);
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'weq-dev-web-'));
@@ -171,4 +177,31 @@ test('正式构建始终重建，VITE 环境和输出目录变化不会错用缓
   assert.equal((await f.prepare({ env })).cached, false);
   assert.equal((await f.prepare({ env })).cached, false);
   assert.equal(f.state.child.WEQ_DEV_WEB_CACHE, '0');
+});
+
+test('开发态 Tailwind CSS 变换缺少 sourcemap 时补齐空映射，保留 filter 与真实映射', async () => {
+  const filter = { id: { include: [/\.css$/] } };
+  const other = { name: '@tailwindcss/vite:scan' };
+  const serve = {
+    name: '@tailwindcss/vite:generate:serve',
+    transform: {
+      filter,
+      async handler(code, id) {
+        return id.endsWith('with-map.css')
+          ? { code: `${code}/*mapped*/`, map: { version: 3, mappings: 'AAAA' } }
+          : { code: `${code}/*${this.tag}*/`, map: undefined };
+      },
+    },
+  };
+  const [kept, wrapped] = developmentTailwindSourceMaps([other, serve]);
+  assert.equal(kept, other);
+  assert.equal(wrapped.transform.filter, filter);
+  assert.deepEqual(await wrapped.transform.handler.call({ tag: 'ctx' }, '.a{}', 'index.css'), {
+    code: '.a{}/*ctx*/',
+    map: { mappings: '' },
+  });
+  assert.deepEqual(await wrapped.transform.handler.call({}, '.a{}', 'with-map.css'), {
+    code: '.a{}/*mapped*/',
+    map: { version: 3, mappings: 'AAAA' },
+  });
 });
