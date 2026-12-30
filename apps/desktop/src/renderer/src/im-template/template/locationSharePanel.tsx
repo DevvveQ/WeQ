@@ -2,23 +2,8 @@
 /**
  * 位置共享面板 —— 发起 / 维持 / 查看一场实时位置共享。
  *
- * ## 生命周期
- *
- * 房间靠**上报心跳**续命（服务端在每次 `report` 的响应里给出下次间隔，实测 2 秒）；
- * 停止上报约 60 秒后服务端把房间标记为已结束。所以「退出共享」= 停掉心跳，
- * 没有单独的退出命令（真实客户端的结束动作走推送 ACK，第三方拿不到）。
- *
- * ## 三条命令
- *
- *   locationShareStart   建房间（私聊 / 群聊同一套，只有会话键不同）
- *   locationShareReport  周期上报自己的坐标
- *   locationShareQuery   拉所有成员坐标 —— **唯一**能拿到别人位置的途径
- *
- * ## 卡片
- *
- * 真实客户端发起后由服务端推一条「发起了位置共享」消息；WeQ 的 SSO 是「发一包
- * 就断」，服务端判定发起方不在线就不投递 —— 所以这里自己 `sendElements` 发卡片
- * （元素由 `buildShareLocationElements` 构造）。
+ * 发起或主动加入后开始上报和查询。推送只触发刷新，退出时立即停止计时并发送 op=3。
+ * 在线模式发起时额外补发通知卡。
  *
  * ## 为什么心跳在渲染层
  *
@@ -51,8 +36,8 @@ import { DEFAULT_CENTER, DEFAULT_ZOOM } from './locationPicker.shared';
 
 /** 心跳兜底间隔（服务端没给 interval 时）。 */
 const DEFAULT_INTERVAL_SECONDS = 2;
-/** 查询成员坐标的间隔（心跳的倍数）。位置不会推送，只能主动拉。 */
-const QUERY_EVERY_TICKS = 3;
+/** 服务端未指定查询间隔时使用的秒数。 */
+const DEFAULT_QUERY_SECONDS = 5;
 /** 摇杆驱动的重绘节拍（毫秒）：越小越顺滑，但上报仍然按服务端间隔。 */
 const JOYSTICK_TICK_MS = 100;
 /** 自己的坐标推送节流：摇杆移动时最多每这么多毫秒上报一次。 */
@@ -84,6 +69,7 @@ export interface LocationSharePanelProps {
     id: string;
   }>;
   /** 发送「发起了位置共享」卡片；由宿主转交 MessageSendService。 */
+  event?: import('@weqbot/protocol').LocationShareEvent;
   onSendCard?: () => void | Promise<void>;
   /** 关闭面板（返回按钮）。 */
   onClose?: () => void;
@@ -136,6 +122,7 @@ export function LocationSharePanel({
   selfUid,
   conversationName,
   members,
+  event,
   onSendCard,
   onClose,
   disabled,
@@ -160,6 +147,14 @@ export function LocationSharePanel({
   const lastReportSentRef = useRef(0);
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startingRef = useRef<symbol | null>(null);
+  // 每轮共享独立持有请求状态。退出后忽略旧回包，速度和跟随切换不会重置网络节拍。
+  const activeRef = useRef<{
+    querying: boolean;
+    reporting: boolean;
+    nextQuery: number;
+    refresh: boolean;
+    lastQuery: number;
+  } | null>(null);
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const phaseRef = useRef(phase);
@@ -194,6 +189,10 @@ export function LocationSharePanel({
   /** 上报一次（内部使用；会更新 session）。 */
   const doReport = useCallback(
     async (position: { longitude: number; latitude: number }) => {
+      const run = activeRef.current;
+      if (!run || run.reporting) return;
+      run.reporting = true;
+      const sentAt = Date.now();
       try {
         const reply = await client.account.locationShareReport.mutate({
           scene,
@@ -203,7 +202,10 @@ export function LocationSharePanel({
           longitude: position.longitude,
           latitude: position.latitude,
         });
-        lastReportSentRef.current = Date.now();
+        if (activeRef.current !== run) return;
+        lastReportSentRef.current = sentAt;
+        nextReportRef.current =
+          sentAt + Math.max(1, reply.interval || DEFAULT_INTERVAL_SECONDS) * 1000;
         setSession((current) => ({
           ...current,
           interval: reply.interval || DEFAULT_INTERVAL_SECONDS,
@@ -211,10 +213,13 @@ export function LocationSharePanel({
           error: reply.ok ? null : reply.message || `上报失败（${reply.code}）`,
         }));
       } catch (error) {
+        if (activeRef.current !== run) return;
         setSession((current) => ({
           ...current,
           error: error instanceof Error ? error.message : String(error),
         }));
+      } finally {
+        run.reporting = false;
       }
     },
     [scene, peer, selfUin, expectedAccountConfigId],
@@ -222,14 +227,29 @@ export function LocationSharePanel({
 
   /** 拉一次成员坐标。 */
   const doQuery = useCallback(async () => {
+    const run = activeRef.current;
+    if (!run || run.querying) return;
+    run.querying = true;
+    const mode = run.refresh ? 1 : 0;
+    run.refresh = false;
+    run.lastQuery = Date.now();
+    run.nextQuery = run.lastQuery + DEFAULT_QUERY_SECONDS * 1000;
     try {
       const room = await client.account.locationShareQuery.query({
         scene,
         peer,
         selfUin,
         expectedAccountConfigId,
-        mode: 1,
+        mode,
       });
+      if (activeRef.current !== run) return;
+      if (room.code === 10102) {
+        run.refresh = false;
+        run.nextQuery = Date.now() + DEFAULT_QUERY_SECONDS * 1000;
+        return;
+      }
+      if (room.ok === false) throw Error(room.message || `查询失败（${room.code}）`);
+      run.nextQuery = run.lastQuery + Math.max(1, room.interval || DEFAULT_QUERY_SECONDS) * 1000;
       setSession((current) => ({
         ...current,
         status: room.status,
@@ -237,14 +257,18 @@ export function LocationSharePanel({
       }));
       // 房间已结束（停上报超时）→ 回到 idle，别让用户以为还在共享。
       if (room.status === 2 && phaseRef.current === 'active') {
+        activeRef.current = null;
         stopTicking();
         setPhase('idle');
       }
     } catch (error) {
+      if (activeRef.current !== run) return;
       setSession((current) => ({
         ...current,
         error: error instanceof Error ? error.message : String(error),
       }));
+    } finally {
+      run.querying = false;
     }
   }, [scene, peer, selfUin, expectedAccountConfigId, stopTicking]);
 
@@ -256,9 +280,10 @@ export function LocationSharePanel({
    */
   const startTicking = useCallback(() => {
     stopTicking();
-    let queryCountdown = 0;
+
     tickRef.current = setInterval(() => {
-      if (phaseRef.current !== 'active') return;
+      const run = activeRef.current;
+      if (!run || phaseRef.current !== 'active') return;
       const now = Date.now();
       const current = sessionRef.current;
 
@@ -281,16 +306,17 @@ export function LocationSharePanel({
 
       // ② 上报：到点才发，且摇杆移动时也不高于 REPORT_THROTTLE_MS。
       const intervalMs = Math.max(1000, current.interval * 1000);
-      if (now >= nextReportRef.current && now - lastReportSentRef.current >= REPORT_THROTTLE_MS) {
+      if (
+        !run.reporting &&
+        now >= nextReportRef.current &&
+        now - lastReportSentRef.current >= REPORT_THROTTLE_MS
+      ) {
         nextReportRef.current = now + intervalMs;
         const position = sessionRef.current.self;
         void doReport(position);
       }
 
-      // ③ 查询：每 N 次上报拉一次成员坐标。
-      queryCountdown -= 1;
-      if (queryCountdown <= 0) {
-        queryCountdown = QUERY_EVERY_TICKS;
+      if (!run.querying && (now >= run.nextQuery || (run.refresh && now - run.lastQuery >= 1000))) {
         void doQuery();
       }
     }, JOYSTICK_TICK_MS);
@@ -303,68 +329,124 @@ export function LocationSharePanel({
     return stopTicking;
   }, [phase, startTicking, stopTicking]);
 
-  // 关闭面板或切换目标时，迟到的建房回执不能再触发通知卡或新心跳。
-  useLayoutEffect(
-    () => () => {
-      startingRef.current = null;
-      stopTicking();
+  const leave = useCallback(
+    async (position: ShareSession['self']) => {
+      try {
+        const result = await client.account.locationShareStop.mutate({
+          scene,
+          peer,
+          selfUin,
+          expectedAccountConfigId,
+          ...position,
+        });
+        if (!result.ok) throw Error(result.message || String(result.code));
+      } catch (error) {
+        if (!activeRef.current && !startingRef.current)
+          setSession((current) => ({
+            ...current,
+            error: `已停止上报，退出未确认：${String(error)}`,
+          }));
+      }
     },
-    [stopTicking, scene, peer, selfUin, expectedAccountConfigId],
+    [scene, peer, selfUin, expectedAccountConfigId],
   );
 
-  const handleStart = useCallback(async () => {
-    if (disabled || startingRef.current || phaseRef.current !== 'idle') return;
-    const request = Symbol();
-    startingRef.current = request;
-    setPhase('starting');
-    setSession((current) => ({ ...current, error: null }));
-    const start = sessionRef.current.self;
-    try {
-      const reply = await client.account.locationShareStart.mutate({
-        scene,
-        peer,
-        selfUin,
-        expectedAccountConfigId,
-        longitude: start.longitude,
-        latitude: start.latitude,
-      });
-      if (startingRef.current !== request) return;
-      if (!reply.ok) {
+  const finish = useCallback(
+    (notify: boolean) => {
+      startingRef.current = null;
+      stopTicking();
+      moveRef.current = null;
+      if (!activeRef.current) return;
+      activeRef.current = null;
+      if (notify) void leave(sessionRef.current.self);
+    },
+    [stopTicking, leave],
+  );
+
+  useEffect(() => {
+    if (!event || !activeRef.current) return;
+    if (event.operation === 3 && event.operatorUin === selfUin) {
+      finish(false);
+      setPhase('idle');
+    } else activeRef.current.refresh = true;
+  }, [event, selfUin, finish]);
+
+  // 关闭面板或切换目标时，迟到的建房回执不能再触发通知卡或新心跳。
+  useLayoutEffect(() => {
+    const close = () => finish(true);
+    window.addEventListener('pagehide', close);
+    return () => {
+      window.removeEventListener('pagehide', close);
+      close();
+    };
+  }, [finish]);
+
+  const handleStart = useCallback(
+    async (join = false) => {
+      if (disabled || startingRef.current || phaseRef.current !== 'idle') return;
+      const request = Symbol();
+      startingRef.current = request;
+      setPhase('starting');
+      setSession((current) => ({ ...current, error: null }));
+      const start = sessionRef.current.self;
+      try {
+        const reply = await client.account.locationShareStart.mutate({
+          scene,
+          peer,
+          selfUin,
+          expectedAccountConfigId,
+          join,
+          longitude: start.longitude,
+          latitude: start.latitude,
+        });
+        if (startingRef.current !== request) {
+          if (reply.ok) void leave(start);
+          return;
+        }
+        if (!reply.ok) {
+          setSession((current) => ({
+            ...current,
+            error: reply.message || `发起失败（${reply.code}）`,
+          }));
+          setPhase('idle');
+          return;
+        }
+        activeRef.current = {
+          querying: false,
+          reporting: false,
+          nextQuery: 0,
+          lastQuery: 0,
+          refresh: true,
+        };
+        setSession((current) => ({ ...EMPTY_SESSION, self: current.self }));
+        setPhase('active');
+        nextReportRef.current = 0;
+        lastReportSentRef.current = 0;
+        setView((v) => ({ ...v, lng: start.longitude, lat: start.latitude }));
+        // 发卡片：失败不影响共享本身（房间已经建好了）。
+        try {
+          if (!join && reply.sendCard !== false) await onSendCard?.();
+        } catch {
+          /* 卡片失败静默 —— 房间已建立，对方仍可通过其他方式加入 */
+        }
+      } catch (error) {
+        if (startingRef.current !== request) return;
         setSession((current) => ({
           ...current,
-          error: reply.message || `发起失败（${reply.code}）`,
+          error: error instanceof Error ? error.message : String(error),
         }));
         setPhase('idle');
-        return;
+      } finally {
+        if (startingRef.current === request) startingRef.current = null;
       }
-      setPhase('active');
-      nextReportRef.current = 0;
-      lastReportSentRef.current = 0;
-      setView((v) => ({ ...v, lng: start.longitude, lat: start.latitude }));
-      // 发卡片：失败不影响共享本身（房间已经建好了）。
-      try {
-        await onSendCard?.();
-      } catch {
-        /* 卡片失败静默 —— 房间已建立，对方仍可通过其他方式加入 */
-      }
-    } catch (error) {
-      if (startingRef.current !== request) return;
-      setSession((current) => ({
-        ...current,
-        error: error instanceof Error ? error.message : String(error),
-      }));
-      setPhase('idle');
-    } finally {
-      if (startingRef.current === request) startingRef.current = null;
-    }
-  }, [disabled, scene, peer, selfUin, expectedAccountConfigId, onSendCard]);
+    },
+    [disabled, scene, peer, selfUin, expectedAccountConfigId, onSendCard, leave],
+  );
 
   const handleStop = useCallback(() => {
-    startingRef.current = null;
-    stopTicking();
+    finish(true);
     setPhase('idle');
-    moveRef.current = null;
-  }, [stopTicking]);
+  }, [finish]);
 
   // ─────────────────────────── 交互 ───────────────────────────
 
@@ -479,6 +561,17 @@ export function LocationSharePanel({
           >
             <Play size={15} strokeWidth={2.4} />
             {phase === 'starting' ? '发起中…' : '开始共享'}
+          </button>
+          <button
+            type="button"
+            className={cn('lbs-back')}
+            style={{ width: 'auto' }}
+            disabled={disabled || phase === 'starting'}
+            onClick={() => void handleStart(true)}
+          >
+            {event && event.operation !== 3 && event.operatorUin !== selfUin
+              ? '有人正在共享，点击加入'
+              : '加入已有共享'}
           </button>
           {session.error ? <span className={cn('lbs-error')}>{session.error}</span> : null}
           {disabled && disabledHint ? <span className={cn('lbs-hint')}>{disabledHint}</span> : null}

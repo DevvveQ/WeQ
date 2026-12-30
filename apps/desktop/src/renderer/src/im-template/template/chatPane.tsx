@@ -1503,8 +1503,7 @@ function ChatPaneContent({
   const [locationMenu, setLocationMenu] = useState<{ x: number; y: number } | null>(null);
   // 「发送位置」面板：搜 / 点地图 / 填地址，发一张静态位置卡片。
   const [locationCardOpen, setLocationCardOpen] = useState(false);
-  // 「位置共享」面板：发起 / 心跳上报 / 看所有人在地图上的位置。房间靠上报续命，
-  // 停上报约 60 秒后服务端自动结束 —— 没有单独的退出命令。
+  // 共享期间由面板管理上报、查询与退出。
   const [locationShareOpen, setLocationShareOpen] = useState(false);
 
   // 图片内联进正文；文件和视频在托盘中排队，提交时各自交给现有发送队列。
@@ -1684,6 +1683,60 @@ function ChatPaneContent({
     joinEffectBinding?.expectedAccountUin === user.identityValue
       ? joinEffectBinding.expectedAccountConfigId
       : undefined;
+  const [shareNotice, setShareNotice] = useState<
+    (import('@weqbot/protocol').LocationShareEvent & { configId: string }) | null
+  >(null);
+  const shareScene = locationShareTarget?.scene;
+  const sharePeer = locationShareTarget?.peer;
+  useEffect(() => {
+    setShareNotice(null);
+    if (
+      !tabActive ||
+      restrictedSource ||
+      !locationConfigId ||
+      !shareScene ||
+      !sharePeer ||
+      !Number(user.identityValue)
+    )
+      return;
+    let live = true;
+    let expiry: ReturnType<typeof setTimeout>;
+    const sub = client.account.locationShareEvents?.subscribe(
+      {
+        scene: shareScene,
+        peer: sharePeer,
+        selfUin: Number(user.identityValue),
+        expectedAccountConfigId: locationConfigId,
+      },
+      {
+        onData(event) {
+          if (!live) return;
+          setShareNotice({ ...event, configId: locationConfigId });
+          clearTimeout(expiry);
+          expiry = setTimeout(() => setShareNotice(null), 60000);
+        },
+        onError() {
+          if (live) setShareNotice(null);
+        },
+      },
+    );
+    return () => {
+      live = false;
+      clearTimeout(expiry);
+      sub?.unsubscribe();
+    };
+  }, [tabActive, restrictedSource, locationConfigId, shareScene, sharePeer, user.identityValue]);
+  const shareEvent =
+    shareNotice &&
+    shareNotice.configId === locationConfigId &&
+    shareNotice.scene === shareScene &&
+    shareNotice.peer === sharePeer
+      ? shareNotice
+      : undefined;
+  const shareInvitation =
+    shareEvent &&
+    shareEvent.operatorUin !== Number(user.identityValue) &&
+    shareEvent.operation !== 3;
   const noticeGroupCode =
     conversation?.type === 'group' && !conversation.generated
       ? conversation.group.identityValue || conversation.id
@@ -3291,8 +3344,7 @@ function ChatPaneContent({
     setTuwenOpen(false);
     setRedPacketOpen(false);
     setFontOpen(false);
-    // 切会话就关掉位置菜单与两个位置面板 —— 位置共享面板卸载会停心跳，
-    // 等价于「退出上一场共享」。
+    // 切会话时卸载面板，停止上报并尝试退出上一场共享。
     setLocationMenu(null);
     setLocationCardOpen(false);
     setLocationShareOpen(false);
@@ -5846,8 +5898,7 @@ function ChatPaneContent({
   /**
    * 位置共享的「发起了位置共享」卡片。
    *
-   * 真实客户端由服务端推送这条消息，但 WeQ 的 SSO 是「发一包就断」，服务端判定
-   * 发起方不在线就不投递 —— 所以自己发。元素由协议层构造（私聊只需灰条 + 文本；
+   * 未连接实时推送时由发起者补卡。元素由协议层构造（私聊只需灰条 + 文本；
    * 群聊必须额外带 `generalFlags(37)`，否则能显示但点不了）。
    *
    * 卡片是独立一条消息，不带输入框里的文字 / 引用。
@@ -10180,9 +10231,10 @@ function ChatPaneContent({
                 className={cn(
                   'composer-tool',
                   'composer-desktop-tool',
-                  (locationMenu || locationCardOpen || locationShareOpen) && 'active',
+                  (locationMenu || locationCardOpen || locationShareOpen || shareInvitation) &&
+                    'active',
                 )}
-                title={qqUnavailable || '位置'}
+                title={qqUnavailable || (shareInvitation ? '有人正在共享位置' : '位置')}
                 aria-label="位置"
                 aria-haspopup="menu"
                 aria-expanded={locationMenu !== null}
@@ -10273,7 +10325,11 @@ function ChatPaneContent({
                   label: '共享位置',
                   icon: <Radio size={16} />,
                   disabled: Boolean(locationShareBlocked),
-                  detail: groupTemp ? '临时会话暂不支持' : undefined,
+                  detail: groupTemp
+                    ? '临时会话暂不支持'
+                    : shareInvitation
+                      ? '有人正在共享'
+                      : undefined,
                   reason: locationShareBlocked,
                   action: openLocationSharePanel,
                 },
@@ -10527,6 +10583,7 @@ function ChatPaneContent({
               members={conversation.type === 'group' ? conversation.members : undefined}
               disabled={mediaSendDisabled}
               disabledHint={sendTitle}
+              event={shareEvent}
               onSendCard={sendLocationShareCard}
               onClose={() => setLocationShareOpen(false)}
             />

@@ -1,3 +1,4 @@
+import type { LocationShareEvent } from '@weqbot/protocol';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { mkdir, writeFile, rename } from 'node:fs/promises';
@@ -102,6 +103,39 @@ export class AccountQqSync {
     onPush: (body: Buffer) => void;
     onClosed?: () => void;
   }>();
+  /** 同一群事件会从 ReqPush 和 MsgPush 各到达一次。只保留近期事件，不缓存坐标。 */
+  private readonly locations = new Map<string, LocationShareEvent>();
+  private readonly locationListeners = new Set<(event: LocationShareEvent) => void>();
+
+  subscribeLocation(scene: string, peer: number, emit: (event: LocationShareEvent) => void) {
+    const listener = (event: LocationShareEvent) => {
+      if (event.scene === scene && event.peer === peer) emit(event);
+    };
+    this.locationListeners.add(listener);
+    const latest = this.locations.get(`${scene}:${peer}`);
+    if (latest && Date.now() - latest.timestampMs < 60000) listener(latest);
+    return () => {
+      this.locationListeners.delete(listener);
+    };
+  }
+
+  private receiveLocation(event: LocationShareEvent) {
+    const key = `${event.scene}:${event.peer}`;
+    const previous = this.locations.get(key);
+    if (
+      previous &&
+      (previous.timestampMs > event.timestampMs ||
+        (previous.timestampMs === event.timestampMs &&
+          previous.operation === event.operation &&
+          previous.operatorUin === event.operatorUin))
+    )
+      return;
+    this.locations.delete(key);
+    this.locations.set(key, event);
+    if (this.locations.size > 128) this.locations.delete(this.locations.keys().next().value!);
+    for (const listener of this.locationListeners) listener(event);
+  }
+
   private liveReceivedAt = 0;
   private liveGroupChangedAt = 0;
 
@@ -152,6 +186,7 @@ export class AccountQqSync {
   private stopLive() {
     const old = this.liveSubscription;
     this.liveSubscription = undefined;
+    this.locations.clear();
     this.liveReceivedAt = 0;
     this.liveGroupChangedAt = 0;
     clearTimeout(this.recallWake);
@@ -198,6 +233,7 @@ export class AccountQqSync {
         this.liveStats.lastReceivedAt = now;
         if (this.recallActive) this.liveRecallRevision++;
         const { rows: messages, updates, deviceSources } = decodeLivePush(body, selfUid, uin, now);
+        for (const event of updates.locations ?? []) this.receiveLocation(event);
         if (deviceSources.length) this.options.onLiveDeviceSources?.(deviceSources);
         const decoded = messages.filter((row) => this.options.allowLiveMessage?.(row) !== false);
         const rows = this.liveMessages.accept(decoded, now);
@@ -243,6 +279,10 @@ export class AccountQqSync {
           subscription.connected = true;
           this.options.onLiveConnected?.();
         }
+      },
+      (event) => {
+        if (valid() && this.isLiveEnabled() && this.liveSubscription === subscription)
+          this.receiveLocation(event);
       },
     )
       .catch(() => undefined)
