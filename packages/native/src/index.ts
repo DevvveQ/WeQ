@@ -13,13 +13,15 @@
 export {
   loadNative,
   loadNativeSafe,
+  classifyNativeLoadError,
+  isMissingRuntimeDlopenError,
   resetNativeCache,
   resolveNtHelperPath,
   getNativeLogRoot,
   INIT_ERROR_MESSAGES,
   readNativeBuildInfo,
 } from './loader';
-export type { LoadNativeOptions, NativeLoadResult } from './loader';
+export type { LoadNativeOptions, NativeLoadErrorKind, NativeLoadResult } from './loader';
 export { MAX_FAST_DECRYPT_BYTES, selectDatabaseDecryptMethod } from './decrypt';
 export type { DatabaseDecryptMode, DatabaseDecryptMethod } from './decrypt';
 export { readSipEnabled, readSipEnabledAsync, resetSipCache, parseSipStatus } from './darwin/sip';

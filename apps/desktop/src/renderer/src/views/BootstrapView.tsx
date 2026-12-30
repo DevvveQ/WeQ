@@ -27,7 +27,7 @@ import { resolveEffectiveStartupPage } from '@weq/service/home-settings';
 import { trpc, client } from '../trpc/client';
 import { useViewState } from '../state/view';
 import { useDialog } from '../components/Dialog.shared';
-import { BootstrapWindowActions } from '../components/BootstrapWindowActions';
+import { BootstrapWindowActions, StartupLogButton } from '../components/BootstrapWindowActions';
 import { lazyPanel } from '../lib/lazyPanel';
 import { WarmupSplash } from '../components/WarmupSplash';
 import { NativeExpiredDialog } from '../components/NativeExpiredDialog';
@@ -189,9 +189,25 @@ export function BootstrapView(): ReactElement {
   });
 
   // ---- native-init error dialog (blocking) ----
-  // expired 走专有的 NativeExpiredDialog（内嵌更新组件），damaged 仍用通用错误框。
+  // expired 走专有的 NativeExpiredDialog（内嵌更新组件）；missing-runtime 给出运行库安装指引；
+  // 真正的组件损坏或篡改才走安装损坏弹窗。
   useEffect(() => {
     if (!nativeErr || nativeErr.kind === 'expired') return;
+    if (nativeErr.kind === 'missing-runtime') {
+      const isWindows =
+        (!IS_WEB &&
+          typeof window !== 'undefined' &&
+          window.electron?.process.platform === 'win32') ||
+        (IS_WEB && typeof navigator !== 'undefined' && /windows/i.test(navigator.userAgent));
+      showError(
+        '缺少系统运行库',
+        isWindows
+          ? 'QQ 助手组件校验通过，但系统缺少运行依赖库，暂时无法加载。请安装 Microsoft Visual C++ 2015–2022 Redistributable (x64)（aka.ms/vs/17/release/vc_redist.x64.exe）后重启 WeQ；若仍无法启动，可打开日志目录查看缺失模块。'
+          : 'QQ 助手组件校验通过，但当前系统缺少运行依赖库，暂时无法加载。请补齐缺失的系统动态库后重启 WeQ，或打开日志目录查看具体报错。',
+        { dismissible: false },
+      );
+      return;
+    }
     showError('安装损坏', 'QQ 助手组件已损坏或被篡改，请重新安装或更新后重试。', {
       dismissible: false,
     });
@@ -434,11 +450,18 @@ export function BootstrapView(): ReactElement {
         <Centered>
           <img src={logoUrl} alt="" width={84} height={84} className="opacity-40 grayscale" />
           <p className="mt-4 text-[14px] text-muted-foreground">
-            {nativeErr.kind === 'expired' ? '组件版本过旧，请更新。' : '组件安装损坏，请重新安装。'}
+            {nativeErr.kind === 'expired'
+              ? '组件版本过旧，请更新。'
+              : nativeErr.kind === 'missing-runtime'
+                ? '缺少系统运行库，请安装运行库后重启。'
+                : '组件安装损坏，请重新安装。'}
           </p>
-          <button type="button" className="weq-set-btn" onClick={() => setBackupOpen(true)}>
-            备份与恢复
-          </button>
+          <div className="mt-3 flex items-center gap-2">
+            <button type="button" className="weq-set-btn" onClick={() => setBackupOpen(true)}>
+              备份与恢复
+            </button>
+            {!IS_WEB && nativeErr.kind === 'missing-runtime' ? <StartupLogButton /> : null}
+          </div>
         </Centered>
         {nativeErr.kind === 'expired' ? (
           <NativeExpiredDialog

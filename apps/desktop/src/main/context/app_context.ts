@@ -147,7 +147,12 @@ import { resolveBackupLocation, backupResourceRoots } from '../static_backup';
 import { VipBadgeService } from '../vip_badge';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { loadNativeSafe, readNativeBuildInfo, type NativeBuildInfo } from '@weq/native';
+import {
+  loadNativeSafe,
+  readNativeBuildInfo,
+  type NativeBuildInfo,
+  type NativeLoadErrorKind,
+} from '@weq/native';
 import {
   AnnualReportIndexDb,
   DatabaseReaderRefresh,
@@ -1913,8 +1918,8 @@ export interface AccountServices {
 
 /** Classified native-init failure surfaced to the renderer. */
 export interface NativeInitError {
-  /** 'expired' → "版本过旧请更新"; 'damaged' → "安装损坏". */
-  kind: 'expired' | 'damaged';
+  /** 'expired' → "版本过旧请更新"; 'missing-runtime' → "缺少系统运行库"; 'damaged' → "安装损坏". */
+  kind: NativeLoadErrorKind;
   /** Raw status code if recoverable, else null. */
   status: number | null;
   /** Underlying message (diagnostics; not shown verbatim to users). */
