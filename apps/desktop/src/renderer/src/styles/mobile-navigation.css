@@ -19,19 +19,29 @@
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
 }
-:where(html[data-weq-layout='single']) .weq-web-shell > .app-shell > .sidebar {
+:where(html[data-weq-layout='single'])
+  .weq-web-shell
+  > .app-shell:not([data-mobile-pager])
+  > .sidebar {
   grid-area: 1 / 1;
 }
-:where(html[data-weq-layout='single'])
-  [data-mobile-root-page][inert]:not([data-mobile-transition-page]):not([data-mobile-underlay]) {
+/* 叠放模式下的离屏/显隐规则保持零优先级，防止压过 [data-mobile-pager] 的三列排布与可见性。 */
+:where(
+  html[data-weq-layout='single']
+    [data-mobile-root-page][inert]:not([data-mobile-transition-page]):not([data-mobile-underlay])
+) {
   transform: translate3d(-100vw, 0, 0);
 }
-:where(html[data-weq-layout='single'])
-  .weq-mobile-more[inert]:not([data-mobile-transition-page]):not([data-mobile-underlay]) {
+:where(
+  html[data-weq-layout='single']
+    .weq-mobile-more[inert]:not([data-mobile-transition-page]):not([data-mobile-underlay])
+) {
   visibility: hidden;
 }
-:where(html[data-weq-layout='single']) [data-mobile-root-page]:not([inert]),
-:where(html[data-weq-layout='single']) [data-mobile-root-page][data-mobile-underlay] {
+:where(
+  html[data-weq-layout='single'] [data-mobile-root-page]:not([inert]),
+  html[data-weq-layout='single'] [data-mobile-root-page][data-mobile-underlay]
+) {
   transform: translate3d(0, 0, 0);
   visibility: visible;
 }
@@ -60,6 +70,9 @@
   visibility: visible;
   scroll-snap-align: start;
   scroll-snap-stop: always;
+}
+.weq-web-shell > [data-mobile-pager] > [data-mobile-root-page='messages'] {
+  grid-column: 1;
 }
 .weq-web-shell > [data-mobile-pager] > [data-mobile-root-page='contacts'] {
   grid-column: 2;
