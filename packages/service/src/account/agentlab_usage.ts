@@ -160,8 +160,9 @@ export class TokenUsageStore {
     const db = new DatabaseSync(this.path);
     try {
       db.exec(`
-        PRAGMA busy_timeout = 1000;
+        PRAGMA busy_timeout = 250;
         PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = NORMAL;
         PRAGMA journal_size_limit = 1048576;
         CREATE TABLE IF NOT EXISTS api_usage (
           id TEXT PRIMARY KEY NOT NULL,

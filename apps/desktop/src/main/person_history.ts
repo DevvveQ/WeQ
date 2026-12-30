@@ -237,7 +237,7 @@ async function applySubAppIdOverride(services: AccountServices, subAppId: string
   const subAppNum = Number(subAppId);
   for (const list of groups.values()) {
     const { kind, conv } = list[0]!;
-    const live = services.deviceSources.lookupBatch(
+    const live = await services.deviceSources.lookupBatch(
       kind,
       conv,
       list.map((r) => r.seq),
@@ -295,7 +295,7 @@ function sources(services: AccountServices, target: HistoryTarget) {
   }));
 }
 
-function observations(services: AccountServices, rows: PersonHistoryRow[]) {
+async function observations(services: AccountServices, rows: PersonHistoryRow[]) {
   if (!rows.length) return [];
   const root = requirePlatform().appDataRoot();
   const catalog = getQqClientBuildCatalogCached(root);
@@ -315,12 +315,12 @@ function observations(services: AccountServices, rows: PersonHistoryRow[]) {
     const seqs = list.map((r) => r.seq);
     const entries: Map<string, StoredDeviceSourceEntry> =
       typeof services.deviceSources.lookupBatchEntries === 'function'
-        ? services.deviceSources.lookupBatchEntries(kind, conv, seqs)
+        ? await services.deviceSources.lookupBatchEntries(kind, conv, seqs)
         : new Map(
-            Array.from(services.deviceSources.lookupBatch(kind, conv, seqs), ([seq, source]) => [
-              seq,
-              { source, ...(source.sentFromWeq ? { isSelf: true } : {}) },
-            ]),
+            Array.from(
+              await services.deviceSources.lookupBatch(kind, conv, seqs),
+              ([seq, source]) => [seq, { source, ...(source.sentFromWeq ? { isSelf: true } : {}) }],
+            ),
           );
     const liveForRow = (row: PersonHistoryRow): MessageDeviceSourceWire | undefined => {
       const entry = entries.get(row.seq);
@@ -430,7 +430,7 @@ export async function scanHistoryBatch(
           }
         : { after: high, ...(indexed ? { indexed: true } : {}) };
       return {
-        batch: { kind, restart, previous, next, rows: observations(services, page.rows) },
+        batch: { kind, restart, previous, next, rows: await observations(services, page.rows) },
         progress: {
           kind,
           scanned: page.scanned,
@@ -456,7 +456,7 @@ async function readRecent(services: AccountServices, target: HistoryTarget) {
     sources(services, target).map(async (request) => {
       const rows = await services.msgs.personHistoryRecent({ ...request, limit: 4096 });
       if (request.kind === 'group' && !request.self && !request.groupCode) {
-        const groupSources = services.deviceSources.recentGroupSources(request.uid);
+        const groupSources = await services.deviceSources.recentGroupSources(request.uid);
         if (groupSources.length) {
           const recent = await services.msgs.personHistoryRecent({
             ...request,
@@ -467,7 +467,7 @@ async function readRecent(services: AccountServices, target: HistoryTarget) {
         }
       }
       sessionFor(services);
-      return { kind: request.kind, rows: observations(services, rows) };
+      return { kind: request.kind, rows: await observations(services, rows) };
     }),
   );
   await historyStore(services).call('write', target, batches);

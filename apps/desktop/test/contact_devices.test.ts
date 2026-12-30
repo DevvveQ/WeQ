@@ -43,7 +43,7 @@ describe('私聊序号交替', () => {
   });
 });
 
-it('按群与消息序号去重，保留同平台两个已核验版本反复交替的记录', () => {
+it('按群与消息序号去重，保留同平台两个已核验版本反复交替的记录', async () => {
   const groups = pattern.map((n, i) => ({
     conv: '100',
     seq: String(i + 1),
@@ -54,7 +54,7 @@ it('按群与消息序号去重，保留同平台两个已核验版本反复交�
       liveCluster: undefined,
     },
   }));
-  const summary = contactDevices(
+  const summary = await contactDevices(
     { privateRows: [], groupRows: series(pattern) },
     {
       recentGroupSources: () => groups,
@@ -68,7 +68,7 @@ it('按群与消息序号去重，保留同平台两个已核验版本反复交�
   expect(summary.entries.map((x) => x.count)).toEqual([4, 4]);
   expect(summary.hints).toHaveLength(1);
   expect(summary.hints[0].labels).toHaveLength(2);
-  const upgrade = contactDevices(
+  const upgrade = await contactDevices(
     { privateRows: [], groupRows: [] },
     {
       recentGroupSources: () => groups.slice(0, 4),
@@ -82,7 +82,7 @@ it('按群与消息序号去重，保留同平台两个已核验版本反复交�
   expect(upgrade.hints).toEqual([]);
 });
 
-it('同一构建号仍可有两组私聊序号，不能用机器人记录凑出交替', () => {
+it('同一构建号仍可有两组私聊序号，不能用机器人记录凑出交替', async () => {
   const rows = series(pattern);
   function summarize(skip: boolean) {
     return contactDevices(
@@ -106,14 +106,14 @@ it('同一构建号仍可有两组私聊序号，不能用机器人记录凑出�
       {},
     );
   }
-  expect(summarize(false).hints).toMatchObject([{ platform: 'Android' }]);
-  expect(summarize(true).hints).toEqual([]);
-  expect(summarize(true).entries).toMatchObject([{ count: 4 }]);
+  expect((await summarize(false)).hints).toMatchObject([{ platform: 'Android' }]);
+  expect((await summarize(true)).hints).toEqual([]);
+  expect((await summarize(true)).entries).toMatchObject([{ count: 4 }]);
 });
 
-it('同一群消息的实时记录缺少平台信息时，沿用本地特征且只计一次', () => {
+it('同一群消息的实时记录缺少平台信息时，沿用本地特征且只计一次', async () => {
   const source = { fromAppId: 1001, fromInstId: undefined, liveCluster: undefined };
-  const summary = contactDevices(
+  const summary = await contactDevices(
     { privateRows: [], groupRows: series([30]) },
     {
       recentGroupSources: () => [{ conv: '70001', seq: '1', time: 100, source }],
@@ -258,12 +258,12 @@ it('两次分离的双端交替不累加为四组', () => {
   expect(sequenceEvidence(twice)).toMatchObject([{ groupCount: 2, start: 90100, end: 90107 }]);
 });
 
-it('名片区分直接识别和序号补充，不串用下一条推测', () => {
+it('名片区分直接识别和序号补充，不串用下一条推测', async () => {
   const privateRows = series([11, 12, 13, 14, 15]).map((r, i) => ({
     ...r,
     cluster: i === 0 || i === 4 ? r.cluster : undefined,
   }));
-  const summary = contactDevices(
+  const summary = await contactDevices(
     { privateRows, groupRows: [] },
     { lookupBatch: () => new Map(), recentGroupSources: () => [] },
     'u_peer',
@@ -296,7 +296,7 @@ it('单侧补全接受 60 秒和差 4，拒绝超界、倒序、回绕与跨多�
   expect(withWindowDevices(rows, 'u_peer')).toBe(rows);
 });
 
-it('屏蔽 3233/3130 系统代发与重加好友验证灰条上下文，同时保留经典 PCQQ 相邻图片推测', () => {
+it('屏蔽 3233/3130 系统代发与重加好友验证灰条上下文，同时保留经典 PCQQ 相邻图片推测', async () => {
   const rows: MessageWire[] = [
     {
       msgId: '1',
@@ -449,7 +449,7 @@ it('屏蔽 3233/3130 系统代发与重加好友验证灰条上下文，同时�
   expect(projected[9]?.deviceSource?.sequenceHint).toEqual({ platform: 'desktop', side: 'both' });
 
   // contactDevices 同样排除 3233 / 3130，不计入桌面端
-  const summary = contactDevices(
+  const summary = await contactDevices(
     {
       privateRows: [
         { seq: '51', clientSeq: 1, time: 1000, cluster: 'desktop' },

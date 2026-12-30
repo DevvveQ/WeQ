@@ -111,7 +111,7 @@ export function personHistoryRouter(
         });
         return {
           mode: 'qq' as const,
-          items: finalizeMessageWires(services, kind, conv, items),
+          items: await finalizeMessageWires(services, kind, conv, items),
           deletedIds: services.msgs.getDeletedMsgIds(kind, conv),
           hiddenIds,
           hasMore: points.length > 50,

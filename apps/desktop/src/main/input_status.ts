@@ -92,8 +92,10 @@ export class InputStatusStore {
     const { DatabaseSync } = requireHere('node:sqlite') as typeof import('node:sqlite');
     const db = new DatabaseSync(this.path);
     try {
-      db.exec(`PRAGMA journal_mode=WAL;
+      db.exec(`PRAGMA busy_timeout=250;
+        PRAGMA journal_mode=WAL;
         PRAGMA synchronous=NORMAL;
+        PRAGMA journal_size_limit=1048576;
         CREATE TABLE IF NOT EXISTS history(
           id INTEGER PRIMARY KEY,
           uid TEXT NOT NULL,

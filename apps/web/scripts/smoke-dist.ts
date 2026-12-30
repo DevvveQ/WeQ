@@ -41,6 +41,7 @@ for (const entry of [
   'coverWorker.mjs',
   'analysisReportsWorker.mjs',
   'contactHistoryWorker.mjs',
+  'auxSqliteWorker.mjs',
   'backupProbeWorker.mjs',
   'transcribeWorker.mjs',
   'intentSenseWorker.mjs',

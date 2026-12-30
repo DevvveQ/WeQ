@@ -207,7 +207,7 @@ export class GroupInvitationIndexStore {
     }
     this.db = new SqliteDatabase(dbPath);
     this.db.exec(`
-      PRAGMA busy_timeout=2000;
+      PRAGMA busy_timeout=250;
       PRAGMA auto_vacuum=INCREMENTAL;
       PRAGMA journal_mode=WAL;
       PRAGMA synchronous=NORMAL;

@@ -5,6 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./aux-sqlite": "./src/aux_sqlite/index.ts",
+    "./aux-sqlite-worker": "./src/aux_sqlite/worker_runtime.ts",
     "./qq-files": "./src/qq_files.ts",
     "./startup-diagnostics": "./src/startup_diagnostics.ts"
   },

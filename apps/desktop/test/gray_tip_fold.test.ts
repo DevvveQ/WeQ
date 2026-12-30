@@ -174,7 +174,7 @@ describe('连续灰条折叠偏好与设备来源保护', () => {
     expect(clampCollapseGrayTipsThreshold('bad')).toBe(3);
   });
 
-  it('实时设备来源富化跳过 syncPlaceholder，防止共享 seq 串号贴标', () => {
+  it('实时设备来源富化跳过 syncPlaceholder，防止共享 seq 串号贴标', async () => {
     const store = {
       lookupBatch: () =>
         new Map([
@@ -200,7 +200,7 @@ describe('连续灰条折叠偏好与设备来源保护', () => {
       },
       { msgSeq: '10' },
     ];
-    const enriched = withMessageDeviceSources('group', '88888', rows, store as never);
+    const enriched = await withMessageDeviceSources('group', '88888', rows, store as never);
     expect((enriched[0] as { deviceSource?: unknown }).deviceSource).toBeUndefined();
     expect((enriched[1] as { deviceSource?: unknown }).deviceSource).toBeUndefined();
     expect((enriched[2] as { deviceSource?: unknown }).deviceSource).toBeUndefined();

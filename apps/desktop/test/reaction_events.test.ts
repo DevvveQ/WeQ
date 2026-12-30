@@ -21,16 +21,16 @@ describe('ReactionEventStore 与时间线归并', () => {
     }
   });
 
-  it('空库读取不创建文件；写入支持幂等去重、范围查询、仅自己筛选与最近贴表情时间点查', () => {
+  it('空库读取不创建文件；写入支持幂等去重、范围查询、仅自己筛选与最近贴表情时间点查', async () => {
     root = mkdtempSync(join(tmpdir(), 'weq-reaction-events-'));
     const path = join(root, 'reaction-events.sqlite');
     const store = new ReactionEventStore(path);
 
-    expect(store.listInRange('70001', 0, 2_000_000_000)).toEqual([]);
-    expect(store.latestAddedTimes('70001', '100', '76').size).toBe(0);
+    expect(await store.listInRange('70001', 0, 2_000_000_000)).toEqual([]);
+    expect((await store.latestAddedTimes('70001', '100', '76')).size).toBe(0);
     expect(existsSync(path)).toBe(false);
 
-    const first = store.record({
+    const first = await store.record({
       groupCode: '70001',
       targetSeq: '100',
       emojiCode: '76',
@@ -52,7 +52,7 @@ describe('ReactionEventStore 与时间线归并', () => {
 
     // 同事件重复推送应幂等忽略
     expect(
-      store.record({
+      await store.record({
         groupCode: '70001',
         targetSeq: '100',
         emojiCode: '76',
@@ -66,7 +66,7 @@ describe('ReactionEventStore 与时间线归并', () => {
     ).toBeNull();
 
     // 取消回应 + 另一人回应非本人消息
-    store.record({
+    await store.record({
       groupCode: '70001',
       targetSeq: '100',
       emojiCode: '76',
@@ -77,7 +77,7 @@ describe('ReactionEventStore 与时间线归并', () => {
       targetSenderUin: '10001',
       targetIsSelf: true,
     });
-    store.record({
+    await store.record({
       groupCode: '70001',
       targetSeq: '101',
       emojiCode: '128516',
@@ -90,7 +90,7 @@ describe('ReactionEventStore 与时间线归并', () => {
     });
 
     // 超过 Number.MAX_SAFE_INTEGER 的大序号无损存取
-    const bigSeq = store.record({
+    const bigSeq = await store.record({
       groupCode: '70001',
       targetSeq: '9007199254740993',
       emojiCode: '128077',
@@ -103,14 +103,14 @@ describe('ReactionEventStore 与时间线归并', () => {
     });
     expect(bigSeq?.targetSeq).toBe('9007199254740993');
 
-    expect(store.listInRange('70001', 1700000000, 1700000200, false)).toHaveLength(4);
-    expect(store.listInRange('70001', 1700000000, 1700000200, true)).toHaveLength(3);
-    expect(store.listInRange('70001', 1700000155, 1700000200, true)[0]?.targetSeq).toBe(
+    expect(await store.listInRange('70001', 1700000000, 1700000200, false)).toHaveLength(4);
+    expect(await store.listInRange('70001', 1700000000, 1700000200, true)).toHaveLength(3);
+    expect((await store.listInRange('70001', 1700000155, 1700000200, true))[0]?.targetSeq).toBe(
       '9007199254740993',
     );
     // latestAddedTimes 只取 added=1 的精确时间
-    expect(store.latestAddedTimes('70001', '100', '76').get('u_alice')).toBe(1700000100);
-    store.dispose();
+    expect((await store.latestAddedTimes('70001', '100', '76')).get('u_alice')).toBe(1700000100);
+    await store.dispose();
   });
 
   it('时间线合并在关闭/无事件时保持原数组引用，开启时按时间戳稳定插入并支持锚定最新页', () => {

@@ -59,7 +59,7 @@ export class TaskArchiveStore {
     mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
     const db = new DatabaseSync(`${this.path.replace(/\.json$/, '')}.sqlite`);
     try {
-      db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=100;
+      db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=100; PRAGMA journal_size_limit=1048576;
         CREATE TABLE IF NOT EXISTS task_archive (id TEXT PRIMARY KEY, summary TEXT NOT NULL, full TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS archive_sequence (id INTEGER PRIMARY KEY CHECK(id=0), generation TEXT NOT NULL, revision INTEGER NOT NULL);`);
       if (!db.prepare('SELECT revision FROM archive_sequence WHERE id=0').get()) {

@@ -49,7 +49,8 @@ import {
   type Tray,
   type IpcMainEvent,
 } from 'electron';
-import { startOverviewStatistics } from './overview_statistics';
+import { overviewStatistics, startOverviewStatistics } from './overview_statistics';
+import { shutdownAuxSqliteWorker } from './aux_sqlite_client';
 import {
   guardStorageOptimizationQuit,
   storageOptimizationTasks,
@@ -1655,7 +1656,7 @@ async function startDesktop(): Promise<void> {
   app.once('quit', () => {
     powerMonitor.removeListener('suspend', statistics.suspend);
     powerMonitor.removeListener('resume', statistics.resume);
-    statistics.close();
+    void statistics.close();
   });
   initAppContext(defaultDataRoot, defaultDataRoot);
   void import('./data_saver')
@@ -2254,14 +2255,16 @@ app.on('quit', () => {
 // 账号没有显式关闭时，也释放本轮 Web、Remote、MCP 与提权辅助进程。
 app.on('will-quit', (event) => {
   if (event.defaultPrevented) return;
-  if (performanceMonitor && !performanceQuitReady) {
+  if (!performanceQuitReady) {
     event.preventDefault();
     if (!performanceQuitPending) {
       performanceQuitPending = true;
-      void performanceMonitor.dispose().finally(() => {
-        performanceQuitReady = true;
-        app.quit();
-      });
+      void Promise.allSettled([performanceMonitor?.dispose(), overviewStatistics()?.close()])
+        .then(() => shutdownAuxSqliteWorker())
+        .finally(() => {
+          performanceQuitReady = true;
+          app.quit();
+        });
     }
     return;
   }

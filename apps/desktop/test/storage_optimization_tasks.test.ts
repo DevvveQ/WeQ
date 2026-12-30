@@ -16,6 +16,7 @@ import {
 } from '../src/main/storage_optimization_tasks';
 import { archiveCompletedBackgroundTask, taskArchiveStore } from '../src/main/task_archive';
 import { OverviewStatistics } from '../src/main/overview_statistics';
+import { OverviewStatisticsEngine } from '../src/main/overview_statistics_engine';
 import { ReactionEventStore } from '../src/main/reaction_events';
 import { MessageDeviceSourceStore } from '../src/main/message_device_sources';
 import { ContactHistoryService } from '@weq/service';
@@ -32,10 +33,10 @@ function tempDir(prefix: string): string {
   return dir;
 }
 
-function connectionSyncMode(store: unknown): number {
-  const db = (store as { db?: InstanceType<typeof DatabaseSync> }).db;
-  if (!db) throw new Error('expected active sqlite connection');
-  return Number((db.prepare('PRAGMA synchronous').get() as { synchronous: number }).synchronous);
+async function connectionSyncMode(store: { syncMode(): Promise<number | null> }): Promise<number> {
+  const mode = await store.syncMode();
+  if (mode === null) throw new Error('expected active sqlite connection');
+  return mode;
 }
 
 function seedLegacyV1ContactHistory(root: string): string {
@@ -351,7 +352,7 @@ describe('StorageOptimizationTaskCoordinator 与统一后台任务列表集成',
     expect(preventedSecond).toBe(false);
   });
 
-  it('真实桌面端库（总览统计 / 表态事件 / 设备来源）：新库与已迁库零任务，旧库迁移上报任务并恢复 synchronous=NORMAL', () => {
+  it('真实桌面端库（总览统计 / 表态事件 / 设备来源）：新库与已迁库零任务，旧库迁移上报任务并恢复 synchronous=NORMAL', async () => {
     const dir = tempDir('weq-desktop-real-opt-');
     const registry = new BackgroundTaskRegistry();
     const coordinator = new StorageOptimizationTaskCoordinator({ registry });
@@ -362,13 +363,13 @@ describe('StorageOptimizationTaskCoordinator 与统一后台任务列表集成',
       onStorageOptimization: coordinator.observer({ label: '总览统计' }),
     });
     cleanups.push(() => freshOverview.close());
-    freshOverview.snapshot('acc-fresh');
+    await freshOverview.snapshot('acc-fresh');
 
     const freshReaction = new ReactionEventStore(join(dir, 'fresh-reaction.sqlite'), {
       onStorageOptimization: coordinator.observer({ label: '表态事件', scope }),
     });
     cleanups.push(() => freshReaction.dispose());
-    freshReaction.record({
+    await freshReaction.record({
       groupCode: '12345',
       targetSeq: '1',
       emojiCode: '66',
@@ -381,7 +382,7 @@ describe('StorageOptimizationTaskCoordinator 与统一后台任务列表集成',
       onStorageOptimization: coordinator.observer({ label: '消息设备来源', scope }),
     });
     cleanups.push(() => freshDevice.dispose());
-    freshDevice.recordBatch([
+    await freshDevice.recordBatch([
       {
         kind: 'group',
         conv: '12345',
@@ -447,36 +448,36 @@ describe('StorageOptimizationTaskCoordinator 与统一后台任务列表集成',
       onStorageOptimization: coordinator.observer({ label: '表态事件', scope }),
     });
     cleanups.push(() => migratedReaction.dispose());
-    expect(migratedReaction.listInRange('99001', 0, 2_000_000_000)).toHaveLength(1);
+    expect(await migratedReaction.listInRange('99001', 0, 2_000_000_000)).toHaveLength(1);
 
     const migratedDevice = new MessageDeviceSourceStore(legacyDevicePath, {
       onStorageOptimization: coordinator.observer({ label: '消息设备来源', scope }),
     });
     cleanups.push(() => migratedDevice.dispose());
-    expect(migratedDevice.lookupBatch('group', '99001', ['100']).size).toBe(1);
+    expect((await migratedDevice.lookupBatch('group', '99001', ['100'])).size).toBe(1);
 
     expect(registry.snapshot()).toHaveLength(1);
     const mergedTask = registry.snapshot()[0]!;
     expect(mergedTask.status).toBe('completed');
     expect(mergedTask.subtasks?.map((s) => s.label)).toEqual(['表态事件', '消息设备来源']);
-    expect(connectionSyncMode(migratedReaction)).toBe(1);
-    expect(connectionSyncMode(migratedDevice)).toBe(1);
+    expect(await connectionSyncMode(migratedReaction)).toBe(1);
+    expect(await connectionSyncMode(migratedDevice)).toBe(1);
 
     // 3) 再次打开已迁移库：零新增任务
-    migratedReaction.dispose();
-    migratedDevice.dispose();
+    await migratedReaction.dispose();
+    await migratedDevice.dispose();
     const freshRegistry = new BackgroundTaskRegistry();
     const freshCoord = new StorageOptimizationTaskCoordinator({ registry: freshRegistry });
     const reopenedReaction = new ReactionEventStore(legacyReactionPath, {
       onStorageOptimization: freshCoord.observer({ label: '表态事件', scope }),
     });
     cleanups.push(() => reopenedReaction.dispose());
-    reopenedReaction.listInRange('99001', 0, 2_000_000_000);
+    await reopenedReaction.listInRange('99001', 0, 2_000_000_000);
     const reopenedDevice = new MessageDeviceSourceStore(legacyDevicePath, {
       onStorageOptimization: freshCoord.observer({ label: '消息设备来源', scope }),
     });
     cleanups.push(() => reopenedDevice.dispose());
-    reopenedDevice.lookupBatch('group', '99001', ['100']);
+    await reopenedDevice.lookupBatch('group', '99001', ['100']);
     expect(freshRegistry.snapshot()).toHaveLength(0);
   });
 
@@ -559,7 +560,7 @@ describe('StorageOptimizationTaskCoordinator 与统一后台任务列表集成',
     expect(cleanRegistry.snapshot()).toHaveLength(0);
   });
 
-  it('重复锁竞争暂缓与独立 VACUUM 不可恢复异常：不泄漏 activeOps，不卡死在 running', () => {
+  it('重复锁竞争暂缓与独立 VACUUM 不可恢复异常：不泄漏 activeOps，不卡死在 running', async () => {
     const dir = tempDir('weq-repeat-defer-');
     const statsDir = join(dir, 'stats');
     mkdirSync(statsDir, { recursive: true });
@@ -611,6 +612,7 @@ describe('StorageOptimizationTaskCoordinator 与统一后台任务列表集成',
       onStorageOptimization: coordinator.observer({ label: '总览统计' }),
     });
     cleanups.push(() => stats.close());
+    await stats.ready();
 
     // 首次启动遇锁：进入 paused，activeOps 归零
     expect(registry.snapshot()).toHaveLength(1);
@@ -619,7 +621,7 @@ describe('StorageOptimizationTaskCoordinator 与统一后台任务列表集成',
 
     // 持锁期间反复重试：绝不卡在 running，也绝不泄漏 activeOps
     for (let i = 0; i < 2; i++) {
-      expect(() => stats.resumeMaintenance()).toThrow();
+      await expect(stats.resumeMaintenance()).rejects.toThrow();
       expect(registry.snapshot()[0]!.status).toBe('paused');
       expect(coordinator.hasActiveOperations()).toBe(false);
     }
@@ -627,7 +629,7 @@ describe('StorageOptimizationTaskCoordinator 与统一后台任务列表集成',
     // 释放锁后重试：恢复并顺利完成
     blocker.exec('ROLLBACK');
     blocker.close();
-    stats.resumeMaintenance();
+    await stats.resumeMaintenance();
     expect(registry.snapshot()).toHaveLength(1);
     expect(registry.snapshot()[0]!.status).toBe('completed');
     expect(coordinator.hasActiveOperations()).toBe(false);
@@ -637,10 +639,7 @@ describe('StorageOptimizationTaskCoordinator 与统一后台任务列表集成',
     const vacCoord = new StorageOptimizationTaskCoordinator({ registry: vacRegistry });
     const vacStatsDir = join(dir, 'vac-fail');
     mkdirSync(vacStatsDir, { recursive: true });
-    const vacStats = new OverviewStatistics(vacStatsDir, undefined, {
-      onStorageOptimization: vacCoord.observer({ label: '总览统计' }),
-    });
-    cleanups.push(() => vacStats.close());
+    const vacEngine = new OverviewStatisticsEngine(vacStatsDir);
     const fakeDb = {
       prepare: () => ({ get: () => ({ auto_vacuum: 0 }) }),
       exec: (sql: string) => {
@@ -649,11 +648,12 @@ describe('StorageOptimizationTaskCoordinator 与统一后台任务列表集成',
         }
       },
     };
-    (
-      vacStats as unknown as {
-        ensureIncrementalVacuum(db: unknown, force: boolean, standalone: boolean): void;
-      }
-    ).ensureIncrementalVacuum(fakeDb, false, true);
+    vacEngine.ensureIncrementalVacuum(
+      fakeDb as unknown as InstanceType<typeof DatabaseSync>,
+      false,
+      true,
+      vacCoord.observer({ label: '总览统计' }),
+    );
     expect(vacRegistry.snapshot()).toHaveLength(1);
     expect(vacRegistry.snapshot()[0]!.status).toBe('failed');
     expect(vacRegistry.snapshot()[0]!.details?.join('\n')).toContain('disk I/O error');

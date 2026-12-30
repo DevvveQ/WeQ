@@ -47,6 +47,8 @@ extraResources:
     to: out/main/analysisReportsWorker.mjs
   - from: out/main/contactHistoryWorker.mjs
     to: out/main/contactHistoryWorker.mjs
+  - from: out/main/auxSqliteWorker.mjs
+    to: out/main/auxSqliteWorker.mjs
   - from: out/main/annualReportWorker.mjs
     to: out/main/annualReportWorker.mjs
   - from: out/main/computeWorker.mjs

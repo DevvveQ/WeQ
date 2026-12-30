@@ -60,6 +60,7 @@ import { createNodeCollector } from '@weq/service/performance-node';
 import { performanceDatabaseDetails } from '@weq/desktop/main/performance_database';
 import { getBackupContext } from '@weq/desktop/main/context/backup_context';
 import { startOverviewStatistics } from '@weq/desktop/main/overview_statistics';
+import { shutdownAuxSqliteWorker } from '@weq/desktop/main/aux_sqlite_client';
 import { storageOptimizationTasks } from '@weq/desktop/main/storage_optimization_tasks';
 import { resolveComputeWorkerPath } from '@weq/desktop/main/worker_path';
 import { configureComputeWorkerPath, disposeComputeWorker } from '@weq/service/compute-worker';
@@ -152,7 +153,7 @@ async function main(): Promise<void> {
       archiveRoot: DATA_DIR,
     }),
   });
-  process.once('exit', () => statistics.close());
+  process.once('exit', () => void statistics.close());
   // 在监听端口前完成握手，不能以仅能显示登录页的状态宣告启动成功。
   if (isSea()) {
     loadNative();
@@ -265,7 +266,8 @@ async function main(): Promise<void> {
       intentEngine.stop(),
       qqSyncStopped,
       disposeComputeWorker(),
-    ]);
+      statistics.close(),
+    ]).then(() => shutdownAuxSqliteWorker());
     server.close(() => {
       void servicesStopped.finally(async () => {
         await flushFileLogger();

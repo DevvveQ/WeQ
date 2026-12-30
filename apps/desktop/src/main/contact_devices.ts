@@ -62,10 +62,27 @@ export function sequenceEvidence(rows: readonly Sample[]) {
   }));
 }
 
-export function contactDevices(
+export type ContactDevicesSourceStore = {
+  recentGroupSources(
+    uid: string,
+  ):
+    | Awaited<ReturnType<MessageDeviceSourceStore['recentGroupSources']>>
+    | Promise<Awaited<ReturnType<MessageDeviceSourceStore['recentGroupSources']>>>;
+  lookupBatch(
+    kind: 'group' | 'c2c',
+    conv: string,
+    seqs: readonly string[],
+  ): Map<string, MessageDeviceSourceWire> | Promise<Map<string, MessageDeviceSourceWire>>;
+  lookupBatchEntries?: (
+    kind: 'group' | 'c2c',
+    conv: string,
+    seqs: readonly string[],
+  ) => Map<string, StoredDeviceSourceEntry> | Promise<Map<string, StoredDeviceSourceEntry>>;
+};
+
+export async function contactDevices(
   samples: { privateRows: (Sample & { seq: string })[]; groupRows: (Sample & { seq: string })[] },
-  store: Pick<MessageDeviceSourceStore, 'recentGroupSources' | 'lookupBatch'> &
-    Partial<Pick<MessageDeviceSourceStore, 'lookupBatchEntries'>>,
+  store: ContactDevicesSourceStore,
   uid: string,
   groupCode: string | undefined,
   catalog: QqClientBuildCatalog,
@@ -85,7 +102,7 @@ export function contactDevices(
     }
   >();
   const versions = new Map<string, { time: number; label: string }[]>();
-  const group = store.recentGroupSources(uid);
+  const group = await store.recentGroupSources(uid);
   const inGroup = new Map(
     group.filter((item) => item.conv === groupCode).map((item) => [item.seq, item]),
   );
@@ -103,15 +120,15 @@ export function contactDevices(
       resolved.set(key, resolveDeviceSourcePresentation(source, catalog, overrides, cluster));
     return resolved.get(key) ?? null;
   }
-  function addLocal(rows: typeof samples.privateRows, kind: 'group' | 'c2c', conv: string) {
+  async function addLocal(rows: typeof samples.privateRows, kind: 'group' | 'c2c', conv: string) {
     const seqs = rows
       .filter((row) => kind === 'c2c' || !inGroup.has(row.seq))
       .map((row) => row.seq);
     const liveEntries: Map<string, StoredDeviceSourceEntry> =
       typeof store.lookupBatchEntries === 'function'
-        ? store.lookupBatchEntries(kind, conv, seqs)
+        ? await store.lookupBatchEntries(kind, conv, seqs)
         : new Map(
-            Array.from(store.lookupBatch(kind, conv, seqs), ([seq, source]) => [
+            Array.from(await store.lookupBatch(kind, conv, seqs), ([seq, source]) => [
               seq,
               { source, ...(source.sentFromWeq ? { isSelf: true } : {}) },
             ]),
@@ -147,13 +164,13 @@ export function contactDevices(
       events.push({ ...row, source });
     }
   }
-  addLocal(samples.privateRows, 'c2c', uid);
+  await addLocal(samples.privateRows, 'c2c', uid);
   privateSamples.forEach((sample, i) => {
     if (sample.source?.fromInstId) return;
     const cluster = neighborPlatform(privateSamples, i)?.platform;
     if (cluster) events.push({ time: sample.time, cluster, supplemented: true });
   });
-  if (groupCode) addLocal(samples.groupRows, 'group', groupCode);
+  if (groupCode) await addLocal(samples.groupRows, 'group', groupCode);
   events.push(...inGroup.values());
   for (const { time, source, cluster, supplemented } of events.sort((a, b) => a.time - b.time)) {
     if (!(time > 0) || source?.sentFromWeq || cluster === 'bot' || source?.liveCluster === 'bot')

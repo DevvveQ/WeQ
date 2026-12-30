@@ -3857,7 +3857,7 @@ export const accountRouter = router({
         throw new Error('账号或数据源已切换');
       return {
         ...result,
-        items: finalizeMessageWires(
+        items: await finalizeMessageWires(
           services,
           input.kind,
           input.conv,
@@ -3968,7 +3968,7 @@ export const accountRouter = router({
         throw new Error('账号或数据源已切换');
       return {
         ...result,
-        items: finalizeMessageWires(
+        items: await finalizeMessageWires(
           services,
           input.kind,
           input.conv,
@@ -4032,7 +4032,7 @@ export const accountRouter = router({
                 true,
               )
               .catch(() => []);
-            const rows = finalizeMessageWires(services, input.kind, input.conv, await local);
+            const rows = await finalizeMessageWires(services, input.kind, input.conv, await local);
             localRows = rows;
             if (
               requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !==
@@ -6396,7 +6396,7 @@ export const accountRouter = router({
       let sourceStatus: 'unavailable' | 'found' | 'missing' | 'error' = 'unavailable';
       if (canQueryDeviceSource(input.msgSeq)) {
         try {
-          const candidate = services.deviceSources.getForMessage(
+          const candidate = await services.deviceSources.getForMessage(
             input.kind,
             input.conv,
             input.msgSeq,
@@ -6422,7 +6422,7 @@ export const accountRouter = router({
       let coverage: DeviceCaptureCoverage | null = null;
       if (sourceStatus === 'missing' && msgTimeMs) {
         try {
-          coverage = services.deviceSources.getCaptureCoverage(msgTimeMs);
+          coverage = await services.deviceSources.getCaptureCoverage(msgTimeMs);
         } catch {
           // 辅助时间范围不可用时仍返回本条消息的查询结果。
         }
@@ -6937,7 +6937,7 @@ export const accountRouter = router({
       return result.ok
         ? {
             ...result,
-            messages: finalizeMessageWires(
+            messages: await finalizeMessageWires(
               services,
               input.kind,
               input.conv,
@@ -7137,7 +7137,7 @@ export const accountRouter = router({
         count: input.count,
         ...(input.cursor ? { cookie: input.cursor } : {}),
       });
-      const times = services.reactionEvents.latestAddedTimes(
+      const times = await services.reactionEvents.latestAddedTimes(
         String(input.groupId),
         String(input.sequence),
         input.emojiId,
@@ -7382,29 +7382,45 @@ export const accountRouter = router({
         livePeer?: QqLivePeer;
         recallPatch?: true;
       }>((emit) => {
+        let closed = false;
+        let chain = Promise.resolve();
         const handler = (change: RoamingCacheChange) => {
-          if (
-            change.session !== session ||
-            getAppContext().account !== session ||
-            getAppContext().services !== services
-          )
-            return;
-          emit.next({
-            kind: change.kind,
-            conv: change.conv,
-            live: change.live,
-            livePeer: change.livePeer,
-            recallPatch: change.recallPatch,
-            messages: finalizeMessageWires(
-              services,
-              change.kind,
-              change.conv,
-              change.messages.map(roamingMsgToWire),
-            ),
-          });
+          chain = chain
+            .then(async () => {
+              if (
+                closed ||
+                change.session !== session ||
+                getAppContext().account !== session ||
+                getAppContext().services !== services
+              )
+                return;
+              const messages = await finalizeMessageWires(
+                services,
+                change.kind,
+                change.conv,
+                change.messages.map(roamingMsgToWire),
+              );
+              if (
+                closed ||
+                change.session !== session ||
+                getAppContext().account !== session ||
+                getAppContext().services !== services
+              )
+                return;
+              emit.next({
+                kind: change.kind,
+                conv: change.conv,
+                live: change.live,
+                livePeer: change.livePeer,
+                recallPatch: change.recallPatch,
+                messages,
+              });
+            })
+            .catch(() => undefined);
         };
         dbEventBus.on('roaming', handler);
         return () => {
+          closed = true;
           dbEventBus.off('roaming', handler);
         };
       });
@@ -7585,54 +7601,74 @@ export const accountRouter = router({
           configId: context.services?.accountConfig.getRecord()?.configId,
         });
       };
+      let closed = false;
+      let newMsgChain = Promise.resolve();
       const handler = (change: NewMessages, confirmed?: ReadonlySet<object>): void => {
-        const deviceStore = getAppContext().services?.deviceSources;
-        const messages: NewMessagesWire['messages'] = [
-          ...change.c2c.map((m) => {
-            const row = c2cMsgToWire({ ...m, elements: toObservedRenderElements(m.elements) });
-            const deviceSource =
-              deviceStore && canAttachDeviceSource(row, 'c2c', row.conv)
-                ? deviceStore.getForMessage('c2c', row.conv, row.msgSeq, {
-                    ...deviceSourceIdentityOfRow(row),
-                    ...(m.clientSeq !== undefined ? { clientSeq: m.clientSeq } : {}),
-                    msgType: m.msgType,
-                  })
-                : null;
-            const enriched = deviceSource
-              ? {
-                  ...row,
-                  deviceSource: toDeviceSourceWire(deviceSource),
-                  ...(deviceSource.sentFromWeq ? { sentFromWeq: true as const } : {}),
-                }
-              : row;
-            return confirmed?.has(m)
-              ? { ...enriched, noticeIdentity: proxyNoticeIdentity(enriched) }
-              : enriched;
-          }),
-          ...change.group.map((m) => {
-            const row = groupMsgToWire({ ...m, elements: toObservedRenderElements(m.elements) });
-            const deviceSource =
-              deviceStore && canAttachDeviceSource(row, 'group', row.conv)
-                ? deviceStore.getForMessage('group', row.conv, row.msgSeq, {
-                    ...deviceSourceIdentityOfRow(row),
-                    msgType: m.msgType,
-                  })
-                : null;
-            const enriched = deviceSource
-              ? {
-                  ...row,
-                  deviceSource: toDeviceSourceWire(deviceSource),
-                  ...(deviceSource.sentFromWeq ? { sentFromWeq: true as const } : {}),
-                }
-              : row;
-            return {
-              ...enriched,
-              noticeIdentity: confirmed?.has(m) ? proxyNoticeIdentity(enriched) : undefined,
-              groupKeyword: matchLiveGroupKeyword(m) ? (true as const) : undefined,
-            };
-          }),
-        ];
-        publish(messages, change.file.at);
+        newMsgChain = newMsgChain
+          .then(async () => {
+            if (closed) return;
+            const deviceStore = getAppContext().services?.deviceSources;
+            const c2cMessages = await Promise.all(
+              change.c2c.map(async (m) => {
+                const row = c2cMsgToWire({
+                  ...m,
+                  elements: toObservedRenderElements(m.elements),
+                });
+                const deviceSource =
+                  deviceStore && canAttachDeviceSource(row, 'c2c', row.conv)
+                    ? await deviceStore
+                        .getForMessage('c2c', row.conv, row.msgSeq, {
+                          ...deviceSourceIdentityOfRow(row),
+                          ...(m.clientSeq !== undefined ? { clientSeq: m.clientSeq } : {}),
+                          msgType: m.msgType,
+                        })
+                        .catch(() => null)
+                    : null;
+                const enriched = deviceSource
+                  ? {
+                      ...row,
+                      deviceSource: toDeviceSourceWire(deviceSource),
+                      ...(deviceSource.sentFromWeq ? { sentFromWeq: true as const } : {}),
+                    }
+                  : row;
+                return confirmed?.has(m)
+                  ? { ...enriched, noticeIdentity: proxyNoticeIdentity(enriched) }
+                  : enriched;
+              }),
+            );
+            const groupMessages = await Promise.all(
+              change.group.map(async (m) => {
+                const row = groupMsgToWire({
+                  ...m,
+                  elements: toObservedRenderElements(m.elements),
+                });
+                const deviceSource =
+                  deviceStore && canAttachDeviceSource(row, 'group', row.conv)
+                    ? await deviceStore
+                        .getForMessage('group', row.conv, row.msgSeq, {
+                          ...deviceSourceIdentityOfRow(row),
+                          msgType: m.msgType,
+                        })
+                        .catch(() => null)
+                    : null;
+                const enriched = deviceSource
+                  ? {
+                      ...row,
+                      deviceSource: toDeviceSourceWire(deviceSource),
+                      ...(deviceSource.sentFromWeq ? { sentFromWeq: true as const } : {}),
+                    }
+                  : row;
+                return {
+                  ...enriched,
+                  noticeIdentity: confirmed?.has(m) ? proxyNoticeIdentity(enriched) : undefined,
+                  groupKeyword: matchLiveGroupKeyword(m) ? (true as const) : undefined,
+                };
+              }),
+            );
+            if (closed) return;
+            publish([...c2cMessages, ...groupMessages], change.file.at);
+          })
+          .catch(() => undefined);
       };
       const live = (batch: LiveMessageNoticeBatch) => {
         const context = getAppContext();
@@ -7660,6 +7696,7 @@ export const accountRouter = router({
       dbEventBus.on('new', handler);
       dbEventBus.on('live-message-notice', live);
       return () => {
+        closed = true;
         dbEventBus.off('new', handler);
         dbEventBus.off('live-message-notice', live);
       };

@@ -36,7 +36,7 @@ afterEach(() => {
 });
 
 describe('WeQ 桌面端 SQLite 无损压缩与迁移治理', () => {
-  it('statistics/overview.sqlite: 旧库无损迁移、16B+群区间去重、断点双读恢复与体积压缩', () => {
+  it('statistics/overview.sqlite: 旧库无损迁移、16B+群区间去重、断点双读恢复与体积压缩', async () => {
     const dir = tempDir('weq-overview-migrate-');
     const dbPath = join(dir, 'overview.sqlite');
     const now = Date.UTC(2026, 11, 29, 12, 0, 0);
@@ -120,12 +120,13 @@ describe('WeQ 桌面端 SQLite 无损压缩与迁移治理', () => {
     blocker.exec('BEGIN IMMEDIATE');
     const clock = { wall: () => now, steady: () => 0 };
     const lockedStats = new OverviewStatistics(dir, clock);
+    await lockedStats.ready();
     blocker.exec('ROLLBACK');
     blocker.close();
 
     // 3) 断点续迁（先迁 1 批 = 5000 行，验证双读一致且不重复计数）
-    lockedStats.resumeMaintenance(1);
-    const midSnap = lockedStats.snapshot('acc-main');
+    await lockedStats.resumeMaintenance(1);
+    const midSnap = await lockedStats.snapshot('acc-main');
     expect(midSnap.messages).toEqual({
       startedAt: now - 3 * dayMs + 10,
       received: totalRecv,
@@ -136,11 +137,11 @@ describe('WeQ 桌面端 SQLite 无损压缩与迁移治理', () => {
     });
     // 中途重放旧记录应双读命中去重
     lockedStats.send('acc-main', sampleSentIdentity, now);
-    expect(lockedStats.snapshot('acc-main').messages?.sent).toBe(totalSent);
+    expect((await lockedStats.snapshot('acc-main')).messages?.sent).toBe(totalSent);
 
     // 4) 完成剩余迁移并回收死页
-    lockedStats.resumeMaintenance();
-    const afterSnap = lockedStats.snapshot('acc-main');
+    await lockedStats.resumeMaintenance();
+    const afterSnap = await lockedStats.snapshot('acc-main');
     expect(afterSnap.messages).toEqual(midSnap.messages);
     expect(afterSnap.runtime.totalSeconds).toBe(123);
 
@@ -160,8 +161,8 @@ describe('WeQ 桌面端 SQLite 无损压缩与迁移治理', () => {
       now,
     );
     lockedStats.send('acc-main', sampleSentIdentity, now);
-    expect(lockedStats.snapshot('acc-main').messages?.received).toBe(totalRecv);
-    expect(lockedStats.snapshot('acc-main').messages?.sent).toBe(totalSent);
+    expect((await lockedStats.snapshot('acc-main')).messages?.received).toBe(totalRecv);
+    expect((await lockedStats.snapshot('acc-main')).messages?.sent).toBe(totalSent);
 
     // 6) 新群消息乱序/离线晚到合并为单区间，不产生大量哈希行
     const seqs = [10, 11, 12, 14, 15, 13, 12, 13];
@@ -181,8 +182,8 @@ describe('WeQ 桌面端 SQLite 无损压缩与迁移治理', () => {
         now,
       );
     }
-    expect(lockedStats.snapshot('acc-main').messages?.received).toBe(totalRecv + 6);
-    lockedStats.close();
+    expect((await lockedStats.snapshot('acc-main')).messages?.received).toBe(totalRecv + 6);
+    await lockedStats.close();
 
     // 7) 核查终态结构、单区间合并、auto_vacuum=INCREMENTAL 与体积收益
     const check = new DatabaseSync(dbPath);
@@ -209,7 +210,7 @@ describe('WeQ 桌面端 SQLite 无损压缩与迁移治理', () => {
     expect(afterBytes).toBeLessThan(beforeBytes * 0.45);
   });
 
-  it('reaction-events.sqlite: 旧库迁移、(uid,uin) 字典化、部分索引与冷块 zstd 归档', () => {
+  it('reaction-events.sqlite: 旧库迁移、(uid,uin) 字典化、部分索引与冷块 zstd 归档', async () => {
     const dir = tempDir('weq-reaction-migrate-');
     const dbPath = join(dir, 'reaction-events.sqlite');
     const nowSec = 1_780_000_000;
@@ -271,22 +272,22 @@ describe('WeQ 桌面端 SQLite 无损压缩与迁移治理', () => {
     const beforeBytes = sqliteBytes(dbPath);
     const store = new ReactionEventStore(dbPath, { coldArchiveAfterSec: 14 * 86_400 });
     // 触发打开、迁移与冷归档（open 内部已按系统时钟自动归档，再以测试时钟补跑确认幂等）
-    store.archiveCold(nowSec);
+    await store.archiveCold(nowSec);
 
     // 验证全量回读与大 int64 target_seq 精度、onlySelf 筛选、latestAddedTimes 与跨冷块幂等去重
-    const allOdd = store.listInRange('100200301', 0, nowSec + 1000, false, 2000);
+    const allOdd = await store.listInRange('100200301', 0, nowSec + 1000, false, 2000);
     expect(allOdd).toHaveLength(750);
     expect(allOdd[0]?.targetSeq).toBe('9007199254740993');
 
-    const selfEven = store.listInRange('100200300', 0, nowSec + 1000, true, 2000);
+    const selfEven = await store.listInRange('100200300', 0, nowSec + 1000, true, 2000);
     expect(selfEven).toHaveLength(6);
     expect(selfEven.every((e) => e.targetIsSelf && e.targetSenderUin === '10000001')).toBe(true);
 
-    const latest = store.latestAddedTimes('100200301', '9007199254740993', '77');
+    const latest = await store.latestAddedTimes('100200301', '9007199254740993', '77');
     expect(latest.get('u_operator_1')).toBe(nowSec - 30 * 86_400 + 5);
 
     // 重复推送已归档进冷块的事件仍幂等忽略
-    const dup = store.record({
+    const dup = await store.record({
       groupCode: '100200301',
       targetSeq: '9007199254740993',
       emojiCode: '77',
@@ -298,7 +299,7 @@ describe('WeQ 桌面端 SQLite 无损压缩与迁移治理', () => {
       targetIsSelf: false,
     });
     expect(dup).toBeNull();
-    store.dispose();
+    await store.dispose();
 
     const check = new DatabaseSync(dbPath);
     expect(
@@ -367,20 +368,26 @@ describe('WeQ 桌面端 SQLite 无损压缩与迁移治理', () => {
         capturedAt,
       });
     }
-    store.recordBatch(entries);
+    await store.recordBatch(entries);
 
     // 记录归档前各业务接口基准输出
-    const beforeLookup = store.lookupBatch('group', '700200', ['1', '51', '501', '1051', '1199']);
-    const beforeSingle = store.getForMessage('group', '700200', '101');
-    const beforeRecent = store.recentGroupSources('u_member_1');
+    const beforeLookup = await store.lookupBatch('group', '700200', [
+      '1',
+      '51',
+      '501',
+      '1051',
+      '1199',
+    ]);
+    const beforeSingle = await store.getForMessage('group', '700200', '101');
+    const beforeRecent = await store.recentGroupSources('u_member_1');
     const probeMidMs = nowMs - 30 * 86_400_000 + 300_500;
-    const beforeCoverage = store.getCaptureCoverage(probeMidMs);
-    const beforeSummary = store.summarizeByWindow(0, 0);
-    const beforeWindowed = store.summarizeByWindow(
+    const beforeCoverage = await store.getCaptureCoverage(probeMidMs);
+    const beforeSummary = await store.summarizeByWindow(0, 0);
+    const beforeWindowed = await store.summarizeByWindow(
       Math.floor((nowMs - 30 * 86_400_000 + 200_000) / 1000),
       Math.floor((nowMs - 30 * 86_400_000 + 800_000) / 1000),
     );
-    store.dispose();
+    await store.dispose();
 
     const beforeDb = new DatabaseSync(dbPath);
     beforeDb.exec('PRAGMA wal_checkpoint(TRUNCATE)');
@@ -390,7 +397,7 @@ describe('WeQ 桌面端 SQLite 无损压缩与迁移治理', () => {
       coldArchiveAfterMs: 14 * 86_400_000,
       minArchiveChunkRows: 64,
     });
-    reopened.archiveCold(nowMs);
+    await reopened.archiveCold(nowMs);
     const midCheck = new DatabaseSync(dbPath);
     const archivedRows = Number(
       (
@@ -403,12 +410,12 @@ describe('WeQ 桌面端 SQLite 无损压缩与迁移治理', () => {
     expect(archivedRows).toBeGreaterThanOrEqual(960);
 
     // 核对 6 项业务接口读回 100% 一致
-    expect(reopened.lookupBatch('group', '700200', ['1', '51', '501', '1051', '1199'])).toEqual(
-      beforeLookup,
-    );
-    expect(reopened.getForMessage('group', '700200', '101')).toEqual(beforeSingle);
-    expect(reopened.recentGroupSources('u_member_1')).toEqual(beforeRecent);
-    expect(reopened.getCaptureCoverage(probeMidMs)).toEqual(beforeCoverage);
+    expect(
+      await reopened.lookupBatch('group', '700200', ['1', '51', '501', '1051', '1199']),
+    ).toEqual(beforeLookup);
+    expect(await reopened.getForMessage('group', '700200', '101')).toEqual(beforeSingle);
+    expect(await reopened.recentGroupSources('u_member_1')).toEqual(beforeRecent);
+    expect(await reopened.getCaptureCoverage(probeMidMs)).toEqual(beforeCoverage);
 
     const sortSum = (rows: typeof beforeSummary) =>
       [...rows].sort(
@@ -420,10 +427,10 @@ describe('WeQ 桌面端 SQLite 无损压缩与迁移治理', () => {
           Number(a.isSelf) - Number(b.isSelf) ||
           Number(a.sentFromWeq) - Number(b.sentFromWeq),
       );
-    expect(sortSum(reopened.summarizeByWindow(0, 0))).toEqual(sortSum(beforeSummary));
+    expect(sortSum(await reopened.summarizeByWindow(0, 0))).toEqual(sortSum(beforeSummary));
     expect(
       sortSum(
-        reopened.summarizeByWindow(
+        await reopened.summarizeByWindow(
           Math.floor((nowMs - 30 * 86_400_000 + 200_000) / 1000),
           Math.floor((nowMs - 30 * 86_400_000 + 800_000) / 1000),
         ),
@@ -432,8 +439,11 @@ describe('WeQ 桌面端 SQLite 无损压缩与迁移治理', () => {
     expect(sortSum(await reopened.summarizeByWindowAsync(0, 0))).toEqual(sortSum(beforeSummary));
 
     // 晚到补充字段命中冷块行：合并且不重复计数
-    const totalBeforeMerge = reopened.summarizeByWindow(0, 0).reduce((s, r) => s + r.count, 0);
-    reopened.recordBatch([
+    const totalBeforeMerge = (await reopened.summarizeByWindow(0, 0)).reduce(
+      (s, r) => s + r.count,
+      0,
+    );
+    await reopened.recordBatch([
       {
         kind: 'group',
         conv: '700200',
@@ -444,7 +454,7 @@ describe('WeQ 桌面端 SQLite 无损压缩与迁移治理', () => {
         capturedAt: nowMs,
       },
     ]);
-    const merged = reopened.getForMessage('group', '700200', '101');
+    const merged = await reopened.getForMessage('group', '700200', '101');
     expect(merged).toMatchObject({
       fromAppId: beforeSingle?.fromAppId,
       sentFromWeq: true,
@@ -452,9 +462,12 @@ describe('WeQ 桌面端 SQLite 无损压缩与迁移治理', () => {
       sendOrigin: 'desktop',
       capturedAt: beforeSingle?.capturedAt,
     });
-    const totalAfterMerge = reopened.summarizeByWindow(0, 0).reduce((s, r) => s + r.count, 0);
+    const totalAfterMerge = (await reopened.summarizeByWindow(0, 0)).reduce(
+      (s, r) => s + r.count,
+      0,
+    );
     expect(totalAfterMerge).toBe(totalBeforeMerge);
-    reopened.dispose();
+    await reopened.dispose();
 
     const afterBytes = sqliteBytes(dbPath);
     console.info(
@@ -499,7 +512,7 @@ describe('WeQ 桌面端 SQLite 无损压缩与迁移治理', () => {
     legacy.exec('BEGIN IMMEDIATE');
     const store = new MessageDeviceSourceStore(dbPath);
     try {
-      const single = store.getForMessage('group', '100', '1');
+      const single = await store.getForMessage('group', '100', '1');
       expect(single).toMatchObject({
         fromAppId: 537382819,
         fromInstId: 537382819,
@@ -507,19 +520,19 @@ describe('WeQ 桌面端 SQLite 无损压缩与迁移治理', () => {
         elemTags: [1, 37],
         capturedAt,
       });
-      expect(store.lookupBatch('group', '100', ['1']).get('1')).toMatchObject({
+      expect((await store.lookupBatch('group', '100', ['1'])).get('1')).toMatchObject({
         fromAppId: 537382819,
         liveCluster: 'desktop',
       });
-      expect(store.recentGroupSources('u_peer_1')).toHaveLength(1);
-      expect(store.getCaptureCoverage(capturedAt)).toMatchObject({
+      expect(await store.recentGroupSources('u_peer_1')).toHaveLength(1);
+      expect(await store.getCaptureCoverage(capturedAt)).toMatchObject({
         hasRecords: true,
         earliestAt: capturedAt,
         latestAt: capturedAt,
         prevAt: capturedAt,
         nextAt: capturedAt,
       });
-      expect(store.summarizeByWindow(0, 0)).toEqual([
+      expect(await store.summarizeByWindow(0, 0)).toEqual([
         expect.objectContaining({ fromAppId: 537382819, liveCluster: 'desktop', count: 1 }),
       ]);
       expect(await store.summarizeByWindowAsync(0, 0)).toEqual([
@@ -531,8 +544,8 @@ describe('WeQ 桌面端 SQLite 无损压缩与迁移治理', () => {
     }
 
     // 解锁后下一次读取自动完成迁移并删旧表
-    expect(store.getForMessage('group', '100', '1')?.fromAppId).toBe(537382819);
-    store.dispose();
+    expect((await store.getForMessage('group', '100', '1'))?.fromAppId).toBe(537382819);
+    await store.dispose();
     const check = new DatabaseSync(dbPath);
     expect(
       check.prepare("SELECT 1 FROM sqlite_master WHERE name='message_device_sources'").get(),

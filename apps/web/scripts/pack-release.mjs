@@ -42,6 +42,7 @@ for (const entry of [
   'weq-web.sig',
   'attachWorker.mjs',
   'contactHistoryWorker.mjs',
+  'auxSqliteWorker.mjs',
   'backupProbeWorker.mjs',
   'clientMetadataWorker.mjs',
   'dbDecryptWorker.mjs',

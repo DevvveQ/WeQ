@@ -34,6 +34,8 @@ const EXCLUDE_FROM_EXTERNAL = [
   '@weq/account',
   '@weq/codec',
   '@weq/db',
+  '@weq/db/aux-sqlite',
+  '@weq/db/aux-sqlite-worker',
   '@weq/native',
   '@weq/native/authorization.mjs',
   '@weq/platform',
@@ -145,6 +147,7 @@ export default defineConfig({
             import.meta.dirname,
             '../../packages/service/src/account/contact_history_worker.ts',
           ),
+          auxSqliteWorker: resolve(import.meta.dirname, 'src/main/aux_sqlite_worker.ts'),
           transcribeWorker: resolve(import.meta.dirname, 'src/main/transcribe/worker.ts'),
           // 本地 OCR 推理同样在子进程里跑（onnxruntime 是原生库，见 main/ocr/worker.ts）。
           ocrWorker: resolve(import.meta.dirname, 'src/main/ocr/worker.ts'),
@@ -193,6 +196,7 @@ export default defineConfig({
             chunk.name === 'analysisReportsWorker' ||
             chunk.name === 'annualReportWorker' ||
             chunk.name === 'contactHistoryWorker' ||
+            chunk.name === 'auxSqliteWorker' ||
             chunk.name === 'transcribeWorker' ||
             chunk.name === 'ocrWorker' ||
             chunk.name === 'attachWorker' ||

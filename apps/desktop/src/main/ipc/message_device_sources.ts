@@ -2,7 +2,6 @@ import type { MessageDeviceSourceWire } from '../../shared/message_device_source
 import {
   matchesDeviceSourceIdentity,
   type MessageDeviceSourceIdentity,
-  type MessageDeviceSourceStore,
   type StoredDeviceSourceEntry,
 } from '../message_device_sources';
 
@@ -21,8 +20,18 @@ interface DeviceSourceCarrier {
   sendTime?: string;
 }
 
-export type DeviceSourceLookupStore = Pick<MessageDeviceSourceStore, 'lookupBatch'> &
-  Partial<Pick<MessageDeviceSourceStore, 'lookupBatchEntries'>>;
+export type DeviceSourceLookupStore = {
+  lookupBatch(
+    kind: 'group' | 'c2c',
+    conv: string,
+    seqs: readonly string[],
+  ): Map<string, MessageDeviceSourceWire> | Promise<Map<string, MessageDeviceSourceWire>>;
+  lookupBatchEntries?: (
+    kind: 'group' | 'c2c',
+    conv: string,
+    seqs: readonly string[],
+  ) => Map<string, StoredDeviceSourceEntry> | Promise<Map<string, StoredDeviceSourceEntry>>;
+};
 
 function hasValidUnixSeconds(value: string | undefined): boolean {
   if (!value) return false;
@@ -76,21 +85,21 @@ export function canAttachDeviceSource(
 }
 
 /** 仅在存在实时设备索引文件时批量补全，未开启或未捕获过时直接原样返回。 */
-export function withMessageDeviceSources<T extends DeviceSourceCarrier>(
+export async function withMessageDeviceSources<T extends DeviceSourceCarrier>(
   kind: 'group' | 'c2c',
   conv: string,
   rows: T[],
   store: DeviceSourceLookupStore | undefined,
-): T[] {
+): Promise<T[]> {
   if (!store || !rows.length || !conv) return rows;
   const missingSeqs = rows
     .filter((row) => canAttachDeviceSource(row, kind, conv))
     .map((row) => row.msgSeq!);
   if (!missingSeqs.length) return rows;
   const entries: Map<string, StoredDeviceSourceEntry> = store.lookupBatchEntries
-    ? store.lookupBatchEntries(kind, conv, missingSeqs)
+    ? await store.lookupBatchEntries(kind, conv, missingSeqs)
     : new Map(
-        Array.from(store.lookupBatch(kind, conv, missingSeqs), ([seq, source]) => [
+        Array.from(await store.lookupBatch(kind, conv, missingSeqs), ([seq, source]) => [
           seq,
           { source, ...(source.sentFromWeq ? { isSelf: true } : {}) },
         ]),

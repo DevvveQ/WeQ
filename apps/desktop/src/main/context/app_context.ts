@@ -22,6 +22,7 @@ import { isGroupTempChatType, TipGroupElementType, type BotMessageObservation } 
 import { bundledQqClientBuildCatalog, resolveQqClientBuild } from '@weq/codec/qq-client-builds';
 import { ConfirmedFieldOverlay, type BotMessageEvidenceProvider } from '@weq/service';
 import { preferenceDefaults } from '@weq/service/client-preferences';
+import { getAuxSqliteWorkerClient } from '../aux_sqlite_client';
 import { archiveScheduledExportBatch } from '../task_archive';
 import { extractHostVideoCover } from '../video_cover';
 
@@ -29,10 +30,10 @@ function createBotMessageEvidenceProvider(
   deviceSources: Pick<MessageDeviceSourceStore, 'recentGroupSources'>,
 ): BotMessageEvidenceProvider {
   return {
-    getSenderEvidence(uid: string): BotMessageObservation[] {
-      let recent: ReturnType<MessageDeviceSourceStore['recentGroupSources']>;
+    async getSenderEvidence(uid: string): Promise<BotMessageObservation[]> {
+      let recent: Awaited<ReturnType<MessageDeviceSourceStore['recentGroupSources']>>;
       try {
-        recent = deviceSources.recentGroupSources(uid);
+        recent = await deviceSources.recentGroupSources(uid);
       } catch {
         return [];
       }
@@ -709,9 +710,9 @@ async function recordLiveReaction(
     }
   }
   if (getAppContext().account !== session || getAppContext().services !== services) return;
-  let recorded: ReturnType<ReactionEventStore['record']> = null;
+  let recorded: Awaited<ReturnType<ReactionEventStore['record']>> = null;
   try {
-    recorded = services.reactionEvents.record({
+    recorded = await services.reactionEvents.record({
       groupCode: reaction.groupCode,
       targetSeq: String(reaction.sequence),
       emojiCode: reaction.code,
@@ -726,6 +727,7 @@ async function recordLiveReaction(
     console.warn('[reaction-events] 无法写入表情回应记录', error);
     return;
   }
+  if (getAppContext().account !== session || getAppContext().services !== services) return;
   if (!recorded) return;
   services.interactionBadges.observeReaction({
     groupCode: recorded.groupCode,
@@ -2587,8 +2589,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
     clearClosedAccountMutualMarkCache(closingUin);
     const externalMcpClosed = disposeExternalMcp();
     target.services?.inputStatus.dispose();
-    target.services?.reactionEvents.dispose();
-    target.services?.deviceSources.dispose();
+    const reactionEventsClosed = target.services?.reactionEvents.dispose();
+    const deviceSourcesClosed = target.services?.deviceSources.dispose();
     target.services?.interactionBadges.dispose();
     let roamingClosed: Promise<void> | undefined;
     if (isClear) roamingClosed = target.services?.roamingBackfill.close();
@@ -2606,6 +2608,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       void mcpClosed;
       void externalMcpClosed;
       void favoriteImportClosed;
+      await reactionEventsClosed;
+      await deviceSourcesClosed;
       await agentLabClosed;
       await unreadClosed;
     }
@@ -2643,6 +2647,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         contactsClosed,
         mcpClosed,
         externalMcpClosed,
+        reactionEventsClosed,
+        deviceSourcesClosed,
         roamingClosed,
         favoriteImportClosed,
         agentLabClosed,
@@ -2654,6 +2660,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       if (!waitForPending) closingAccount?.dispose();
       const closed = await closing;
       if (waitForPending) closingAccount?.dispose();
+      await getAuxSqliteWorkerClient()
+        .flush()
+        .catch(() => undefined);
       const failed = closed.find((result) => result.status === 'rejected');
       if (failed?.status === 'rejected') {
         if (waitForPending) throw failed.reason;
@@ -3040,6 +3049,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         )
       : undefined;
     const pendingWeqSends = isLive ? new PendingWeqSendTracker() : undefined;
+    let liveMessageQueue = Promise.resolve();
     const qqClientSync = isLive
       ? new AccountQqSync({
           antiRecall,
@@ -3065,95 +3075,110 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           allowLiveMessage: (row) => !deletedMsgs.isHiddenCached(row),
           onLiveDeviceSources: (sources) => {
             if (target.account !== session) return;
-            target.services?.deviceSources.recordBatch(pendingWeqSends!.enrich(sources));
+            void target.services?.deviceSources
+              .recordBatch(pendingWeqSends!.enrich(sources))
+              .catch(() => undefined);
           },
           onLiveMessages: (messages) => {
-            if (target.account !== session) return;
-            const nowMs = Date.now();
-            const deviceStore = target.services?.deviceSources;
-            for (const row of messages) {
-              if (row.senderUid !== session.selfUid) continue;
-              const pendingMeta = pendingWeqSends!.match(row.kind, row.conv, row.msgRandom, nowMs);
-              if (pendingMeta) {
-                const merged = mergeDeviceSourceWire(row.deviceSource, pendingMeta);
-                if (merged) row.deviceSource = merged;
-                row.sentFromWeq = true;
-                continue;
-              }
-              if (!row.sentFromWeq && deviceStore && row.msgSeq && row.msgSeq !== '0') {
-                const stored = deviceStore.getForMessage(row.kind, row.conv, row.msgSeq, {
-                  msgRandom: row.msgRandom,
-                  isSelf: true,
-                });
-                if (stored) {
-                  const merged = mergeDeviceSourceWire(
-                    row.deviceSource,
-                    toDeviceSourceWire(stored),
+            liveMessageQueue = liveMessageQueue
+              .then(async () => {
+                if (target.account !== session) return;
+                const nowMs = Date.now();
+                const deviceStore = target.services?.deviceSources;
+                for (const row of messages) {
+                  if (row.senderUid !== session.selfUid) continue;
+                  const pendingMeta = pendingWeqSends!.match(
+                    row.kind,
+                    row.conv,
+                    row.msgRandom,
+                    nowMs,
                   );
-                  if (merged) row.deviceSource = merged;
-                  if (stored.sentFromWeq) row.sentFromWeq = true;
+                  if (pendingMeta) {
+                    const merged = mergeDeviceSourceWire(row.deviceSource, pendingMeta);
+                    if (merged) row.deviceSource = merged;
+                    row.sentFromWeq = true;
+                    continue;
+                  }
+                  if (!row.sentFromWeq && deviceStore && row.msgSeq && row.msgSeq !== '0') {
+                    const stored = await deviceStore
+                      .getForMessage(row.kind, row.conv, row.msgSeq, {
+                        msgRandom: row.msgRandom,
+                        isSelf: true,
+                      })
+                      .catch(() => null);
+                    if (target.account !== session) return;
+                    if (stored) {
+                      const merged = mergeDeviceSourceWire(
+                        row.deviceSource,
+                        toDeviceSourceWire(stored),
+                      );
+                      if (merged) row.deviceSource = merged;
+                      if (stored.sentFromWeq) row.sentFromWeq = true;
+                    }
+                  }
                 }
-              }
-            }
-            const incoming = messages.filter((row) => row.senderUid !== session.selfUid);
-            const statistics = overviewStatistics();
-            if (statistics) {
-              const self = { uid: session.selfUid, uin: session.context.uin };
-              const at = Date.now();
-              for (const row of incoming) statistics.receive(exportConfigId, self, row, at);
-            }
-            state.groupKeyword?.observeLiveText(incoming);
-            const byConversation = new Map<string, LiveMessage[]>();
-            for (const row of messages) {
-              const key = `${row.kind}:${row.conv}`;
-              const rows = byConversation.get(key);
-              if (rows) rows.push(row);
-              else byConversation.set(key, [row]);
-            }
-            const liveMessageAt = Date.now();
-            for (const rows of byConversation.values()) {
-              const { kind, conv, livePeer } = rows[rows.length - 1]!;
-              const incomingRows = rows.filter((row) => row.senderUid !== session.selfUid);
-              if (kind === 'c2c' && incomingRows.length) {
-                for (const row of incomingRows) {
-                  const sendTimeSec = Number(row.sendTime);
-                  target.services?.inputStatus.observeIncomingMessage(conv, liveMessageAt, {
-                    sendTimeMs:
-                      Number.isFinite(sendTimeSec) && sendTimeSec > 0
-                        ? sendTimeSec >= 1e12
-                          ? Math.floor(sendTimeSec)
-                          : Math.floor(sendTimeSec * 1000)
-                        : undefined,
-                    msgRandom: row.msgRandom,
-                  });
+                if (target.account !== session) return;
+                const incoming = messages.filter((row) => row.senderUid !== session.selfUid);
+                const statistics = overviewStatistics();
+                if (statistics) {
+                  const self = { uid: session.selfUid, uin: session.context.uin };
+                  const at = Date.now();
+                  for (const row of incoming) statistics.receive(exportConfigId, self, row, at);
                 }
-                tryGetHost()?.dismissSystemNotification?.(
-                  inputNotificationKey(exportConfigId, conv),
-                );
-              }
-              target.services?.unreadInfo.observeLiveUnread(
-                { chatType: kind === 'group' ? 2 : 1, uid: conv },
-                incomingRows.map((row) => row.msgSeq),
-              );
-              dbEventBus.emit('roaming', {
-                session,
-                kind,
-                conv,
-                messages: rows.map(({ livePeer: _livePeer, ...row }) => row),
-                live: true,
-                livePeer,
-              } satisfies RoamingCacheChange);
-            }
-            if (incoming.length && dbEventBus.listenerCount('live-message-notice')) {
-              dbEventBus.emit('live-message-notice', {
-                session,
-                observedAt: Date.now(),
-                messages: incoming.map((row) => ({
-                  row,
-                  groupKeyword: state.groupKeyword?.matchObservedLiveText(row),
-                })),
-              } satisfies LiveMessageNoticeBatch);
-            }
+                state.groupKeyword?.observeLiveText(incoming);
+                const byConversation = new Map<string, LiveMessage[]>();
+                for (const row of messages) {
+                  const key = `${row.kind}:${row.conv}`;
+                  const rows = byConversation.get(key);
+                  if (rows) rows.push(row);
+                  else byConversation.set(key, [row]);
+                }
+                const liveMessageAt = Date.now();
+                for (const rows of byConversation.values()) {
+                  const { kind, conv, livePeer } = rows[rows.length - 1]!;
+                  const incomingRows = rows.filter((row) => row.senderUid !== session.selfUid);
+                  if (kind === 'c2c' && incomingRows.length) {
+                    for (const row of incomingRows) {
+                      const sendTimeSec = Number(row.sendTime);
+                      target.services?.inputStatus.observeIncomingMessage(conv, liveMessageAt, {
+                        sendTimeMs:
+                          Number.isFinite(sendTimeSec) && sendTimeSec > 0
+                            ? sendTimeSec >= 1e12
+                              ? Math.floor(sendTimeSec)
+                              : Math.floor(sendTimeSec * 1000)
+                            : undefined,
+                        msgRandom: row.msgRandom,
+                      });
+                    }
+                    tryGetHost()?.dismissSystemNotification?.(
+                      inputNotificationKey(exportConfigId, conv),
+                    );
+                  }
+                  target.services?.unreadInfo.observeLiveUnread(
+                    { chatType: kind === 'group' ? 2 : 1, uid: conv },
+                    incomingRows.map((row) => row.msgSeq),
+                  );
+                  dbEventBus.emit('roaming', {
+                    session,
+                    kind,
+                    conv,
+                    messages: rows.map(({ livePeer: _livePeer, ...row }) => row),
+                    live: true,
+                    livePeer,
+                  } satisfies RoamingCacheChange);
+                }
+                if (incoming.length && dbEventBus.listenerCount('live-message-notice')) {
+                  dbEventBus.emit('live-message-notice', {
+                    session,
+                    observedAt: Date.now(),
+                    messages: incoming.map((row) => ({
+                      row,
+                      groupKeyword: state.groupKeyword?.matchObservedLiveText(row),
+                    })),
+                  } satisfies LiveMessageNoticeBatch);
+                }
+              })
+              .catch(() => undefined);
           },
           onLiveUpdates: ({ reads, groups, joins, reactions, interactions, business }) => {
             if (target.account !== session) return;
@@ -3949,22 +3974,24 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               const sendTimeSec = Number(message.sendTime);
               const hostPlatform = nodeHostPlatform();
               const sendOrigin = currentSendOrigin();
-              target.services?.deviceSources.recordBatch([
-                {
-                  kind: message.kind,
-                  conv: message.conv,
-                  msgSeq: message.msgSeq,
-                  msgRandom: message.msgRandom,
-                  isSelf: true,
-                  sentFromWeq: true,
-                  ...(hostPlatform ? { hostPlatform } : {}),
-                  ...(sendOrigin ? { sendOrigin } : {}),
-                  capturedAt:
-                    Number.isFinite(sendTimeSec) && sendTimeSec > 0
-                      ? sendTimeSec * 1000
-                      : Date.now(),
-                },
-              ]);
+              void target.services?.deviceSources
+                .recordBatch([
+                  {
+                    kind: message.kind,
+                    conv: message.conv,
+                    msgSeq: message.msgSeq,
+                    msgRandom: message.msgRandom,
+                    isSelf: true,
+                    sentFromWeq: true,
+                    ...(hostPlatform ? { hostPlatform } : {}),
+                    ...(sendOrigin ? { sendOrigin } : {}),
+                    capturedAt:
+                      Number.isFinite(sendTimeSec) && sendTimeSec > 0
+                        ? sendTimeSec * 1000
+                        : Date.now(),
+                  },
+                ])
+                .catch(() => undefined);
             }
           } catch {
             // 来源索引为辅助元数据，写入失败不影响发消息主流程。
@@ -4062,19 +4089,21 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             attempt.finish(confirmed?.random);
             if (!confirmed || target.account !== session) return;
             try {
-              target.services?.deviceSources.recordBatch([
-                {
-                  kind,
-                  conv,
-                  msgSeq: String(confirmed.seq),
-                  msgRandom: String(confirmed.random),
-                  isSelf: true,
-                  sentFromWeq: true,
-                  ...(hostPlatform ? { hostPlatform } : {}),
-                  ...(sendOrigin ? { sendOrigin } : {}),
-                  capturedAt: confirmed.timestamp > 0 ? confirmed.timestamp * 1000 : Date.now(),
-                },
-              ]);
+              void target.services?.deviceSources
+                .recordBatch([
+                  {
+                    kind,
+                    conv,
+                    msgSeq: String(confirmed.seq),
+                    msgRandom: String(confirmed.random),
+                    isSelf: true,
+                    sentFromWeq: true,
+                    ...(hostPlatform ? { hostPlatform } : {}),
+                    ...(sendOrigin ? { sendOrigin } : {}),
+                    capturedAt: confirmed.timestamp > 0 ? confirmed.timestamp * 1000 : Date.now(),
+                  },
+                ])
+                .catch(() => undefined);
             } catch {
               // 来源索引为辅助元数据，写入失败不影响发消息主流程。
             }
