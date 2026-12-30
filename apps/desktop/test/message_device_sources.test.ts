@@ -585,8 +585,14 @@ describe('resolveDeviceSourcePresentation', () => {
       versionLabel: '3.2.35–3.2.36',
       matchKind: 'inferred',
     });
+    const tailCatalog = {
+      ...bundledQqClientBuildCatalog,
+      entries: Object.fromEntries(
+        Object.entries(bundledQqClientBuildCatalog.entries).filter(([k]) => Number(k) <= 537414142),
+      ),
+    };
     expect(
-      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537414142 }),
+      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537414142 }, tailCatalog),
     ).toMatchObject({
       iconKind: 'linux',
       menuLabel: 'Linux',
