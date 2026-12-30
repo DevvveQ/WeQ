@@ -729,17 +729,17 @@ jobs:
             --version "$WEQ_PACKAGE_VERSION" \
             --source-commit "${{ env.SOURCE_COMMIT }}"
 
+      - name: Verify packaged database maintenance (signed app, before publish)
+        run: |
+          resources="${{ steps.mac_app.outputs.path }}/Contents/Resources"
+          test -d "$resources"
+          node scripts/verify-native-maintenance.mjs "$resources/out/main" "$resources/native"
+
       - name: Package desktop (publish draft on tag only) (x64)
         run: pnpm --filter @weq/desktop exec electron-builder --mac --x64 --prepackaged "${{ steps.mac_app.outputs.path }}" --publish ${{ github.event_name == 'push' && 'always' || 'never' }}
         env:
           GH_TOKEN: ${{ github.event_name == 'push' && secrets.GITHUB_TOKEN || '' }}
           DEBUG: electron-builder
-
-      - name: Verify packaged database maintenance
-        run: |
-          resources=$(find "apps/desktop/release/${WEQ_PACKAGE_VERSION}" -path '*/weQ.app/Contents/Resources' -type d -print -quit)
-          test -n "$resources"
-          node scripts/verify-native-maintenance.mjs "$resources/out/main" "$resources/native"
 
       - name: Verify signed ZIP (x64)
         run: node scripts/verify-macos-signing.mjs "apps/desktop/release/${WEQ_PACKAGE_VERSION}/weQ-${WEQ_PACKAGE_VERSION}-mac-x64.zip"
@@ -922,17 +922,17 @@ jobs:
             --version "$WEQ_PACKAGE_VERSION" \
             --source-commit "${{ env.SOURCE_COMMIT }}"
 
+      - name: Verify packaged database maintenance (signed app, before publish)
+        run: |
+          resources="${{ steps.mac_app.outputs.path }}/Contents/Resources"
+          test -d "$resources"
+          node scripts/verify-native-maintenance.mjs "$resources/out/main" "$resources/native"
+
       - name: Package desktop (publish draft on tag only) (arm64)
         run: pnpm --filter @weq/desktop exec electron-builder --mac --arm64 --prepackaged "${{ steps.mac_app.outputs.path }}" --publish ${{ github.event_name == 'push' && 'always' || 'never' }}
         env:
           GH_TOKEN: ${{ github.event_name == 'push' && secrets.GITHUB_TOKEN || '' }}
           DEBUG: electron-builder
-
-      - name: Verify packaged database maintenance
-        run: |
-          resources=$(find "apps/desktop/release/${WEQ_PACKAGE_VERSION}" -path '*/weQ.app/Contents/Resources' -type d -print -quit)
-          test -n "$resources"
-          node scripts/verify-native-maintenance.mjs "$resources/out/main" "$resources/native"
 
       - name: Verify signed ZIP (arm64)
         run: node scripts/verify-macos-signing.mjs "apps/desktop/release/${WEQ_PACKAGE_VERSION}/weQ-${WEQ_PACKAGE_VERSION}-mac-arm64.zip"
