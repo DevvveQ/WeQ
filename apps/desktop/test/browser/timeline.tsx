@@ -379,6 +379,7 @@ function Fixture() {
     setCount: (count: number) =>
       setMessages(Array.from({ length: count }, (_, i) => message(i + 1001))),
     jump: (id: string) => revealTimelineMessage(scroll(), id, true),
+    bottom: () => timelineViewport(scroll())?.bottom(),
     requestJump: (messageId: string) => setJumpRequest({ messageId, revision: Date.now() }),
     capture: () => captureReadingPosition(scroll()),
     restore: (position: Parameters<typeof restoreReadingPosition>[1], ease = false) =>

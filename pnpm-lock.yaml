@@ -182,7 +182,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  '@tanstack/virtual-core@3.19.7': be8612f92cc0eacaeaabde2068083dbfd8702ed0eaa1c6eba3b68b99c64bdd0a
+  '@tanstack/virtual-core@3.19.7': 08c4fb4d799dcfb74bcb27814ab387191f72d2806c3fd72d8479c3d1d21ab947
   electron-vite@6.0.0: bdbef2491f3a7222468b97d4fc4f046dd333d820b6563de80c5fa0b5c2cb1b4a
   zod@4.6.7: 326b960d9f2913236c8f0e90dcce95eebb4057f7c16cd8f054193ae35227c0f9
 
@@ -6195,11 +6195,11 @@ snapshots:
 
   '@tanstack/react-virtual@3.14.22(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@tanstack/virtual-core': 3.19.7(patch_hash=be8612f92cc0eacaeaabde2068083dbfd8702ed0eaa1c6eba3b68b99c64bdd0a)
+      '@tanstack/virtual-core': 3.19.7(patch_hash=08c4fb4d799dcfb74bcb27814ab387191f72d2806c3fd72d8479c3d1d21ab947)
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
-  '@tanstack/virtual-core@3.19.7(patch_hash=be8612f92cc0eacaeaabde2068083dbfd8702ed0eaa1c6eba3b68b99c64bdd0a)': {}
+  '@tanstack/virtual-core@3.19.7(patch_hash=08c4fb4d799dcfb74bcb27814ab387191f72d2806c3fd72d8479c3d1d21ab947)': {}
 
   '@trpc/client@10.45.4(@trpc/server@10.45.4)':
     dependencies:

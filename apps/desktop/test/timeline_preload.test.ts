@@ -1,8 +1,11 @@
 import { expect, it } from 'vitest';
 import {
+  estimateTimelineCharsPerLine,
+  estimateTimelineRowHeight,
   retainTimelineBuffer,
   timelineViewportRange,
 } from '../src/renderer/src/lib/timelinePreload';
+import type { Message } from '../src/renderer/src/im-template/template/types';
 
 it('未测短气泡按当前实测行高预挂载，不把两屏误算成半屏', () => {
   const rows = timelineViewportRange(
@@ -80,4 +83,24 @@ it('离屏复用受两侧合计行数与剩余预热预算限制，大图放不�
     () => 1,
   );
   expect(full.size).toBe(near.length + 32);
+});
+
+it('估算行高区分移动端窄屏宽度与显式换行，避免未测旧消息系统性偏矮', () => {
+  const sample = (body: string): Message => ({
+    id: 'm1',
+    conversationId: 'c1',
+    senderId: 'u1',
+    body,
+    createdAt: '2026-12-30T00:00:00.000Z',
+  });
+  expect(estimateTimelineCharsPerLine(390)).toBeLessThan(20);
+  expect(estimateTimelineCharsPerLine(1200)).toBe(36);
+  const longChinese = '这是一段在手机窄屏气泡中必然折成多行的中文消息内容。'.repeat(3);
+  const narrowHeight = estimateTimelineRowHeight(sample(longChinese), { viewportWidth: 390 });
+  const desktopHeight = estimateTimelineRowHeight(sample(longChinese), { viewportWidth: 1200 });
+  expect(narrowHeight).toBeGreaterThan(desktopHeight);
+  const multiline = sample('第一行\n第二行\n第三行\n第四行\n第五行');
+  expect(estimateTimelineRowHeight(multiline, { viewportWidth: 1200 })).toBeGreaterThanOrEqual(
+    28 + 20 * 5,
+  );
 });

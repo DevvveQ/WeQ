@@ -1,6 +1,6 @@
 import { act, createElement, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Virtualizer } from '@tanstack/react-virtual';
+import { Virtualizer, _resetIOSDetectionForTests } from '@tanstack/react-virtual';
 import { expect, it, vi } from 'vitest';
 import { useVirtualTimeline } from '../src/renderer/src/hooks/useVirtualTimeline';
 
@@ -175,5 +175,195 @@ it('时间线使用现成行高，不重复读取布局，隐藏时仍保留已�
     host.remove();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  }
+});
+
+it('iOS 惯性中卡帧超过 150ms 不提前冲刷 _holdOffset，惯性停稳后才落写', () => {
+  vi.useFakeTimers();
+  const originalUA = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
+  Object.defineProperty(navigator, 'userAgent', {
+    configurable: true,
+    value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 WeQRemote',
+  });
+  _resetIOSDetectionForTests();
+  try {
+    const scrollEl = document.createElement('div');
+    let scrollTop = 200;
+    let scrollHeight = 2000;
+    Object.defineProperties(scrollEl, {
+      scrollTop: {
+        get: () => scrollTop,
+        set: (value: number) => {
+          scrollTop = value;
+        },
+        configurable: true,
+      },
+      scrollHeight: { get: () => scrollHeight, configurable: true },
+      clientHeight: { get: () => 400, configurable: true },
+      clientWidth: { get: () => 390, configurable: true },
+    });
+    const writes: number[] = [];
+    let keys = Array.from({ length: 40 }, (_, i) => `m-${i + 20}`);
+    const makeOptions = () => ({
+      count: keys.length,
+      getItemKey: (i: number) => keys[i]!,
+      estimateSize: () => 50,
+      anchorTo: 'end' as const,
+      getScrollElement: () => scrollEl,
+      scrollToFn: (offset: number, opts: { adjustments?: number }) => {
+        const next = offset + (opts.adjustments ?? 0);
+        writes.push(next);
+        scrollTop = next;
+      },
+      observeElementRect: (
+        _instance: unknown,
+        cb: (rect: { width: number; height: number }) => void,
+      ) => {
+        cb({ width: 390, height: 400 });
+        return () => {};
+      },
+      observeElementOffset: (
+        _instance: unknown,
+        cb: (offset: number, scrolling: boolean) => void,
+      ) => {
+        const onScroll = () => cb(scrollTop, true);
+        scrollEl.addEventListener('scroll', onScroll);
+        return () => scrollEl.removeEventListener('scroll', onScroll);
+      },
+      onChange: (instance: Virtualizer<HTMLElement, HTMLElement>) => {
+        scrollHeight = instance.getTotalSize();
+      },
+    });
+    const virtualizer = new Virtualizer<HTMLElement, HTMLElement>(makeOptions());
+    const unmount = virtualizer._didMount();
+    virtualizer._willUpdate();
+    writes.length = 0;
+
+    // 模拟一次拖拽松手进入惯性
+    scrollEl.dispatchEvent(new Event('touchstart'));
+    scrollTop = 150;
+    scrollEl.dispatchEvent(new Event('scroll'));
+    scrollEl.dispatchEvent(new Event('touchend'));
+
+    // 惯性中前置插入 20 条旧消息（估算总高 +1000px），应暂存入 _holdOffset 而非直接写 scrollTop
+    keys = [...Array.from({ length: 20 }, (_, i) => `m-${i}`), ...keys];
+    virtualizer.setOptions(makeOptions());
+    virtualizer._willUpdate();
+    expect(virtualizer.getHoldOffset()).toBe(1000);
+    expect(writes).toEqual([]);
+
+    // 模拟主线程卡顿超过 150ms 未收到 scroll 事件，但原生惯性仍在把 scrollTop 往上带
+    scrollTop = 90;
+    vi.advanceTimersByTime(150);
+    expect(virtualizer.getHoldOffset()).toBe(1000);
+    expect(writes).toEqual([]);
+
+    // 惯性彻底停稳后（再过 150ms 位置不再变化），才冲刷 _holdOffset，且写入漂移后的精确位置 90 + 1000 = 1090
+    vi.advanceTimersByTime(150);
+    expect(virtualizer.getHoldOffset()).toBe(0);
+    expect(writes.at(-1)).toBe(1090);
+    unmount();
+  } finally {
+    if (originalUA) Object.defineProperty(navigator, 'userAgent', originalUA);
+    _resetIOSDetectionForTests();
+    vi.useRealTimers();
+  }
+});
+
+it('iOS 惯性或越界回弹期间调用 scrollToEnd 会先刹停惯性、清回弹、冲刷 _holdOffset 再落到底部', () => {
+  vi.useFakeTimers({
+    toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'],
+  });
+  const originalUA = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
+  Object.defineProperty(navigator, 'userAgent', {
+    configurable: true,
+    value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 WeQRemote',
+  });
+  _resetIOSDetectionForTests();
+  try {
+    const scrollEl = document.createElement('div');
+    let scrollTop = 100;
+    let scrollHeight = 2000;
+    Object.defineProperties(scrollEl, {
+      scrollTop: {
+        get: () => scrollTop,
+        set: (value: number) => {
+          scrollTop = value;
+        },
+        configurable: true,
+      },
+      scrollHeight: { get: () => scrollHeight, configurable: true },
+      clientHeight: { get: () => 400, configurable: true },
+      clientWidth: { get: () => 390, configurable: true },
+    });
+    const writes: number[] = [];
+    let keys = Array.from({ length: 40 }, (_, i) => `m-${i + 20}`);
+    const makeOptions = () => ({
+      count: keys.length,
+      getItemKey: (i: number) => keys[i]!,
+      estimateSize: () => 50,
+      anchorTo: 'end' as const,
+      getScrollElement: () => scrollEl,
+      scrollToFn: (offset: number, opts: { adjustments?: number }) => {
+        const next = offset + (opts.adjustments ?? 0);
+        writes.push(next);
+        scrollTop = next;
+      },
+      observeElementRect: (
+        _instance: unknown,
+        cb: (rect: { width: number; height: number }) => void,
+      ) => {
+        cb({ width: 390, height: 400 });
+        return () => {};
+      },
+      observeElementOffset: (
+        _instance: unknown,
+        cb: (offset: number, scrolling: boolean) => void,
+      ) => {
+        const onScroll = () => cb(scrollTop, true);
+        scrollEl.addEventListener('scroll', onScroll);
+        return () => scrollEl.removeEventListener('scroll', onScroll);
+      },
+      onChange: (instance: Virtualizer<HTMLElement, HTMLElement>) => {
+        scrollHeight = instance.getTotalSize();
+      },
+    });
+    const virtualizer = new Virtualizer<HTMLElement, HTMLElement>(makeOptions());
+    const unmount = virtualizer._didMount();
+    virtualizer._willUpdate();
+    writes.length = 0;
+
+    // 拖到顶部进入越界回弹后松手，同时补入 20 条旧消息产生 _holdOffset=1000
+    scrollEl.dispatchEvent(new Event('touchstart'));
+    scrollTop = -24;
+    scrollEl.dispatchEvent(new Event('scroll'));
+    scrollEl.dispatchEvent(new Event('touchend'));
+    keys = [...Array.from({ length: 20 }, (_, i) => `m-${i}`), ...keys];
+    virtualizer.setOptions(makeOptions());
+    virtualizer._willUpdate();
+    expect(virtualizer.getHoldOffset()).toBe(1000);
+
+    // 接近 150ms 尾部边界时点回到底部：150ms 计时器触发时 _momentumStop 尚未完成，不能抢跑关闭惯性尾
+    vi.advanceTimersByTime(140);
+    virtualizer.scrollToEnd({ behavior: 'auto' });
+    expect(virtualizer.getScrollPhase()).toBe('queued');
+    expect(scrollEl.style.getPropertyValue('overflow-y')).toBe('hidden');
+    // 10ms 后 150ms 尾部计时器到期，此时仍应保持 queued 与 overflow-y: hidden 等待两帧杀停
+    vi.advanceTimersByTime(12);
+    expect(virtualizer.getScrollPhase()).toBe('queued');
+    expect(scrollEl.style.getPropertyValue('overflow-y')).toBe('hidden');
+    // WebKit 在 overflow-y:hidden 时把越界 scrollTop 夹回 0，两帧后正式落到底部
+    scrollTop = 0;
+    vi.advanceTimersByTime(32);
+    expect(scrollEl.style.getPropertyValue('overflow-y')).toBe('');
+    expect(virtualizer.getHoldOffset()).toBe(0);
+    expect(virtualizer.getScrollPhase()).toBe('instant');
+    // 最终写入的是冲刷 _holdOffset 后完整高度的底部（3000 - 400 = 2600）
+    expect(writes.at(-1)).toBe(2600);
+    unmount();
+  } finally {
+    if (originalUA) Object.defineProperty(navigator, 'userAgent', originalUA);
+    _resetIOSDetectionForTests();
+    vi.useRealTimers();
   }
 });

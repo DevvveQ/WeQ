@@ -11,9 +11,39 @@ import {
 const MAX_PRELOAD_ROWS = 48;
 const MAX_RETAINED_ROWS = 32;
 
+export function estimateTimelineCharsPerLine(viewportWidth?: number): number {
+  if (!viewportWidth || viewportWidth <= 0) return 36;
+  // 气泡文本可用宽度需扣除滚动区左右内边距、头像列与气泡内边距；窄屏按单行约 14.5px CJK 字符宽折算。
+  const bubbleTextWidth = Math.max(150, Math.min(540, viewportWidth * 0.68 - 48));
+  return Math.max(10, Math.min(36, Math.floor(bubbleTextWidth / 14.5)));
+}
+
+function estimateTextLineCount(body: string, charsPerLine: number): number {
+  if (!body) return 1;
+  const limit = Math.max(1, charsPerLine);
+  let lines = 1;
+  let units = 0;
+  for (let i = 0; i < body.length; i++) {
+    const code = body.charCodeAt(i);
+    if (code === 10) {
+      lines++;
+      units = 0;
+      continue;
+    }
+    if (code === 13 || (code >= 0xdc00 && code <= 0xdfff)) continue;
+    const width = code <= 0x7f ? 0.55 : 1;
+    units += width;
+    if (units > limit) {
+      lines++;
+      units = width;
+    }
+  }
+  return lines;
+}
+
 export function estimateTimelineRowHeight(
   message: Message | undefined,
-  options?: { multiImageLayout?: MultiImageLayout },
+  options?: { multiImageLayout?: MultiImageLayout; viewportWidth?: number; charsPerLine?: number },
 ): number {
   if (!message) return 96;
   let elementsHeight = 0;
@@ -46,7 +76,9 @@ export function estimateTimelineRowHeight(
         break;
     }
   }
-  const textHeight = 20 * Math.max(1, Math.ceil(message.body.length / 36));
+  const charsPerLine =
+    options?.charsPerLine ?? estimateTimelineCharsPerLine(options?.viewportWidth);
+  const textHeight = 20 * estimateTextLineCount(message.body, charsPerLine);
   return Math.min(800, 28 + Math.max(textHeight, elementsHeight));
 }
 

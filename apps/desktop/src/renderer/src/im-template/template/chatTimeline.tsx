@@ -12,9 +12,10 @@ import {
 } from 'react';
 import { normalizeChatMessagePrewarmMiB } from '@weq/service/chat-message-prewarm';
 import { useVirtualTimeline } from '../../hooks/useVirtualTimeline';
+import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 import { useChatImagePredownload } from '../../hooks/useChatImagePredownload';
 import { usePreferenceValue } from '../../lib/clientPreferences';
-import { estimateTimelineRowHeight } from '../../lib/timelinePreload';
+import { estimateTimelineCharsPerLine, estimateTimelineRowHeight } from '../../lib/timelinePreload';
 import { estimateTimelinePrewarmBytes } from '../../lib/timelinePrewarm';
 import { IS_ELECTRON } from '../../lib/target.shared';
 import { deletionIdentity } from '../../lib/messageDeletion';
@@ -810,6 +811,16 @@ function ChatTimelineContent({
     },
     [displayRows, groupPositions, messages.length],
   );
+  const mobileWeb = useMobileWebLayout();
+  // 首帧按当前布局直接定估算行宽：单栏移动端取实际视口宽度，桌面宽窗保持 36 字默认估算，
+  // 避免首帧后二次重扫 O(N) 消息且虚拟列表 measurementsCache 不会因 estimateSize 变化失效。
+  const estimatedCharsPerLine = useMemo(() => {
+    if (!mobileWeb) return 36;
+    const width =
+      scrollRef.current?.clientWidth ||
+      (typeof window !== 'undefined' ? window.innerWidth : undefined);
+    return estimateTimelineCharsPerLine(width);
+  }, [mobileWeb, scope, scrollRef]);
   const estimatedHeights = useMemo(
     () =>
       displayRows
@@ -819,15 +830,20 @@ function ChatTimelineContent({
                   ? row.message.emptyKind === 'syncPlaceholder'
                     ? 26
                     : 30
-                  : estimateTimelineRowHeight(row.message, { multiImageLayout })) +
-                rowSpacing(index)
+                  : estimateTimelineRowHeight(row.message, {
+                      multiImageLayout,
+                      charsPerLine: estimatedCharsPerLine,
+                    })) + rowSpacing(index)
               : (row.kind === 'fold-collapsed' ? 36 : 28) + rowSpacing(index),
           )
         : messages.map(
             (message, index) =>
-              estimateTimelineRowHeight(message, { multiImageLayout }) + rowSpacing(index),
+              estimateTimelineRowHeight(message, {
+                multiImageLayout,
+                charsPerLine: estimatedCharsPerLine,
+              }) + rowSpacing(index),
           ),
-    [displayRows, messages, multiImageLayout, rowSpacing],
+    [displayRows, messages, multiImageLayout, estimatedCharsPerLine, rowSpacing],
   );
   const estimateSize = useCallback(
     (index: number) => estimatedHeights[index] ?? 96,
@@ -962,9 +978,7 @@ function ChatTimelineContent({
         const virtualizer = timeline.virtualizer;
         const cache = virtualizer.measurementsCache;
         const scrollMargin = virtualizer.options.scrollMargin;
-        const firstItem = virtualizer.getVirtualItems()[0];
-        const firstOrigin = firstItem ? cache[firstItem.index] : undefined;
-        const holdOffset = firstItem && firstOrigin ? firstOrigin.start - firstItem.start : 0;
+        const holdOffset = virtualizer.getHoldOffset();
         const elementsCache = virtualizer.elementsCache;
         for (const span of visibleSpans) {
           const firstKey = keys[span.firstRowIndex];

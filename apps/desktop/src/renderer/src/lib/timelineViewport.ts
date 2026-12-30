@@ -21,6 +21,8 @@ export interface TimelineViewport {
   distanceFromStart?(): number;
   olderLookaheadPx?(): number;
   isUserScrolling?(): boolean;
+  isProgrammaticScroll?(): boolean;
+  isScrollingToBottom?(): boolean;
   measureRows?(rows: Iterable<HTMLDivElement>, anchor?: HTMLDivElement | null): void;
   cancelScroll?(): void;
   capture?(): ConversationReadingPosition | undefined;
@@ -37,7 +39,7 @@ export interface TimelineViewport {
   restore(position: ConversationReadingPosition, options?: ReadingRestoreOptions): boolean;
   geometry(): TimelineGeometry[];
   offset(id: string): number | undefined;
-  bottom(): void;
+  bottom(onCancelled?: () => void): void;
 }
 
 const viewports = new WeakMap<HTMLElement, TimelineViewport>();

@@ -129,11 +129,12 @@ export function useVirtualTimeline({
     const report = (offset: number, scrolling: boolean) => {
       if (!activeRef.current) return;
       const previous = instance.scrollOffset;
-      if (scrolling && previous !== null && offset !== previous) {
+      const layoutOffset = offset + instance.getHoldOffset();
+      if (scrolling && previous !== null && layoutOffset !== previous) {
         const now = performance.now();
-        motion.current.direction = offset < previous ? -1 : 1;
+        motion.current.direction = layoutOffset < previous ? -1 : 1;
         motion.current.velocity =
-          Math.abs(offset - previous) / Math.max(8, Math.min(64, now - motion.current.at));
+          Math.abs(layoutOffset - previous) / Math.max(8, Math.min(64, now - motion.current.at));
         motion.current.at = now;
       }
       if (!scrolling && !touching.current) touchMomentum.current = false;
@@ -322,9 +323,7 @@ export function useVirtualTimeline({
     useAnimationFrameWithResizeObserver: mobileWeb,
     onChange: (instance, sync) => {
       if (enabled) {
-        const firstItem = instance.getVirtualItems()[0];
-        const origin = firstItem ? instance.measurementsCache[firstItem.index] : undefined;
-        const holdOffset = firstItem && origin ? origin.start - firstItem.start : 0;
+        const holdOffset = instance.getHoldOffset();
         if (
           instance.measurementsCache !== lastMeasurementsRef.current ||
           holdOffset !== lastHoldOffsetRef.current
@@ -488,6 +487,8 @@ export function useVirtualTimeline({
   const scrollRevision = useRef(0);
   const frame = useRef<number | undefined>(undefined);
   const pendingLocation = useRef<TimelineLocationSettled | undefined>(undefined);
+  const pendingBottomCancel = useRef<(() => void) | undefined>(undefined);
+  const scrollingToBottom = useRef(false);
   const settleLocation = useCallback((result: TimelineLocationResult) => {
     const settled = pendingLocation.current;
     pendingLocation.current = undefined;
@@ -515,9 +516,13 @@ export function useVirtualTimeline({
     let lastInputAt = -Infinity;
     const cancel = () => {
       command.current++;
+      scrollingToBottom.current = false;
       context.current.virtualizer.cancelScroll();
       if (frame.current !== undefined) cancelAnimationFrame(frame.current);
       frame.current = undefined;
+      const onBottomCancel = pendingBottomCancel.current;
+      pendingBottomCancel.current = undefined;
+      onBottomCancel?.();
       settleLocation('cancelled');
     };
     const stopScroll = () => {
@@ -554,6 +559,21 @@ export function useVirtualTimeline({
     scroll.addEventListener('touchcancel', touchEnd, touchOptions);
     scroll.addEventListener('pointerdown', pointerDown, { passive: true });
     scroll.addEventListener('keydown', keys);
+    const measureMountedRows = (
+      virtualizer: Virtualizer<HTMLDivElement, HTMLDivElement>,
+      onlyUnmeasured = false,
+    ) => {
+      const sizes: [number, number][] = [];
+      for (const [id, element] of virtualizer.elementsCache) {
+        if (!element.isConnected) continue;
+        if (onlyUnmeasured && virtualizer.itemSizeCache.has(id)) continue;
+        const index = virtualizer.indexFromElement(element);
+        if (index < 0 || index >= virtualizer.options.count) continue;
+        const height = virtualizer.options.measureElement(element, undefined, virtualizer);
+        if (height > 0) sizes.push([index, height]);
+      }
+      if (sizes.length) virtualizer.resizeItems(sizes);
+    };
     const position = (
       id: string,
       align: 'start' | 'center' | 'end',
@@ -580,6 +600,7 @@ export function useVirtualTimeline({
         const rect = mounted.getBoundingClientRect();
         const bounds = scroll.getBoundingClientRect();
         const start = scroll.scrollTop;
+        const holdOffset = current.windowed ? current.virtualizer.getHoldOffset() : 0;
         const delta = saved.alignToEnd
           ? rect.bottom - bounds.top - scroll.clientHeight + (saved.bottomInset ?? 0)
           : rect.top - bounds.top - (saved.offset ?? 0);
@@ -592,6 +613,7 @@ export function useVirtualTimeline({
         cancel();
         if (
           ease &&
+          holdOffset === 0 &&
           distance >= 12 &&
           distance <= 72 &&
           rect.bottom > bounds.top &&
@@ -614,29 +636,84 @@ export function useVirtualTimeline({
           };
           frame.current = requestAnimationFrame(step);
         } else if (current.windowed) {
-          current.virtualizer.scrollToOffset(destination, { behavior: 'auto' });
+          // scrollToOffset 接受 layout 坐标，需补回 _holdOffset 避免二次扣除导致大幅跳飞。
+          current.virtualizer.scrollToOffset(Math.max(0, start + delta + holdOffset), {
+            behavior: 'auto',
+          });
         } else {
           scroll.scrollTop = destination;
         }
         return true;
       }
       cancel();
+      const hadMomentum = touchMomentum.current;
+      touchMomentum.current = false;
       if (!current.windowed) {
         const line = messageElement(scroll, id);
         if (!line) return false;
-        line.scrollIntoView({ block: align });
-        if (focus) line.focus({ preventScroll: true });
-        if (flash) {
-          line.classList.add('weq-reply-target-flash');
-          setTimeout(() => line.classList.remove('weq-reply-target-flash'), 1600);
+        const finishNonWindowed = () => {
+          if (focus) line.focus({ preventScroll: true });
+          if (flash) {
+            line.classList.add('weq-reply-target-flash');
+            setTimeout(() => line.classList.remove('weq-reply-target-flash'), 1600);
+          }
+          settleLocation('positioned');
+        };
+        pendingLocation.current = onSettled;
+        if (hadMomentum) {
+          const rect = line.getBoundingClientRect(),
+            bounds = scroll.getBoundingClientRect();
+          const delta =
+            align === 'center'
+              ? (rect.top + rect.bottom - bounds.top - bounds.bottom) / 2
+              : align === 'end'
+                ? rect.bottom - bounds.bottom
+                : rect.top - bounds.top;
+          current.virtualizer.scrollToOffset(Math.max(0, scroll.scrollTop + delta), {
+            behavior: 'auto',
+          });
+          if (current.virtualizer.getScrollPhase() === 'queued') {
+            const token = command.current;
+            const owner = current.scope;
+            let queuedFrames = 0;
+            const waitQueued = () => {
+              if (command.current !== token) return;
+              frame.current = undefined;
+              if (context.current.scope !== owner || !scroll.isConnected) {
+                settleLocation('cancelled');
+                return;
+              }
+              const phase = context.current.virtualizer.getScrollPhase();
+              if (phase === 'queued') {
+                if (++queuedFrames < 60) frame.current = requestAnimationFrame(waitQueued);
+                else {
+                  context.current.virtualizer.cancelScroll();
+                  settleLocation('unavailable');
+                }
+                return;
+              }
+              if (phase === null) {
+                settleLocation('cancelled');
+                return;
+              }
+              finishNonWindowed();
+            };
+            frame.current = requestAnimationFrame(waitQueued);
+            return true;
+          }
+          current.virtualizer.cancelScroll();
+        } else {
+          line.scrollIntoView({ block: align });
         }
-        onSettled?.('positioned');
+        finishNonWindowed();
         return true;
       }
       const token = command.current,
         owner = current.scope;
       pendingLocation.current = onSettled;
       current.virtualizer.scrollToIndex(target, { align, behavior: 'auto' });
+      let waitedForQueued = current.virtualizer.getScrollPhase() === 'queued';
+      let queuedFrames = 0;
       let attempts = 0;
       const settle = () => {
         if (command.current !== token) return;
@@ -645,8 +722,28 @@ export function useVirtualTimeline({
           settleLocation('cancelled');
           return;
         }
+        const { virtualizer } = context.current;
+        const phase = virtualizer.getScrollPhase();
+        if (phase === 'queued') {
+          // iOS 惯性杀停期间不抢跑读旧坐标或 cancelScroll，等惯性彻底停住后再落位。
+          waitedForQueued = true;
+          if (++queuedFrames < 60) frame.current = requestAnimationFrame(settle);
+          else {
+            virtualizer.cancelScroll();
+            settleLocation('unavailable');
+          }
+          return;
+        }
+        if (waitedForQueued && phase === null) {
+          // 排队期间被用户手势接管/捕获（flingCaught 等）取消，直接放弃跳转。
+          settleLocation('cancelled');
+          return;
+        }
+        waitedForQueued = false;
         const line = messageElement(scroll, id);
         if (line) {
+          // 同帧批量测量所有已挂载但未入缓存的行，避免移动端 rAF ResizeObserver 晚一帧触发二次跳变。
+          measureMountedRows(virtualizer, true);
           const rect = line.getBoundingClientRect(),
             bounds = scroll.getBoundingClientRect();
           const delta = saved
@@ -658,11 +755,16 @@ export function useVirtualTimeline({
               : align === 'end'
                 ? rect.bottom - bounds.bottom
                 : rect.top - bounds.top;
-          context.current.virtualizer.scrollToOffset(Math.max(0, scroll.scrollTop + delta), {
-            behavior: 'auto',
-          });
-          // 精确锚点已落地；结束索引追踪，后续高度变化交给引擎的阅读锚点补偿。
-          context.current.virtualizer.cancelScroll();
+          if (Math.abs(delta) >= 1) {
+            // scrollToOffset 会以单帧偏移命令替换索引追踪，并保留 phase 直到该次 scroll 事件落地。
+            virtualizer.scrollToOffset(
+              Math.max(0, scroll.scrollTop + delta + virtualizer.getHoldOffset()),
+              { behavior: 'auto' },
+            );
+          } else {
+            // 精确锚点已落地；结束索引追踪，后续高度变化交给引擎的阅读锚点补偿。
+            virtualizer.cancelScroll();
+          }
           if (focus) line.focus({ preventScroll: true });
           if (flash) {
             line.classList.add('weq-reply-target-flash');
@@ -672,7 +774,10 @@ export function useVirtualTimeline({
           return;
         }
         if (++attempts < 12) frame.current = requestAnimationFrame(settle);
-        else settleLocation('unavailable');
+        else {
+          virtualizer.cancelScroll();
+          settleLocation('unavailable');
+        }
       };
       frame.current = requestAnimationFrame(settle);
       return true;
@@ -703,6 +808,9 @@ export function useVirtualTimeline({
         touching.current ||
         (context.current.virtualizer.isScrolling &&
           (touchMomentum.current || performance.now() - lastInputAt < 180)),
+      isProgrammaticScroll: () => context.current.virtualizer.getScrollPhase() !== null,
+      isScrollingToBottom: () =>
+        scrollingToBottom.current && context.current.virtualizer.getScrollPhase() !== null,
       measureRows: (rows, anchor) => {
         const { virtualizer } = context.current;
         const sizes: [number, number][] = [];
@@ -751,17 +859,106 @@ export function useVirtualTimeline({
         current.virtualizer.getTotalSize();
         return current.virtualizer.measurementsCache[target]?.start;
       },
-      bottom: () => {
+      bottom: (onCancelled) => {
         if (!context.current.active) return;
         scrollRevision.current++;
         cancel();
-        if (context.current.windowed) {
-          const previousOffset = scroll.scrollTop;
-          context.current.virtualizer.scrollToEnd({ behavior: 'auto' });
+        const hadMomentum = touchMomentum.current;
+        touchMomentum.current = false;
+        const { virtualizer, windowed, scope: owner } = context.current;
+        if (!windowed) {
+          if (hadMomentum && scroll.scrollHeight > scroll.clientHeight) {
+            virtualizer.scrollToEnd({ behavior: 'auto' });
+            if (virtualizer.getScrollPhase() === 'queued') {
+              scrollingToBottom.current = true;
+              pendingBottomCancel.current = onCancelled;
+              const token = command.current;
+              let queuedFrames = 0;
+              const waitNonWindowedBottom = () => {
+                if (command.current !== token) return;
+                frame.current = undefined;
+                if (context.current.scope !== owner || !scroll.isConnected) return;
+                const phase = context.current.virtualizer.getScrollPhase();
+                if (phase === 'queued') {
+                  if (++queuedFrames < 60) {
+                    frame.current = requestAnimationFrame(waitNonWindowedBottom);
+                  } else {
+                    scrollingToBottom.current = false;
+                    context.current.virtualizer.cancelScroll();
+                    const onAbort = pendingBottomCancel.current;
+                    pendingBottomCancel.current = undefined;
+                    onAbort?.();
+                  }
+                  return;
+                }
+                const onAbort = pendingBottomCancel.current;
+                pendingBottomCancel.current = undefined;
+                if (phase === null) {
+                  scrollingToBottom.current = false;
+                  onAbort?.();
+                }
+              };
+              frame.current = requestAnimationFrame(waitNonWindowedBottom);
+              return;
+            }
+            virtualizer.cancelScroll();
+          }
+          scroll.scrollTop = scroll.scrollHeight;
+          return;
+        }
+        const previousOffset = scroll.scrollTop;
+        const token = command.current;
+        virtualizer.scrollToEnd({ behavior: 'auto' });
+        scrollingToBottom.current = virtualizer.getScrollPhase() !== null;
+        const queuedInitially = virtualizer.getScrollPhase() === 'queued';
+        if (queuedInitially) {
+          pendingBottomCancel.current = onCancelled;
+        } else {
           const offset = scroll.scrollTop;
-          // 贴底可能发生在 rAF 或提交阶段，原生 scroll 回调要到下一帧才会补齐新视口。
-          if (offset !== previousOffset) reportTimelineOffset.current?.(offset, true);
-        } else scroll.scrollTop = scroll.scrollHeight;
+          // 贴底可能发生在 rAF 或提交阶段，原生 scroll 回调要到下一帧才会补齐新视口；
+          // 惯性刚被打断时不提前清空 pendingWrite，避免迟到的合成器惯性帧把命令误判为外部滚动。
+          if (!hadMomentum && offset !== previousOffset) {
+            reportTimelineOffset.current?.(offset, true);
+          }
+        }
+        let queuedFrames = 0;
+        let waitedPostQueueFrame = !queuedInitially;
+        const settleBottom = () => {
+          if (command.current !== token) return;
+          frame.current = undefined;
+          if (context.current.scope !== owner || !scroll.isConnected) return;
+          const activeVirtualizer = context.current.virtualizer;
+          const phase = activeVirtualizer.getScrollPhase();
+          if (phase === 'queued') {
+            if (++queuedFrames < 60) frame.current = requestAnimationFrame(settleBottom);
+            else {
+              scrollingToBottom.current = false;
+              activeVirtualizer.cancelScroll();
+              const onAbort = pendingBottomCancel.current;
+              pendingBottomCancel.current = undefined;
+              onAbort?.();
+            }
+            return;
+          }
+          const onAbort = pendingBottomCancel.current;
+          pendingBottomCancel.current = undefined;
+          if (phase === null) {
+            scrollingToBottom.current = false;
+            onAbort?.();
+            return;
+          }
+          if (!waitedPostQueueFrame) {
+            // 刚从 queued 写入底端偏移，先等一帧让 React 挂载底部行后再批量补测。
+            waitedPostQueueFrame = true;
+            frame.current = requestAnimationFrame(settleBottom);
+            return;
+          }
+          // 底端新挂载行可能尚未进缓存（尤其移动端 rAF ResizeObserver 晚一帧），
+          // 这里只同步补测行高，具体是否继续追底交给 virtual-core 的 reconcileScroll 按 maxOffset 变化决定，
+          // 绝不按 scrollTop 差值反推重拉，避免覆盖外部/用户的滚动离开。
+          measureMountedRows(activeVirtualizer, true);
+        };
+        frame.current = requestAnimationFrame(settleBottom);
       },
       geometry: () => {
         if (!context.current.windowed) return [];
@@ -844,7 +1041,16 @@ export function useVirtualTimeline({
         scrollRevision.current !== revision
       )
         return;
-      if (enabled) timelineViewport(scroll)?.measureRows?.(virtualizer.elementsCache.values());
+      const viewport = timelineViewport(scroll);
+      if (enabled) viewport?.measureRows?.(virtualizer.elementsCache.values());
+      // 切入虚拟列表且处于触摸/惯性暂存态时，virtual-core 已通过 anchorTo:'end' 与 _holdOffset
+      // 保持当前阅读行静止；不再写 scrollTop 覆盖暂存偏移或打断触摸惯性。
+      if (
+        enabled &&
+        (virtualizer.getHoldOffset() !== 0 || touching.current || touchMomentum.current)
+      ) {
+        return;
+      }
       restoreReadingPosition(scroll, saved);
     });
   }, [enabled, active, scope, scrollRef, virtualizer]);
@@ -921,9 +1127,7 @@ export function useVirtualTimeline({
         warmPositions: warmSet,
       } = measureEnvRef.current;
       const range = virtualizer.range;
-      const isProgrammaticScroll = Boolean(
-        (virtualizer as unknown as { scrollState?: unknown }).scrollState,
-      );
+      const isProgrammaticScroll = virtualizer.getScrollPhase() !== null;
       if (!virtualizer.isScrolling || isProgrammaticScroll) {
         // 空闲/首屏/程序定位/补页后批量测高：只跳过离屏预热行，所有正式挂载行在同一 useLayoutEffect 一次读高、一次批写，
         // 既避免逐行强制重排，也保证首帧绘制前末行高度已准确落地不跳动。
@@ -938,10 +1142,12 @@ export function useVirtualTimeline({
         return;
       }
       if (!isWindowed || !range) return;
-      // 运行在桌面宽窗滚动中时，RO 会在绘制前交付其余行；仅首行同步入批保锚点。
+      // 桌面宽窗滚动中 RO 会在绘制前同步交付其余行，仅首行同步入批保锚点；
+      // 移动端启用了 useAnimationFrameWithResizeObserver，跳过视口上方行会导致上滑翻页晚一帧集中跳变，
+      // 因此将视口内及上方新挂载行一并纳入同帧批测。
       if (
-        index < range.startIndex ||
         index > range.endIndex ||
+        (!isMobile && index < range.startIndex) ||
         (IS_ELECTRON && !isMobile && index !== range.startIndex)
       )
         return;
