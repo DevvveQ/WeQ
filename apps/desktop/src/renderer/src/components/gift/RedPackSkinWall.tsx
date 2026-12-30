@@ -15,9 +15,10 @@ import { dateFormatter } from '@weq/time';
  */
 
 import { useMemo, type ReactElement } from 'react';
-import { Gift as GiftIcon, Wallet, RefreshCw } from 'lucide-react';
+import { Check, Gift as GiftIcon, Loader2, Plus, Wallet, RefreshCw } from 'lucide-react';
 import { trpc } from '../../trpc/client';
 import { redPackSkinUrl } from '../../lib/resourceUrl';
+import { useAddRedPackSkin } from '../../hooks/useAddRedPackSkin';
 import { ShimmerImage } from '../ShimmerImage';
 import { DressSearchForm } from '../DressSearchForm';
 import { openMediaPreview } from '../mediaPreviewStore.shared';
@@ -54,6 +55,7 @@ export function RedPackSkinWall(): ReactElement {
     { keyword },
     { staleTime: 5 * 60_000, retry: false },
   );
+  const { add, pendingIds, addedIds } = useAddRedPackSkin();
 
   const skins = (query.data?.skins ?? []) as SkinCard[];
   const total = query.data?.total ?? 0;
@@ -136,38 +138,59 @@ export function RedPackSkinWall(): ReactElement {
             {skins.map((skin) => {
               const variant = primaryVariant(skin);
               const src = variant ? redPackSkinUrl(skin.id, variant) : null;
+              const adding = pendingIds.has(skin.id);
+              const added = addedIds.has(skin.id);
               return (
-                <button
-                  key={skin.id}
-                  type="button"
-                  className="weq-redpack-wall-card"
-                  onClick={
-                    src ? (event) => open(skin, src, event.currentTarget.ownerDocument) : undefined
-                  }
-                  disabled={!src}
-                  title={src ? `${skin.name}，查看封面` : skin.name}
-                >
-                  <span className="weq-redpack-wall-media weq-media-frame">
-                    {src ? (
-                      <ShimmerImage
-                        src={src}
-                        alt={`${skin.name} 红包封面`}
-                        loading="lazy"
-                        decoding="async"
-                      />
+                <div className="weq-redpack-wall-item" key={skin.id}>
+                  <button
+                    type="button"
+                    className="weq-redpack-wall-card"
+                    onClick={
+                      src
+                        ? (event) => open(skin, src, event.currentTarget.ownerDocument)
+                        : undefined
+                    }
+                    disabled={!src}
+                    title={src ? `${skin.name}，查看封面` : skin.name}
+                  >
+                    <span className="weq-redpack-wall-media weq-media-frame">
+                      {src ? (
+                        <ShimmerImage
+                          src={src}
+                          alt={`${skin.name} 红包封面`}
+                          loading="lazy"
+                          decoding="async"
+                        />
+                      ) : (
+                        <span className="weq-redpack-wall-noimg">
+                          <GiftIcon size={18} strokeWidth={1.6} />
+                        </span>
+                      )}
+                    </span>
+                    <span className="weq-redpack-wall-meta">
+                      <strong>{skin.name}</strong>
+                      <small>
+                        #<span className="weq-number weq-number-inherit">{skin.id}</span>
+                      </small>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`weq-redpack-wall-add${adding ? ' is-busy' : ''}${added ? ' is-added' : ''}`}
+                    title={added ? '已添加到账号' : '添加到账号'}
+                    aria-label={added ? `${skin.name} 已添加到账号` : `添加 ${skin.name} 到账号`}
+                    disabled={adding || added}
+                    onClick={() => void add(skin)}
+                  >
+                    {adding ? (
+                      <Loader2 size={14} strokeWidth={2.4} className="weq-dress-spin" />
+                    ) : added ? (
+                      <Check size={14} strokeWidth={2.6} />
                     ) : (
-                      <span className="weq-redpack-wall-noimg">
-                        <GiftIcon size={18} strokeWidth={1.6} />
-                      </span>
+                      <Plus size={14} strokeWidth={2.4} />
                     )}
-                  </span>
-                  <span className="weq-redpack-wall-meta">
-                    <strong>{skin.name}</strong>
-                    <small>
-                      #<span className="weq-number weq-number-inherit">{skin.id}</span>
-                    </small>
-                  </span>
-                </button>
+                  </button>
+                </div>
               );
             })}
           </div>

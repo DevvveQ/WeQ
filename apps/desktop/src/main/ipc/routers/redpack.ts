@@ -10,8 +10,10 @@
  * 再放开一段 CSP。
  */
 
+import { OperationError } from '@weq/service';
 import { z } from 'zod/v3';
 import { listRedPackSkins, type RedPackSkinVariant } from '../../redpack_catalog';
+import { requireQqOnlineSession, requireServices } from './account_shared';
 import { procedure, router } from '../trpc';
 
 /** 展柜卡片只需要这几个字段；图字段给的是**字段名**，渲染层自己去拼 media URL。 */
@@ -50,5 +52,21 @@ export const redpackRouter = router({
         /** skins.json 的抓取时间（unix 秒），0 表示文件里没写。 */
         generatedAt: result.generatedAt,
       };
+    }),
+
+  /**
+   * 把目录里的红包封面添加到当前账号（`SsoAddSkin`）。
+   *
+   * 需要在线且已注入的 QQ（走 hook 上的 `sendPacket`）。业务拒绝不抛异常，
+   * 原样返回 `{ ok, code, message }`，让前端 toast 展示服务端原因。
+   */
+  add: procedure
+    .input(z.object({ skinId: z.number().int().min(1).max(0xffffffff) }))
+    .mutation(async ({ input }) => {
+      const services = requireServices();
+      requireQqOnlineSession(services);
+      const pid = services.accountConfig.getRecord()?.qqPid;
+      if (!pid) throw new OperationError('需要先登录该账号的 QQ 客户端。', 'expected');
+      return services.redbag.addSkin(input.skinId, pid);
     }),
 });

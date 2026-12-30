@@ -35,6 +35,7 @@ import {
   ImageOff,
   Images,
   KeyRound,
+  Loader2,
   Minus,
   Plus,
   RefreshCw,
@@ -44,6 +45,7 @@ import {
   X,
 } from 'lucide-react';
 import { resourceUrl, redPackSkinUrl } from '../../lib/resourceUrl';
+import { useAddRedPackSkin } from '../../hooks/useAddRedPackSkin';
 import { trpc } from '../../trpc/client';
 import { cn } from './classNames';
 
@@ -145,11 +147,17 @@ function CoverCard({
   src,
   active,
   onSelect,
+  onAdd,
+  adding = false,
+  added = false,
 }: {
   name: string;
   src: string;
   active: boolean;
   onSelect: () => void;
+  onAdd?: () => void;
+  adding?: boolean;
+  added?: boolean;
 }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -157,42 +165,62 @@ function CoverCard({
   }, [src]);
 
   return (
-    <button
-      type="button"
-      className={cn('redpacket-cover-card', active && 'is-active')}
-      aria-pressed={active}
-      aria-label={name}
-      title={name}
-      onClick={onSelect}
-    >
-      <span className={cn('redpacket-cover-card-media')}>
-        {src && !failed ? (
-          <img
-            className={cn('redpacket-cover-card-img')}
-            src={src}
-            alt={`${name} 红包封面`}
-            loading="lazy"
-            decoding="async"
-            draggable={false}
-            onError={() => setFailed(true)}
-          />
-        ) : (
-          <span className={cn('redpacket-cover-card-empty')} aria-hidden>
-            {failed ? (
-              <ImageOff size={16} strokeWidth={1.8} />
-            ) : (
-              <ImageIcon size={16} strokeWidth={1.8} />
-            )}
-          </span>
-        )}
-      </span>
-      <span className={cn('redpacket-cover-card-name')}>{name}</span>
-      {active ? (
-        <span className={cn('redpacket-cover-card-check')} aria-hidden>
-          <Check size={11} strokeWidth={3} />
+    <div className={cn('redpacket-cover-card-wrap')}>
+      <button
+        type="button"
+        className={cn('redpacket-cover-card', active && 'is-active')}
+        aria-pressed={active}
+        aria-label={name}
+        title={name}
+        onClick={onSelect}
+      >
+        <span className={cn('redpacket-cover-card-media')}>
+          {src && !failed ? (
+            <img
+              className={cn('redpacket-cover-card-img')}
+              src={src}
+              alt={`${name} 红包封面`}
+              loading="lazy"
+              decoding="async"
+              draggable={false}
+              onError={() => setFailed(true)}
+            />
+          ) : (
+            <span className={cn('redpacket-cover-card-empty')} aria-hidden>
+              {failed ? (
+                <ImageOff size={16} strokeWidth={1.8} />
+              ) : (
+                <ImageIcon size={16} strokeWidth={1.8} />
+              )}
+            </span>
+          )}
         </span>
+        <span className={cn('redpacket-cover-card-name')}>{name}</span>
+        {active ? (
+          <span className={cn('redpacket-cover-card-check')} aria-hidden>
+            <Check size={11} strokeWidth={3} />
+          </span>
+        ) : null}
+      </button>
+      {onAdd ? (
+        <button
+          type="button"
+          className={cn('redpacket-cover-card-add', adding && 'is-busy', added && 'is-added')}
+          title={added ? '已添加到账号' : '添加到账号'}
+          aria-label={added ? `${name} 已添加到账号` : `添加 ${name} 到账号`}
+          disabled={adding || added}
+          onClick={onAdd}
+        >
+          {adding ? (
+            <Loader2 size={12} strokeWidth={2.4} className={cn('weq-gap-spin')} />
+          ) : added ? (
+            <Check size={12} strokeWidth={2.6} />
+          ) : (
+            <Plus size={12} strokeWidth={2.4} />
+          )}
+        </button>
       ) : null}
-    </button>
+    </div>
   );
 }
 
@@ -240,6 +268,11 @@ export function RedPacketPanel({
     { keyword: coverKeyword.trim() },
     { staleTime: 5 * 60_000, retry: false, enabled: coverPickerOpen },
   );
+  const {
+    add: addRedPackSkin,
+    pendingIds: addingCoverIds,
+    addedIds: addedCoverIds,
+  } = useAddRedPackSkin();
   const coverSkins = (coverQuery.data?.skins ?? []) as RedPackCoverSkin[];
   const coverLoading = Boolean(coverQuery.isLoading || coverQuery.isInitialLoading);
   const coverError = coverQuery.error;
@@ -759,6 +792,9 @@ export function RedPacketPanel({
                           src={redPackSkinUrl(skin.id, variant)}
                           active={selectedCover?.id === skin.id}
                           onSelect={() => chooseCover(skin)}
+                          onAdd={() => void addRedPackSkin(skin)}
+                          adding={addingCoverIds.has(skin.id)}
+                          added={addedCoverIds.has(skin.id)}
                         />
                       );
                     })}

@@ -3,6 +3,7 @@ import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RedPacketPanel } from '../src/renderer/src/im-template/template/redPacketPanel';
+import { useToast } from '../src/renderer/src/components/Toast.shared';
 import { redPackSkinUrl } from '../src/renderer/src/lib/resourceUrl';
 
 type CatalogResult = {
@@ -35,6 +36,14 @@ const catalog = vi.hoisted(() => ({
     }) as CatalogResult,
 }));
 
+const addSkin = vi.hoisted(() => ({
+  mutateAsync: vi.fn(async (_input: { skinId: number }) => ({
+    ok: true,
+    code: 0,
+    message: 'success',
+  })),
+}));
+
 vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
     account: {
@@ -44,6 +53,9 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
             catalog.calls.push({ input, options });
             return catalog.resolve(input);
           },
+        },
+        add: {
+          useMutation: () => ({ mutateAsync: addSkin.mutateAsync, isLoading: false }),
         },
       },
     },
@@ -72,6 +84,9 @@ const cleanups: (() => void)[] = [];
 
 beforeEach(() => {
   catalog.calls = [];
+  addSkin.mutateAsync.mockReset();
+  addSkin.mutateAsync.mockResolvedValue({ ok: true, code: 0, message: 'success' });
+  useToast.setState({ toasts: [], leaving: [], seq: 0 });
   catalog.resolve = () => ({
     data: { skins: SKINS, total: SKINS.length, generatedAt: 0 },
     isLoading: false,
@@ -311,6 +326,39 @@ describe('RedPacketPanel 封面选择', () => {
     selectCover(host, '生日快乐祝福');
     expect(previewImg(host).getAttribute('src')).toBe(redPackSkinUrl(2658, 'preview'));
     expect(host.querySelector('.redpacket-cover-current')?.textContent).toBe('生日快乐祝福');
+  });
+
+  it('封面卡片支持添加到账号，业务失败时用 toast 展示服务端原因', async () => {
+    addSkin.mutateAsync.mockResolvedValueOnce({
+      ok: false,
+      code: 1021,
+      message: 'paid skin must be purchased',
+    });
+    const { host } = mountPanel();
+    openPicker(host);
+    expect(host.querySelector('button[aria-label="添加 默认封面 到账号"]')).toBeNull();
+    const addButton = host
+      .querySelector<HTMLButtonElement>('.redpacket-cover-card[aria-label="生日快乐祝福"]')
+      ?.parentElement?.querySelector<HTMLButtonElement>('.redpacket-cover-card-add');
+    expect(addButton?.getAttribute('aria-label')).toBe('添加 生日快乐祝福 到账号');
+    await act(async () => {
+      addButton!.click();
+    });
+    expect(addSkin.mutateAsync).toHaveBeenCalledWith({ skinId: 2658 });
+    const failed = useToast.getState().toasts.at(-1);
+    expect(failed?.tone).toBe('error');
+    expect(failed?.title).toContain('生日快乐祝福');
+    expect(failed?.detail).toBe('paid skin must be purchased');
+    // 添加失败不关闭选择层。
+    expect(host.querySelector('.redpacket-cover-sheet')).not.toBeNull();
+
+    await act(async () => {
+      addButton!.click();
+    });
+    const succeeded = useToast.getState().toasts.at(-1);
+    expect(succeeded?.tone).toBe('success');
+    expect(addButton?.disabled).toBe(true);
+    expect(addButton?.getAttribute('aria-label')).toBe('生日快乐祝福 已添加到账号');
   });
 
   it('关闭按钮 / 点外部 / Escape 都只关选择界面，Escape 不穿透到 document', () => {

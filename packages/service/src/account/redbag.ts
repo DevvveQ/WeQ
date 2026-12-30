@@ -18,12 +18,14 @@
 
 import type { NtHelperBinding } from '@weq/native';
 import type {
+  AddRedPackSkinResult,
   RedBagClaim,
   RedBagDetailResult,
   RedBagDetailSummary,
   RedBagGrabResult,
 } from '@weqbot/protocol';
 import {
+  AddRedPackSkin,
   prePackRedBag,
   GetRedPackSkin,
   RedBagDetail,
@@ -299,6 +301,16 @@ export class RedBagService {
     // 用 `||` 而不是 `??`：`preview` 可能是空串（该皮肤没封面），空串对调用方
     // 等于「没有」，归一成 null 让回退链继续往下走。
     return resp.skin?.preview || null;
+  }
+
+  /**
+   * 添加红包封面到当前账号（`SsoAddSkin`）。
+   *
+   * 业务失败（封面活动过期、付费封面未购买等）不抛异常，原样返回
+   * `{ ok, code, message }`，由调用方把 `message` 里的原因展示给用户。
+   */
+  async addSkin(skinId: number, pid: number): Promise<AddRedPackSkinResult> {
+    return AddRedPackSkin.invoke(this.nt, pid, { skinId });
   }
 
   /**

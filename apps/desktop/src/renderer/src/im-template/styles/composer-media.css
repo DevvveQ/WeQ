@@ -2939,6 +2939,17 @@ html[data-theme='dark'] .poke-combo-btn:not(:where(.is-active, :hover)) {
   align-content: start;
 }
 
+.redpacket-cover-card-wrap {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.redpacket-cover-card-wrap > .redpacket-cover-card {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .redpacket-cover-card {
   position: relative;
   display: grid;
@@ -2955,6 +2966,84 @@ html[data-theme='dark'] .poke-combo-btn:not(:where(.is-active, :hover)) {
   transition:
     border-color 130ms ease,
     background 130ms ease;
+}
+
+/* 与个性装扮红包展柜同款：悬停 / 聚焦 / 触屏才露出的小圆按钮。 */
+.redpacket-cover-card-add {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  z-index: 2;
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid
+    color-mix(in srgb, var(--weq-bg-surface, var(--popover, #ffffff)) 72%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-bg-elevated, var(--popover, #ffffff)) 88%, transparent);
+  color: var(--weq-fg-primary, #111111);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-2px) scale(0.94);
+  transition:
+    opacity 130ms ease,
+    transform 130ms ease,
+    background 130ms ease,
+    border-color 130ms ease,
+    color 130ms ease;
+}
+
+.redpacket-cover-card-wrap:hover .redpacket-cover-card-add,
+.redpacket-cover-card-wrap:focus-within .redpacket-cover-card-add,
+.redpacket-cover-card-add.is-busy,
+.redpacket-cover-card-add.is-added {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+
+.redpacket-cover-card-add:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--weq-accent-solid, #0099ff);
+  color: var(--weq-accent-solid-foreground, var(--primary-foreground, #ffffff));
+}
+
+.redpacket-cover-card-add.is-busy {
+  cursor: progress;
+}
+
+.redpacket-cover-card-add.is-added {
+  border-color: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 48%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--weq-accent-effective, #0099ff) 16%,
+    var(--weq-bg-surface, var(--popover, #ffffff))
+  );
+  color: var(--weq-accent-effective, #0099ff);
+  cursor: default;
+}
+
+.redpacket-cover-card-add:focus-visible {
+  outline: 2px solid var(--weq-accent-effective, #0099ff);
+  outline-offset: 2px;
+}
+
+html[data-theme='dark'] .redpacket-cover-card-add {
+  border-color: color-mix(in srgb, #fff 18%, transparent);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.5);
+}
+
+@media (hover: none) {
+  .redpacket-cover-card-add {
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
 }
 
 .redpacket-cover-card:hover {

@@ -23,6 +23,17 @@
   gap: 12px;
 }
 
+.weq-redpack-wall-item {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.weq-redpack-wall-item > .weq-redpack-wall-card {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .weq-redpack-wall-card {
   display: flex;
   flex-direction: column;
@@ -36,6 +47,79 @@
   transition:
     border-color 0.16s ease,
     box-shadow 0.16s ease;
+}
+
+/* 添加按钮：平时隐身，悬停 / 键盘聚焦 / 触屏时出现，避免一屏几十个按钮抢眼。 */
+.weq-redpack-wall-add {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  z-index: 2;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--weq-bg-surface) 72%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-bg-elevated, var(--weq-bg-surface)) 88%, transparent);
+  color: var(--weq-fg-primary);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-2px) scale(0.94);
+  transition:
+    opacity 0.16s ease,
+    transform 0.16s ease,
+    background 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.weq-redpack-wall-item:hover .weq-redpack-wall-add,
+.weq-redpack-wall-item:focus-within .weq-redpack-wall-add,
+.weq-redpack-wall-add.is-busy,
+.weq-redpack-wall-add.is-added {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+
+.weq-redpack-wall-add:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--weq-accent-solid);
+  color: var(--weq-accent-solid-foreground, var(--primary-foreground));
+}
+
+.weq-redpack-wall-add.is-busy {
+  cursor: progress;
+}
+
+.weq-redpack-wall-add.is-added {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 48%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective) 16%, var(--weq-bg-surface));
+  color: var(--weq-accent-effective);
+  cursor: default;
+}
+
+.weq-redpack-wall-add:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
+}
+
+html[data-theme='dark'] .weq-redpack-wall-add {
+  border-color: color-mix(in srgb, #fff 18%, transparent);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.48);
+}
+
+@media (hover: none) {
+  .weq-redpack-wall-add {
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
 }
 
 .weq-redpack-wall-card:hover:not(:disabled) {
