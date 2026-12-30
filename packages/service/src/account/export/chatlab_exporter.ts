@@ -24,6 +24,7 @@
  */
 
 import { statSync } from 'node:fs';
+import { isPlaceholderForwardSender } from '@weq/codec';
 import { MessageAudit } from './message_audit';
 import { createExportWriter } from './stream_utils';
 import { systemFaceLabel } from '../../common/system_face_text';
@@ -42,6 +43,7 @@ import {
 import {
   avatarUrlForUin,
   fallbackSender,
+  isSyntheticForwardSenderKey,
   withRecordedSenderName,
   iterateConv,
   resolveC2cSenders,
@@ -245,9 +247,14 @@ function toChatlabMessage(m: ExportedMessage, sender: ResolvedSender): ChatlabMe
   const replyTo = replyTargetId(m.elements);
   const type = pickType(m.elements, Boolean(replyTo));
   const content = renderContent(m.elements);
+  const senderId =
+    isSyntheticForwardSenderKey(sender.platformId) ||
+    isPlaceholderForwardSender(sender.platformId, sender.platformId)
+      ? ''
+      : sender.platformId;
   const rec: ChatlabMessage = {
     _type: 'message',
-    sender: sender.platformId,
+    sender: senderId,
     platformMessageId: m.msgId,
     accountName: sender.accountName,
     timestamp: m.sendTime,
@@ -261,15 +268,21 @@ function toChatlabMessage(m: ExportedMessage, sender: ResolvedSender): ChatlabMe
 
 /** A member line, derived from a resolved sender. */
 function toChatlabMember(s: ResolvedSender): ChatlabMember {
+  const platformId =
+    isSyntheticForwardSenderKey(s.platformId) ||
+    isPlaceholderForwardSender(s.platformId, s.platformId)
+      ? ''
+      : s.platformId;
   const m: ChatlabMember = {
     _type: 'member',
-    platformId: s.platformId,
+    platformId,
     accountName: s.accountName,
   };
   if (s.groupNickname) m.groupNickname = s.groupNickname;
-  // 频道私聊先走注入的公开头像覆盖；否则只有真实 uin 才有可用的 qlogo CDN。
+  // 频道私聊先走注入的公开头像覆盖；否则只有真实非占位 uin 才有可用的 qlogo CDN。
   if (s.avatar) m.avatar = s.avatar;
-  else if (/^\d+$/.test(s.platformId)) m.avatar = avatarUrlForUin(s.platformId);
+  else if (/^\d+$/.test(platformId) && !isPlaceholderForwardSender(undefined, platformId))
+    m.avatar = avatarUrlForUin(platformId);
   if (s.role) m.roles = [{ id: s.role }];
   return m;
 }
@@ -341,7 +354,12 @@ export async function exportToChatlab(
       }
       for await (const raw of iterateConv(msgs, opts.kind, opts.conv, opts.range, opts.roam)) {
         const exported = toExportedMessage(raw, opts.useRecordedSenderName);
-        opts.collectSenders?.add(exported.senderUin);
+        if (
+          exported.senderUin &&
+          exported.senderUin !== '0' &&
+          !isPlaceholderForwardSender(exported.senderUid, exported.senderUin)
+        )
+          opts.collectSenders?.add(exported.senderUin);
         if (opts.collectFaces) collectFaceIds(exported.elements, opts.collectFaces);
         await expandForwards(msgs, opts.kind, exported);
         audit.observe(exported.elements);
@@ -371,7 +389,12 @@ export async function exportToChatlab(
       await writer.write(head);
       for await (const raw of iterateConv(msgs, opts.kind, opts.conv, opts.range, opts.roam)) {
         const exported = toExportedMessage(raw, opts.useRecordedSenderName);
-        opts.collectSenders?.add(exported.senderUin);
+        if (
+          exported.senderUin &&
+          exported.senderUin !== '0' &&
+          !isPlaceholderForwardSender(exported.senderUid, exported.senderUin)
+        )
+          opts.collectSenders?.add(exported.senderUin);
         if (opts.collectFaces) collectFaceIds(exported.elements, opts.collectFaces);
         await expandForwards(msgs, opts.kind, exported);
         audit.observe(exported.elements);

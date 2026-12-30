@@ -764,7 +764,7 @@ function PreviewRow({
   onContextMenu: (x: number, y: number) => void;
   dragHandle?: ReactNode;
 }): ReactElement {
-  const name = node.sender?.name || node.sender?.uin || '未知用户';
+  const name = node.sender?.name?.trim() || node.sender?.uin?.trim() || 'QQ用户';
   const message = useMemo(
     () =>
       composerMessage({

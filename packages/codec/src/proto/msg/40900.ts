@@ -158,6 +158,9 @@ export const MsgCache = {
   /** Peer uid (tag 40021 — same role as ElementWire.origReceiverUid). */
   peerUid: ProtoField(40021, ScalarType.STRING, { optional: true }),
 
+  /** 来源对端号（群聊为群号或占位 284840486，私聊为对端号或占位 1094950020；与 senderUin 对齐 UINT32）。 */
+  targetUin: ProtoField(40030, ScalarType.UINT32, { optional: true }),
+
   /** Sender QQ uin. */
   senderUin: ProtoField(40033, ScalarType.UINT32, { optional: true }),
 
@@ -170,8 +173,14 @@ export const MsgCache = {
   /** Midnight (00:00) timestamp of the send day, unix seconds. */
   sendDayStartTime: ProtoField(40058, ScalarType.UINT32, { optional: true }),
 
+  /** Sender group card / member name (tag 40090). */
+  sendMemberName: ProtoField(40090, ScalarType.STRING, { optional: true }),
+
   /** Sender nickname. */
   sendNick: ProtoField(40093, ScalarType.STRING, { optional: true }),
+
+  /** Peer display name (tag 40094). */
+  peerName: ProtoField(40094, ScalarType.STRING, { optional: true }),
 
   /** 方向/类型辅助标记（私聊仅在本人文本/引用等行出现 1，收到行与纯图均 0；语义未闭合）。 */
   flag40105: ProtoField(40105, ScalarType.UINT32, { optional: true }),

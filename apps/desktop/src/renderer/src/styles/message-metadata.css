@@ -932,10 +932,23 @@ html[data-theme='dark'] .weq-msg-essence-badge {
 }
 
 .weq-msg-status-tag.weq-msg-recall-tag,
+.weq-msg-status-tag.weq-msg-forward-supplement-tag,
 .message-line.is-deleted .weq-msg-status-tag.weq-msg-deleted-badge {
   color: var(--weq-msg-status-accent-fg);
   background: var(--weq-msg-status-accent-bg);
   border-color: var(--weq-msg-status-accent-border);
+}
+
+.weq-msg-status-action.weq-msg-remove-supplement {
+  color: var(--weq-fg-secondary);
+  background: transparent;
+  border-color: var(--weq-msg-chip-border);
+}
+
+.weq-msg-status-action.weq-msg-remove-supplement:hover:not(:disabled) {
+  color: var(--weq-fg-primary);
+  background: color-mix(in srgb, var(--weq-accent-effective) 10%, var(--weq-bg-surface));
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 32%, var(--weq-bg-surface));
 }
 
 .message-line.is-deleted.is-qq-deleted .weq-msg-status-tag.weq-msg-deleted-badge {

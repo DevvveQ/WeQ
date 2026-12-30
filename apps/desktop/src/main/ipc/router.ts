@@ -22,6 +22,8 @@ import { groupFeedbackRouter } from './routers/group_feedback';
 import { wonderfulToolsRouter } from './routers/wonderful_tools';
 import { dbRepairRouter } from './routers/db_repair';
 import { mergeForwardRouter } from './routers/merge_forward';
+import { forwardSourceRouter } from './routers/forward_source';
+import { forwardSupplementRouter } from './routers/forward_supplement';
 import { mailRouter } from './routers/mail';
 import { remoteRouter } from './routers/remote';
 import { remoteCacheRouter } from './routers/remote_cache';
@@ -68,6 +70,10 @@ const utilityRoutes = {
   dbRepair: dbRepairRouter,
   /** 「合成聊天记录」草稿的本地持久化（合并转发发送由另一分支接入）。 */
   mergeForward: mergeForwardRouter,
+  /** 合并转发来源会话识别、省略上下文与本地差异比对（100% 离线只读）。 */
+  forwardSource: forwardSourceRouter,
+  /** 合并转发手动补全独立层（WeQ 自有辅助库，零写 QQ 原库）。 */
+  forwardSupplement: forwardSupplementRouter,
   /** 图片二维码识别（不依赖登录或活跃账号会话，预览和导出查看器共用）。 */
   qrScan: qrScanRouter,
   /** 开发版协议发包调试（打包版与生产 Web 默认禁用）。 */

@@ -116,6 +116,7 @@ export const preferenceDefaults = {
   animateInlineFaces: true,
   multiImageLayout: 'grid' as MultiImageLayout,
   collapseLongMessages: true,
+  showForwardOmittedContext: false,
   groupConsecutiveMessages: true,
   stickyMessageAvatar: true,
   collapseConsecutiveGrayTips: true,

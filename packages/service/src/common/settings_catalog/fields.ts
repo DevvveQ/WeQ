@@ -233,6 +233,12 @@ export const CLIENT_SETTING_FIELDS = (
     ['message-content', 'animateInlineFaces', 'animate-inline-faces', '播放小表情动画'],
     ['message-content', 'multiImageLayout', 'multi-image-layout', '多图排版'],
     ['message-content', 'collapseLongMessages', 'collapse-long-messages', '自动折叠超长消息'],
+    [
+      'message-content',
+      'showForwardOmittedContext',
+      'show-forward-omitted-context',
+      '合并转发中显示被省略的本地上下文',
+    ],
     ['message-content', 'showGroupMemberName', 'group-message-name', '显示群消息发送者名称'],
     ['message-content', 'showGroupMemberLevel', 'group-message-level', '显示群成员等级'],
     ['message-content', 'showGroupMemberTitle', 'group-message-title', '显示群成员头衔与身份'],

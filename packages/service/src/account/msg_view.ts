@@ -2,7 +2,13 @@
  * Render View Model — defines simplified, front-end-friendly Element shapes.
  */
 
-import { decodeElement, decodeUrlVerify, ElementType, messageFontSizeEffect } from '@weq/codec';
+import {
+  decodeElement,
+  decodeUrlVerify,
+  ElementType,
+  messageFontSizeEffect,
+  type ForwardSenderSanitization,
+} from '@weq/codec';
 import type { DecodedDress } from '@weqbot/protocol';
 import type {
   Element,
@@ -437,8 +443,14 @@ export interface ForwardMessage {
   senderUid?: string;
   /** Sender display name (nickname / card / uin fallback). */
   senderName: string;
+  /** Sender group card (40090), when present. */
+  sendMemberName?: string;
   /** Sender QQ number, when known ('' otherwise). */
   senderUin: string;
+  /** Sanitization level when sender identity was stripped. */
+  senderSanitization?: ForwardSenderSanitization;
+  /** Non-placeholder encrypted avatar key (42345), when available. */
+  senderAvatarKey?: string;
   /** Send time, unix seconds (0 when absent). */
   sendTime: number;
   /** Render-view elements of this forwarded message. */

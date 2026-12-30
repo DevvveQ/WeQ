@@ -16,6 +16,7 @@ import {
   useSyncExternalStore,
   type RefObject,
 } from 'react';
+import { isPlaceholderForwardSender } from '@weq/codec';
 import { client } from '../trpc/client';
 
 /** 设置里「显示 QQ 秀头像」的广播值；默认关，避免无 Provider 的测试环境发请求。 */
@@ -94,7 +95,8 @@ function nextFailureBackoffMs(uin: string): number {
 }
 
 function uinKey(uin: string | null | undefined): string {
-  return uin && /^\d{5,20}$/.test(uin) ? uin : '';
+  if (!uin || !/^\d{5,20}$/.test(uin) || isPlaceholderForwardSender(undefined, uin)) return '';
+  return uin;
 }
 
 function isVisibleInChat(entry: QqShowValue | undefined): entry is QqShowValue {

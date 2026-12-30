@@ -302,6 +302,16 @@ export function MessageDisplayOptions() {
           desc="单条消息渲染高度过高时自动折叠，底部半透明渐隐区域点击展开，可随时收起。"
           control={<SharedDisplayToggle name="collapseLongMessages" label="自动折叠超长消息" />}
         />
+        <Row
+          settingId="show-forward-omitted-context"
+          desc="打开命中本机来源的合并转发时，默认显示相邻消息间被省略的本地记录折叠条，仅本地只读查看。"
+          control={
+            <SharedDisplayToggle
+              name="showForwardOmittedContext"
+              label="合并转发中显示被省略的本地上下文"
+            />
+          }
+        />
       </Card>
       <Card title="灰条与动态" icon={<MessageSquareDashed size={15} />}>
         <Row

@@ -1511,6 +1511,231 @@ export class C2cMsgDb {
     return { peers, hourlyMine };
   }
 
+  /** 检查 c2c_msg_table 是否有以 40050 (sendTime) 为前导列的索引（供 Q4 Fast Path A 门禁）。 */
+  hasLeadingSendTimeIndex(): Promise<boolean> {
+    return this.qq.hasLeadingIndex(this.table, '40050');
+  }
+
+  /** 按 sendTime (40050) + clientSeq (40005) 只读查找私聊合并转发来源候选行。 */
+  async findBySendTimeAndClientSeq(
+    sendTimeMin: bigint,
+    sendTimeMax: bigint,
+    clientSeq: bigint,
+    limit = 8,
+  ): Promise<C2cMsg[]> {
+    const syncExclude = await this.nonSyncPlaceholderClause();
+    const timeClause = sendTimeMin === sendTimeMax ? `"40050" = ?` : `"40050" BETWEEN ? AND ?`;
+    const params: SqlValue[] =
+      sendTimeMin === sendTimeMax
+        ? [sendTimeMin, clientSeq, BigInt(limit)]
+        : [sendTimeMin, sendTimeMax, clientSeq, BigInt(limit)];
+    const rows = await this.qq.query(
+      `SELECT ${SELECT_COLUMNS} FROM ${this.table}
+        WHERE ${timeClause} AND "40005" = ? AND ${syncExclude}
+        LIMIT ?`,
+      params,
+    );
+    return rows.map(rowToC2cMsg);
+  }
+
+  /** 在已知私聊分区内按 sendTime (40050) 范围（可选精确 clientSeq 40005）查找对齐候选行。 */
+  async findInPartitionBySendTime(
+    part: C2cPartition,
+    sendTimeMin: bigint,
+    sendTimeMax: bigint,
+    clientSeq?: bigint,
+    limit = 16,
+  ): Promise<C2cMsg[]> {
+    const { clause, value } = partitionWhere(part);
+    const syncExclude = await this.nonSyncPlaceholderClause();
+    const conds: string[] = [clause, `"40050" BETWEEN ? AND ?`, syncExclude];
+    const params: SqlValue[] = [value, sendTimeMin, sendTimeMax];
+    if (clientSeq !== undefined) {
+      conds.push(`"40005" = ?`);
+      params.push(clientSeq);
+    }
+    params.push(BigInt(limit));
+    const rows = await this.qq.query(
+      `SELECT ${SELECT_COLUMNS} FROM ${this.table}
+        WHERE ${conds.join(' AND ')}
+        ORDER BY "40050" ASC, "40001" ASC
+        LIMIT ?`,
+      params,
+    );
+    return rows.map(rowToC2cMsg);
+  }
+
+  /**
+   * 私聊省略上下文区间轻量元数据扫描（零 BLOB 读取）：
+   * 走 `c2c_msg_table_idx40027_40050`，排除灰条（`40011=5`）与空壳，并排除已在转发中的 `40001`。
+   * 传入边界 `minMsgId`/`maxMsgId` 时按 `(40050, 40001)` 严格元组切分，消除同秒消息重复计入或越界。
+   */
+  async listOmittedContextMeta(
+    part: C2cPartition,
+    range: {
+      minSendTime?: bigint;
+      minMsgId?: bigint;
+      maxSendTime?: bigint;
+      maxMsgId?: bigint;
+      strictMin?: boolean;
+      strictMax?: boolean;
+      direction?: 'asc' | 'desc';
+      excludeMsgIds?: readonly bigint[];
+      includeDeletedMsgIds?: readonly bigint[];
+    },
+    limit = 501,
+  ): Promise<
+    Array<{
+      msgId: bigint;
+      msgSeq: bigint;
+      clientSeq: bigint;
+      sendTime: bigint;
+      msgType: bigint;
+      subType: bigint;
+    }>
+  > {
+    const { clause, value } = partitionWhere(part);
+    const syncExclude = await this.nonSyncPlaceholderClause();
+    const conds: string[] = [clause, syncExclude, `COALESCE("40011", 0) != 5`];
+    const params: SqlValue[] = [value];
+    if (range.minSendTime !== undefined) {
+      if (range.minMsgId !== undefined) {
+        conds.push(`"40050" >= ? AND ("40050" > ? OR ("40050" = ? AND "40001" > ?))`);
+        params.push(range.minSendTime, range.minSendTime, range.minSendTime, range.minMsgId);
+      } else {
+        conds.push(range.strictMin ? `"40050" > ?` : `"40050" >= ?`);
+        params.push(range.minSendTime);
+      }
+    }
+    if (range.maxSendTime !== undefined) {
+      if (range.maxMsgId !== undefined) {
+        conds.push(`"40050" <= ? AND ("40050" < ? OR ("40050" = ? AND "40001" < ?))`);
+        params.push(range.maxSendTime, range.maxSendTime, range.maxSendTime, range.maxMsgId);
+      } else {
+        conds.push(range.strictMax ? `"40050" < ?` : `"40050" <= ?`);
+        params.push(range.maxSendTime);
+      }
+    }
+    if (range.includeDeletedMsgIds && range.includeDeletedMsgIds.length > 0) {
+      const uniqueDeleted = [...new Set(range.includeDeletedMsgIds.map((id) => id.toString()))];
+      conds.push(
+        `(NOT (COALESCE("40011", 0) = 1 AND COALESCE("40012", 0) = 1) OR "40001" IN (SELECT CAST(value AS INTEGER) FROM json_each(?)))`,
+      );
+      params.push(JSON.stringify(uniqueDeleted));
+    } else {
+      conds.push(`NOT (COALESCE("40011", 0) = 1 AND COALESCE("40012", 0) = 1)`);
+    }
+    if (range.excludeMsgIds && range.excludeMsgIds.length > 0) {
+      const uniqueExcluded = [...new Set(range.excludeMsgIds.map((id) => id.toString()))];
+      conds.push(`"40001" NOT IN (SELECT CAST(value AS INTEGER) FROM json_each(?))`);
+      params.push(JSON.stringify(uniqueExcluded));
+    }
+    const order =
+      range.direction === 'desc'
+        ? `ORDER BY "40050" DESC, "40001" DESC`
+        : `ORDER BY "40050" ASC, "40001" ASC`;
+    params.push(BigInt(limit));
+    const rows = await this.qq.query(
+      `SELECT "40001", "40003", "40005", "40050", "40011", "40012" FROM ${this.table}
+        WHERE ${conds.join(' AND ')}
+        ${order}
+        LIMIT ?`,
+      params,
+    );
+    return rows.map((row) => ({
+      msgId: toBigint(row[0]),
+      msgSeq: toBigint(row[1]),
+      clientSeq: toBigint(row[2]),
+      sendTime: toBigint(row[3]),
+      msgType: toBigint(row[4]),
+      subType: toBigint(row[5]),
+    }));
+  }
+
+  /**
+   * 私聊省略上下文分页拉取完整消息行（走 `c2c_msg_table_idx40027_40050`，每页 LIMIT 20）。
+   * 传入边界 `minMsgId`/`maxMsgId` 时按 `(40050, 40001)` 严格元组切分。
+   */
+  async listOmittedContextPage(
+    part: C2cPartition,
+    range: {
+      minSendTime?: bigint;
+      minMsgId?: bigint;
+      maxSendTime?: bigint;
+      maxMsgId?: bigint;
+      strictMin?: boolean;
+      strictMax?: boolean;
+      direction: 'asc' | 'desc';
+      cursor?: { sendTime: bigint; msgId: bigint };
+      excludeMsgIds?: readonly bigint[];
+      includeDeletedMsgIds?: readonly bigint[];
+    },
+    limit = 20,
+  ): Promise<C2cMsg[]> {
+    const { clause, value } = partitionWhere(part);
+    const syncExclude = await this.nonSyncPlaceholderClause();
+    const conds: string[] = [clause, syncExclude, `COALESCE("40011", 0) != 5`];
+    const params: SqlValue[] = [value];
+    if (range.minSendTime !== undefined) {
+      if (range.minMsgId !== undefined) {
+        conds.push(`"40050" >= ? AND ("40050" > ? OR ("40050" = ? AND "40001" > ?))`);
+        params.push(range.minSendTime, range.minSendTime, range.minSendTime, range.minMsgId);
+      } else {
+        conds.push(range.strictMin ? `"40050" > ?` : `"40050" >= ?`);
+        params.push(range.minSendTime);
+      }
+    }
+    if (range.maxSendTime !== undefined) {
+      if (range.maxMsgId !== undefined) {
+        conds.push(`"40050" <= ? AND ("40050" < ? OR ("40050" = ? AND "40001" < ?))`);
+        params.push(range.maxSendTime, range.maxSendTime, range.maxSendTime, range.maxMsgId);
+      } else {
+        conds.push(range.strictMax ? `"40050" < ?` : `"40050" <= ?`);
+        params.push(range.maxSendTime);
+      }
+    }
+    if (range.cursor) {
+      const { sendTime, msgId } = range.cursor;
+      if (range.direction === 'desc') {
+        conds.push(`("40050" < ? OR ("40050" = ? AND "40001" < ?))`);
+      } else {
+        conds.push(`("40050" > ? OR ("40050" = ? AND "40001" > ?))`);
+      }
+      params.push(sendTime, sendTime, msgId);
+    }
+    if (range.includeDeletedMsgIds && range.includeDeletedMsgIds.length > 0) {
+      const uniqueDeleted = [...new Set(range.includeDeletedMsgIds.map((id) => id.toString()))];
+      conds.push(
+        `(NOT (COALESCE("40011", 0) = 1 AND COALESCE("40012", 0) = 1) OR "40001" IN (SELECT CAST(value AS INTEGER) FROM json_each(?)))`,
+      );
+      params.push(JSON.stringify(uniqueDeleted));
+    } else {
+      conds.push(`NOT (COALESCE("40011", 0) = 1 AND COALESCE("40012", 0) = 1)`);
+    }
+    if (range.excludeMsgIds && range.excludeMsgIds.length > 0) {
+      const uniqueExcluded = [...new Set(range.excludeMsgIds.map((id) => id.toString()))];
+      conds.push(`"40001" NOT IN (SELECT CAST(value AS INTEGER) FROM json_each(?))`);
+      params.push(JSON.stringify(uniqueExcluded));
+    }
+    const order =
+      range.direction === 'desc'
+        ? `ORDER BY "40050" DESC, "40001" DESC`
+        : `ORDER BY "40050" ASC, "40001" ASC`;
+    params.push(BigInt(limit));
+    const rows = await this.qq.query(
+      `SELECT ${SELECT_COLUMNS} FROM ${this.table}
+        WHERE ${conds.join(' AND ')}
+        ${order}
+        LIMIT ?`,
+      params,
+    );
+    return rows.map(rowToC2cMsg);
+  }
+
+  private async nonSyncPlaceholderClause(): Promise<string> {
+    return `NOT (COALESCE("40011", 0) = 1 AND COALESCE("40012", 0) = 1 AND "40800" IS NULL)`;
+  }
+
   /** Drop the cached native connection. Call on account switch / shutdown. */
   close(): void {
     this.qq.close();

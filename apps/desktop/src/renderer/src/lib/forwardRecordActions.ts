@@ -1,4 +1,10 @@
 import { unixDate } from '@weq/time';
+import {
+  extractUsableForwardAvatarKey,
+  isPlaceholderForwardSender,
+  PLACEHOLDER_FORWARD_NICK,
+  recordDisplayName,
+} from '@weq/codec';
 import { plainMessageText } from '@weq/service/message-plain-text';
 import type { ForwardCardTarget, ForwardRecordTarget } from '@weq/service';
 import type { ContentSelection } from '../../../shared/content_selection';
@@ -57,9 +63,14 @@ function resolveForwardReplies(entries: ForwardEntry[]) {
 
   for (const { entry, replyIndex, data } of replies) {
     const { record } = entry;
-    // 回复消息的独立 40900 快照可以提供原文身份，即使转发后序号已变。
+    // 回复消息的独立 40900 快照可以提供原文身份，即使转发后序号已变（多数缓存引用落在 msgType=2）。
     const snapshot =
-      record.msgType === 9 && record.subMsgs?.length === 1 ? record.subMsgs[0] : null;
+      record.msgType !== 8 &&
+      record.msgType !== 11 &&
+      record.subMsgs?.length === 1 &&
+      record.elements.some((element) => element.type === 'reply')
+        ? record.subMsgs[0]
+        : null;
     const cachedId = positiveNumberKey(snapshot?.msgId);
     const cachedMatches = byId.get(cachedId ?? '')?.filter((row) => row.index < entry.index);
     const matchesReply = ({ index, record: row }: ForwardEntry) =>
@@ -83,7 +94,10 @@ function resolveForwardReplies(entries: ForwardEntry[]) {
         : chooseReplySource(matches ?? [], data, (row) => row.record, !seqMatches?.length);
     entry.reply = {
       targetId: target?.id,
-      senderName: target?.record.sendNick?.trim() || snapshot?.sendNick?.trim(),
+      senderName:
+        (target ? recordDisplayName(target.record) : '') ||
+        (snapshot ? recordDisplayName(snapshot) : '') ||
+        undefined,
     };
     if (Array.isArray(data.origElements) && data.origElements.length > 0) continue;
     const snapshotElements = snapshot?.elements.filter((el) => el.type !== 'reply');
@@ -141,19 +155,27 @@ function presentForwardEntries(
     presented,
     ({ record, sendTimeMs }) => {
       if (sendTimeMs <= 0 || grayTipOf(record)) return;
-      const senderId = /^[1-9]\d*$/.test(record.senderUin ?? '') ? record.senderUin : undefined;
-      const senderUid = record.senderUid && record.senderUid !== '0' ? record.senderUid : undefined;
-      // QQ 的转发快照可能给不同作者填相同 QQ 号和 UID，加密头像账号仍能区分。
-      const senderSnapshotId = record.senderInfo?.avatar?.encryptedUin?.trim() || undefined;
-      if (senderId || senderUid) return { senderId, senderUid, senderSnapshotId, time: sendTimeMs };
-      // 共用身份已被服务端判定不可信并移除时，仍按快照头像 / 昵称维持连续发言分组。
-      const snapshotName = record.sendNick?.trim();
-      const fallbackSender = senderSnapshotId
-        ? `avatar:${senderSnapshotId}`
-        : snapshotName
-          ? `name:${snapshotName}`
-          : undefined;
-      if (fallbackSender) return { senderUid: fallbackSender, senderSnapshotId, time: sendTimeMs };
+      if (isFullSanitizedForwardRecord(record)) return;
+      const usableAvatar = usableForwardAvatarKey(record);
+      const senderId = forwardSenderRealUin(record);
+      const senderUid = forwardSenderRealUid(record);
+      if (senderId || senderUid) {
+        return { senderId, senderUid, senderSnapshotId: usableAvatar, time: sendTimeMs };
+      }
+      // 已剥离节点：有非占位加密头像时按头像键（加历史昵称）分组；中间态按真名分组；
+      // 二级全脱敏已在上方直接返回 undefined 禁用分组。
+      const displayName = recordDisplayName(record);
+      if (usableAvatar) {
+        return {
+          senderUid: `avatar:${usableAvatar}`,
+          senderSnapshotId: usableAvatar,
+          historicalSenderName: displayName || undefined,
+          time: sendTimeMs,
+        };
+      }
+      if (displayName && displayName !== PLACEHOLDER_FORWARD_NICK) {
+        return { senderUid: `name:${displayName}`, time: sendTimeMs };
+      }
     },
     (_previous, entry) => entry.showTime,
   );
@@ -167,22 +189,63 @@ export function isForwardContinuation({ groupPosition }: ForwardEntry) {
   return groupPosition === 'middle' || groupPosition === 'last';
 }
 
-export function forwardSenderName(record: ForwardRecordWire) {
+export function usableForwardAvatarKey(record: ForwardRecordWire): string | undefined {
   return (
-    record.sendNick?.trim() ||
-    positiveNumberKey(record.senderUin) ||
-    forwardSenderUid(record) ||
-    '未知用户'
+    extractUsableForwardAvatarKey(record.senderAvatarKey) ??
+    extractUsableForwardAvatarKey(record.senderInfo?.avatar?.encryptedUin)
   );
 }
 
-function forwardSenderUid(record: ForwardRecordWire) {
+export function isSanitizedForwardSender(record: ForwardRecordWire): boolean {
+  return (
+    Boolean(record.senderSanitization) ||
+    isPlaceholderForwardSender(record.senderUid, record.senderUin)
+  );
+}
+
+export function isFullSanitizedForwardRecord(record: ForwardRecordWire): boolean {
+  if (record.senderSanitization === 'full') return true;
+  if (record.senderSanitization === 'identity') return false;
+  if (!isPlaceholderForwardSender(record.senderUid, record.senderUin)) return false;
+  const usableAvatar = usableForwardAvatarKey(record);
+  const displayName = recordDisplayName(record);
+  return !usableAvatar && (!displayName || displayName === PLACEHOLDER_FORWARD_NICK);
+}
+
+export function forwardSenderRealUin(record: ForwardRecordWire): string | undefined {
+  if (isSanitizedForwardSender(record)) return undefined;
+  return positiveNumberKey(record.senderUin);
+}
+
+export function forwardSenderRealUid(record: ForwardRecordWire): string | undefined {
+  if (isSanitizedForwardSender(record)) return undefined;
   const uid = record.senderUid?.trim();
   return uid && uid !== '0' ? uid : undefined;
 }
 
+/** 仅存在二级全脱敏（'full'）节点时返回顶部单行提示；一级脱敏零横幅。 */
+export function forwardSanitizationNotice(entries: readonly ForwardEntry[]): string | null {
+  const authored = entries.filter((entry) => !grayTipOf(entry.record));
+  if (!authored.length) return null;
+  let fullCount = 0;
+  for (const entry of authored) {
+    if (isFullSanitizedForwardRecord(entry.record)) fullCount++;
+  }
+  if (fullCount === 0) return null;
+  return fullCount === authored.length
+    ? 'QQ 已隐藏此聊天记录中的发送者信息'
+    : 'QQ 已隐藏部分消息的发送者信息';
+}
+
+export function forwardSenderName(record: ForwardRecordWire) {
+  const displayName = recordDisplayName(record);
+  if (displayName) return displayName;
+  if (isSanitizedForwardSender(record)) return PLACEHOLDER_FORWARD_NICK;
+  return forwardSenderRealUin(record) || forwardSenderRealUid(record) || '未知用户';
+}
+
 export function forwardSenderAvatar(record: ForwardRecordWire) {
-  const uin = positiveNumberKey(record.senderUin);
+  const uin = forwardSenderRealUin(record);
   return (
     record.senderInfo?.avatar?.avatarUrl?.trim() ||
     (uin ? `https://thirdqq.qlogo.cn/g?b=sdk&s=0&nk=${uin}` : null)
@@ -190,9 +253,9 @@ export function forwardSenderAvatar(record: ForwardRecordWire) {
 }
 
 export function forwardAuthorIsSelf(record: ForwardRecordWire, user?: User) {
-  if (!user) return false;
-  const uin = positiveNumberKey(record.senderUin);
-  const uid = forwardSenderUid(record);
+  if (!user || isSanitizedForwardSender(record)) return false;
+  const uin = forwardSenderRealUin(record);
+  const uid = forwardSenderRealUid(record);
   const uidMatches = Boolean(uid && user.uid && uid === user.uid);
   if (uin && user.identityValue)
     return uin === user.identityValue && (!uid || !user.uid || uidMatches);
@@ -200,12 +263,17 @@ export function forwardAuthorIsSelf(record: ForwardRecordWire, user?: User) {
 }
 
 export function forwardSenderKey(entry: ForwardEntry) {
-  const { senderUin, senderUid, sendNick } = entry.record;
-  return (
-    (senderUid && senderUid !== '0' ? senderUid : '') ||
-    (/^[1-9]\d*$/.test(senderUin ?? '') ? `qq:${senderUin}` : '') ||
-    (sendNick ? `name:${sendNick}` : entry.id)
-  );
+  const { record } = entry;
+  if (isFullSanitizedForwardRecord(record)) return `sanitized:${entry.id}`;
+  const uid = forwardSenderRealUid(record);
+  if (uid) return uid;
+  const uin = forwardSenderRealUin(record);
+  if (uin) return `qq:${uin}`;
+  const usableAvatar = usableForwardAvatarKey(record);
+  if (usableAvatar) return `avatar:${usableAvatar}`;
+  const displayName = recordDisplayName(record);
+  if (displayName && displayName !== PLACEHOLDER_FORWARD_NICK) return `name:${displayName}`;
+  return entry.id;
 }
 
 export function forwardSnapshotConversation(
@@ -230,8 +298,8 @@ export function forwardMessage(
   entry: ForwardEntry,
 ): Message {
   const { id, record, sendTimeMs } = entry;
-  const uin = /^[1-9]\d*$/.test(record.senderUin ?? '') ? record.senderUin! : '';
-  const uid = forwardSenderUid(record);
+  const uin = forwardSenderRealUin(record) ?? '';
+  const uid = forwardSenderRealUid(record);
   const senderId = uid || uin || forwardSenderKey(entry);
   const msgSeq = positiveNumberKey(record.msgSeq);
   return {
@@ -329,7 +397,7 @@ export function forwardClipboardElements(
         ...element.data,
         forwardMessages: record.subMsgs!.map((child) => ({
           senderName: forwardSenderName(child),
-          senderUin: child.senderUin,
+          senderUin: forwardSenderRealUin(child),
           sendTime: Number(child.sendTime) || 0,
           elements: forwardClipboardElements(child, depth + 1),
         })),

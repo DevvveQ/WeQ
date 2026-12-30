@@ -802,22 +802,36 @@ async function withRoamingHistory(
         )
         .catch(() => []),
     ]);
+    const roamingWires = [...cached, ...(services.qqClientSync?.liveRows(kind, conv) ?? [])].map(
+      roamingMsgToWire,
+    );
+    const localRows =
+      roamingWires.length && local.some((row) => Boolean(row.forwardSupplement))
+        ? (() => {
+            const roamingSeqs = new Set(
+              roamingWires
+                .filter((row) => row.msgSeq !== '0' && row.elements.length > 0)
+                .map((row) => row.msgSeq),
+            );
+            return local.filter(
+              (row) =>
+                !row.forwardSupplement ||
+                row.forwardSupplement.seqless === true ||
+                !roamingSeqs.has(row.msgSeq),
+            );
+          })()
+        : local;
     return finalizeMessageWires(
       services,
       kind,
       conv,
-      mergeRoamingTimeline<ChatMsgWire>(
-        kind,
-        local,
-        [...cached, ...(services.qqClientSync?.liveRows(kind, conv) ?? [])].map(roamingMsgToWire),
-        {
-          min: minSeq,
-          max,
-          limit,
-          descending,
-          allowZeroSeq,
-        },
-      ),
+      mergeRoamingTimeline<ChatMsgWire>(kind, localRows, roamingWires, {
+        min: minSeq,
+        max,
+        limit,
+        descending,
+        allowZeroSeq,
+      }),
     );
   } catch {
     // A projection error must never prevent reading the original QQ history.
@@ -4252,6 +4266,7 @@ export const accountRouter = router({
     .input(
       messagePageInput.extend({
         beforeSeq: z.string().min(1),
+        beforeSendTime: z.number().int().nonnegative().optional(),
         limit: z.number().int().min(1).max(200).default(50),
       }),
     )
@@ -4266,6 +4281,7 @@ export const accountRouter = router({
     .input(
       messagePageInput.extend({
         afterSeq: z.string().min(1),
+        afterSendTime: z.number().int().nonnegative().optional(),
         limit: z.number().int().min(1).max(200).default(50),
       }),
     )

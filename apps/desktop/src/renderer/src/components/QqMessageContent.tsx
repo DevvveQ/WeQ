@@ -26,7 +26,7 @@ import {
 import { ArrowUp } from 'lucide-react';
 import { formatChatTime, formatDateTime, timeDate } from '@weq/time';
 import type { UrlVerifyInfo } from '@weq/service';
-import type { MessageFontSizeEffect } from '@weq/codec';
+import { isPlaceholderForwardSender, type MessageFontSizeEffect } from '@weq/codec';
 import {
   isChatVideoAttachment,
   isChatImageFilePreview,
@@ -1173,7 +1173,7 @@ function ReplyPreviewNode({
  * resolution), then any other nick-shaped field that might be present, then
  * the QQ uin number, then the uid. Returns null only if nothing is usable.
  */
-function origSenderDisplay(data: Record<string, unknown>): string | null {
+export function origSenderDisplay(data: Record<string, unknown>): string | null {
   const candidates = [
     data.origSenderDisplayName,
     data.origSenderNick,
@@ -1182,8 +1182,15 @@ function origSenderDisplay(data: Record<string, unknown>): string | null {
     data.origSenderUid,
   ];
   for (const value of candidates) {
-    if (typeof value === 'string' && value.length > 0) return value;
-    if (typeof value === 'number' && value > 0) return String(value);
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (trimmed.length > 0 && !isPlaceholderForwardSender(trimmed, trimmed)) {
+        return trimmed;
+      }
+    } else if (typeof value === 'number' && value > 0) {
+      const text = String(value);
+      if (!isPlaceholderForwardSender(undefined, text)) return text;
+    }
   }
   return null;
 }
@@ -1235,7 +1242,10 @@ function ReplyQuote({
       : '';
   const quotedMsgId = /^[1-9]\d{0,19}$/.test(originalMsgId) ? originalMsgId : undefined;
   const summary = typeof data.replyTextSummary === 'string' ? data.replyTextSummary.trim() : '';
-  const senderName = localReply?.senderName || origSenderDisplay(data);
+  const localName = localReply?.senderName?.trim() || '';
+  const senderName =
+    (localName && !isPlaceholderForwardSender(localName, localName) ? localName : null) ||
+    origSenderDisplay(data);
   const quoteTimeMs = quoteSendTimeMs(data, sendTimeMs);
   const explicitMs = explicitQuoteTimeMs(data, localReply);
   const origTimeDate = explicitMs > 0 ? timeDate(explicitMs) : null;

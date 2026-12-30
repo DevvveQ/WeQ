@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { MsgCacheRecord } from '@weq/codec';
+import {
+  PLACEHOLDER_FORWARD_SENDER_UID,
+  PLACEHOLDER_FORWARD_SENDER_UIN,
+  type MsgCacheRecord,
+} from '@weq/codec';
 import {
   DEFAULT_AI_HYDRATION_BUDGETS,
+  expandForwardRecordsForAi,
   formatHydratedRowForTextPrompt,
   hydrateMessagesForAi,
   hydrationBudgetsFromModel,
@@ -271,5 +276,31 @@ describe('ai_message_hydration', () => {
     expect(first.hydrations.get('301')).toEqual(second.hydrations.get('301'));
     expect(first.hydrations.get('301')?.forwards?.[0]?.messages).toHaveLength(3);
     expect(first.hydrations.get('301')?.forwards?.[0]?.truncated).toBe(true);
+  });
+
+  it('优先使用 40090 sendMemberName 回退，且绝不输出占位发送者 1094950020', () => {
+    const result = expandForwardRecordsForAi([
+      {
+        senderUid: PLACEHOLDER_FORWARD_SENDER_UID,
+        senderUin: Number(PLACEHOLDER_FORWARD_SENDER_UIN),
+        sendNick: '',
+        sendMemberName: '名片发言人',
+        sendTime: 1700000001,
+        elements: [{ elementType: 1, textContent: '带群名片的脱敏消息' }],
+      },
+      {
+        senderUid: PLACEHOLDER_FORWARD_SENDER_UID,
+        senderUin: Number(PLACEHOLDER_FORWARD_SENDER_UIN),
+        sendNick: '',
+        sendTime: 1700000002,
+        elements: [{ elementType: 1, textContent: '无昵称脱敏消息' }],
+      },
+    ] as unknown as MsgCacheRecord[]);
+    expect(result.status).toBe('expanded');
+    expect(result.messages?.[0]?.sender).toBe('名片发言人');
+    expect(result.messages?.[1]?.sender).toBeUndefined();
+    const prompt = formatHydratedRowForTextPrompt('', { forwards: [result] });
+    expect(prompt).not.toContain(PLACEHOLDER_FORWARD_SENDER_UIN);
+    expect(prompt).not.toContain(PLACEHOLDER_FORWARD_SENDER_UID);
   });
 });

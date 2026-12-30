@@ -799,6 +799,11 @@ export type ChatPaneProps = {
    * 末尾，气泡状态条旁给一枚一次点击的「移除」按钮（不影响对方是否收到）。
    */
   onDismissUnsentMessage?: (message: Message) => void;
+  /** 从 WeQ 独立补全层移除单条合并转发补全消息（零修改 QQ 原库）。 */
+  onRemoveForwardSupplement?: (
+    message: Message,
+    conversation: Conversation,
+  ) => void | Promise<void>;
   onStartOutgoingMessage?: (message: Message) => void;
   onCancelOutgoingMessage?: (message: Message) => void;
   onOpenGroupAlbums?: (conversation: Extract<Conversation, { type: 'group' }>) => void;
@@ -1064,6 +1069,7 @@ function ChatPaneContent({
   onMessageRecordEdited,
   onDeleteMessage,
   onDismissUnsentMessage,
+  onRemoveForwardSupplement,
   onStartOutgoingMessage,
   onCancelOutgoingMessage,
   onOpenGroupAlbums,
@@ -2787,6 +2793,7 @@ function ChatPaneContent({
   const rowSwipeReply = useStableCallback(startQuote);
   const rowContext = useStableCallback(openMessageMenu);
   const rowOpenDeviceDetails = useStableCallback((message: Message) => {
+    if (message.forwardSupplement) return;
     openMessageDetails(
       {
         message,
@@ -2819,6 +2826,10 @@ function ChatPaneContent({
   const rowAction = useStableCallback(onMessageAction);
   const rowReedit = useStableCallback(reeditMessage);
   const rowDismiss = useStableCallback(onDismissUnsentMessage);
+  const rowRemoveForwardSupplement = useStableCallback((message: Message) => {
+    if (!conversation || !onRemoveForwardSupplement) return;
+    return onRemoveForwardSupplement(message, conversation);
+  });
   const rowStart = useStableCallback(onStartOutgoingMessage);
   const rowCancel = useStableCallback(onCancelOutgoingMessage);
   const rowToggle = useStableCallback(toggleSelectMessage);
@@ -4372,6 +4383,7 @@ function ChatPaneContent({
 
   function messageReactionBlockedReason(message: Message, includeBusy = false): string | null {
     if (grayTipOf(message)) return '系统消息不支持贴表情';
+    if (message.forwardSupplement) return '合并转发补全消息不支持贴表情';
     if (conversation?.type !== 'group') return '只有群消息支持贴表情';
     if (includeBusy && (reactionRequestPending.current || reactionFeedback.pending))
       return '正在处理表情回应';
@@ -4542,7 +4554,7 @@ function ChatPaneContent({
     reason: string | null;
     warning?: string;
   } {
-    if (!conversation || grayTipOf(message)) {
+    if (!conversation || grayTipOf(message) || message.forwardSupplement) {
       return { show: false, reason: null };
     }
     const mine = isSelfIdentity(new Set(selfIdentityValues(user)), message.senderId);
@@ -7752,6 +7764,7 @@ function ChatPaneContent({
   }
 
   function openMessageDetails(selection: MessageDetailsSelection, initialTab?: MessageDetailsTab) {
+    if (selection.message.forwardSupplement) return;
     const binding = accountBinding() ?? recallBinding;
     const target =
       binding?.expectedAccountUin === user.identityValue
@@ -7900,6 +7913,7 @@ function ChatPaneContent({
   const timelineReactionBlockedReason = useCallback(
     (message: Message): string | null => {
       if (grayTipOf(message)) return '系统消息不支持贴表情';
+      if (message.forwardSupplement) return '合并转发补全消息不支持贴表情';
       if (conversation?.type !== 'group') return '只有群消息支持贴表情';
       return (
         outgoingActionBlockReason(message) ??
@@ -8216,6 +8230,9 @@ function ChatPaneContent({
                         onAction={rowAction}
                         onReedit={!readOnly && composerVisible ? rowReedit : undefined}
                         onDismissUnsent={rowDismiss}
+                        onRemoveForwardSupplement={
+                          onRemoveForwardSupplement ? rowRemoveForwardSupplement : undefined
+                        }
                         onStartOutgoing={
                           !sendAvailable || currentPreference.blocked ? undefined : rowStart
                         }
@@ -8459,6 +8476,8 @@ function ChatPaneContent({
     visibleUnreadBoundaryId,
     visualSelectedIds,
     waitingForEntry,
+    rowRemoveForwardSupplement,
+    onRemoveForwardSupplement,
   ]);
 
   const singleComposerTray: 'emoji' | 'font' | 'plus' | 'voice' | 'element' | null =
@@ -9108,7 +9127,7 @@ function ChatPaneContent({
           runForceClick(event.nativeEvent, 'message', (target) => {
             if (selectionMode) return false;
             const message = visibleMessages.find(({ id }) => id === row.dataset.messageId);
-            if (!message) return false;
+            if (!message || message.forwardSupplement) return false;
             openMessageDetails({
               message,
               cardElements: messageCardElements({
@@ -11135,6 +11154,15 @@ function ChatPaneContent({
               ? deleteMessage
               : undefined
           }
+          onRemoveForwardSupplement={
+            onRemoveForwardSupplement && activeContextMenu.message.forwardSupplement
+              ? (message) => {
+                  setContextMenu(null);
+                  setMessageDetails(null);
+                  void rowRemoveForwardSupplement(message);
+                }
+              : undefined
+          }
           deleteLabel={
             canDiscardFailedMessage(activeContextMenu.message)
               ? activeContextMenu.message.optimistic === 'failed'
@@ -11142,7 +11170,9 @@ function ChatPaneContent({
                 : '移除未落库文件'
               : '本地删除'
           }
-          onViewDetails={openMessageDetails}
+          onViewDetails={
+            activeContextMenu.message.forwardSupplement ? undefined : openMessageDetails
+          }
           onReply={restrictedSource ? undefined : startQuote}
           // 系统消息 / 缺少会话内序号不给引：菜单里那枚「引用」直接置灰并说明原因。
           replyBlockedReason={

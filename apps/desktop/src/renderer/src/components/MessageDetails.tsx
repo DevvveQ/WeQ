@@ -1,6 +1,8 @@
-import { lazy, Suspense, useMemo, useState, type ComponentProps } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type ComponentProps } from 'react';
 import { Braces, Copy, Database, FileJson, ListTree, Pencil, X } from 'lucide-react';
 import { formatDateTime } from '@weq/time';
+import { recordDisplayName } from '@weq/codec';
+import type { ForwardSourceResolution } from '@weq/service';
 import { client, trpc } from '../trpc/client';
 import type { Message, Conversation, User } from '../im-template/template/types';
 import type { MessageDetailsSelection } from '../im-template/template/messageContextMenu';
@@ -22,11 +24,15 @@ import { SegmentedControl } from './SegmentedControl';
 import { EmptyState } from './EmptyState';
 import { WindowSurface } from './WindowSurface';
 import { useToastApi } from './Toast.shared';
+import { usePreferenceValue } from '../lib/clientPreferences';
+import { isArkMultiMsg } from './ForwardWindow.shared';
 import {
+  forwardSourceMetadataRows,
   isMessageRecordIdentifier,
   messageRecordField,
   messageRecordSyncHint,
   messageSnapshotField,
+  messageSnapshotSanitizationHint,
   snapshotRecordFields,
   type MessageRecordFields,
 } from './MessageDetails.shared';
@@ -88,9 +94,20 @@ function RecordValue({ value, numberFont }: { value: string | number; numberFont
   return numberFont ? <span className="weq-number weq-number-inherit">{value}</span> : value;
 }
 
-function Metadata({ record, snapshot }: { record: MessageRecordFields; snapshot?: boolean }) {
+function Metadata({
+  record,
+  snapshot,
+  forwardSource,
+}: {
+  record: MessageRecordFields;
+  snapshot?: boolean;
+  forwardSource?: ForwardSourceResolution | null;
+}) {
   const describe = snapshot ? messageSnapshotField : messageRecordField;
-  const syncHint = snapshot ? null : messageRecordSyncHint(record);
+  const syncHint = snapshot
+    ? messageSnapshotSanitizationHint(record)
+    : messageRecordSyncHint(record);
+  const sourceRows = useMemo(() => forwardSourceMetadataRows(forwardSource), [forwardSource]);
   const [blob, setBlob] = useState<{ hex: string; columnName: string }>();
   return (
     <>
@@ -114,10 +131,23 @@ function Metadata({ record, snapshot }: { record: MessageRecordFields; snapshot?
               </td>
             </tr>
           ) : null}
+          {sourceRows.map((row) => (
+            <tr key={row.key} data-forward-source-metadata-row={row.key}>
+              <th scope="row">
+                <span>{row.name}</span>
+              </th>
+              <td>{row.display}</td>
+              <td>
+                <NumericText>{row.raw}</NumericText>
+              </td>
+            </tr>
+          ))}
           {Object.entries(record.columns).map(([field, value]) => {
             const { name, display } = describe(field, value, record);
             const isScalar = typeof value === 'string' || typeof value === 'number';
-            const isNickname = snapshot === true && field === 'sendNick';
+            const isNickname =
+              snapshot === true &&
+              (field === 'sendNick' || field === 'sendMemberName' || field === 'peerName');
             const numberFont =
               isScalar &&
               value !== '' &&
@@ -175,6 +205,7 @@ export function MessageDetails({
   target,
   snapshot,
   forwardRecord,
+  forwardSource,
   onEdited,
   isSender = false,
   initialTab = 'body',
@@ -186,6 +217,7 @@ export function MessageDetails({
   target?: Target;
   snapshot?: ForwardRecordWire;
   forwardRecord?: ComponentProps<typeof QqMessageContent>['forwardRecord'];
+  forwardSource?: ForwardSourceResolution | null;
   onEdited?: MessageRecordEdited;
   isSender?: boolean;
   initialTab?: MessageDetailsTab;
@@ -195,7 +227,10 @@ export function MessageDetails({
   const sender =
     message.sender ??
     (conversation && user ? resolveMessageSender(message, conversation, user) : undefined);
-  const senderName = message.sender?.displayName || snapshot?.sendNick || sender?.displayName;
+  const senderName =
+    message.sender?.displayName ||
+    (snapshot ? recordDisplayName(snapshot) : '') ||
+    sender?.displayName;
   const [tab, setTab] = useState<Tab>(initialTab);
   const [selectedSection, setSection] = useState<Section>('elements');
   const [editing, setEditing] = useState(false);
@@ -208,6 +243,9 @@ export function MessageDetails({
   const [updated, setUpdated] = useState<Elements>();
   const document = useRenderDocument();
   const toast = useToastApi();
+  const showDeletedMessages = usePreferenceValue('showDeletedInRegularView');
+  const [resolvedForwardSource, setResolvedForwardSource] =
+    useState<ForwardSourceResolution | null>(null);
   const query = trpc.account.messageRecordDetails.useQuery(target ?? emptyTarget, {
     enabled: Boolean(target) && (tab === 'metadata' || tab === 'structure'),
     refetchOnWindowFocus: false,
@@ -220,6 +258,71 @@ export function MessageDetails({
   const editTarget = target?.kind === 'aiAssistant' ? undefined : target;
   const sourceSnapshot = snapshot ?? (record?.kind === 'cache' ? record.snapshot : undefined);
   const elements = updated ?? message.qqElements ?? [];
+  const isMergedForwardMessage = useMemo(() => {
+    if (Number(localRecord?.columns['40011']) === 8) return true;
+    return elements.some(
+      (element) =>
+        element.type === 'multiMsg' ||
+        (element.type === 'ark' && isArkMultiMsg(element.data?.arkData)),
+    );
+  }, [localRecord, elements]);
+  const forwardResId = useMemo(() => {
+    for (const element of elements) {
+      const data = element.data;
+      if (!data) continue;
+      if (typeof data.resId === 'string' && data.resId.trim()) return data.resId.trim();
+      if (typeof data.xmlContent === 'string') {
+        const match = data.xmlContent.match(/m_resid\s*=\s*["']([^"']+)["']/i);
+        if (match?.[1]) return match[1];
+      }
+      if (element.type === 'ark' && data.arkData) {
+        let ark: Record<string, unknown> | null = null;
+        if (typeof data.arkData === 'object') ark = data.arkData as Record<string, unknown>;
+        else if (typeof data.arkData === 'string') {
+          try {
+            ark = JSON.parse(data.arkData) as Record<string, unknown>;
+          } catch {
+            ark = null;
+          }
+        }
+        const detail = (ark?.meta as Record<string, unknown> | undefined)?.detail as
+          | Record<string, unknown>
+          | undefined;
+        const resid = detail?.resid ?? detail?.resId;
+        if (typeof resid === 'string' && resid.trim()) return resid.trim();
+      }
+    }
+    return undefined;
+  }, [elements]);
+  useEffect(() => {
+    if (forwardSource !== undefined) return;
+    if (tab !== 'metadata' || !isMergedForwardMessage || !target) return;
+    if (target.kind !== 'group' && target.kind !== 'c2c' && target.kind !== 'aiAssistant') return;
+    const resolveFn = client.forwardSource?.resolve?.query;
+    if (!resolveFn) return;
+    const controller = new AbortController();
+    resolveFn(
+      {
+        expectedAccountUin: target.expectedAccountUin || undefined,
+        expectedAccountConfigId: target.expectedAccountConfigId || undefined,
+        kind: target.kind,
+        msgId: /^\d+$/.test(target.msgId) ? target.msgId : undefined,
+        resId: forwardResId,
+        outerConvId: target.conv || undefined,
+        showDeletedMessages,
+      },
+      { signal: controller.signal },
+    )
+      .then((res) => {
+        if (!controller.signal.aborted) setResolvedForwardSource(res);
+      })
+      .catch(() => {
+        /* 来源识别失败不阻塞详情元数据展示 */
+      });
+    return () => controller.abort();
+  }, [forwardSource, tab, isMergedForwardMessage, target, forwardResId, showDeletedMessages]);
+  const effectiveForwardSource =
+    forwardSource !== undefined ? forwardSource : resolvedForwardSource;
   const displayMessage = useMemo(
     () =>
       updated ? { ...message, body: messageContentText(updated), qqElements: updated } : message,
@@ -464,9 +567,13 @@ export function MessageDetails({
           ) : null}
           {tab === 'metadata' ? (
             localRecord ? (
-              <Metadata record={localRecord} />
+              <Metadata record={localRecord} forwardSource={effectiveForwardSource} />
             ) : sourceSnapshot ? (
-              <Metadata record={snapshotRecordFields(sourceSnapshot)} snapshot />
+              <Metadata
+                record={snapshotRecordFields(sourceSnapshot)}
+                snapshot
+                forwardSource={effectiveForwardSource}
+              />
             ) : (
               unavailable
             )

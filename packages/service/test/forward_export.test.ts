@@ -2,7 +2,14 @@ import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { expandForwards } from '../src/account/export/forward_expand';
+import {
+  PLACEHOLDER_FORWARD_AVATAR_ENCRYPTED_UIN,
+  PLACEHOLDER_FORWARD_NICK,
+  PLACEHOLDER_FORWARD_SENDER_UID,
+  PLACEHOLDER_FORWARD_SENDER_UIN,
+} from '@weq/codec';
+import { expandForwards, liftForwardRecords } from '../src/account/export/forward_expand';
+import { exportAvatars } from '../src/account/export/avatar_export';
 import {
   annotateExportPaths,
   collectFaceIds,
@@ -15,6 +22,8 @@ import type { FetchedForwardRecord } from '../src/account/forward';
 import type { RenderElement } from '../src/account/msg_view';
 import { downloadMissingVideos } from '../src/account/export/media_export';
 import { exportConversationToTxt } from '../src/account/export/txt_exporter';
+import { exportGroupToJson } from '../src/account/export/json_exporter';
+import { exportGroupToJsonl } from '../src/account/export/jsonl_exporter';
 import { exportJsonConversation } from '../src/account/export/json_meta_exporter';
 import { exportToHtml } from '../src/account/export/html_exporter';
 import { exportToChatlab } from '../src/account/export/chatlab_exporter';
@@ -767,4 +776,203 @@ it('HTML 导出灰条按正文显示并转义，不输出跳转地址', async ()
   expect(html).toContain('甲的消息被设为了精华消息 &lt;测试&gt;');
   expect(html).not.toContain('private.invalid');
   expect(html).not.toContain('mqqapi://private');
+});
+
+it('脱敏转发在导出管线中区分多作者、拦截合成键写入 platformId 且阻止下载 1094950020 头像', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'weq-forward-sanitized-export-'));
+  roots.push(root);
+  const localRecords = [
+    {
+      msgId: 101n,
+      senderUid: PLACEHOLDER_FORWARD_SENDER_UID,
+      senderUin: 1094950020,
+      sendNick: '甲',
+      sendTime: 1700000001,
+      senderInfo: { avatar: { encryptedUin: 'enc-a' } },
+      elements: [{ elementType: 1, textContent: '第一人发言' }],
+    },
+    {
+      msgId: 102n,
+      senderUid: PLACEHOLDER_FORWARD_SENDER_UID,
+      senderUin: 1094950020,
+      sendNick: '',
+      sendMemberName: '乙群名片',
+      sendTime: 1700000002,
+      senderInfo: { avatar: { encryptedUin: PLACEHOLDER_FORWARD_AVATAR_ENCRYPTED_UIN } },
+      elements: [{ elementType: 1, textContent: '第二人发言' }],
+    },
+    {
+      msgId: 103n,
+      senderUid: PLACEHOLDER_FORWARD_SENDER_UID,
+      senderUin: 1094950020,
+      sendNick: PLACEHOLDER_FORWARD_NICK,
+      sendTime: 1700000003,
+      senderInfo: { avatar: { encryptedUin: PLACEHOLDER_FORWARD_AVATAR_ENCRYPTED_UIN } },
+      elements: [{ elementType: 1, textContent: '匿名者一' }],
+    },
+    {
+      msgId: 104n,
+      senderUid: PLACEHOLDER_FORWARD_SENDER_UID,
+      senderUin: 1094950020,
+      sendNick: PLACEHOLDER_FORWARD_NICK,
+      sendTime: 1700000004,
+      senderInfo: { avatar: { encryptedUin: PLACEHOLDER_FORWARD_AVATAR_ENCRYPTED_UIN } },
+      elements: [{ elementType: 1, textContent: '匿名者二' }],
+    },
+  ];
+
+  // liftForwardRecords 透传 sendMemberName / senderSanitization / senderAvatarKey
+  const lifted = liftForwardRecords(localRecords as never);
+  expect(lifted[0]).toMatchObject({
+    senderName: '甲',
+    senderUin: '',
+    senderSanitization: 'identity',
+    senderAvatarKey: 'enc-a',
+  });
+  expect(lifted[1]).toMatchObject({
+    senderName: '乙群名片',
+    sendMemberName: '乙群名片',
+    senderUin: '',
+    senderSanitization: 'identity',
+  });
+  expect(lifted[1]?.senderAvatarKey).toBeUndefined();
+  expect(lifted[2]).toMatchObject({
+    senderName: 'QQ用户',
+    senderUin: '',
+    senderSanitization: 'full',
+  });
+
+  const carrier = {
+    msgId: 1n,
+    msgSeq: 1n,
+    targetGroupCode: '777',
+    senderUid: 'u_carrier',
+    senderUin: 123n,
+    sendTime: 1n,
+    elements: [card('outer')],
+  };
+  const makeMsgs = () =>
+    ({
+      exportFilter: { messageIds: ['1'], forwardTarget: { elementIndex: 0, resId: 'outer' } },
+      getGroupAfter: async () => [carrier],
+      getGroupSeqlessAfterRowId: async () => [],
+      listForward: async () => localRecords,
+    }) as unknown as MsgService;
+
+  const collectSenders = new Set<string>();
+  const chatlabPath = join(root, 'sanitized.chatlab.json');
+  await exportToChatlab(makeMsgs(), {
+    kind: 'group',
+    conv: '777',
+    name: '脱敏转发',
+    format: 'json',
+    outputPath: chatlabPath,
+    collectSenders,
+  });
+  const chatlab = JSON.parse(readFileSync(chatlabPath, 'utf8')) as {
+    members: Array<{ platformId: string; accountName: string; avatar?: string }>;
+    messages: Array<{ sender: string; accountName: string; content: string }>;
+  };
+  // 4 条记录对应 4 个独立成员（2 个 QQ用户 不被合并）
+  expect(chatlab.members).toHaveLength(4);
+  expect(chatlab.members.map((m) => m.accountName)).toEqual(['甲', '乙群名片', 'QQ用户', 'QQ用户']);
+  for (const m of chatlab.members) {
+    expect(m.platformId).toBe('');
+    expect(m.avatar).toBeUndefined();
+  }
+  for (const msg of chatlab.messages) {
+    expect(msg.sender).toBe('');
+  }
+  expect(collectSenders.has(PLACEHOLDER_FORWARD_SENDER_UIN)).toBe(false);
+
+  const jsonPath = join(root, 'sanitized.legacy.json');
+  await exportJsonConversation(makeMsgs(), {
+    kind: 'group',
+    conv: '777',
+    name: '脱敏转发',
+    format: 'json',
+    legacyFormat: true,
+    outputPath: jsonPath,
+  });
+  const jsonText = readFileSync(jsonPath, 'utf8');
+  expect(jsonText).not.toContain('forward:avatar:');
+  expect(jsonText).not.toContain('forward:name:');
+  expect(jsonText).not.toContain('forward:record:');
+  expect(jsonText).not.toContain(PLACEHOLDER_FORWARD_SENDER_UIN);
+
+  const htmlPath = join(root, 'sanitized.html');
+  await exportToHtml(makeMsgs(), {
+    kind: 'group',
+    conv: '777',
+    name: '脱敏转发',
+    outputPath: htmlPath,
+  });
+  const html = readFileSync(htmlPath, 'utf8');
+  expect(html).not.toContain(`nk=${PLACEHOLDER_FORWARD_SENDER_UIN}`);
+  expect(html).toContain('乙群名片');
+
+  // exportAvatars 直接拦截 1094950020 头像下载
+  const avatarCache = { get: vi.fn(), getLocal: vi.fn() };
+  const avatarResult = await exportAvatars(
+    avatarCache as never,
+    [PLACEHOLDER_FORWARD_SENDER_UIN, '0', ''],
+    root,
+  );
+  expect(avatarResult).toEqual({ total: 0, ok: 0, failed: 0 });
+  expect(avatarCache.get).not.toHaveBeenCalled();
+
+  // xlsx / txt / legacy json & jsonl（无 deps 走 runGroupExport）均过滤 0/1094950020 且清洗合成 forward:* senderUid
+  const xlsxSenders = new Set<string>();
+  await exportToXlsx(makeMsgs(), {
+    kind: 'group',
+    conv: '777',
+    outputPath: join(root, 'sanitized.xlsx'),
+    collectSenders: xlsxSenders,
+  });
+  expect(xlsxSenders.has('0')).toBe(false);
+  expect(xlsxSenders.has(PLACEHOLDER_FORWARD_SENDER_UIN)).toBe(false);
+
+  const txtSenders = new Set<string>();
+  await exportConversationToTxt(makeMsgs(), {
+    kind: 'group',
+    conv: '777',
+    outputPath: join(root, 'sanitized.txt'),
+    collectSenders: txtSenders,
+  });
+  expect(txtSenders.has('0')).toBe(false);
+  expect(txtSenders.has(PLACEHOLDER_FORWARD_SENDER_UIN)).toBe(false);
+
+  const legacyJsonSenders = new Set<string>();
+  const legacyBareJsonPath = join(root, 'sanitized.bare.legacy.json');
+  await exportGroupToJson(makeMsgs(), {
+    groupCode: '777',
+    outputPath: legacyBareJsonPath,
+    legacyFormat: true,
+    collectSenders: legacyJsonSenders,
+  });
+  const legacyBareJsonText = readFileSync(legacyBareJsonPath, 'utf8');
+  expect(legacyBareJsonText).not.toContain('forward:avatar:');
+  expect(legacyBareJsonText).not.toContain('forward:name:');
+  expect(legacyBareJsonText).not.toContain('forward:record:');
+  expect(legacyBareJsonText).not.toContain(PLACEHOLDER_FORWARD_SENDER_UID);
+  expect(legacyBareJsonText).not.toContain(PLACEHOLDER_FORWARD_SENDER_UIN);
+  expect(legacyJsonSenders.has('0')).toBe(false);
+  expect(legacyJsonSenders.has(PLACEHOLDER_FORWARD_SENDER_UIN)).toBe(false);
+
+  const legacyJsonlSenders = new Set<string>();
+  const legacyBareJsonlPath = join(root, 'sanitized.bare.legacy.jsonl');
+  await exportGroupToJsonl(makeMsgs(), {
+    groupCode: '777',
+    outputPath: legacyBareJsonlPath,
+    legacyFormat: true,
+    collectSenders: legacyJsonlSenders,
+  });
+  const legacyBareJsonlText = readFileSync(legacyBareJsonlPath, 'utf8');
+  expect(legacyBareJsonlText).not.toContain('forward:avatar:');
+  expect(legacyBareJsonlText).not.toContain('forward:name:');
+  expect(legacyBareJsonlText).not.toContain('forward:record:');
+  expect(legacyBareJsonlText).not.toContain(PLACEHOLDER_FORWARD_SENDER_UID);
+  expect(legacyBareJsonlText).not.toContain(PLACEHOLDER_FORWARD_SENDER_UIN);
+  expect(legacyJsonlSenders.has('0')).toBe(false);
+  expect(legacyJsonlSenders.has(PLACEHOLDER_FORWARD_SENDER_UIN)).toBe(false);
 });

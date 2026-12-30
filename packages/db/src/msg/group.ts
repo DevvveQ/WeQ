@@ -2851,6 +2851,221 @@ export class GroupMsgDb {
     }
   }
 
+  /** 检查 group_msg_table 是否有以 40050 (sendTime) 为前导列的索引（供 Q4 Fast Path A 门禁）。 */
+  hasLeadingSendTimeIndex(): Promise<boolean> {
+    return this.qq.hasLeadingIndex('group_msg_table', '40050');
+  }
+
+  /** 按 sendTime (40050) + msgSeq (40003) 只读查找合并转发来源候选行（SQL 下推序号条件 + LIMIT）。 */
+  async findBySendTimeAndSeq(
+    sendTimeMin: bigint,
+    sendTimeMax: bigint,
+    msgSeq: bigint,
+    limit = 8,
+  ): Promise<GroupMsg[]> {
+    const syncExclude = await this.nonSyncPlaceholderClause();
+    const timeClause = sendTimeMin === sendTimeMax ? `"40050" = ?` : `"40050" BETWEEN ? AND ?`;
+    const params: SqlValue[] =
+      sendTimeMin === sendTimeMax
+        ? [sendTimeMin, msgSeq, BigInt(limit)]
+        : [sendTimeMin, sendTimeMax, msgSeq, BigInt(limit)];
+    const rows = await this.qq.query(
+      `SELECT ${SELECT_COLUMNS} FROM group_msg_table
+        WHERE ${timeClause} AND "40003" = ? AND ${syncExclude}
+        LIMIT ?`,
+      params,
+    );
+    return rows.map(rowToGroupMsg);
+  }
+
+  /** Fallback C（仅限本地群数有界时）：走原生 (40027, 40003) 复合索引按群集合 + seq 反查，过滤 |dt| <= 1s。 */
+  async findByGroupsAndSeq(
+    groupCodes: readonly string[],
+    msgSeq: bigint,
+    sendTimeMin: bigint,
+    sendTimeMax: bigint,
+    limit = 8,
+  ): Promise<GroupMsg[]> {
+    if (groupCodes.length === 0) return [];
+    const syncExclude = await this.nonSyncPlaceholderClause();
+    const out: GroupMsg[] = [];
+    for (let offset = 0; offset < groupCodes.length && out.length < limit; offset += 256) {
+      const batch = groupCodes.slice(offset, offset + 256);
+      const placeholders = batch.map(() => '?').join(',');
+      const remaining = limit - out.length;
+      const rows = await this.qq.query(
+        `SELECT ${SELECT_COLUMNS} FROM group_msg_table
+          WHERE "40027" IN (${placeholders}) AND "40003" = ?
+            AND "40050" BETWEEN ? AND ? AND ${syncExclude}
+          LIMIT ?`,
+        [...batch, msgSeq, sendTimeMin, sendTimeMax, BigInt(remaining)],
+      );
+      out.push(...rows.map(rowToGroupMsg));
+    }
+    return out;
+  }
+
+  /** 按已验群号 + seq 集合批量只读拉取本地行（排除 total_seq 同步空壳，保留撤回灰条与已删行供比对/对齐）。 */
+  async listNonShellBySeqsInPartition(
+    targetGroupCode: string,
+    seqs: readonly bigint[],
+  ): Promise<GroupMsg[]> {
+    if (seqs.length === 0) return [];
+    const syncExclude = await this.nonSyncPlaceholderClause();
+    const out: GroupMsg[] = [];
+    for (let offset = 0; offset < seqs.length; offset += 256) {
+      const batch = seqs.slice(offset, offset + 256);
+      const placeholders = batch.map(() => '?').join(',');
+      const rows = await this.qq.query(
+        `SELECT ${SELECT_COLUMNS} FROM group_msg_table
+          WHERE "40027" = ? AND "40003" IN (${placeholders}) AND ${syncExclude}
+          ${ORDER_OLDEST_FIRST}`,
+        [targetGroupCode, ...batch],
+      );
+      out.push(...rows.map(rowToGroupMsg));
+    }
+    return out;
+  }
+
+  /**
+   * 省略上下文区间轻量元数据扫描（零 BLOB 读取）：
+   * 走 `group_msg_table_idx40027_40003`，排除 `total_seq` 空壳与灰条（`40011=5`），
+   * 按 `LIMIT` 封顶防止万行级跨度扫全页。
+   */
+  async listOmittedContextMeta(
+    targetGroupCode: string,
+    range: {
+      afterSeq?: bigint;
+      beforeSeq?: bigint;
+      direction?: 'asc' | 'desc';
+      excludeMsgIds?: readonly bigint[];
+      includeDeletedMsgIds?: readonly bigint[];
+    },
+    limit = 501,
+  ): Promise<
+    Array<{
+      msgId: bigint;
+      msgSeq: bigint;
+      sendTime: bigint;
+      msgType: bigint;
+      subType: bigint;
+    }>
+  > {
+    const syncExclude = await this.nonSyncPlaceholderClause();
+    const conds: string[] = [`"40027" = ?`, syncExclude, `COALESCE("40011", 0) != 5`];
+    const params: SqlValue[] = [targetGroupCode];
+    if (range.afterSeq !== undefined) {
+      conds.push(`"40003" > ?`);
+      params.push(range.afterSeq);
+    }
+    if (range.beforeSeq !== undefined) {
+      conds.push(`"40003" < ?`);
+      params.push(range.beforeSeq);
+    }
+    if (range.includeDeletedMsgIds && range.includeDeletedMsgIds.length > 0) {
+      const uniqueDeleted = [...new Set(range.includeDeletedMsgIds.map((id) => id.toString()))];
+      conds.push(
+        `(NOT (COALESCE("40011", 0) = 1 AND COALESCE("40012", 0) = 1) OR "40001" IN (SELECT CAST(value AS INTEGER) FROM json_each(?)))`,
+      );
+      params.push(JSON.stringify(uniqueDeleted));
+    } else {
+      conds.push(`NOT (COALESCE("40011", 0) = 1 AND COALESCE("40012", 0) = 1)`);
+    }
+    if (range.excludeMsgIds && range.excludeMsgIds.length > 0) {
+      const uniqueExcluded = [...new Set(range.excludeMsgIds.map((id) => id.toString()))];
+      conds.push(`"40001" NOT IN (SELECT CAST(value AS INTEGER) FROM json_each(?))`);
+      params.push(JSON.stringify(uniqueExcluded));
+    }
+    const order = range.direction === 'desc' ? ORDER_NEWEST_FIRST : ORDER_OLDEST_FIRST;
+    params.push(BigInt(limit));
+    const rows = await this.qq.query(
+      `SELECT "40001", "40003", "40050", "40011", "40012" FROM group_msg_table
+        WHERE ${conds.join(' AND ')}
+        ${order}
+        LIMIT ?`,
+      params,
+    );
+    return rows.map((row) => ({
+      msgId: toBigint(row[0]),
+      msgSeq: toBigint(row[1]),
+      sendTime: toBigint(row[2]),
+      msgType: toBigint(row[3]),
+      subType: toBigint(row[4]),
+    }));
+  }
+
+  /**
+   * 省略上下文分页拉取完整消息行（走 `group_msg_table_idx40027_40003`，每页 LIMIT 20）。
+   * 排除 `total_seq` 空壳与灰条（`40011=5`）；`(1,1)` 已删行仅当 `includeDeletedMsgIds` 显式允许时返回。
+   */
+  async listOmittedContextPage(
+    targetGroupCode: string,
+    range: {
+      afterSeq?: bigint;
+      beforeSeq?: bigint;
+      direction: 'asc' | 'desc';
+      cursor?: { msgSeq: bigint; sendTime: bigint; msgId: bigint };
+      excludeMsgIds?: readonly bigint[];
+      includeDeletedMsgIds?: readonly bigint[];
+    },
+    limit = 20,
+  ): Promise<GroupMsg[]> {
+    const syncExclude = await this.nonSyncPlaceholderClause();
+    const conds: string[] = [`"40027" = ?`, syncExclude, `COALESCE("40011", 0) != 5`];
+    const params: SqlValue[] = [targetGroupCode];
+    if (range.afterSeq !== undefined) {
+      conds.push(`"40003" > ?`);
+      params.push(range.afterSeq);
+    }
+    if (range.beforeSeq !== undefined) {
+      conds.push(`"40003" < ?`);
+      params.push(range.beforeSeq);
+    }
+    if (range.cursor) {
+      const { msgSeq, sendTime, msgId } = range.cursor;
+      if (range.direction === 'desc') {
+        conds.push(
+          `("40003" < ? OR ("40003" = ? AND ("40050" < ? OR ("40050" = ? AND "40001" < ?))))`,
+        );
+      } else {
+        conds.push(
+          `("40003" > ? OR ("40003" = ? AND ("40050" > ? OR ("40050" = ? AND "40001" > ?))))`,
+        );
+      }
+      params.push(msgSeq, msgSeq, sendTime, sendTime, msgId);
+    }
+    if (range.includeDeletedMsgIds && range.includeDeletedMsgIds.length > 0) {
+      const uniqueDeleted = [...new Set(range.includeDeletedMsgIds.map((id) => id.toString()))];
+      conds.push(
+        `(NOT (COALESCE("40011", 0) = 1 AND COALESCE("40012", 0) = 1) OR "40001" IN (SELECT CAST(value AS INTEGER) FROM json_each(?)))`,
+      );
+      params.push(JSON.stringify(uniqueDeleted));
+    } else {
+      conds.push(`NOT (COALESCE("40011", 0) = 1 AND COALESCE("40012", 0) = 1)`);
+    }
+    if (range.excludeMsgIds && range.excludeMsgIds.length > 0) {
+      const uniqueExcluded = [...new Set(range.excludeMsgIds.map((id) => id.toString()))];
+      conds.push(`"40001" NOT IN (SELECT CAST(value AS INTEGER) FROM json_each(?))`);
+      params.push(JSON.stringify(uniqueExcluded));
+    }
+    const order = range.direction === 'desc' ? ORDER_NEWEST_FIRST : ORDER_OLDEST_FIRST;
+    params.push(BigInt(limit));
+    const rows = await this.qq.query(
+      `SELECT ${SELECT_COLUMNS} FROM group_msg_table
+        WHERE ${conds.join(' AND ')}
+        ${order}
+        LIMIT ?`,
+      params,
+    );
+    return rows.map(rowToGroupMsg);
+  }
+
+  private async nonSyncPlaceholderClause(): Promise<string> {
+    // total_seq 同步空壳满足 40011=1, 40012=1, 40009=1 且 40800 IS NULL；
+    // WeQ 已删行会改写 40011/40012=(1,1) 但保留原 40800 BLOB，因此必须以 "40800" IS NULL 区分。
+    return NOT_GROUP_SYNC_PLACEHOLDER_SQL;
+  }
+
   /** Drop the cached native connection. Call on account switch / shutdown. */
   close(): void {
     this.timeIndex.close();

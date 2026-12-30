@@ -109,6 +109,7 @@ type Props = {
   onViewDetails?: (selection: MessageDetailsSelection) => void;
   onDelete?: (message: Message) => void;
   deleteLabel?: string;
+  onRemoveForwardSupplement?: (message: Message) => void;
   onDownloadImage?: (url: string, message: Message) => void;
   onSaveMedia?: () => void;
   onSaveRawVoice?: () => void;
@@ -628,6 +629,19 @@ export function MessageContextMenu(props: Props) {
                       Boolean(props.onDelete),
                       true,
                     ),
+                    ...(props.onRemoveForwardSupplement
+                      ? [
+                          action(
+                            'remove-forward-supplement',
+                            '移除合并转发补全',
+                            <X {...icon} />,
+                            call(props.onRemoveForwardSupplement),
+                            null,
+                            true,
+                            true,
+                          ),
+                        ]
+                      : []),
                   ])}
                 </div>
               </div>

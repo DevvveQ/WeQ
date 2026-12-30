@@ -14,10 +14,17 @@
  */
 
 import type { AccountSession } from '@weq/account';
-import type { MsgCacheRecord } from '@weq/codec';
+import {
+  isPlaceholderForwardPeer,
+  isPlaceholderForwardSender,
+  recordDisplayName,
+  sanitizeForwardRecords,
+  type ForwardSenderSanitization,
+  type MsgCacheRecord,
+} from '@weq/codec';
 import type { ForwardCacheKind, UserProfile } from '@weq/db';
 import type { NtHelperBinding } from '@weq/native';
-import { decodeMessage, encode, fetchForwardRaw, PUSH_MSG_BODY } from '@weqbot/protocol';
+import { decodeMessageBody, fetchForwardRaw, type RawMessageBody } from '@weqbot/protocol';
 import {
   renderDecodedElements,
   renderProtocolMessageDecoration,
@@ -27,10 +34,24 @@ import { mediaElementFromRenderElement, type MediaElement } from './media_url';
 import { findMatchingMediaElement } from '../common/media_match';
 import { sourceVersionHash } from './collection_capture';
 
+/** 40900 缓存记录经离线脱敏清洗后的扩展形态。 */
+export type SanitizedMsgCacheRecord = MsgCacheRecord & {
+  senderSanitization?: ForwardSenderSanitization;
+  senderAvatarKey?: string;
+  subMsgs?: SanitizedMsgCacheRecord[];
+};
+
+/**
+ * 计算本地 40900 转发记录的稳定内容身份哈希。
+ * 刻意排除可被 `sanitizeForwardRecords` / `resolveSenders` 改写的 `senderUid` /
+ * `senderUin` / `sendNick`，确保 ForwardWindow 与离线导出 `liftForwardRecords`
+ * 对同一条记录始终算出完全一致的 `recordIdentity`。
+ */
 export function forwardCacheIdentity(row: MsgCacheRecord, depth = 0): string {
   return `cache:${sourceVersionHash({
     id: row.msgId,
-    sender: row.senderUin || row.senderUid,
+    msgSeq: row.msgSeq,
+    clientSeq: row.flag40005,
     time: row.sendTime,
     elements: row.elements,
     children:
@@ -49,6 +70,18 @@ export interface FetchedForwardRecord {
   senderUin?: string;
   sendTime?: string;
   sendNick?: string;
+  sendMemberName?: string;
+  targetUin?: string;
+  peerUid?: string;
+  peerName?: string;
+  senderInfo?: {
+    avatar?: {
+      encryptedUin?: string;
+      avatarUrl?: string;
+    };
+  };
+  senderSanitization?: ForwardSenderSanitization;
+  senderAvatarKey?: string;
   elements: RenderElement[];
   decoration?: ReturnType<typeof renderProtocolMessageDecoration>;
 }
@@ -64,19 +97,18 @@ export class ForwardMsgService {
   ) {}
 
   /** Forward/reply cache for a c2c message. */
-  async getC2cForward(msgId: bigint): Promise<MsgCacheRecord[]> {
+  async getC2cForward(msgId: bigint): Promise<SanitizedMsgCacheRecord[]> {
     return this.getLocal('c2c', msgId);
   }
 
   /** Forward/reply cache for a group message. */
-  async getGroupForward(msgId: bigint): Promise<MsgCacheRecord[]> {
+  async getGroupForward(msgId: bigint): Promise<SanitizedMsgCacheRecord[]> {
     return this.getLocal('group', msgId);
   }
 
-  async getLocal(kind: ForwardCacheKind, msgId: bigint): Promise<MsgCacheRecord[]> {
+  async getLocal(kind: ForwardCacheKind, msgId: bigint): Promise<SanitizedMsgCacheRecord[]> {
     const records = await this.session.forwardMsgs.listForward(kind, msgId);
-    await this.resolveSenders(records);
-    return records;
+    return this.resolveSenders(records as SanitizedMsgCacheRecord[]);
   }
 
   /**
@@ -98,11 +130,11 @@ export class ForwardMsgService {
     }
     const result = res.decodedResponse.result as { resId?: string } | undefined;
     if (result?.resId && result.resId !== resId) throw new Error('聊天记录资源与请求不一致');
-    const records = res.messages.map((raw) => ({
+    const rawRecords = res.messages.map((raw) => ({
       ...toFetchedForwardRecord(raw),
       recordIdentity: `remote:${sourceVersionHash(raw)}`,
     }));
-    await this.resolveSenders(records);
+    const records = await this.resolveSenders(rawRecords);
     this.snapshots.delete(resId);
     if (records.length && res.inflated && res.inflated.length <= 1024 * 1024) {
       this.snapshots.set(resId, structuredClone(records));
@@ -138,6 +170,12 @@ export class ForwardMsgService {
     return snapshot ? structuredClone(snapshot) : this.fetchRemote(resId);
   }
 
+  /** 仅读取已在内存中的在线转发快照（100% 离线，绝不触发网络请求）。 */
+  getCachedSnapshot(resId: string): FetchedForwardRecord[] | undefined {
+    const snapshot = this.snapshots.get(resId);
+    return snapshot ? structuredClone(snapshot) : undefined;
+  }
+
   /** 读取刚打开的在线转发中的媒体引用，不拿子消息 ID 去查普通会话。 */
   getFetchedMedia(
     resId: string,
@@ -152,94 +190,50 @@ export class ForwardMsgService {
     return findMatchingMediaElement(list, kind, token, videoPart);
   }
 
-  /** 转发快照常常没有昵称；本地资料优先，缺项仍保留快照，不为显示名称联网。 */
-  private async resolveSenders(
-    records: Array<MsgCacheRecord | FetchedForwardRecord>,
-  ): Promise<void> {
-    const senders: Array<MsgCacheRecord | FetchedForwardRecord> = [];
-    const collect = (rows: typeof records) => {
+  /** 转发快照常常没有昵称；先按单源脱敏清洗，再仅对可信身份补全本地资料。 */
+  private async resolveSenders<T extends SanitizedMsgCacheRecord | FetchedForwardRecord>(
+    records: T[],
+  ): Promise<T[]> {
+    const sanitized = sanitizeForwardRecords(records, {
+      selfUin: this.session.context?.uin,
+      selfUid: this.session.selfUid,
+    });
+    const senders: Array<SanitizedMsgCacheRecord | FetchedForwardRecord> = [];
+    const collect = (rows: Array<SanitizedMsgCacheRecord | FetchedForwardRecord>) => {
       for (const row of rows) {
         senders.push(row);
         if ('subMsgs' in row && Array.isArray(row.subMsgs))
-          collect(row.subMsgs as MsgCacheRecord[]);
+          collect(row.subMsgs as SanitizedMsgCacheRecord[]);
       }
     };
-    collect(records);
-    const uinOf = (row: (typeof records)[number]) => {
+    collect(sanitized);
+
+    const isUntrusted = (row: SanitizedMsgCacheRecord | FetchedForwardRecord) =>
+      Boolean(row.senderSanitization) || isPlaceholderForwardSender(row.senderUid, row.senderUin);
+
+    const uinOf = (row: SanitizedMsgCacheRecord | FetchedForwardRecord) => {
+      if (isUntrusted(row)) return '';
       const value = String(row.senderUin ?? '');
       return /^[1-9]\d*$/.test(value) ? value : '';
     };
-    const validUidOf = (row: (typeof records)[number]) => {
+    const validUidOf = (row: SanitizedMsgCacheRecord | FetchedForwardRecord) => {
+      if (isUntrusted(row)) return '';
       const uid = row.senderUid?.trim();
       return uid && /^u_[A-Za-z0-9_-]+$/.test(uid) ? uid : '';
     };
-    // QQ 的转发快照可能把不同作者填成同一个 QQ 号 / UID（常见是转发者本人），
-    // 真正的区分信息留在每条快照自己的头像加密 uin 与昵称里。若同一身份下出现
-    // 多个快照作者，说明这个身份不可信：不能再拿它去查资料覆盖昵称，也不能让
-    // 头像点击跳到这个共用账号。
-    const parent = senders.map((_, index) => index);
-    const find = (index: number): number => {
-      while (parent[index] !== index) {
-        parent[index] = parent[parent[index]!]!;
-        index = parent[index]!;
-      }
-      return index;
-    };
-    const union = (a: number, b: number) => {
-      const rootA = find(a);
-      const rootB = find(b);
-      if (rootA !== rootB) parent[rootB] = rootA;
-    };
-    const firstByUid = new Map<string, number>();
-    const firstByUin = new Map<string, number>();
-    for (const [index, row] of senders.entries()) {
-      const uid = validUidOf(row);
-      if (uid) {
-        const first = firstByUid.get(uid);
-        if (first === undefined) firstByUid.set(uid, index);
-        else union(first, index);
-      }
-      const uin = uinOf(row);
-      if (uin) {
-        const first = firstByUin.get(uin);
-        if (first === undefined) firstByUin.set(uin, index);
-        else union(first, index);
-      }
-    }
-    const clusters = new Map<number, number[]>();
-    for (const index of senders.keys()) {
-      const root = find(index);
-      const group = clusters.get(root);
-      if (group) group.push(index);
-      else clusters.set(root, [index]);
-    }
-    for (const indices of clusters.values()) {
-      if (indices.length < 2) continue;
-      const avatarIds = new Set<string>();
-      for (const index of indices) {
-        const row = senders[index]!;
-        const avatarId = (
-          row as { senderInfo?: { avatar?: { encryptedUin?: string } } }
-        ).senderInfo?.avatar?.encryptedUin?.trim();
-        if (avatarId) avatarIds.add(avatarId);
-      }
-      if (avatarIds.size <= 1) continue;
-      for (const index of indices) {
-        const row = senders[index]!;
-        delete row.senderUid;
-        delete row.senderUin;
-      }
-    }
-    const uidOf = (row: (typeof records)[number]) => {
+    const uidOf = (row: SanitizedMsgCacheRecord | FetchedForwardRecord) => {
       const uid = validUidOf(row);
       if (uid) return uid;
       const uin = uinOf(row);
-      return (uin ? this.session.uidMap.uidByUin(BigInt(uin)) : '') || '';
+      const mapped = (uin ? this.session.uidMap.uidByUin(BigInt(uin)) : '') || '';
+      return mapped && !isPlaceholderForwardSender(mapped, uin) ? mapped : '';
     };
+
     const uids = [...new Set(senders.map(uidOf).filter(Boolean))];
     const byUid = new Map<string, UserProfile>();
     const byUin = new Map<string, UserProfile>();
     const remember = (profile: UserProfile) => {
+      if (isPlaceholderForwardSender(profile.uid, profile.uin)) return;
       byUid.set(profile.uid, profile);
       if (profile.uin > 0n) byUin.set(String(profile.uin), profile);
     };
@@ -268,39 +262,76 @@ export class ForwardMsgService {
         /* 仅 QQ 号的旧记录仍可按原昵称阅读。 */
       }
     }
+
     for (const row of senders) {
+      const display = recordDisplayName(row);
+      if (isUntrusted(row)) {
+        // sendNick 为空或占位号字符串时，若 sendMemberName (40090) 有值则保留有效展示名。
+        const currentNick = row.sendNick?.trim() ?? '';
+        if (!currentNick || isPlaceholderForwardSender(currentNick, currentNick)) {
+          if (display) row.sendNick = display;
+          else delete row.sendNick;
+        }
+        continue;
+      }
       const uid = uidOf(row);
       const uin = uinOf(row);
       const profile = byUid.get(uid) ?? byUin.get(uin);
       if (
-        !profile ||
-        (uid && profile.uid !== uid) ||
-        (uin && profile.uin > 0n && String(profile.uin) !== uin)
-      )
-        continue;
-      row.senderUid = uid || profile.uid;
-      row.sendNick = profile.remark?.trim() || profile.nick?.trim() || row.sendNick;
+        profile &&
+        (!uid || profile.uid === uid) &&
+        (!uin || profile.uin <= 0n || String(profile.uin) === uin)
+      ) {
+        row.senderUid = uid || profile.uid;
+        row.sendNick = profile.remark?.trim() || profile.nick?.trim() || display || row.sendNick;
+      } else if (!row.sendNick?.trim() && display) {
+        row.sendNick = display;
+      }
     }
+    return sanitized;
   }
 }
 
 /** Lift one SsoRecvLongMsg PushMsgBody into a forward-window renderable record. */
 function toFetchedForwardRecord(raw: Record<string, unknown>): FetchedForwardRecord {
-  // The decoder eats raw bytes: the schema round-trip (decode -> encode) keeps
-  // exactly the fields decodeMessage needs (head / sender / richText.elems).
-  const bytes = encode(PUSH_MSG_BODY, raw);
-  const decoded = decodeMessage(bytes);
-  const { head, sender, dress } = decoded;
+  const decoded = decodeMessageBody(raw as RawMessageBody);
+  const { head, sender, session, dress } = decoded;
   const decoration = renderProtocolMessageDecoration(dress);
+  const forwardAvatar =
+    (
+      sender as {
+        avatar?: { encryptedUin?: string; avatarUrl?: string };
+      }
+    ).avatar ??
+    (raw.contentHead as { forward?: { encryptedUin?: string; avatarUrl?: string } } | undefined)
+      ?.forward;
+  const senderInfo =
+    forwardAvatar && (forwardAvatar.encryptedUin || forwardAvatar.avatarUrl)
+      ? {
+          avatar: {
+            ...(forwardAvatar.encryptedUin ? { encryptedUin: forwardAvatar.encryptedUin } : {}),
+            ...(forwardAvatar.avatarUrl ? { avatarUrl: forwardAvatar.avatarUrl } : {}),
+          },
+        }
+      : undefined;
+  const peerIsPlaceholder = isPlaceholderForwardPeer(session.uid, session.uin);
+  const targetUin = !peerIsPlaceholder && session.uin > 0 ? String(session.uin) : undefined;
+  const peerUid = !peerIsPlaceholder && session.uid ? session.uid : undefined;
+  const peerName = !peerIsPlaceholder && session.name ? session.name : undefined;
   return {
     msgId: String(head.msgId),
     msgSeq: String(head.sequence),
     ...(head.clientSequence ? { clientSeq: String(head.clientSequence) } : {}),
     msgType: head.msgType,
-    senderUid: sender.uid,
-    senderUin: String(sender.uin),
+    ...(sender.uid ? { senderUid: sender.uid } : {}),
+    ...(sender.uin > 0 ? { senderUin: String(sender.uin) } : {}),
     sendTime: String(head.timestamp),
     ...(sender.name ? { sendNick: sender.name } : {}),
+    ...(sender.card ? { sendMemberName: sender.card } : {}),
+    ...(targetUin ? { targetUin } : {}),
+    ...(peerUid ? { peerUid } : {}),
+    ...(peerName ? { peerName } : {}),
+    ...(senderInfo ? { senderInfo } : {}),
     elements: renderDecodedElements(decoded.elements),
     ...(decoration ? { decoration } : {}),
   };

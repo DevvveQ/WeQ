@@ -6,6 +6,7 @@ interface DeviceSourceCarrier {
   sentFromWeq?: true;
   deviceSource?: MessageDeviceSourceWire;
   emptyKind?: string;
+  forwardSupplement?: unknown;
   senderUid?: string;
   senderUin?: string;
   sendTime?: string;
@@ -23,7 +24,7 @@ export function canAttachDeviceSource(
   kind?: 'group' | 'c2c',
   conv?: string,
 ): boolean {
-  if (!row.msgSeq || row.msgSeq === '0' || row.deviceSource) return false;
+  if (!row.msgSeq || row.msgSeq === '0' || row.deviceSource || row.forwardSupplement) return false;
   if (row.emptyKind === 'syncPlaceholder' || row.emptyKind === 'deleted') return false;
   if (row.emptyKind === 'placeholder' && !hasValidUnixSeconds(row.sendTime)) {
     const rawUid = row.senderUid?.trim() || '';

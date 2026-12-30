@@ -267,6 +267,10 @@ import {
   ExternalRkeyService,
   MediaUrlService,
   ForwardMsgService,
+  ForwardSourceService,
+  ForwardContextService,
+  ForwardDiffService,
+  ForwardSupplementStore,
   GroupInfoService,
   GroupInvitationIndexStore,
   resolveGroupInvitationIndexPath,
@@ -1818,6 +1822,14 @@ export interface AccountServices {
   /** Manifest-first, compile-time annual report page service. */
   annualReport: AnnualReportService;
   forwardMsgs: ForwardMsgService;
+  /** Q4 合并转发来源会话识别引擎（100% 离线只读 + 内存 LRU）。 */
+  forwardSource: ForwardSourceService;
+  /** Q4 延伸能力 #1：合并转发省略上下文与本地缺失节点只读服务。 */
+  forwardContext: ForwardContextService;
+  /** Q4 延伸能力 #2：合并转发本地记录客观差异比对服务。 */
+  forwardDiff: ForwardDiffService;
+  /** 合并转发手动补全独立层（WeQ 自有辅助库，按需懒初始化，零写 QQ 原库）。 */
+  forwardSupplement: ForwardSupplementStore;
   groupInfo: GroupInfoService;
   /** One-on-one (c2c) chat analytics for the private-chat analysis page. */
   buddyAnalytics: BuddyAnalyticsService;
@@ -2593,6 +2605,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
     await target.services?.qqClientSync?.dispose();
     await target.services?.sentVoiceTranscripts?.dispose();
     await target.services?.antiRecall.dispose();
+    target.services?.forwardSource?.clearCache();
+    target.services?.forwardSupplement?.dispose();
     if (!isClear) await waitForUnreadWrites();
     target.services?.groupInfo.closeInvitationIndexStore?.();
     const contactsClosed = target.services?.contactDirectory?.dispose();
@@ -2961,6 +2975,14 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
     // 漫游消息缓存：聊天页「缺失消息」与导出「消息补全」共用同一实例 / 同一库，
     // 先建好再喂给 exportManager 的 messageBackfill dep（缓存命中 / 拉取复用）。
     const forwardMsgs = new ForwardMsgService(session, guardedNt, resolveOnlinePid);
+    const forwardSource = new ForwardSourceService(session, deletedMsgs);
+    const forwardContext = new ForwardContextService(session, deletedMsgs);
+    const forwardDiff = new ForwardDiffService(session, antiRecall.archive, deletedMsgs);
+    const forwardSupplement = new ForwardSupplementStore(
+      guardedNt,
+      join(userConfig.cacheDir(join('forward_supplement', exportConfigId)), 'supplements.db'),
+      session,
+    );
     const gapHistory = new GapHistoryService(
       guardedNt,
       session,
@@ -2988,6 +3010,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       undefined,
       undefined,
       (conv) => gapHistory.cachedTimeline('c2c', conv, 0, 0, 200, true),
+      forwardSupplement,
     );
     const [roamingBackfill] = await Promise.all([
       createRoamingBackfill(userConfig, session, accountConfig, exportConfigId, msgs, gapHistory),
@@ -3408,6 +3431,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         },
       }),
       forwardMsgs,
+      forwardSource,
+      forwardContext,
+      forwardDiff,
+      forwardSupplement,
       groupInfo,
       buddyAnalytics: new BuddyAnalyticsService(session, gapHistory),
       groupNotify: new GroupNotifyService(session, {

@@ -1,5 +1,12 @@
 import { formatDateTime } from '@weq/time';
+import {
+  isPlaceholderForwardSender,
+  PLACEHOLDER_FORWARD_GROUP_PEER,
+  PLACEHOLDER_FORWARD_SENDER_UID,
+  PLACEHOLDER_FORWARD_SENDER_UIN,
+} from '@weq/codec';
 import { MsgType, SendStatus, SendType } from '@weq/codec/proto/msg/40900';
+import type { ForwardSourceResolution } from '@weq/service';
 
 export type MessageFieldValue =
   | string
@@ -46,6 +53,7 @@ const names: Record<string, string> = {
   '40851': '引用源时间',
   '40090': '当时称呼',
   '40093': '历史昵称',
+  '40094': '对端名称',
   '40800': '消息正文',
   '40801': '消息装扮',
   '40900': '引用与转发快照',
@@ -192,6 +200,16 @@ export function messageRecordField(
     return { name, display: isGroupSyncPlaceholder ? '同步水位占位标记' : '删除或撤回标记' };
   if (field === '40012' && Number(record.columns['40011']) === MsgType.MIX && numeric & 0x2000)
     return { name, display: '含闪照标记' };
+  const rawText = String(value).trim();
+  if ((field === '40021' || field === '40030') && rawText === PLACEHOLDER_FORWARD_GROUP_PEER) {
+    return { name, display: `${rawText}（QQ 合并转发脱敏占位群号）` };
+  }
+  if ((field === '40033' || field === '40030') && rawText === PLACEHOLDER_FORWARD_SENDER_UIN) {
+    return { name, display: `${rawText}（QQ 合并转发脱敏占位 QQ 号）` };
+  }
+  if ((field === '40020' || field === '40021') && rawText === PLACEHOLDER_FORWARD_SENDER_UID) {
+    return { name, display: `${rawText}（QQ 合并转发脱敏占位 UID）` };
+  }
   return { name, display: enums[field] ? enums[field][numeric] : String(value) };
 }
 
@@ -235,6 +253,8 @@ const snapshotFields: Record<string, string> = {
   senderUin: '40033',
   sendStatus: '40041',
   sendTime: '40050',
+  sendMemberName: '40090',
+  peerName: '40094',
 };
 
 const identifierFields = new Set([
@@ -270,6 +290,22 @@ export function snapshotRecordFields(snapshot: object): MessageRecordFields {
   return { table: '', columns, elements: [], cache: [] };
 }
 
+export function messageSnapshotSanitizationHint(
+  record: MessageRecordFields,
+): { name: string; display: string; basis: string } | null {
+  if (typeof record.columns.senderSanitization === 'string' && record.columns.senderSanitization)
+    return null;
+  const uid = typeof record.columns.senderUid === 'string' ? record.columns.senderUid : '';
+  const uinRaw = record.columns.senderUin;
+  const uin = typeof uinRaw === 'string' || typeof uinRaw === 'number' ? String(uinRaw) : '';
+  if (!isPlaceholderForwardSender(uid, uin)) return null;
+  return {
+    name: '发送者身份',
+    display: 'QQ 已替换发送者为官方占位身份（已脱敏）',
+    basis: [uin, uid].filter(Boolean).join(' / '),
+  };
+}
+
 export function messageSnapshotField(
   field: string,
   value: MessageFieldValue,
@@ -285,5 +321,141 @@ export function messageSnapshotField(
     };
   if (field === 'sendNick')
     return { name: '发送者昵称', display: typeof value === 'string' ? value : undefined };
+  if (field === 'senderSanitization')
+    return {
+      name: '发送者身份',
+      display:
+        value === 'full'
+          ? 'QQ 已隐藏发送者信息（二级脱敏，无法区分发言人）'
+          : value === 'identity'
+            ? 'QQ 已隐藏发送者账号，保留昵称或头像（一级脱敏）'
+            : typeof value === 'string'
+              ? value
+              : undefined,
+    };
+  if (field === 'senderAvatarKey')
+    return {
+      name: '头像匿名键',
+      display: typeof value === 'string' && value ? value : undefined,
+    };
   return { name: undefined, display: undefined };
+}
+
+export interface ForwardSourceMetadataRow {
+  key: string;
+  name: string;
+  display: string;
+  raw: string;
+}
+
+/**
+ * 将 Q4 合并转发来源识别结果转换为「查看详情 → 元数据」表格行。
+ *
+ * - `verified`：展示来源会话摘要（隐藏会话不泄露真实会话 ID）
+ * - `metadata`：展示本地快照来源或第三方私聊参与者
+ * - `multi-source`：列出全部来源会话
+ * - `unmatched`：明确写明「未在本地匹配」
+ * 严禁暴露内部置信度档位或分值，且不影响已有 Q1 脱敏元数据行。
+ */
+export function forwardSourceMetadataRows(
+  resolution: ForwardSourceResolution | null | undefined,
+): ForwardSourceMetadataRow[] {
+  if (!resolution) return [];
+
+  if (resolution.status === 'verified' && resolution.source) {
+    const { source } = resolution;
+    if (source.hiddenProtected) {
+      return [
+        {
+          key: 'forwardSource',
+          name: '转发来源',
+          display: '来自已隐藏会话',
+          raw: '已隐藏会话',
+        },
+      ];
+    }
+    const kindLabel = source.kind === 'group' ? '群聊' : '私聊';
+    const name = source.displayName?.trim() || kindLabel;
+    const sameLabel = source.kind === 'group' ? '来自本群' : '来自当前会话';
+    const display = source.isSameConversation
+      ? name && name !== kindLabel
+        ? `${sameLabel}（${name}）`
+        : sameLabel
+      : `来自 ${name}（${kindLabel}）`;
+    const seqPart =
+      source.anchor?.msgSeq && source.anchor.msgSeq !== '0' ? `#${source.anchor.msgSeq}` : '';
+    const raw = [kindLabel, source.convId, seqPart].filter(Boolean).join(' · ') || '—';
+    return [{ key: 'forwardSource', name: '转发来源', display, raw }];
+  }
+
+  if (resolution.status === 'metadata' && resolution.metadata) {
+    const { metadata } = resolution;
+    const kindLabel = metadata.convKind === 'group' ? '群聊' : '私聊';
+    if (metadata.kind === 'third-party-c2c') {
+      const participants = metadata.participants?.filter(Boolean).join(' / ');
+      const display = participants
+        ? `第三方私聊（${participants}，仅本地快照）`
+        : `${metadata.displayName || '第三方私聊'}（仅本地快照）`;
+      return [
+        {
+          key: 'forwardSource',
+          name: '转发来源',
+          display,
+          raw: metadata.convId || '仅本地快照',
+        },
+      ];
+    }
+    return [
+      {
+        key: 'forwardSource',
+        name: '转发来源',
+        display: `${metadata.displayName || kindLabel}（${kindLabel}本地快照，未匹配到本地记录）`,
+        raw: metadata.convId || '仅本地快照',
+      },
+    ];
+  }
+
+  if (resolution.status === 'multi-source') {
+    const sources = resolution.sources ?? [];
+    const rows: ForwardSourceMetadataRow[] = [
+      {
+        key: 'forwardSource',
+        name: '转发来源',
+        display: resolution.mixedChatTypes ? '来自多个会话（包含群聊与私聊）' : '来自多个会话',
+        raw: sources.length > 0 ? `${sources.length} 个来源` : '多源',
+      },
+    ];
+    sources.forEach((src, index) => {
+      if (src.hiddenProtected) {
+        rows.push({
+          key: `forwardSource:${index}`,
+          name: `来源会话 ${index + 1}`,
+          display: '已隐藏会话',
+          raw: '已隐藏会话',
+        });
+        return;
+      }
+      const kindLabel = src.kind === 'group' ? '群聊' : '私聊';
+      const name = src.displayName?.trim() || src.convId || kindLabel;
+      rows.push({
+        key: `forwardSource:${index}`,
+        name: `来源会话 ${index + 1}`,
+        display: `${name}（${kindLabel}）`,
+        raw: src.convId || '—',
+      });
+    });
+    return rows;
+  }
+
+  return [
+    {
+      key: 'forwardSource',
+      name: '转发来源',
+      display:
+        resolution.syntheticReason === 'bot_dst_uin_avatar'
+          ? '未在本地匹配（疑似合成转发）'
+          : '未在本地匹配',
+      raw: '—',
+    },
+  ];
 }
