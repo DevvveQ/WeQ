@@ -417,11 +417,19 @@ export function forwardSourceMetadataRows(
 
   if (resolution.status === 'multi-source') {
     const sources = resolution.sources ?? [];
+    const isAmbiguous = resolution.multiReason === 'ambiguous';
+    const display = isAmbiguous
+      ? sources.length >= 2
+        ? `匹配到 ${sources.length} 个重合会话`
+        : '匹配到多个重合会话'
+      : resolution.mixedChatTypes
+        ? '来自多个会话（包含群聊与私聊）'
+        : '来自多个会话';
     const rows: ForwardSourceMetadataRow[] = [
       {
         key: 'forwardSource',
         name: '转发来源',
-        display: resolution.mixedChatTypes ? '来自多个会话（包含群聊与私聊）' : '来自多个会话',
+        display,
         raw: sources.length > 0 ? `${sources.length} 个来源` : '多源',
       },
     ];

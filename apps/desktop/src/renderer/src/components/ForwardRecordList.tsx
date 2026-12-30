@@ -26,6 +26,7 @@ import {
 import { MAX_INTENT_CONTEXT_MESSAGES } from '@weq/service/intent-context';
 import type {
   ForwardLocalDiffItem,
+  ForwardSourceNodeAnchor,
   ForwardSourceResolution,
   OmittedContextGap,
 } from '@weq/service';
@@ -36,6 +37,7 @@ import type { MessageBatchAction } from '../lib/messageBatchAction';
 import { MessageBatchActionDialog } from './MessageBatchActionDialog';
 import {
   MessageContextMenu,
+  type MessageContextLocateTarget,
   type MessageContextMenuState,
   type MessageDetailsSelection,
 } from '../im-template/template/messageContextMenu';
@@ -116,6 +118,7 @@ export interface ForwardQ4ContextProps {
   onCollapseGap: (gapId: string) => void;
   onLoadMoreGap: (gap: OmittedContextGap) => void;
   onJumpToSource?: (anchor?: { msgId?: string; msgSeq?: string }) => void;
+  onLocateNodeAnchor?: (anchor: ForwardSourceNodeAnchor) => void;
   diffs: readonly ForwardLocalDiffItem[];
   onOpenDiffAt: (diffIndex: number) => void;
 }
@@ -1027,101 +1030,138 @@ export function ForwardRecordList({
           }
         />
       )}
-      {menu && (
-        <MessageContextMenu
-          state={menu.state}
-          metadataPrecision={grayTipOf(menu.entry.record) ? undefined : 'second'}
-          metadataSequence={menu.entry.record.msgSeq?.toString()}
-          onClose={closeMenu}
-          onCopy={() => copyOne(menu)}
-          onMultiSelect={() => {
-            closeMenu();
-            startSelection();
-            menu.state.originElement?.focus({ preventScroll: true });
-            anchor.current = menu.entry.id;
-            setIds(new Set([menu.entry.id]));
-          }}
-          onForward={(message) => {
-            closeMenu();
-            actions.forward([message]);
-          }}
-          forwardBlockedReason={forwardBlockedReason ?? null}
-          onAddToComposition={
-            actions.binding
-              ? (message) => {
-                  closeMenu();
-                  actions.addMaterial([message]);
-                }
-              : undefined
-          }
-          onExport={
-            canExport && menu.state.forwardTarget
-              ? () => {
-                  exportRows({ entry: menu.entry, card: menu.state.forwardTarget! });
-                  closeMenu();
-                }
-              : undefined
-          }
-          onViewDetails={(selection) => setDetails({ selection, entry: menu.entry })}
-          onSaveMedia={
-            save
-              ? () => {
-                  closeMenu();
-                  void mediaSave.run(save);
-                }
-              : undefined
-          }
-          onSaveRawVoice={
-            rawVoice
-              ? () => {
-                  closeMenu();
-                  void mediaSave.run(rawVoice);
-                }
-              : undefined
-          }
-          downloadDisabled={mediaSave.disabled}
-          forwardVoice={{
-            carrierId: win.rootMsgId,
-            kind: win.kind,
-            conv: win.conv,
-            resId: win.resId,
-          }}
-          favoriteEmojiAction={
-            menu.state.favoriteEmojiUrl ? (
-              <MessageFavoriteEmojiAction
-                url={menu.state.favoriteEmojiUrl}
-                mediaLabel={media?.label}
-                onClose={closeMenu}
-              />
-            ) : null
-          }
-          revealAction={
-            !IS_WEB && media && actions.binding ? (
-              <MessageMediaRevealAction
-                key={JSON.stringify(media)}
-                target={media}
-                binding={actions.binding}
-                onClose={closeMenu}
-              />
-            ) : null
-          }
-          intentAction={
-            intentEnabled && forwardIntentText(menu.entry) ? (
-              <MessageMenuButton
-                type="button"
-                disabled={!!runningIntent}
-                onClick={() => {
-                  closeMenu();
-                  void analyze([menu.entry]);
-                }}
-              >
-                <BrainCircuit size={17} />
-                <span>意图感知</span>
-              </MessageMenuButton>
-            ) : null
-          }
-        />
-      )}
+      {menu &&
+        (() => {
+          const nodeAnchors = q4?.onLocateNodeAnchor
+            ? (q4.sourceResolution?.nodeAnchors?.[menu.entry.index] ?? [])
+            : [];
+          const singleLocateAnchor = nodeAnchors.length === 1 ? nodeAnchors[0] : undefined;
+          const locateTargets: MessageContextLocateTarget[] | undefined =
+            nodeAnchors.length >= 2 && q4?.onLocateNodeAnchor
+              ? nodeAnchors.map((anchor) => {
+                  const detail =
+                    anchor.kind === 'group' && anchor.msgSeq && anchor.msgSeq !== '0'
+                      ? `#${anchor.msgSeq}`
+                      : anchor.kind === 'group'
+                        ? '群聊'
+                        : '私聊';
+                  const label = anchor.isSameConversation
+                    ? `${anchor.displayName}（当前会话）`
+                    : anchor.displayName;
+                  return {
+                    id: `${anchor.kind}:${anchor.convId}:${anchor.msgId}`,
+                    label,
+                    kind: anchor.kind,
+                    detail,
+                    onLocate: () => q4.onLocateNodeAnchor?.(anchor),
+                  };
+                })
+              : undefined;
+          return (
+            <MessageContextMenu
+              state={menu.state}
+              metadataPrecision={grayTipOf(menu.entry.record) ? undefined : 'second'}
+              metadataSequence={menu.entry.record.msgSeq?.toString()}
+              onClose={closeMenu}
+              onLocate={
+                singleLocateAnchor && q4?.onLocateNodeAnchor
+                  ? () => {
+                      closeMenu();
+                      q4.onLocateNodeAnchor?.(singleLocateAnchor);
+                    }
+                  : undefined
+              }
+              locateTargets={locateTargets}
+              onCopy={() => copyOne(menu)}
+              onMultiSelect={() => {
+                closeMenu();
+                startSelection();
+                menu.state.originElement?.focus({ preventScroll: true });
+                anchor.current = menu.entry.id;
+                setIds(new Set([menu.entry.id]));
+              }}
+              onForward={(message) => {
+                closeMenu();
+                actions.forward([message]);
+              }}
+              forwardBlockedReason={forwardBlockedReason ?? null}
+              onAddToComposition={
+                actions.binding
+                  ? (message) => {
+                      closeMenu();
+                      actions.addMaterial([message]);
+                    }
+                  : undefined
+              }
+              onExport={
+                canExport && menu.state.forwardTarget
+                  ? () => {
+                      exportRows({ entry: menu.entry, card: menu.state.forwardTarget! });
+                      closeMenu();
+                    }
+                  : undefined
+              }
+              onViewDetails={(selection) => setDetails({ selection, entry: menu.entry })}
+              onSaveMedia={
+                save
+                  ? () => {
+                      closeMenu();
+                      void mediaSave.run(save);
+                    }
+                  : undefined
+              }
+              onSaveRawVoice={
+                rawVoice
+                  ? () => {
+                      closeMenu();
+                      void mediaSave.run(rawVoice);
+                    }
+                  : undefined
+              }
+              downloadDisabled={mediaSave.disabled}
+              forwardVoice={{
+                carrierId: win.rootMsgId,
+                kind: win.kind,
+                conv: win.conv,
+                resId: win.resId,
+              }}
+              favoriteEmojiAction={
+                menu.state.favoriteEmojiUrl ? (
+                  <MessageFavoriteEmojiAction
+                    url={menu.state.favoriteEmojiUrl}
+                    mediaLabel={media?.label}
+                    onClose={closeMenu}
+                  />
+                ) : null
+              }
+              revealAction={
+                !IS_WEB && media && actions.binding ? (
+                  <MessageMediaRevealAction
+                    key={JSON.stringify(media)}
+                    target={media}
+                    binding={actions.binding}
+                    onClose={closeMenu}
+                  />
+                ) : null
+              }
+              intentAction={
+                intentEnabled && forwardIntentText(menu.entry) ? (
+                  <MessageMenuButton
+                    type="button"
+                    disabled={!!runningIntent}
+                    onClick={() => {
+                      closeMenu();
+                      void analyze([menu.entry]);
+                    }}
+                  >
+                    <BrainCircuit size={17} />
+                    <span>意图感知</span>
+                  </MessageMenuButton>
+                ) : null
+              }
+            />
+          );
+        })()}
       {details ? (
         <MessageDetails
           key={`${details.entry.id}:${details.initialTab ?? 'body'}`}

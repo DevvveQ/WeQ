@@ -1264,6 +1264,36 @@ describe('Q4 详情元数据来源信息（与 Q1 脱敏元数据共存）', () 
     expect(multiRows[1]?.display).toBe('群 A（群聊）');
     expect(multiRows[2]?.display).toBe('Bob（私聊）');
 
+    const ambigRows = forwardSourceMetadataRows({
+      status: 'multi-source',
+      multiReason: 'ambiguous',
+      sources: [
+        {
+          kind: 'group',
+          convId: '2001',
+          displayName: '群甲',
+          isSameConversation: false,
+          isHiddenSession: false,
+          hiddenProtected: false,
+          canJump: true,
+          matchedAnchorCount: 1,
+          matchTier: 'fast_path_a',
+        },
+        {
+          kind: 'group',
+          convId: '2002',
+          displayName: '群乙',
+          isSameConversation: false,
+          isHiddenSession: false,
+          hiddenProtected: false,
+          canJump: true,
+          matchedAnchorCount: 1,
+          matchTier: 'fast_path_a',
+        },
+      ],
+    });
+    expect(ambigRows[0]?.display).toBe('匹配到 2 个重合会话');
+
     const unmatchedRows = forwardSourceMetadataRows({ status: 'unmatched' });
     expect(unmatchedRows).toEqual([
       { key: 'forwardSource', name: '转发来源', display: '未在本地匹配', raw: '—' },
@@ -1277,5 +1307,423 @@ describe('Q4 详情元数据来源信息（与 Q1 脱敏元数据共存）', () 
       }),
     );
     expect(q1Hint?.name).toBe('发送者身份');
+  });
+});
+
+describe('Q4 多会话重合下拉跳转、缺序号兜底与消息右键精准定位', () => {
+  it('多会话重合在顶栏显示「匹配到 N 个会话」并复用 ConversationActionsMenu 选择跳转，隐藏会话置灰不可点', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const storage = new Storage();
+    vi.stubGlobal('localStorage', storage);
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const navEvents: unknown[] = [];
+    const offNav = onNotificationNavigation((target) => navEvents.push(target));
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      const resolution: ForwardSourceResolution = {
+        status: 'multi-source',
+        multiReason: 'ambiguous',
+        sources: [
+          {
+            kind: 'group',
+            convId: '30001',
+            displayName: '重合群 A',
+            isSameConversation: true,
+            isHiddenSession: false,
+            hiddenProtected: false,
+            canJump: true,
+            anchor: { msgId: '7001', msgSeq: '88', sendTime: '1740000100', recordIndex: 0 },
+            matchedAnchorCount: 1,
+            matchTier: 'fast_path_a',
+          },
+          {
+            kind: 'group',
+            convId: '30002',
+            displayName: '重合群 B',
+            isSameConversation: false,
+            isHiddenSession: false,
+            hiddenProtected: false,
+            canJump: true,
+            anchor: { msgId: '7002', msgSeq: '88', sendTime: '1740000100', recordIndex: 0 },
+            matchedAnchorCount: 1,
+            matchTier: 'fast_path_a',
+          },
+          {
+            kind: 'group',
+            convId: '',
+            displayName: '已隐藏会话',
+            isSameConversation: false,
+            isHiddenSession: true,
+            hiddenProtected: true,
+            canJump: false,
+            matchedAnchorCount: 1,
+            matchTier: 'fast_path_a',
+          },
+        ],
+      };
+
+      const model = describeForwardSourceBar(resolution);
+      expect(model?.label).toBe('匹配到 3 个会话');
+      expect(model?.canToggleOmitted).toBe(false);
+
+      await act(async () =>
+        root.render(
+          h(ForwardSourceBar, {
+            resolution,
+            showOmittedContext: false,
+          }),
+        ),
+      );
+
+      const trigger = host.querySelector<HTMLButtonElement>('.weq-forward-source-btn.is-jump');
+      expect(trigger?.textContent).toContain('跳转到原会话');
+      await act(async () => trigger?.click());
+
+      const menuItems = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+      expect(menuItems).toHaveLength(3);
+      expect(menuItems[0]?.textContent).toContain('重合群 A（当前会话）');
+      expect(menuItems[1]?.textContent).toContain('重合群 B');
+      expect(menuItems[2]?.disabled).toBe(true);
+      expect(menuItems[2]?.textContent).toContain('已隐藏会话');
+
+      await act(async () => menuItems[1]?.click());
+      expect(navEvents).toEqual([
+        {
+          kind: 'conversation',
+          conversationKind: 'group',
+          conv: '30002',
+          seq: '88',
+          msgId: '7002',
+        },
+      ]);
+    } finally {
+      offNav();
+      act(() => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('seqVerified=false 允许跳转但关闭省略上下文，metadata 本地存在会话时支持「打开会话」', async () => {
+    const seqFallbackModel = describeForwardSourceBar({
+      status: 'verified',
+      source: {
+        kind: 'group',
+        convId: '40001',
+        displayName: '兜底命中群',
+        isSameConversation: false,
+        isHiddenSession: false,
+        hiddenProtected: false,
+        canJump: true,
+        seqVerified: false,
+        anchor: { msgId: '8101', msgSeq: '55', sendTime: '1740000200', recordIndex: 0 },
+        matchedAnchorCount: 1,
+        matchTier: 'fast_path_a',
+      },
+    });
+    expect(seqFallbackModel?.canJump).toBe(true);
+    expect(seqFallbackModel?.canToggleOmitted).toBe(false);
+
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const navEvents: unknown[] = [];
+    const offNav = onNotificationNavigation((target) => navEvents.push(target));
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () =>
+        root.render(
+          h(ForwardSourceBar, {
+            resolution: {
+              status: 'metadata',
+              metadata: {
+                kind: 'group-metadata',
+                convKind: 'group',
+                convId: '40002',
+                displayName: '本地有目录但无消息的群',
+                canJump: false,
+                canOpenConversation: true,
+              },
+            },
+            showOmittedContext: false,
+          }),
+        ),
+      );
+      const openBtn = host.querySelector<HTMLButtonElement>('.weq-forward-source-btn');
+      expect(openBtn?.textContent).toContain('打开会话');
+      await act(async () => openBtn?.click());
+      expect(navEvents).toEqual([
+        {
+          kind: 'conversation',
+          conversationKind: 'group',
+          conv: '40002',
+        },
+      ]);
+    } finally {
+      offNav();
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('在合并转发窗口内右键单条消息：单源精准跳该条，多会话重合展开会话列表精准跳所选会话', async () => {
+    const storage = new Storage();
+    vi.stubGlobal('localStorage', storage);
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const navEvents: unknown[] = [];
+    const offNav = onNotificationNavigation((target) => navEvents.push(target));
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+
+    try {
+      vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+      // 场景 A：单源，右键第 2 条消息应精准定位到 recordIndex=1 的 msgId/msgSeq
+      resolveSpy.mockResolvedValueOnce({
+        status: 'verified',
+        source: {
+          kind: 'group',
+          convId: '50001',
+          displayName: '单源群',
+          isSameConversation: false,
+          isHiddenSession: false,
+          hiddenProtected: false,
+          canJump: true,
+          seqVerified: true,
+          anchor: { msgId: '9101', msgSeq: '10', sendTime: '1740000300', recordIndex: 0 },
+          matchedAnchorCount: 2,
+          matchTier: 'fast_path_a',
+        },
+        nodeAnchors: {
+          0: [
+            {
+              kind: 'group',
+              convId: '50001',
+              displayName: '单源群',
+              isSameConversation: false,
+              msgId: '9101',
+              msgSeq: '10',
+              sendTime: '1740000300',
+            },
+          ],
+          1: [
+            {
+              kind: 'group',
+              convId: '50001',
+              displayName: '单源群',
+              isSameConversation: false,
+              msgId: '9102',
+              msgSeq: '15',
+              sendTime: '1740000320',
+            },
+          ],
+        },
+      } satisfies ForwardSourceResolution);
+      compareLocalSpy.mockResolvedValue({
+        totalNodes: 2,
+        matchedCount: 2,
+        missingCount: 0,
+        recalledWhitelistedCount: 0,
+        recallArchiveComparedCount: 0,
+        diffCount: 0,
+        diffs: [],
+        hiddenBlocked: false,
+        synthetic: false,
+      } satisfies CompareForwardWithLocalResult);
+      omittedSummarySpy.mockResolvedValue({
+        sourceKind: 'group',
+        sourceConvId: '50001',
+        hiddenBlocked: false,
+        alignedNodes: [],
+        gaps: [],
+        missingLocalNodes: [],
+      } satisfies OmittedContextSummaryResult);
+      supplementListSpy.mockResolvedValue({ items: [] });
+
+      const actions: ForwardActions = {
+        binding: null,
+        sendAvailable: true,
+        forward: vi.fn(),
+        merge: vi.fn(async () => undefined),
+        addMaterial: vi.fn(),
+      };
+      await act(async () => root.render(h(ForwardWindowHost, { actions })));
+      await act(async () => {
+        openForwardWindow({
+          title: '群聊的聊天记录',
+          kind: 'group',
+          conv: '99999',
+          msgId: '5000001',
+          records: [
+            {
+              msgId: '1',
+              msgSeq: '10',
+              sendTime: 1740000300,
+              sendNick: '甲',
+              elements: [{ type: 'text', data: { textContent: '第一条消息' } }],
+            },
+            {
+              msgId: '2',
+              msgSeq: '15',
+              sendTime: 1740000320,
+              sendNick: '乙',
+              elements: [{ type: 'text', data: { textContent: '第二条消息' } }],
+            },
+          ],
+        });
+      });
+      await act(async () => vi.dynamicImportSettled());
+      await flushMicrotasks();
+
+      const rows = [...document.querySelectorAll<HTMLElement>('.weq-forward-item')];
+      expect(rows).toHaveLength(2);
+      await act(async () => {
+        rows[1]!.dispatchEvent(
+          new MouseEvent('contextmenu', {
+            bubbles: true,
+            cancelable: true,
+            clientX: 80,
+            clientY: 80,
+          }),
+        );
+      });
+      const contextMenu = document.body.querySelector('.message-context-menu');
+      expect(contextMenu).toBeTruthy();
+      const locateBtn = [
+        ...(contextMenu?.querySelectorAll<HTMLButtonElement>('button') ?? []),
+      ].find((btn) => btn.textContent?.trim() === '定位原消息');
+      expect(locateBtn).toBeTruthy();
+      await act(async () => locateBtn?.click());
+      expect(navEvents).toEqual([
+        {
+          kind: 'conversation',
+          conversationKind: 'group',
+          conv: '50001',
+          seq: '15',
+          msgId: '9102',
+        },
+      ]);
+
+      // 关闭窗口后测试场景 B：多会话重合，右键第 1 条消息展开选择第二个重合会话
+      navEvents.length = 0;
+      await act(async () => {
+        useForwardStore.setState({ windows: [], seq: 0, zTop: 1000 });
+      });
+      resolveSpy.mockResolvedValueOnce({
+        status: 'multi-source',
+        multiReason: 'ambiguous',
+        sources: [
+          {
+            kind: 'group',
+            convId: '60001',
+            displayName: '重合群一',
+            isSameConversation: false,
+            isHiddenSession: false,
+            hiddenProtected: false,
+            canJump: true,
+            anchor: { msgId: '9201', msgSeq: '20', sendTime: '1740000400', recordIndex: 0 },
+            matchedAnchorCount: 1,
+            matchTier: 'fast_path_a',
+          },
+          {
+            kind: 'group',
+            convId: '60002',
+            displayName: '重合群二',
+            isSameConversation: false,
+            isHiddenSession: false,
+            hiddenProtected: false,
+            canJump: true,
+            anchor: { msgId: '9202', msgSeq: '20', sendTime: '1740000400', recordIndex: 0 },
+            matchedAnchorCount: 1,
+            matchTier: 'fast_path_a',
+          },
+        ],
+        nodeAnchors: {
+          0: [
+            {
+              kind: 'group',
+              convId: '60001',
+              displayName: '重合群一',
+              isSameConversation: false,
+              msgId: '9201',
+              msgSeq: '20',
+              sendTime: '1740000400',
+            },
+            {
+              kind: 'group',
+              convId: '60002',
+              displayName: '重合群二',
+              isSameConversation: false,
+              msgId: '9202',
+              msgSeq: '20',
+              sendTime: '1740000400',
+            },
+          ],
+        },
+      } satisfies ForwardSourceResolution);
+
+      await act(async () => {
+        openForwardWindow({
+          title: '群聊的聊天记录',
+          kind: 'group',
+          conv: '99999',
+          msgId: '5000002',
+          records: [
+            {
+              msgId: '10',
+              msgSeq: '20',
+              sendTime: 1740000400,
+              sendNick: '甲',
+              elements: [{ type: 'text', data: { textContent: '双群重合测试消息' } }],
+            },
+          ],
+        });
+      });
+      await act(async () => vi.dynamicImportSettled());
+      await flushMicrotasks();
+
+      const row = document.querySelector<HTMLElement>('.weq-forward-item');
+      expect(row).toBeTruthy();
+      await act(async () => {
+        row!.dispatchEvent(
+          new MouseEvent('contextmenu', {
+            bubbles: true,
+            cancelable: true,
+            clientX: 80,
+            clientY: 80,
+          }),
+        );
+      });
+      const toggleBtn = document.body.querySelector<HTMLButtonElement>(
+        '.message-menu-locate-toggle',
+      );
+      expect(toggleBtn?.textContent).toContain('定位原消息 (2)');
+      await act(async () => toggleBtn?.click());
+
+      const targetItems = [
+        ...document.body.querySelectorAll<HTMLButtonElement>('.message-menu-locate-item'),
+      ];
+      expect(targetItems).toHaveLength(2);
+      expect(targetItems[1]?.textContent).toContain('重合群二');
+      await act(async () => targetItems[1]?.click());
+      expect(navEvents).toEqual([
+        {
+          kind: 'conversation',
+          conversationKind: 'group',
+          conv: '60002',
+          seq: '20',
+          msgId: '9202',
+        },
+      ]);
+    } finally {
+      offNav();
+      act(() => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
   });
 });

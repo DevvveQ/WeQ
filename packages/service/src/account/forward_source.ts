@@ -54,6 +54,8 @@ export type ForwardSourceMatchTier =
   | 'fallback_c'
   | 'direct_metadata';
 export type ForwardSourceSyntheticReason = 'bot_dst_uin_avatar';
+/** `multi-source` 细分原因：`ambiguous` 为多个会话完全重合，`mixed` 为不同节点分属不同会话。 */
+export type ForwardSourceMultiReason = 'ambiguous' | 'mixed';
 
 /** 归一化后的顶层转发节点（兼容本地 40900 MsgCacheRecord 与在线 FetchedForwardRecord）。 */
 export interface NormalizedForwardNode {
@@ -86,6 +88,8 @@ export interface ForwardContentFingerprint {
   strippedLeadingAtText: string;
   picMd5s: ReadonlySet<string>;
   nonPicFileNames: ReadonlySet<string>;
+  /** 嵌套合并转发的 sessionId (`m_fileName`) / `resId` 标识集合（用于高熵内容核验）。 */
+  multiMsgKeys: ReadonlySet<string>;
   elemTypes: ReadonlySet<string>;
   hasReplyElement: boolean;
   isRevokeGrayTip: boolean;
@@ -100,6 +104,18 @@ export interface ForwardSourceAnchorLocation {
   recordIndex: number;
 }
 
+/** 逐条转发节点在本地可定位的目标消息（用于单条消息右键精准跳转）。 */
+export interface ForwardSourceNodeAnchor {
+  kind: ForwardSourceConvKind;
+  convId: string;
+  displayName: string;
+  isSameConversation: boolean;
+  msgId: string;
+  msgSeq: string;
+  clientSeq?: string;
+  sendTime: string;
+}
+
 export interface ForwardSourceEntry {
   kind: ForwardSourceConvKind;
   /** 隐藏会话未授权时置空，避免越权暴露真实会话 ID。 */
@@ -109,6 +125,10 @@ export interface ForwardSourceEntry {
   isHiddenSession: boolean;
   hiddenProtected: boolean;
   canJump: boolean;
+  /** 本地无可见原消息锚点时，若会话存在于本地目录且非隐藏，允许降级「打开会话」。 */
+  canOpenConversation?: boolean;
+  /** 命中是否通过了 `msgSeq`/`clientSeq` 校验（缺序号内容兜底为 false，禁用上下文/比对/补全）。 */
+  seqVerified?: boolean;
   /** 首条可定位原消息锚点（未授权隐藏会话或本地无可见行时省略）。 */
   anchor?: ForwardSourceAnchorLocation;
   matchedAnchorCount: number;
@@ -123,7 +143,7 @@ export interface ForwardSourceResolution {
   status: ForwardSourceStatus;
   /** `verified` 主命中来源（单源时存在）。 */
   source?: ForwardSourceEntry;
-  /** `metadata` 仅元数据来源（G1 缺本地记录或 C3 第三方私聊 A↔B，不可跳转）。 */
+  /** `metadata` 仅元数据来源（G1 缺本地记录或 C3 第三方私聊 A↔B，不可定位原消息）。 */
   metadata?: {
     kind: 'group-metadata' | 'c2c-metadata' | 'third-party-c2c';
     convKind: ForwardSourceConvKind;
@@ -131,11 +151,17 @@ export interface ForwardSourceResolution {
     displayName: string;
     participants?: string[];
     canJump: false;
+    /** 本地会话目录存在该非隐藏会话时，允许顶栏仅切入该会话。 */
+    canOpenConversation?: boolean;
   };
-  /** `multi-source` 命中 ≥2 会话或 M1 混合时的来源列表。 */
+  /** `multi-source` 命中 ≥2 会话（完全重合或混合）时的来源列表。 */
   sources?: ForwardSourceEntry[];
+  /** `multi-source` 细分原因：`ambiguous` 为多个会话完全重合，`mixed` 为跨会话拼装/混合。 */
+  multiReason?: ForwardSourceMultiReason;
   /** 是否包含群聊与私聊混合（M1）。 */
   mixedChatTypes?: boolean;
+  /** 逐条顶层节点的精准本地定位目标（键为 recordIndex，仅含非隐藏可见消息）。 */
+  nodeAnchors?: Record<number, ForwardSourceNodeAnchor[]>;
   /** `unmatched` 时若因机器人合成特征短路则注明原因。 */
   syntheticReason?: ForwardSourceSyntheticReason;
   /** 诊断信息：命中的查询通道（常规 UI 忽略）。 */
@@ -187,6 +213,11 @@ const MAX_SAMPLED_ANCHORS = 5;
 const FALLBACK_C_MAX_GROUPS = 300;
 const FAST_PATH_A_LIMIT = 8;
 const FAST_PATH_B_LIMIT = 32;
+const MISSING_SEQ_SENDTIME_LIMIT = 16;
+const HIGH_ENTROPY_MIN_TEXT_CODEPOINTS = 8;
+const HIGH_ENTROPY_MIN_FILENAME_CODEPOINTS = 4;
+const MAX_NODE_ANCHOR_CONVS = 8;
+const MAX_PER_NODE_SENDTIME_LOOKUPS = 100;
 
 const DEGRADED_PLACEHOLDER_TEXTS = new Set([
   '该消息类型暂不支持查看',
@@ -338,9 +369,15 @@ export function extractContentFingerprint(
   const textParts: string[] = [];
   const picMd5s = new Set<string>();
   const nonPicFileNames = new Set<string>();
+  const multiMsgKeys = new Set<string>();
   const elemTypes = new Set<string>();
   let hasReplyElement = false;
   let isRevokeGrayTip = false;
+
+  const addMultiKey = (raw: unknown) => {
+    const value = normalizeTrimmed(raw);
+    if (value.length >= 8) multiMsgKeys.add(value);
+  };
 
   for (const el of elements) {
     elemTypes.add(el.type);
@@ -376,6 +413,26 @@ export function extractContentFingerprint(
         if (name) nonPicFileNames.add(name);
         break;
       }
+      case 'multiMsg': {
+        addMultiKey(el.data.sessionId);
+        addMultiKey(el.data.resId);
+        break;
+      }
+      case 'ark': {
+        const rawArk = normalizeTrimmed(el.data.arkData);
+        if (rawArk.includes('com.tencent.multimsg')) {
+          try {
+            const parsed = JSON.parse(rawArk) as {
+              meta?: { detail?: { resid?: unknown; uniseq?: unknown } };
+            };
+            addMultiKey(parsed?.meta?.detail?.uniseq);
+            addMultiKey(parsed?.meta?.detail?.resid);
+          } catch {
+            /* 忽略畸形 JSON */
+          }
+        }
+        break;
+      }
       case 'reply':
         hasReplyElement = true;
         break;
@@ -394,6 +451,7 @@ export function extractContentFingerprint(
     strippedLeadingAtText,
     picMd5s,
     nonPicFileNames,
+    multiMsgKeys,
     elemTypes,
     hasReplyElement,
     isRevokeGrayTip,
@@ -530,6 +588,15 @@ export interface CandidateVerificationResult {
   strength: 'strong' | 'recalled_weak' | 'none';
   dtSeconds: number;
   randMatched: boolean | null;
+  /** 是否通过了 `msgSeq` / `clientSeq` 校验（缺序号内容兜底命中时为 false）。 */
+  seqVerified?: boolean;
+  /** 非占位发送者身份是否与本地行一致（仅用于并列候选消歧，不作硬拒判）。 */
+  senderMatched?: boolean | null;
+}
+
+export interface VerifyLocalCandidateOptions {
+  /** 仅在节点序号缺失（`msgSeq=0` / 私聊 `clientSeq=0 && msgSeq=0`）时，允许按高熵内容指纹兜底核验。 */
+  allowMissingSeqContentFallback?: boolean;
 }
 
 function setsIntersect(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
@@ -539,6 +606,89 @@ function setsIntersect(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean 
     if (large.has(item)) return true;
   }
   return false;
+}
+
+function codePointLength(text: string): number {
+  return [...text].length;
+}
+
+function hasHighEntropyFileName(names: ReadonlySet<string>): boolean {
+  for (const name of names) {
+    if (codePointLength(name) >= HIGH_ENTROPY_MIN_FILENAME_CODEPOINTS) return true;
+  }
+  return false;
+}
+
+/** 判断单个转发节点自身是否具备足够高熵的内容指纹（用于缺序号时的 sendTime 兜底抽样）。 */
+export function hasHighEntropyContentPotential(fp: ForwardContentFingerprint): boolean {
+  if (fp.isRevokeGrayTip) return false;
+  if (
+    fp.picMd5s.size > 0 ||
+    fp.multiMsgKeys.size > 0 ||
+    hasHighEntropyFileName(fp.nonPicFileNames)
+  ) {
+    return true;
+  }
+  if (fp.isDegradedPlaceholderText) return false;
+  const texts = [fp.normalizedText, fp.strippedLeadingAtText].filter(Boolean);
+  return texts.some((t) => codePointLength(t) >= HIGH_ENTROPY_MIN_TEXT_CODEPOINTS);
+}
+
+/**
+ * 缺序号兜底专用高熵内容匹配：
+ * - 命中 32 位 `pic_md5`；或
+ * - 命中嵌套转发 `m_fileName` / `resId`；或
+ * - 命中非图片文件名（长度 ≥ 4）；或
+ * - 归一化纯文本精确相等且非降级占位文案、码点长度 ≥ 8。
+ * 绝不接受纯 `sendTime`、短语（「对」「哈哈」「？」）或仅元素类型一致。
+ */
+export function isHighEntropyContentMatch(
+  a: ForwardContentFingerprint,
+  b: ForwardContentFingerprint,
+): boolean {
+  if (setsIntersect(a.picMd5s, b.picMd5s)) return true;
+  if (setsIntersect(a.multiMsgKeys, b.multiMsgKeys)) return true;
+  if (a.nonPicFileNames.size > 0 && b.nonPicFileNames.size > 0) {
+    for (const name of a.nonPicFileNames) {
+      if (
+        codePointLength(name) >= HIGH_ENTROPY_MIN_FILENAME_CODEPOINTS &&
+        b.nonPicFileNames.has(name)
+      ) {
+        return true;
+      }
+    }
+  }
+  if (a.isDegradedPlaceholderText || b.isDegradedPlaceholderText) return false;
+  const candidatesA = [a.normalizedText, a.strippedLeadingAtText].filter(
+    (t) => codePointLength(t) >= HIGH_ENTROPY_MIN_TEXT_CODEPOINTS,
+  );
+  const candidatesB = [b.normalizedText, b.strippedLeadingAtText].filter(
+    (t) => codePointLength(t) >= HIGH_ENTROPY_MIN_TEXT_CODEPOINTS,
+  );
+  for (const ta of candidatesA) {
+    for (const tb of candidatesB) {
+      if (ta === tb) return true;
+    }
+  }
+  return false;
+}
+
+function matchSenderIdentity(
+  node: NormalizedForwardNode,
+  localRow: { senderUid?: string; senderUin?: bigint | string },
+): boolean | null {
+  const nodeUid = normalizeValidUidStr(node.senderUid);
+  const nodeUin = normalizePositiveUinStr(node.senderUin);
+  const isPlaceholder =
+    Boolean(node.senderSanitization) ||
+    isPlaceholderForwardSender(nodeUid || node.senderUid, nodeUin);
+  if (isPlaceholder || (!nodeUid && !nodeUin)) return null;
+
+  const localUid = normalizeValidUidStr(localRow.senderUid);
+  const localUin = normalizePositiveUinStr(localRow.senderUin);
+  if (nodeUid && localUid) return nodeUid === localUid;
+  if (nodeUin && localUin) return nodeUin === localUin;
+  return null;
 }
 
 function textFingerprintsMatch(
@@ -567,7 +717,8 @@ function textFingerprintsMatch(
  * 核验单个本地消息候选行是否匹配转发节点。
  * 强制约束：
  * - 时间差 `|dt| <= 1s`；
- * - 群聊 `40003` 相等，私聊 `40005` 相等；
+ * - 群聊 `40003` 相等，私聊 `40005` 相等；仅当节点序号缺失且显式开启
+ *   `allowMissingSeqContentFallback` 时，才允许按高熵内容指纹兜底（序号非零但冲突时一律拒判）；
  * - 非零 `40002` 不冲突；
  * - `2 ↔ 9` 类型等价；图片只看 `45406/45424 pic_md5`；
  * - 单锚点仅命中原生撤回灰条（`40011=5, 40012=4`）且无非零 `40002` 一致时记为 `recalled_weak`，不单独定源。
@@ -581,10 +732,13 @@ export function verifyLocalCandidate(
     msgRandom?: bigint;
     msgType?: bigint;
     subType?: bigint;
+    senderUid?: string;
+    senderUin?: bigint | string;
     syncPlaceholder?: boolean;
     elements: Element[];
   },
   convKind: ForwardSourceConvKind,
+  opts?: VerifyLocalCandidateOptions,
 ): CandidateVerificationResult {
   if (isSyncEmptyShellRow(localRow)) {
     return {
@@ -598,8 +752,16 @@ export function verifyLocalCandidate(
   if (Math.abs(dtSeconds) > 1) {
     return { matched: false, strength: 'none', dtSeconds, randMatched: null };
   }
+
+  let seqVerified = true;
   if (convKind === 'group') {
-    if (node.msgSeq <= 0n || localRow.msgSeq !== node.msgSeq) {
+    if (node.msgSeq > 0n) {
+      if (localRow.msgSeq !== node.msgSeq) {
+        return { matched: false, strength: 'none', dtSeconds, randMatched: null };
+      }
+    } else if (opts?.allowMissingSeqContentFallback) {
+      seqVerified = false;
+    } else {
       return { matched: false, strength: 'none', dtSeconds, randMatched: null };
     }
   } else {
@@ -612,6 +774,8 @@ export function verifyLocalCandidate(
       if (localRow.msgSeq !== node.msgSeq) {
         return { matched: false, strength: 'none', dtSeconds, randMatched: null };
       }
+    } else if (opts?.allowMissingSeqContentFallback) {
+      seqVerified = false;
     } else {
       return { matched: false, strength: 'none', dtSeconds, randMatched: null };
     }
@@ -627,6 +791,27 @@ export function verifyLocalCandidate(
     randMatched = true;
   }
 
+  const senderMatched = matchSenderIdentity(node, localRow);
+
+  // 缺序号内容兜底模式：严禁匹配撤回灰条、弱文本或仅类型相同，必须命中高熵内容指纹
+  if (!seqVerified) {
+    if (isNativeRecalledRow(localRow)) {
+      return { matched: false, strength: 'none', dtSeconds, randMatched, seqVerified: false };
+    }
+    const localFp = extractContentFingerprint(toRenderElements(localRow.elements));
+    if (isHighEntropyContentMatch(node.fingerprint, localFp)) {
+      return {
+        matched: true,
+        strength: 'strong',
+        dtSeconds,
+        randMatched,
+        seqVerified: false,
+        senderMatched,
+      };
+    }
+    return { matched: false, strength: 'none', dtSeconds, randMatched, seqVerified: false };
+  }
+
   // 原生撤回灰条边界
   if (isNativeRecalledRow(localRow)) {
     return {
@@ -634,6 +819,8 @@ export function verifyLocalCandidate(
       strength: randMatched === true ? 'strong' : 'recalled_weak',
       dtSeconds,
       randMatched,
+      seqVerified: true,
+      senderMatched,
     };
   }
 
@@ -642,15 +829,30 @@ export function verifyLocalCandidate(
 
   // (a) 文本指纹匹配
   if (textFingerprintsMatch(nodeFp, localFp)) {
-    return { matched: true, strength: 'strong', dtSeconds, randMatched };
+    return {
+      matched: true,
+      strength: 'strong',
+      dtSeconds,
+      randMatched,
+      seqVerified: true,
+      senderMatched,
+    };
   }
 
-  // (b) 图片 pic_md5 或非图片文件名匹配
+  // (b) 图片 pic_md5、非图片文件名或嵌套转发标识匹配
   if (
     setsIntersect(nodeFp.picMd5s, localFp.picMd5s) ||
-    setsIntersect(nodeFp.nonPicFileNames, localFp.nonPicFileNames)
+    setsIntersect(nodeFp.nonPicFileNames, localFp.nonPicFileNames) ||
+    setsIntersect(nodeFp.multiMsgKeys, localFp.multiMsgKeys)
   ) {
-    return { matched: true, strength: 'strong', dtSeconds, randMatched };
+    return {
+      matched: true,
+      strength: 'strong',
+      dtSeconds,
+      randMatched,
+      seqVerified: true,
+      senderMatched,
+    };
   }
 
   // 降级占位文案宽容（如转发侧为「该消息类型暂不支持查看」，本地为非文本元素）
@@ -658,7 +860,14 @@ export function verifyLocalCandidate(
     (nodeFp.isDegradedPlaceholderText && localFp.elemTypes.size > 0) ||
     (localFp.isDegradedPlaceholderText && nodeFp.elemTypes.size > 0)
   ) {
-    return { matched: true, strength: 'strong', dtSeconds, randMatched };
+    return {
+      matched: true,
+      strength: 'strong',
+      dtSeconds,
+      randMatched,
+      seqVerified: true,
+      senderMatched,
+    };
   }
 
   // (c) 无文本无图媒体：msgType 等价（含 2 ↔ 9）且 elemTypes 有交集
@@ -676,12 +885,26 @@ export function verifyLocalCandidate(
     if (nodeFp.picMd5s.size > 0 && localFp.picMd5s.size > 0) {
       return { matched: false, strength: 'none', dtSeconds, randMatched };
     }
-    return { matched: true, strength: 'strong', dtSeconds, randMatched };
+    return {
+      matched: true,
+      strength: 'strong',
+      dtSeconds,
+      randMatched,
+      seqVerified: true,
+      senderMatched,
+    };
   }
 
   // 若非零 40002 完全一致且 msgType 等价，也视为强命中（兼容无 md5 的小表情/特殊媒体）
   if (randMatched === true && areEquivalentForwardMsgTypes(node.msgType, localRow.msgType)) {
-    return { matched: true, strength: 'strong', dtSeconds, randMatched };
+    return {
+      matched: true,
+      strength: 'strong',
+      dtSeconds,
+      randMatched,
+      seqVerified: true,
+      senderMatched,
+    };
   }
 
   return { matched: false, strength: 'none', dtSeconds, randMatched };
@@ -746,6 +969,72 @@ export function sampleForwardAnchors(
 
   if (representatives.length <= maxAnchors) return representatives;
 
+  const picked: NormalizedForwardNode[] = [];
+  const used = new Set<number>();
+  for (let i = 0; i < maxAnchors; i++) {
+    const pos = Math.round((i * (representatives.length - 1)) / (maxAnchors - 1));
+    if (!used.has(pos)) {
+      used.add(pos);
+      picked.push(representatives[pos]!);
+    }
+  }
+  return picked;
+}
+
+/** 抽样缺序号（`msgSeq=0` / 私聊 `clientSeq=0 && msgSeq=0`）且具备高熵内容指纹的锚点。 */
+export function sampleMissingSeqAnchors(
+  nodes: readonly NormalizedForwardNode[],
+  maxAnchors = MAX_SAMPLED_ANCHORS,
+): NormalizedForwardNode[] {
+  const buckets = new Map<string, NormalizedForwardNode[]>();
+  for (const node of nodes) {
+    if (node.sendTime <= 0n) continue;
+    if (node.chatType === 2) {
+      if (node.msgSeq > 0n) continue;
+    } else if (node.chatType === 1) {
+      if (node.clientSeq > 0n || node.msgSeq > 0n) continue;
+    } else {
+      continue;
+    }
+    if (!hasHighEntropyContentPotential(node.fingerprint)) continue;
+    const key = `${node.chatType}:${node.sendTime.toString()}`;
+    const list = buckets.get(key);
+    if (list) list.push(node);
+    else buckets.set(key, [node]);
+  }
+
+  const scoreNode = (node: NormalizedForwardNode): number => {
+    let score = 0;
+    const fp = node.fingerprint;
+    if (fp.picMd5s.size > 0) score += 50;
+    if (fp.multiMsgKeys.size > 0) score += 45;
+    if (hasHighEntropyFileName(fp.nonPicFileNames)) score += 35;
+    if (!fp.isDegradedPlaceholderText) score += Math.min(30, codePointLength(fp.normalizedText));
+    if (node.msgRandom > 0n) score += 15;
+    return score;
+  };
+
+  const representatives: NormalizedForwardNode[] = [];
+  for (const list of buckets.values()) {
+    let best = list[0]!;
+    let bestScore = scoreNode(best);
+    for (let i = 1; i < list.length; i++) {
+      const candidate = list[i]!;
+      const candidateScore = scoreNode(candidate);
+      if (candidateScore > bestScore) {
+        best = candidate;
+        bestScore = candidateScore;
+      }
+    }
+    representatives.push(best);
+  }
+
+  representatives.sort((a, b) => {
+    if (a.sendTime !== b.sendTime) return a.sendTime < b.sendTime ? -1 : 1;
+    return a.index - b.index;
+  });
+
+  if (representatives.length <= maxAnchors) return representatives;
   const picked: NormalizedForwardNode[] = [];
   const used = new Set<number>();
   for (let i = 0; i < maxAnchors; i++) {
@@ -1015,6 +1304,46 @@ export async function resolveConversationDisplayName(
   return fallbackName || convId;
 }
 
+/** 判断某会话是否存在于本机会话/资料目录（用于无可见消息锚点时决定是否提供「打开会话」）。 */
+async function checkConversationExistsLocally(
+  session: Pick<AccountSession, 'groupDetail' | 'profileInfo' | 'recentContacts'>,
+  kind: ForwardSourceConvKind,
+  convId: string,
+): Promise<boolean> {
+  const clean = convId.trim();
+  if (!clean) return false;
+  if (kind === 'group') {
+    if (/^[1-9]\d*$/.test(clean)) {
+      try {
+        const detail = await session.groupDetail.getDetail(BigInt(clean));
+        if (detail) return true;
+      } catch {
+        /* 忽略 */
+      }
+    }
+    try {
+      const recent = await session.recentContacts.getByTargetUids([clean]);
+      if (recent.length > 0) return true;
+    } catch {
+      /* 忽略 */
+    }
+    return false;
+  }
+  try {
+    const recent = await session.recentContacts.getByTargetUids([clean]);
+    if (recent.length > 0) return true;
+  } catch {
+    /* 忽略 */
+  }
+  try {
+    const profiles = await session.profileInfo.profilesByUids([clean]);
+    if (profiles.length > 0) return true;
+  } catch {
+    /* 忽略 */
+  }
+  return false;
+}
+
 /** 检查某条本地消息行在当前 `showDeletedMessages` 开关下是否可见（允许作为定位跳转锚点）。 */
 export function isLocalRowVisibleForJump(
   row: { msgId: bigint; msgType?: bigint; subType?: bigint },
@@ -1034,6 +1363,8 @@ interface VerifiedConvAccumulator {
   convId: string;
   strongHits: number;
   weakRecalledHits: number;
+  seqVerifiedHits: number;
+  strongAnchorIndices: Set<number>;
   matchTier: ForwardSourceMatchTier;
   firstVisibleAnchor?: ForwardSourceAnchorLocation;
   firstAnyAnchor?: ForwardSourceAnchorLocation;
@@ -1203,6 +1534,7 @@ export class ForwardSourceService {
       },
       strength: 'strong' | 'recalled_weak',
       tier: ForwardSourceMatchTier,
+      seqVerified = true,
     ) => {
       if (!convId || isPlaceholderForwardPeer(convId, convId)) return;
       const key = `${kind}:${convId}`;
@@ -1213,12 +1545,21 @@ export class ForwardSourceService {
           convId,
           strongHits: 0,
           weakRecalledHits: 0,
+          seqVerifiedHits: 0,
+          strongAnchorIndices: new Set<number>(),
           matchTier: tier,
         };
         accumulators.set(key, acc);
       }
-      if (strength === 'strong') acc.strongHits++;
-      else acc.weakRecalledHits++;
+      if (strength === 'strong') {
+        if (!acc.strongAnchorIndices.has(anchorNode.index)) {
+          acc.strongAnchorIndices.add(anchorNode.index);
+          acc.strongHits++;
+        }
+        if (seqVerified) acc.seqVerifiedHits++;
+      } else {
+        acc.weakRecalledHits++;
+      }
 
       const loc: ForwardSourceAnchorLocation = {
         msgId: row.msgId.toString(),
@@ -1238,6 +1579,10 @@ export class ForwardSourceService {
       }
     };
 
+    const missingSeqAnchors = sampleMissingSeqAnchors(nodes, MAX_SAMPLED_ANCHORS);
+    const missingSeqGroupAnchors = missingSeqAnchors.filter((n) => n.chatType === 2);
+    const missingSeqC2cAnchors = missingSeqAnchors.filter((n) => n.chatType === 1);
+
     const matchAnchors = async () => {
       const matchedGroupAnchorIndices = new Set<number>();
 
@@ -1249,7 +1594,13 @@ export class ForwardSourceService {
       ) {
         for (const groupCode of meta.directGroupCodes) {
           throwIfAborted(input.signal);
-          const seqs = [...new Set(groupAnchors.map((a) => a.msgSeq))];
+          // 显式携带真实群号的锚点只查对应群，防止显式多群 G1+G1 交叉试探造成误收敛
+          const anchorsForGroup = groupAnchors.filter((anchor) => {
+            const anchorCode = extractDirectGroupCode(anchor);
+            return !anchorCode || anchorCode === groupCode;
+          });
+          if (anchorsForGroup.length === 0) continue;
+          const seqs = [...new Set(anchorsForGroup.map((a) => a.msgSeq))];
           const rows = await this.session.groupMsgs.listNonShellBySeqsInPartition(groupCode, seqs);
           const bySeq = new Map<bigint, GroupMsg[]>();
           for (const row of rows) {
@@ -1257,7 +1608,7 @@ export class ForwardSourceService {
             if (list) list.push(row);
             else bySeq.set(row.msgSeq, [row]);
           }
-          for (const anchor of groupAnchors) {
+          for (const anchor of anchorsForGroup) {
             const candidates = bySeq.get(anchor.msgSeq) ?? [];
             const match = pickBestLocalCandidate(anchor, candidates, 'group');
             if (match) {
@@ -1273,6 +1624,7 @@ export class ForwardSourceService {
                 match.row,
                 match.verification.strength as 'strong' | 'recalled_weak',
                 'direct_metadata',
+                match.verification.seqVerified !== false,
               );
             }
           }
@@ -1282,8 +1634,8 @@ export class ForwardSourceService {
       // 2b. 群聊三级索引本地反查：
       // - 若步骤 2a 未命中任何群，对全部群锚点执行三级反查；
       // - 若步骤 2a 已命中 G1 群，仍对未命中的 G2（284840486 等脱敏无真实群号）锚点执行反查，防止 G1+G2 多源漏检第二来源。
-      const groupAlreadyMatched = [...accumulators.values()].some((a) => a.kind === 'group');
-      const fallbackGroupAnchors = groupAlreadyMatched
+      const groupAlreadyMatched = () => [...accumulators.values()].some((a) => a.kind === 'group');
+      const fallbackGroupAnchors = groupAlreadyMatched()
         ? groupAnchors.filter(
             (anchor) =>
               !extractDirectGroupCode(anchor) && !matchedGroupAnchorIndices.has(anchor.index),
@@ -1293,8 +1645,22 @@ export class ForwardSourceService {
         const res = await this.searchGroupAnchors(
           fallbackGroupAnchors,
           input.signal,
-          (anchor, row, strength, tier) => {
-            recordHit('group', row.targetGroupCode, anchor, row, strength, tier);
+          (anchor, row, strength, tier, seqVerified) => {
+            recordHit('group', row.targetGroupCode, anchor, row, strength, tier, seqVerified);
+          },
+        );
+        if (res.tier) chosenTier = chosenTier ?? res.tier;
+        if (res.usedDriftFallback) usedDriftFallback = true;
+      }
+
+      // 2b-fallback. 缺 msgSeq (40003=0) 群聊高熵内容兜底：仅当常规序号反查 0 命中且存在 40050 索引时执行
+      if (!groupAlreadyMatched() && missingSeqGroupAnchors.length > 0) {
+        const res = await this.searchMissingSeqGroupAnchors(
+          missingSeqGroupAnchors,
+          meta.directGroupCodes.length <= 5 ? meta.directGroupCodes : [],
+          input.signal,
+          (anchor, row, tier) => {
+            recordHit('group', row.targetGroupCode, anchor, row, 'strong', tier, false);
           },
         );
         if (res.tier) chosenTier = chosenTier ?? res.tier;
@@ -1333,6 +1699,7 @@ export class ForwardSourceService {
                 match.row,
                 match.verification.strength as 'strong' | 'recalled_weak',
                 'direct_metadata',
+                match.verification.seqVerified !== false,
               );
             }
           }
@@ -1358,6 +1725,7 @@ export class ForwardSourceService {
                   match.row,
                   match.verification.strength as 'strong' | 'recalled_weak',
                   'direct_metadata',
+                  match.verification.seqVerified !== false,
                 );
               }
             }
@@ -1365,14 +1733,36 @@ export class ForwardSourceService {
         }
       }
 
-      // 2d. 私聊三级索引反查（C3 明确为第三方私聊且不含本人时也可跳过无谓扫描，但 Fast Path A 有索引时仅 1-5ms；
-      // 保留 C3 只读标注：若无本地命中则输出 C3 metadata）
+      // 2d. 私聊三级索引反查（C3 明确为第三方私聊且不含本人时跳过扫描，保留 C3 只读标注）
       if (c2cAnchors.length > 0 && !c2cAlreadyMatched() && !meta.thirdPartyC3Participants) {
         const res = await this.searchC2cAnchors(
           c2cAnchors,
           input.signal,
-          (anchor, row, strength, tier) => {
-            recordHit('c2c', row.targetUid, anchor, row, strength, tier);
+          (anchor, row, strength, tier, seqVerified) => {
+            recordHit('c2c', row.targetUid, anchor, row, strength, tier, seqVerified);
+          },
+        );
+        if (res.tier) chosenTier = chosenTier ?? res.tier;
+        if (res.usedDriftFallback) usedDriftFallback = true;
+      }
+
+      // 2d-fallback. 缺序号私聊高熵内容兜底
+      if (
+        !c2cAlreadyMatched() &&
+        !meta.thirdPartyC3Participants &&
+        missingSeqC2cAnchors.length > 0
+      ) {
+        const c1PeerUid =
+          meta.directC1Peer?.uid ||
+          (meta.directC1Peer?.uin
+            ? (this.session.uidMap.uidByUin(BigInt(meta.directC1Peer.uin)) ?? '')
+            : '');
+        const res = await this.searchMissingSeqC2cAnchors(
+          missingSeqC2cAnchors,
+          c1PeerUid || undefined,
+          input.signal,
+          (anchor, row, tier) => {
+            recordHit('c2c', row.targetUid, anchor, row, 'strong', tier, false);
           },
         );
         if (res.tier) chosenTier = chosenTier ?? res.tier;
@@ -1384,7 +1774,41 @@ export class ForwardSourceService {
     throwIfAborted(input.signal);
 
     // 过滤仅靠单锚点原生撤回灰条支撑的弱命中（单锚点仅命中 40011=5,40012=4 不单独定源）
-    const verifiedAccs = [...accumulators.values()].filter((acc) => acc.strongHits >= 1);
+    const rawVerifiedAccs = [...accumulators.values()].filter((acc) => acc.strongHits >= 1);
+
+    // 跨锚点交集消歧：区分「单源收敛」「多会话完全重合 (ambiguous)」与「跨会话拼装 (mixed)」
+    let verifiedAccs = rawVerifiedAccs;
+    let inferredMultiReason: ForwardSourceMultiReason | undefined;
+    const verifiedAccKeysBeforeExtra = new Set(rawVerifiedAccs.map((a) => `${a.kind}:${a.convId}`));
+    const hasUnmatchedDirectGroup = meta.directGroupCodes.some(
+      (code) => !verifiedAccKeysBeforeExtra.has(`group:${code}`),
+    );
+    if (
+      !meta.mixedChatTypes &&
+      !hasUnmatchedDirectGroup &&
+      meta.directGroupCodes.length <= 1 &&
+      rawVerifiedAccs.length >= 2
+    ) {
+      const allMatchedAnchorIndices = new Set<number>();
+      for (const acc of rawVerifiedAccs) {
+        for (const idx of acc.strongAnchorIndices) allMatchedAnchorIndices.add(idx);
+      }
+      const totalMatchedAnchors = allMatchedAnchorIndices.size;
+      const fullCoverAccs = rawVerifiedAccs.filter(
+        (acc) => acc.strongAnchorIndices.size === totalMatchedAnchors,
+      );
+      if (fullCoverAccs.length === 1) {
+        // 交集唯一收敛：其余会话仅在部分锚点上偶然撞车
+        verifiedAccs = fullCoverAccs;
+      } else if (fullCoverAccs.length >= 2) {
+        // 多个会话覆盖全部命中锚点（完全重合 / 歧义），剔除仅偶然撞中一次的噪声会话
+        verifiedAccs = fullCoverAccs;
+        inferredMultiReason = 'ambiguous';
+      } else {
+        // 不同锚点分属不同会话（无公共交集）
+        inferredMultiReason = 'mixed';
+      }
+    }
 
     const hiddenMatcher = await runWithSignal(input.signal, () =>
       loadHiddenConversationMatcher(this.session),
@@ -1406,6 +1830,7 @@ export class ForwardSourceService {
           isHiddenSession: true,
           hiddenProtected: true,
           canJump: false,
+          seqVerified: acc.seqVerifiedHits > 0,
           matchedAnchorCount: acc.strongHits + acc.weakRecalledHits,
           matchTier: acc.matchTier,
         };
@@ -1418,6 +1843,9 @@ export class ForwardSourceService {
           input.outerConvId === acc.convId,
       );
       const jumpAnchor = acc.firstVisibleAnchor;
+      const canOpenConversation = jumpAnchor
+        ? true
+        : await checkConversationExistsLocally(this.session, acc.kind, acc.convId);
       return {
         kind: acc.kind,
         convId: acc.convId,
@@ -1426,6 +1854,8 @@ export class ForwardSourceService {
         isHiddenSession: isHidden,
         hiddenProtected: false,
         canJump: Boolean(jumpAnchor),
+        ...(canOpenConversation ? { canOpenConversation: true } : {}),
+        seqVerified: acc.seqVerifiedHits > 0,
         ...(jumpAnchor ? { anchor: jumpAnchor } : {}),
         matchedAnchorCount: acc.strongHits + acc.weakRecalledHits,
         matchTier: acc.matchTier,
@@ -1457,8 +1887,11 @@ export class ForwardSourceService {
           metadataOnly: true,
         });
       } else {
-        const displayName = await runWithSignal(input.signal, () =>
-          resolveConversationDisplayName(this.session, 'group', code),
+        const [displayName, canOpenConversation] = await runWithSignal(input.signal, () =>
+          Promise.all([
+            resolveConversationDisplayName(this.session, 'group', code),
+            checkConversationExistsLocally(this.session, 'group', code),
+          ]),
         );
         extraDirectGroupEntries.push({
           kind: 'group',
@@ -1468,6 +1901,7 @@ export class ForwardSourceService {
           isHiddenSession: isHidden,
           hiddenProtected: false,
           canJump: false,
+          ...(canOpenConversation ? { canOpenConversation: true } : {}),
           matchedAnchorCount: 0,
           matchTier: 'direct_metadata',
           metadataOnly: true,
@@ -1475,22 +1909,53 @@ export class ForwardSourceService {
       }
     }
 
-    const allMultiCandidates = [...verifiedEntries, ...extraDirectGroupEntries];
+    const allMultiCandidates = [...verifiedEntries, ...extraDirectGroupEntries].sort((a, b) => {
+      if (a.hiddenProtected !== b.hiddenProtected) return a.hiddenProtected ? 1 : -1;
+      if (Boolean(a.metadataOnly) !== Boolean(b.metadataOnly)) return a.metadataOnly ? 1 : -1;
+      if (a.isSameConversation !== b.isSameConversation) return a.isSameConversation ? -1 : 1;
+      if (a.matchedAnchorCount !== b.matchedAnchorCount) {
+        return b.matchedAnchorCount - a.matchedAnchorCount;
+      }
+      return a.convId.localeCompare(b.convId);
+    });
     let result: ForwardSourceResolution;
 
     // 3. 四档结构化裁决
     if (meta.mixedChatTypes || allMultiCandidates.length >= 2) {
+      const multiReason: ForwardSourceMultiReason =
+        meta.mixedChatTypes || extraDirectGroupEntries.length > 0
+          ? 'mixed'
+          : (inferredMultiReason ?? 'mixed');
+      const nodeAnchorTargets = allMultiCandidates
+        .filter((s) => !s.hiddenProtected && !s.metadataOnly && s.convId)
+        .slice(0, MAX_NODE_ANCHOR_CONVS);
+      const nodeAnchors =
+        nodeAnchorTargets.length > 0
+          ? await runWithSignal(input.signal, () =>
+              this.buildNodeAnchors(nodeAnchorTargets, nodes, showDeletedMessages, input.signal),
+            )
+          : undefined;
       result = {
         status: 'multi-source',
         sources: allMultiCandidates,
+        multiReason,
         mixedChatTypes: meta.mixedChatTypes || undefined,
+        ...(nodeAnchors && Object.keys(nodeAnchors).length > 0 ? { nodeAnchors } : {}),
         ...(chosenTier ? { matchTier: chosenTier } : {}),
         ...(usedDriftFallback ? { usedDriftFallback: true } : {}),
       };
     } else if (verifiedEntries.length === 1) {
+      const entry = verifiedEntries[0]!;
+      const nodeAnchors =
+        !entry.hiddenProtected && entry.convId
+          ? await runWithSignal(input.signal, () =>
+              this.buildNodeAnchors([entry], nodes, showDeletedMessages, input.signal),
+            )
+          : undefined;
       result = {
         status: 'verified',
-        source: verifiedEntries[0]!,
+        source: entry,
+        ...(nodeAnchors && Object.keys(nodeAnchors).length > 0 ? { nodeAnchors } : {}),
         ...(chosenTier ? { matchTier: chosenTier } : {}),
         ...(usedDriftFallback ? { usedDriftFallback: true } : {}),
       };
@@ -1509,8 +1974,11 @@ export class ForwardSourceService {
           matchTier: 'direct_metadata',
         };
       } else {
-        const displayName = await runWithSignal(input.signal, () =>
-          resolveConversationDisplayName(this.session, 'group', code),
+        const [displayName, canOpenConversation] = await runWithSignal(input.signal, () =>
+          Promise.all([
+            resolveConversationDisplayName(this.session, 'group', code),
+            checkConversationExistsLocally(this.session, 'group', code),
+          ]),
         );
         result = {
           status: 'metadata',
@@ -1520,6 +1988,7 @@ export class ForwardSourceService {
             convId: code,
             displayName,
             canJump: false,
+            ...(canOpenConversation ? { canOpenConversation: true } : {}),
           },
           matchTier: 'direct_metadata',
         };
@@ -1543,16 +2012,19 @@ export class ForwardSourceService {
           matchTier: 'direct_metadata',
         };
       } else {
-        const displayName = peerUid
+        const [displayName, canOpenConversation] = peerUid
           ? await runWithSignal(input.signal, () =>
-              resolveConversationDisplayName(
-                this.session,
-                'c2c',
-                peerUid,
-                meta.directC1Peer!.displayName,
-              ),
+              Promise.all([
+                resolveConversationDisplayName(
+                  this.session,
+                  'c2c',
+                  peerUid,
+                  meta.directC1Peer!.displayName,
+                ),
+                checkConversationExistsLocally(this.session, 'c2c', peerUid),
+              ]),
             )
-          : meta.directC1Peer.displayName;
+          : [meta.directC1Peer.displayName, false];
         result = {
           status: 'metadata',
           metadata: {
@@ -1561,6 +2033,7 @@ export class ForwardSourceService {
             ...(peerUid ? { convId: peerUid } : {}),
             displayName,
             canJump: false,
+            ...(canOpenConversation ? { canOpenConversation: true } : {}),
           },
           matchTier: 'direct_metadata',
         };
@@ -1590,6 +2063,163 @@ export class ForwardSourceService {
     return result;
   }
 
+  /** 为已识别的非隐藏目标会话构建逐条节点的精准定位锚点映射（仅含可见本地行）。 */
+  private async buildNodeAnchors(
+    targets: readonly ForwardSourceEntry[],
+    nodes: readonly NormalizedForwardNode[],
+    showDeletedMessages: boolean,
+    signal?: AbortSignal,
+  ): Promise<Record<number, ForwardSourceNodeAnchor[]>> {
+    const out: Record<number, ForwardSourceNodeAnchor[]> = {};
+    const addAnchor = (recordIndex: number, anchor: ForwardSourceNodeAnchor) => {
+      const list = out[recordIndex];
+      if (!list) {
+        out[recordIndex] = [anchor];
+        return;
+      }
+      if (list.some((item) => item.kind === anchor.kind && item.convId === anchor.convId)) return;
+      list.push(anchor);
+    };
+
+    const hasGroupIdx = targets.some((t) => t.kind === 'group')
+      ? await this.hasGroupSendTimeIndex()
+      : false;
+
+    for (const target of targets) {
+      throwIfAborted(signal);
+      if (target.hiddenProtected || !target.convId) continue;
+
+      if (target.kind === 'group') {
+        const groupNodes = nodes.filter((n) => {
+          if (n.chatType !== 2 && n.chatType !== 0) return false;
+          const explicitCode = extractDirectGroupCode(n);
+          return !explicitCode || explicitCode === target.convId;
+        });
+        const seqNodes = groupNodes.filter((n) => n.msgSeq > 0n && n.sendTime > 0n);
+        if (seqNodes.length > 0) {
+          const seqs = [...new Set(seqNodes.map((n) => n.msgSeq))];
+          const rows = await this.session.groupMsgs.listNonShellBySeqsInPartition(
+            target.convId,
+            seqs,
+          );
+          const bySeq = new Map<bigint, GroupMsg[]>();
+          for (const row of rows) {
+            const list = bySeq.get(row.msgSeq);
+            if (list) list.push(row);
+            else bySeq.set(row.msgSeq, [row]);
+          }
+          for (const node of seqNodes) {
+            const candidates = bySeq.get(node.msgSeq) ?? [];
+            const match = pickBestLocalCandidate(node, candidates, 'group');
+            if (
+              match &&
+              isLocalRowVisibleForJump(match.row, this.deletedMsgs, showDeletedMessages)
+            ) {
+              addAnchor(node.index, {
+                kind: 'group',
+                convId: target.convId,
+                displayName: target.displayName,
+                isSameConversation: target.isSameConversation,
+                msgId: match.row.msgId.toString(),
+                msgSeq: match.row.msgSeq.toString(),
+                sendTime: match.row.sendTime.toString(),
+              });
+            }
+          }
+        }
+
+        // 缺序号节点（仅在 40050 索引存在且总数可控时做分区按时间对齐）
+        const missingSeqNodes = groupNodes.filter(
+          (n) =>
+            n.msgSeq === 0n && n.sendTime > 0n && hasHighEntropyContentPotential(n.fingerprint),
+        );
+        if (hasGroupIdx && missingSeqNodes.length > 0) {
+          const lookupNodes =
+            missingSeqNodes.length <= MAX_PER_NODE_SENDTIME_LOOKUPS
+              ? missingSeqNodes
+              : sampleMissingSeqAnchors(missingSeqNodes, MAX_SAMPLED_ANCHORS);
+          for (const node of lookupNodes) {
+            throwIfAborted(signal);
+            const rows = await this.session.groupMsgs.findInPartitionBySendTime(
+              target.convId,
+              node.sendTime - 1n,
+              node.sendTime + 1n,
+              MISSING_SEQ_SENDTIME_LIMIT,
+            );
+            const match = pickBestLocalCandidate(node, rows, 'group', {
+              allowMissingSeqContentFallback: true,
+            });
+            if (
+              match &&
+              isLocalRowVisibleForJump(match.row, this.deletedMsgs, showDeletedMessages)
+            ) {
+              addAnchor(node.index, {
+                kind: 'group',
+                convId: target.convId,
+                displayName: target.displayName,
+                isSameConversation: target.isSameConversation,
+                msgId: match.row.msgId.toString(),
+                msgSeq: match.row.msgSeq.toString(),
+                sendTime: match.row.sendTime.toString(),
+              });
+            }
+          }
+        }
+      } else {
+        const c2cNodes = nodes.filter(
+          (n) =>
+            (n.chatType === 1 || n.chatType === 0) &&
+            n.sendTime > 0n &&
+            (n.clientSeq > 0n || n.msgSeq > 0n || hasHighEntropyContentPotential(n.fingerprint)),
+        );
+        if (c2cNodes.length === 0) continue;
+        const part = await resolveC2cPartition(this.session.uidMap, target.convId);
+        // 无 sortNo（40027 索引分区）且无 40050 前导索引时跳过，避免退化 c2c_msg_table 全表扫描
+        if (!('sortNo' in part) && !(await this.hasC2cSendTimeIndex())) continue;
+        const lookupNodes =
+          c2cNodes.length <= MAX_PER_NODE_SENDTIME_LOOKUPS
+            ? c2cNodes
+            : [
+                ...sampleForwardAnchors(c2cNodes, MAX_SAMPLED_ANCHORS),
+                ...sampleMissingSeqAnchors(c2cNodes, MAX_SAMPLED_ANCHORS),
+              ];
+        for (const node of lookupNodes) {
+          throwIfAborted(signal);
+          const hasSeq = node.clientSeq > 0n || node.msgSeq > 0n;
+          const rows = await this.session.c2cMsgs.findInPartitionBySendTime(
+            part,
+            node.sendTime - 1n,
+            node.sendTime + 1n,
+            node.clientSeq > 0n ? node.clientSeq : undefined,
+            MISSING_SEQ_SENDTIME_LIMIT,
+          );
+          const match = pickBestLocalCandidate(
+            node,
+            rows,
+            'c2c',
+            hasSeq ? undefined : { allowMissingSeqContentFallback: true },
+          );
+          if (match && isLocalRowVisibleForJump(match.row, this.deletedMsgs, showDeletedMessages)) {
+            addAnchor(node.index, {
+              kind: 'c2c',
+              convId: target.convId,
+              displayName: target.displayName,
+              isSameConversation: target.isSameConversation,
+              msgId: match.row.msgId.toString(),
+              msgSeq: match.row.msgSeq.toString(),
+              ...(match.row.clientSeq && match.row.clientSeq > 0n
+                ? { clientSeq: match.row.clientSeq.toString() }
+                : {}),
+              sendTime: match.row.sendTime.toString(),
+            });
+          }
+        }
+      }
+    }
+
+    return out;
+  }
+
   /** 群聊三级索引反查：Fast Path A → Fast Path B（强索引门禁）→ Fallback C（≤300 群）。 */
   private async searchGroupAnchors(
     anchors: readonly NormalizedForwardNode[],
@@ -1599,6 +2229,7 @@ export class ForwardSourceService {
       row: GroupMsg,
       strength: 'strong' | 'recalled_weak',
       tier: ForwardSourceMatchTier,
+      seqVerified: boolean,
     ) => void,
   ): Promise<{ tier?: ForwardSourceMatchTier; usedDriftFallback: boolean }> {
     // Fast Path A：主表存在 40050 前导索引
@@ -1612,14 +2243,15 @@ export class ForwardSourceService {
           anchor.msgSeq,
           FAST_PATH_A_LIMIT,
         );
-        const match = pickBestLocalCandidate(anchor, rows, 'group');
-        if (match) {
+        const matches = pickBestLocalCandidates(anchor, rows, 'group', (r) => r.targetGroupCode);
+        for (const match of matches) {
           if (match.verification.strength === 'strong') strongHits++;
           onMatch(
             anchor,
             match.row,
             match.verification.strength as 'strong' | 'recalled_weak',
             'fast_path_a',
+            match.verification.seqVerified !== false,
           );
         }
       }
@@ -1635,14 +2267,15 @@ export class ForwardSourceService {
           anchor.msgSeq,
           FAST_PATH_A_LIMIT,
         );
-        const match = pickBestLocalCandidate(anchor, rows, 'group');
-        if (match) {
+        const matches = pickBestLocalCandidates(anchor, rows, 'group', (r) => r.targetGroupCode);
+        for (const match of matches) {
           driftHits++;
           onMatch(
             anchor,
             match.row,
             match.verification.strength as 'strong' | 'recalled_weak',
             'fast_path_a',
+            match.verification.seqVerified !== false,
           );
         }
       }
@@ -1661,14 +2294,15 @@ export class ForwardSourceService {
         );
         if (msgIds.length === 0) continue;
         const rows = await this.session.groupMsgs.listByMsgIds(msgIds);
-        const match = pickBestLocalCandidate(anchor, rows, 'group');
-        if (match) {
+        const matches = pickBestLocalCandidates(anchor, rows, 'group', (r) => r.targetGroupCode);
+        for (const match of matches) {
           if (match.verification.strength === 'strong') strongHits++;
           onMatch(
             anchor,
             match.row,
             match.verification.strength as 'strong' | 'recalled_weak',
             'fast_path_b',
+            match.verification.seqVerified !== false,
           );
         }
       }
@@ -1684,14 +2318,15 @@ export class ForwardSourceService {
         );
         if (msgIds.length === 0) continue;
         const rows = await this.session.groupMsgs.listByMsgIds(msgIds);
-        const match = pickBestLocalCandidate(anchor, rows, 'group');
-        if (match) {
+        const matches = pickBestLocalCandidates(anchor, rows, 'group', (r) => r.targetGroupCode);
+        for (const match of matches) {
           driftHits++;
           onMatch(
             anchor,
             match.row,
             match.verification.strength as 'strong' | 'recalled_weak',
             'fast_path_b',
+            match.verification.seqVerified !== false,
           );
         }
       }
@@ -1714,18 +2349,109 @@ export class ForwardSourceService {
         anchor.sendTime + 1n,
         FAST_PATH_A_LIMIT,
       );
-      const match = pickBestLocalCandidate(anchor, rows, 'group');
-      if (match) {
+      const matches = pickBestLocalCandidates(anchor, rows, 'group', (r) => r.targetGroupCode);
+      for (const match of matches) {
         if (Math.abs(match.verification.dtSeconds) === 1) usedDriftFallback = true;
         onMatch(
           anchor,
           match.row,
           match.verification.strength as 'strong' | 'recalled_weak',
           'fallback_c',
+          match.verification.seqVerified !== false,
         );
       }
     }
     return { tier: 'fallback_c', usedDriftFallback };
+  }
+
+  /** 缺 msgSeq 群聊高熵内容兜底：严格要求存在 40050 前导索引，避免全表扫描。 */
+  private async searchMissingSeqGroupAnchors(
+    anchors: readonly NormalizedForwardNode[],
+    directGroupCodes: readonly string[],
+    signal: AbortSignal | undefined,
+    onMatch: (anchor: NormalizedForwardNode, row: GroupMsg, tier: ForwardSourceMatchTier) => void,
+  ): Promise<{ tier?: ForwardSourceMatchTier; usedDriftFallback: boolean }> {
+    if (!(await this.hasGroupSendTimeIndex())) return { usedDriftFallback: false };
+
+    const opts: VerifyLocalCandidateOptions = { allowMissingSeqContentFallback: true };
+    if (directGroupCodes.length > 0) {
+      let hitCount = 0;
+      let usedDrift = false;
+      for (const groupCode of directGroupCodes) {
+        for (const anchor of anchors) {
+          throwIfAborted(signal);
+          const exactRows = await this.session.groupMsgs.findInPartitionBySendTime(
+            groupCode,
+            anchor.sendTime,
+            anchor.sendTime,
+            MISSING_SEQ_SENDTIME_LIMIT,
+          );
+          const exact = pickBestLocalCandidate(anchor, exactRows, 'group', opts);
+          if (exact) {
+            hitCount++;
+            onMatch(anchor, exact.row, 'direct_metadata');
+            continue;
+          }
+          const driftRows = await this.session.groupMsgs.findInPartitionBySendTime(
+            groupCode,
+            anchor.sendTime - 1n,
+            anchor.sendTime + 1n,
+            MISSING_SEQ_SENDTIME_LIMIT,
+          );
+          const drift = pickBestLocalCandidate(anchor, driftRows, 'group', opts);
+          if (drift) {
+            hitCount++;
+            if (Math.abs(drift.verification.dtSeconds) === 1) usedDrift = true;
+            onMatch(anchor, drift.row, 'direct_metadata');
+          }
+        }
+      }
+      if (hitCount > 0) return { tier: 'direct_metadata', usedDriftFallback: usedDrift };
+    }
+
+    let strongHits = 0;
+    for (const anchor of anchors) {
+      throwIfAborted(signal);
+      const rows = await this.session.groupMsgs.findBySendTime(
+        anchor.sendTime,
+        anchor.sendTime,
+        MISSING_SEQ_SENDTIME_LIMIT,
+      );
+      const matches = pickBestLocalCandidates(
+        anchor,
+        rows,
+        'group',
+        (r) => r.targetGroupCode,
+        opts,
+      );
+      for (const match of matches) {
+        strongHits++;
+        onMatch(anchor, match.row, 'fast_path_a');
+      }
+    }
+    if (strongHits > 0) return { tier: 'fast_path_a', usedDriftFallback: false };
+
+    let driftHits = 0;
+    for (const anchor of anchors) {
+      throwIfAborted(signal);
+      const rows = await this.session.groupMsgs.findBySendTime(
+        anchor.sendTime - 1n,
+        anchor.sendTime + 1n,
+        MISSING_SEQ_SENDTIME_LIMIT,
+      );
+      const matches = pickBestLocalCandidates(
+        anchor,
+        rows,
+        'group',
+        (r) => r.targetGroupCode,
+        opts,
+      );
+      for (const match of matches) {
+        driftHits++;
+        onMatch(anchor, match.row, 'fast_path_a');
+      }
+    }
+    return { tier: driftHits > 0 ? 'fast_path_a' : undefined, usedDriftFallback: driftHits > 0 };
   }
 
   /** 私聊二级索引反查：Fast Path A → Fast Path B（强索引门禁）；无索引直接停在直接元数据。 */
@@ -1737,6 +2463,7 @@ export class ForwardSourceService {
       row: C2cMsg,
       strength: 'strong' | 'recalled_weak',
       tier: ForwardSourceMatchTier,
+      seqVerified: boolean,
     ) => void,
   ): Promise<{ tier?: ForwardSourceMatchTier; usedDriftFallback: boolean }> {
     if (await this.hasC2cSendTimeIndex()) {
@@ -1749,14 +2476,15 @@ export class ForwardSourceService {
           anchor.clientSeq,
           FAST_PATH_A_LIMIT,
         );
-        const match = pickBestLocalCandidate(anchor, rows, 'c2c');
-        if (match) {
+        const matches = pickBestLocalCandidates(anchor, rows, 'c2c', (r) => r.targetUid);
+        for (const match of matches) {
           if (match.verification.strength === 'strong') strongHits++;
           onMatch(
             anchor,
             match.row,
             match.verification.strength as 'strong' | 'recalled_weak',
             'fast_path_a',
+            match.verification.seqVerified !== false,
           );
         }
       }
@@ -1771,14 +2499,15 @@ export class ForwardSourceService {
           anchor.clientSeq,
           FAST_PATH_A_LIMIT,
         );
-        const match = pickBestLocalCandidate(anchor, rows, 'c2c');
-        if (match) {
+        const matches = pickBestLocalCandidates(anchor, rows, 'c2c', (r) => r.targetUid);
+        for (const match of matches) {
           driftHits++;
           onMatch(
             anchor,
             match.row,
             match.verification.strength as 'strong' | 'recalled_weak',
             'fast_path_a',
+            match.verification.seqVerified !== false,
           );
         }
       }
@@ -1797,14 +2526,15 @@ export class ForwardSourceService {
         );
         if (msgIds.length === 0) continue;
         const rows = await this.session.c2cMsgs.listByMsgIds(msgIds);
-        const match = pickBestLocalCandidate(anchor, rows, 'c2c');
-        if (match) {
+        const matches = pickBestLocalCandidates(anchor, rows, 'c2c', (r) => r.targetUid);
+        for (const match of matches) {
           if (match.verification.strength === 'strong') strongHits++;
           onMatch(
             anchor,
             match.row,
             match.verification.strength as 'strong' | 'recalled_weak',
             'fast_path_b',
+            match.verification.seqVerified !== false,
           );
         }
       }
@@ -1820,14 +2550,15 @@ export class ForwardSourceService {
         );
         if (msgIds.length === 0) continue;
         const rows = await this.session.c2cMsgs.listByMsgIds(msgIds);
-        const match = pickBestLocalCandidate(anchor, rows, 'c2c');
-        if (match) {
+        const matches = pickBestLocalCandidates(anchor, rows, 'c2c', (r) => r.targetUid);
+        for (const match of matches) {
           driftHits++;
           onMatch(
             anchor,
             match.row,
             match.verification.strength as 'strong' | 'recalled_weak',
             'fast_path_b',
+            match.verification.seqVerified !== false,
           );
         }
       }
@@ -1836,9 +2567,152 @@ export class ForwardSourceService {
 
     return { usedDriftFallback: false };
   }
+
+  /** 缺序号私聊高熵内容兜底：已知 C1 对端走分区 (40027,40050) 索引；否则仅在 40050 索引存在时反查。 */
+  private async searchMissingSeqC2cAnchors(
+    anchors: readonly NormalizedForwardNode[],
+    directPeerUid: string | undefined,
+    signal: AbortSignal | undefined,
+    onMatch: (anchor: NormalizedForwardNode, row: C2cMsg, tier: ForwardSourceMatchTier) => void,
+  ): Promise<{ tier?: ForwardSourceMatchTier; usedDriftFallback: boolean }> {
+    const opts: VerifyLocalCandidateOptions = { allowMissingSeqContentFallback: true };
+    if (directPeerUid) {
+      const part = await resolveC2cPartition(this.session.uidMap, directPeerUid);
+      if ('sortNo' in part || (await this.hasC2cSendTimeIndex())) {
+        let hitCount = 0;
+        let usedDrift = false;
+        for (const anchor of anchors) {
+          throwIfAborted(signal);
+          const exactRows = await this.session.c2cMsgs.findInPartitionBySendTime(
+            part,
+            anchor.sendTime,
+            anchor.sendTime,
+            undefined,
+            MISSING_SEQ_SENDTIME_LIMIT,
+          );
+          const exact = pickBestLocalCandidate(anchor, exactRows, 'c2c', opts);
+          if (exact) {
+            hitCount++;
+            onMatch(anchor, exact.row, 'direct_metadata');
+            continue;
+          }
+          const driftRows = await this.session.c2cMsgs.findInPartitionBySendTime(
+            part,
+            anchor.sendTime - 1n,
+            anchor.sendTime + 1n,
+            undefined,
+            MISSING_SEQ_SENDTIME_LIMIT,
+          );
+          const drift = pickBestLocalCandidate(anchor, driftRows, 'c2c', opts);
+          if (drift) {
+            hitCount++;
+            if (Math.abs(drift.verification.dtSeconds) === 1) usedDrift = true;
+            onMatch(anchor, drift.row, 'direct_metadata');
+          }
+        }
+        if (hitCount > 0) return { tier: 'direct_metadata', usedDriftFallback: usedDrift };
+      }
+    }
+
+    if (!(await this.hasC2cSendTimeIndex())) return { usedDriftFallback: false };
+
+    let strongHits = 0;
+    for (const anchor of anchors) {
+      throwIfAborted(signal);
+      const rows = await this.session.c2cMsgs.findBySendTime(
+        anchor.sendTime,
+        anchor.sendTime,
+        MISSING_SEQ_SENDTIME_LIMIT,
+      );
+      const matches = pickBestLocalCandidates(anchor, rows, 'c2c', (r) => r.targetUid, opts);
+      for (const match of matches) {
+        strongHits++;
+        onMatch(anchor, match.row, 'fast_path_a');
+      }
+    }
+    if (strongHits > 0) return { tier: 'fast_path_a', usedDriftFallback: false };
+
+    let driftHits = 0;
+    for (const anchor of anchors) {
+      throwIfAborted(signal);
+      const rows = await this.session.c2cMsgs.findBySendTime(
+        anchor.sendTime - 1n,
+        anchor.sendTime + 1n,
+        MISSING_SEQ_SENDTIME_LIMIT,
+      );
+      const matches = pickBestLocalCandidates(anchor, rows, 'c2c', (r) => r.targetUid, opts);
+      for (const match of matches) {
+        driftHits++;
+        onMatch(anchor, match.row, 'fast_path_a');
+      }
+    }
+    return { tier: driftHits > 0 ? 'fast_path_a' : undefined, usedDriftFallback: driftHits > 0 };
+  }
 }
 
-/** 从候选行中挑选最优验证命中（优先 strong > recalled_weak、dt=0 > ±1s、randMatched=true）。 */
+function scoreCandidateVerification(v: CandidateVerificationResult): number {
+  return (
+    (v.strength === 'strong' ? 1000 : 100) +
+    (v.seqVerified !== false ? 200 : 0) +
+    (v.randMatched === true ? 60 : 0) +
+    (v.senderMatched === true ? 30 : v.senderMatched === false ? -15 : 0) +
+    (v.dtSeconds === 0 ? 20 : 0)
+  );
+}
+
+/**
+ * 从候选行中挑选全部并列最高分的跨会话命中（每个会话只保留最优单行）。
+ * 用于正确识别「多个会话完全重合」，避免同分静默丢弃后续会话。
+ */
+export function pickBestLocalCandidates<
+  Row extends {
+    sendTime: bigint;
+    msgSeq: bigint;
+    clientSeq?: bigint;
+    msgRandom?: bigint;
+    msgType?: bigint;
+    subType?: bigint;
+    senderUid?: string;
+    senderUin?: bigint | string;
+    syncPlaceholder?: boolean;
+    elements: Element[];
+  },
+>(
+  node: NormalizedForwardNode,
+  candidates: readonly Row[],
+  convKind: ForwardSourceConvKind,
+  convIdOf: (row: Row) => string,
+  opts?: VerifyLocalCandidateOptions,
+): Array<{ row: Row; verification: CandidateVerificationResult }> {
+  const bestPerConv = new Map<
+    string,
+    { row: Row; verification: CandidateVerificationResult; rank: number }
+  >();
+  for (const row of candidates) {
+    const verification = verifyLocalCandidate(node, row, convKind, opts);
+    if (!verification.matched) continue;
+    const rank = scoreCandidateVerification(verification);
+    const convKey = convIdOf(row) || '__unknown__';
+    const prev = bestPerConv.get(convKey);
+    if (!prev || rank > prev.rank) {
+      bestPerConv.set(convKey, { row, verification, rank });
+    }
+  }
+  if (bestPerConv.size === 0) return [];
+  let maxRank = Number.NEGATIVE_INFINITY;
+  for (const item of bestPerConv.values()) {
+    if (item.rank > maxRank) maxRank = item.rank;
+  }
+  const out: Array<{ row: Row; verification: CandidateVerificationResult }> = [];
+  for (const item of bestPerConv.values()) {
+    if (item.rank === maxRank) {
+      out.push({ row: item.row, verification: item.verification });
+    }
+  }
+  return out;
+}
+
+/** 从候选行中挑选最优验证命中（单会话分区内使用）。 */
 export function pickBestLocalCandidate<
   Row extends {
     sendTime: bigint;
@@ -1847,6 +2721,8 @@ export function pickBestLocalCandidate<
     msgRandom?: bigint;
     msgType?: bigint;
     subType?: bigint;
+    senderUid?: string;
+    senderUin?: bigint | string;
     syncPlaceholder?: boolean;
     elements: Element[];
   },
@@ -1854,15 +2730,13 @@ export function pickBestLocalCandidate<
   node: NormalizedForwardNode,
   candidates: readonly Row[],
   convKind: ForwardSourceConvKind,
+  opts?: VerifyLocalCandidateOptions,
 ): { row: Row; verification: CandidateVerificationResult } | null {
   let best: { row: Row; verification: CandidateVerificationResult; rank: number } | null = null;
   for (const row of candidates) {
-    const verification = verifyLocalCandidate(node, row, convKind);
+    const verification = verifyLocalCandidate(node, row, convKind, opts);
     if (!verification.matched) continue;
-    const rank =
-      (verification.strength === 'strong' ? 100 : 10) +
-      (verification.dtSeconds === 0 ? 20 : 0) +
-      (verification.randMatched === true ? 10 : 0);
+    const rank = scoreCandidateVerification(verification);
     if (!best || rank > best.rank) {
       best = { row, verification, rank };
     }

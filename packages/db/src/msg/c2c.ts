@@ -1544,6 +1544,26 @@ export class C2cMsgDb {
     return rows.map(rowToC2cMsg);
   }
 
+  /**
+   * 按 sendTime (40050) 只读查找私聊候选行（仅用于缺序号时的高熵内容指纹兜底）。
+   * 调用方必须先验证 `hasLeadingSendTimeIndex()` 为真，避免无索引全表扫描。
+   */
+  async findBySendTime(sendTimeMin: bigint, sendTimeMax: bigint, limit = 16): Promise<C2cMsg[]> {
+    const syncExclude = await this.nonSyncPlaceholderClause();
+    const timeClause = sendTimeMin === sendTimeMax ? `"40050" = ?` : `"40050" BETWEEN ? AND ?`;
+    const params: SqlValue[] =
+      sendTimeMin === sendTimeMax
+        ? [sendTimeMin, BigInt(limit)]
+        : [sendTimeMin, sendTimeMax, BigInt(limit)];
+    const rows = await this.qq.query(
+      `SELECT ${SELECT_COLUMNS} FROM ${this.table}
+        WHERE ${timeClause} AND ${syncExclude}
+        LIMIT ?`,
+      params,
+    );
+    return rows.map(rowToC2cMsg);
+  }
+
   /** 在已知私聊分区内按 sendTime (40050) 范围（可选精确 clientSeq 40005）查找对齐候选行。 */
   async findInPartitionBySendTime(
     part: C2cPartition,

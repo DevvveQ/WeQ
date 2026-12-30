@@ -100,6 +100,20 @@
   color: var(--weq-fg-primary);
 }
 
+.weq-forward-source-chevron {
+  transition: transform 140ms ease;
+}
+
+.weq-forward-source-btn.is-menu-open .weq-forward-source-chevron {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-forward-source-chevron {
+    transition: none;
+  }
+}
+
 /* ---- Q4 省略本地上下文折叠条与隔离区块 ---- */
 .weq-forward-omitted-divider {
   flex: none;

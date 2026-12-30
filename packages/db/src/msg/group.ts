@@ -2878,6 +2878,48 @@ export class GroupMsgDb {
     return rows.map(rowToGroupMsg);
   }
 
+  /**
+   * 按 sendTime (40050) 只读查找群聊候选行（仅用于缺 msgSeq 时的高熵内容指纹兜底）。
+   * 调用方必须先验证 `hasLeadingSendTimeIndex()` 为真，避免无索引全表扫描。
+   */
+  async findBySendTime(sendTimeMin: bigint, sendTimeMax: bigint, limit = 16): Promise<GroupMsg[]> {
+    const syncExclude = await this.nonSyncPlaceholderClause();
+    const timeClause = sendTimeMin === sendTimeMax ? `"40050" = ?` : `"40050" BETWEEN ? AND ?`;
+    const params: SqlValue[] =
+      sendTimeMin === sendTimeMax
+        ? [sendTimeMin, BigInt(limit)]
+        : [sendTimeMin, sendTimeMax, BigInt(limit)];
+    const rows = await this.qq.query(
+      `SELECT ${SELECT_COLUMNS} FROM group_msg_table
+        WHERE ${timeClause} AND ${syncExclude}
+        LIMIT ?`,
+      params,
+    );
+    return rows.map(rowToGroupMsg);
+  }
+
+  /** 在指定群分区内按 sendTime (40050) 范围只读查找非空壳行（用于缺序号时的节点对齐）。 */
+  async findInPartitionBySendTime(
+    groupCode: string,
+    sendTimeMin: bigint,
+    sendTimeMax: bigint,
+    limit = 16,
+  ): Promise<GroupMsg[]> {
+    const syncExclude = await this.nonSyncPlaceholderClause();
+    const timeClause = sendTimeMin === sendTimeMax ? `"40050" = ?` : `"40050" BETWEEN ? AND ?`;
+    const params: SqlValue[] =
+      sendTimeMin === sendTimeMax
+        ? [groupCode, sendTimeMin, BigInt(limit)]
+        : [groupCode, sendTimeMin, sendTimeMax, BigInt(limit)];
+    const rows = await this.qq.query(
+      `SELECT ${SELECT_COLUMNS} FROM group_msg_table
+        WHERE "40027" = ? AND ${timeClause} AND ${syncExclude}
+        LIMIT ?`,
+      params,
+    );
+    return rows.map(rowToGroupMsg);
+  }
+
   /** Fallback C（仅限本地群数有界时）：走原生 (40027, 40003) 复合索引按群集合 + seq 反查，过滤 |dt| <= 1s。 */
   async findByGroupsAndSeq(
     groupCodes: readonly string[],

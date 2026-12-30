@@ -16,6 +16,7 @@ import { GitCompareArrows, X } from 'lucide-react';
 import type {
   CompareForwardWithLocalResult,
   ForwardLocalDiffItem,
+  ForwardSourceNodeAnchor,
   ForwardSourceResolution,
   ForwardSupplementRecord,
   OmittedContextGap,
@@ -379,7 +380,8 @@ function ForwardWindowFrame({
     sourceResolution?.status === 'verified' &&
     sourceResolution.source &&
     !sourceResolution.source.hiddenProtected &&
-    sourceResolution.source.convId
+    sourceResolution.source.convId &&
+    sourceResolution.source.seqVerified !== false
       ? sourceResolution.source
       : null;
 
@@ -650,6 +652,18 @@ function ForwardWindowFrame({
     [verifiedSource, effectiveBinding],
   );
 
+  const handleLocateNodeAnchor = useCallback(
+    (anchor: ForwardSourceNodeAnchor) => {
+      locateForwardSourceMessage(
+        anchor.kind,
+        anchor.convId,
+        { msgId: anchor.msgId, msgSeq: anchor.msgSeq },
+        effectiveBinding,
+      );
+    },
+    [effectiveBinding],
+  );
+
   const syntheticNotice = useMemo(() => forwardSyntheticNotice(compareResult), [compareResult]);
   const diffs = useMemo(() => compareResult?.diffs ?? [], [compareResult]);
   const omittedGaps = useMemo(
@@ -678,6 +692,7 @@ function ForwardWindowFrame({
       onCollapseGap: handleCollapseGap,
       onLoadMoreGap: handleLoadMoreGap,
       onJumpToSource: verifiedSource ? handleJumpToVerifiedSource : undefined,
+      onLocateNodeAnchor: handleLocateNodeAnchor,
       diffs,
       onOpenDiffAt: (diffIndex: number) => setDiffModalIndex(diffIndex),
     }),
@@ -692,6 +707,7 @@ function ForwardWindowFrame({
       handleLoadMoreGap,
       verifiedSource,
       handleJumpToVerifiedSource,
+      handleLocateNodeAnchor,
       diffs,
     ],
   );

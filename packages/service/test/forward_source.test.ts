@@ -2349,6 +2349,362 @@ describe('Q4 ForwardDiffService (Local Record Diff Comparison)', () => {
   });
 });
 
+describe('Q4 Ambiguous Multi-Match, Missing-Seq Fallback & Node Anchors', () => {
+  it('detects completely overlapping groups as ambiguous multi-source and returns per-node anchors', async () => {
+    const fx = createFixture({ withMainSendTimeIndex: true });
+    const gA = '881001';
+    const gB = '881002';
+    fx.insertGroupDetail.run(Number(gA), '测试群甲', '', '', '群甲备注');
+    fx.insertGroupDetail.run(Number(gB), '测试群乙', '', '', '群乙备注');
+
+    // 两个群在同一秒、同一 msgSeq 发出完全相同的内容（完全重合）
+    fx.insertGroupMsg.run(
+      1001,
+      0,
+      500,
+      500,
+      1,
+      2,
+      1,
+      0,
+      'u_peer_alice_00000000000001',
+      gA,
+      gA,
+      10001,
+      0,
+      2,
+      1740000100,
+      encodeBody([textWire('这是一条同秒群发的完全重合通知消息')]),
+      null,
+    );
+    fx.insertGroupMsg.run(
+      2001,
+      0,
+      500,
+      500,
+      1,
+      2,
+      1,
+      0,
+      'u_peer_alice_00000000000001',
+      gB,
+      gB,
+      10001,
+      0,
+      2,
+      1740000100,
+      encodeBody([textWire('这是一条同秒群发的完全重合通知消息')]),
+      null,
+    );
+
+    const svc = new ForwardSourceService(fx.session, fx.deletedMsgs);
+    const res = await svc.resolveRecords({
+      outerKind: 'group',
+      records: [
+        {
+          chatType: 2,
+          msgType: 2,
+          msgSeq: 500,
+          sendTime: 1740000100,
+          peerUid: PLACEHOLDER_FORWARD_GROUP_PEER,
+          senderUid: PLACEHOLDER_FORWARD_SENDER_UID,
+          senderUin: BigInt(PLACEHOLDER_FORWARD_SENDER_UIN),
+          elements: [textWire('这是一条同秒群发的完全重合通知消息')],
+        },
+      ],
+    });
+
+    expect(res.status).toBe('multi-source');
+    expect(res.multiReason).toBe('ambiguous');
+    expect(res.sources?.map((s) => s.convId)).toEqual([gA, gB]);
+    expect(res.sources?.every((s) => s.canJump && Boolean(s.anchor))).toBe(true);
+    expect(res.nodeAnchors?.[0]).toHaveLength(2);
+    expect(res.nodeAnchors?.[0]?.map((a) => `${a.convId}:${a.msgId}`)).toEqual([
+      `${gA}:1001`,
+      `${gB}:2001`,
+    ]);
+  });
+
+  it('disambiguates overlapping groups via cross-anchor intersection and populates per-node anchors', async () => {
+    const fx = createFixture({ withMainSendTimeIndex: true });
+    const gA = '882001';
+    const gB = '882002';
+    fx.insertGroupDetail.run(Number(gA), '唯一真源群', '', '', '');
+    fx.insertGroupDetail.run(Number(gB), '仅首条撞车群', '', '', '');
+
+    // 第 1 条在 gA 和 gB 完全重合
+    for (const [id, g] of [
+      [3001, gA],
+      [4001, gB],
+    ] as const) {
+      fx.insertGroupMsg.run(
+        id,
+        0,
+        600,
+        600,
+        1,
+        2,
+        1,
+        0,
+        'u_peer_alice_00000000000001',
+        g,
+        g,
+        10001,
+        0,
+        2,
+        1740000200,
+        encodeBody([textWire('第一条同秒撞车消息')]),
+        null,
+      );
+    }
+    // 第 2 条仅在 gA 存在
+    fx.insertGroupMsg.run(
+      3002,
+      0,
+      601,
+      601,
+      1,
+      2,
+      1,
+      0,
+      'u_peer_bob_000000000000002',
+      gA,
+      gA,
+      10002,
+      0,
+      2,
+      1740000210,
+      encodeBody([textWire('第二条仅真源群有的后续回复')]),
+      null,
+    );
+
+    const svc = new ForwardSourceService(fx.session, fx.deletedMsgs);
+    const res = await svc.resolveRecords({
+      outerKind: 'group',
+      records: [
+        {
+          chatType: 2,
+          msgType: 2,
+          msgSeq: 600,
+          sendTime: 1740000200,
+          peerUid: PLACEHOLDER_FORWARD_GROUP_PEER,
+          elements: [textWire('第一条同秒撞车消息')],
+        },
+        {
+          chatType: 2,
+          msgType: 2,
+          msgSeq: 601,
+          sendTime: 1740000210,
+          peerUid: PLACEHOLDER_FORWARD_GROUP_PEER,
+          elements: [textWire('第二条仅真源群有的后续回复')],
+        },
+      ],
+    });
+
+    expect(res.status).toBe('verified');
+    expect(res.source?.convId).toBe(gA);
+    expect(res.source?.seqVerified).toBe(true);
+    expect(res.nodeAnchors?.[0]?.[0]?.msgId).toBe('3001');
+    expect(res.nodeAnchors?.[1]?.[0]?.msgId).toBe('3002');
+  });
+
+  it('allows missing-seq high-entropy content fallback with seqVerified=false, while rejecting short text and conflicting seq', async () => {
+    const fx = createFixture({ withMainSendTimeIndex: true });
+    const g = '883001';
+    fx.insertGroupDetail.run(Number(g), '缺序号测试群', '', '', '');
+
+    fx.insertGroupMsg.run(
+      5001,
+      200692963,
+      79,
+      79,
+      1,
+      2,
+      1,
+      0,
+      'u_peer_alice_00000000000001',
+      g,
+      g,
+      10001,
+      0,
+      2,
+      1740000300,
+      encodeBody([textWire('这是一段足够长的高熵正文内容用于验证缺序号兜底')]),
+      null,
+    );
+    fx.insertGroupMsg.run(
+      5002,
+      0,
+      80,
+      80,
+      1,
+      2,
+      1,
+      0,
+      'u_peer_alice_00000000000001',
+      g,
+      g,
+      10001,
+      0,
+      2,
+      1740000310,
+      encodeBody([textWire('好的')]),
+      null,
+    );
+
+    const svc = new ForwardSourceService(fx.session, fx.deletedMsgs);
+
+    // 1) msgSeq=0 + 长文本（≥8字）：允许匹配，且标记 seqVerified=false，提供节点定位锚点
+    const fallbackRes = await svc.resolveRecords({
+      outerKind: 'group',
+      records: [
+        {
+          chatType: 2,
+          msgType: 2,
+          msgSeq: 0,
+          sendTime: 1740000300,
+          peerUid: PLACEHOLDER_FORWARD_GROUP_PEER,
+          elements: [textWire('这是一段足够长的高熵正文内容用于验证缺序号兜底')],
+        },
+      ],
+    });
+    expect(fallbackRes.status).toBe('verified');
+    expect(fallbackRes.source?.convId).toBe(g);
+    expect(fallbackRes.source?.seqVerified).toBe(false);
+    expect(fallbackRes.source?.canJump).toBe(true);
+    expect(fallbackRes.nodeAnchors?.[0]?.[0]?.msgId).toBe('5001');
+
+    // 2) msgSeq=0 + 短文本（「好的」）：拒绝匹配，防止同秒短词误撞
+    const shortRes = await svc.resolveRecords({
+      outerKind: 'group',
+      records: [
+        {
+          chatType: 2,
+          msgType: 2,
+          msgSeq: 0,
+          sendTime: 1740000310,
+          peerUid: PLACEHOLDER_FORWARD_GROUP_PEER,
+          elements: [textWire('好的')],
+        },
+      ],
+    });
+    expect(shortRes.status).toBe('unmatched');
+
+    // 3) msgSeq 非零但与本地冲突（如 Q3 脱敏重发合成的 36824 vs 本地 79）：即使时间戳和正文相同也绝不匹配
+    const conflictRes = await svc.resolveRecords({
+      outerKind: 'group',
+      records: [
+        {
+          chatType: 2,
+          msgType: 2,
+          msgSeq: 36824,
+          msgRandom: 1991111950,
+          sendTime: 1740000300,
+          peerUid: PLACEHOLDER_FORWARD_GROUP_PEER,
+          elements: [textWire('这是一段足够长的高熵正文内容用于验证缺序号兜底')],
+        },
+      ],
+    });
+    expect(conflictRes.status).toBe('unmatched');
+  });
+
+  it('protects hidden sessions inside ambiguous multi-source and omits them from nodeAnchors, and sets canOpenConversation on local metadata', async () => {
+    const fx = createFixture({ withMainSendTimeIndex: true });
+    const gPublic = '884001';
+    const gHidden = '884002';
+    const gMetaLocal = '884003';
+    fx.insertGroupDetail.run(Number(gPublic), '公开群', '', '', '');
+    fx.insertGroupDetail.run(Number(gHidden), '私密隐藏群', '', '', '');
+    fx.insertGroupDetail.run(Number(gMetaLocal), '本地存在但缺消息的群', '', '', '');
+    fx.insertHidden.run(
+      `KCHATTYPEGROUP_${gHidden}`,
+      hiddenCodec.encode({ chatType: 2, targetUid: gHidden, targetUin: BigInt(gHidden) }),
+    );
+
+    for (const [id, g] of [
+      [6001, gPublic],
+      [6002, gHidden],
+    ] as const) {
+      fx.insertGroupMsg.run(
+        id,
+        0,
+        700,
+        700,
+        1,
+        2,
+        1,
+        0,
+        'u_peer_alice_00000000000001',
+        g,
+        g,
+        10001,
+        0,
+        2,
+        1740000400,
+        encodeBody([textWire('包含隐藏会话的双群重合测试正文')]),
+        null,
+      );
+    }
+
+    const svc = new ForwardSourceService(fx.session, fx.deletedMsgs);
+    const ambig = await svc.resolveRecords({
+      outerKind: 'group',
+      records: [
+        {
+          chatType: 2,
+          msgType: 2,
+          msgSeq: 700,
+          sendTime: 1740000400,
+          peerUid: PLACEHOLDER_FORWARD_GROUP_PEER,
+          elements: [textWire('包含隐藏会话的双群重合测试正文')],
+        },
+      ],
+    });
+    expect(ambig.status).toBe('multi-source');
+    expect(ambig.multiReason).toBe('ambiguous');
+    expect(ambig.sources).toHaveLength(2);
+    const hiddenEntry = ambig.sources?.find((s) => s.hiddenProtected);
+    expect(hiddenEntry?.convId).toBe('');
+    expect(hiddenEntry?.canJump).toBe(false);
+    // nodeAnchors 绝不能泄露隐藏会话的 convId / msgId
+    expect(ambig.nodeAnchors?.[0]).toHaveLength(1);
+    expect(ambig.nodeAnchors?.[0]?.[0]?.convId).toBe(gPublic);
+
+    // G1 metadata：本地群列表存在时 canOpenConversation=true，不存在的未知群不置 true
+    const metaLocal = await svc.resolveRecords({
+      outerKind: 'group',
+      records: [
+        {
+          chatType: 2,
+          msgType: 2,
+          msgSeq: 9999,
+          sendTime: 1740000500,
+          peerUid: gMetaLocal,
+          elements: [textWire('本地没有这条历史消息')],
+        },
+      ],
+    });
+    expect(metaLocal.status).toBe('metadata');
+    expect(metaLocal.metadata?.canOpenConversation).toBe(true);
+
+    const metaUnknown = await svc.resolveRecords({
+      outerKind: 'group',
+      records: [
+        {
+          chatType: 2,
+          msgType: 2,
+          msgSeq: 9999,
+          sendTime: 1740000500,
+          peerUid: '999888777',
+          elements: [textWire('未知群的历史消息')],
+        },
+      ],
+    });
+    expect(metaUnknown.status).toBe('metadata');
+    expect(metaUnknown.metadata?.canOpenConversation).toBeUndefined();
+  });
+});
+
 describe('Q4 Preference Setting', () => {
   it('Registers showForwardOmittedContext defaulting to false in client_preferences', () => {
     expect(preferenceDefaults.showForwardOmittedContext).toBe(false);

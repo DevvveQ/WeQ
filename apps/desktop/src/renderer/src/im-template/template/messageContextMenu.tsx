@@ -13,17 +13,21 @@ import { createPortal } from 'react-dom';
 import { formatDateTime } from '@weq/time';
 import {
   BookmarkPlus,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Download,
   Forward,
   FileSearch,
   ListChecks,
   LocateFixed,
+  MessageSquare,
   Repeat2,
   Reply,
   SmilePlus,
   Trash2,
   Undo2,
+  Users,
   X,
 } from 'lucide-react';
 import { MessageMenuFeedbackContext } from '../../lib/messageMenuFeedback';
@@ -85,6 +89,14 @@ export type MessageContextMenuState = {
   originElement?: HTMLElement | null;
 };
 
+export interface MessageContextLocateTarget {
+  id: string;
+  label: string;
+  kind: 'group' | 'c2c';
+  detail?: string;
+  onLocate: () => void;
+}
+
 type Props = {
   state: MessageContextMenuState;
   conversation?: Conversation | null;
@@ -92,6 +104,8 @@ type Props = {
   metadataSequence?: string;
   onClose?: () => void;
   onLocate?: () => void;
+  /** 多会话重合时供单条消息右键选择定位的目标列表（≥2 项时原位展开，1 项等价于 onLocate）。 */
+  locateTargets?: readonly MessageContextLocateTarget[];
   onCopy: (message: Message) => void | Promise<void>;
   onForward?: (message: Message) => void;
   forwardBlockedReason?: string | null;
@@ -189,6 +203,18 @@ export function MessageContextMenu(props: Props) {
   const [feedbackHost, setFeedbackHost] = useState<HTMLDivElement | null>(null);
   const [reactionCapacity, setReactionCapacity] = useState(0);
   const [picker, setPicker] = useState<{ messageId: string; offsetY: number } | null>(null);
+  const [locateMenuKey, setLocateMenuKey] = useState<string | null>(null);
+  const locateTargets = props.locateTargets ?? [];
+  const multiLocateTargets = locateTargets.length >= 2 ? locateTargets : null;
+  const singleLocateHandler =
+    locateTargets.length === 1
+      ? () => {
+          locateTargets[0]!.onLocate();
+          onClose?.();
+        }
+      : props.onLocate;
+  const locateExpanded = Boolean(multiLocateTargets && locateMenuKey === messageKey);
+  const locateListId = useId();
   const pickerOffsetY = reactionCatalog && picker?.messageId === messageKey ? picker.offsetY : null;
   const pickerOpen = pickerOffsetY !== null;
   const showReactions = Boolean(reactionCatalog);
@@ -343,7 +369,25 @@ export function MessageContextMenu(props: Props) {
         all.includes(button),
       );
       if (group.classList.contains('message-reaction-strip')) return items.length ? [items] : [];
-      return items.flatMap((_, index) => (index % 2 === 0 ? [items.slice(index, index + 2)] : []));
+      const groupRows: HTMLButtonElement[][] = [];
+      let gridPair: HTMLButtonElement[] = [];
+      for (const button of items) {
+        if (button.closest('.message-menu-locate-group')) {
+          if (gridPair.length > 0) {
+            groupRows.push(gridPair);
+            gridPair = [];
+          }
+          groupRows.push([button]);
+        } else {
+          gridPair.push(button);
+          if (gridPair.length === 2) {
+            groupRows.push(gridPair);
+            gridPair = [];
+          }
+        }
+      }
+      if (gridPair.length > 0) groupRows.push(gridPair);
+      return groupRows;
     });
     const rowIndex = rows.findIndex((row) => row.includes(current));
     const row = rows[rowIndex] ?? [];
@@ -499,8 +543,74 @@ export function MessageContextMenu(props: Props) {
                   role="group"
                   aria-label="基础操作"
                 >
+                  {multiLocateTargets ? (
+                    <div className="message-menu-locate-group">
+                      <MessageMenuButton
+                        className="message-menu-locate-toggle"
+                        aria-expanded={locateExpanded}
+                        aria-controls={locateListId}
+                        onClick={() =>
+                          setLocateMenuKey((current) =>
+                            current === messageKey ? null : messageKey,
+                          )
+                        }
+                      >
+                        <LocateFixed {...icon} />
+                        <span>定位原消息 ({multiLocateTargets.length})</span>
+                        {locateExpanded ? (
+                          <ChevronDown
+                            size={15}
+                            className="message-menu-locate-chevron"
+                            aria-hidden
+                          />
+                        ) : (
+                          <ChevronRight
+                            size={15}
+                            className="message-menu-locate-chevron"
+                            aria-hidden
+                          />
+                        )}
+                      </MessageMenuButton>
+                      {locateExpanded ? (
+                        <div
+                          id={locateListId}
+                          className="message-menu-locate-list"
+                          role="group"
+                          aria-label="选择要定位的来源会话"
+                        >
+                          {multiLocateTargets.map((target) => (
+                            <MessageMenuButton
+                              key={target.id}
+                              className="message-menu-locate-item"
+                              onClick={() => {
+                                target.onLocate();
+                                onClose?.();
+                              }}
+                            >
+                              {target.kind === 'group' ? (
+                                <Users size={15} aria-hidden />
+                              ) : (
+                                <MessageSquare size={15} aria-hidden />
+                              )}
+                              <span className="message-menu-locate-item-label">{target.label}</span>
+                              {target.detail ? (
+                                <span className="message-menu-locate-item-detail">
+                                  {target.detail}
+                                </span>
+                              ) : null}
+                            </MessageMenuButton>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
                   {render([
-                    action('locate', '定位原消息', <LocateFixed {...icon} />, props.onLocate),
+                    action(
+                      'locate',
+                      '定位原消息',
+                      <LocateFixed {...icon} />,
+                      multiLocateTargets ? undefined : singleLocateHandler,
+                    ),
                     action('copy', '复制', <Copy {...icon} />, () => void onCopy(message)),
                     action(
                       'reply',
