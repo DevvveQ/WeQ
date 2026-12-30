@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { tsImport } from 'tsx/esm/api';
 import { developmentWeb } from './dev-web.mjs';
 
-const { developmentSourceMaps } = await tsImport(
+const { developmentSourceMaps, developmentTailwindSourceMaps } = await tsImport(
   '../apps/web/scripts/development-assets.ts',
   import.meta.url,
 );
@@ -94,4 +94,31 @@ test('真实 Vite 开发服务持续推送源码更新，并随桌面服务关�
   await new Promise((resolve) => desktop.close(resolve));
   await closed;
   assert.equal(process.env.WEQ_DEV_WEB_URL, undefined);
+});
+
+test('开发态 Tailwind CSS 变换缺少 sourcemap 时补齐空映射，保留 filter 与真实映射', async () => {
+  const filter = { id: { include: [/\.css$/] } };
+  const other = { name: '@tailwindcss/vite:scan' };
+  const serve = {
+    name: '@tailwindcss/vite:generate:serve',
+    transform: {
+      filter,
+      async handler(code, id) {
+        return id.endsWith('with-map.css')
+          ? { code: `${code}/*mapped*/`, map: { version: 3, mappings: 'AAAA' } }
+          : { code: `${code}/*${this.tag}*/`, map: undefined };
+      },
+    },
+  };
+  const [kept, wrapped] = developmentTailwindSourceMaps([other, serve]);
+  assert.equal(kept, other);
+  assert.equal(wrapped.transform.filter, filter);
+  assert.deepEqual(await wrapped.transform.handler.call({ tag: 'ctx' }, '.a{}', 'index.css'), {
+    code: '.a{}/*ctx*/',
+    map: { mappings: '' },
+  });
+  assert.deepEqual(await wrapped.transform.handler.call({}, '.a{}', 'with-map.css'), {
+    code: '.a{}/*mapped*/',
+    map: { version: 3, mappings: 'AAAA' },
+  });
 });

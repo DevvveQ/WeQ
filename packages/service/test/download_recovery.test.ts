@@ -64,16 +64,22 @@ it('连接错误自动重试，不要求用户重新点击', async () => {
 it('正文断流后保留分段，下一次请求从正确偏移恢复', async () => {
   const path = await target();
   const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
-    if (fetcher.mock.calls.length === 1)
+    if (fetcher.mock.calls.length === 1) {
+      let sent = false;
       return new Response(
         new ReadableStream({
-          start(controller) {
-            controller.enqueue(new TextEncoder().encode('ab'));
-            setTimeout(() => controller.error(new TypeError('socket closed')), 10);
+          pull(controller) {
+            if (!sent) {
+              sent = true;
+              controller.enqueue(new TextEncoder().encode('ab'));
+            } else {
+              controller.error(new TypeError('socket closed'));
+            }
           },
         }),
         { headers: { 'Content-Length': '4', ETag: '"v1"' } },
       );
+    }
     expect(new Headers(init?.headers).get('range')).toBe('bytes=2-');
     return new Response('cd', {
       status: 206,
@@ -91,16 +97,22 @@ it('正文断流后保留分段，下一次请求从正确偏移恢复', async (
 it('可信内容身份允许跨源 Range 续传，不发送旧源 If-Range', async () => {
   const path = await target();
   const fetcher = vi.fn<typeof fetch>(async (url, init) => {
-    if (String(url).includes('first'))
+    if (String(url).includes('first')) {
+      let sent = false;
       return new Response(
         new ReadableStream({
-          start(controller) {
-            controller.enqueue(new TextEncoder().encode('ab'));
-            setTimeout(() => controller.error(new TypeError('socket closed')), 10);
+          pull(controller) {
+            if (!sent) {
+              sent = true;
+              controller.enqueue(new TextEncoder().encode('ab'));
+            } else {
+              controller.error(new TypeError('socket closed'));
+            }
           },
         }),
         { headers: { 'Content-Length': '4', ETag: '"first"' } },
       );
+    }
     expect(new Headers(init?.headers).get('range')).toBe('bytes=2-');
     expect(new Headers(init?.headers).has('if-range')).toBe(false);
     return new Response('cd', {

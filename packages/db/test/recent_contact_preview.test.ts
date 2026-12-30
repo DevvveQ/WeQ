@@ -64,7 +64,9 @@ it('超过旧打包上限时仍分块复用水位，只重建发生变化的块'
   const { sql, db, nt } = createFixture();
   const insert = sql.prepare(`INSERT INTO recent_contact_v3_table
     (rowid,"40021","40010","40003","40050") VALUES (?,?,?,?,?)`);
+  sql.exec('BEGIN');
   for (let index = 0; index < 8500; index++) insert.run(index * 3 + 1, `u_${index}`, 1, index, 100);
+  sql.exec('COMMIT');
   const query = vi.spyOn(nt, 'executeSql');
   const first = await db.listSeqWatermarks();
   expect(first).toHaveLength(8500);
@@ -146,7 +148,9 @@ it('读取全部会话时不截在一千条，混排预览保留文字与表情�
   const insert = sql.prepare(
     `INSERT INTO recent_contact_v3_table ("40010", "40021", "40050", "40051") VALUES (?, ?, ?, ?)`,
   );
+  sql.exec('BEGIN');
   for (let i = 0; i < 1050; i++) insert.run(ChatType.KCHATTYPEC2C, `u_test${i}`, i, blob);
+  sql.exec('COMMIT');
   const all = await db.getRecentContact(-1);
   expect(all).toHaveLength(1050);
   expect(all[0]?.preview?.previewElements).toMatchObject([
@@ -262,7 +266,9 @@ it('预览缓存按 LRU 限制条数，不裁掉返回会话，近期访问仍�
   const insert = sql.prepare(
     `INSERT INTO recent_contact_v3_table ("40010","40021","40050","40051") VALUES (1,?,?,?)`,
   );
+  sql.exec('BEGIN');
   for (let i = 0; i < entries; i++) insert.run(`u_${i}`, i, preview(String(i)));
+  sql.exec('COMMIT');
   const decode = vi.spyOn(ProtoMsg.prototype, 'decode');
   const all = await db.getRecentContact(-1);
   expect(all).toHaveLength(entries);
