@@ -222,10 +222,10 @@ importers:
     dependencies:
       '@electron-toolkit/preload':
         specifier: ^3.0.1
-        version: 3.0.2(electron@44.11.5(supports-color@7.2.0))
+        version: 3.0.2(electron@45.8.2(supports-color@7.2.0))
       '@electron-toolkit/utils':
         specifier: ^4.0.0
-        version: 4.0.0(electron@44.11.5(supports-color@7.2.0))
+        version: 4.0.0(electron@45.8.2(supports-color@7.2.0))
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.3
         version: 1.32.3(supports-color@7.2.0)(zod@4.6.7(patch_hash=326b960d9f2913236c8f0e90dcce95eebb4057f7c16cd8f054193ae35227c0f9))
@@ -291,7 +291,7 @@ importers:
         version: 8.0.0(bare-buffer@3.7.4)
       electron-trpc:
         specifier: ^0.7.1
-        version: 0.7.1(@trpc/client@10.45.4(@trpc/server@10.45.4))(@trpc/server@10.45.4)(electron@44.11.5(supports-color@7.2.0))(supports-color@7.2.0)
+        version: 0.7.1(@trpc/client@10.45.4(@trpc/server@10.45.4))(@trpc/server@10.45.4)(electron@45.8.2(supports-color@7.2.0))(supports-color@7.2.0)
       electron-updater:
         specifier: ^6.8.11
         version: 6.8.11(supports-color@7.2.0)
@@ -414,8 +414,8 @@ importers:
         specifier: ^3.5.2
         version: 3.5.2
       electron:
-        specifier: 44.11.5
-        version: 44.11.5(supports-color@7.2.0)
+        specifier: 45.8.2
+        version: 45.8.2(supports-color@7.2.0)
       electron-builder:
         specifier: 26.18.0
         version: 26.18.0(electron-builder-squirrel-windows@26.18.0)(supports-color@7.2.0)
@@ -688,8 +688,8 @@ importers:
         specifier: workspace:*
         version: link:../testkit
       electron:
-        specifier: 44.11.5
-        version: 44.11.5(supports-color@7.2.0)
+        specifier: 45.8.2
+        version: 45.8.2(supports-color@7.2.0)
       tsx:
         specifier: ^4.23.16
         version: 4.23.16
@@ -3211,8 +3211,8 @@ packages:
     resolution: {integrity: sha512-bO3y10YikuUwUuDUQRM4KfwNkKhnpVO7IPdbsrejwN9/AABJzzTQ4GeHwyzNSrVO+tEH3/Np255a3sVZpZDjvg==}
     engines: {node: '>=8.0.0'}
 
-  electron@44.11.5:
-    resolution: {integrity: sha512-FgtBBAgWRyT/k2LbXDvlnHQRtc35sfp4UaWjYvktsh2HWWYSnfA/DnYGEOxQUZXpcp4EELj37x5zSSrh585nwg==}
+  electron@45.8.2:
+    resolution: {integrity: sha512-m8Nk0X0bvjDBzMiFaOAW55ZuL/Bd8E76RpWfKCLDnQSNck+pVjAVybLfSAd5ju6boPpZsetOKpTs/7/RND9mTQ==}
     engines: {node: '>= 22.12.0'}
     hasBin: true
 
@@ -5438,13 +5438,13 @@ snapshots:
 
   '@electron-internal/extract-zip@1.0.5': {}
 
-  '@electron-toolkit/preload@3.0.2(electron@44.11.5(supports-color@7.2.0))':
+  '@electron-toolkit/preload@3.0.2(electron@45.8.2(supports-color@7.2.0))':
     dependencies:
-      electron: 44.11.5(supports-color@7.2.0)
+      electron: 45.8.2(supports-color@7.2.0)
 
-  '@electron-toolkit/utils@4.0.0(electron@44.11.5(supports-color@7.2.0))':
+  '@electron-toolkit/utils@4.0.0(electron@45.8.2(supports-color@7.2.0))':
     dependencies:
-      electron: 44.11.5(supports-color@7.2.0)
+      electron: 45.8.2(supports-color@7.2.0)
 
   '@electron/asar@3.4.1':
     dependencies:
@@ -7329,12 +7329,12 @@ snapshots:
 
   electron-to-chromium@1.5.368: {}
 
-  electron-trpc@0.7.1(@trpc/client@10.45.4(@trpc/server@10.45.4))(@trpc/server@10.45.4)(electron@44.11.5(supports-color@7.2.0))(supports-color@7.2.0):
+  electron-trpc@0.7.1(@trpc/client@10.45.4(@trpc/server@10.45.4))(@trpc/server@10.45.4)(electron@45.8.2(supports-color@7.2.0))(supports-color@7.2.0):
     dependencies:
       '@trpc/client': 10.45.4(@trpc/server@10.45.4)
       '@trpc/server': 10.45.4
       debug: 4.4.3(supports-color@7.2.0)
-      electron: 44.11.5(supports-color@7.2.0)
+      electron: 45.8.2(supports-color@7.2.0)
     transitivePeerDependencies:
       - supports-color
 
@@ -7375,7 +7375,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  electron@44.11.5(supports-color@7.2.0):
+  electron@45.8.2(supports-color@7.2.0):
     dependencies:
       '@electron-internal/extract-zip': 1.0.5
       '@electron/get': 5.1.0(supports-color@7.2.0)
