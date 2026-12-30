@@ -304,7 +304,8 @@ html[data-weq-layout='single'][data-component-style][data-theme]
     .composer-plus-panel,
     .mobile-composer-expanded-sheet,
     .mobile-composer-expanded-tools,
-    .mobile-composer-expanded .bounce-panel
+    .mobile-composer-expanded .bounce-panel,
+    .mobile-composer-expanded .redpacket-panel
   ) {
   background: var(--weq-skin-popup-surface);
 }

@@ -322,4 +322,55 @@ describe('ChatPane 位置共享入口、收起保活与状态条端到端交互'
     expect(host.querySelector('.lbs-idle-members')?.textContent).toContain('林晚晚');
     expect(host.querySelector('.lbs-idle-members')?.textContent).not.toContain('20002');
   });
+
+  it('竖屏单栏下 .lbs-panel 保持绝对浮层定位，共享中收起保活时真正隐藏', async () => {
+    lbsStart.mockResolvedValue({ ok: true });
+    lbsStop.mockResolvedValue({ ok: true });
+    lbsReport.mockResolvedValue({ ok: true, interval: 2 });
+    lbsQuery.mockResolvedValue({
+      ok: true,
+      status: 1,
+      interval: 5,
+      members: [{ uin: 10001, longitude: 116.4, latitude: 39.9, joinedAt: 1, reportedAt: 0 }],
+    });
+    document.documentElement.dataset.weqLayout = 'single';
+    try {
+      const shareMsg = {
+        id: 'msg-lbs-portrait',
+        conversationId: groupConvPlaceholder(),
+        sender: { id: 'u2', displayName: '好友', identityValue: '20002', avatarUrl: null },
+        body: '[位置共享]请在新版手机QQ查看。',
+        createdAt: new Date(1700000000000).toISOString(),
+        qqElements: [{ type: 'text', data: { textContent: '[位置共享]请在新版手机QQ查看。' } }],
+      };
+      const { host } = mountChat({ messages: [shareMsg] }, { withStyles: true });
+      const card = host.querySelector<HTMLElement>('.weq-share-location-card.is-interactive')!;
+      await act(async () => {
+        card.click();
+      });
+      await settleLazyPanels();
+
+      const panel = host.querySelector<HTMLElement>('.lbs-panel')!;
+      expect(panel).toBeTruthy();
+      expect(getComputedStyle(panel).position).toBe('absolute');
+
+      // 发起共享进入 active 态，再点收起进入保活态：浮层仍在 DOM 中但 display 为 none
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>('.lbs-primary')!.click();
+      });
+      expect(panel.classList.contains('is-active')).toBe(true);
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>('.lbs-collapse-btn')!.click();
+      });
+      expect(panel.classList.contains('is-collapsed')).toBe(true);
+      expect(panel.hidden).toBe(true);
+      expect(getComputedStyle(panel).display).toBe('none');
+    } finally {
+      delete document.documentElement.dataset.weqLayout;
+    }
+  });
 });
+
+function groupConvPlaceholder() {
+  return createTemplateDemoData().conversations.find((row) => row.type === 'group')!.id;
+}

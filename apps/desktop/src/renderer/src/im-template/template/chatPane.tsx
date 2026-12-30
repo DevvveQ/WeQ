@@ -7714,6 +7714,7 @@ function ChatPaneContent({
     setMobileComposerExpanded(false);
     setFontOpen(false);
     setEmojiOpen(false);
+    setRedPacketOpen(false);
 
     window.requestAnimationFrame(() => {
       const compactEditor = composerEditorRef.current;
@@ -11134,51 +11135,53 @@ function ChatPaneContent({
               />
             ) : null}
             <div className={cn('mobile-composer-expanded-tools')}>
-              {composerActionRegistry.mobileExpandedToolbar.map((action) => (
-                <ComposerToolbarActionButton
-                  key={action.id}
-                  action={action}
-                  context={composerActionContext}
-                  iconSize={29}
-                  onClick={runComposerAction}
-                />
-              ))}
-              <button
-                ref={expandedEmojiButtonRef}
-                type="button"
-                title="表情"
-                aria-expanded={emojiOpen}
-                className={cn(emojiOpen && 'active')}
-                disabled={readOnly || currentPreference.blocked}
-                onClick={toggleEmojiPanel}
-              >
-                <Smile size={22} strokeWidth={1.5} />
-              </button>
-              {composerFontAvailable ? (
+              <div className={cn('mobile-composer-expanded-tool-list')}>
+                {composerActionRegistry.mobileExpandedToolbar.map((action) => (
+                  <ComposerToolbarActionButton
+                    key={action.id}
+                    action={action}
+                    context={composerActionContext}
+                    iconSize={29}
+                    onClick={runComposerAction}
+                  />
+                ))}
                 <button
-                  ref={expandedFontButtonRef}
+                  ref={expandedEmojiButtonRef}
                   type="button"
-                  title="个性字体"
-                  aria-label="个性字体"
-                  aria-expanded={fontOpen}
-                  className={cn(fontOpen && 'active')}
+                  title="表情"
+                  aria-expanded={emojiOpen}
+                  className={cn(emojiOpen && 'active')}
                   disabled={readOnly || currentPreference.blocked}
-                  onClick={toggleFontPanel}
+                  onClick={toggleEmojiPanel}
                 >
-                  <Type size={22} strokeWidth={1.5} />
+                  <Smile size={22} strokeWidth={1.5} />
                 </button>
-              ) : null}
-              {!restrictedSource ? (
-                <button
-                  type="button"
-                  title="发红包"
-                  className={cn(redPacketOpen && 'active')}
-                  disabled={restrictedSource || currentPreference.blocked}
-                  onClick={toggleRedPacketPanel}
-                >
-                  <AiOutlineRedEnvelope size={22} />
-                </button>
-              ) : null}
+                {composerFontAvailable ? (
+                  <button
+                    ref={expandedFontButtonRef}
+                    type="button"
+                    title="个性字体"
+                    aria-label="个性字体"
+                    aria-expanded={fontOpen}
+                    className={cn(fontOpen && 'active')}
+                    disabled={readOnly || currentPreference.blocked}
+                    onClick={toggleFontPanel}
+                  >
+                    <Type size={22} strokeWidth={1.5} />
+                  </button>
+                ) : null}
+                {!restrictedSource ? (
+                  <button
+                    type="button"
+                    title="发红包"
+                    className={cn(redPacketOpen && 'active')}
+                    disabled={restrictedSource || currentPreference.blocked}
+                    onClick={toggleRedPacketPanel}
+                  >
+                    <AiOutlineRedEnvelope size={22} />
+                  </button>
+                ) : null}
+              </div>
               <div className="composer-send-controls">
                 <ComposerSendButton
                   variant="expanded"

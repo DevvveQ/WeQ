@@ -141,7 +141,7 @@ html[data-theme='dark'] .weq-lightbox-layer.weq-unified-preview {
   overflow: hidden;
 }
 .weq-unified-preview .weq-lightbox-stage {
-  --weq-preview-fit-height: calc(100dvh - 200px);
+  --weq-preview-fit-height: calc(var(--weq-mobile-viewport-height, 100dvh) - 200px);
   position: relative;
   display: flex;
   align-items: center;
@@ -186,7 +186,7 @@ html[data-theme='dark'] .weq-lightbox-layer.weq-unified-preview {
 }
 .weq-preview-footer {
   padding: 8px 12px max(12px, env(safe-area-inset-bottom));
-  max-height: 40dvh;
+  max-height: calc(var(--weq-mobile-viewport-height, 100dvh) * 0.4);
   overflow-y: auto;
 }
 .weq-unified-preview .weq-lightbox-actions {

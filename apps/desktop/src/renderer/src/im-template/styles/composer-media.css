@@ -1534,7 +1534,11 @@ html[data-theme='dark'] .link-card-preview-card {
     .has-composer-emoji-panel,
     .has-composer-plus-panel
   ) {
-  --mobile-voice-height: clamp(150px, 32dvh, 220px);
+  --mobile-voice-height: clamp(
+    140px,
+    calc(var(--weq-mobile-viewport-height, 100dvh) * 0.32),
+    220px
+  );
   --mobile-voice-panel-height: calc(
     var(--mobile-voice-height) +
     62px +
@@ -1597,7 +1601,7 @@ html[data-theme='dark'] .link-card-preview-card {
   display: grid;
   height: 100%;
   width: min(452px, calc(100% - 28px));
-  max-height: min(496px, calc(100dvh - 190px));
+  max-height: min(496px, calc(var(--weq-mobile-viewport-height, 100dvh) - 190px));
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--im-color-line, #dedede) 82%, transparent);
@@ -1921,7 +1925,7 @@ html[data-theme='dark'] .bounce-step {
 :where(html[data-weq-layout='single']) .bounce-panel {
   left: 8px;
   width: calc(100% - 16px);
-  max-height: min(452px, calc(100dvh - 150px));
+  max-height: min(452px, calc(var(--weq-mobile-viewport-height, 100dvh) - 150px));
 }
 
 /* ── 戳一戳互动表情（pokeEmoji）────────────────────────────────────────────
@@ -2168,8 +2172,13 @@ html[data-theme='dark'] .poke-combo-btn:not(:where(.is-active, :hover)) {
   max-height: min(
     560px,
     max(
-      236px,
-      calc(100dvh - var(--chat-header-height, 40px) - var(--composer-height, 190px) - 56px)
+      200px,
+      calc(
+        var(--weq-mobile-viewport-height, 100dvh) -
+        var(--chat-header-height, 40px) -
+        var(--composer-height, 190px) -
+        56px
+      )
     )
   );
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -3144,6 +3153,18 @@ html[data-theme='dark'] .redpacket-step {
 :where(html[data-weq-layout='single']) .redpacket-panel {
   left: 8px;
   width: calc(100% - 16px);
+  max-height: min(
+    560px,
+    max(
+      200px,
+      calc(
+        var(--weq-mobile-viewport-height, 100dvh) -
+        var(--chat-header-height, 56px) -
+        var(--composer-height, 104px) -
+        16px
+      )
+    )
+  );
 }
 
 /* 面板窄到放不下左右两栏时折成上下：左栏在上，封面缩成一小块贴右。 */
@@ -3245,7 +3266,11 @@ html[data-theme='dark'] .redpacket-step {
   left: 0;
   transform: translate3d(
     calc(100dvw - 60px - max(16px, env(safe-area-inset-right, 0px))),
-    calc(100dvh - 60px - max(18px, env(safe-area-inset-bottom, 0px))),
+    calc(
+      var(--weq-mobile-viewport-height, 100dvh) -
+      60px -
+      max(18px, env(safe-area-inset-bottom, 0px))
+    ),
     0
   );
   will-change: transform;

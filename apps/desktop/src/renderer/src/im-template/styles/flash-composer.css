@@ -62,7 +62,7 @@
 
 .flash-lightbox-card {
   width: min(480px, 100%);
-  max-height: calc(100dvh - 32px);
+  max-height: calc(var(--weq-mobile-viewport-height, 100dvh) - 32px);
   overflow: auto;
   border-radius: 18px;
   background: var(--popover);

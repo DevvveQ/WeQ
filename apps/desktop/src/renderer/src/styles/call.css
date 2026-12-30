@@ -131,6 +131,14 @@
   right: 124px;
 }
 
+@media (max-width: 480px) {
+  .weq-call-inline
+    .weq-call-stage:not([data-layout='audio'])
+    :is(.weq-call-name, .weq-call-status) {
+    right: 108px;
+  }
+}
+
 .weq-call-minimized-bar {
   position: fixed;
   left: 50%;
@@ -151,6 +159,13 @@
 
 html[data-weq-layout='single'] .weq-call-minimized-bar {
   bottom: calc(max(14px, var(--weq-safe-bottom, 0px)) + 64px);
+}
+
+/* 单栏进入会话页时，底部为输入区与浮层，把通话悬浮条锚定到聊天顶栏下方避免遮挡。 */
+html[data-weq-layout='single']:has(.weq-web-shell[data-mobile-detail], .chat-main.chat-main-open)
+.weq-call-minimized-bar {
+  top: calc(var(--weq-safe-top, env(safe-area-inset-top, 0px)) + 62px);
+  bottom: auto;
 }
 
 .weq-call-minimized-main {

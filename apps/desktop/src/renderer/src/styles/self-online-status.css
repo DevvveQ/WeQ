@@ -43,8 +43,8 @@
   flex-direction: column;
   left: clamp(8px, var(--weq-popover-left, 8px), calc(100vw - var(--weq-self-status-width) - 8px));
   width: var(--weq-self-status-width);
-  min-height: min(280px, calc(100dvh - 16px));
-  max-height: calc(100dvh - 16px);
+  min-height: min(280px, calc(var(--weq-mobile-viewport-height, 100dvh) - 16px));
+  max-height: calc(var(--weq-mobile-viewport-height, 100dvh) - 16px);
   overflow: auto;
   padding: 10px 12px;
   border: 1px solid var(--weq-border-subtle);
@@ -320,7 +320,7 @@
 }
 .weq-modal.weq-status-window {
   padding: 16px;
-  max-height: calc(100dvh - 24px);
+  max-height: calc(var(--weq-mobile-viewport-height, 100dvh) - 24px);
   overflow: auto;
   font-size: 13px;
   color: var(--weq-fg-primary);

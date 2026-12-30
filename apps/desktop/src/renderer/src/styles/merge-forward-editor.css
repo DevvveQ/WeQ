@@ -923,7 +923,8 @@ html[data-theme='dark'] .weq-mf-preview {
   flex-direction: column;
   gap: 6px;
   width: 320px;
-  max-height: min(70vh, 460px);
+  max-width: calc(100vw - 16px);
+  max-height: min(calc(var(--weq-mobile-viewport-height, 100dvh) * 0.7), 460px);
   overflow-y: auto;
   padding: 8px;
   border: 1px solid var(--weq-border-subtle);
@@ -2004,4 +2005,17 @@ html[data-theme='dark'] .weq-mf-mall-card {
 .weq-mf-anon-feedback {
   color: var(--weq-fg-secondary);
   font-size: 11px;
+}
+
+html[data-weq-input='touch'] .weq-mf-anon-chip,
+html[data-weq-input='touch'] .weq-mf-anon-restore {
+  min-height: 36px;
+  height: auto;
+  padding: 5px 11px;
+}
+
+html[data-weq-input='touch'] .weq-mf-anon-action {
+  min-height: 32px;
+  height: auto;
+  padding: 4px 10px;
 }

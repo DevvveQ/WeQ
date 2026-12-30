@@ -369,7 +369,9 @@ html[data-weq-mobile-client='true'][data-weq-layout='wide']
     );
   }
 
-  html[data-weq-layout='single'] .mobile-composer-expanded :is(.emoji-panel, .bounce-panel) {
+  html[data-weq-layout='single']
+    .mobile-composer-expanded
+    :is(.emoji-panel, .bounce-panel, .redpacket-panel) {
     max-height: calc(var(--weq-mobile-viewport-height, 100dvh) - 160px);
   }
 }

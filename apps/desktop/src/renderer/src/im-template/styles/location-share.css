@@ -1,8 +1,8 @@
 /**
  * 位置共享面板（发消息框内的浮层）与聊天顶部状态条。
  *
- * 形态与其余 composer 面板一致：贴在输入区上沿、左对齐、绝对定位；移动端改成
- * 内联。配色全部走主题变量，深色用 `html[data-theme='dark']` 覆盖。
+ * 形态与其余 composer 浮层一致：贴在输入区上沿、绝对定位；移动端收窄左右边距并
+ * 随可视视口（软键盘）自动限高。配色全部走主题变量，深色用 `html[data-theme='dark']` 覆盖。
  */
 
 .lbs-panel {
@@ -15,8 +15,13 @@
   max-height: min(
     600px,
     max(
-      320px,
-      calc(100dvh - var(--chat-header-height, 40px) - var(--composer-height, 190px) - 48px)
+      240px,
+      calc(
+        var(--weq-mobile-viewport-height, 100dvh) -
+        var(--chat-header-height, 40px) -
+        var(--composer-height, 190px) -
+        48px
+      )
     )
   );
   grid-template-rows: auto minmax(0, 1fr);
@@ -1202,8 +1207,9 @@ html[data-theme='dark'] .lbs-map {
 .lbs-footer {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 6px 10px;
   padding: 6px 12px 10px;
   border-top: 1px solid color-mix(in srgb, var(--im-color-line, #dedede) 55%, transparent);
 }
@@ -1473,22 +1479,34 @@ html[data-theme='dark'] .chat-pane > .lbs-chat-banner {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
 }
 
-/* ── 移动端：内联进输入区（与其余面板同一套规则） ──────────────────────── */
+/* ── 移动端与触控：保持输入框上沿浮层定位，收窄边距并随软键盘视口限高 ────── */
 
 :where(html[data-weq-layout='single']) .lbs-panel {
-  position: static;
-  width: 100%;
-  max-height: 72dvh;
-  border: 0;
-  border-top: 1px solid color-mix(in srgb, var(--im-color-line, #dedede) 74%, transparent);
-  border-radius: 0;
-  background: #f8f8f9;
-  box-shadow: none;
+  position: absolute;
+  bottom: calc(100% - 1px);
+  left: 8px;
+  width: calc(100% - 16px);
+  max-height: min(
+    600px,
+    max(
+      200px,
+      calc(
+        var(--weq-mobile-viewport-height, 100dvh) -
+        var(--chat-header-height, 56px) -
+        var(--composer-height, 104px) -
+        16px
+      )
+    )
+  );
+}
+
+:where(html[data-weq-layout='single']) .lbs-idle-map-wrap {
+  height: clamp(140px, calc(var(--weq-mobile-viewport-height, 100dvh) * 0.24), 186px);
 }
 
 :where(html[data-weq-layout='single']) .lbs-map-wrap {
-  flex: 1 1 210px;
-  min-height: 150px;
+  flex: 1 1 200px;
+  min-height: 136px;
   padding: 6px 6px 0;
 }
 
@@ -1505,10 +1523,48 @@ html[data-theme='dark'] .chat-pane > .lbs-chat-banner {
   top: 6px;
   right: 8px;
   left: 8px;
+  gap: 6px;
   padding: 5px 8px;
 }
 
-html:where([data-weq-layout='single'])[data-theme='dark'] .lbs-panel {
-  background: #1b1b1c;
-  border-top-color: rgba(255, 255, 255, 0.08);
+:where(html[data-weq-layout='single']) .lbs-chat-banner-main {
+  font-size: 12px;
+}
+
+:where(html[data-weq-layout='single']) .lbs-chat-banner-btn {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
+html[data-weq-input='touch'] .lbs-back {
+  width: 34px;
+  height: 34px;
+}
+
+html[data-weq-input='touch'] .lbs-search input {
+  height: 36px;
+  font-size: 16px;
+}
+
+html[data-weq-input='touch'] .lbs-map-zoom button {
+  width: 34px;
+  height: 34px;
+}
+
+html[data-weq-input='touch'] .lbs-map-action {
+  height: 32px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
+html[data-weq-input='touch'] .lbs-panel.is-active .lbs-map-pick-banner {
+  left: 48px;
+  max-width: calc(100% - 144px);
+}
+
+/* 收起保活必须置于所有布局覆写之后，确保任何视口下收起都彻底隐藏。 */
+:where(html[data-weq-layout='single']) .lbs-panel.is-collapsed,
+:where(html[data-weq-layout='single']) .lbs-panel.is-active.is-collapsed,
+:where(html[data-weq-layout='single']) .lbs-panel[hidden] {
+  display: none;
 }

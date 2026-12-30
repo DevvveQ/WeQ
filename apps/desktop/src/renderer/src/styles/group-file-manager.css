@@ -27,6 +27,14 @@
   min-height: 30px;
   height: 30px;
 }
+html[data-weq-input='touch'] .weq-file-manager-toolbar > .weq-set-iconbtn,
+html[data-weq-input='touch'] .weq-file-selection-toolbar > .weq-set-iconbtn,
+html[data-weq-input='touch'] .weq-file-row-tools > .weq-set-iconbtn {
+  flex: 0 0 38px;
+  width: 38px;
+  min-height: 38px;
+  height: 38px;
+}
 .weq-file-selection-toolbar {
   display: flex;
   min-width: 0;

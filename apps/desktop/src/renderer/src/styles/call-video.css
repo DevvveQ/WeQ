@@ -77,13 +77,26 @@
 /* ── 头像 / 名字 / 状态在视频布局下的位置 ──
  *
  * 头像缩到左上角（未来成员列表往右侧长），名字与状态贴在头像右侧。
+ * 全屏独立窗避让刘海屏安全区；内联弹窗已由外层遮罩留出安全区，安全区偏移归零。
  */
+.weq-call-stage {
+  --weq-call-video-safe-top: var(--weq-safe-top, env(safe-area-inset-top, 0px));
+  --weq-call-video-safe-left: env(safe-area-inset-left, 0px);
+  --weq-call-video-safe-right: env(safe-area-inset-right, 0px);
+}
+
+.weq-call-inline .weq-call-stage {
+  --weq-call-video-safe-top: 0px;
+  --weq-call-video-safe-left: 0px;
+  --weq-call-video-safe-right: 0px;
+}
+
 .weq-call-stage[data-layout='peer'] .weq-call-avatar,
 .weq-call-stage[data-layout='self'] .weq-call-avatar,
 .weq-call-stage[data-layout='self-only'] .weq-call-avatar {
   position: absolute;
-  top: 16px;
-  left: 16px;
+  top: calc(16px + var(--weq-call-video-safe-top));
+  left: calc(16px + var(--weq-call-video-safe-left));
   padding: 2px;
   box-shadow: 0 6px 18px rgb(0 0 0 / 0.45);
 }
@@ -108,9 +121,9 @@
 .weq-call-stage[data-layout='self'] .weq-call-name,
 .weq-call-stage[data-layout='self-only'] .weq-call-name {
   position: absolute;
-  top: 22px;
-  left: 72px;
-  right: 16px;
+  top: calc(22px + var(--weq-call-video-safe-top));
+  left: calc(72px + var(--weq-call-video-safe-left));
+  right: calc(16px + var(--weq-call-video-safe-right));
   font-size: 15px;
   /* 画面明暗不可控，文字一律加投影兜底。 */
   color: #fff;
@@ -121,9 +134,9 @@
 .weq-call-stage[data-layout='self'] .weq-call-status,
 .weq-call-stage[data-layout='self-only'] .weq-call-status {
   position: absolute;
-  top: 42px;
-  left: 72px;
-  right: 16px;
+  top: calc(42px + var(--weq-call-video-safe-top));
+  left: calc(72px + var(--weq-call-video-safe-left));
+  right: calc(16px + var(--weq-call-video-safe-right));
   font-size: 12px;
   color: color-mix(in srgb, #fff 78%, transparent);
   text-shadow: 0 1px 6px rgb(0 0 0 / 0.7);
@@ -218,9 +231,9 @@
   background: #000;
 }
 
-/* 屏幕共享时画中画要够大才看得清（96px 宽的桌面缩略图没有信息量）。 */
+/* 屏幕共享时画中画要够大才看得清，但在窄屏限制比例以免遮盖过半画面。 */
 .weq-call-self-video[data-source='screen']:not(.is-full) {
-  width: 190px;
+  width: min(190px, 44vw);
 }
 
 /* 「正在共享屏幕」角标。用主题色，跟随设置里的主题色变化。 */

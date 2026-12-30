@@ -52,14 +52,30 @@ button .weq-loading-indicator-spinner {
   height: min(
     420px,
     max(
-      236px,
-      calc(100dvh - var(--chat-header-height, 40px) - var(--composer-height, 190px) - 56px)
+      200px,
+      calc(
+        var(--weq-mobile-viewport-height, 100dvh) -
+        var(--chat-header-height, 40px) -
+        var(--composer-height, 190px) -
+        56px
+      )
     )
   );
 }
 
 .lbs-panel.weq-composer-panel-loading {
-  height: min(360px, calc(100dvh - 180px));
+  height: min(
+    360px,
+    max(
+      200px,
+      calc(
+        var(--weq-mobile-viewport-height, 100dvh) -
+        var(--chat-header-height, 40px) -
+        var(--composer-height, 190px) -
+        48px
+      )
+    )
+  );
 }
 
 .weq-profile-loading-card {
