@@ -23,11 +23,13 @@ import type {
   RedBagDetailResult,
   RedBagDetailSummary,
   RedBagGrabResult,
+  UserRedPackSkinsResponse,
 } from '@weqbot/protocol';
 import {
   AddRedPackSkin,
   prePackRedBag,
   GetRedPackSkin,
+  GetUserRedPackSkins,
   RedBagDetail,
   RedBagGrab,
   RedBagPasswordPool,
@@ -311,6 +313,15 @@ export class RedBagService {
    */
   async addSkin(skinId: number, pid: number): Promise<AddRedPackSkinResult> {
     return AddRedPackSkin.invoke(this.nt, pid, { skinId });
+  }
+
+  /**
+   * 查询当前账号已拥有的红包封面（`SsoGetUserSkin`）。
+   *
+   * 返回服务端原样列表（含有效期与状态字段）；需要在线且已注入的 QQ。
+   */
+  async ownedSkins(pid: number): Promise<UserRedPackSkinsResponse> {
+    return GetUserRedPackSkins.invoke(this.nt, pid);
   }
 
   /**

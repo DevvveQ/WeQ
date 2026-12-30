@@ -11,10 +11,38 @@ const fixture = vi.hoisted(() => ({
     code: 0,
     message: 'success',
   })),
+  invalidateOwned: vi.fn(async () => {}),
+  ownedCalls: [] as Array<{ input: unknown; options: unknown }>,
+  ownedResolve: () =>
+    ({
+      data: {
+        code: 0,
+        currentSkinId: 2690,
+        skins: [
+          {
+            id: 2690,
+            name: '陪在身边',
+            variants: ['preview'],
+            jumpText: '',
+            jumpUrl: '',
+            validity: '有效期至 2027-03-26',
+            expiresAt: 1806055926,
+            active: 1,
+          },
+        ],
+      },
+      isLoading: false,
+      isInitialLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    }) as unknown,
 }));
 
 vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
+    useUtils: () => ({
+      account: { redpack: { owned: { invalidate: fixture.invalidateOwned } } },
+    }),
     account: {
       redpack: {
         catalog: {
@@ -37,6 +65,12 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
             refetch: vi.fn(),
           }),
         },
+        owned: {
+          useQuery: (input: unknown, options: unknown) => {
+            fixture.ownedCalls.push({ input, options });
+            return fixture.ownedResolve();
+          },
+        },
         add: {
           useMutation: () => ({ mutateAsync: fixture.addSkin, isLoading: false }),
         },
@@ -51,6 +85,8 @@ const cleanups: (() => void)[] = [];
 beforeEach(() => {
   fixture.addSkin.mockReset();
   fixture.addSkin.mockResolvedValue({ ok: true, code: 0, message: 'success' });
+  fixture.invalidateOwned.mockClear();
+  fixture.ownedCalls = [];
   useToast.setState({ toasts: [], leaving: [], seq: 0 });
 });
 
@@ -102,5 +138,34 @@ describe('RedPackSkinWall 添加到账号', () => {
     expect(useToast.getState().toasts.at(-1)?.tone).toBe('success');
     expect(addButton?.disabled).toBe(true);
     expect(addButton?.getAttribute('aria-label')).toBe('生日快乐祝福 已添加到账号');
+    expect(fixture.invalidateOwned).toHaveBeenCalledTimes(1);
+  });
+
+  it('点击「我的封面」切换到已拥有列表，再点返回全部封面', () => {
+    const host = mountWall();
+    const toggle = host.querySelector<HTMLButtonElement>('.weq-redpack-wall-scope');
+    expect(toggle?.textContent).toContain('我的封面');
+    expect(host.textContent).toContain('生日快乐祝福');
+    expect(host.textContent).not.toContain('陪在身边');
+
+    act(() => {
+      toggle!.click();
+    });
+    expect(toggle?.getAttribute('aria-pressed')).toBe('true');
+    expect(host.textContent).toContain('陪在身边');
+    expect(host.textContent).toContain('有效期至 2027-03-26');
+    expect(host.textContent).not.toContain('生日快乐祝福');
+    // 已拥有的列表不再显示添加按钮。
+    expect(host.querySelector('.weq-redpack-wall-add')).toBeNull();
+    expect(
+      fixture.ownedCalls.some((call) => (call.options as { enabled?: boolean }).enabled === true),
+    ).toBe(true);
+
+    act(() => {
+      toggle!.click();
+    });
+    expect(toggle?.getAttribute('aria-pressed')).toBe('false');
+    expect(host.textContent).toContain('生日快乐祝福');
+    expect(host.querySelector('.weq-redpack-wall-add')).not.toBeNull();
   });
 });

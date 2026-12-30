@@ -44,14 +44,51 @@ const addSkin = vi.hoisted(() => ({
   })),
 }));
 
+const owned = vi.hoisted(() => ({
+  calls: [] as Array<{ input: unknown; options: unknown }>,
+  invalidate: vi.fn(async () => {}),
+  resolve: () =>
+    ({
+      data: {
+        code: 0,
+        currentSkinId: 2658,
+        skins: [
+          {
+            id: 2658,
+            name: '生日快乐祝福',
+            variants: ['preview'],
+            jumpText: '',
+            jumpUrl: '',
+            validity: '有效期至 2027-01-12',
+            expiresAt: 1799739329,
+            active: 1,
+          },
+        ],
+      },
+      isLoading: false,
+      isInitialLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    }) as unknown,
+}));
+
 vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
+    useUtils: () => ({
+      account: { redpack: { owned: { invalidate: owned.invalidate } } },
+    }),
     account: {
       redpack: {
         catalog: {
           useQuery: (input: unknown, options: unknown) => {
             catalog.calls.push({ input, options });
             return catalog.resolve(input);
+          },
+        },
+        owned: {
+          useQuery: (input: unknown, options: unknown) => {
+            owned.calls.push({ input, options });
+            return owned.resolve();
           },
         },
         add: {
@@ -86,6 +123,8 @@ beforeEach(() => {
   catalog.calls = [];
   addSkin.mutateAsync.mockReset();
   addSkin.mutateAsync.mockResolvedValue({ ok: true, code: 0, message: 'success' });
+  owned.calls = [];
+  owned.invalidate.mockClear();
   useToast.setState({ toasts: [], leaving: [], seq: 0 });
   catalog.resolve = () => ({
     data: { skins: SKINS, total: SKINS.length, generatedAt: 0 },
@@ -359,6 +398,32 @@ describe('RedPacketPanel 封面选择', () => {
     expect(succeeded?.tone).toBe('success');
     expect(addButton?.disabled).toBe(true);
     expect(addButton?.getAttribute('aria-label')).toBe('生日快乐祝福 已添加到账号');
+    expect(owned.invalidate).toHaveBeenCalledTimes(1);
+  });
+
+  it('点击「我的封面」切换查看已拥有的封面，再点返回全部', () => {
+    const { host } = mountPanel();
+    openPicker(host);
+    const toggle = host.querySelector<HTMLButtonElement>('.redpacket-cover-scope');
+    expect(toggle?.textContent).toContain('我的封面');
+    expect(host.querySelector('.redpacket-cover-card-add')).not.toBeNull();
+
+    act(() => {
+      toggle!.click();
+    });
+    expect(toggle?.getAttribute('aria-pressed')).toBe('true');
+    expect(
+      owned.calls.some((call) => (call.options as { enabled?: boolean }).enabled === true),
+    ).toBe(true);
+    expect(host.querySelector('.redpacket-cover-card[aria-label="生日快乐祝福"]')).not.toBeNull();
+    // 已拥有列表不再显示卡片添加按钮。
+    expect(host.querySelector('.redpacket-cover-card-add')).toBeNull();
+
+    act(() => {
+      toggle!.click();
+    });
+    expect(toggle?.getAttribute('aria-pressed')).toBe('false');
+    expect(host.querySelector('.redpacket-cover-card-add')).not.toBeNull();
   });
 
   it('关闭按钮 / 点外部 / Escape 都只关选择界面，Escape 不穿透到 document', () => {

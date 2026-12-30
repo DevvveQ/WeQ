@@ -19,6 +19,7 @@ function errorText(error: unknown): string {
  */
 export function useAddRedPackSkin() {
   const pushToast = useToast((state) => state.push);
+  const utils = trpc.useUtils();
   const mutation = trpc.account.redpack.add.useMutation();
   const pendingRef = useRef(new Set<number>());
   const addedRef = useRef(new Set<number>());
@@ -43,6 +44,7 @@ export function useAddRedPackSkin() {
         }
         addedRef.current.add(skin.id);
         setAddedIds(new Set(addedRef.current));
+        void utils.account.redpack.owned.invalidate();
         pushToast({
           key: `redpack-add:${skin.id}`,
           tone: 'success',
@@ -61,7 +63,7 @@ export function useAddRedPackSkin() {
         setPendingIds(new Set(pendingRef.current));
       }
     },
-    [mutation, pushToast],
+    [mutation, pushToast, utils],
   );
 
   return { add, pendingIds, addedIds };

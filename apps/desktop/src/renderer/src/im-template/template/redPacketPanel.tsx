@@ -42,8 +42,10 @@ import {
   Search,
   SendHorizontal,
   Shuffle,
+  UserRound,
   X,
 } from 'lucide-react';
+import { filterByName } from '../../lib/nameSearch';
 import { resourceUrl, redPackSkinUrl } from '../../lib/resourceUrl';
 import { useAddRedPackSkin } from '../../hooks/useAddRedPackSkin';
 import { trpc } from '../../trpc/client';
@@ -127,6 +129,9 @@ type RedPackCoverSkin = {
   variants: string[];
   jumpText?: string;
   jumpUrl?: string;
+  validity?: string;
+  expiresAt?: number;
+  active?: number;
 };
 
 type CoverVariant = 'preview' | 'image' | 'popup' | 'background';
@@ -263,19 +268,39 @@ export function RedPacketPanel({
   const [brokenCoverId, setBrokenCoverId] = useState<number | null>(null);
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
   const [coverKeyword, setCoverKeyword] = useState('');
+  const [coverMineOnly, setCoverMineOnly] = useState(false);
 
   const coverQuery = trpc.account.redpack.catalog.useQuery(
     { keyword: coverKeyword.trim() },
-    { staleTime: 5 * 60_000, retry: false, enabled: coverPickerOpen },
+    {
+      staleTime: 5 * 60_000,
+      retry: false,
+      enabled: coverPickerOpen && !coverMineOnly,
+    },
   );
+  const ownedCoverQuery = trpc.account.redpack.owned.useQuery(undefined, {
+    staleTime: 30_000,
+    retry: false,
+    enabled: coverPickerOpen && coverMineOnly,
+  });
   const {
     add: addRedPackSkin,
     pendingIds: addingCoverIds,
     addedIds: addedCoverIds,
   } = useAddRedPackSkin();
-  const coverSkins = (coverQuery.data?.skins ?? []) as RedPackCoverSkin[];
-  const coverLoading = Boolean(coverQuery.isLoading || coverQuery.isInitialLoading);
-  const coverError = coverQuery.error;
+  const catalogSkins = (coverQuery.data?.skins ?? []) as RedPackCoverSkin[];
+  const ownedSkins = (ownedCoverQuery.data?.skins ?? []) as RedPackCoverSkin[];
+  const coverSkins = useMemo(
+    () =>
+      coverMineOnly
+        ? filterByName(ownedSkins, coverKeyword.trim(), (skin) => [skin.name])
+        : catalogSkins,
+    [coverMineOnly, ownedSkins, catalogSkins, coverKeyword],
+  );
+  const coverLoading = coverMineOnly
+    ? Boolean(ownedCoverQuery.isLoading || ownedCoverQuery.isInitialLoading)
+    : Boolean(coverQuery.isLoading || coverQuery.isInitialLoading);
+  const coverError = coverMineOnly ? ownedCoverQuery.error : coverQuery.error;
 
   const kinds = group ? GROUP_KINDS : PRIVATE_KINDS;
   // 面板不重挂就切会话（私聊 → 群）时，把私聊里不存在的「拼手气」落回等额普通。
@@ -385,6 +410,7 @@ export function RedPacketPanel({
 
   function openCoverPicker(): void {
     setCoverKeyword('');
+    setCoverMineOnly(false);
     setCoverPickerOpen(true);
   }
 
@@ -695,6 +721,16 @@ export function RedPacketPanel({
               </span>
               <button
                 type="button"
+                className={cn('redpacket-cover-scope', coverMineOnly && 'is-active')}
+                aria-pressed={coverMineOnly}
+                title={coverMineOnly ? '返回全部封面' : '只看我拥有的红包封面'}
+                onClick={() => setCoverMineOnly((current) => !current)}
+              >
+                <UserRound size={12} strokeWidth={2.2} aria-hidden />
+                我的封面
+              </button>
+              <button
+                type="button"
                 className={cn('redpacket-cover-close')}
                 title="关闭"
                 aria-label="关闭选择封面"
@@ -738,7 +774,7 @@ export function RedPacketPanel({
               ) : coverError ? (
                 <div className={cn('redpacket-cover-state')} role="alert">
                   <ImageOff size={22} strokeWidth={1.7} aria-hidden />
-                  <strong>封面目录读不出来</strong>
+                  <strong>{coverMineOnly ? '我的红包封面读不出来' : '封面目录读不出来'}</strong>
                   <span>
                     {coverError instanceof Error ? coverError.message : String(coverError)}
                   </span>
@@ -746,7 +782,8 @@ export function RedPacketPanel({
                     type="button"
                     className={cn('redpacket-cover-state-btn')}
                     onClick={() => {
-                      void coverQuery.refetch?.();
+                      if (coverMineOnly) void ownedCoverQuery.refetch?.();
+                      else void coverQuery.refetch?.();
                     }}
                   >
                     <RefreshCw size={12} strokeWidth={2.2} aria-hidden />
@@ -758,11 +795,19 @@ export function RedPacketPanel({
                   {coverSkins.length === 0 ? (
                     <div className={cn('redpacket-cover-state', 'is-empty')}>
                       <ImageOff size={22} strokeWidth={1.7} aria-hidden />
-                      <strong>{coverKeyword.trim() ? '没有匹配的封面' : '封面目录是空的'}</strong>
+                      <strong>
+                        {coverKeyword.trim()
+                          ? '没有匹配的封面'
+                          : coverMineOnly
+                            ? '还没有红包封面'
+                            : '封面目录是空的'}
+                      </strong>
                       <span>
                         {coverKeyword.trim()
                           ? '换个关键词试试，或者清空搜索。'
-                          : '先用默认封面也可以。'}
+                          : coverMineOnly
+                            ? '先切回全部封面，挑一张喜欢的添加到账号吧。'
+                            : '先用默认封面也可以。'}
                       </span>
                       {coverKeyword.trim() ? (
                         <button
@@ -792,7 +837,7 @@ export function RedPacketPanel({
                           src={redPackSkinUrl(skin.id, variant)}
                           active={selectedCover?.id === skin.id}
                           onSelect={() => chooseCover(skin)}
-                          onAdd={() => void addRedPackSkin(skin)}
+                          onAdd={coverMineOnly ? undefined : () => void addRedPackSkin(skin)}
                           adding={addingCoverIds.has(skin.id)}
                           added={addedCoverIds.has(skin.id)}
                         />
