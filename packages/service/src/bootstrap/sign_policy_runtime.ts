@@ -178,9 +178,10 @@ export function configureSignPolicyRuntime(
     current.appDataRoot === options.appDataRoot &&
     current.target === target &&
     current.configKey === configKey &&
-    current.expectedScannerVersion === options.expectedScannerVersion &&
-    current.scanSignList === options.scanSignList
+    current.expectedScannerVersion === options.expectedScannerVersion
   ) {
+    // 语义配置相容时复用既有 runtime 与会话绑定（如多账号窗口各自调 initAppContext）；
+    // resolveNativeSignScanner 每次会返回新闭包，不能按 scanSignList 函数引用判异。
     current.scanSignList = options.scanSignList;
     current.logger = logger;
     setDefaultSignPolicy(current.policy);

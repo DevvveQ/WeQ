@@ -34,7 +34,12 @@ import type { AccountConfig, AccountConfigService, ClientKey, DownloadRkey } fro
 import { rkeyExpiryMs } from './user_config';
 import { createDirectAttachHook, type AttachHook } from '../bootstrap/attach';
 import { registerSsoSessionInTurn, resolveSsoClientSnapshot } from './sso_session';
-import { unbindPidSignPolicy } from '../bootstrap/sign_policy_runtime';
+import {
+  bindPidSignPolicy,
+  getSignPolicyRegistry,
+  unbindPidSignPolicy,
+  viewForPidSignPolicy,
+} from '../bootstrap/sign_policy_runtime';
 import { queueSsoWork, ssoWorkState, type SsoWorkState } from './sso_lifecycle';
 import { fetchHomeDress, HOME_DRESS_TTL_MS, type HomeDressSnapshot } from './home_dress';
 import { clearOptionalReadSession } from './optional_online_read';
@@ -1063,8 +1068,12 @@ export class AccountMonitorService {
       this.ssoRegistrations.get(pid) === fingerprint &&
       this.ssoState(pid).owner === this.ssoOwners.get(pid) &&
       (await this.nt.hasSsoSession(pid))
-    )
+    ) {
+      if (getSignPolicyRegistry() && !viewForPidSignPolicy(pid)) {
+        bindPidSignPolicy(pid, client.wrapperPath);
+      }
       return false;
+    }
     this.assertCurrent(generation, pid);
     const registered = await registerSsoSessionInTurn(
       this.nt,

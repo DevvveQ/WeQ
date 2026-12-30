@@ -1245,6 +1245,7 @@ describe('D-fix 换包身份、任务代次与扫描器版本', () => {
 
     // 同一根目录同配置复用旧 runtime。
     const sameRuntime = getSignPolicyRuntime();
+    const sameRegistry = getSignPolicyRegistry();
     configureSignPolicyRuntime({
       appDataRoot: root,
       target: TARGET,
@@ -1252,6 +1253,55 @@ describe('D-fix 换包身份、任务代次与扫描器版本', () => {
       scanSignList: restartScanner as unknown as ScanSignListFn,
     });
     expect(getSignPolicyRuntime()).toBe(sameRuntime);
+    expect(getSignPolicyRegistry()).toBe(sameRegistry);
+  });
+
+  it('多窗口重复通过 resolveNativeSignScanner 初始化时复用 runtime，不丢失既有会话绑定', async () => {
+    const root = makeRoot();
+    const wrapper = join(root, 'wrapper.node');
+    writeWrapper(wrapper, 'multi-window-wrapper');
+    const scanSignList = vi.fn(async (path: string, target: string) =>
+      scanResult(path, {
+        target: target as SignTarget,
+        mode2: [DYNAMIC_CMD],
+        overrides: { scannerVersion: '1' },
+      }),
+    );
+    const nt = {
+      scanSignList,
+      signListScannerVersion: () => '1',
+    };
+
+    const firstCapability = resolveNativeSignScanner(nt as never);
+    configureSignPolicyRuntime({
+      appDataRoot: root,
+      target: TARGET,
+      ...firstCapability,
+    });
+    const firstRuntime = getSignPolicyRuntime();
+    const firstRegistry = getSignPolicyRegistry();
+
+    bindPidSignPolicy(97547, wrapper);
+    await firstRuntime!.whenIdle();
+    await waitFor(() => viewForPidSignPolicy(97547)?.source === 'scan');
+
+    // 模拟第二个账号窗口再次调用 initAppContext -> resolveNativeSignScanner（新闭包引用）
+    const secondCapability = resolveNativeSignScanner(nt as never);
+    expect(secondCapability.scanSignList).not.toBe(firstCapability.scanSignList);
+    configureSignPolicyRuntime({
+      appDataRoot: root,
+      target: TARGET,
+      ...secondCapability,
+    });
+
+    expect(getSignPolicyRuntime()).toBe(firstRuntime);
+    expect(getSignPolicyRegistry()).toBe(firstRegistry);
+    expect(viewForPidSignPolicy(97547)?.source).toBe('scan');
+
+    const fake = fakePacketNative();
+    await sendPacket(fake.native, 97547, DYNAMIC_CMD, new Uint8Array());
+    expect(fake.calls[0]).toMatchObject({ sessionId: 97547, needSign: true, mode: 2 });
+    expect(scanSignList).toHaveBeenCalledTimes(1);
   });
 
   it('版本错配同时校验缓存 provenance/result 与新鲜扫描结果；旧版键按版本兼容读取', async () => {
