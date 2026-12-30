@@ -175,8 +175,18 @@ export class MailHttp implements MailTransport {
           : {}),
       });
       signal.throwIfAborted();
+      // 偶数本机端口（127.0.0.1:<port>）实际走 loopback，但逻辑主机名重写为
+      // localhost.ptlogin2.qq.com；tough-cookie@6 默认 enforceSecureOriginOnStorage，
+      // 仅将 loopback/.localhost 视为安全源，因此仅对此已校验的本机 HTTP 桥接路径
+      // 按 https 逻辑源入库，保持 CookieJar 其余路径的严格安全源约束。
+      let cookieStorageHref = logical.href;
+      if (isLocal && logical.protocol === 'http:') {
+        const secureLogical = new URL(logical);
+        secureLogical.protocol = 'https:';
+        cookieStorageHref = secureLogical.href;
+      }
       for (const setCookie of response.setCookies) {
-        this.jar.setCookieSync(setCookie, logical.href, { ignoreError: true });
+        this.jar.setCookieSync(setCookie, cookieStorageHref, { ignoreError: true });
       }
       return {
         status: response.status,

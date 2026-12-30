@@ -8,6 +8,7 @@ import {
   buildLocalBubbleSkin,
   readBubbleFrameInsets,
   readBubbleGeometry,
+  readBubbleTransparentInsets,
 } from '../src/account/bubble_skin';
 import { readSfntFileLineHeightEm, readSfntLineHeightEm } from '../src/common/zip';
 import { ninePatch } from './support/nine_patch';
@@ -110,6 +111,44 @@ describe('手机气泡几何', () => {
     };
     expect(readBubbleFrameInsets(buf, geometry)).toEqual({ top: 39, bottom: 36 });
     expect(readBubbleFrameInsets(buf, { ...geometry, imageSize: { w: 64, h: 56 } })).toBeNull();
+  });
+
+  it('忽略合法 PNG 在 IEND 后的尾部填充字节，同时仍拒绝截断或损坏数据', () => {
+    const png = new PNG({ width: 128, height: 112 });
+    const fill = (x0: number, x1: number, y: number, alpha = 255) => {
+      for (let x = x0; x < x1; x += 1) {
+        const idx = (y * 128 + x) * 4;
+        png.data[idx] = 255;
+        png.data[idx + 1] = 255;
+        png.data[idx + 2] = 255;
+        png.data[idx + 3] = alpha;
+      }
+    };
+    for (let y = 10; y <= 14; y += 1) fill(10, 118, y);
+    for (let y = 90; y <= 95; y += 1) fill(10, 118, y);
+    const valid = PNG.sync.write(png);
+    const withTrailing = Buffer.concat([valid, Buffer.from([0x00, 0x00, 0xde, 0xad, 0xbe, 0xef])]);
+    const geometry = {
+      imageSize: { w: 128, h: 112 },
+      slice: { left: 64, right: 63, top: 50, bottom: 50 },
+      configuredPatch: true as const,
+    };
+
+    expect(readBubbleTransparentInsets(withTrailing)).toEqual(readBubbleTransparentInsets(valid));
+    expect(readBubbleTransparentInsets(withTrailing)).toEqual({ top: 10, bottom: 16 });
+    expect(readBubbleFrameInsets(withTrailing, geometry)).toEqual(
+      readBubbleFrameInsets(valid, geometry),
+    );
+    expect(readBubbleFrameInsets(withTrailing, geometry)).toEqual({ top: 15, bottom: 22 });
+
+    const truncated = valid.subarray(0, valid.length - 4);
+    expect(readBubbleTransparentInsets(truncated)).toBeNull();
+    expect(readBubbleFrameInsets(truncated, geometry)).toBeNull();
+
+    const corrupt = Buffer.from(withTrailing);
+    corrupt[valid.length - 1] ^= 0xff;
+    expect(readBubbleTransparentInsets(corrupt)).toBeNull();
+    expect(readBubbleFrameInsets(corrupt, geometry)).toBeNull();
   });
 
   it('读取 SFNT head/hhea 行高比，兼容低行高与无效输入', () => {
