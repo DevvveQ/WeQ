@@ -20,8 +20,7 @@ import {
   forwardSenderName,
   usableForwardAvatarKey,
 } from '../src/renderer/src/lib/forwardRecordActions';
-import { chooseReplySource } from '../src/renderer/src/lib/replyPreview';
-import { origSenderDisplay } from '../src/renderer/src/components/QqMessageContent';
+import { chooseReplySource, origSenderDisplay } from '../src/renderer/src/lib/replyPreview';
 import {
   ForwardSelectionAnalysis,
   summarizeForwardSelection,

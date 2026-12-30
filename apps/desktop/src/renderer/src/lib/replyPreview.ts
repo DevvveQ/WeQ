@@ -10,6 +10,35 @@ interface ReplySource {
   elements: unknown[];
 }
 
+/**
+ * Compute the best display name for the quoted message's original sender.
+ * Tries (in order): the renderer-resolved nick stashed by the host
+ * (`origSenderDisplayName`, from MainView's memberMap / self / otherUser
+ * resolution), then any other nick-shaped field that might be present, then
+ * the QQ uin number, then the uid. Returns null only if nothing is usable.
+ */
+export function origSenderDisplay(data: Record<string, unknown>): string | null {
+  const candidates = [
+    data.origSenderDisplayName,
+    data.origSenderNick,
+    data.origSenderName,
+    data.origSenderUin,
+    data.origSenderUid,
+  ];
+  for (const value of candidates) {
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (trimmed.length > 0 && !isPlaceholderForwardSender(trimmed, trimmed)) {
+        return trimmed;
+      }
+    } else if (typeof value === 'number' && value > 0) {
+      const text = String(value);
+      if (!isPlaceholderForwardSender(undefined, text)) return text;
+    }
+  }
+  return null;
+}
+
 /** 私聊本地记录常把发送方序号放在 origMsgSeq，显式 0 表示没有单列该字段。 */
 export function privateReplySequence(data: Record<string, unknown>): number | undefined {
   const client = Number(data.origClientSeq);

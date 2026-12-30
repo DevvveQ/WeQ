@@ -84,6 +84,7 @@ import {
   type MessageFontSizing,
 } from '../lib/messageFontSize';
 import { parseFlashShareCode } from '../lib/flashShare';
+import { origSenderDisplay } from '../lib/replyPreview';
 import { ProfileNavigationContext, profileTargetUser } from '../lib/profileNavigation';
 import { cn } from '@renderer/lib/utils';
 import { LinkPreviewContext } from '../state/messageAppearance';
@@ -1203,35 +1204,6 @@ function ReplyPreviewNode({
   }
   const text = inlineLabel(element);
   return <span>{text || '引用消息'}</span>;
-}
-
-/**
- * Compute the best display name for the quoted message's original sender.
- * Tries (in order): the renderer-resolved nick stashed by the host
- * (`origSenderDisplayName`, from MainView's memberMap / self / otherUser
- * resolution), then any other nick-shaped field that might be present, then
- * the QQ uin number, then the uid. Returns null only if nothing is usable.
- */
-export function origSenderDisplay(data: Record<string, unknown>): string | null {
-  const candidates = [
-    data.origSenderDisplayName,
-    data.origSenderNick,
-    data.origSenderName,
-    data.origSenderUin,
-    data.origSenderUid,
-  ];
-  for (const value of candidates) {
-    if (typeof value === 'string') {
-      const trimmed = value.trim();
-      if (trimmed.length > 0 && !isPlaceholderForwardSender(trimmed, trimmed)) {
-        return trimmed;
-      }
-    } else if (typeof value === 'number' && value > 0) {
-      const text = String(value);
-      if (!isPlaceholderForwardSender(undefined, text)) return text;
-    }
-  }
-  return null;
 }
 
 /** 按原顺序预览图文内容，不因末尾元素类型丢弃图片或文字，也不嵌套上一层引用。 */
