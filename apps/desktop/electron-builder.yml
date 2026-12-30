@@ -51,25 +51,25 @@ extraResources:
     to: out/main/imageWorker.mjs
   - from: out/main/coverWorker.mjs
     to: out/main/coverWorker.mjs
-  - from: out/main/backupProbeWorker.mjs
+  - from: .artifacts/desktop-workers/backupProbeWorker.mjs
     to: out/main/backupProbeWorker.mjs
-  - from: out/main/clientMetadataWorker.mjs
+  - from: .artifacts/desktop-workers/clientMetadataWorker.mjs
     to: out/main/clientMetadataWorker.mjs
-  - from: out/main/dbDecryptWorker.mjs
+  - from: .artifacts/desktop-workers/dbDecryptWorker.mjs
     to: out/main/dbDecryptWorker.mjs
-  - from: out/main/maintenancePrecheckWorker.mjs
+  - from: .artifacts/desktop-workers/maintenancePrecheckWorker.mjs
     to: out/main/maintenancePrecheckWorker.mjs
-  - from: out/main/dbCheckupWorker.mjs
+  - from: .artifacts/desktop-workers/dbCheckupWorker.mjs
     to: out/main/dbCheckupWorker.mjs
-  - from: out/main/dbMaintenanceWorker.mjs
+  - from: .artifacts/desktop-workers/dbMaintenanceWorker.mjs
     to: out/main/dbMaintenanceWorker.mjs
-  - from: out/main/dbMaintenanceLockWorker.mjs
+  - from: .artifacts/desktop-workers/dbMaintenanceLockWorker.mjs
     to: out/main/dbMaintenanceLockWorker.mjs
   - from: out/main/storageCleanupWorker.mjs
     to: out/main/storageCleanupWorker.mjs
-  - from: out/main/sourceSearchWorker.mjs
+  - from: .artifacts/desktop-workers/sourceSearchWorker.mjs
     to: out/main/sourceSearchWorker.mjs
-  - from: out/main/sourceSearchRetirementWorker.mjs
+  - from: .artifacts/desktop-workers/sourceSearchRetirementWorker.mjs
     to: out/main/sourceSearchRetirementWorker.mjs
   # 独立清除助手与主进程共享纯文件系统模块；子进程不能从 asar 里解析相邻 chunks。
   - from: out/main/chunks
@@ -112,11 +112,11 @@ extraResources:
   - from: out/main/transcribeWorker.mjs
     to: out/main/transcribeWorker.mjs
 
-  - from: out/main/attachWorker.mjs
+  - from: .artifacts/desktop-workers/attachWorker.mjs
     to: out/main/attachWorker.mjs
-  - from: out/main/captureWorker.mjs
+  - from: .artifacts/desktop-workers/captureWorker.mjs
     to: out/main/captureWorker.mjs
-  - from: out/main/keyScanWorker.mjs
+  - from: .artifacts/desktop-workers/keyScanWorker.mjs
     to: out/main/keyScanWorker.mjs
 
   - from: out/main/intentSenseWorker.mjs

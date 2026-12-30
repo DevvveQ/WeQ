@@ -85,6 +85,11 @@ test('fixed native workers are copied outside app.asar and emitted as mjs', () =
   ]) {
     assert.ok(builder.includes(`to: out/main/${name}`), `${name} missing from extraResources`);
     assert.ok(
+      builder.includes(`from: .artifacts/desktop-workers/${name}`),
+      `${name} 必须从独立暂存目录复制，避免 electron-builder 将其从 app.asar 排除`,
+    );
+    assert.ok(!builder.includes(`from: out/main/${name}`), `${name} 不应直接从 out/main 复制`);
+    assert.ok(
       vite.includes(`chunk.name === '${name.slice(0, -4)}'`),
       `${name} missing from vite inputs`,
     );

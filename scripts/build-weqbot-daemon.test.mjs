@@ -956,3 +956,32 @@ test('macOS 真实首轮打包签名顺序：osx-sign 枚举跳过受保护 nati
     }
   }
 });
+
+test('固定 worker 暂存副本与 out/main 一致，避免 electron-builder 排除 asar 内条目', async () => {
+  const { FIXED_WORKERS, stageFixedDesktopWorkers } = await import('./prepare-desktop-package.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'weq-worker-stage-'));
+  try {
+    const source = join(root, 'apps/desktop/out/main');
+    await mkdir(source, { recursive: true });
+    for (const name of [...FIXED_WORKERS, 'unusedWorker.mjs']) {
+      await writeFile(join(source, name), `// ${name}\n`);
+    }
+    const previous = process.env.WEQ_DESKTOP_OUT;
+    delete process.env.WEQ_DESKTOP_OUT;
+    try {
+      stageFixedDesktopWorkers(root);
+    } finally {
+      if (previous !== undefined) process.env.WEQ_DESKTOP_OUT = previous;
+    }
+    const staged = join(root, 'apps/desktop/.artifacts/desktop-workers');
+    for (const name of FIXED_WORKERS) {
+      assert.deepEqual(await readFile(join(staged, name)), await readFile(join(source, name)));
+    }
+    assert.equal(existsSync(join(staged, 'unusedWorker.mjs')), false);
+    // 已存在 out/main 但缺固定 worker 时必须失败
+    await rm(join(source, FIXED_WORKERS[0]));
+    assert.throws(() => stageFixedDesktopWorkers(root), /缺少固定 worker/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
