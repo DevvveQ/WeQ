@@ -132,9 +132,12 @@ it.each([
   { status: 403, retryAfterMs: 120_000 },
 ])('切换期间仍遵守明确的服务端限制 %o', async (error) => {
   vi.useFakeTimers();
-  const reads = new OptionalOnlineRead<string>(0);
-  const load = vi.fn(async () => 'after');
   let generation = 1;
+  const reads = new OptionalOnlineRead<string>(
+    0,
+    new OptionalReadCooldown('74003', 'vip', () => generation),
+  );
+  const load = vi.fn(async () => 'after');
   const pending = reads.read(
     '1',
     async () => {
@@ -144,6 +147,7 @@ it.each([
     () => generation === 1,
   );
   await expect(pending).rejects.toMatchObject({ diagnostic: 'cancelled' });
+  generation++;
   vi.advanceTimersByTime(119_999);
   await expect(reads.read('2', load)).rejects.toThrow('暂停');
   expect(load).not.toHaveBeenCalled();

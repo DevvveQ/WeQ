@@ -19,7 +19,7 @@ import { getLogger, logErrorContext } from '../../common/logger';
 import { createNativeSingleFlight } from '../../common/native_single_flight';
 import { OperationError } from '../../common/operation_error';
 import { fetchClientKey } from '../online_ticket';
-import { clearOptionalReadCooldown } from '../optional_online_read';
+import { clearOptionalReadSession } from '../optional_online_read';
 import { resolvePskeySource } from './pskey_policy';
 
 export { computeBkn, cookieHeader, WebAuthError, withRetry } from '@weqbot/protocol';
@@ -264,7 +264,7 @@ export class WebCredentialProvider {
   private trackPid(pid: number): void {
     if (this.lastPid !== undefined && this.lastPid !== pid) {
       this.clearSkey();
-      clearOptionalReadCooldown(this.uin);
+      clearOptionalReadSession(this.uin);
       for (const key of this.pskeyByDomain.keys())
         if (!this.seededDomains.has(key)) this.pskeyByDomain.delete(key);
       this.cookieByDomain.clear();
