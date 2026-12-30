@@ -15,6 +15,7 @@ import {
   ListPlus,
   RefreshCw,
   Share2,
+  ShieldCheck,
   Trash2,
   X,
   ExternalLink,
@@ -67,6 +68,8 @@ import {
   type MfTarget,
 } from './model';
 import type { MfPerson } from './SenderPicker';
+import { anonymizeForwardDraft, type ForwardAnonymizeOptions } from './anonymize';
+import { ForwardAnonymizeBar } from './ForwardAnonymizeBar';
 import {
   appendCompositionNodes,
   compositionMessages,
@@ -183,9 +186,17 @@ function CompositionWorkspaceBody({
     { enabled: visible && Boolean(binding), refetchOnWindowFocus: false },
   );
   const [draft, setDraft] = useState<MfDraft>(createEmptyDraft);
+  const [anonDraftId, setAnonDraftId] = useState<string | null>(null);
+  const [anonOptions, setAnonOptions] = useState<ForwardAnonymizeOptions>({ mode: 'alias' });
   const [progress, setProgress] = useState<MfDraft | null>(null);
   const progressRef = useRef<MfDraft | null>(null);
   const working = progress ?? draft;
+  const anonActive = anonDraftId === draft.id;
+  const anonymized = useMemo(
+    () => (anonActive ? anonymizeForwardDraft(working, anonOptions) : null),
+    [anonActive, working, anonOptions],
+  );
+  const displayDraft = anonymized ? anonymized.draft : working;
   const latestWorking = useRef(working);
   latestWorking.current = working;
   const sharedVersions = useRef(new Map<string, string | null>());
@@ -473,7 +484,10 @@ function CompositionWorkspaceBody({
   const requestSend = async (value: MfDraft, mode: SendRequest['mode']) => {
     const problem = validateDraft(value);
     if (problem) throw new Error(problem);
-    if (binding && value.id === working.id) await persist(structuredClone(value), binding);
+    if (binding && value.id === working.id) {
+      if (!anonActive) await persist(structuredClone(value), binding);
+      else if (dirty) await persist(structuredClone(working), binding);
+    }
     const snapshot = structuredClone(value);
     setSelected(new Set());
     accepted.current.clear();
@@ -959,7 +973,7 @@ function CompositionWorkspaceBody({
                     data.kind !== kind
                   )
                     throw new Error('素材来源已变化');
-                  if (busy) throw new Error('当前操作尚未完成');
+                  if (busy || anonActive) throw new Error('当前操作尚未完成');
                   const entry = library.find((item) => item.id === data.id);
                   if (!entry)
                     throw new Error(
@@ -979,34 +993,77 @@ function CompositionWorkspaceBody({
               <input
                 className="weq-composition-title"
                 aria-label="聊天记录标题"
-                placeholder={draftTitle(draft.nodes)}
-                value={draft.title}
-                disabled={busy}
-                title={busy ? '正在处理当前操作，请稍后' : '修改聊天记录标题'}
+                placeholder={draftTitle(anonymized ? anonymized.draft.nodes : draft.nodes)}
+                value={anonymized ? anonymized.draft.title : draft.title}
+                disabled={busy || anonActive}
+                title={
+                  busy
+                    ? '正在处理当前操作，请稍后'
+                    : anonActive
+                      ? '脱敏预览中，还原后可修改标题'
+                      : '修改聊天记录标题'
+                }
                 onChange={(event) => change({ ...draft, title: event.target.value })}
               />
+              {anonymized ? (
+                <ForwardAnonymizeBar
+                  options={anonOptions}
+                  warnings={anonymized.warnings}
+                  onChangeOptions={setAnonOptions}
+                  onRestore={() => setAnonDraftId(null)}
+                />
+              ) : null}
               <div
                 className="weq-composition-canvas"
                 inert={busy}
                 title={busy ? '正在发送，完成后可继续编辑' : undefined}
               >
                 <MergeForwardComposer
-                  key={`${draft.id}:${editorVersion}`}
-                  draft={draft}
+                  key={`${draft.id}:${editorVersion}:${anonActive ? 'anon' : 'edit'}`}
+                  draft={anonymized ? anonymized.draft : draft}
                   onChange={change}
-                  onProgress={onProgress}
+                  onProgress={anonActive ? undefined : onProgress}
                   self={self}
                   senderMode="global"
                   arkContext={arkContext}
-                  dropAt={dropAt}
+                  dropAt={anonActive ? null : dropAt}
+                  readOnly={anonActive}
                 />
               </div>
               <footer className="weq-composition-actions">
                 <span>
-                  {<span className="weq-number weq-number-inherit">{working.nodes.length}</span>}{' '}
+                  {
+                    <span className="weq-number weq-number-inherit">
+                      {displayDraft.nodes.length}
+                    </span>
+                  }{' '}
                   条，
-                  {dirty ? '未保存' : persisted ? '已保存' : '新记录'}
+                  {anonActive ? '脱敏预览' : dirty ? '未保存' : persisted ? '已保存' : '新记录'}
                 </span>
+                <CompositionButton
+                  type="button"
+                  title={anonActive ? '还原脱敏前内容' : '脱敏预览（不修改已保存原稿）'}
+                  aria-label="一键脱敏当前合成"
+                  aria-pressed={anonActive}
+                  disabled={busy || (!anonActive && !working.nodes.length)}
+                  disabledReason={busy ? '正在处理当前操作，请稍后' : '当前合成还没有消息'}
+                  onClick={() => {
+                    if (anonActive) {
+                      setAnonDraftId(null);
+                      return;
+                    }
+                    if (progressRef.current) {
+                      const committed = progressRef.current;
+                      progressRef.current = null;
+                      setProgress(null);
+                      setDraft(committed);
+                    }
+                    setEditorVersion((value) => value + 1);
+                    setAnonDraftId(draft.id);
+                  }}
+                >
+                  <ShieldCheck size={17} />
+                </CompositionButton>
                 <CompositionButton
                   type="button"
                   title="保存到素材库"
@@ -1025,9 +1082,9 @@ function CompositionWorkspaceBody({
                   type="button"
                   title="复制文本"
                   aria-label="复制当前合成文本"
-                  disabled={!working.nodes.length}
+                  disabled={!displayDraft.nodes.length}
                   disabledReason="当前合成还没有消息"
-                  onClick={() => void perform(() => copy(working))}
+                  onClick={() => void perform(() => copy(displayDraft))}
                 >
                   <Copy size={17} />
                 </CompositionButton>
@@ -1035,7 +1092,7 @@ function CompositionWorkspaceBody({
                   type="button"
                   title="导出记录与媒体资源包"
                   aria-label="导出当前合成资源包"
-                  onClick={() => void download(working)}
+                  onClick={() => void download(displayDraft)}
                 >
                   <Download size={17} />
                 </CompositionButton>
@@ -1043,15 +1100,15 @@ function CompositionWorkspaceBody({
                   type="button"
                   title="逐条发送"
                   aria-label="逐条发送当前合成"
-                  disabled={!sendAvailable || busy || !working.nodes.length}
+                  disabled={!sendAvailable || busy || !displayDraft.nodes.length}
                   disabledReason={
                     busy
                       ? '正在发送，请稍后'
-                      : !working.nodes.length
+                      : !displayDraft.nodes.length
                         ? '当前合成还没有消息'
                         : '在线能力受限，无法逐条发送消息'
                   }
-                  onClick={() => void perform(() => requestSend(working, 'sequential'))}
+                  onClick={() => void perform(() => requestSend(displayDraft, 'sequential'))}
                 >
                   <Forward size={17} />
                 </CompositionButton>
@@ -1059,15 +1116,15 @@ function CompositionWorkspaceBody({
                   type="button"
                   title="合并转发"
                   aria-label="合并转发当前合成"
-                  disabled={!sendAvailable || busy || !working.nodes.length}
+                  disabled={!sendAvailable || busy || !displayDraft.nodes.length}
                   disabledReason={
                     busy
                       ? '正在发送，请稍后'
-                      : !working.nodes.length
+                      : !displayDraft.nodes.length
                         ? '当前合成还没有消息'
                         : '在线能力受限，无法合并转发消息'
                   }
-                  onClick={() => void perform(() => requestSend(working, 'merged'))}
+                  onClick={() => void perform(() => requestSend(displayDraft, 'merged'))}
                 >
                   <Share2 size={17} />
                 </CompositionButton>

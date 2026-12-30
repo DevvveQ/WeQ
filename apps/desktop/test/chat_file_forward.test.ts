@@ -82,6 +82,66 @@ it('passes a merged attachment reference instead of a local path', async () => {
   expect(downloadUrlToFile).not.toHaveBeenCalled();
 });
 
+it('preserves a user-edited fileName on merged chatFile attachments (Q3 sanitization)', async () => {
+  const { forward, messageSend } = fixture();
+  const node = {
+    elements: [{ kind: 'file' as const, source: '', fileName: 'sanitized.txt', chatFile: source }],
+  };
+  await expect(forward.sendCard([node])).resolves.toMatchObject({ status: 'sent' });
+  expect(messageSend.prepareFileForward).toHaveBeenCalledWith(
+    expect.objectContaining({
+      source: expect.objectContaining({ fileName: 'sanitized.txt' }),
+    }),
+  );
+  expect(messageSend.sendForward).toHaveBeenCalledWith(
+    expect.objectContaining({
+      nodes: [
+        expect.objectContaining({
+          elements: [
+            {
+              kind: 'file',
+              source: '',
+              fileName: 'sanitized.txt',
+              fileReference: { ...file, fileName: 'sanitized.txt' },
+            },
+          ],
+        }),
+      ],
+    }),
+  );
+});
+
+it('falls back to source.name when merged chatFile has unsafe or invalid fileName', async () => {
+  for (const badName of ['../evil.txt', 'dir/sub.txt', 'a\0b.txt', '.', '..']) {
+    const { forward, messageSend } = fixture();
+    const node = {
+      elements: [{ kind: 'file' as const, source: '', fileName: badName, chatFile: source }],
+    };
+    await expect(forward.sendCard([node])).resolves.toMatchObject({ status: 'sent' });
+    expect(messageSend.prepareFileForward).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: expect.objectContaining({ fileName: source.name }),
+      }),
+    );
+    expect(messageSend.sendForward).toHaveBeenCalledWith(
+      expect.objectContaining({
+        nodes: [
+          expect.objectContaining({
+            elements: [
+              {
+                kind: 'file',
+                source: '',
+                fileName: source.name,
+                fileReference: { ...file, fileName: source.name },
+              },
+            ],
+          }),
+        ],
+      }),
+    );
+  }
+});
+
 it('requires explicit approval before downloading, then cleans the temporary upload', async () => {
   const first = fixture();
   first.messageSend.prepareFileForward.mockRejectedValue(new Error('copy refused'));

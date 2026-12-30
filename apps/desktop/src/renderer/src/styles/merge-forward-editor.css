@@ -131,7 +131,9 @@
 
 /* ── 主体 / 页脚 ─────────────────────────────────────────────────────── */
 .weq-mf-body {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-height: 0;
   overflow: hidden;
 }
@@ -1829,4 +1831,90 @@ html[data-theme='dark'] .weq-mf-preview {
 html[data-theme='dark'] .weq-mf-dress-card,
 html[data-theme='dark'] .weq-mf-mall-card {
   border-color: color-mix(in srgb, #fff 12%, transparent);
+}
+
+/* ── 一键脱敏转发选项栏（Q3） ──────────────────────────────────────────── */
+.weq-mf-anon-bar {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--weq-border-subtle);
+  background: color-mix(in srgb, var(--weq-accent-effective) 6%, var(--weq-bg-elevated));
+  font-size: 12px;
+}
+
+.weq-mf-anon-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.weq-mf-anon-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--weq-accent-effective);
+  font-weight: 600;
+}
+
+.weq-mf-anon-modes {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.weq-mf-anon-chip,
+.weq-mf-anon-restore {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 7px;
+  background: var(--weq-bg-elevated);
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.weq-mf-anon-chip[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 52%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, var(--weq-bg-elevated));
+  color: var(--weq-accent-effective);
+  font-weight: 500;
+}
+
+.weq-mf-anon-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--weq-fg-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.weq-mf-anon-restore {
+  margin-inline-start: auto;
+  color: var(--weq-fg-primary);
+}
+
+.weq-mf-anon-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--weq-fg-muted);
+  font-size: 11px;
+}
+
+.weq-mf-anon-warnings li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
 }
