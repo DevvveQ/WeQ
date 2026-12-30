@@ -383,11 +383,22 @@ test('大包分片连续无缺口，其他包和 Web 仍完整运行，全部结
   ]) {
     assert.match(releaseWorkflow.jobs[jobName]['runs-on'], /github\.run_attempt/, jobName);
     assert.match(releaseWorkflow.jobs[jobName]['runs-on'], altRe, jobName);
+    assert.ok(
+      releaseWorkflow.jobs[jobName].steps.some((step) =>
+        step.run?.includes('pnpm --filter @weq/web pack:release'),
+      ),
+      `${jobName} 应复用同架构 macOS runner 产出独立 Web 包`,
+    );
   }
   for (const jobName of ['web', 'candidate-web']) {
-    assert.match(releaseWorkflow.jobs[jobName]['runs-on'], /github\.run_attempt/, jobName);
-    assert.match(releaseWorkflow.jobs[jobName]['runs-on'], /macos-26-intel/, jobName);
-    assert.match(releaseWorkflow.jobs[jobName]['runs-on'], /macos-26/, jobName);
+    const runners = releaseWorkflow.jobs[jobName].strategy.matrix.include.map(
+      (item) => item['runs-on'],
+    );
+    assert.ok(
+      runners.every((runner) => !String(runner).includes('macos')),
+      `${jobName} 不应再单独申请 macOS runner`,
+    );
+    assert.equal(releaseWorkflow.jobs[jobName]['runs-on'], `\${{ matrix.runs-on }}`, jobName);
   }
   assert.deepEqual(scripts['test:dev-bootstrap'].trim().split(/\s+/), [
     'node',

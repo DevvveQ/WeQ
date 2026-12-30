@@ -785,15 +785,66 @@ jobs:
           fi
           rm -f apps/desktop/package.release.json
 
+      # 复用同架构 macOS runner 顺带打包并验收独立 Web 版，减少额外 macOS 机位排队。
+      - name: Build Web + guards (x64)
+        run: pnpm --filter @weq/web build
+
+      - name: Install Web runtime deps into dist/ (x64)
+        run: pnpm --filter @weq/web deps
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26.13.1'
+          architecture: x64
+          package-manager-cache: false
+
+      - name: Build standalone Web host (x64)
+        run: node apps/web/scripts/build-host.mjs
+
+      - name: Sign standalone Web host (x64)
+        env:
+          WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
+        run: node scripts/sign-host.mjs web
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          architecture: x64
+          cache: pnpm
+
+      - name: Pack Web tarball (x64)
+        run: pnpm --filter @weq/web pack:release
+
+      - name: Smoke-test extracted Web release (x64)
+        shell: bash
+        env:
+          WEQ_WEB_DIST: ${{ runner.temp }}/weq-web-smoke
+        run: |
+          dest="$WEQ_WEB_DIST"
+          rm -rf "$dest"
+          mkdir -p "$dest"
+          tar -xzf apps/web/release/*.tar.gz -C "$dest"
+          test -s "$dest/weq-web.sig"
+          pnpm --filter @weq/web test:dist
+
+      - name: Upload Web tarball to release (x64)
+        if: github.event_name == 'push'
+        shell: bash
+        run: gh release upload "${{ github.ref_name }}" apps/web/release/*.tar.gz --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Dump release artifacts on failure
         if: failure()
         run: |
           echo "== release/ tree =="
           ls -laR apps/desktop/release 2>/dev/null || echo "(no release/ dir)"
+          echo "== apps/web/dist =="
+          ls -laR apps/web/dist 2>/dev/null | head -50 || echo "(no dist/)"
 
   # ========================= macOS arm64 (Apple Silicon) =========================
-  # 原生 arm64 runner（首轮 macos-26，重跑与 macos-15 奇偶轮换；与 web macOS
-  # Apple Silicon 错峰分池）构建，让 sherpa-onnx / resvg 装到正确的 arm64 版本；
+  # 原生 arm64 runner（首轮 macos-26，重跑与 macos-15 奇偶轮换）构建，
+  # 让 sherpa-onnx / resvg 装到正确的 arm64 版本，同时顺带产出同架构独立 Web 包；
   # native/darwin/arm64 预编译二进制随 extraFiles 进包。
   macos-arm64:
     if: github.event_name == 'push'
@@ -977,11 +1028,62 @@ jobs:
           fi
           rm -f apps/desktop/package.release.json
 
+      # 复用同架构 macOS runner 顺带打包并验收独立 Web 版，减少额外 macOS 机位排队。
+      - name: Build Web + guards (arm64)
+        run: pnpm --filter @weq/web build
+
+      - name: Install Web runtime deps into dist/ (arm64)
+        run: pnpm --filter @weq/web deps
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26.13.1'
+          architecture: arm64
+          package-manager-cache: false
+
+      - name: Build standalone Web host (arm64)
+        run: node apps/web/scripts/build-host.mjs
+
+      - name: Sign standalone Web host (arm64)
+        env:
+          WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
+        run: node scripts/sign-host.mjs web
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          architecture: arm64
+          cache: pnpm
+
+      - name: Pack Web tarball (arm64)
+        run: pnpm --filter @weq/web pack:release
+
+      - name: Smoke-test extracted Web release (arm64)
+        shell: bash
+        env:
+          WEQ_WEB_DIST: ${{ runner.temp }}/weq-web-smoke
+        run: |
+          dest="$WEQ_WEB_DIST"
+          rm -rf "$dest"
+          mkdir -p "$dest"
+          tar -xzf apps/web/release/*.tar.gz -C "$dest"
+          test -s "$dest/weq-web.sig"
+          pnpm --filter @weq/web test:dist
+
+      - name: Upload Web tarball to release (arm64)
+        if: github.event_name == 'push'
+        shell: bash
+        run: gh release upload "${{ github.ref_name }}" apps/web/release/*.tar.gz --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Dump release artifacts on failure
         if: failure()
         run: |
           echo "== release/ tree =="
           ls -laR apps/desktop/release 2>/dev/null || echo "(no release/ dir)"
+          echo "== apps/web/dist =="
+          ls -laR apps/web/dist 2>/dev/null | head -50 || echo "(no dist/)"
 
   # ==================== macOS 更新清单合并 ====================
   # macOS 的 electron-builder 更新清单固定叫 latest-mac.yml（不分架构，与
@@ -1035,8 +1137,8 @@ jobs:
   # 都是平台绑定的，所以不再做「一包通吃」的通用包，改到各自 runner 上构建，
   # 发行包带签名宿主，原入口仍可使用项目支持的 Node 版本。
   #
-  # prepare 建好草稿后与五平台桌面并行打包并各自上传到草稿；
-  # macOS 矩阵项与桌面 macOS 任务错峰分池，重跑时奇偶互换。
+  # macOS x64 / arm64 独立 Web 包已合并进同架构桌面 macOS 任务复用机位，
+  # 本矩阵仅保留 Windows 与 Linux 目标，避免发版重复争抢 macOS runner。
   web:
     if: github.event_name == 'push'
     permissions:
@@ -1055,15 +1157,7 @@ jobs:
           - name: Linux arm64
             runs-on: ubuntu-24.04-arm
             architecture: arm64
-          - name: macOS Intel (x64)
-            runs-on: macos-15-intel
-            architecture: x64
-          - name: macOS Apple Silicon (arm64)
-            runs-on: macos-15
-            architecture: arm64
-    runs-on: >-
-      ${{ contains(fromJson('["2","4","6","8","10","12"]'), github.run_attempt) && matrix.runs-on == 'macos-15-intel' && 'macos-26-intel' ||
-        contains(fromJson('["2","4","6","8","10","12"]'), github.run_attempt) && matrix.runs-on == 'macos-15' && 'macos-26' || matrix.runs-on }}
+    runs-on: ${{ matrix.runs-on }}
     env: &web-environment
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps: &web-steps
@@ -1193,9 +1287,7 @@ jobs:
     if: *all-platforms
     strategy: *web-targets
     env: *web-environment
-    runs-on: >-
-      ${{ contains(fromJson('["2","4","6","8","10","12"]'), github.run_attempt) && matrix.runs-on == 'macos-15-intel' && 'macos-26-intel' ||
-        contains(fromJson('["2","4","6","8","10","12"]'), github.run_attempt) && matrix.runs-on == 'macos-15' && 'macos-26' || matrix.runs-on }}
+    runs-on: ${{ matrix.runs-on }}
     steps: *web-steps
 
   # ======================= Release 说明（中文）=======================

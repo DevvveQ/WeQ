@@ -137,7 +137,16 @@ if (!existsSync(nativeSrc)) {
 }
 rmSync(join(dist, 'native'), { recursive: true, force: true });
 mkdirSync(dirname(join(dist, 'native', nativeRelPath)), { recursive: true });
-cpSync(nativeSrc, join(dist, 'native', nativeRelPath), { recursive: true });
+// 权限助手由桌面端管理，Web 包与固定宿主清单均不携带本机提权可执行文件，
+// 避免桌面与 Web 共用同一构建机或本地开发后触发 SEA 清单与压缩包排除规则冲突。
+const WEB_EXCLUDED_NATIVE_FILES = new Set([
+  'weq-authorization-helper',
+  'weq-authorization-helper.exe',
+]);
+cpSync(nativeSrc, join(dist, 'native', nativeRelPath), {
+  recursive: true,
+  filter: (source) => !WEB_EXCLUDED_NATIVE_FILES.has(source.split(/[/\\]/).at(-1) ?? ''),
+});
 // 独立 Web 使用同一份固定清单校验随包的原生组件。
 cpSync(join(NATIVE_SRC, 'pinned.json'), join(dist, 'native', 'pinned.json'));
 

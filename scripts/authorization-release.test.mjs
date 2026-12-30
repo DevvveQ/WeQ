@@ -230,24 +230,37 @@ test('桌面五个平台强制助手，Web 不取助手，打包前后均有门�
 
 test('正式 Web 和桌面宿主先完成打包与签名，再进行验收和分发', async () => {
   const workflow = load(await readFile(join(root, '.github/workflows/release.yml'), 'utf8'));
-  for (const job of ['windows', 'linux-x64', 'linux-arm64', 'web']) {
+  for (const job of ['windows', 'linux-x64', 'linux-arm64']) {
     const { steps } = workflow.jobs[job];
-    const web = job === 'web';
     const at = (text) => steps.findIndex((s) => s.run?.includes(text));
-    const build = at(web ? 'build-host.mjs' : '--dir --publish never');
-    const sign = at(`sign-host.mjs ${web ? 'web' : 'desktop'}`);
-    const publish = at(web ? 'pack:release' : '--prepackaged');
+    const build = at('--dir --publish never');
+    const sign = at('sign-host.mjs desktop');
+    const publish = at('--prepackaged');
     assert(build >= 0 && build < sign && sign < publish, job);
     assert.equal(steps[build].env?.WEQ_RELEASE_SIGNING_KEY, undefined);
     assert.match(steps[sign].env.WEQ_RELEASE_SIGNING_KEY, /secrets\.WEQ_RELEASE_SIGNING_KEY/);
-    if (web) {
-      assert(publish < at('test:dist') && at('test:dist') < at('gh release upload'));
-      const smoke = steps[at('test:dist')];
-      assert.ok(smoke.run.includes('dest=$(cygpath -u "$dest")'));
-      assert.ok(smoke.run.includes('tar -xzf apps/web/release/*.tar.gz -C "$dest"'));
-      assert.match(smoke.env.WEQ_WEB_DIST, /runner\.temp/);
-    }
   }
+  for (const job of ['web', 'macos-x64', 'macos-arm64']) {
+    const { steps } = workflow.jobs[job];
+    const at = (text) => steps.findIndex((s) => s.run?.includes(text));
+    const build = at('build-host.mjs');
+    const sign = at('sign-host.mjs web');
+    const pack = at('pack:release');
+    const smokeIdx = at('test:dist');
+    const upload = steps.findIndex(
+      (s) => s.run?.includes('gh release upload') && s.run?.includes('apps/web/release/*.tar.gz'),
+    );
+    assert(build >= 0 && build < sign && sign < pack, job);
+    assert(pack < smokeIdx && smokeIdx < upload, job);
+    assert.equal(steps[build].env?.WEQ_RELEASE_SIGNING_KEY, undefined, job);
+    assert.match(steps[sign].env.WEQ_RELEASE_SIGNING_KEY, /secrets\.WEQ_RELEASE_SIGNING_KEY/, job);
+    const smoke = steps[smokeIdx];
+    if (job === 'web') assert.ok(smoke.run.includes('dest=$(cygpath -u "$dest")'));
+    assert.ok(smoke.run.includes('tar -xzf apps/web/release/*.tar.gz -C "$dest"'), job);
+    assert.match(smoke.env.WEQ_WEB_DIST, /runner\.temp/, job);
+  }
+  const webServerBuild = await readFile(join(root, 'apps/web/scripts/build-server.mjs'), 'utf8');
+  assert.match(webServerBuild, /weq-authorization-helper/);
 });
 
 test('手动全平台预检启动真实桌面宿主和 Web 包，所有发布操作只在标签推送时执行', async () => {
@@ -268,11 +281,18 @@ test('手动全平台预检启动真实桌面宿主和 Web 包，所有发布操
       assert.equal(job.if, "github.event_name == 'push'");
     }
     assert.deepEqual(job.needs, ['prepare', 'checks']);
-    const probe = name === 'web' ? 'test:dist' : 'verify-desktop-host.mjs';
-    assert.ok(
-      job.steps.some((step) => step.run?.includes(probe) && !step.if),
-      name,
-    );
+    const probes =
+      name === 'web'
+        ? ['test:dist']
+        : name.startsWith('macos-')
+          ? ['verify-desktop-host.mjs', 'test:dist']
+          : ['verify-desktop-host.mjs'];
+    for (const probe of probes) {
+      assert.ok(
+        job.steps.some((step) => step.run?.includes(probe) && !step.if),
+        `${name}:${probe}`,
+      );
+    }
     for (const step of job.steps) {
       const run = step.run ?? '';
       if (/gh release |--publish always|upload-enhancement-engines|set-version\.mjs/.test(run))
