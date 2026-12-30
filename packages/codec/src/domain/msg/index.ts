@@ -4,6 +4,7 @@ export * from './ai_assistant';
 export * from './enums';
 export * from './chat_kind';
 export * from './msg_cache';
+export * from './forward_sanitization';
 export * from './msg_dress';
 export * from './dataline';
 export * from './order';

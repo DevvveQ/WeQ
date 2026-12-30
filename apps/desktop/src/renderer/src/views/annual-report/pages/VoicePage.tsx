@@ -36,7 +36,7 @@ export function VoicePage({ page, data, active }: ReportPageProps<VoicePageData>
 
   const mood =
     heroCount > 0
-      ? '不是词穷——是这句话每次都刚好，接住了当时的心情。'
+      ? '这句话每次都刚好，接住了当时的心情。'
       : '这一页很安静。下一个被你说熟的词，还在路上。';
 
   return (

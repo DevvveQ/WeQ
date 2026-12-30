@@ -5,6 +5,7 @@ import { useDialog } from './Dialog.shared';
 import { RestrictedModeIndicator } from './RestrictedMode';
 import { useToast } from './Toast.shared';
 import { AnnouncementEntry } from './AnnouncementCenter';
+import { useWindowControls } from '../hooks/useWindowControls';
 import '../styles/startup-shell.css';
 
 export function StartupLogButton({ iconOnly = false }: { iconOnly?: boolean }) {
@@ -55,6 +56,8 @@ export function BootstrapWindowActions({
   onOpenSettings?: () => void;
   settingsDisabled?: boolean;
 }) {
+  const controls = useWindowControls();
+  const showCustomClose = controls !== 'native';
   return (
     <div className="weq-shell-actions">
       {showAnnouncements && <AnnouncementEntry placement="startup" />}
@@ -74,15 +77,17 @@ export function BootstrapWindowActions({
         ) : (
           <StartupLogButton iconOnly />
         )}
-        <button
-          type="button"
-          className="weq-shell-close-btn"
-          onClick={() => window.electron?.ipcRenderer.send('window-close')}
-          title="关闭"
-          aria-label="关闭"
-        >
-          <X size={18} strokeWidth={1.8} />
-        </button>
+        {showCustomClose && (
+          <button
+            type="button"
+            className="weq-shell-close-btn"
+            onClick={() => window.electron?.ipcRenderer.send('window-close')}
+            title="关闭"
+            aria-label="关闭"
+          >
+            <X size={18} strokeWidth={1.8} />
+          </button>
+        )}
       </DesktopOnly>
     </div>
   );

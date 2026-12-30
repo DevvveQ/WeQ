@@ -8,6 +8,7 @@ import { useTabActive } from '../RetainedTabs.shared';
 import {
   ChevronRight,
   Clock3,
+  Copy,
   ExternalLink,
   MonitorSmartphone,
   Network,
@@ -22,6 +23,7 @@ import {
 import QRCode from 'qrcode';
 import { REPOS } from '@weq/network/repositories';
 import { Card, Row, Toggle } from './controls';
+import { CopyButton } from '../CopyButton';
 import { RemotePairingDialog, type RemotePairingActions } from './RemotePairingDialog';
 import { Modal } from '../Dialog';
 import { useDialog } from '../Dialog.shared';
@@ -342,6 +344,18 @@ export function RemotePanel({
       downloadQrButton.current?.focus({ preventScroll: true });
     }
   }, [downloadQrOpen]);
+  const trimmedLanPort = lanPortDraft.trim();
+  const parsedLanPort = trimmedLanPort ? Number(trimmedLanPort) : Number.NaN;
+  const lanPortValid =
+    trimmedLanPort !== '' &&
+    Number.isInteger(parsedLanPort) &&
+    parsedLanPort >= 1 &&
+    parsedLanPort <= 65535;
+  const lanPortUnchanged =
+    trimmedLanPort === String(savedLanPort) || (lanPortValid && parsedLanPort === savedLanPort);
+  const displayedLanPortError =
+    lanPortError ??
+    (trimmedLanPort !== '' && !lanPortValid ? '请输入 1–65535 之间的端口号。' : null);
   const enabled = data?.enabled ?? false;
   const tailscale = enabled && data?.tailscaleEnabled;
   const networkState = tailscale ? data.network.state : 'offline';
@@ -461,26 +475,20 @@ export function RemotePanel({
         <Row
           settingId="remote-port"
           label="局域网端口"
-          desc="默认 7691；修改后会重启局域网入口（若正在运行），跨网络节点仍使用内置 7691 / 7692。"
+          desc="默认 7691；修改后会重启局域网入口，同局域网自动选路设备会自动恢复，固定地址设备需在手机端刷新或更新地址。跨网络节点仍使用内置 7691 / 7692。"
           control={
             <form
               className="weq-set-btn-group"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (!onLanPort || busy || !data?.helperInstalled) return;
-                const nextPort = Number(lanPortDraft);
-                if (
-                  !lanPortDraft ||
-                  !Number.isInteger(nextPort) ||
-                  nextPort < 1 ||
-                  nextPort > 65535
-                ) {
+                if (!onLanPort || busy || !data?.helperInstalled || lanPortUnchanged) return;
+                if (!lanPortValid) {
                   setLanPortError('请输入 1–65535 之间的端口号。');
                   return;
                 }
                 setLanPortError(null);
-                setLanPortDraft(String(nextPort));
-                void onLanPort(nextPort);
+                setLanPortDraft(String(parsedLanPort));
+                void onLanPort(parsedLanPort);
               }}
             >
               <input
@@ -498,7 +506,9 @@ export function RemotePanel({
               <button
                 type="submit"
                 className="weq-set-btn weq-set-btn-primary weq-set-btn-sm"
-                disabled={busy || !data?.helperInstalled || !onLanPort}
+                disabled={
+                  busy || !data?.helperInstalled || !onLanPort || lanPortUnchanged || !lanPortValid
+                }
               >
                 <Save size={13} aria-hidden="true" />
                 保存
@@ -506,10 +516,41 @@ export function RemotePanel({
             </form>
           }
         />
-        {lanPortError ? (
+        {displayedLanPortError ? (
           <p className="weq-remote-error" role="alert">
-            {lanPortError}
+            {displayedLanPortError}
           </p>
+        ) : null}
+        {enabled ? (
+          <Row
+            label="局域网地址"
+            desc="同局域网 IP 或端口变化后，自动选路手机会自动发现，也可在「连接方式与地址」点「刷新并探测」找回，无需重扫二维码；点击地址可复制。"
+            control={
+              <div className="weq-remote-addresses">
+                {addresses.length ? (
+                  addresses.map((address) => {
+                    const formatted = formatRemoteAddress(address);
+                    return (
+                      <CopyButton
+                        key={address}
+                        text={formatted}
+                        className="weq-set-btn weq-set-btn-sm weq-remote-address-btn"
+                        title={`复制 ${formatted}`}
+                        aria-label={`复制局域网地址 ${formatted}`}
+                      >
+                        <code className="weq-number">{formatted}</code>
+                        <Copy size={12} aria-hidden />
+                      </CopyButton>
+                    );
+                  })
+                ) : (
+                  <span className="weq-remote-muted">
+                    {data?.network.state === 'starting' ? '正在获取地址…' : '暂无可用地址'}
+                  </span>
+                )}
+              </div>
+            }
+          />
         ) : null}
         {data && (!data.available || !data.helperInstalled) ? (
           <p className="weq-remote-muted">

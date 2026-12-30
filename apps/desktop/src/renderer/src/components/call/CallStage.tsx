@@ -8,7 +8,7 @@
 
 import { useEffect } from 'react';
 import { AvatarPicture } from '../AvatarPicture';
-import { Loader2, PhoneIncoming } from 'lucide-react';
+import { Loader2, PhoneCall } from 'lucide-react';
 import { dressUrl } from '../../lib/resourceUrl';
 import { CALL_WAVE_BAR_COUNT, callWaveBar, callWaveShape } from '../../lib/callWave';
 
@@ -99,7 +99,7 @@ export function CallStage({
   videoError = null,
 }: CallStageProps) {
   const live = state === 'connected';
-  const ringing = state === 'calling' || state === 'ringing';
+  const waiting = state === 'calling' || state === 'ringing' || state === 'connecting';
   /**
    * 只有接通期间才挂对端画面。
    *
@@ -186,8 +186,8 @@ export function CallStage({
 
       <div className="weq-call-name">{primary?.name || primary?.uin}</div>
       <div className={`weq-call-status${live ? ' is-live' : ''}`}>
-        {ringing ? <Loader2 size={14} className="weq-call-spin" /> : null}
-        {live ? <PhoneIncoming size={14} /> : null}
+        {waiting ? <Loader2 size={14} className="weq-call-spin" /> : null}
+        {live ? <PhoneCall size={14} /> : null}
         <span>{status}</span>
       </div>
 

@@ -358,7 +358,10 @@ html:where(:is([data-weq-layout='single'], [data-weq-input='touch'])):is(
   )[data-theme]
   body
   .chat-pane {
-  --chat-header-height: var(--weq-mobile-header-height, calc(52px + env(safe-area-inset-top, 0px)));
+  --chat-header-height: var(
+    --weq-mobile-header-height,
+    calc(52px + var(--weq-safe-top, env(safe-area-inset-top, 0px)))
+  );
 }
 
 /* 仅手机／单栏 Web 壳使用触控大行；多栏（含 iPad 横屏）与桌面端共用同一套行高、头像与边距。 */

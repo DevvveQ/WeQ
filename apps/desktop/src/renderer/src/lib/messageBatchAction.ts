@@ -85,19 +85,21 @@ function reviewMessage(
   const pending = message.optimistic === 'queued' || message.optimistic === 'sending';
   const status = gray
     ? '系统提示'
-    : message.recall
-      ? '已撤回消息'
-      : removed
-        ? '已删除消息'
-        : failed
-          ? '发送失败的消息'
-          : pending
-            ? '正在发送的消息'
-            : message.optimisticRejected
-              ? '发送结果未确认的消息'
-              : message.optimistic === 'sent'
-                ? '已发送、等待同步的消息'
-                : undefined;
+    : message.forwardSupplement
+      ? '合并转发补全消息'
+      : message.recall
+        ? '已撤回消息'
+        : removed
+          ? '已删除消息'
+          : failed
+            ? '发送失败的消息'
+            : pending
+              ? '正在发送的消息'
+              : message.optimisticRejected
+                ? '发送结果未确认的消息'
+                : message.optimistic === 'sent'
+                  ? '已发送、等待同步的消息'
+                  : undefined;
   const blocked = (detail?: string, label = status ?? '内容不可用的消息') => ({ label, detail });
   if (action === 'restore')
     return restoredByWeq
@@ -145,6 +147,14 @@ export function messageBatchBlockReason(
   action: MessageBatchAction,
 ): string | null {
   if (message.generatedPending) return '生成内容尚未取得持久消息身份';
+  if (message.forwardSupplement) {
+    if (action === 'recall') return '合并转发补全消息仅本地只读投影，无法撤回';
+    if (action === 'delete') return '合并转发补全消息仅存于独立补全层，请使用「移除合并转发补全」';
+    if (action === 'restore') return '合并转发补全消息不在原库删除列表中';
+    if (action === 'export' || action === 'analysis') {
+      return '合并转发补全消息仅本地只读投影，不参与原库导出与分析';
+    }
+  }
   if (action === 'recall') return '尚未核对当前会话的撤回权限和消息定位';
   if (message.source === 'roaming') {
     if (

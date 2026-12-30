@@ -188,7 +188,7 @@ export function LoginAccountPanel(): ReactElement {
             disabled={!canWrite || busy !== null || overview?.supported !== true}
             title={
               overview?.supported === false
-                ? '当前原生产物不支持更换 guid，请更新 nt_helper 产物后重试'
+                ? '当前原生组件不支持更换设备标识（guid），请更新组件后重试'
                 : canWrite
                   ? '随机换一个设备 guid'
                   : '需要先完全退出 QQ'
@@ -206,7 +206,7 @@ export function LoginAccountPanel(): ReactElement {
         </div>
         <p className="weq-login-acc-identity-hint">
           {overview?.supported === false
-            ? '当前原生产物没有更换 guid 的能力，请更新 nt_helper 产物后重试。'
+            ? '当前原生组件不支持更换设备标识（guid），请更新组件后重试。'
             : '换一个 GUID 会让本机被识别为新设备；QQ 自己的登录状态不受影响。'}
         </p>
         {overview?.dataRoot ? (

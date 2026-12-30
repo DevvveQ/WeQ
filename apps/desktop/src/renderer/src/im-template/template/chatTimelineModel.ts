@@ -1,4 +1,8 @@
 import { isOfficialBotTitleDisplay, resolveGroupBotPresentation } from '@weq/codec';
+import {
+  forwardSupplementSenderDisplayName,
+  isForwardSupplementSenderProtected,
+} from '../../lib/forwardSupplementUi';
 import { calendarParts, timeDate } from '@weq/time';
 import type { Message, UnreadDock } from './types';
 import { grayTipOf, isAntiRecallInterceptTip } from './messageRow.shared';
@@ -353,6 +357,7 @@ export function messageGroups(
         !message.senderId ||
         message.senderId === '0' ||
         message.deletedKind ||
+        message.forwardSupplement?.sanitizationLevel === 'full' ||
         grayTipOf(message) ||
         standalone(message)
       )
@@ -360,13 +365,17 @@ export function messageGroups(
       const stamp = groupTime(message);
       if (stamp) {
         const sender = message.sender;
+        const protectedSupplement = isForwardSupplementSenderProtected(message);
         return {
           senderId: message.senderId,
-          senderUid: message.senderUid,
+          senderUid: protectedSupplement ? undefined : message.senderUid,
           // 组内仅首条显示身份。号码冲突、跨入群时间或来源改变时必须重新显示消息头。
           senderSnapshotId:
-            sender && /^[1-9]\d*$/.test(sender.identityValue) ? sender.identityValue : undefined,
+            !protectedSupplement && sender && /^[1-9]\d*$/.test(sender.identityValue)
+              ? sender.identityValue
+              : undefined,
           senderBotBadge:
+            !protectedSupplement &&
             sender &&
             (sender.kind === 'bot' ||
               sender.botProfileType !== undefined ||
@@ -381,11 +390,12 @@ export function messageGroups(
                 }).cacheKey || undefined
               : undefined,
           // 称呼未读回时先按身份分组，确认缺失后再使用当前称呼。
-          historicalSenderName:
-            message.historicalSenderName ??
-            (message.historicalSenderNamePending || message.optimistic || message.outgoingId
-              ? undefined
-              : null),
+          historicalSenderName: protectedSupplement
+            ? forwardSupplementSenderDisplayName(message) || null
+            : (message.historicalSenderName ??
+              (message.historicalSenderNamePending || message.optimistic || message.outgoingId
+                ? undefined
+                : null)),
           time: stamp.time,
           dayIndex: stamp.dayIndex,
           provisionalTime: Boolean(message.optimistic),

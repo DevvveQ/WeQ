@@ -27,9 +27,15 @@
 import { decodeElement } from '@weq/codec';
 import type { SendElement, SendForwardNodeInput } from '@weq/service';
 import {
+  normalizeBotMarkdownElements,
+  normalizeBotMarkdownEntries,
+  type BotMarkdownElementLike,
+} from '@weq/service/bot-markdown';
+import {
   chatFileForwardInput,
   type ChatFileForwardSource,
 } from '../../../../shared/chat_file_forward';
+import { markdownToForwardPlainText } from '../qqBotMarkdown';
 import {
   assignNodeSequences,
   createSeededRng,
@@ -654,6 +660,7 @@ export interface MfCardPreview {
  * `@weqbot/protocol` 的实现对齐，乐观卡片和同步回来的真卡片才不会看出差异。
  */
 function previewTextOfSegs(segs: MfSeg[]): string {
+  let fallbackOpaque = '';
   for (const seg of segs) {
     switch (seg.t) {
       case 'text':
@@ -671,7 +678,9 @@ function previewTextOfSegs(segs: MfSeg[]): string {
       case 'node':
         return '[聊天记录]';
       case 'markdown':
-        return '[Markdown]';
+        return seg.flashTransferInfo
+          ? '[Markdown]'
+          : markdownToForwardPlainText(seg.content, seg.summary).slice(0, 30);
       case 'ark':
       case 'xml':
         return '[卡片]';
@@ -681,12 +690,14 @@ function previewTextOfSegs(segs: MfSeg[]): string {
       case 'mface':
         return '[表情]';
       case 'opaque':
-        return opaqueLabel(seg.element);
+        if (seg.sendText?.trim()) return seg.sendText.trim().slice(0, 30);
+        if (!fallbackOpaque) fallbackOpaque = opaqueLabel(seg.element);
+        break;
       default:
         break;
     }
   }
-  return '';
+  return fallbackOpaque;
 }
 
 /**
@@ -960,6 +971,14 @@ export function segsToRenderElements(segs: MfSeg[]): MfElement[] {
 
 // ─────────────────────── 分段 → 协议发送元素（发送） ───────────────────────
 
+export interface SegToSendOptions {
+  /**
+   * 将非闪传的 Markdown 降级为可读纯文本，对齐官方 QQNT `RebuildAdelieElemsForForward`。
+   * 普通账号在转发链路里发送 `commonElem(serviceType=45)` 会被服务端静默拦截（回执 `seq = 0`）。
+   */
+  degradeMarkdownToText?: boolean;
+}
+
 /**
  * 把一个普通分段转成协议发送元素（媒体给本机绝对路径 `source`，发送时真实上传）。
  * 嵌套节点 / 空分段不应该走到这里。
@@ -968,6 +987,7 @@ export function segToSendElement(
   seg: MfSeg,
   kind?: 'c2c' | 'group',
   autoReply?: AutoReplyResult,
+  options?: SegToSendOptions,
 ): SendElement {
   switch (seg.t) {
     case 'text':
@@ -1050,6 +1070,12 @@ export function segToSendElement(
         ...(seg.subType ? { subType: seg.subType } : {}),
       };
     case 'markdown':
+      if (options?.degradeMarkdownToText && !seg.flashTransferInfo) {
+        return {
+          kind: 'text',
+          textContent: markdownToForwardPlainText(seg.content, seg.summary),
+        };
+      }
       return {
         kind: 'markdown',
         markdownContent: seg.content,
@@ -1128,7 +1154,9 @@ export function segsToSendElements(
   if (usable.some((seg) => seg.t === 'node')) {
     throw new Error('一个节点里不能把嵌套转发和普通内容混在一起');
   }
-  return usable.map((seg) => segToSendElement(seg, kind, replyOverrides?.get(seg.id)));
+  return usable.map((seg) =>
+    segToSendElement(seg, kind, replyOverrides?.get(seg.id), { degradeMarkdownToText: true }),
+  );
 }
 
 /**
@@ -1683,13 +1711,12 @@ function flashInfoOf(raw: unknown): MfMarkdownSeg['flashTransferInfo'] {
 
 function markdownSegOf(element: Record<string, unknown>): MfMarkdownSeg {
   const flashTransferInfo = flashInfoOf(element.flashTransferInfo);
+  const summary = str(element, 'markdownTextSummary');
   return {
     t: 'markdown',
     id: mfId('seg'),
-    content: str(element, 'markdownContent'),
-    ...(str(element, 'markdownTextSummary')
-      ? { summary: str(element, 'markdownTextSummary') }
-      : {}),
+    content: str(element, 'markdownContent49099') || str(element, 'markdownContent') || summary,
+    ...(summary ? { summary } : {}),
     ...(flashTransferInfo ? { flashTransferInfo } : {}),
   };
 }
@@ -1891,11 +1918,39 @@ export function codecElementToSeg(
  * 缓存文件的媒体」也能导成能画出真卡片的 opaque 段，而不是一段文本。
  */
 export function codecElementsToSegs(elements: unknown[], renderElements?: MfElement[]): MfSeg[] {
-  const segs: MfSeg[] = [];
+  const entries: { raw: Record<string, unknown>; rendered?: MfElement }[] = [];
   for (let i = 0; i < elements.length; i += 1) {
     const element = elements[i];
     if (!element || typeof element !== 'object') continue;
-    const seg = codecElementToSeg(element as Record<string, unknown>, renderElements?.[i]);
+    entries.push({ raw: element as Record<string, unknown>, rendered: renderElements?.[i] });
+  }
+  // 机器人 Markdown 消息在 40800 里往往带旧端回退 text 或流式分片；先与渲染层同口径归一，
+  // 避免同一条消息在预览和转发里重复出现两遍正文。
+  const normalized = normalizeBotMarkdownEntries(
+    entries,
+    (entry): BotMarkdownElementLike => ({
+      type: str(entry.raw, 'kind'),
+      data: entry.raw,
+    }),
+    (entry, next) => {
+      const mergedData =
+        next.data && typeof next.data === 'object' ? (next.data as Record<string, unknown>) : {};
+      return {
+        raw: { ...entry.raw, ...mergedData },
+        ...(entry.rendered
+          ? {
+              rendered: {
+                ...entry.rendered,
+                data: { ...(entry.rendered.data ?? {}), ...mergedData },
+              },
+            }
+          : {}),
+      };
+    },
+  );
+  const segs: MfSeg[] = [];
+  for (const entry of normalized.entries) {
+    const seg = codecElementToSeg(entry.raw, entry.rendered);
     if (seg && segHasContent(seg)) segs.push(seg);
   }
   return segs;
@@ -1904,7 +1959,10 @@ export function codecElementsToSegs(elements: unknown[], renderElements?: MfElem
 /** 渲染视图元素 → 分段（旧草稿迁移用；媒体取不到本机路径时退化为文本标签）。 */
 export function renderElementsToSegs(elements: MfElement[]): MfSeg[] {
   const segs: MfSeg[] = [];
-  for (const element of elements ?? []) {
+  const validElements = (elements ?? []).filter((el): el is MfElement =>
+    Boolean(el && typeof el === 'object'),
+  );
+  for (const element of normalizeBotMarkdownElements(validElements)) {
     const data = (element?.data ?? {}) as Record<string, unknown>;
     switch (element?.type) {
       case 'text':

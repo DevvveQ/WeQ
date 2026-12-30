@@ -360,3 +360,52 @@ it('快登异常设备期间下发的二维码直接展示（手机未登录该�
     delete accounts[0]!.hasA1Key;
   }
 });
+
+it('已在另一窗口打开的账号显示切换按钮，点击直接唤出对应窗口而不抢锁打开', async () => {
+  const focus = vi.fn().mockResolvedValue(true);
+  vi.stubGlobal('weq', {
+    accountInstances: {
+      list: vi.fn().mockResolvedValue([]),
+      open: vi.fn(),
+      focus,
+      newWindow: vi.fn(),
+    },
+  });
+  accounts[0]!.openState = 'window';
+  try {
+    await mount('existing');
+    expect(host.querySelector('.weq-open-state')?.textContent).toBe('已在另一个窗口打开');
+    await click('切换到该窗口');
+    expect(focus).toHaveBeenCalledWith({ uin: '10001', configId: '10001' });
+    expect(f.test).not.toHaveBeenCalled();
+    expect(f.open).not.toHaveBeenCalled();
+    expect(entered).not.toHaveBeenCalled();
+  } finally {
+    delete accounts[0]!.openState;
+  }
+});
+
+it('唤出返回 false 时（另一窗口刚关闭）自动回退为在本窗口正常打开', async () => {
+  const focus = vi.fn().mockResolvedValue(false);
+  vi.stubGlobal('weq', {
+    accountInstances: {
+      list: vi.fn().mockResolvedValue([]),
+      open: vi.fn(),
+      focus,
+      newWindow: vi.fn(),
+    },
+  });
+  accounts[0]!.openState = 'window';
+  try {
+    await mount('existing');
+    await click('切换到该窗口');
+    expect(focus).toHaveBeenCalledWith({ uin: '10001', configId: '10001' });
+    expect(f.test).toHaveBeenCalledWith({ uin: '10001', dbKey: accounts[0]!.dbKey });
+    expect(f.open).toHaveBeenCalledWith(
+      expect.objectContaining({ uin: '10001', dbKey: accounts[0]!.dbKey }),
+    );
+    expect(entered).toHaveBeenCalledWith('10001');
+  } finally {
+    delete accounts[0]!.openState;
+  }
+});

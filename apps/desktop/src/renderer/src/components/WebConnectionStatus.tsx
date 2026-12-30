@@ -25,6 +25,10 @@ function nativeConnectionState(): RemoteConnectionState | undefined {
   return state === 'connected' || state === 'network' || state === 'connection' ? state : undefined;
 }
 
+function nativeConnectionPinned(): boolean {
+  return window.weqRemoteConnection?.pinned === true;
+}
+
 export function WebConnectionStatus() {
   const banner = useNotificationPolicy((state) => state.events.connection.banner);
   const notificationToast = useToastApi();
@@ -32,6 +36,7 @@ export function WebConnectionStatus() {
   const queryClient = useQueryClient();
   const [visible, setVisible] = useState(false);
   const [nativeState, setNativeState] = useState(nativeConnectionState);
+  const [nativePinned, setNativePinned] = useState(nativeConnectionPinned);
   const [shellReady, setShellReady] = useState(() =>
     Boolean(window.weqRemoteShell?.connectionFailed),
   );
@@ -44,6 +49,7 @@ export function WebConnectionStatus() {
   useEffect(() => {
     const changed = () => {
       setNativeState(nativeConnectionState());
+      setNativePinned(nativeConnectionPinned());
       setShellReady(Boolean(window.weqRemoteShell?.connectionFailed));
       const recovery = window.weqRemoteConnection?.recovery;
       if (typeof recovery === 'number' && Number.isSafeInteger(recovery) && recovery >= 0)
@@ -64,7 +70,12 @@ export function WebConnectionStatus() {
     const toast = notificationToast;
     if (nativeState !== 'connected') {
       const title = nativeState === 'network' ? '手机网络已断开' : '与电脑的连接已中断';
-      const summary = nativeState === 'network' ? '网络恢复后会自动重连' : '正在重新连接电脑…';
+      const summary =
+        nativeState === 'network'
+          ? '网络恢复后会自动重连'
+          : nativePinned
+            ? '当前已固定地址，无法自动切换；请点「查看当前连接」切回自动选路或更换地址'
+            : '正在重新连接电脑…';
       if (warned.current) {
         if (warningToast.current !== undefined)
           toast.update(warningToast.current, { title, summary });
@@ -97,7 +108,7 @@ export function WebConnectionStatus() {
       });
     }
     previousNativeRecovery.current = nativeRecovery;
-  }, [nativeState, nativeRecovery, notificationToast]);
+  }, [nativeState, nativePinned, nativeRecovery, notificationToast]);
 
   useEffect(() => {
     if (shellReady && nativeState && status === 'reconnecting')

@@ -1,15 +1,19 @@
 .weq-clone-task-log {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   min-width: 0;
   margin-top: 16px;
   color: var(--weq-fg-primary);
 }
 .weq-clone-task-log h3 {
-  margin: 0 0 10px;
+  margin: 0;
   font-size: 14px;
   font-weight: 600;
   line-height: 1.5;
 }
 .weq-clone-task-log .weq-segmented {
+  align-self: flex-start;
   max-height: 160px;
   overflow-y: auto;
 }
@@ -18,7 +22,7 @@
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 8px;
-  margin: 10px 0;
+  margin: 0;
   color: var(--weq-fg-secondary);
   font-size: 12px;
   overflow-wrap: anywhere;

@@ -145,6 +145,7 @@ export const RESET_ENUM_VALUE_LABELS: Readonly<Record<string, Readonly<Record<st
   'message-content:showMessageSeq': MESSAGE_META_MODE_LABELS,
   'message-content:showMessageRoaming': MESSAGE_META_MODE_LABELS,
   'message-content:showMessageDevice': MESSAGE_META_MODE_LABELS,
+  'message-content:voiceTranscribeButtonMode': MESSAGE_META_MODE_LABELS,
   'message-send-font:defaultMessageFont': {
     plain: '普通字体',
     account: '账号使用的字体',

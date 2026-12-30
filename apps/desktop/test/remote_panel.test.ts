@@ -373,11 +373,12 @@ describe('电脑端远程连接面板', () => {
     expect(button('更换 Tailscale 网络')).toBeUndefined();
   });
 
-  it('校验并保存局域网端口，默认端口回显在输入框中', async () => {
+  it('校验并保存局域网端口，默认端口回显在输入框中，未修改或无效时禁用保存', async () => {
     const onLanPort = vi.fn(async () => true);
     await render({ ...base, lanPort: 8691 }, { onLanPort });
     const input = container.querySelector<HTMLInputElement>('[aria-label="局域网端口"]')!;
     expect(input.value).toBe('8691');
+    expect(button('保存').disabled).toBe(true);
     const setValue = (value: string) =>
       act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
@@ -386,17 +387,53 @@ describe('电脑端远程连接面板', () => {
         );
         input.dispatchEvent(new Event('input', { bubbles: true }));
       });
+    await setValue('08691');
+    expect(button('保存').disabled).toBe(true);
     await setValue('0');
+    expect(button('保存').disabled).toBe(true);
     await act(async () => button('保存').click());
     expect(onLanPort).not.toHaveBeenCalled();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('1–65535');
     await setValue('123456');
+    expect(button('保存').disabled).toBe(true);
     await act(async () => button('保存').click());
     expect(onLanPort).not.toHaveBeenCalled();
     await setValue('09691');
+    expect(button('保存').disabled).toBe(false);
     await act(async () => button('保存').click());
     expect(onLanPort).toHaveBeenCalledWith(9691);
     expect(input.value).toBe('9691');
+  });
+
+  it('运行中在主卡片展示当前局域网地址并支持一键复制，关闭时收起', async () => {
+    const write = vi.spyOn(window.navigator.clipboard, 'writeText').mockResolvedValue();
+    await render({
+      ...base,
+      network: {
+        state: 'online',
+        addresses: ['https://192.168.1.8:7691', 'https://10.0.0.5:7691'],
+      },
+    });
+    const copyPrimary = container.querySelector<HTMLButtonElement>(
+      '[aria-label="复制局域网地址 192.168.1.8:7691"]',
+    )!;
+    const copySecondary = container.querySelector<HTMLButtonElement>(
+      '[aria-label="复制局域网地址 10.0.0.5:7691"]',
+    )!;
+    expect(copyPrimary).not.toBeNull();
+    expect(copySecondary).not.toBeNull();
+    expect(container.textContent).toContain('刷新并探测');
+
+    await act(async () => copyPrimary.click());
+    expect(write).toHaveBeenCalledWith('192.168.1.8:7691');
+    expect(copyPrimary.textContent).toContain('已复制');
+
+    await render({
+      ...base,
+      enabled: false,
+      network: { state: 'offline', addresses: [] },
+    });
+    expect(container.querySelector('[aria-label^="复制局域网地址"]')).toBeNull();
   });
 
   it('未启用远程连接时也提供 WeQ Remote 客户端下载入口与扫码下载弹窗', async () => {

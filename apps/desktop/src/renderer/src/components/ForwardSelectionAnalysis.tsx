@@ -5,6 +5,8 @@ import { BarChart3, X } from 'lucide-react';
 import {
   forwardSenderKey,
   forwardSenderName,
+  forwardSenderRealUin,
+  isFullSanitizedForwardRecord,
   type ForwardEntry,
 } from '../lib/forwardRecordActions';
 import { Modal } from './Dialog';
@@ -20,22 +22,27 @@ const MEDIA_LABELS: Record<string, string> = {
   mface: '商城表情',
 };
 
-function summarize(entries: readonly ForwardEntry[]) {
+export function summarizeForwardSelection(entries: readonly ForwardEntry[]) {
   const people = new Map<string, { name: string; uin: string; count: number }>();
   const hours: Record<number, number> = {};
   const media = new Map<string, number>();
   let first = Infinity;
   let last = 0;
   let undated = 0;
+  let anonymousCount = 0;
   for (const entry of entries) {
-    const key = forwardSenderKey(entry);
-    const person = people.get(key) ?? {
-      name: forwardSenderName(entry.record),
-      uin: entry.record.senderUin || '',
-      count: 0,
-    };
-    person.count++;
-    people.set(key, person);
+    if (isFullSanitizedForwardRecord(entry.record)) {
+      anonymousCount++;
+    } else {
+      const key = forwardSenderKey(entry);
+      const person = people.get(key) ?? {
+        name: forwardSenderName(entry.record),
+        uin: forwardSenderRealUin(entry.record) ?? '',
+        count: 0,
+      };
+      person.count++;
+      people.set(key, person);
+    }
     if (entry.sendTimeMs > 0) {
       first = Math.min(first, entry.sendTimeMs);
       last = Math.max(last, entry.sendTimeMs);
@@ -49,6 +56,7 @@ function summarize(entries: readonly ForwardEntry[]) {
   }
   return {
     people: [...people].sort((a, b) => b[1].count - a[1].count),
+    anonymousCount,
     hours,
     media,
     first,
@@ -65,7 +73,7 @@ export function ForwardSelectionAnalysis({
   onClose: () => void;
 }) {
   const titleId = useId();
-  const report = useMemo(() => summarize(entries), [entries]);
+  const report = useMemo(() => summarizeForwardSelection(entries), [entries]);
   return (
     <Modal onClose={onClose} labelledBy={titleId} width={600} className="weq-forward-analysis">
       <header className="weq-forward-analysis-head">
@@ -86,11 +94,26 @@ export function ForwardSelectionAnalysis({
           <strong>
             <NumericText>{entries.length}</NumericText>
           </strong>{' '}
-          条消息，
-          <strong>
-            <NumericText>{report.people.length}</NumericText>
-          </strong>{' '}
-          位发送者
+          条消息
+          {report.people.length > 0 ? (
+            <>
+              ，
+              <strong>
+                <NumericText>{report.people.length}</NumericText>
+              </strong>{' '}
+              位{report.anonymousCount > 0 ? '可区分' : ''}发送者
+            </>
+          ) : report.anonymousCount > 0 ? (
+            '（发送者已脱敏，无法区分发言人）'
+          ) : (
+            <>
+              ，
+              <strong>
+                <NumericText>0</NumericText>
+              </strong>{' '}
+              位发送者
+            </>
+          )}
         </p>
         {report.last > 0 ? (
           <p>
@@ -109,19 +132,30 @@ export function ForwardSelectionAnalysis({
         ) : null}
         <section>
           <h3>发言排行</h3>
-          <ul className="weq-forward-analysis-rank">
-            {report.people.map(([key, person]) => (
-              <li key={key}>
-                <span>
-                  {person.name}
-                  {/^[1-9]\d*$/.test(person.uin) && person.uin !== person.name ? (
-                    <small>{person.uin}</small>
-                  ) : null}
-                </span>
-                <strong>{person.count} 条</strong>
-              </li>
-            ))}
-          </ul>
+          {report.people.length > 0 ? (
+            <ul className="weq-forward-analysis-rank">
+              {report.people.map(([key, person]) => (
+                <li key={key}>
+                  <span>
+                    {person.name}
+                    {/^[1-9]\d*$/.test(person.uin) && person.uin !== person.name ? (
+                      <small>{person.uin}</small>
+                    ) : null}
+                  </span>
+                  <strong>{person.count} 条</strong>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {report.anonymousCount > 0 ? (
+            <p className="weq-forward-analysis-anonymous">
+              <NumericText>
+                {report.people.length > 0
+                  ? `另有 ${report.anonymousCount} 条发送者已脱敏消息，无法区分发言人`
+                  : `${report.anonymousCount} 条发送者已脱敏消息，无法区分发言人`}
+              </NumericText>
+            </p>
+          ) : null}
         </section>
         {report.last > 0 ? (
           <section aria-label="北京时间发言时段">

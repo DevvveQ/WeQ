@@ -374,7 +374,7 @@ function scopeOf(args: unknown[]) {
     .digest('hex');
 }
 
-/** 同构资料流统一归一名；历史旧库读取时通过回退列表无缝兼容。 */
+/** 同构资料流统一归一名；读取历史旧库时通过回退列表保持兼容。 */
 const HISTORY_CATEGORY_MAP: Readonly<Record<string, string>> = {
   fetchOnlineMembers: 'members',
   getProfile: 'profile',

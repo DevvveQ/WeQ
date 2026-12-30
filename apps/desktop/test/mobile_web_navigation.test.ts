@@ -746,3 +746,31 @@ it('外部导航更新根页面，进入详情后关闭详情仍回到更多且�
   );
   expect(host.querySelector('[aria-label="更多功能"]')).not.toBeNull();
 });
+
+it('竖屏顶栏将省流量、状态警告与受限入口统一收进搜索左侧的状态组', async () => {
+  await act(async () =>
+    root.render(
+      createElement(MobileWebNavigation, {
+        ...props,
+        statusIndicators: createElement(
+          'button',
+          {
+            type: 'button',
+            className: 'weq-set-status-badge weq-title-status-indicator',
+            'data-tone': 'warning',
+          },
+          'API 待配置',
+        ),
+      }),
+    ),
+  );
+  const header = host.querySelector('.weq-mobile-header')!;
+  const statusGroup = header.querySelector('.weq-mobile-header-status-group')!;
+  const search = header.querySelector('.weq-titlebar-search')!;
+  expect(statusGroup).not.toBeNull();
+  expect(statusGroup.querySelector('.weq-data-saver-entry')).not.toBeNull();
+  expect(statusGroup.querySelector('.weq-title-status-indicator')?.textContent).toBe('API 待配置');
+  expect(
+    statusGroup.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});

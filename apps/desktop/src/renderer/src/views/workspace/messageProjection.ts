@@ -57,6 +57,8 @@ export function toMessageWire(w: ChatMsgWire): MessageWire {
     setEmojiList: w.setEmojiList,
     deletedKind: w.deletedKind,
     recall: w.recall,
+    ...(w.forwardSupplement ? { forwardSupplement: w.forwardSupplement } : {}),
+    ...(w.senderName ? { senderName: w.senderName } : {}),
     decoration: w.decoration
       ? { ...w.decoration, cachedBubble: messageBubble(w.decoration.bubbleId) }
       : undefined,
@@ -303,6 +305,8 @@ export function messageToTemplate(
     // Recall marker + resolved reviser name, carried to the bubble's 撤回 tag.
     recall: message.recall,
     recallRevokerName,
+    ...(message.forwardSupplement ? { forwardSupplement: message.forwardSupplement } : {}),
+    ...(message.senderName ? { senderName: message.senderName } : {}),
     msgId: message.msgId,
     // Per-conversation sequence, carried through so chatPane can spot the gaps
     // where messages QQ never synced locally would have been.

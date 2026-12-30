@@ -428,6 +428,10 @@ export type Message = {
   deletedKind?: 'weq' | 'qq';
   recall?: RecallInfo;
   recallRevokerName?: string;
+  /** 来自 WeQ 自有辅助库合并转发手动补全层的只读投影标记（零污染 QQ 原库）。 */
+  forwardSupplement?: import('@weq/service').ForwardSupplementMeta;
+  /** 补全消息（脱敏/外源快照）无法查本地资料时的回退展示名。 */
+  senderName?: string;
   /** 尚未取得持久身份的生成片段，只显示，不进入导出或多选。 */
   generatedPending?: boolean;
   /** 原始消息 ID；展示 ID 可能带漫游来源前缀，用于可靠身份对账。 */

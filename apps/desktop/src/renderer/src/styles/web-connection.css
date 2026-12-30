@@ -1,7 +1,7 @@
 .weq-web-connection {
   position: fixed;
   z-index: 1000;
-  top: calc(env(safe-area-inset-top, 0px) + 8px);
+  top: calc(var(--weq-safe-top, env(safe-area-inset-top, 0px)) + 8px);
   left: 50%;
   display: flex;
   width: max-content;

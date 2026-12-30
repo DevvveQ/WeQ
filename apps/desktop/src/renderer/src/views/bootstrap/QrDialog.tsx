@@ -5,7 +5,8 @@
  */
 
 import type { ReactElement } from 'react';
-import { Loader2, X } from 'lucide-react';
+import { X } from 'lucide-react';
+import { LoadingSpinner } from '../../components/LoadingIndicator';
 import { Modal } from '../../components/Dialog';
 import { QqAvatar } from '../../components/QqAvatar';
 import { QrImage } from '../../components/QrImage';
@@ -78,11 +79,11 @@ export function QrDialog({
             ) : qrUrl ? (
               <QrImage url={qrUrl} size={154} />
             ) : (
-              <Loader2
-                className="weq-qr-spinner animate-spin"
-                size={28}
+              <LoadingSpinner
+                size="lg"
                 strokeWidth={1.7}
-                aria-label="正在获取二维码"
+                className="weq-qr-spinner"
+                ariaLabel="正在获取二维码"
               />
             )}
           </div>

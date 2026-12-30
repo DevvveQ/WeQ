@@ -22,7 +22,11 @@ import {
   type AccountServices,
 } from './context/app_context';
 import { onAccountClosing } from './context/account_runtime';
-import { getClientBuildOverrideStore } from './message_device_sources';
+import {
+  getClientBuildOverrideStore,
+  matchesDeviceSourceIdentity,
+  type StoredDeviceSourceEntry,
+} from './message_device_sources';
 import { getQqClientBuildCatalogCached } from './qq_client_builds';
 import {
   PersonHistoryStore,
@@ -180,7 +184,7 @@ function historyStorePath(services: AccountServices) {
     .update(
       JSON.stringify([
         // 索引存有计算后的平台、形态、渠道和版本。规则或表结构更换时按需重建，避免复用旧判断。
-        'device-evidence-v13',
+        'device-evidence-v14',
         session.context.uin,
         services.accountConfig.getRecord()?.configId,
         session.msgDbPath,
@@ -308,17 +312,35 @@ function observations(services: AccountServices, rows: PersonHistoryRow[]) {
   const matches = new Map<string, ReturnType<typeof resolveDeviceSourcePresentation>>();
   for (const [conv, list] of conversations) {
     const kind = list[0]!.kind;
-    const live = services.deviceSources.lookupBatch(
-      kind,
-      conv,
-      list.map((r) => r.seq),
-    );
+    const seqs = list.map((r) => r.seq);
+    const entries: Map<string, StoredDeviceSourceEntry> =
+      typeof services.deviceSources.lookupBatchEntries === 'function'
+        ? services.deviceSources.lookupBatchEntries(kind, conv, seqs)
+        : new Map(
+            Array.from(services.deviceSources.lookupBatch(kind, conv, seqs), ([seq, source]) => [
+              seq,
+              { source, ...(source.sentFromWeq ? { isSelf: true } : {}) },
+            ]),
+          );
+    const liveForRow = (row: PersonHistoryRow): MessageDeviceSourceWire | undefined => {
+      const entry = entries.get(row.seq);
+      if (!entry) return undefined;
+      return matchesDeviceSourceIdentity(kind, entry, {
+        msgRandom: row.msgRandom,
+        clientSeq: kind === 'c2c' ? row.clientSeq : undefined,
+        sendType: row.sendType,
+        isSelf: row.isSelf,
+        msgType: row.msgType,
+      })
+        ? entry.source
+        : undefined;
+    };
     const privatePeer = kind === 'c2c' && !list[0]!.isSelf;
     const eligible = new Map<string, SequenceSample>();
     if (privatePeer) {
       list.sort((a, b) => Number(a.seq) - Number(b.seq));
       for (const row of list) {
-        const sample = privateSequenceSample(row, live.get(row.seq), (source, cluster) =>
+        const sample = privateSequenceSample(row, liveForRow(row), (source, cluster) =>
           resolveDeviceSourcePresentation(source, catalog, overrides, cluster),
         );
         if (sample) eligible.set(row.msgId, sample);
@@ -327,7 +349,7 @@ function observations(services: AccountServices, rows: PersonHistoryRow[]) {
     const samples = [...eligible.values()];
     let index = 0;
     for (const r of list) {
-      let source: MessageDeviceSourceWire | undefined = live.get(r.seq);
+      let source: MessageDeviceSourceWire | undefined = liveForRow(r);
       const sample = eligible.get(r.msgId);
       if (sample) {
         const hint = !source?.fromInstId ? neighborPlatform(samples, index) : undefined;

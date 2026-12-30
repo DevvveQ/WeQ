@@ -176,10 +176,11 @@ import {
   Smile,
   Type,
   Sparkles,
+  Square,
   X,
 } from 'lucide-react';
 import { AiOutlineRedEnvelope } from '../../lib/reactIcons';
-import { dressUrl, collectionImageUrl, resourceUrl } from '../../lib/resourceUrl';
+import { dressUrl, collectionImageUrl } from '../../lib/resourceUrl';
 import { isSelfIdentity, selfIdentityValues } from '../../lib/selfIdentity';
 import { groupMemberEditing } from '../../lib/groupMemberEditing';
 import { groupPermission, recallPermission } from '@weq/service/qq-permissions';
@@ -196,7 +197,7 @@ import {
 import { MessageBatchActionDialog } from '../../components/MessageBatchActionDialog';
 import { confirmMessageDeletion } from '../../components/confirmMessageDeletion';
 import { deletionIdentity, hiddenDeletionLookup } from '../../lib/messageDeletion';
-import { useThemeStore } from '../../state/theme';
+import { WeqEmptyWatermark } from '../../components/WeqBrandMark';
 import {
   Fragment,
   useCallback,
@@ -210,7 +211,13 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { flushSync } from 'react-dom';
-import { ReplyJumpContext } from '../../state/messageContext';
+import {
+  CallActionContext,
+  LocationShareEntryContext,
+  ReplyJumpContext,
+  type LocationShareEntryAction,
+  type StartCallAction,
+} from '../../state/messageContext';
 import { ImportantMessagesPanel } from '../../components/ImportantMessages';
 import { ChatMediaGallery } from '../../components/ChatMediaGallery';
 import { openMediaPreview } from '../../components/mediaPreviewStore.shared';
@@ -799,6 +806,11 @@ export type ChatPaneProps = {
    * 末尾，气泡状态条旁给一枚一次点击的「移除」按钮（不影响对方是否收到）。
    */
   onDismissUnsentMessage?: (message: Message) => void;
+  /** 从 WeQ 独立补全层移除单条合并转发补全消息（零修改 QQ 原库）。 */
+  onRemoveForwardSupplement?: (
+    message: Message,
+    conversation: Conversation,
+  ) => void | Promise<void>;
   onStartOutgoingMessage?: (message: Message) => void;
   onCancelOutgoingMessage?: (message: Message) => void;
   onOpenGroupAlbums?: (conversation: Extract<Conversation, { type: 'group' }>) => void;
@@ -1064,6 +1076,7 @@ function ChatPaneContent({
   onMessageRecordEdited,
   onDeleteMessage,
   onDismissUnsentMessage,
+  onRemoveForwardSupplement,
   onStartOutgoingMessage,
   onCancelOutgoingMessage,
   onOpenGroupAlbums,
@@ -1159,8 +1172,6 @@ function ChatPaneContent({
     'sendTuwenArk',
     typeof window !== 'undefined' ? window.electron?.process.platform : undefined,
   );
-  // 空态占位图按深浅色切换(im_1.png / im_2.jpg),订阅主题以即时跟随。
-  const theme = useThemeStore((s) => s.resolved);
   const mediaSave = useMediaSave();
   // 复用 replyJump 的跳转能力（含翻页/重建窗口），供群精华消息跳转使用。
   const parentJumpToSeq = useContext(ReplyJumpContext);
@@ -1503,8 +1514,15 @@ function ChatPaneContent({
   const [locationMenu, setLocationMenu] = useState<{ x: number; y: number } | null>(null);
   // 「发送位置」面板：搜 / 点地图 / 填地址，发一张静态位置卡片。
   const [locationCardOpen, setLocationCardOpen] = useState(false);
-  // 共享期间由面板管理上报、查询与退出。
+  // 共享期间由面板管理上报、查询与退出；`locationShareOpen` 仅控制浮层展开/收起，
+  // 进行中的共享在收起浮层后继续保持心跳，由顶部状态条提供展开与显式停止入口。
   const [locationShareOpen, setLocationShareOpen] = useState(false);
+  const [locationShareEntryMode, setLocationShareEntryMode] = useState<'open' | 'join'>('open');
+  const [locationShareLive, setLocationShareLive] = useState<{
+    active: boolean;
+    memberCount: number;
+  }>({ active: false, memberCount: 0 });
+  const [shareInvitationDismissedTs, setShareInvitationDismissedTs] = useState<number | null>(null);
 
   // 图片内联进正文；文件和视频在托盘中排队，提交时各自交给现有发送队列。
   const [mediaAttachments, setMediaAttachments] = useState<ComposerAttachment[]>([]);
@@ -2091,6 +2109,8 @@ function ChatPaneContent({
   const flashFilesRef = useRef<HTMLInputElement | null>(null);
   const flashFolderRef = useRef<HTMLInputElement | null>(null);
   const locationSharePanelRef = useRef<HTMLDivElement | null>(null);
+  const locationShareBannerRef = useRef<HTMLDivElement | null>(null);
+  const locationShareStopRef = useRef<(() => void) | null>(null);
   const locationCardPanelRef = useRef<HTMLDivElement | null>(null);
   /** 桌面端与手机端共用的位置按钮，点外关闭时排除自身。 */
   const locationMenuButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -2787,6 +2807,7 @@ function ChatPaneContent({
   const rowSwipeReply = useStableCallback(startQuote);
   const rowContext = useStableCallback(openMessageMenu);
   const rowOpenDeviceDetails = useStableCallback((message: Message) => {
+    if (message.forwardSupplement) return;
     openMessageDetails(
       {
         message,
@@ -2819,6 +2840,10 @@ function ChatPaneContent({
   const rowAction = useStableCallback(onMessageAction);
   const rowReedit = useStableCallback(reeditMessage);
   const rowDismiss = useStableCallback(onDismissUnsentMessage);
+  const rowRemoveForwardSupplement = useStableCallback((message: Message) => {
+    if (!conversation || !onRemoveForwardSupplement) return;
+    return onRemoveForwardSupplement(message, conversation);
+  });
   const rowStart = useStableCallback(onStartOutgoingMessage);
   const rowCancel = useStableCallback(onCancelOutgoingMessage);
   const rowToggle = useStableCallback(toggleSelectMessage);
@@ -3348,6 +3373,8 @@ function ChatPaneContent({
     setLocationMenu(null);
     setLocationCardOpen(false);
     setLocationShareOpen(false);
+    setLocationShareLive({ active: false, memberCount: 0 });
+    setShareInvitationDismissedTs(null);
     setSendButtonMenu(null);
     setContextMenu(null);
     setMentionMenu(null);
@@ -3795,7 +3822,14 @@ function ChatPaneContent({
     };
   }, [tabActive, locationCardOpen, isLocationTrigger]);
 
-  // 位置共享面板：点外面 / Esc 关闭。模态（灯箱等）开着时不抢 Esc。
+  // 账号或位置共享目标变化（含变成临时会话）时清空进行中标记，避免残留旧状态条。
+  useEffect(() => {
+    setLocationShareOpen(false);
+    setLocationShareLive({ active: false, memberCount: 0 });
+    setShareInvitationDismissedTs(null);
+  }, [locationConfigId, user.identityValue, shareScene, sharePeer]);
+
+  // 位置共享面板：点外面 / Esc 仅收起浮层（共享进行中保持心跳不退房）。模态开着时不抢 Esc。
   useLayoutEffect(() => {
     if (!tabActive || !locationShareOpen) {
       return;
@@ -3806,7 +3840,12 @@ function ChatPaneContent({
       if (!(target instanceof Node)) {
         return;
       }
-      if (locationSharePanelRef.current?.contains(target) || isLocationTrigger(target)) {
+      if (
+        locationSharePanelRef.current?.contains(target) ||
+        locationShareBannerRef.current?.contains(target) ||
+        isLocationTrigger(target) ||
+        (target instanceof Element && Boolean(target.closest('[data-share-location-entry]')))
+      ) {
         return;
       }
       setLocationShareOpen(false);
@@ -4372,6 +4411,7 @@ function ChatPaneContent({
 
   function messageReactionBlockedReason(message: Message, includeBusy = false): string | null {
     if (grayTipOf(message)) return '系统消息不支持贴表情';
+    if (message.forwardSupplement) return '合并转发补全消息不支持贴表情';
     if (conversation?.type !== 'group') return '只有群消息支持贴表情';
     if (includeBusy && (reactionRequestPending.current || reactionFeedback.pending))
       return '正在处理表情回应';
@@ -4542,7 +4582,7 @@ function ChatPaneContent({
     reason: string | null;
     warning?: string;
   } {
-    if (!conversation || grayTipOf(message)) {
+    if (!conversation || grayTipOf(message) || message.forwardSupplement) {
       return { show: false, reason: null };
     }
     const mine = isSelfIdentity(new Set(selfIdentityValues(user)), message.senderId);
@@ -7636,12 +7676,22 @@ function ChatPaneContent({
   /**
    * 位置共享面板：和其余面板互斥。
    *
-   * 面板内部自己管心跳（打开才开始上报，关掉/切会话即停）—— 这里只负责显隐，
-   * 不把「是否在共享」提到 chatPane 层，避免关面板后还在后台偷偷上报位置。
+   * `locationShareOpen` 仅控制浮层展开/收起；共享进行中收起浮层会保持心跳不退房，
+   * 明确点击停止或切会话/切账号才真正卸载并发送 op=3。
    */
-  function openLocationSharePanel() {
+  function openLocationSharePanel(mode: 'open' | 'join' = 'open') {
     setLocationMenu(null);
-    if (!locationShareTarget) return;
+    if (!locationShareTarget || !composerVisible) return;
+    if (selectionMode) {
+      exitSelection();
+    }
+    if (composerCollapsed && !isMobileWebComposer()) {
+      setComposerCollapsed(false);
+      saveComposerCollapsed(false);
+    }
+    if (mobileComposerExpanded) {
+      closeMobileComposerExpanded();
+    }
     setContextMenu(null);
     setFontOpen(false);
     setEmojiOpen(false);
@@ -7651,6 +7701,7 @@ function ChatPaneContent({
     setRedPacketOpen(false);
     setFlashSelection(null);
     setLocationCardOpen(false);
+    setLocationShareEntryMode(mode);
     setLocationShareOpen(true);
   }
 
@@ -7661,6 +7712,7 @@ function ChatPaneContent({
     setMobileComposerExpanded(false);
     setFontOpen(false);
     setEmojiOpen(false);
+    setRedPacketOpen(false);
 
     window.requestAnimationFrame(() => {
       const compactEditor = composerEditorRef.current;
@@ -7691,8 +7743,18 @@ function ChatPaneContent({
     saveComposerCollapsed(next);
     if (next) {
       setEmojiOpen(false);
+      setFontOpen(false);
       setToolsOpen(false);
+      setArkOpen(false);
+      setTuwenOpen(false);
+      setRedPacketOpen(false);
+      setLocationMenu(null);
+      setLocationCardOpen(false);
+      setLocationShareOpen(false);
+      setComposerMenu(null);
+      setSendButtonMenu(null);
       setMentionMenu(null);
+      setSlashMenu(null);
     }
   }
 
@@ -7752,6 +7814,7 @@ function ChatPaneContent({
   }
 
   function openMessageDetails(selection: MessageDetailsSelection, initialTab?: MessageDetailsTab) {
+    if (selection.message.forwardSupplement) return;
     const binding = accountBinding() ?? recallBinding;
     const target =
       binding?.expectedAccountUin === user.identityValue
@@ -7793,6 +7856,72 @@ function ChatPaneContent({
     ...defaultConversationPreference,
     ...preference,
   };
+  const startCallRef = useRef(startCall);
+  startCallRef.current = startCall;
+  const canStartCallFromTimeline = Boolean(
+    (conversation?.type === 'direct' || conversation?.type === 'group') &&
+      onStartCall &&
+      !selectionMode &&
+      !readOnly &&
+      !restrictedSource &&
+      !dataLine &&
+      !currentPreference.blocked,
+  );
+  const openLocationSharePanelRef = useRef(openLocationSharePanel);
+  openLocationSharePanelRef.current = openLocationSharePanel;
+  const locationShareMembers = useMemo(() => {
+    if (!conversation) return undefined;
+    if (conversation.type === 'group') return conversation.members;
+    if (conversation.type === 'direct') {
+      const peer = conversation.otherUser;
+      const peerUin = /^\d+$/.test(peer.identityValue)
+        ? peer.identityValue
+        : (locationShareTarget?.targetId ?? peer.identityValue);
+      return [
+        {
+          id: peer.id,
+          identityValue: peerUin,
+          displayName: displayUserName(peer) || chatHeaderTitle(conversation),
+          avatarUrl: peer.avatarUrl ?? null,
+        },
+      ];
+    }
+    return undefined;
+  }, [conversation, locationShareTarget?.targetId]);
+  const shareOperatorName = useMemo(() => {
+    if (!shareEvent) return '';
+    const hit = locationShareMembers?.find(
+      (m) => Number(m.identityValue) === shareEvent.operatorUin,
+    );
+    return hit?.displayName || String(shareEvent.operatorUin);
+  }, [shareEvent, locationShareMembers]);
+  const locationShareEntryAction = useMemo<LocationShareEntryAction | null>(() => {
+    if (restrictedSource || selectionMode) return null;
+    const disabledReason =
+      locationShareBlocked ??
+      (readOnly || !composerVisible
+        ? '只读模式暂不支持加入位置共享'
+        : currentPreference.blocked
+          ? '当前会话已屏蔽'
+          : null);
+    return {
+      open: (options) => openLocationSharePanelRef.current(options?.mode ?? 'join'),
+      active: locationShareLive.active,
+      disabledReason,
+    };
+  }, [
+    restrictedSource,
+    selectionMode,
+    locationShareBlocked,
+    readOnly,
+    composerVisible,
+    currentPreference.blocked,
+    locationShareLive.active,
+  ]);
+  const timelineCallAction = useMemo<StartCallAction | null>(
+    () => (canStartCallFromTimeline ? (media) => startCallRef.current(media) : null),
+    [canStartCallFromTimeline],
+  );
   const actionGateReason = !sendAvailable
     ? sendBlockedReason || '在线能力受限，无法发送消息'
     : currentPreference.blocked
@@ -7900,6 +8029,7 @@ function ChatPaneContent({
   const timelineReactionBlockedReason = useCallback(
     (message: Message): string | null => {
       if (grayTipOf(message)) return '系统消息不支持贴表情';
+      if (message.forwardSupplement) return '合并转发补全消息不支持贴表情';
       if (conversation?.type !== 'group') return '只有群消息支持贴表情';
       return (
         outgoingActionBlockReason(message) ??
@@ -8216,6 +8346,9 @@ function ChatPaneContent({
                         onAction={rowAction}
                         onReedit={!readOnly && composerVisible ? rowReedit : undefined}
                         onDismissUnsent={rowDismiss}
+                        onRemoveForwardSupplement={
+                          onRemoveForwardSupplement ? rowRemoveForwardSupplement : undefined
+                        }
                         onStartOutgoing={
                           !sendAvailable || currentPreference.blocked ? undefined : rowStart
                         }
@@ -8459,6 +8592,8 @@ function ChatPaneContent({
     visibleUnreadBoundaryId,
     visualSelectedIds,
     waitingForEntry,
+    rowRemoveForwardSupplement,
+    onRemoveForwardSupplement,
   ]);
 
   const singleComposerTray: 'emoji' | 'font' | 'plus' | 'voice' | 'element' | null =
@@ -8533,12 +8668,7 @@ function ChatPaneContent({
   if (!conversation) {
     return (
       <section className={cn('chat-empty')}>
-        <img
-          className={cn('chat-empty-logo')}
-          src={resourceUrl('img', theme === 'dark' ? 'im_2.jpg' : 'im_1.png')}
-          alt=""
-          draggable={false}
-        />
+        <WeqEmptyWatermark className={cn('chat-empty-logo')} />
       </section>
     );
   }
@@ -8731,8 +8861,38 @@ function ChatPaneContent({
     !selectionMode && !voicePanelActive && !flashOpen && !elementModeActive && hasSendableContent;
   // 红包面板：群聊 / 私聊都能发，浮层形态（不占正文那一行）。
   const redPacketPanelActive = redPacketOpen && !mobileComposerExpanded;
-  const locationSharePanelActive = locationShareOpen && tabActive && !mobileComposerExpanded;
+  const locationSharePanelActive =
+    locationShareOpen &&
+    tabActive &&
+    composerVisible &&
+    !mobileComposerExpanded &&
+    !selectionMode &&
+    !composerCollapsed;
+  const locationShareMounted =
+    Boolean(locationShareTarget) &&
+    composerVisible &&
+    (locationSharePanelActive || locationShareLive.active);
   const locationShareSelfUin = Number(user.identityValue);
+  const locationShareBannerMode: 'active' | 'invitation' | null =
+    !restrictedSource && composerVisible && locationShareTarget
+      ? locationShareLive.active
+        ? 'active'
+        : shareInvitation && shareEvent && shareInvitationDismissedTs !== shareEvent.timestampMs
+          ? 'invitation'
+          : null
+      : null;
+  // 任一从输入框上沿弹出的桌面浮层打开时，抬升 `.composer` 的层叠层级并隐藏收起把手，
+  // 避免把手（z-index: 9）或消息区浮标（7~11）穿透到浮层上方。
+  const composerOverlayOpen =
+    !mobileComposerExpanded &&
+    (emojiOpen ||
+      (composerFontAvailable && fontOpen) ||
+      arkOpen ||
+      tuwenOpen ||
+      redPacketPanelActive ||
+      locationCardOpen ||
+      (locationSharePanelActive && Boolean(locationShareTarget)) ||
+      Boolean(mentionMenu));
   const mediaSendDisabled = Boolean(sendGateReason);
   const composerActionContext: ComposerActionContext = {
     conversation,
@@ -8747,6 +8907,7 @@ function ChatPaneContent({
       setRedPacketOpen(false);
       setLocationMenu(null);
       setLocationCardOpen(false);
+      setLocationShareOpen(false);
     },
   };
   // 引用和附件至少留下同样的一行正文，替换正文的面板则有独立的最小高度。
@@ -9014,6 +9175,7 @@ function ChatPaneContent({
       ref={setChatPaneNode}
       className={cn(
         'chat-pane',
+        locationShareBannerMode !== null && 'has-lbs-banner',
         messageHistoryActive && 'with-message-history',
         !composerVisible && !selectionMode && 'without-composer',
         hasComposerExtensions && !selectionMode && 'has-composer-extensions',
@@ -9108,7 +9270,7 @@ function ChatPaneContent({
           runForceClick(event.nativeEvent, 'message', (target) => {
             if (selectionMode) return false;
             const message = visibleMessages.find(({ id }) => id === row.dataset.messageId);
-            if (!message) return false;
+            if (!message || message.forwardSupplement) return false;
             openMessageDetails({
               message,
               cardElements: messageCardElements({
@@ -9488,9 +9650,100 @@ function ChatPaneContent({
             : undefined
         }
       >
-        {chatTimelineElement}
+        <LocationShareEntryContext.Provider value={locationShareEntryAction}>
+          <CallActionContext.Provider value={timelineCallAction}>
+            {chatTimelineElement}
+          </CallActionContext.Provider>
+        </LocationShareEntryContext.Provider>
         {messageImage.portal}
       </IntentSenseProvider>
+      {locationShareBannerMode !== null ? (
+        <div
+          ref={locationShareBannerRef}
+          className={cn(
+            'lbs-chat-banner',
+            locationShareBannerMode === 'active' ? 'is-active' : 'is-invitation',
+          )}
+          role="status"
+          aria-live="polite"
+        >
+          <span className={cn('lbs-chat-banner-dot')} aria-hidden />
+          <button
+            type="button"
+            className={cn('lbs-chat-banner-main')}
+            onClick={() => {
+              if (locationShareBannerMode === 'active') {
+                if (locationSharePanelActive) {
+                  setLocationShareOpen(false);
+                } else {
+                  openLocationSharePanel('open');
+                }
+              } else {
+                openLocationSharePanel('join');
+              }
+            }}
+          >
+            <Radio size={14} strokeWidth={2.2} />
+            <span className={cn('lbs-chat-banner-text')}>
+              {locationShareBannerMode === 'active'
+                ? `正在共享位置${locationShareLive.memberCount > 0 ? ` · ${locationShareLive.memberCount} 人` : ''}`
+                : `${shareOperatorName} 正在共享位置${
+                    shareEvent?.memberCount && shareEvent.memberCount > 0
+                      ? ` · ${shareEvent.memberCount} 人`
+                      : ''
+                  }`}
+            </span>
+          </button>
+          <div className={cn('lbs-chat-banner-actions')}>
+            {locationShareBannerMode === 'active' ? (
+              <>
+                <button
+                  type="button"
+                  className={cn('lbs-chat-banner-btn', 'is-primary')}
+                  onClick={() => {
+                    if (locationSharePanelActive) {
+                      setLocationShareOpen(false);
+                    } else {
+                      openLocationSharePanel('open');
+                    }
+                  }}
+                >
+                  {locationSharePanelActive ? '收起浮层' : '展开地图'}
+                </button>
+                <button
+                  type="button"
+                  className={cn('lbs-chat-banner-btn', 'is-danger')}
+                  onClick={() => locationShareStopRef.current?.()}
+                >
+                  <Square size={10} strokeWidth={2.6} />
+                  停止
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className={cn('lbs-chat-banner-btn', 'is-primary')}
+                  onClick={() => openLocationSharePanel('join')}
+                >
+                  加入查看
+                </button>
+                {shareEvent ? (
+                  <button
+                    type="button"
+                    className={cn('lbs-chat-banner-dismiss')}
+                    title="暂时收起提示"
+                    aria-label="暂时收起位置共享提示"
+                    onClick={() => setShareInvitationDismissedTs(shareEvent.timestampMs)}
+                  >
+                    <X size={13} strokeWidth={2.2} />
+                  </button>
+                ) : null}
+              </>
+            )}
+          </div>
+        </div>
+      ) : null}
       {loadingOlder ? (
         <div className="weq-conversation-loading is-older" role="status">
           加载更早消息…
@@ -9728,7 +9981,7 @@ function ChatPaneContent({
       {/* 收纳输入区的把手 —— 与群资料栏同一个交互：贴在两个区域的交界线上，
           平时隐形，压上去（或键盘聚焦）才浮出来；收起来以后整条输入区从布局里
           消失，只剩它在底边，负责把输入框再请回来。 */}
-      {composerVisible && !compactHeader && !emojiOpen && !fontOpen ? (
+      {composerVisible && !compactHeader && (composerCollapsed || !composerOverlayOpen) ? (
         <button
           className={cn('composer-toggle')}
           type="button"
@@ -9810,6 +10063,7 @@ function ChatPaneContent({
               !mobileComposerExpanded &&
               ((composerFontAvailable && fontOpen) || emojiOpen) &&
               'has-emoji-panel',
+            !selectionMode && composerOverlayOpen && 'has-overlay',
             !selectionMode && toolsOpen && hasPlusActions && 'has-plus-panel',
           )}
           onDragOver={handleComposerDragOver}
@@ -10231,10 +10485,21 @@ function ChatPaneContent({
                 className={cn(
                   'composer-tool',
                   'composer-desktop-tool',
-                  (locationMenu || locationCardOpen || locationShareOpen || shareInvitation) &&
+                  (locationMenu ||
+                    locationCardOpen ||
+                    locationShareOpen ||
+                    locationShareLive.active ||
+                    shareInvitation) &&
                     'active',
                 )}
-                title={qqUnavailable || (shareInvitation ? '有人正在共享位置' : '位置')}
+                title={
+                  qqUnavailable ||
+                  (locationShareLive.active
+                    ? '位置共享进行中（点击展开/管理）'
+                    : shareInvitation
+                      ? '有人正在共享位置'
+                      : '位置')
+                }
                 aria-label="位置"
                 aria-haspopup="menu"
                 aria-expanded={locationMenu !== null}
@@ -10322,16 +10587,18 @@ function ChatPaneContent({
                   action: openLocationCardPanel,
                 },
                 {
-                  label: '共享位置',
+                  label: locationShareLive.active ? '返回位置共享' : '共享位置',
                   icon: <Radio size={16} />,
                   disabled: Boolean(locationShareBlocked),
                   detail: groupTemp
                     ? '临时会话暂不支持'
-                    : shareInvitation
-                      ? '有人正在共享'
-                      : undefined,
+                    : locationShareLive.active
+                      ? `共享中 · ${locationShareLive.memberCount || 1} 人`
+                      : shareInvitation
+                        ? '有人正在共享'
+                        : undefined,
                   reason: locationShareBlocked,
-                  action: openLocationSharePanel,
+                  action: () => openLocationSharePanel(shareInvitation ? 'join' : 'open'),
                 },
               ]}
             />
@@ -10563,7 +10830,7 @@ function ChatPaneContent({
               onClose={() => setLocationCardOpen(false)}
             />
           ) : null}
-          {locationSharePanelActive && locationShareTarget ? (
+          {locationShareMounted && locationShareTarget ? (
             <LocationSharePanel
               key={JSON.stringify([
                 locationConfigId,
@@ -10580,10 +10847,15 @@ function ChatPaneContent({
               selfAvatarUrl={user.avatarUrl}
               selfUid={user.uid}
               conversationName={chatHeaderTitle(conversation)}
-              members={conversation.type === 'group' ? conversation.members : undefined}
+              members={locationShareMembers}
+              location={arkLocation}
               disabled={mediaSendDisabled}
               disabledHint={sendTitle}
               event={shareEvent}
+              entryMode={locationShareEntryMode}
+              collapsed={!locationSharePanelActive}
+              onActiveChange={setLocationShareLive}
+              stopRef={locationShareStopRef}
               onSendCard={sendLocationShareCard}
               onClose={() => setLocationShareOpen(false)}
             />
@@ -10856,51 +11128,53 @@ function ChatPaneContent({
               />
             ) : null}
             <div className={cn('mobile-composer-expanded-tools')}>
-              {composerActionRegistry.mobileExpandedToolbar.map((action) => (
-                <ComposerToolbarActionButton
-                  key={action.id}
-                  action={action}
-                  context={composerActionContext}
-                  iconSize={29}
-                  onClick={runComposerAction}
-                />
-              ))}
-              <button
-                ref={expandedEmojiButtonRef}
-                type="button"
-                title="表情"
-                aria-expanded={emojiOpen}
-                className={cn(emojiOpen && 'active')}
-                disabled={readOnly || currentPreference.blocked}
-                onClick={toggleEmojiPanel}
-              >
-                <Smile size={22} strokeWidth={1.5} />
-              </button>
-              {composerFontAvailable ? (
+              <div className={cn('mobile-composer-expanded-tool-list')}>
+                {composerActionRegistry.mobileExpandedToolbar.map((action) => (
+                  <ComposerToolbarActionButton
+                    key={action.id}
+                    action={action}
+                    context={composerActionContext}
+                    iconSize={29}
+                    onClick={runComposerAction}
+                  />
+                ))}
                 <button
-                  ref={expandedFontButtonRef}
+                  ref={expandedEmojiButtonRef}
                   type="button"
-                  title="个性字体"
-                  aria-label="个性字体"
-                  aria-expanded={fontOpen}
-                  className={cn(fontOpen && 'active')}
+                  title="表情"
+                  aria-expanded={emojiOpen}
+                  className={cn(emojiOpen && 'active')}
                   disabled={readOnly || currentPreference.blocked}
-                  onClick={toggleFontPanel}
+                  onClick={toggleEmojiPanel}
                 >
-                  <Type size={22} strokeWidth={1.5} />
+                  <Smile size={22} strokeWidth={1.5} />
                 </button>
-              ) : null}
-              {!restrictedSource ? (
-                <button
-                  type="button"
-                  title="发红包"
-                  className={cn(redPacketOpen && 'active')}
-                  disabled={restrictedSource || currentPreference.blocked}
-                  onClick={toggleRedPacketPanel}
-                >
-                  <AiOutlineRedEnvelope size={22} />
-                </button>
-              ) : null}
+                {composerFontAvailable ? (
+                  <button
+                    ref={expandedFontButtonRef}
+                    type="button"
+                    title="个性字体"
+                    aria-label="个性字体"
+                    aria-expanded={fontOpen}
+                    className={cn(fontOpen && 'active')}
+                    disabled={readOnly || currentPreference.blocked}
+                    onClick={toggleFontPanel}
+                  >
+                    <Type size={22} strokeWidth={1.5} />
+                  </button>
+                ) : null}
+                {!restrictedSource ? (
+                  <button
+                    type="button"
+                    title="发红包"
+                    className={cn(redPacketOpen && 'active')}
+                    disabled={restrictedSource || currentPreference.blocked}
+                    onClick={toggleRedPacketPanel}
+                  >
+                    <AiOutlineRedEnvelope size={22} />
+                  </button>
+                ) : null}
+              </div>
               <div className="composer-send-controls">
                 <ComposerSendButton
                   variant="expanded"
@@ -11135,6 +11409,15 @@ function ChatPaneContent({
               ? deleteMessage
               : undefined
           }
+          onRemoveForwardSupplement={
+            onRemoveForwardSupplement && activeContextMenu.message.forwardSupplement
+              ? (message) => {
+                  setContextMenu(null);
+                  setMessageDetails(null);
+                  void rowRemoveForwardSupplement(message);
+                }
+              : undefined
+          }
           deleteLabel={
             canDiscardFailedMessage(activeContextMenu.message)
               ? activeContextMenu.message.optimistic === 'failed'
@@ -11142,7 +11425,9 @@ function ChatPaneContent({
                 : '移除未落库文件'
               : '本地删除'
           }
-          onViewDetails={openMessageDetails}
+          onViewDetails={
+            activeContextMenu.message.forwardSupplement ? undefined : openMessageDetails
+          }
           onReply={restrictedSource ? undefined : startQuote}
           // 系统消息 / 缺少会话内序号不给引：菜单里那枚「引用」直接置灰并说明原因。
           replyBlockedReason={

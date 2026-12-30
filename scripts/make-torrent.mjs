@@ -6,7 +6,7 @@
 // - 多文件模式：所有产物放进同一个目录，作为一个 BT 多文件种子，
 //   下载端解压即得完整产物树；同时只用一条 magnet / 一个 .torrent。
 // - web seed（BEP 19）指向 GitHub Release 直链，兜住「没人做种」的场景 ——
-//   Actions runner 跑完就销毁，没有 web seed 的 magnet 本质上是个死链。
+//   Actions runner 跑完就销毁，没有 web seed 的 magnet 实际上无法下载。
 //
 // 用法：
 //   node scripts/make-torrent.mjs --dir <产物目录> --out <a.torrent> \

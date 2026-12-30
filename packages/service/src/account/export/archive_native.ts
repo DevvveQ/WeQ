@@ -384,10 +384,14 @@ export function attachNativeMessageSource(
       const canMapForward = nodes.length === caches.length && sourceCards.length === 1;
       if (canMapForward)
         for (const [index, cache] of caches.entries()) {
+          const rawNick = typeof cache.sendNick === 'string' ? cache.sendNick : undefined;
+          const rawMemberName =
+            typeof cache.sendMemberName === 'string' ? cache.sendMemberName : undefined;
+          const senderName = rawNick?.trim() || rawMemberName?.trim() || rawNick || rawMemberName;
           nodes[index]!.sender = actor(
             cache.senderUin === undefined ? undefined : String(cache.senderUin),
             cache.senderUid === undefined ? undefined : String(cache.senderUid),
-            typeof cache.sendNick === 'string' ? cache.sendNick : undefined,
+            senderName,
           );
           nodes[index]!.sentAt =
             cache.sendTime === undefined ? null : unixTime(String(cache.sendTime));
@@ -404,7 +408,8 @@ export function attachNativeMessageSource(
           !['elements', 'subMsgs'].includes(String(field))
         ) {
           const base = `/data/content/${forwardIndex}/records/${cacheIndex}`;
-          if (['senderUin', 'senderUid', 'sendNick'].includes(String(field))) to = `${base}/sender`;
+          if (['senderUin', 'senderUid', 'sendNick', 'sendMemberName'].includes(String(field)))
+            to = `${base}/sender`;
           else if (field === 'sendTime') to = `${base}/sentAt`;
           else if (field === 'msgSeq') to = `${base}/seq`;
         }

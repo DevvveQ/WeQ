@@ -175,6 +175,7 @@ export function MergeForwardComposer({
   onProgress,
   dropAt,
   readOnly = false,
+  forceShowTime = false,
 }: {
   draft: MfDraft;
   onChange: (draft: MfDraft) => void;
@@ -187,6 +188,8 @@ export function MergeForwardComposer({
   onProgress?: (draft: MfDraft | null) => void;
   dropAt?: number | null;
   readOnly?: boolean;
+  /** 只读预览时强制显示完整日期与时间（如脱敏隐藏真实时间后的直观核对）。 */
+  forceShowTime?: boolean;
 }): ReactElement {
   const ownerDocument = useRenderDocument();
   const NodeClass = ownerDocument.defaultView?.Node ?? Node;
@@ -535,6 +538,7 @@ export function MergeForwardComposer({
               <PreviewRow
                 node={node}
                 readOnly={readOnly}
+                forceShowTime={forceShowTime}
                 onChangeTime={(time) =>
                   commit(nodes.map((item) => (item.id === node.id ? { ...item, time } : item)))
                 }
@@ -746,6 +750,7 @@ function composerMessage({
 function PreviewRow({
   node,
   readOnly,
+  forceShowTime,
   onChangeTime,
   onChangeSeq,
   onOpen,
@@ -756,6 +761,7 @@ function PreviewRow({
 }: {
   node: MfNode;
   readOnly: boolean;
+  forceShowTime?: boolean;
   onChangeTime: (time: number) => void;
   onChangeSeq: (seq: number | undefined) => void;
   onOpen: () => void;
@@ -764,7 +770,7 @@ function PreviewRow({
   onContextMenu: (x: number, y: number) => void;
   dragHandle?: ReactNode;
 }): ReactElement {
-  const name = node.sender?.name || node.sender?.uin || '未知用户';
+  const name = node.sender?.name?.trim() || node.sender?.uin?.trim() || 'QQ用户';
   const message = useMemo(
     () =>
       composerMessage({
@@ -834,6 +840,8 @@ function PreviewRow({
       sender={message.sender}
       renderers={renderers}
       surface={readOnly ? 'composer-readonly' : 'composer-edit'}
+      alwaysShowTime={readOnly && forceShowTime ? true : undefined}
+      alwaysShowDate={readOnly && forceShowTime ? true : undefined}
       align="start"
       variant="compact"
       intentEnabled={false}

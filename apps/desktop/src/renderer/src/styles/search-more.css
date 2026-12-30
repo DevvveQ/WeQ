@@ -98,6 +98,9 @@
 }
 
 .weq-search-content-state {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
   padding: 12px;
 }
 

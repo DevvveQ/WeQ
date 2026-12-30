@@ -15,6 +15,7 @@ import { createMobileRootTransition, mobileRootTab } from '../lib/mobileRootTran
 import { WORKSPACE_FALLBACK_SURFACE } from '../lib/mobileBackSurface';
 import '../styles/mobile-navigation.css';
 import { observeRemoteWindowLayout } from '../lib/remoteWindowLayout';
+import { isVisualViewportPinchZoomed } from '../lib/visibleViewport';
 import '../styles/remote-window-layout.css';
 
 export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement | null> }) {
@@ -626,18 +627,21 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
         detach = undefined;
       }
     };
-    const resize = () => resetRuntime(false);
-    const interruptAll = () => resetRuntime(true);
-    const visibility = () => {
-      if (document.hidden) interruptAll();
-    };
     const viewport = window.visualViewport;
     const syncZoom = () => {
-      const zoomed = Math.abs((viewport?.scale ?? 1) - 1) > 0.01;
+      const zoomed = isVisualViewportPinchZoomed(window);
       if (element.hasAttribute('data-mobile-navigation-zoomed') === zoomed) return;
       element.toggleAttribute('data-mobile-navigation-zoomed', zoomed);
       document.documentElement.toggleAttribute('data-mobile-navigation-zoomed', zoomed);
       if (zoomed) finish(true);
+    };
+    const resize = () => {
+      syncZoom();
+      resetRuntime(false);
+    };
+    const interruptAll = () => resetRuntime(true);
+    const visibility = () => {
+      if (document.hidden) interruptAll();
     };
     interruptAll();
     syncZoom();

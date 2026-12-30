@@ -143,7 +143,7 @@ export function RecordMessageMenu({
       onClose={onClose}
       onLocate={onLocate}
       onCopy={copy}
-      onViewDetails={onDetails}
+      onViewDetails={message.forwardSupplement ? undefined : onDetails}
       onReply={
         actions?.quote &&
         ((row) => {

@@ -185,8 +185,14 @@ describe('QQ 发送端构建表', () => {
         },
       },
     });
-    // 表尾最新批次跨端推断仅有下界，不凭空编造上界或套用异端构建号
-    expect(resolveQqClientBuild('537414142')).toEqual({
+    // 表尾最新批次跨端推断仅有下界，不凭空编造上界或套用异端构建号（用截断表锁定表尾边界，避免后续目录刷新引入上界导致漂移）
+    const tailCatalog = {
+      ...bundledQqClientBuildCatalog,
+      entries: Object.fromEntries(
+        Object.entries(bundledQqClientBuildCatalog.entries).filter(([k]) => Number(k) <= 537414142),
+      ),
+    };
+    expect(resolveQqClientBuild('537414142', tailCatalog)).toEqual({
       matchKind: 'inferred',
       build: {
         platform: 'linux',

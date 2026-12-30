@@ -35,7 +35,7 @@ import { MessageAudit } from './message_audit';
 import { createExportWriter } from './stream_utils';
 import type { MsgService } from '../msg';
 import type { RenderElement, ForwardMessage } from '../msg_view';
-import type { MsgDecoration } from '@weq/codec';
+import { isPlaceholderForwardSender, type MsgDecoration } from '@weq/codec';
 import { marked } from 'marked';
 import type {
   DressBubbleManifest,
@@ -52,6 +52,7 @@ import { SYSFACE_SUBDIR, MFACE_SUBDIR } from './sysface_export';
 import {
   avatarUrlForUin,
   fallbackSender,
+  isSyntheticForwardSenderKey,
   withRecordedSenderName,
   iterateConv,
   resolveC2cSenders,
@@ -456,10 +457,15 @@ function renderMessage(
     const text = parts.join('\n') || escapeHtml(elementsToText(m.elements).replace(/[[\]]/g, ''));
     return `<div class="sys">${escapeMultiline(text)}</div>\n`;
   }
-  const isSelf = Boolean(selfId) && sender.platformId === selfId;
+  const platformId =
+    isSyntheticForwardSenderKey(sender.platformId) ||
+    isPlaceholderForwardSender(sender.platformId, sender.platformId)
+      ? ''
+      : sender.platformId;
+  const isSelf = Boolean(selfId) && Boolean(platformId) && platformId === selfId;
   const name = escapeHtml(sender.groupNickname || sender.accountName);
-  const numeric = /^\d+$/.test(sender.platformId);
-  const avaSrc = sender.avatar ?? (numeric ? avatarUrlForUin(sender.platformId) : null);
+  const numeric = /^\d+$/.test(platformId) && !isPlaceholderForwardSender(undefined, platformId);
+  const avaSrc = sender.avatar ?? (numeric ? avatarUrlForUin(platformId) : null);
   const ava = avaSrc
     ? `<img class="ava" loading="lazy" src="${escapeHtml(avaSrc)}" alt="">`
     : `<span class="ava ava-none">${escapeHtml((sender.accountName || '?').slice(0, 1))}</span>`;
@@ -873,7 +879,12 @@ export async function exportToHtml(
   try {
     for await (const raw of iterateConv(msgs, opts.kind, opts.conv, opts.range, opts.roam)) {
       const exported = toExportedMessage(raw, opts.useRecordedSenderName);
-      opts.collectSenders?.add(exported.senderUin);
+      if (
+        exported.senderUin &&
+        exported.senderUin !== '0' &&
+        !isPlaceholderForwardSender(exported.senderUid, exported.senderUin)
+      )
+        opts.collectSenders?.add(exported.senderUin);
       await expandForwards(msgs, opts.kind, exported);
       audit.observe(exported.elements);
       if (opts.withMediaPaths) annotateExportPaths(exported.elements);

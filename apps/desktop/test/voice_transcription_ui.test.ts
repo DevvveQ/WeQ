@@ -3,6 +3,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QqVoice } from '../src/renderer/src/components/QqMedia';
+import {
+  MessageSideVoiceActionContext,
+  type MessageSideVoiceAction,
+} from '../src/renderer/src/components/MessageProvenance.shared';
+import { acceptPreferences } from '../src/renderer/src/lib/clientPreferences';
 import { MessageContextMenu } from '../src/renderer/src/im-template/template/messageContextMenu';
 import type { Message } from '../src/renderer/src/im-template/template/types';
 import { useViewState } from '../src/renderer/src/state/view';
@@ -147,6 +152,10 @@ beforeEach(() => {
     },
   );
   useViewState.setState({ openedUin: '10001' });
+  acceptPreferences(
+    { revision: 1, values: { voiceTranscribeButtonMode: 'hover' }, records: {} },
+    false,
+  );
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   host = document.createElement('div');
   document.body.append(host);
@@ -370,12 +379,13 @@ describe('语音消息转换入口', () => {
       render();
       act(() => state.intersection?.([{ isIntersecting: true }]));
       await settle();
-      expect(transcript()?.textContent).toBe('合成失败');
+      expect(transcript()?.textContent).toContain('合成失败');
+      expect(document.querySelector('button[title="重试转文字"]')).not.toBeNull();
       act(() => state.intersection?.([{ isIntersecting: false }]));
       act(() => state.intersection?.([{ isIntersecting: true }]));
       await settle();
       expect(state.transcribe).toHaveBeenCalledOnce();
-      click('转文字');
+      click('重试转文字');
       await settle();
       expect(state.transcribe).toHaveBeenCalledTimes(2);
       expect(transcript()?.textContent).toBe('（未识别到内容）');
@@ -384,6 +394,111 @@ describe('语音消息转换入口', () => {
       expect(state.transcribe).toHaveBeenCalledTimes(2);
     },
   );
+
+  it('自动转文字过程中在下方结果气泡显示进度与取消，旁侧不渲染按钮', async () => {
+    let finish: ((value: { success: boolean; text: string }) => void) | undefined;
+    state.automatic = true;
+    state.transcribe.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    try {
+      render({ identity: 'auto-busy.silk' });
+      act(() => state.intersection?.([{ isIntersecting: true }]));
+      await settle();
+      expect(transcript()?.textContent).toContain('正在转文字…');
+      expect(host.querySelector('.qq-voice-transcribe-btn')).toBeNull();
+      expect(document.querySelector('button[title="取消语音转写"]')).not.toBeNull();
+      await act(async () => finish?.({ success: true, text: '自动完成' }));
+      finish = undefined;
+      await settle();
+      expect(transcript()?.textContent).toBe('自动完成');
+      expect(host.querySelector('.qq-voice-transcribe-btn')).toBeNull();
+    } finally {
+      finish?.({ success: true, text: '清理队列' });
+    }
+  });
+
+  it('转文字按钮设置支持关闭、悬停与常驻；关闭后收起结果可从右键菜单展开', async () => {
+    act(() =>
+      acceptPreferences(
+        { revision: 2, values: { voiceTranscribeButtonMode: 'off' }, records: {} },
+        false,
+      ),
+    );
+    render({ identity: 'mode-off.silk' });
+    expect(host.querySelector('.qq-voice-transcribe-btn')).toBeNull();
+
+    act(() =>
+      acceptPreferences(
+        { revision: 3, values: { voiceTranscribeButtonMode: 'always' }, records: {} },
+        false,
+      ),
+    );
+    render({ identity: 'mode-always.silk' });
+    expect(host.querySelector('.qq-voice-transcribe-btn')?.classList.contains('is-always')).toBe(
+      true,
+    );
+
+    act(() =>
+      acceptPreferences(
+        { revision: 4, values: { voiceTranscribeButtonMode: 'off' }, records: {} },
+        false,
+      ),
+    );
+    state.model = '';
+    render({ identity: 'mode-off-expand.silk', stored: '已有文字' });
+    act(() =>
+      transcript()!.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+      ),
+    );
+    click('收起');
+    await settle();
+    expect(transcript()).toBeNull();
+    expect(host.querySelector('.qq-voice-transcribe-btn')).toBeNull();
+    rightClick();
+    click('展开转文字结果');
+    await settle();
+    expect(transcript()?.textContent).toBe('已有文字');
+    expect(state.transcribe).not.toHaveBeenCalled();
+  });
+
+  it('气泡侧栏上下文接管单语音按钮后，语音行内不留按钮占位', async () => {
+    let registered: MessageSideVoiceAction | null = null;
+    act(() =>
+      acceptPreferences(
+        { revision: 5, values: { voiceTranscribeButtonMode: 'hover' }, records: {} },
+        false,
+      ),
+    );
+    act(() =>
+      root.render(
+        h(
+          QueryClientProvider,
+          { client: cache },
+          h(
+            MessageSideVoiceActionContext.Provider,
+            {
+              value: (action) => {
+                registered = action;
+              },
+            },
+            h(QqVoice, {
+              data: { fileName: 'side-slot.silk', pttDuration: 5 },
+              sendTimeMs: Date.parse(message.createdAt),
+              msgId: message.msgId,
+              useMessageSideSlot: true,
+            }),
+          ),
+        ),
+      ),
+    );
+    expect(host.querySelector('.qq-voice-row .qq-voice-transcribe-btn')).toBeNull();
+    expect(registered).toMatchObject({ mode: 'hover', label: '转文字', title: '转文字' });
+  });
 
   it('识别队列串行执行，取消排队项目不妨碍后续转换', async () => {
     const signal = new AbortController();

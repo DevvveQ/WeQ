@@ -1,0 +1,40 @@
+<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="tipBody" x1="12" y1="2" x2="12" y2="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D92624"/>
+      <stop offset="100%" stop-color="#9A0F16"/>
+    </linearGradient>
+    <linearGradient id="tipFlap" x1="12" y1="2" x2="12" y2="12.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EE4236"/>
+      <stop offset="100%" stop-color="#C81E20"/>
+    </linearGradient>
+    <radialGradient id="tipCoin" cx="11.2" cy="10.8" r="4.2" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF8E1"/>
+      <stop offset="55%" stop-color="#F8D584"/>
+      <stop offset="100%" stop-color="#D89A39"/>
+    </radialGradient>
+    <clipPath id="tipCardClip">
+      <rect x="4" y="2" width="16" height="20" rx="2.8"/>
+    </clipPath>
+  </defs>
+
+  <!-- Crisp mini red-gold envelope silhouette (24x24, readable at 12px-24px in light & dark modes) -->
+  <g clip-path="url(#tipCardClip)">
+    <rect x="4" y="2" width="16" height="20" rx="2.8" fill="url(#tipBody)"/>
+    <!-- Subtle cast shadow beneath top flap -->
+    <path d="M3 9.2Q12 15.2 21 9.2V11.2Q12 17.2 3 11.2Z" fill="#5D060B" fill-opacity="0.34"/>
+    <!-- Curved top flap -->
+    <path d="M3 1.5H21V8.8Q12 14.8 3 8.8Z" fill="url(#tipFlap)"/>
+    <!-- Delicate warm-gold flap edge highlight -->
+    <path d="M3.5 8.8Q12 14.8 20.5 8.8" stroke="#FCE2A6" stroke-opacity="0.88" stroke-width="0.9" fill="none"/>
+  </g>
+
+  <!-- Clean subtle border for dark & light theme separation -->
+  <rect x="4.35" y="2.35" width="15.3" height="19.3" rx="2.45" stroke="#FF8B73" stroke-opacity="0.28" stroke-width="0.7"/>
+
+  <!-- Warm-gold circular seal centered on flap apex -->
+  <circle cx="12" cy="11.8" r="3.4" fill="#6E090F" fill-opacity="0.28" transform="translate(0 0.6)"/>
+  <circle cx="12" cy="11.8" r="3.35" fill="url(#tipCoin)" stroke="#FFF7DF" stroke-opacity="0.55" stroke-width="0.5"/>
+  <!-- Crisp geometric inner gold diamond detail -->
+  <path d="M12 10.1L13.5 11.8L12 13.5L10.5 11.8Z" fill="#B71A1D" fill-opacity="0.88"/>
+</svg>

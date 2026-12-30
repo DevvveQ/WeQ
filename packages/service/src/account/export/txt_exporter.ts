@@ -1,4 +1,5 @@
 import { statSync } from 'node:fs';
+import { isPlaceholderForwardSender } from '@weq/codec';
 import type { MsgService } from '../msg';
 import { messageToText, annotateExportPaths, collectFaceIds } from './element_text';
 import { expandForwards } from './forward_expand';
@@ -37,9 +38,13 @@ export async function exportConversationToTxt(
             roam: opts.roam,
           })
         ).senders;
-  const byUin = new Map([...senders.values()].map((sender) => [sender.platformId, sender]));
+  const byUin = new Map(
+    [...senders.values()]
+      .filter((sender) => Boolean(sender.platformId))
+      .map((sender) => [sender.platformId, sender]),
+  );
   const resolveSender: PlainSenderLookup = (uid, uin) => {
-    const sender = senders.get(uid) ?? byUin.get(uin);
+    const sender = senders.get(uid) ?? (uin && uin !== '0' ? byUin.get(uin) : undefined);
     if (!sender) return undefined;
     return {
       name: sender.displayName || sender.groupNickname || sender.sourceName,
@@ -52,7 +57,13 @@ export async function exportConversationToTxt(
   try {
     for await (const message of iterateConv(msgs, opts.kind, opts.conv, opts.range, opts.roam)) {
       const exported = toExportedMessage(message, opts.useRecordedSenderName);
-      opts.collectSenders?.add(exported.senderUin);
+      if (
+        exported.senderUin &&
+        exported.senderUin !== '0' &&
+        !isPlaceholderForwardSender(exported.senderUid, exported.senderUin)
+      ) {
+        opts.collectSenders?.add(exported.senderUin);
+      }
       if (opts.collectFaces) collectFaceIds(exported.elements, opts.collectFaces);
       await expandForwards(msgs, opts.kind, exported);
       audit.observe(exported.elements);

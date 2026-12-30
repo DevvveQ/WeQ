@@ -164,10 +164,10 @@ it('普通编辑器的系统表情和成员提及经适配传入原有克隆文�
   expect(cloneChatInput(`你好[[chat:face:14]] ${at}`, new Map([['微笑', 14]]))).toBe(
     '你好/微笑 @合成好友',
   );
-  expect(() => cloneChatInput('[[chat:mface:1:abcd]]', new Map())).toThrow('暂不支持');
+  expect(() => cloneChatInput('[[chat:mface:1:abcd]]', new Map())).toThrow('仅支持文字和系统表情');
   expect(() =>
     cloneChatInput(elementToToken({ kind: 'pic', filePath: '/private/fixture' }), new Map()),
-  ).toThrow('暂不支持');
+  ).toThrow('仅支持文字和系统表情');
 });
 
 it('改名前插入的提及按身份发送并显示新名，同名成员不误触发', () => {

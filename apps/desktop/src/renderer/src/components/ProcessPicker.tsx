@@ -189,7 +189,7 @@ export function ProcessPicker({
 
         <div className="weq-udp-picker-foot">
           <span className="weq-udp-picker-note">
-            提示：QQ 的通话媒体进程会在通话开始时才创建，抓到它需要在通话进行中选它。
+            QQ 通话媒体进程在通话开始后才会出现，请在通话进行中选择。
           </span>
           <button type="button" className="weq-udp-btn" onClick={onClose}>
             <X size={12} /> 取消

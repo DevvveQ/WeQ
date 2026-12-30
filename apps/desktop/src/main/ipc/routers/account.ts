@@ -233,12 +233,14 @@ import { roamingMsgToWire } from '../roaming_message_wire';
 import { proxyNoticeIdentity } from '../../../shared/message_notifications';
 import { withMessageBubbles } from '../message_bubbles';
 import { finalizeMessageWires } from '../message_wire_enrichment';
-import { canAttachDeviceSource } from '../message_device_sources';
+import { canAttachDeviceSource, deviceSourceIdentityOfRow } from '../message_device_sources';
 import {
   getClientBuildOverrideStore,
+  matchesDeviceSourceIdentity,
   toDeviceSourceWire,
   canQueryDeviceSource,
   type DeviceCaptureCoverage,
+  type MessageDeviceSourceIdentity,
 } from '../../message_device_sources';
 import { contactDevices } from '../../contact_devices';
 import { getQqClientBuildCatalogCached } from '../../qq_client_builds';
@@ -802,22 +804,36 @@ async function withRoamingHistory(
         )
         .catch(() => []),
     ]);
+    const roamingWires = [...cached, ...(services.qqClientSync?.liveRows(kind, conv) ?? [])].map(
+      roamingMsgToWire,
+    );
+    const localRows =
+      roamingWires.length && local.some((row) => Boolean(row.forwardSupplement))
+        ? (() => {
+            const roamingSeqs = new Set(
+              roamingWires
+                .filter((row) => row.msgSeq !== '0' && row.elements.length > 0)
+                .map((row) => row.msgSeq),
+            );
+            return local.filter(
+              (row) =>
+                !row.forwardSupplement ||
+                row.forwardSupplement.seqless === true ||
+                !roamingSeqs.has(row.msgSeq),
+            );
+          })()
+        : local;
     return finalizeMessageWires(
       services,
       kind,
       conv,
-      mergeRoamingTimeline<ChatMsgWire>(
-        kind,
-        local,
-        [...cached, ...(services.qqClientSync?.liveRows(kind, conv) ?? [])].map(roamingMsgToWire),
-        {
-          min: minSeq,
-          max,
-          limit,
-          descending,
-          allowZeroSeq,
-        },
-      ),
+      mergeRoamingTimeline<ChatMsgWire>(kind, localRows, roamingWires, {
+        min: minSeq,
+        max,
+        limit,
+        descending,
+        allowZeroSeq,
+      }),
     );
   } catch {
     // A projection error must never prevent reading the original QQ history.
@@ -4252,6 +4268,7 @@ export const accountRouter = router({
     .input(
       messagePageInput.extend({
         beforeSeq: z.string().min(1),
+        beforeSendTime: z.number().int().nonnegative().optional(),
         limit: z.number().int().min(1).max(200).default(50),
       }),
     )
@@ -4266,6 +4283,7 @@ export const accountRouter = router({
     .input(
       messagePageInput.extend({
         afterSeq: z.string().min(1),
+        afterSendTime: z.number().int().nonnegative().optional(),
         limit: z.number().int().min(1).max(200).default(50),
       }),
     )
@@ -6061,7 +6079,7 @@ export const accountRouter = router({
   getForwardMessages: procedure
     .input(
       z.object({
-        kind: forwardCacheKindInput,
+        kind: forwardCacheKindInput.optional(),
         msgId: z.string().min(1),
         /**
          * Optional server resource id of the merged forward. When the local
@@ -6079,8 +6097,19 @@ export const accountRouter = router({
       // 不是正整数就当缓存未命中，交给下面的 resId 远程拉取（真发出去的卡片
       // 带服务端签发的 resId，点开就能拉到内容）。
       const msgId = /^\d+$/.test(input.msgId) ? BigInt(input.msgId) : null;
-      const records =
-        msgId === null || msgId <= 0n ? [] : await service.getLocal(input.kind, msgId);
+      let resolvedKind = input.kind;
+      let records: Awaited<ReturnType<typeof service.getLocal>> = [];
+      if (msgId !== null && msgId > 0n) {
+        if (resolvedKind) {
+          records = await service.getLocal(resolvedKind, msgId);
+        } else {
+          const hit = await service.getLocalByMsgId(msgId);
+          if (hit) {
+            resolvedKind = hit.kind;
+            records = hit.records;
+          }
+        }
+      }
       if (records.length === 0 && input.resId) {
         // 40900 缓存为空 -> 走协议在线拉取。要求 QQ 在线且已启用在线能力。
         const state = albumAccessState(requireServices());
@@ -6094,7 +6123,7 @@ export const accountRouter = router({
           (await service.fetchRemote(input.resId)).map(fetchedForwardRecordToWire),
         );
       }
-      const forwardScope = input.kind === 'group' ? 'group' : 'c2c';
+      const forwardScope = resolvedKind === 'group' ? 'group' : 'c2c';
       return finalizeMessageWires(
         requireServices(),
         null,
@@ -6247,22 +6276,13 @@ export const accountRouter = router({
         input.expectedAccountUin,
         input.expectedAccountConfigId,
       );
-      let live: MessageDeviceSourceRecord | null = null;
-      let sourceStatus: 'unavailable' | 'found' | 'missing' | 'error' = 'unavailable';
-      if (canQueryDeviceSource(input.msgSeq)) {
-        try {
-          live = services.deviceSources.getForMessage(input.kind, input.conv, input.msgSeq);
-          sourceStatus = live ? 'found' : 'missing';
-        } catch {
-          sourceStatus = 'error';
-        }
-      }
       let offline: OfflineClientClusterAnalysis | null = null;
       let localStatus: 'unavailable' | 'found' | 'missing' | 'error' = 'unavailable';
       let msgTimeMs: number | null = null;
       let sendType: string | null = null;
       let senderUid = '';
       let senderUin = '';
+      let localIdentity: MessageDeviceSourceIdentity | undefined;
       if (input.msgId && input.msgId !== '0' && /^-?\d{1,20}$/.test(input.msgId)) {
         try {
           const details = await services.msgs.messageRecordDetails({
@@ -6291,6 +6311,27 @@ export const accountRouter = router({
             } else if (typeof rawSendType === 'string' && /^\d{1,3}$/.test(rawSendType)) {
               sendType = rawSendType;
             }
+            const rawMsgRandom = details.columns['40002'];
+            const rawClientSeq = details.columns['40005'];
+            const rawMsgType = details.columns['40011'];
+            localIdentity = {
+              ...(typeof rawMsgRandom === 'bigint' ||
+              typeof rawMsgRandom === 'number' ||
+              typeof rawMsgRandom === 'string'
+                ? { msgRandom: rawMsgRandom }
+                : {}),
+              ...(typeof rawClientSeq === 'bigint' ||
+              typeof rawClientSeq === 'number' ||
+              typeof rawClientSeq === 'string'
+                ? { clientSeq: rawClientSeq }
+                : {}),
+              ...(sendType !== null ? { sendType } : {}),
+              ...(typeof rawMsgType === 'bigint' ||
+              typeof rawMsgType === 'number' ||
+              typeof rawMsgType === 'string'
+                ? { msgType: rawMsgType }
+                : {}),
+            };
             const rawSendTime = details.columns['40050'];
             const sendTimeSec =
               typeof rawSendTime === 'number'
@@ -6308,12 +6349,74 @@ export const accountRouter = router({
               msgTimeMs = sendTimeSec * 1000;
             }
             offline = analyzeOfflineClientCluster(details.table, details.columns);
+            if (
+              details.table === 'c2c_msg_table' &&
+              offline.contentKind === 'plain-text' &&
+              offline.hint?.kind === 'desktop' &&
+              Number(details.columns['40005']) === 1 &&
+              Number(details.columns['40003']) > 1 &&
+              details.columns['40027'] != null
+            ) {
+              const rawPart = details.columns['40027'];
+              const part =
+                typeof rawPart === 'bigint'
+                  ? rawPart
+                  : typeof rawPart === 'number' && Number.isSafeInteger(rawPart)
+                    ? BigInt(rawPart)
+                    : typeof rawPart === 'string' && /^\d+$/.test(rawPart)
+                      ? BigInt(rawPart)
+                      : null;
+              const rawSeq = details.columns['40003'];
+              const seqVal =
+                typeof rawSeq === 'bigint' ||
+                typeof rawSeq === 'number' ||
+                typeof rawSeq === 'string'
+                  ? rawSeq
+                  : null;
+              if (part !== null && part > 0n && seqVal !== null) {
+                const isVerify = await services.msgs
+                  .hasC2cFriendVerifyContext?.(part, seqVal)
+                  .catch(() => false);
+                if (isVerify) {
+                  offline = analyzeOfflineClientCluster(details.table, details.columns, {
+                    friendVerifyContext: true,
+                  });
+                }
+              }
+            }
             localStatus = 'found';
           } else {
             localStatus = 'missing';
           }
         } catch {
           localStatus = 'error';
+        }
+      }
+      let live: MessageDeviceSourceRecord | null = null;
+      let sourceStatus: 'unavailable' | 'found' | 'missing' | 'error' = 'unavailable';
+      if (canQueryDeviceSource(input.msgSeq)) {
+        try {
+          const candidate = services.deviceSources.getForMessage(
+            input.kind,
+            input.conv,
+            input.msgSeq,
+            localIdentity,
+          );
+          if (
+            candidate &&
+            matchesDeviceSourceIdentity(
+              input.kind,
+              { source: candidate, ...(candidate.sentFromWeq ? { isSelf: true } : {}) },
+              localIdentity,
+            )
+          ) {
+            live = candidate;
+            sourceStatus = 'found';
+          } else {
+            sourceStatus = 'missing';
+          }
+        } catch {
+          sourceStatus = 'error';
         }
       }
       let coverage: DeviceCaptureCoverage | null = null;
@@ -7446,7 +7549,11 @@ export const accountRouter = router({
             const row = c2cMsgToWire({ ...m, elements: toObservedRenderElements(m.elements) });
             const deviceSource =
               deviceStore && canAttachDeviceSource(row, 'c2c', row.conv)
-                ? deviceStore.getForMessage('c2c', row.conv, row.msgSeq)
+                ? deviceStore.getForMessage('c2c', row.conv, row.msgSeq, {
+                    ...deviceSourceIdentityOfRow(row),
+                    ...(m.clientSeq !== undefined ? { clientSeq: m.clientSeq } : {}),
+                    msgType: m.msgType,
+                  })
                 : null;
             const enriched = deviceSource
               ? {
@@ -7463,7 +7570,10 @@ export const accountRouter = router({
             const row = groupMsgToWire({ ...m, elements: toObservedRenderElements(m.elements) });
             const deviceSource =
               deviceStore && canAttachDeviceSource(row, 'group', row.conv)
-                ? deviceStore.getForMessage('group', row.conv, row.msgSeq)
+                ? deviceStore.getForMessage('group', row.conv, row.msgSeq, {
+                    ...deviceSourceIdentityOfRow(row),
+                    msgType: m.msgType,
+                  })
                 : null;
             const enriched = deviceSource
               ? {

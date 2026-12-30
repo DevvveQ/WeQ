@@ -1,4 +1,5 @@
 import { systemFaceLabel } from '../../common/system_face_text';
+import { isPlaceholderForwardSender } from '@weq/codec';
 import * as timeFormat from '@weq/time';
 /**
  * 表格与 ChatLab 使用的紧凑正文摘要、媒体路径和表情收集工具。
@@ -178,10 +179,13 @@ export const TABLE_HEADERS = ['时间', '发送者QQ', '发送者ID', '内容', 
 
 /** One message → its row of cells, aligned with {@link TABLE_HEADERS}. */
 export function messageToCells(m: ExportedMessage, senderName?: string): string[] {
+  const placeholder = isPlaceholderForwardSender(m.senderUid, m.senderUin);
+  const uin = placeholder || (m.forwardSource && m.senderUin === '0') ? '' : m.senderUin;
+  const uid = placeholder || m.senderUid.startsWith('forward:') ? '' : m.senderUid;
   return [
     formatTime(m.sendTime),
-    m.senderUin,
-    m.senderUid,
+    uin,
+    uid,
     elementsToText(m.elements),
     m.msgId,
     m.msgSeq,

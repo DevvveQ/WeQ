@@ -278,9 +278,10 @@ export function ForwardMultiMsgPreview({
   const open = useCallback(
     (anchor: HTMLElement) => {
       const card = elementIndex === undefined ? undefined : { elementIndex, resId };
-      const parent = useForwardStore
-        .getState()
-        .windows.find((item) => item.id === parentId)?.exportSource;
+      const parentWin = useForwardStore.getState().windows.find((item) => item.id === parentId);
+      const parent = parentWin?.exportSource;
+      const subPath =
+        parentWin && parentRecord ? [...(parentWin.subPath ?? []), parentRecord.index] : undefined;
       const exportSource =
         card && parent && parentRecord
           ? {
@@ -301,6 +302,7 @@ export function ForwardMultiMsgPreview({
         conv,
         msgId,
         rootMsgId: carrier?.msgId || msgId,
+        subPath,
         exportSource,
         records: nestedRecords && nestedRecords.length > 0 ? nestedRecords : undefined,
         ...(resId ? { resId } : {}),

@@ -30,6 +30,34 @@ const hexWithSize = (input: unknown, length: number): string => {
     : '';
 };
 
+const MAX_FORWARD_FILE_NAME_LENGTH = 255;
+
+function hasForbiddenFileNameChar(name: string): boolean {
+  for (let i = 0; i < name.length; i++) {
+    const code = name.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f || code === 0x2f || code === 0x5c) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** 校验渲染层传入的自定义转发文件名，拦截路径分隔符、控制字符与非法段。 */
+export function sanitizeForwardFileName(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  if (
+    !trimmed ||
+    trimmed.length > MAX_FORWARD_FILE_NAME_LENGTH ||
+    trimmed === '.' ||
+    trimmed === '..' ||
+    hasForbiddenFileNameChar(trimmed)
+  ) {
+    return fallback;
+  }
+  return trimmed;
+}
+
 async function matchesFile(path: string, size: number, md5: string): Promise<boolean> {
   const info = await stat(path).catch(() => null);
   if (!info?.isFile() || info.size !== size) return false;
@@ -56,8 +84,9 @@ export class ChatFileForward {
     private readonly check: () => void,
   ) {}
 
-  private async plan(source: ChatFileForwardSource): Promise<FilePlan> {
+  private async plan(source: ChatFileForwardSource, targetFileName?: string): Promise<FilePlan> {
     this.check();
+    const effectiveName = sanitizeForwardFileName(targetFileName, source.name);
     const found = await findMediaElement(
       source.msgId,
       'file',
@@ -96,7 +125,7 @@ export class ChatFileForward {
           ...this.target,
           source: {
             fileId: source.token,
-            fileName: source.name,
+            fileName: effectiveName,
             fileSize: size,
             md5Hex: md5,
             sha1Hex: hexWithSize(element.contentHash, 40),
@@ -162,11 +191,12 @@ export class ChatFileForward {
     return { kind: 'download', needs: { key, name: source.name, size }, url, md5 };
   }
 
-  prepare(source: ChatFileForwardSource) {
-    const key = savedChatFileKey(source);
+  prepare(source: ChatFileForwardSource, targetFileName?: string) {
+    const effectiveName = sanitizeForwardFileName(targetFileName, source.name);
+    const key = `${savedChatFileKey(source)}\0${effectiveName}`;
     let plan = this.plans.get(key);
     if (!plan) {
-      plan = this.plan(source);
+      plan = this.plan(source, effectiveName);
       this.plans.set(key, plan);
     }
     return plan;
@@ -239,9 +269,12 @@ export class ChatFileForward {
     const prepare = async (rows: SendForwardNodeInput[]) => {
       for (const row of rows) {
         for (const element of row.elements) {
-          const source = element.kind === 'file' ? locator(element) : null;
+          if (element.kind !== 'file') continue;
+          const source = locator(element);
           if (!source) continue;
-          for (const file of this.pending(await this.prepare(source))) files.set(file.key, file);
+          const fileName = sanitizeForwardFileName(element.fileName, source.name);
+          for (const file of this.pending(await this.prepare(source, fileName)))
+            files.set(file.key, file);
         }
         if (row.innerForward) await prepare(row.innerForward);
       }
@@ -262,11 +295,18 @@ export class ChatFileForward {
             elements.push({ kind: 'file', source: element.source, fileName: element.fileName });
             continue;
           }
-          const plan = await this.prepare(source);
+          const fileName = sanitizeForwardFileName(element.fileName, source.name);
+          const plan = await this.prepare(source, fileName);
           elements.push(
             plan.kind === 'reference'
-              ? { kind: 'file', source: '', fileName: source.name, fileReference: plan.file }
-              : { kind: 'file', source: await this.localPath(plan), fileName: source.name },
+              ? {
+                  kind: 'file',
+                  source: '',
+                  fileName,
+                  fileReference:
+                    fileName === plan.file.fileName ? plan.file : { ...plan.file, fileName },
+                }
+              : { kind: 'file', source: await this.localPath(plan), fileName },
           );
         }
         prepared.push({

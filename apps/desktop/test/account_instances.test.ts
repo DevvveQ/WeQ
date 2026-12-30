@@ -12,8 +12,9 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
+  AccountInstanceBusy,
   AccountInstances,
   accountIsRunning,
   accountLaunchArgs,
@@ -28,6 +29,7 @@ import {
   prepareAccountPicker,
   prepareInstanceAccount,
   savedInstanceAccounts,
+  shouldAllowUnopenedWindowClose,
 } from '../src/main/account_instances';
 import {
   accountStorageMigrationPath,
@@ -326,4 +328,94 @@ it('账号锁跨进程生效，持锁进程异常退出后可重新打开', asyn
   }
   expect(accountIsRunning(root, '101')).toBe(false);
   expect(spawnSync(process.execPath, ['-e', run, path]).status).toBe(0);
+});
+
+it('同进程另一窗口占锁提示窗口冲突，跨进程占锁提示实例冲突，并通知占用变更', async () => {
+  const onChange = vi.fn();
+  const first = new AccountInstances(root, undefined, undefined, { onChange });
+  const second = new AccountInstances(root, undefined, undefined, {
+    isHeldLocally: (uin) => first.owns(uin),
+  });
+  const third = new AccountInstances(root, undefined, undefined, {
+    isHeldLocally: () => false,
+  });
+  try {
+    let busyDuringRun = false;
+    const running = first.run(
+      '101',
+      async () => {
+        busyDuringRun = first.busy;
+      },
+      () => '101',
+    );
+    expect(first.busy).toBe(true);
+    await running;
+    expect(busyDuringRun).toBe(true);
+    expect(first.busy).toBe(false);
+    expect(onChange).toHaveBeenCalledTimes(1);
+
+    let localError: unknown;
+    try {
+      second.claim('101');
+    } catch (error) {
+      localError = error;
+    }
+    expect(localError).toBeInstanceOf(AccountInstanceBusy);
+    expect((localError as AccountInstanceBusy).scope).toBe('window');
+    expect((localError as Error).message).toBe('此账号已在另一个 WeQ 窗口打开。');
+
+    let remoteError: unknown;
+    try {
+      third.claim('101');
+    } catch (error) {
+      remoteError = error;
+    }
+    expect(remoteError).toBeInstanceOf(AccountInstanceBusy);
+    expect((remoteError as AccountInstanceBusy).scope).toBe('instance');
+    expect((remoteError as Error).message).toBe('此账号已在另一个 WeQ 实例打开。');
+  } finally {
+    first.dispose();
+    second.dispose();
+    third.dispose();
+  }
+  expect(onChange).toHaveBeenCalledTimes(2);
+});
+
+it('多窗口关闭仅放行未打开账号的空白选号窗，已打开账号窗保留最小化到托盘行为', () => {
+  expect(
+    shouldAllowUnopenedWindowClose({
+      hasOtherWindow: true,
+      hasOpenAccount: false,
+      startupPending: false,
+    }),
+  ).toBe(true);
+  expect(
+    shouldAllowUnopenedWindowClose({
+      hasOtherWindow: true,
+      hasOpenAccount: true,
+      startupPending: false,
+    }),
+  ).toBe(false);
+  expect(
+    shouldAllowUnopenedWindowClose({
+      hasOtherWindow: false,
+      hasOpenAccount: false,
+      startupPending: false,
+    }),
+  ).toBe(false);
+  expect(
+    shouldAllowUnopenedWindowClose({
+      hasOtherWindow: true,
+      hasOpenAccount: false,
+      startupPending: true,
+    }),
+  ).toBe(false);
+  expect(
+    shouldAllowUnopenedWindowClose({
+      hasOtherWindow: true,
+      hasOpenAccount: false,
+      startupPending: false,
+      assignedUin: '101',
+    }),
+  ).toBe(false);
 });

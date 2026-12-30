@@ -58,6 +58,7 @@ const clientValues = {
   collapseConsecutiveGrayTips: [false, true],
   showReactionEvents: [false, true],
   showInputStatusEvents: ['off', 'unsent'],
+  voiceTranscribeButtonMode: ['off', 'hover'],
   multiImageLayout: ['sequence', 'grid'],
   collapseLongMessages: [false, true],
   showUnreadDivider: [false, true],

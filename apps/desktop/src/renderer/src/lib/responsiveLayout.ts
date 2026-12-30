@@ -182,5 +182,10 @@ export function subscribeResponsiveLayout(notify: () => void): () => void {
   };
 }
 
+export function syncResponsiveLayout(): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  update();
+}
+
 // 首次 React 提交前即确定样式，避免窄横屏先绘制单栏再跳到多栏。
 if (typeof window !== 'undefined' && typeof document !== 'undefined') update();

@@ -200,3 +200,30 @@ it('设置主开关关闭时隐藏自动替换项，开启后重新显示原值'
     act(() => root.unmount());
   }
 });
+
+it('可视视口发生纵向偏移时斜杠候选菜单下界正确计入 offsetTop', () => {
+  preferences(true, false);
+  vi.stubGlobal('visualViewport', { height: 320, offsetTop: 120 });
+  const { editor, input, close } = composer();
+  try {
+    editor.classList.add('mobile-composer-expanded-editor');
+    vi.spyOn(editor, 'getBoundingClientRect').mockReturnValue(new DOMRect(16, 400, 320, 120));
+    input('/bx');
+    const menu = document.querySelector<HTMLElement>('[aria-label="表情候选"]')!;
+    expect(menu).not.toBeNull();
+    const top = Number.parseFloat(menu.style.top);
+    const maxHeight = Number.parseFloat(menu.style.maxHeight);
+    // 下界应允许贴到 offsetTop + height - maxHeight - 8，而不是被截回未加 offsetTop 的高位
+    expect(top).toBeGreaterThanOrEqual(128);
+    expect(top).toBeCloseTo(120 + 320 - maxHeight - 8, 1);
+
+    // 触控输入模式下按 40px 行高计算 maxHeight，避免单条候选被裁切
+    document.documentElement.dataset.weqInput = 'touch';
+    input('/bx');
+    const touchMenu = document.querySelector<HTMLElement>('[aria-label="表情候选"]')!;
+    expect(Number.parseFloat(touchMenu.style.maxHeight)).toBe(50);
+  } finally {
+    delete document.documentElement.dataset.weqInput;
+    close();
+  }
+});

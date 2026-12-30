@@ -1,7 +1,8 @@
 /** 本地备份的目录发现、账号预览与密钥确认。 */
 
 import { useState, useRef, useEffect, useId, type FormEvent, type ReactElement } from 'react';
-import { ArrowRight, FolderOpen, FolderSearch, KeyRound, Loader2 } from 'lucide-react';
+import { ArrowRight, FolderOpen, FolderSearch, KeyRound } from 'lucide-react';
+import { LoadingSpinner } from '../../components/LoadingIndicator';
 import { client } from '../../trpc/client';
 import { useDialog } from '../../components/Dialog.shared';
 import { NumericText } from '../../components/NumericText';
@@ -320,7 +321,7 @@ export function StaticBackupPanel({
                 />
                 <button type="submit" className="weq-action-primary" disabled={!key || working}>
                   {action === 'verify' ? (
-                    <Loader2 className="weq-spin" size={15} aria-hidden />
+                    <LoadingSpinner size={15} />
                   ) : (
                     <KeyRound size={15} aria-hidden />
                   )}
@@ -344,7 +345,7 @@ export function StaticBackupPanel({
                 onClick={() => void enter()}
               >
                 {action === 'enter' ? (
-                  <Loader2 className="weq-spin" size={15} aria-hidden />
+                  <LoadingSpinner size={15} />
                 ) : (
                   <ArrowRight size={15} aria-hidden />
                 )}

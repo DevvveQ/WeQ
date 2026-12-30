@@ -1935,7 +1935,7 @@ function voiceSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): s
       ${hasFaves ? faveHtml : ''}
       <p class="vc-mood">${
         heroCount > 0
-          ? `说了 ${fmt(heroCount)} 次。不是词穷——是这句话每次都刚好，接住了当时的心情。`
+          ? `说了 ${fmt(heroCount)} 次。这句话每次都刚好，接住了当时的心情。`
           : '这一页很安静。下一个被你说熟的词，还在路上。'
       }</p>
     </div>${slideFoot(`${reportPeriodLabel(year)} / VOICE`)}`;
@@ -2413,7 +2413,7 @@ function homeSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): st
         </div>
       </div>
       ${restHtml}
-      <p class="hm-mood">热闹从来不是噪音——总有几个地方，把你的每一句开口稳稳接住。</p>
+      <p class="hm-mood">总有几个地方，把你的每一句开口稳稳接住。</p>
     </div>${slideFoot(`${reportPeriodLabel(year)} / HOME`)}`;
 }
 

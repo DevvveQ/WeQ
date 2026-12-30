@@ -2,14 +2,38 @@
   --weq-startup-bg: #e8e8e8;
   --weq-startup-fg: #666666;
   --weq-startup-track: rgb(0 0 0 / 16%);
-  --weq-startup-accent: #007acb;
+  --weq-startup-accent: #8b5cf6;
 }
 
 html[data-theme='dark'] {
   --weq-startup-bg: #191919;
   --weq-startup-fg: #b3b3b3;
   --weq-startup-track: rgb(255 255 255 / 16%);
-  --weq-startup-accent: #56a8f7;
+  --weq-startup-accent: #8b5cf6;
+}
+
+html[data-component-style='classic'],
+html[data-component-style='retro'],
+html[data-component-style='liuli'],
+html[data-component-style='starrail'] {
+  --weq-startup-bg: #fcfcfc;
+}
+
+html[data-theme='dark']:is(
+  [data-component-style='classic'],
+  [data-component-style='retro'],
+  [data-component-style='liuli'],
+  [data-component-style='starrail']
+) {
+  --weq-startup-bg: #0a0a0a;
+}
+
+html[data-component-style='s4u'] {
+  --weq-startup-bg: #f6f3ec;
+}
+
+html[data-theme='dark'][data-component-style='s4u'] {
+  --weq-startup-bg: #24211b;
 }
 
 html,
@@ -20,6 +44,7 @@ body {
 .weq-initial-startup {
   height: 100dvh;
   background: var(--weq-bg-app, var(--weq-startup-bg));
+  -webkit-app-region: drag;
 }
 
 .weq-warmup {
@@ -30,8 +55,10 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right))
-    max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+  padding: max(24px, var(--weq-safe-top, env(safe-area-inset-top, 0px)))
+    max(24px, var(--weq-safe-right, env(safe-area-inset-right, 0px)))
+    max(24px, var(--weq-safe-bottom, env(safe-area-inset-bottom, 0px)))
+    max(24px, var(--weq-safe-left, env(safe-area-inset-left, 0px)));
   overflow: auto;
   color: var(--weq-fg-secondary, var(--weq-startup-fg));
   font:
@@ -93,25 +120,6 @@ body {
   transition: width 160ms ease-out;
 }
 
-.weq-startup-final-progress {
-  position: fixed;
-  inset: 0 0 auto;
-  height: 3px;
-  z-index: 10000;
-  pointer-events: none;
-  background: var(--weq-border-strong);
-}
-
-.weq-startup-final-progress > div {
-  height: 100%;
-  background: var(--weq-accent-effective);
-  transition: width 120ms ease-out;
-}
-
-.weq-startup-final-progress[aria-valuenow='100'] > div {
-  transition: none;
-}
-
 @keyframes weq-startup-progress {
   from {
     transform: translateX(0);
@@ -124,9 +132,6 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .weq-warmup-bar {
     animation: none;
-    transition: none;
-  }
-  .weq-startup-final-progress > div {
     transition: none;
   }
 }

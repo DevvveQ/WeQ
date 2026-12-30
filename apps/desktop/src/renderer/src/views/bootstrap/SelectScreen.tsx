@@ -1,16 +1,16 @@
 /** 启动账号工作区：最近使用、本机账号与备份导入共用一个入口。 */
 
-import { useMemo, useState, type ReactElement } from 'react';
+import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import {
   ChevronLeft,
   FolderInput,
   FolderOpen,
   History,
-  Loader2,
   RefreshCw,
   UserPlus,
   X,
 } from 'lucide-react';
+import { LoadingSpinner } from '../../components/LoadingIndicator';
 import { trpc, client } from '../../trpc/client';
 import { Modal } from '../../components/Dialog';
 import { useDialog } from '../../components/Dialog.shared';
@@ -21,7 +21,9 @@ import { LoginPanel } from './LoginPanel';
 import { QqDataAccessNotice } from './QqDataAccessNotice';
 import { StaticBackupPanel } from './StaticBackupPanel';
 import { StatsPanel } from './StatsPanel';
-import { IS_MAC, IS_WEB } from '../../lib/target.shared';
+import { IS_MAC, IS_WEB, shellBridge } from '../../lib/target.shared';
+import type { AccountInstanceInfo } from '../../../../shared/account_instances';
+import { enterWorkspace } from '../../lib/enterWorkspace';
 import { useRemoteClient } from '../../lib/remoteClient';
 import { BootstrapWindowActions } from '../../components/BootstrapWindowActions';
 import { useDocumentBodyFlag } from '../../lib/documentSurfaceFlags';
@@ -40,8 +42,6 @@ export function SelectScreen({
   const mode = useViewState((s) => s.selectMode);
   useDocumentBodyFlag('data-weq-account-tools', mode !== 'backup');
   const enterSelect = useViewState((s) => s.enterSelect);
-  const goTo = useViewState((s) => s.goTo);
-  const setOpenedUin = useViewState((s) => s.setOpenedUin);
   const showError = useDialog((s) => s.showError);
   const confirm = useDialog((s) => s.confirm);
   const utils = trpc.useUtils();
@@ -66,9 +66,49 @@ export function SelectScreen({
   const autoTarget = trpc.bootstrap.getAutoEnter.useQuery(undefined, {
     refetchOnWindowFocus: false,
   });
-  const savedAccounts = useMemo<UiAccount[]>(
-    () =>
-      (savedConfigs.data ?? []).map((cfg) => ({
+  const instanceBridge = !remote ? shellBridge()?.accountInstances : undefined;
+  const [instanceInfos, setInstanceInfos] = useState<AccountInstanceInfo[]>([]);
+  useEffect(() => {
+    if (!instanceBridge) {
+      setInstanceInfos([]);
+      return;
+    }
+    let active = true;
+    const refresh = () => {
+      void instanceBridge
+        .list()
+        .then((items) => {
+          if (active) setInstanceInfos(items);
+        })
+        .catch(() => {});
+    };
+    refresh();
+    const offChanged = instanceBridge.onChanged?.(refresh);
+    const onFocus = () => refresh();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      active = false;
+      offChanged?.();
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [instanceBridge]);
+  const savedAccounts = useMemo<UiAccount[]>(() => {
+    const byConfigId = new Map(instanceInfos.map((info) => [info.configId, info]));
+    return (savedConfigs.data ?? []).map((cfg) => {
+      const info = byConfigId.get(cfg.configId);
+      const openState: UiAccount['openState'] = info?.openInApp
+        ? 'window'
+        : info?.openUinInApp
+          ? 'window-other-source'
+          : info?.running
+            ? 'instance'
+            : undefined;
+      return {
         key: cfg.configId,
         uin: cfg.uin,
         name: cfg.displayName || cfg.uin,
@@ -83,20 +123,34 @@ export function SelectScreen({
         static: cfg.static,
         mobile: cfg.mobile,
         hasA1Key: historical.data?.find((a) => a.uin === cfg.uin)?.hasA1Key,
-      })),
-    [savedConfigs.data, historical.data],
-  );
+        openState,
+      };
+    });
+  }, [savedConfigs.data, historical.data, instanceInfos]);
   const localAccounts = useMemo<UiAccount[]>(
     () =>
-      (historical.data ?? []).map((a) => ({
-        key: a.uin,
-        uin: a.uin,
-        name: a.userName || a.uin,
-        hasName: !!a.userName,
-        avatarUrl: a.avatarUrl || null,
-        hasA1Key: a.hasA1Key,
-      })),
-    [historical.data],
+      (historical.data ?? []).map((a) => {
+        const matches = instanceInfos.filter((info) => info.uin === a.uin);
+        const openState: UiAccount['openState'] = matches.some(
+          (info) => !info.static && info.openInApp,
+        )
+          ? 'window'
+          : matches.some((info) => info.openUinInApp)
+            ? 'window-other-source'
+            : matches.some((info) => info.running)
+              ? 'instance'
+              : undefined;
+        return {
+          key: a.uin,
+          uin: a.uin,
+          name: a.userName || a.uin,
+          hasName: !!a.userName,
+          avatarUrl: a.avatarUrl || null,
+          hasA1Key: a.hasA1Key,
+          openState,
+        };
+      }),
+    [historical.data, instanceInfos],
   );
   const adding = mode === 'new';
   const savedSelected =
@@ -126,9 +180,7 @@ export function SelectScreen({
   }
 
   function onEntered(uin: string): void {
-    setOpenedUin(uin);
-    useViewState.getState().backHome();
-    goTo('main');
+    void enterWorkspace({ uin, utils });
   }
 
   async function onDeleteAccount(acc: UiAccount): Promise<void> {
@@ -297,7 +349,7 @@ export function SelectScreen({
                 )}
                 {accountQuery.isLoading ? (
                   <div className="weq-account-empty" role="status">
-                    <Loader2 className="weq-spin" size={20} aria-hidden />
+                    <LoadingSpinner size={20} />
                     正在准备账号…
                   </div>
                 ) : accounts.length ? (

@@ -15,6 +15,7 @@
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isPlaceholderForwardSender } from '@weq/codec';
 import type { AvatarCacheService } from '../../bootstrap/media_cache';
 import type { ExportCheckpoint } from './checkpoint';
 
@@ -134,7 +135,9 @@ export async function exportAvatars(
   opts: AvatarExportOptions = {},
 ): Promise<AvatarExportResult> {
   opts.signal?.throwIfAborted();
-  const targets = [...new Set(uins)].filter((uin) => uin && uin !== '0');
+  const targets = [...new Set(uins)].filter(
+    (uin) => uin && uin !== '0' && !isPlaceholderForwardSender(undefined, uin),
+  );
   const result: AvatarExportResult = { total: targets.length, ok: 0, failed: 0 };
   if (targets.length === 0) return result;
 

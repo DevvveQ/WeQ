@@ -14,3 +14,18 @@
   flex-wrap: wrap;
   justify-content: flex-end;
 }
+
+.weq-app-update-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: min(82dvh, 680px);
+  overflow: hidden;
+}
+
+.weq-app-update-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+  overscroll-behavior: contain;
+}

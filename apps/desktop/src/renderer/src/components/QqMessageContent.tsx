@@ -26,7 +26,7 @@ import {
 import { ArrowUp } from 'lucide-react';
 import { formatChatTime, formatDateTime, timeDate } from '@weq/time';
 import type { UrlVerifyInfo } from '@weq/service';
-import type { MessageFontSizeEffect } from '@weq/codec';
+import { isPlaceholderForwardSender, type MessageFontSizeEffect } from '@weq/codec';
 import {
   isChatVideoAttachment,
   isChatImageFilePreview,
@@ -68,7 +68,7 @@ import { QqFlashTransfer, QqFlashTransferLink } from './QqFlashTransfer';
 import { QqWallet } from './QqWallet';
 import { QqGroupReceipt } from './QqGroupReceipt';
 import { QqCall } from './QqCall';
-import { QqShareLocation } from './QqShareLocation';
+import { QqShareLocation, isLegacyShareLocationText } from './QqShareLocation';
 import { QqDynamic } from './QqDynamic';
 import { qqDynamicElementProps } from './QqDynamic.shared';
 import { QqEmojiBounce } from './QqEmojiBounce';
@@ -274,12 +274,14 @@ function MediaBody({
   msgId,
   gridTile,
   isSender,
+  useMessageSideSlot,
 }: {
   element: RenderElement;
   sendTimeMs: number;
   msgId: string;
   gridTile?: boolean;
   isSender?: boolean;
+  useMessageSideSlot?: boolean;
 }): ReactNode {
   const data = element.data ?? {};
   const conv = useContext(ConvContext);
@@ -360,6 +362,7 @@ function MediaBody({
           mediaMsgId={ownerMsgId}
           conv={conv}
           fwd={fwd}
+          useMessageSideSlot={useMessageSideSlot}
         />
       );
     case 'mface':
@@ -527,6 +530,7 @@ type StandaloneCardKind =
   | 'flashLink'
   | 'wallet'
   | 'shareLocation'
+  | 'shareLocationText'
   | 'qqDynamic'
   | 'multiMsg'
   | 'structLongMsg';
@@ -565,10 +569,12 @@ function standaloneCardKindOf(element: RenderElement): StandaloneCardKind | null
       return isArkMultiMsg(element.data?.arkData) ? 'arkMultiMsg' : 'ark';
     case 'markdown':
       return flashTransferInfoOf(element) !== null ? 'flashMarkdown' : null;
-    case 'text':
-      return parseFlashShareCode(String(element.data?.textContent ?? '')) !== null
-        ? 'flashLink'
-        : null;
+    case 'text': {
+      const text = String(element.data?.textContent ?? '');
+      if (parseFlashShareCode(text) !== null) return 'flashLink';
+      if (isLegacyShareLocationText(text)) return 'shareLocationText';
+      return null;
+    }
     case 'wallet':
       return 'wallet';
     case 'shareLocation':
@@ -655,6 +661,26 @@ function filterLegacyFallbackElements(entries: IndexedElement[]): {
     if (allTextsAreFallback) {
       return {
         filtered: mfaceEntries,
+        botMarkdownCard: false,
+        botKeyboardCard: false,
+      };
+    }
+  }
+
+  const shareLocationEntries = entries.filter(({ element }) => element.type === 'shareLocation');
+  if (shareLocationEntries.length === 1 && entries.length > 1) {
+    const shareText = String(shareLocationEntries[0]!.element.data?.shareLocationText ?? '').trim();
+    const hasOnlyShareAndFallbackText = entries.every(
+      ({ element }) =>
+        element.type === 'shareLocation' ||
+        (element.type === 'text' &&
+          (isLegacyShareLocationText(plainTextOf(element)) ||
+            (shareText !== '' && plainTextOf(element).trim() === shareText) ||
+            plainTextOf(element).trim() === '发起了位置共享')),
+    );
+    if (hasOnlyShareAndFallbackText) {
+      return {
+        filtered: shareLocationEntries,
         botMarkdownCard: false,
         botKeyboardCard: false,
       };
@@ -759,7 +785,20 @@ function renderCardNode(
       );
     }
     case 'shareLocation':
-      return <QqShareLocation text={data.shareLocationText as string | undefined} />;
+      return (
+        <QqShareLocation
+          text={data.shareLocationText as string | undefined}
+          senderName={env.sender?.displayName || env.sender?.username}
+        />
+      );
+    case 'shareLocationText':
+      return (
+        <QqShareLocation
+          text="发起了位置共享"
+          legacyFallback
+          senderName={env.sender?.displayName || env.sender?.username}
+        />
+      );
     case 'qqDynamic':
       return <QqDynamic {...qqDynamicElementProps(data)} />;
     case 'multiMsg':
@@ -1173,7 +1212,7 @@ function ReplyPreviewNode({
  * resolution), then any other nick-shaped field that might be present, then
  * the QQ uin number, then the uid. Returns null only if nothing is usable.
  */
-function origSenderDisplay(data: Record<string, unknown>): string | null {
+export function origSenderDisplay(data: Record<string, unknown>): string | null {
   const candidates = [
     data.origSenderDisplayName,
     data.origSenderNick,
@@ -1182,8 +1221,15 @@ function origSenderDisplay(data: Record<string, unknown>): string | null {
     data.origSenderUid,
   ];
   for (const value of candidates) {
-    if (typeof value === 'string' && value.length > 0) return value;
-    if (typeof value === 'number' && value > 0) return String(value);
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (trimmed.length > 0 && !isPlaceholderForwardSender(trimmed, trimmed)) {
+        return trimmed;
+      }
+    } else if (typeof value === 'number' && value > 0) {
+      const text = String(value);
+      if (!isPlaceholderForwardSender(undefined, text)) return text;
+    }
   }
   return null;
 }
@@ -1235,7 +1281,10 @@ function ReplyQuote({
       : '';
   const quotedMsgId = /^[1-9]\d{0,19}$/.test(originalMsgId) ? originalMsgId : undefined;
   const summary = typeof data.replyTextSummary === 'string' ? data.replyTextSummary.trim() : '';
-  const senderName = localReply?.senderName || origSenderDisplay(data);
+  const localName = localReply?.senderName?.trim() || '';
+  const senderName =
+    (localName && !isPlaceholderForwardSender(localName, localName) ? localName : null) ||
+    origSenderDisplay(data);
   const quoteTimeMs = quoteSendTimeMs(data, sendTimeMs);
   const explicitMs = explicitQuoteTimeMs(data, localReply);
   const origTimeDate = explicitMs > 0 ? timeDate(explicitMs) : null;
@@ -1586,7 +1635,7 @@ function QqMessageContentBody({
     if (lone.type === 'ptt') {
       return (
         <div className={cn('message-content', 'qq-message-inline', 'qq-voice-only')}>
-          <MediaNode element={lone} sendTimeMs={sendTimeMs} msgId={msgId} />
+          <MediaNode element={lone} sendTimeMs={sendTimeMs} msgId={msgId} useMessageSideSlot />
         </div>
       );
     }

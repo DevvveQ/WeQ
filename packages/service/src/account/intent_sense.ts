@@ -2042,7 +2042,7 @@ export class IntentSenseService {
           }
 
           if (apiResults === null) {
-            // API 发生网络故障或处于熔断冷却：若本地引擎就绪则无缝降级本地引擎，否则记录失败并中止
+            // API 发生网络故障或处于熔断冷却：本地引擎就绪时回退本地引擎，否则记录失败并中止
             if (this.opts.localEngine?.ready) {
               await runChunkLocal(apiSlice);
               if (!current()) break;

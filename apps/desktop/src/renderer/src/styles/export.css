@@ -24,16 +24,22 @@ body[data-weq-export-surface] .app-shell .search-row {
   font-size: 13px;
 }
 
-/* ===== 上半部分：左模式栏 + 右选择面板 ===== */
+/* ===== 上半部分：来源状态条（可选） + 选择面板 ===== */
 .weq-exp-top {
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
-  display: grid;
-  grid-template-columns: 212px minmax(0, 1fr);
-  grid-template-rows: 1fr;
-  gap: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   padding: 14px 14px 10px;
+}
+
+@media (max-width: 760px) {
+  .weq-exp-top {
+    gap: 8px;
+    padding: 8px 8px 6px;
+  }
 }
 
 .weq-exp-mode.is-active {
@@ -54,6 +60,7 @@ body[data-weq-export-surface] .app-shell .search-row {
 /* ---- 右侧选择面板 ---- */
 .weq-exp-pane {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;

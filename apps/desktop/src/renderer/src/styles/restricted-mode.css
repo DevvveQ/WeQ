@@ -41,11 +41,12 @@
   }
 }
 .weq-restricted-panel {
+  --weq-restricted-panel-top: calc(46px + var(--weq-safe-top, env(safe-area-inset-top, 0px)));
   position: fixed;
-  top: calc(46px + env(safe-area-inset-top, 0px));
+  top: var(--weq-restricted-panel-top);
   right: 12px;
   width: min(390px, calc(100vw - 24px));
-  max-height: calc(100dvh - 58px - env(safe-area-inset-top, 0px));
+  max-height: calc(100dvh - var(--weq-restricted-panel-top) - 12px);
   display: flex;
   flex-direction: column;
   color: var(--weq-fg-primary);
@@ -55,15 +56,33 @@
   box-shadow: var(--weq-shadow-card);
   -webkit-app-region: no-drag;
 }
-:root[data-weq-layout='single'] .weq-mobile-header .weq-restricted-indicator {
-  margin-right: 0;
-  padding: 0 8px;
-  max-width: 140px;
+html[data-weq-input='touch']:not(:has(.weq-web-shell)) .weq-restricted-panel {
+  --weq-restricted-panel-top: calc(56px + var(--weq-safe-top, env(safe-area-inset-top, 0px)));
 }
-:root[data-weq-layout='single'] .weq-mobile-header .weq-restricted-indicator span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+html[data-weq-layout='single']:has(.weq-web-shell) .weq-restricted-panel {
+  --weq-restricted-panel-top: calc(
+    62px +
+    max(var(--weq-safe-top, env(safe-area-inset-top, 0px)), var(--weq-window-header-top, 0px))
+  );
+}
+html[data-weq-layout='single']:not([data-weq-inline-native-controls]):has(
+    .app-shell-root.is-desktop-shell.weq-web-shell
+  )
+  .weq-restricted-panel {
+  --weq-restricted-panel-top: calc(
+    102px +
+    max(var(--weq-safe-top, env(safe-area-inset-top, 0px)), var(--weq-window-header-top, 0px))
+  );
+}
+:is(html[data-weq-layout='single'], html[data-weq-input='touch'])
+  .weq-restricted-panel
+  > header
+  > .weq-set-iconbtn {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  margin: -8px -8px -8px 0;
 }
 .weq-restricted-panel header {
   display: flex;

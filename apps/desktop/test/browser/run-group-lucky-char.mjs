@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '../..');
 const { webkit } = await import(process.env.WEQ_PLAYWRIGHT_IMPORT ?? 'playwright');
-const imageBytes = await readFile(resolve(root, '../../resources/img/password_bag.png'));
+const imageBytes = await readFile(resolve(root, '../../resources/brand/logo.png'));
 const cacheDir = await mkdtemp(resolve(root, 'node_modules/.cache/group-lucky-char-'));
 const server = await createServer({
   configFile: false,

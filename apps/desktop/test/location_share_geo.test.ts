@@ -8,7 +8,19 @@
 
 import { describe, expect, it } from 'vitest';
 import { offsetLatLng } from '../src/renderer/src/im-template/template/locationShareJoystick.shared';
-import { fitView } from '../src/renderer/src/im-template/template/locationShareMap.shared';
+import {
+  clampView,
+  computePinchMapView,
+  computePinchPair,
+  computeWheelZoomDelta,
+  distanceMeters,
+  fitView,
+  formatDistance,
+  formatReportAge,
+  resolveTileZoom,
+  zoomViewAt,
+} from '../src/renderer/src/im-template/template/locationShareMap.shared';
+import { project } from '../src/renderer/src/im-template/template/locationPicker.shared';
 
 describe('offsetLatLng', () => {
   it('向北 111.32 米约等于 +0.001 度纬度', () => {
@@ -86,5 +98,168 @@ describe('fitView', () => {
 
   it('尺寸为 0 时返回 null（还没测量出容器）', () => {
     expect(fitView([{ longitude: 104, latitude: 30 }], { width: 0, height: 0 })).toBeNull();
+  });
+
+  it('fitView 返回有效范围内的连续 zoom，且所有点都落在留白后的可视区内', () => {
+    const pts = [
+      { longitude: 116.397, latitude: 39.909 },
+      { longitude: 116.432, latitude: 39.927 },
+    ];
+    const size = { width: 420, height: 260 };
+    const view = fitView(pts, size, 56)!;
+    expect(view.zoom).toBeGreaterThanOrEqual(3);
+    expect(view.zoom).toBeLessThanOrEqual(18);
+    const centerPx = project(view.lng, view.lat, view.zoom);
+    for (const pt of pts) {
+      const px = project(pt.longitude, pt.latitude, view.zoom);
+      expect(Math.abs(px.x - centerPx.x)).toBeLessThanOrEqual(size.width / 2 - 55);
+      expect(Math.abs(px.y - centerPx.y)).toBeLessThanOrEqual(size.height / 2 - 55);
+    }
+  });
+});
+
+describe('clampView / resolveTileZoom / zoomViewAt', () => {
+  it('clampView 保留小数 zoom 用于无极缩放并夹在 [3, 18] 区间内', () => {
+    expect(clampView({ lng: 116.4, lat: 39.9, zoom: 14.6 }).zoom).toBeCloseTo(14.6, 6);
+    expect(clampView({ lng: 116.4, lat: 39.9, zoom: 1.2 }).zoom).toBe(3);
+    expect(clampView({ lng: 116.4, lat: 39.9, zoom: 22.8 }).zoom).toBe(18);
+    expect(clampView({ lng: 116.4, lat: 39.9, zoom: Number.NaN }).zoom).toBe(15);
+  });
+
+  it('resolveTileZoom 始终返回整数层级并在半级临界点带迟滞防止抖动切换', () => {
+    expect(resolveTileZoom(15.4)).toBe(15);
+    expect(resolveTileZoom(15.6)).toBe(16);
+    // 已有 tileZoom=15 时，15.60 在迟滞带内保持 15，越过 15.65 才升到 16
+    expect(resolveTileZoom(15.6, 15)).toBe(15);
+    expect(resolveTileZoom(15.7, 15)).toBe(16);
+    // 升到 16 后轻微回撤到 15.40 不立刻回切，越过 15.35 才切回 15
+    expect(resolveTileZoom(15.4, 16)).toBe(16);
+    expect(resolveTileZoom(15.3, 16)).toBe(15);
+    expect(Number.isInteger(resolveTileZoom(18.9))).toBe(true);
+    expect(resolveTileZoom(18.9)).toBe(18);
+    expect(resolveTileZoom(1.1)).toBe(3);
+  });
+
+  it('zoomViewAt 连续缩放时锚定光标处地理坐标不漂移，居中缩放不改中心经纬度', () => {
+    const start = { lng: 116.397428, lat: 39.90923, zoom: 15 };
+    const centered = zoomViewAt(start, 15.37, 0, 0);
+    expect(centered.lng).toBe(start.lng);
+    expect(centered.lat).toBe(start.lat);
+    expect(centered.zoom).toBeCloseTo(15.37, 6);
+
+    const offsetX = 65;
+    const offsetY = -35;
+    const startCenterPx = project(start.lng, start.lat, start.zoom);
+    const anchored = zoomViewAt(start, 15.62, offsetX, offsetY);
+    const afterCenterPx = project(anchored.lng, anchored.lat, anchored.zoom);
+    // 用缩放前同一地理点投影到新 zoom，相对新中心仍落在 (offsetX, offsetY)
+    const scale = 2 ** (anchored.zoom - start.zoom);
+    const expectedAnchorPxX = (startCenterPx.x + offsetX) * scale;
+    const expectedAnchorPxY = (startCenterPx.y + offsetY) * scale;
+    expect(expectedAnchorPxX - afterCenterPx.x).toBeCloseTo(offsetX, 2);
+    expect(expectedAnchorPxY - afterCenterPx.y).toBeCloseTo(offsetY, 2);
+  });
+});
+
+describe('distanceMeters / formatDistance / formatReportAge', () => {
+  it('计算距离并输出可读文案', () => {
+    const same = distanceMeters(
+      { longitude: 116.397428, latitude: 39.90923 },
+      { longitude: 116.397428, latitude: 39.90923 },
+    );
+    expect(same).toBe(0);
+    expect(formatDistance(same)).toBe('不到 10 米');
+
+    // 向北约 0.001 度 ≈ 111 米
+    const near = distanceMeters(
+      { longitude: 116.397428, latitude: 39.90923 },
+      { longitude: 116.397428, latitude: 39.91023 },
+    );
+    expect(near).toBeGreaterThan(100);
+    expect(near).toBeLessThan(125);
+    expect(formatDistance(near)).toMatch(/^\d+ 米$/);
+
+    expect(formatDistance(1520)).toBe('1.5 公里');
+    expect(formatDistance(128400)).toBe('128 公里');
+  });
+
+  it('格式化上报新鲜度', () => {
+    expect(formatReportAge(undefined)).toBe('刚刚更新');
+    expect(formatReportAge(2)).toBe('刚刚更新');
+    expect(formatReportAge(18)).toBe('18 秒前更新');
+    expect(formatReportAge(125)).toBe('2 分钟前更新');
+    expect(formatReportAge(4000)).toBe('超过 1 小时前');
+  });
+});
+
+describe('computeWheelZoomDelta', () => {
+  it('忽略纯横向滑动（deltaY=0）与非法值', () => {
+    expect(computeWheelZoomDelta(0, 0, false)).toBe(0);
+    expect(computeWheelZoomDelta(Number.NaN, 0, true)).toBe(0);
+  });
+
+  it('触控板双指捏合（ctrlKey=true）与细粒度滚动直接产出连续浮点增量，无需等待阈值或冷却', () => {
+    expect(computeWheelZoomDelta(-10, 0, true)).toBeCloseTo(0.1, 6);
+    expect(computeWheelZoomDelta(5, 0, true)).toBeCloseTo(-0.05, 6);
+    expect(computeWheelZoomDelta(-12, 0, false)).toBeCloseTo(0.05, 6);
+    expect(computeWheelZoomDelta(-120, 0, false)).toBeCloseTo(0.5, 6);
+  });
+
+  it('行/页模式滚轮归一化并封顶单次最大跨度', () => {
+    expect(computeWheelZoomDelta(-3, 1, false)).toBeCloseTo(0.5, 6);
+    expect(computeWheelZoomDelta(-1, 2, false)).toBeCloseTo(1, 6);
+    expect(computeWheelZoomDelta(-2000, 0, false)).toBe(1.5);
+    expect(computeWheelZoomDelta(2000, 0, true)).toBe(-1.5);
+  });
+});
+
+describe('computePinchPair / computePinchMapView', () => {
+  it('双指放大与缩小输出连续浮点 zoom 并保持锚点在双指中点下', () => {
+    const pair = computePinchPair({ x: 100, y: 120 }, { x: 200, y: 120 });
+    expect(pair).toEqual({ midX: 150, midY: 120, dist: 100 });
+
+    const session = {
+      startDist: 100,
+      startZoom: 15,
+      anchorGeo: { lng: 116.397428, lat: 39.90923 },
+    };
+
+    // 拉大到 1.3 倍：直接保持 15 + log2(1.3) 连续级别，锚点偏离中心 (40, -20) 精准对齐
+    const mid = computePinchMapView(session, 130, 40, -20);
+    expect(mid.zoom).toBeCloseTo(15 + Math.log2(1.3), 5);
+    const midCenterPx = project(mid.lng, mid.lat, mid.zoom);
+    const midAnchorPx = project(session.anchorGeo.lng, session.anchorGeo.lat, mid.zoom);
+    expect(midAnchorPx.x - midCenterPx.x).toBeCloseTo(40, 2);
+    expect(midAnchorPx.y - midCenterPx.y).toBeCloseTo(-20, 2);
+
+    // 拉大到 2.0 倍：zoom=16
+    const zoomIn = computePinchMapView(session, 200, 40, -20);
+    expect(zoomIn.zoom).toBeCloseTo(16, 5);
+
+    // 缩小到 0.5 倍：zoom=14，锚点仍贴合 (-30, 15)
+    const zoomOut = computePinchMapView(session, 50, -30, 15);
+    expect(zoomOut.zoom).toBeCloseTo(14, 5);
+    const outCenterPx = project(zoomOut.lng, zoomOut.lat, zoomOut.zoom);
+    const outAnchorPx = project(session.anchorGeo.lng, session.anchorGeo.lat, zoomOut.zoom);
+    expect(outAnchorPx.x - outCenterPx.x).toBeCloseTo(-30, 2);
+    expect(outAnchorPx.y - outCenterPx.y).toBeCloseTo(15, 2);
+  });
+
+  it('捏合到极限缩放级时平稳停在 [3, 18] 区间内，不越界回弹', () => {
+    const maxSession = {
+      startDist: 100,
+      startZoom: 18,
+      anchorGeo: { lng: 116.4, lat: 39.9 },
+    };
+    const overMax = computePinchMapView(maxSession, 400, 0, 0);
+    expect(overMax.zoom).toBe(18);
+
+    const minSession = {
+      startDist: 100,
+      startZoom: 3,
+      anchorGeo: { lng: 116.4, lat: 39.9 },
+    };
+    const underMin = computePinchMapView(minSession, 20, 0, 0);
+    expect(underMin.zoom).toBe(3);
   });
 });

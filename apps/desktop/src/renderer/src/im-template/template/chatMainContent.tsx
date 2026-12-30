@@ -99,6 +99,7 @@ export function ChatMainContent({
   onMessageRecordEdited,
   onDeleteMessage,
   onDismissUnsentMessage,
+  onRemoveForwardSupplement,
   onStartOutgoingMessage,
   onCancelOutgoingMessage,
   onOpenGroupAlbums,
@@ -214,6 +215,7 @@ export function ChatMainContent({
   | 'onMessageRecordEdited'
   | 'onDeleteMessage'
   | 'onDismissUnsentMessage'
+  | 'onRemoveForwardSupplement'
   | 'onStartOutgoingMessage'
   | 'onCancelOutgoingMessage'
   | 'onOpenGroupAlbums'
@@ -427,6 +429,7 @@ export function ChatMainContent({
       onMessageRecordEdited={onMessageRecordEdited}
       onDeleteMessage={onDeleteMessage}
       onDismissUnsentMessage={onDismissUnsentMessage}
+      onRemoveForwardSupplement={onRemoveForwardSupplement}
       onStartOutgoingMessage={onStartOutgoingMessage}
       onCancelOutgoingMessage={onCancelOutgoingMessage}
       onOpenGroupAlbums={onOpenGroupAlbums}

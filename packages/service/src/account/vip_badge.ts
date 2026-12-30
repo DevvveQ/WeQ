@@ -10,7 +10,7 @@
  *      `onlineCredentialsReady`，这时活 hook 才换得出新票；
  *   3. 长期在线期间会员等级/年费可能变化，用一个低频定时器慢慢校正。
  *
- * 三条路都只做一件事：换票 → 查 club.vip → 写 `AccountConfig.vip` → 通知渲染层。
+ * 三条路径最终执行同一流程：换票 → 查 club.vip → 写 `AccountConfig.vip` → 通知渲染层。
  * 换票与重试的细节在 `fetchAccountVipInfo` 里，这里只负责时机。
  * 无可用凭据时等待就绪事件；刷新失败保留已有徽标，不打断开账号流程。
  */

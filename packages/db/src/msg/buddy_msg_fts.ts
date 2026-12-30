@@ -362,6 +362,35 @@ export class BuddyMsgFtsDb {
     };
   }
 
+  /** 检查 buddy_msg_fts 是否有以 40050 (sendTime) 为前导列的索引（Q4 Fast Path B 强制门禁）。 */
+  async hasLeadingSendTimeIndex(): Promise<boolean> {
+    if (!(await this.qq.hasTable('buddy_msg_fts'))) return false;
+    return this.qq.hasLeadingIndex('buddy_msg_fts', '40050');
+  }
+
+  /**
+   * Q4 Fast Path B：仅当 `buddy_msg_fts` 存在前导 `40050` 索引时按时间查候选 `40001` (msgId)，
+   * 无索引时直接返回空数组，绝不退化为全表扫描。
+   */
+  async findMsgIdsBySendTime(
+    sendTimeMin: bigint,
+    sendTimeMax: bigint,
+    limit = 32,
+  ): Promise<bigint[]> {
+    if (!(await this.hasLeadingSendTimeIndex())) return [];
+    const rows =
+      sendTimeMin === sendTimeMax
+        ? await this.qq.query(`SELECT "40001" FROM buddy_msg_fts WHERE "40050" = ? LIMIT ?`, [
+            sendTimeMin,
+            BigInt(limit),
+          ])
+        : await this.qq.query(
+            `SELECT "40001" FROM buddy_msg_fts WHERE "40050" BETWEEN ? AND ? LIMIT ?`,
+            [sendTimeMin, sendTimeMax, BigInt(limit)],
+          );
+    return rows.map((row) => toBigint(row[0])).filter((id) => id > 0n);
+  }
+
   /** Drop the cached native connection. Call on account switch / shutdown. */
   close(): void {
     this.qq.close();

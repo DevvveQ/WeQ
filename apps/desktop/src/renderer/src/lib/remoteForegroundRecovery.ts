@@ -4,7 +4,12 @@ export type RemoteConnectionState = 'connected' | 'network' | 'connection';
 
 declare global {
   interface Window {
-    weqRemoteConnection?: { state: RemoteConnectionState; recovery?: number; foreground?: number };
+    weqRemoteConnection?: {
+      state: RemoteConnectionState;
+      recovery?: number;
+      foreground?: number;
+      pinned?: boolean;
+    };
   }
 }
 
