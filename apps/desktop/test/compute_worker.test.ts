@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
@@ -102,6 +102,7 @@ describe('单按需空闲自毁主计算线程（QR + ZIP + Export）', () => {
 
   beforeAll(async () => {
     root = await mkdtemp(join(tmpdir(), 'weq-compute-worker-'));
+    await symlink(resolve(__dirname, '../node_modules'), join(root, 'node_modules'), 'junction');
     workerFile = join(root, 'computeWorker.mjs');
     await build({
       entryPoints: [resolve(__dirname, '../src/main/compute_worker.ts')],
