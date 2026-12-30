@@ -191,6 +191,13 @@ jobs:
           WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
         run: node scripts/sign-host.mjs desktop
 
+      - name: Verify packaged database maintenance (signed app, before publish)
+        shell: pwsh
+        run: |
+          $app = "${{ steps.desktop_host.outputs.directory }}"
+          if (-not (Test-Path $app)) { throw "missing signed app directory: $app" }
+          node scripts/verify-native-maintenance.mjs "$app/resources/out/main" "$app/native"
+
       - name: Package + publish release
         if: github.event_name == 'push'
         run: pnpm --filter @weq/desktop exec electron-builder --win --prepackaged "${{ steps.desktop_host.outputs.directory }}" --publish always
@@ -206,13 +213,6 @@ jobs:
 
       - name: Verify packaged native host
         run: node scripts/verify-desktop-host.mjs
-
-      - name: Verify packaged database maintenance
-        shell: pwsh
-        run: |
-          $version = (Get-Content apps/desktop/package.json -Raw | ConvertFrom-Json).version
-          $app = "apps/desktop/release/$version/win-unpacked"
-          node scripts/verify-native-maintenance.mjs "$app/resources/out/main" "$app/native"
 
       - name: Verify enhancement engines
         run: node scripts/verify-enhancement-engines.mjs
@@ -336,6 +336,12 @@ jobs:
           WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
         run: node scripts/sign-host.mjs desktop
 
+      - name: Verify packaged database maintenance (signed app, before publish)
+        run: |
+          APP_DIR="${{ steps.desktop_host.outputs.directory }}"
+          test -d "$APP_DIR"
+          node scripts/verify-native-maintenance.mjs "$APP_DIR/resources/out/main" "$APP_DIR/native"
+
       - name: Package desktop (publish draft on tag only)
         run: pnpm --filter @weq/desktop exec electron-builder --linux --x64 --prepackaged "${{ steps.desktop_host.outputs.directory }}" --publish ${{ github.event_name == 'push' && 'always' || 'never' }}
         env:
@@ -356,7 +362,6 @@ jobs:
           test ! -e "$APP_DIR/resources/app.asar.unpacked/node_modules/sherpa-onnx-linux-x64"
           test -f "$APP_DIR/resources/enhancements/manifest.json"
           test ! -e "$APP_DIR/resources/resources/daemon"
-          node scripts/verify-native-maintenance.mjs "$APP_DIR/resources/out/main" "$APP_DIR/native"
 
       - name: Verify enhancement engines
         run: node scripts/verify-enhancement-engines.mjs
@@ -460,6 +465,12 @@ jobs:
           WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
         run: node scripts/sign-host.mjs desktop
 
+      - name: Verify packaged database maintenance (signed app, before publish)
+        run: |
+          APP_DIR="${{ steps.desktop_host.outputs.directory }}"
+          test -d "$APP_DIR"
+          node scripts/verify-native-maintenance.mjs "$APP_DIR/resources/out/main" "$APP_DIR/native"
+
       - name: Package desktop (publish draft on tag only)
         run: pnpm --filter @weq/desktop exec electron-builder --linux --arm64 --prepackaged "${{ steps.desktop_host.outputs.directory }}" --publish ${{ github.event_name == 'push' && 'always' || 'never' }}
         env:
@@ -478,7 +489,6 @@ jobs:
           test ! -e "$APP_DIR/resources/app.asar.unpacked/node_modules/sherpa-onnx-linux-arm64"
           test -f "$APP_DIR/resources/enhancements/manifest.json"
           test ! -e "$APP_DIR/resources/resources/daemon"
-          node scripts/verify-native-maintenance.mjs "$APP_DIR/resources/out/main" "$APP_DIR/native"
 
       - name: Verify enhancement engines
         run: node scripts/verify-enhancement-engines.mjs
@@ -591,17 +601,17 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           DEBUG: electron-builder
 
-      - name: Verify signed ZIP (x64)
-        run: node scripts/verify-macos-signing.mjs "apps/desktop/release/${WEQ_PACKAGE_VERSION}/weQ-${WEQ_PACKAGE_VERSION}-mac-x64.zip"
-
-      - name: Verify packaged native host
-        run: node scripts/verify-desktop-host.mjs
-
       - name: Verify packaged database maintenance
         run: |
           resources=$(find "apps/desktop/release/${WEQ_PACKAGE_VERSION}" -path '*/weQ.app/Contents/Resources' -type d -print -quit)
           test -n "$resources"
           node scripts/verify-native-maintenance.mjs "$resources/out/main" "$resources/native"
+
+      - name: Verify signed ZIP (x64)
+        run: node scripts/verify-macos-signing.mjs "apps/desktop/release/${WEQ_PACKAGE_VERSION}/weQ-${WEQ_PACKAGE_VERSION}-mac-x64.zip"
+
+      - name: Verify packaged native host
+        run: node scripts/verify-desktop-host.mjs
 
       - name: Cleanup signing keychain
         if: always()
@@ -734,17 +744,17 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           DEBUG: electron-builder
 
-      - name: Verify signed ZIP (arm64)
-        run: node scripts/verify-macos-signing.mjs "apps/desktop/release/${WEQ_PACKAGE_VERSION}/weQ-${WEQ_PACKAGE_VERSION}-mac-arm64.zip"
-
-      - name: Verify packaged native host
-        run: node scripts/verify-desktop-host.mjs
-
       - name: Verify packaged database maintenance
         run: |
           resources=$(find "apps/desktop/release/${WEQ_PACKAGE_VERSION}" -path '*/weQ.app/Contents/Resources' -type d -print -quit)
           test -n "$resources"
           node scripts/verify-native-maintenance.mjs "$resources/out/main" "$resources/native"
+
+      - name: Verify signed ZIP (arm64)
+        run: node scripts/verify-macos-signing.mjs "apps/desktop/release/${WEQ_PACKAGE_VERSION}/weQ-${WEQ_PACKAGE_VERSION}-mac-arm64.zip"
+
+      - name: Verify packaged native host
+        run: node scripts/verify-desktop-host.mjs
 
       - name: Cleanup signing keychain
         if: always()

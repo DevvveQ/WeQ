@@ -21,6 +21,7 @@
  */
 
 import { createRequire } from 'node:module';
+import { authenticateWorkerHost } from './worker_host_auth';
 import { dirname } from 'node:path';
 
 const requireFn = createRequire(import.meta.url);
@@ -74,9 +75,13 @@ async function main(): Promise<void> {
   let nt: {
     getInitStatus(): number;
     scanSessionMaterial(pid: number, uin?: string, uid?: string): Promise<SessionMaterial>;
+    beginHostAuth?(publicKey: Buffer): Buffer | null;
+    authenticateHost?(nonce: Buffer, signature: Buffer): boolean;
+    getHostCapabilities?(): { role?: string } | undefined;
   };
   try {
     nt = requireFn(ntHelperPath);
+    authenticateWorkerHost(nt);
   } catch (e) {
     fail(`require nt_helper.node failed: ${e instanceof Error ? e.message : String(e)}`, 1);
   }

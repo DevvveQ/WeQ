@@ -12,6 +12,7 @@ import { copyFile, link, lstat, mkdtemp, readdir, rm, stat } from 'node:fs/promi
 import { basename, extname, join, resolve } from 'node:path';
 import { type AccountSession, algoFor } from '@weq/account';
 import {
+  fixedWorkerInvocation,
   resolveNtHelperPath,
   selectDatabaseDecryptMethod,
   type DatabaseAlgorithms,
@@ -254,12 +255,31 @@ async function exportInChild(
       },
   signal?: AbortSignal,
 ): Promise<void> {
+  const handshake = `
+    const crypto = require('node:crypto');
+    if (typeof nt.beginHostAuth === 'function' && typeof nt.authenticateHost === 'function') {
+      const pair = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+      const raw = pair.publicKey.export({ format: 'der', type: 'spki' }).subarray(-65);
+      const key = crypto.ECDH.convertKey(raw, 'prime256v1', undefined, undefined, 'compressed');
+      const nonce = nt.beginHostAuth(key);
+      if (nonce != null) {
+        const sig = crypto.sign('sha256', Buffer.concat([Buffer.from('NBP-HOST-SESSION-V1:'), nonce, key]), {
+          key: pair.privateKey,
+          dsaEncoding: 'ieee-p1363',
+        });
+        if (!nt.authenticateHost(nonce, sig)) throw new Error('native host authentication failed');
+      }
+    }
+  `;
   const script = `
     const { readFileSync, copyFileSync } = require('node:fs');
     const { dirname } = require('node:path');
     try {
       const { method, dbPath, outPath, ntHelperPath, key, algo } =
         JSON.parse(readFileSync(0, 'utf8'));
+      if (!['copy', 'fastDecryptDatabase', 'safeDecryptDatabase'].includes(method)) {
+        throw new Error('不支持的导出操作：' + method);
+      }
       if (method === 'copy') {
         copyFileSync(dbPath, outPath);
       } else {
@@ -268,6 +288,7 @@ async function exportInChild(
         if (typeof nt.getInitStatus === 'function' && nt.getInitStatus() !== 0) {
           throw new Error('nt_helper initialization failed in decrypt worker');
         }
+        ${handshake}
         nt[method](dbPath, outPath, key, algo);
       }
     } catch (error) {
@@ -275,13 +296,18 @@ async function exportInChild(
       process.exitCode = 1;
     }
   `;
-  const result = await runOwnedChild(process.execPath, ['-e', script], {
-    input: JSON.stringify({ dbPath, outPath, ...operation }),
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
-    signal,
-    timeoutMs: 24 * 60 * 60_000,
-    killAfterMs: 2_000,
-  });
+  const fixed = fixedWorkerInvocation('dbDecryptWorker.mjs', []);
+  const result = await runOwnedChild(
+    fixed?.command ?? process.execPath,
+    fixed?.args ?? ['-e', script],
+    {
+      input: JSON.stringify({ dbPath, outPath, ...operation }),
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      signal,
+      timeoutMs: 24 * 60 * 60_000,
+      killAfterMs: 2_000,
+    },
+  );
   if (result.code !== 0)
     throw new Error(
       result.stderr.trim() || `decrypt worker exited with ${result.signal ?? result.code}`,

@@ -46,3 +46,10 @@ export {
   verifyManifestSignatureBuffer,
   verifyP256Signature,
 } from './provenance';
+export {
+  fixedWebHostPath,
+  fixedWebWorkerInvocation,
+  fixedDesktopWorkerInvocation,
+  fixedWorkerInvocation,
+  type FixedWorkerInvocation,
+} from './fixed_worker';

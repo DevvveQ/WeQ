@@ -53,6 +53,12 @@ extraResources:
     to: out/main/coverWorker.mjs
   - from: out/main/backupProbeWorker.mjs
     to: out/main/backupProbeWorker.mjs
+  - from: out/main/clientMetadataWorker.mjs
+    to: out/main/clientMetadataWorker.mjs
+  - from: out/main/dbDecryptWorker.mjs
+    to: out/main/dbDecryptWorker.mjs
+  - from: out/main/maintenancePrecheckWorker.mjs
+    to: out/main/maintenancePrecheckWorker.mjs
   - from: out/main/dbCheckupWorker.mjs
     to: out/main/dbCheckupWorker.mjs
   - from: out/main/dbMaintenanceWorker.mjs
@@ -108,6 +114,10 @@ extraResources:
 
   - from: out/main/attachWorker.mjs
     to: out/main/attachWorker.mjs
+  - from: out/main/captureWorker.mjs
+    to: out/main/captureWorker.mjs
+  - from: out/main/keyScanWorker.mjs
+    to: out/main/keyScanWorker.mjs
 
   - from: out/main/intentSenseWorker.mjs
     to: out/main/intentSenseWorker.mjs

@@ -164,11 +164,10 @@ export function loadNative(opts: LoadNativeOptions = {}): NativeBundle {
   let ntHelper: NtHelperBinding;
   try {
     const binding = requireFromHere(ntHelperPath) as NtHelperBinding;
-    // Electron 的脚本型后台进程只使用离线接口，仍需完整通过来源、密封和初始化检查。
+    // 打包桌面与固定打包离线 worker 都必须通过来源、密封、初始化与各自角色的
+    // 进程握手；原生会核对固定 worker 入口与已签名 app.asar，不信任环境变量。
     const packaged = isPackagedElectronRuntime();
-    if (!(packaged && process.env.ELECTRON_RUN_AS_NODE)) {
-      authenticateNativeHost(binding, packaged && sealActive);
-    }
+    authenticateNativeHost(binding, packaged && sealActive);
     ntHelper = withProcessTransport(binding);
     logToFile('[loadNative] nt_helper.node loaded successfully');
   } catch (err) {
