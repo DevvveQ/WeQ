@@ -89,12 +89,14 @@ export class DatabaseReaderRefresh {
     if (!this.current()) return false;
     if (!identity) {
       if (!this.identity) this.missingAtMount = true;
-      return false;
+      return this.refreshRequired || this.postRefreshPending;
     }
     // 首次挂载时文件还不存在，读连接可能已在下一轮合并采样前打开过另一份同名文件。
     // 这种情况下只在首次看到有效身份时排空一次，不把新文件直接认作连接的基线。
     if (!this.missingAtMount) this.identity ??= identity;
-    return identity !== this.identity;
+    // 重新挂载到首轮轮询之间，窗口也必须等换新完成。
+    this.refreshRequired = identity !== this.identity;
+    return this.refreshRequired || this.postRefreshPending;
   }
 
   /** 正常监听复用目录扫描得到的身份，不给逐条消息读取增加 stat。 */
@@ -117,7 +119,7 @@ export class DatabaseReaderRefresh {
       }
       return !this.refreshRequired;
     }
-    this.refreshRequired = this.syncBaseline(identity);
+    this.syncBaseline(identity);
     if (!this.refreshRequired) {
       return this.postRefreshPending ? this.runPostRefresh(identity) : true;
     }
@@ -172,7 +174,8 @@ export class DatabaseReaderRefresh {
     }
     if (!this.current()) return false;
     this.postRefreshPending = false;
-    return true;
+    // 补水位是异步的，期间索引可能再次被替换。仅在恢复结束时复核，正常读取不额外 stat。
+    return !this.syncBaseline(readSharedIndex(this.dbPath));
   }
 
   private reportError(stage: 'retire' | 'post-refresh', error: unknown): void {

@@ -122,6 +122,29 @@ describe('数据库文件变化监听', () => {
     }
   });
 
+  it('慢轮询时连接暂时繁忙，即使文件回到原样也在一秒内补读一次', async () => {
+    vi.useFakeTimers();
+    const beforeChange = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    const service = new DbWatchService({ beforeChange });
+    const hook = vi.fn();
+    fs.files.set('nt_msg.db', { size: 10, mtimeMs: 1 });
+    service.mount({ dbPath: '/fixture/nt_msg.db', onDbFileChangeHook: hook });
+    try {
+      fs.listener?.('change', 'nt_msg.db');
+      await vi.advanceTimersByTimeAsync(1000);
+      fs.files.set('nt_msg.db-wal', { size: 20, mtimeMs: 1 });
+      fs.listener?.('rename', 'nt_msg.db-wal');
+      await vi.advanceTimersByTimeAsync(100);
+      expect(beforeChange).toHaveBeenCalledOnce();
+      fs.files.delete('nt_msg.db-wal');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(hook).toHaveBeenCalledOnce();
+      expect(hook.mock.calls[0]?.[0].delta).toBe(0);
+    } finally {
+      service.dispose();
+    }
+  });
+
   it('活跃库的事件不会放慢另一个未收到事件的库的轮询', async () => {
     vi.useFakeTimers();
     const service = new DbWatchService();

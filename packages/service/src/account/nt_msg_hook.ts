@@ -57,6 +57,10 @@ const NEW_CONV_CAP = 5;
 /** 长时间无新文件事件的重试仍会重新观察一次全量水位。 */
 const WATERMARK_RECHECK_MS = 5_000;
 
+function retryDelay(failures: number) {
+  return Math.min(1000 * 2 ** Math.min(failures - 1, 5), 30_000);
+}
+
 type Watermarks = Awaited<ReturnType<AccountSession['recentContacts']['listSeqWatermarks']>>;
 type SharedRead<T> = {
   startedAt: number;
@@ -98,7 +102,7 @@ export function createInitialMessageReadController(
     async resume() {
       if (!pending.size) return;
       const observation = {};
-      // 同账号共用一次查询。读失败的监听留在集合中，由后续安全的文件变更再试。
+      // 同账号共用一次查询。读失败的监听留在集合中，由监听重试或后续文件变更补齐。
       await Promise.allSettled([...pending].map((align) => align(observation)));
     },
   };
@@ -286,7 +290,7 @@ export function createNtMsgDbHook(
   let prev: Map<string, ConvWatermark> | null = null;
   const queue = new Map<string, ConvWatermark>();
   const freshTargets = new Set<string>();
-  const retries = new Map<string, { failures: number; at: number }>();
+  const retries = new Map<string, { seq: bigint; failures: number; at: number }>();
   const seenSameSeq = new Map<string, { seq: bigint; ids: Set<bigint> }>();
   let disposed = false;
   const reads = new AbortController();
@@ -307,6 +311,7 @@ export function createNtMsgDbHook(
   };
   const registration = options?.initialRead;
   const proxySharing = () => options?.proxyReadSharing?.() === true;
+  let watermarkFailures = 0;
   let aligning: Promise<void> | undefined;
   // 连接就绪回调可能由下方首次 check 本身触发。不能在回调里反过来等待 initial。
   const align: InitialRead = (observation) => {
@@ -317,6 +322,7 @@ export function createNtMsgDbHook(
         : readWatermarks(session));
       if (disposed || prev !== null) return;
       prev = new Map(conversationWatermarks(rows));
+      watermarkFailures = 0;
       registration?.pending.delete(align);
     }).finally(() => {
       aligning = undefined;
@@ -324,11 +330,19 @@ export function createNtMsgDbHook(
     return aligning;
   };
   registration?.pending.add(align);
-  const initial = withDatabaseSignal(reads.signal, async () => {
-    const ready = registration?.check();
-    if (ready !== undefined && ready !== true && !(await ready)) return;
-    await align();
-  }).catch(() => {});
+  async function prepareBaseline() {
+    try {
+      await withDatabaseSignal(reads.signal, async () => {
+        const ready = registration?.check();
+        if (ready !== undefined && ready !== true && !(await ready)) return;
+        await align();
+      });
+    } finally {
+      // 首次读忙时也要在空闲期建立基线，否则下一条入站会被当作历史。
+      if (!disposed && prev === null && !latestFile) arm(retryDelay(++watermarkFailures));
+    }
+  }
+  const initial = prepareBaseline().catch(() => {});
 
   async function syncWatermarks(file: DbChange): Promise<void> {
     // 手动打开聊天可能先于文件事件恢复连接。补齐期间到来的事件仍要按新水位做一次差量。
@@ -342,7 +356,11 @@ export function createNtMsgDbHook(
     const current = conversationWatermarks(rows);
 
     const previous = prev;
-    for (const key of previous.keys()) if (!current.has(key)) previous.delete(key);
+    for (const key of previous.keys()) {
+      if (current.has(key)) continue;
+      previous.delete(key);
+      seenSameSeq.delete(key);
+    }
 
     // 优先当前新消息，不让旧会话补齐排在它前面。
     const prioritized: Array<[string, ConvWatermark]> = [];
@@ -379,6 +397,7 @@ export function createNtMsgDbHook(
     ) {
       await syncWatermarks(file);
       if (disposed) return;
+      watermarkFailures = 0;
       scannedFileRevision = fileRevision;
       scannedAt = performance.now();
     }
@@ -389,7 +408,8 @@ export function createNtMsgDbHook(
     let budget = 8;
     for (const [key, cur] of [...queue]) {
       if (disposed || budget <= 0) break;
-      if ((retries.get(key)?.at ?? 0) > Date.now()) continue;
+      const waiting = retries.get(key);
+      if (waiting && cur.msgSeq <= waiting.seq && waiting.at > Date.now()) continue;
       budget--;
       queue.delete(key);
       const c2c: C2cMsg[] = [];
@@ -410,93 +430,40 @@ export function createNtMsgDbHook(
 
       const retry = () => {
         if (disposed) return;
-        const failures = Math.min(6, (retries.get(key)?.failures ?? 0) + 1);
+        const failures = (waiting?.seq === cur.msgSeq ? waiting.failures : 0) + 1;
         retries.set(key, {
+          seq: cur.msgSeq,
           failures,
-          at: Date.now() + Math.min(1000 * 2 ** (failures - 1), 30000),
+          at: Date.now() + retryDelay(failures),
         });
         queue.set(key, cur);
       };
 
-      // Conversation first seen after mount: only a fresh row is a live
-      // message; cap the push so a revived old conversation can't dump history.
-      if (!old) {
-        const isFresh = freshTargets.has(key);
-        if (isFresh) {
-          let fetched: Fetched | null;
-          try {
-            fetched = await readObservedMessages(
-              session,
-              file,
-              uid,
-              cur.chatType,
-              undefined,
-              reads.signal,
-              proxySharing(),
-            );
-            if (disposed) return;
-          } catch {
-            retry();
-            continue;
-          }
-          if (fetched) {
-            const observed = fetched.msgs.reduce(
-              (max, msg) => (msg.msgSeq > max ? msg.msgSeq : max),
-              0n,
-            );
-            for (const m of fetched.msgs) {
-              if (Number(m.sendTime) < Number(cur.sendTime) - 1) continue;
-              if (fetched.kind === 'dataline')
-                dataline.push({ ...(m as C2cMsg), chatType: fetched.chatType });
-              else push(fetched.kind, m, c2c, group);
-            }
-            try {
-              await emit();
-            } catch {
-              retry();
-              continue;
-            }
-            if (disposed) return;
-            if (observed === 0n) {
-              retry();
-              continue;
-            }
-            previous.set(key, { ...cur, msgSeq: observed });
-            freshTargets.delete(key);
-            if (observed < cur.msgSeq) queue.set(key, cur);
-            retries.delete(key);
-            continue;
-          }
-        }
+      // 重新出现的旧会话仅对齐。新会话仍只读取最近几条，避免推送历史。
+      if (!old && !freshTargets.has(key)) {
         previous.set(key, cur);
-        freshTargets.delete(key);
         retries.delete(key);
         continue;
       }
 
-      // 同序号推进（例如共用最新正文序号的戳一戳灰条）：仅拉取该序号并过滤出严格更新的新行。
-      if (hasSameSeqAdvance(old, cur)) {
+      // 同序号的正文尚未补完时，即使目录已前进也先补读一次旧边界，再从下一序号继续。
+      if (old && (old.msgSeq === cur.msgSeq || old.msgSeq === waiting?.seq)) {
         try {
-          const fetched = await fetchSameSeq(session, uid, cur.chatType, cur.msgSeq, reads.signal);
+          const fetched = await fetchSameSeq(session, uid, cur.chatType, old.msgSeq, reads.signal);
           if (disposed) return;
           if (fetched) {
             const tracked = seenSameSeq.get(key);
-            const seenIds = tracked && tracked.seq === cur.msgSeq ? tracked.ids : new Set<bigint>();
+            const seenIds = tracked && tracked.seq === old.msgSeq ? tracked.ids : new Set<bigint>();
             if (old.msgId !== undefined) seenIds.add(old.msgId);
             const fresh = fetched.msgs.filter(
               (m) =>
                 !seenIds.has(m.msgId) &&
-                (m.sendTime > old.sendTime ||
+                (m.msgId === cur.msgId ||
+                  m.sendTime > old.sendTime ||
                   (m.sendTime === old.sendTime &&
                     old.msgId !== undefined &&
                     m.msgId !== old.msgId)),
             );
-            const targetLanded =
-              cur.msgId === undefined || fetched.msgs.some((m) => m.msgId === cur.msgId);
-            if (!fresh.length && !targetLanded) {
-              retry();
-              continue;
-            }
             for (const m of fresh) {
               if (fetched.kind === 'dataline')
                 dataline.push({ ...(m as C2cMsg), chatType: fetched.chatType });
@@ -505,11 +472,20 @@ export function createNtMsgDbHook(
             await emit();
             if (disposed) return;
             for (const m of fresh) seenIds.add(m.msgId);
-            if (cur.msgId !== undefined) seenIds.add(cur.msgId);
+            const landed =
+              cur.msgSeq > old.msgSeq ||
+              (cur.msgId === undefined
+                ? fetched.msgs.some((m) => m.sendTime >= cur.sendTime)
+                : seenIds.has(cur.msgId));
             while (seenIds.size > 64) seenIds.delete(seenIds.values().next().value!);
-            seenSameSeq.set(key, { seq: cur.msgSeq, ids: seenIds });
+            seenSameSeq.set(key, { seq: old.msgSeq, ids: seenIds });
+            if (!landed) {
+              retry();
+              continue;
+            }
           }
-          previous.set(key, cur);
+          if (cur.msgSeq > old.msgSeq) queue.set(key, cur);
+          else previous.set(key, cur);
           retries.delete(key);
         } catch {
           retry();
@@ -524,33 +500,62 @@ export function createNtMsgDbHook(
           file,
           uid,
           cur.chatType,
-          old.msgSeq,
+          old?.msgSeq,
           reads.signal,
           proxySharing(),
         );
         if (disposed) return;
-        if (fetched) {
-          const observed = fetched.msgs.reduce(
-            (max, msg) => (msg.msgSeq > max ? msg.msgSeq : max),
-            old.msgSeq,
-          );
-          for (const m of fetched.msgs) {
-            if (fetched.kind === 'dataline')
-              dataline.push({ ...(m as C2cMsg), chatType: fetched.chatType });
-            else push(fetched.kind, m, c2c, group);
+        if (!fetched) {
+          previous.set(key, cur);
+          freshTargets.delete(key);
+          retries.delete(key);
+          continue;
+        }
+        let last: C2cMsg | GroupMsg | undefined;
+        let boundary: Set<bigint> | undefined;
+        for (const m of fetched.msgs) {
+          if (!last || m.msgSeq > last.msgSeq) {
+            last = m;
+            boundary = undefined;
+          } else if (m.msgSeq === last.msgSeq) {
+            boundary ??= new Set([last.msgId]);
+            boundary.add(m.msgId);
           }
-          await emit();
-          if (disposed) return;
-          if (observed > old.msgSeq) seenSameSeq.delete(key);
-          previous.set(key, { ...cur, msgSeq: observed });
-          if (observed < cur.msgSeq) {
-            if (observed === old.msgSeq) retry();
-            else {
-              retries.delete(key);
-              queue.set(key, cur);
-            }
-          } else retries.delete(key);
-        } else previous.set(key, cur);
+          if (!old && m.sendTime < cur.sendTime - 1n) continue;
+          if (fetched.kind === 'dataline')
+            dataline.push({ ...(m as C2cMsg), chatType: fetched.chatType });
+          else push(fetched.kind, m, c2c, group);
+        }
+        if (!last || last.msgSeq <= (old?.msgSeq ?? 0n)) {
+          retry();
+          continue;
+        }
+        await emit();
+        if (disposed) return;
+        freshTargets.delete(key);
+        retries.delete(key);
+        // 正文和最近会话并非同时落库。只确认实际读到的边界行，不能提前签收目录中的 ID。
+        const seq = last.msgSeq;
+        if (boundary) seenSameSeq.set(key, { seq, ids: boundary });
+        else seenSameSeq.delete(key);
+        const missing =
+          seq === cur.msgSeq &&
+          cur.msgId !== undefined &&
+          cur.msgId !== last.msgId &&
+          !boundary?.has(cur.msgId);
+        previous.set(
+          key,
+          seq === cur.msgSeq && !missing
+            ? cur
+            : {
+                ...cur,
+                msgSeq: seq,
+                sendTime: last.sendTime,
+                msgId: last.msgId,
+              },
+        );
+        if (missing) retry();
+        else if (seq < cur.msgSeq) queue.set(key, cur);
       } catch {
         retry();
       }
@@ -576,10 +581,11 @@ export function createNtMsgDbHook(
           const file = latestFile;
           const revision = latestFileRevision;
           if (file) await withDatabaseSignal(reads.signal, () => pass(file, revision));
+          else if (prev === null) await prepareBaseline();
         } while (pending && !disposed);
       } catch {
         // 水位读取失败也独立重试，不等待下一次文件签名变化。
-        arm(1000);
+        if (latestFile) arm(retryDelay(++watermarkFailures));
       } finally {
         running = undefined;
       }
@@ -717,6 +723,13 @@ async function fetchSameSeq(
     const msgs = await session.c2cMsgs.listBySeqsInPartition(part, [seq]);
     signal.throwIfAborted();
     return { kind: 'c2c', msgs };
+  }
+  if (kind === 'dataline') {
+    const msgs = await session.datalineMsgs.listBySeqsInPartition(c2cPartition(session, uid), [
+      seq,
+    ]);
+    signal.throwIfAborted();
+    return { kind: 'dataline', chatType, msgs };
   }
   return null;
 }

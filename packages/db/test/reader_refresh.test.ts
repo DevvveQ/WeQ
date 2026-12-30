@@ -58,7 +58,8 @@ test('打开后才创建的共享索引在首次挂载时补记，重新挂载�
   expect(guard.syncBaseline(identity())).toBe(true);
   expect(guard.syncBaseline(identity())).toBe(true);
   expect(native.closeDb).not.toHaveBeenCalled();
-  expect(await guard.observe(identity())).toBe(true);
+  // 重新挂载后，首轮文件轮询前也不能让窗口读旧连接。
+  expect(await guard.beforeWindowRead(true)).toBe(true);
   expect(guard.syncBaseline(identity())).toBe(false);
   expect(native.closeDb).toHaveBeenCalledOnce();
   active.current = false;
@@ -275,6 +276,23 @@ test('连接换新后初次消息水位尚未就绪，窗口等待同一个完�
   expect(await windowReady).toBe(false);
 });
 
+test('补水位期间再次换新，等待窗口不能放行旧连接，下次读取恢复最新索引', async () => {
+  const { guard, native, refreshed } = fixture();
+  const wait = Promise.withResolvers<void>();
+  refreshed.mockReturnValueOnce(wait.promise);
+  rotate();
+  const ready = guard.check();
+  await settle();
+  expect(refreshed).toHaveBeenCalledOnce();
+  const windowReady = guard.beforeWindowRead(true);
+  rotate();
+  wait.resolve();
+  expect(await ready).toBe(false);
+  expect(await windowReady).toBe(false);
+  expect(await guard.beforeWindowRead(true)).toBe(true);
+  expect(native.closeDb).toHaveBeenCalledTimes(2);
+});
+
 test('刷新回调抛错时记录诊断并保留 postRefreshPending，下次触发仅重试回调不重复关闭连接', async () => {
   const native = { closeDb: vi.fn((_path: string) => 1) };
   const onRefreshError = vi.fn();
@@ -297,7 +315,8 @@ test('刷新回调抛错时记录诊断并保留 postRefreshPending，下次触�
     'watermark init failed',
   );
 
-  // 即使 watching=true，beforeWindowRead 也不得跳过未完成的后置恢复；重试时不再重复 closeDb。
+  // 停用再挂载时，即使文件没有再变化，也应安排未完成的后置恢复。
+  expect(guard.syncBaseline(identity())).toBe(true);
   expect(await guard.beforeWindowRead(true)).toBe(true);
   expect(native.closeDb).toHaveBeenCalledOnce();
   expect(refreshed).toHaveBeenCalledTimes(2);

@@ -292,6 +292,7 @@ export class DbWatchService {
         // 有 watcher 却超出正常事件延迟仍未见事件 → 通道漏事件的实证，短期回落密集档。
         // 偶发误判（事件恰好在轮询前一刻到达、回调尚未执行）代价只是回到旧的 1Hz。
         if (
+          entry.lastSignature !== undefined &&
           entry.watcher &&
           (entry.lastWatcherEventAt === undefined ||
             at - entry.lastWatcherEventAt > SILENT_CHANGE_GRACE_MS)
@@ -305,7 +306,6 @@ export class DbWatchService {
       if (!entry.dirty || entry.running) continue;
 
       const prevTotal = entry.lastTotal;
-      const previousSignature = entry.lastSignature;
       entry.lastTotal = total;
       entry.lastSignature = signature;
       entry.dirty = false;
@@ -334,9 +334,10 @@ export class DbWatchService {
               .then(() => this.beforeChange!(entry.dbPath, snapshot.sharedIndex))
               .catch(() => false);
             if (!(await snapshot.ready)) {
-              // 延后本轮，保留上次真正送达的基线。由原轮询重试，不额外启动定时器。
-              entry.lastSignature = previousSignature;
+              // 即使文件又恢复成旧签名，也要补读。复用共享轮询，不等慢档或下一次文件事件。
+              entry.lastSignature = undefined;
               entry.lastTotal = prevTotal;
+              if (this.entries.has(entry)) this.ensureLoop();
               return;
             }
           }
