@@ -273,18 +273,22 @@ export const accountSendProcedures = {
 
   browserFileStart: procedure
     .input(browserFileBinding.extend({ size: z.number().int().min(1).max(BROWSER_FILE_MAX_BYTES) }))
-    .mutation(({ input }) => {
+    .mutation(async ({ input }) => {
       const services = requireExpectedAccount(
         input.expectedAccountUin,
         input.expectedAccountConfigId,
       );
       requireQqOnlineSession(services);
-      return browserFiles.start(services, input.size);
+      return {
+        ...(await browserFiles.start(services, input.size)),
+        binaryChunks: true as const,
+      };
     }),
 
-  browserFileResume: procedure
-    .input(resumeBrowserFileInput)
-    .mutation(({ input }) => resumeBrowserUpload(browserFiles, input)),
+  browserFileResume: procedure.input(resumeBrowserFileInput).mutation(async ({ input }) => {
+    const resumed = await resumeBrowserUpload(browserFiles, input);
+    return resumed ? { ...resumed, binaryChunks: true as const } : null;
+  }),
 
   browserFileChunk: procedure
     .input(
@@ -405,13 +409,14 @@ export const accountSendProcedures = {
       }
     }),
 
-  /** 发语音（录制 / 本机 TTS）：将 IPC 传来的 WAV 转 SILK 并附真实波形发送。 */
+  /** 发语音（录制 / 本机 TTS）：将 IPC 传来的 WAV（或已暂存的二进制 WAV 路径）转 SILK 并附真实波形发送。 */
   sendVoice: sendProcedure
     .input(
       z.object({
         peerType: z.enum(['c2c', 'group']),
         targetId: z.string().min(1),
-        wav: z.any(),
+        wav: z.any().optional(),
+        wavPath: z.string().min(1).optional(),
         random: z.number().int().positive().max(0x7fff_ffff).optional(),
         durationSec: z.number().min(0).max(3600).optional(),
         fileName: z.string().min(1).optional(),
@@ -422,13 +427,20 @@ export const accountSendProcedures = {
     )
     .mutation(async ({ input, ctx }) => {
       const { services, checkSession } = ctx.accountSend;
-      const wav = elementsFromEditable(input.wav) as Uint8Array;
-      if (!(wav instanceof Uint8Array) || wav.byteLength === 0) {
-        throw new Error('语音数据为空，无法发送。');
+      let tempPath: string;
+      let ownsTempPath = false;
+      if (input.wavPath) {
+        tempPath = pickedBrowserFiles.requirePath(services, input.wavPath);
+      } else {
+        const wav = elementsFromEditable(input.wav) as Uint8Array;
+        if (!(wav instanceof Uint8Array) || wav.byteLength === 0) {
+          throw new Error('语音数据为空，无法发送。');
+        }
+        // 临时文件：`encodeFileToSilk` 按路径读；放系统临时目录，转完即删。
+        tempPath = join(tmpdir(), `weq-voice-${randomUUID()}.wav`);
+        await writeFile(tempPath, wav);
+        ownsTempPath = true;
       }
-      // 临时文件：`encodeFileToSilk` 按路径读；放系统临时目录，转完即删。
-      const tempPath = join(tmpdir(), `weq-voice-${randomUUID()}.wav`);
-      await writeFile(tempPath, wav);
       try {
         // 动态 import：voice.ts 依赖 app_context，静态引入会把 wasm 拉进启动路径。
         const { encodeFileToSilk } = await import('../../voice');
@@ -462,7 +474,7 @@ export const accountSendProcedures = {
         }
         return outcome;
       } finally {
-        await unlink(tempPath).catch(() => undefined);
+        if (ownsTempPath) await unlink(tempPath).catch(() => undefined);
       }
     }),
 

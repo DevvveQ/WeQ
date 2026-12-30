@@ -1,9 +1,12 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   BROWSER_FILE_CHUNK_BYTES,
+  BROWSER_FILE_UPLOAD_PREFIX,
   PICKED_FILE_UPLOAD_PREFIX,
 } from '../../shared/browser_file_upload';
 import { pickedBrowserFiles } from '../browser_files';
+import type { FileUploadStaging } from '../ipc/routers/album_video_staging';
+import { browserFiles } from '../ipc/routers/account_shared';
 import { assertResourceSource, requireResourceSource } from '../ipc/routers/resource_source';
 import { runtimeMaintenance } from '../runtime_maintenance';
 
@@ -17,11 +20,16 @@ function send(res: ServerResponse, status: number, data: object, close = false) 
   res.end(JSON.stringify(data));
 }
 
-export async function uploadPickedFileChunk(
+async function uploadStagedFileChunk(
   req: IncomingMessage,
   res: ServerResponse,
   path: string,
   isAuthed: (req: IncomingMessage) => boolean,
+  target: {
+    prefix: string;
+    staging: FileUploadStaging;
+    opName: string;
+  },
 ) {
   if (req.method !== 'PUT') return send(res, 405, { error: '只接受 PUT。' }, true);
   if (req.headers['content-type'] !== 'application/octet-stream')
@@ -36,7 +44,7 @@ export async function uploadPickedFileChunk(
     )
       return send(res, 403, { error: '来源不匹配。' }, true);
   }
-  const uploadId = path.slice(PICKED_FILE_UPLOAD_PREFIX.length);
+  const uploadId = path.slice(target.prefix.length);
   const offsetText = req.headers['x-weq-upload-offset'];
   const length =
     req.headers['content-length'] === undefined ? undefined : Number(req.headers['content-length']);
@@ -68,7 +76,7 @@ export async function uploadPickedFileChunk(
       expectedAccountConfigId: decodeURIComponent(config),
     };
     const owner = requireResourceSource(binding);
-    pickedBrowserFiles.checkAppend(owner, uploadId, offset);
+    target.staging.checkAppend(owner, uploadId, offset);
     const chunks: Buffer[] = [];
     let bytes = 0;
     for await (const chunk of req.iterator({ destroyOnReturn: false })) {
@@ -87,7 +95,7 @@ export async function uploadPickedFileChunk(
     assertResourceSource(owner, binding);
     const data = await runtimeMaintenance.operation(
       () =>
-        pickedBrowserFiles.append(
+        target.staging.append(
           owner,
           uploadId,
           offset,
@@ -98,7 +106,7 @@ export async function uploadPickedFileChunk(
             if (!isAuthed(req)) throw new Error('连接授权已失效。');
           },
         ),
-      'account.pickedFileChunk',
+      target.opName,
     );
     assertResourceSource(owner, binding);
     if (!isAuthed(req)) return send(res, 401, { error: '连接授权已失效。' });
@@ -114,4 +122,30 @@ export async function uploadPickedFileChunk(
   } finally {
     res.off('close', abort);
   }
+}
+
+export function uploadPickedFileChunk(
+  req: IncomingMessage,
+  res: ServerResponse,
+  path: string,
+  isAuthed: (req: IncomingMessage) => boolean,
+) {
+  return uploadStagedFileChunk(req, res, path, isAuthed, {
+    prefix: PICKED_FILE_UPLOAD_PREFIX,
+    staging: pickedBrowserFiles,
+    opName: 'account.pickedFileChunk',
+  });
+}
+
+export function uploadBrowserFileChunk(
+  req: IncomingMessage,
+  res: ServerResponse,
+  path: string,
+  isAuthed: (req: IncomingMessage) => boolean,
+) {
+  return uploadStagedFileChunk(req, res, path, isAuthed, {
+    prefix: BROWSER_FILE_UPLOAD_PREFIX,
+    staging: browserFiles,
+    opName: 'account.browserFileChunk',
+  });
 }

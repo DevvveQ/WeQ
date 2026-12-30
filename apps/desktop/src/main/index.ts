@@ -168,6 +168,7 @@ import { registerEditContextMenu } from './edit_context_menu';
 import { registerCallVideoIpc } from './call_video_ipc';
 import { registerCallAudioIpc } from './call_audio_ipc';
 import { findCallManager } from './call_registry';
+import { registerBinaryUploadIpc } from './binary_upload_ipc';
 import { currentGroupCall } from './group_call';
 import { registerAttachHintIpc } from './attach_hint_ipc';
 import { backgroundServicesRunning } from './background_services';
@@ -1818,6 +1819,7 @@ async function startDesktop(): Promise<void> {
   registerEditContextMenu();
   registerCallVideoIpc(() => getMainWindow()?.webContents);
   registerCallAudioIpc(() => getMainWindow()?.webContents);
+  registerBinaryUploadIpc(() => getMainWindow()?.webContents);
   const visibleAccountConfigs = () =>
     new Map((userConfig?.listAccountConfigs() ?? []).map((record) => [record.configId, record]));
   const assertAccountMenuSender = (event: Electron.IpcMainInvokeEvent) => {

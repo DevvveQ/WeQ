@@ -68,6 +68,8 @@ interface Window {
      * `pushVideoFrame`。
      */
     callVideo?: import('../../shared/call_video_ipc').CallVideoBridge;
+    /** 附件分段二进制暂存（原生 IPC 结构化克隆；web 构建下为 undefined）。 */
+    binaryUpload?: import('../../shared/binary_upload_ipc').BinaryUploadBridge;
     /**
      * 通话音频双向（二进制 IPC / MessagePort）。
      *

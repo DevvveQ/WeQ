@@ -7,9 +7,25 @@ import {
   PICKED_BROWSER_FILE_MAX_BYTES,
   PICKED_FILE_UPLOAD_PREFIX,
 } from '../../../shared/browser_file_upload';
+import {
+  forgetUpload,
+  readUploadReceipt,
+  rememberUpload,
+  sameUploadFile,
+  uploadPrefixHash,
+} from './uploadContinuation';
 
 export type AccountFileKind = 'image' | 'record' | 'video' | 'file';
 type FileBinding = { expectedAccountUin: string; expectedAccountConfigId: string };
+
+export function hasElectronBinaryUpload(): boolean {
+  return (
+    !IS_WEB &&
+    typeof window !== 'undefined' &&
+    typeof window.weq?.binaryUpload?.stagePickedChunk === 'function'
+  );
+}
+
 export function chooseBrowserFile(accept = '', signal?: AbortSignal): Promise<File | null> {
   return chooseBrowserFiles(accept, false, signal).then((files) => files[0] ?? null);
 }
@@ -113,7 +129,7 @@ export async function stageAccountFile(
     if (
       resumed &&
       (resumed.size !== file.size ||
-        resumed.prefixHash !== (await uploadPrefixHash(file, resumed.offset, check)))
+        resumed.prefixHash !== (await uploadPrefixHash(file, resumed.offset, check, signal)))
     ) {
       await client.account.pickedFileDiscard.mutate({ ...binding, uploadId: saved.id });
       resumed = null;
@@ -129,6 +145,10 @@ export async function stageAccountFile(
     }));
   const { id, binaryChunks } = stage;
   const canResume = rememberUpload(key, id, file);
+  const electronBinaryStage =
+    !IS_WEB && typeof window !== 'undefined'
+      ? window.weq?.binaryUpload?.stagePickedChunk
+      : undefined;
   let finishing = false;
   try {
     onProgress?.(resumed?.offset ?? 0, file.size);
@@ -140,8 +160,9 @@ export async function stageAccountFile(
     ) {
       check();
       const part = file.slice(offset, offset + BROWSER_FILE_CHUNK_BYTES);
-      const next =
-        IS_WEB && binaryChunks
+      const next = electronBinaryStage
+        ? await stageElectronBinaryChunk(id, offset, part, binding, check, electronBinaryStage)
+        : IS_WEB && binaryChunks
           ? await stageBinaryChunk(id, offset, part, binding, signal)
           : await stageLegacyChunk(id, offset, part, binding, check);
       if (next.offset !== offset + part.size) throw new Error('附件接收进度不匹配');
@@ -168,6 +189,24 @@ export async function stageAccountFile(
     }
     throw error;
   }
+}
+
+async function stageElectronBinaryChunk(
+  id: string,
+  offset: number,
+  part: Blob,
+  binding: FileBinding,
+  check: () => void,
+  stagePickedChunk: NonNullable<Window['weq']['binaryUpload']>['stagePickedChunk'],
+) {
+  const bytes = new Uint8Array(await part.arrayBuffer());
+  check();
+  return stagePickedChunk({
+    ...binding,
+    uploadId: id,
+    offset,
+    bytes,
+  });
 }
 
 async function stageBinaryChunk(
@@ -232,24 +271,36 @@ function safeUploadName(raw: string, kind: string): string {
   return `${cleaned.slice(0, 255 - ext.length)}${ext}`;
 }
 
-function fileToStage(element: Record<string, unknown>): File | null {
+function fileToStage(element: Record<string, unknown>, hasBinding: boolean): File | null {
   const kind = String(element.kind ?? '');
-  if (!IS_WEB || !STAGED_SEND_MEDIA_KINDS.has(kind)) return null;
+  if (!STAGED_SEND_MEDIA_KINDS.has(kind)) return null;
+  const electronBinary = hasElectronBinaryUpload();
+  if (!IS_WEB && !electronBinary) return null;
   const source = element.source;
   if (source instanceof File) {
+    if (!IS_WEB && !hasBinding) return null;
     const safe = safeUploadName(source.name || String(element.fileName ?? ''), kind);
     return source.name === safe
       ? source
       : new File([source], safe, { type: source.type, lastModified: source.lastModified });
   }
-  if (source instanceof Uint8Array && source.byteLength > BROWSER_FILE_CHUNK_BYTES) {
+  if (source instanceof Uint8Array && source.byteLength > 0) {
+    if (IS_WEB) {
+      if (source.byteLength <= BROWSER_FILE_CHUNK_BYTES) return null;
+    } else if (!hasBinding) {
+      return null;
+    }
     const safe = safeUploadName(String(element.fileName ?? ''), kind);
     return new File([new Uint8Array(source)], safe);
   }
   return null;
 }
 
-/** Web/Remote 将发送元素中的文件或超过 1 MiB 的媒体字节改为二进制分段暂存路径，并在调用结束后回收。 */
+/**
+ * 将发送元素中的无路径媒体（Web 的 File / >1 MiB 字节，以及 Electron 原生二进制 IPC 下
+ * 的全部 File / Uint8Array 字节）改为分段暂存路径，消除 tRPC+superjson 十进制数组展开，
+ * 并在调用结束后回收。
+ */
 export async function withStagedSendElements<T>(
   elements: readonly unknown[],
   binding: FileBinding | undefined,
@@ -259,8 +310,9 @@ export async function withStagedSendElements<T>(
   },
   run: (elements: unknown[]) => Promise<T>,
 ): Promise<T> {
+  const hasBinding = Boolean(binding?.expectedAccountUin && binding?.expectedAccountConfigId);
   const targets = elements.map((raw) =>
-    raw && typeof raw === 'object' ? fileToStage(raw as Record<string, unknown>) : null,
+    raw && typeof raw === 'object' ? fileToStage(raw as Record<string, unknown>, hasBinding) : null,
   );
   if (!targets.some(Boolean)) return run([...elements]);
   if (!binding?.expectedAccountUin || !binding.expectedAccountConfigId)
@@ -288,11 +340,3 @@ export async function withStagedSendElements<T>(
     }
   }
 }
-
-import {
-  forgetUpload,
-  readUploadReceipt,
-  rememberUpload,
-  sameUploadFile,
-  uploadPrefixHash,
-} from './uploadContinuation';

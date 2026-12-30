@@ -31,12 +31,15 @@ const emojiCodec = new ProtoMsg(MsgEmoji);
 
 function decodeBody(blob: unknown): Element[] {
   if (!(blob instanceof Uint8Array)) return [];
-  // Drop fields whose on-wire type conflicts with the schema before handing
-  // the bytes to protobuf-ts; otherwise one mis-declared tag derails the whole
-  // message. Conflicting fields just go missing instead of crashing the decode.
+  // Optimistic fast path: decode raw wire bytes directly and only run the
+  // schema-aware sanitizer when protobuf-ts throws on a wire-type conflict.
   let decoded: ReturnType<typeof bodyCodec.decode>;
   try {
-    decoded = bodyCodec.decode(sanitizeBytes(blob, MsgBody));
+    try {
+      decoded = bodyCodec.decodeStrict(blob);
+    } catch {
+      decoded = bodyCodec.decode(sanitizeBytes(blob, MsgBody));
+    }
   } catch {
     return [];
   }
@@ -51,7 +54,12 @@ function decodeBody(blob: unknown): Element[] {
 function decodeEmoji(blob: unknown): SetEmojiItem[] {
   if (!(blob instanceof Uint8Array)) return [];
   try {
-    const decoded = emojiCodec.decode(sanitizeBytes(blob, MsgEmoji));
+    let decoded: ReturnType<typeof emojiCodec.decode>;
+    try {
+      decoded = emojiCodec.decodeStrict(blob);
+    } catch {
+      decoded = emojiCodec.decode(sanitizeBytes(blob, MsgEmoji));
+    }
     return (decoded.stickers ?? [])
       .filter((s) => !!s.emojiId)
       .map((s) => ({

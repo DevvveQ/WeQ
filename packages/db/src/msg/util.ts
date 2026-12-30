@@ -41,9 +41,14 @@ export function decodeBody(
 ): Element[] {
   if (!(blob instanceof Uint8Array)) return [];
   try {
-    // Sanitize first: drop fields whose on-wire type conflicts with the schema
-    // so one mis-declared tag can't derail the whole message.
-    const decoded = bodyCodec.decode(sanitizeBytes(blob, MsgBody));
+    let decoded: ReturnType<typeof bodyCodec.decode>;
+    try {
+      decoded = bodyCodec.decodeStrict(blob);
+    } catch {
+      // Fallback: drop fields whose on-wire type conflicts with the schema so
+      // one mis-declared tag can't derail the whole message.
+      decoded = bodyCodec.decode(sanitizeBytes(blob, MsgBody));
+    }
     return withFlashPhotoFlag(decoded.elements ?? [], Number(msgType), Number(subMsgType)).map(
       decodeElement,
     );
@@ -124,7 +129,12 @@ export async function* reportSpeechBatches(
 export function decodeEmoji(blob: SqlValue | undefined): SetEmojiItem[] | undefined {
   if (!(blob instanceof Uint8Array)) return undefined;
   try {
-    const decoded = emojiCodec.decode(sanitizeBytes(blob, MsgEmoji));
+    let decoded: ReturnType<typeof emojiCodec.decode>;
+    try {
+      decoded = emojiCodec.decodeStrict(blob);
+    } catch {
+      decoded = emojiCodec.decode(sanitizeBytes(blob, MsgEmoji));
+    }
     const list = (decoded.stickers ?? [])
       .filter((s) => !!s.emojiId)
       .map((s) => ({

@@ -126,22 +126,25 @@ export function ScreenWidget({
   onReady?: (ready: boolean) => void;
 }): ReactElement {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const animRef = useRef<import('lottie-web').AnimationItem | undefined>(undefined);
   const bindAnimation = useLottiePlayback(containerRef);
   const [aspect, setAspect] = useState(0);
   const needsReady = Boolean(onReady);
   const reportReady = useEffectEvent((ready: boolean) => onReady?.(ready));
 
-  // 量容器比例。**量化到 0.1 档 + 50ms debounce** 再进 state:
-  // - 量化:窗口拖动时逐像素变化不触发重建。
-  // - debounce:初始布局时 ResizeObserver 会快速连发多次(浏览器在稳定前报多个中间尺寸),
-  //   不 debounce 的话每次都会销毁再重建动画 → 闪一堆下。
+  // 量容器比例与尺寸变化：
+  // - canvas 渲染器只在 loadAnimation 时设置一次 backing buffer，等比缩放或 preserveCanvas
+  //   缩放时必须调用 `anim.resize()` 更新画布分辨率，避免画面糊掉。
+  // - 比例量化到 0.1 档 + 50ms debounce 再进 state（仅 !preserveCanvas 需要加宽画布）。
   useEffect(() => {
     const el = containerRef.current;
-    if (!el || preserveCanvas) return;
+    if (!el) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const observer = new ResizeObserver(() => {
       const { clientWidth, clientHeight } = el;
       if (!clientWidth || !clientHeight) return;
+      animRef.current?.resize();
+      if (preserveCanvas) return;
       const next = Math.round((clientWidth / clientHeight) * 10) / 10;
       clearTimeout(timer);
       timer = setTimeout(() => setAspect(next), 50);
@@ -162,10 +165,16 @@ export function ScreenWidget({
 
     void (async () => {
       try {
-        // `lottie_light` 去掉了表达式求值器(那玩意用 eval,过不了 CSP 的
-        // `script-src 'self'`)。上架的这几款都不含表达式,所以没有损失。
+        const container = containerRef.current;
+        if (!container) return;
+        const probe = container.ownerDocument.createElement('canvas');
+        const useCanvas = Boolean(probe.getContext?.('2d'));
+        // 优先走 `lottie_light_canvas`：避免全视口 SVG 渲染器每帧在消息列表下方改动 DOM；
+        // `lottie_light*` 均去掉了表达式求值器，满足 CSP `script-src 'self'`。
         const [{ default: lottie }, data] = await Promise.all([
-          import('lottie-web/build/player/lottie_light'),
+          useCanvas
+            ? import('lottie-web/build/player/lottie_light_canvas')
+            : import('lottie-web/build/player/lottie_light'),
           fetch(screenWidgetUrl(widgetId, 'fullscreen.json'), { signal: loading.signal }).then(
             (r) => {
               if (!r.ok) throw new Error(`widget fetch ${r.status}`);
@@ -175,9 +184,13 @@ export function ScreenWidget({
         ]);
         if (destroyed || !containerRef.current) return;
 
+        const dpr = Math.min(
+          containerRef.current.ownerDocument.defaultView?.devicePixelRatio || 1,
+          2,
+        );
         anim = lottie.loadAnimation({
           container: containerRef.current,
-          renderer: 'svg',
+          renderer: useCanvas ? 'canvas' : 'svg',
           loop: true,
           autoplay: false,
           animationData: preserveCanvas ? data : widenLottie(data, widgetId, aspect),
@@ -186,13 +199,18 @@ export function ScreenWidget({
           assetsPath: screenWidgetAssetsPath(widgetId),
           // 画布已经跟容器同比例了,`meet` 于是正好铺满、不裁不留边。仍然按高边定标,
           // 所以挂件的视觉大小与加宽前一致。
-          rendererSettings: { preserveAspectRatio: 'xMidYMid meet' },
+          rendererSettings: useCanvas
+            ? { preserveAspectRatio: 'xMidYMid meet', clearCanvas: true, dpr }
+            : { preserveAspectRatio: 'xMidYMid meet' },
         });
+        // 按素材原生帧率步进，避免高刷屏每帧做无意义的插值重绘。
+        anim.setSubframe(false);
+        animRef.current = anim;
         if (needsReady) {
-          // SVG 播放器可能先挂载首帧，再加载首帧引用的图片。
+          // 播放器可能先挂载首帧，再加载首帧引用的图片。
           const assets = (data as { assets?: { p?: string }[] }).assets;
           let imagesReady = !assets?.some((asset) => asset.p);
-          let frameReady = false;
+          let frameReady = Boolean(anim.isLoaded);
           const checkReady = () => {
             if (!destroyed && frameReady && imagesReady) reportReady(true);
           };
@@ -209,6 +227,7 @@ export function ScreenWidget({
           });
           anim.addEventListener('error', reportFailure);
           anim.addEventListener('data_failed', reportFailure);
+          checkReady();
         }
         bindAnimation(anim);
       } catch {
@@ -221,6 +240,7 @@ export function ScreenWidget({
     return () => {
       destroyed = true;
       loading.abort();
+      if (animRef.current === anim) animRef.current = undefined;
       bindAnimation();
       anim?.destroy();
     };

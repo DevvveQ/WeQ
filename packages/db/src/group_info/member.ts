@@ -48,7 +48,7 @@
  */
 
 import type { DatabaseAlgorithms, NtHelperBinding, SqlRow, SqlValue } from '@weq/native';
-import { createPinyinMatcher } from '@weq/codec/pinyin-search';
+import { compilePinyinText, createPinyinMatcher } from '@weq/codec/pinyin-search';
 import { QqDb } from '../qq_db';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import {
@@ -736,9 +736,15 @@ export class GroupMemberDb {
         [needle, needle, like, like, groupCode],
       );
       const ranked = candidates.flatMap(([rowid, card, nick, literal]) => {
-        const rank =
-          Number(literal) ||
-          pinyin.rankWithPreferredName(String(card || nick || ''), String(nick ?? ''));
+        const literalScore = Number(literal);
+        if (literalScore) return [{ rowid, rank: literalScore }];
+        const cardText = String(card ?? '');
+        const nickText = String(nick ?? '');
+        const preferred = cardText || nickText;
+        const rank = pinyin.rankCompiledWithPreferredName(
+          compilePinyinText(preferred),
+          nickText && nickText !== preferred ? compilePinyinText(nickText) : undefined,
+        );
         return rank ? [{ rowid, rank }] : [];
       });
       ranked.sort((a, b) => b.rank - a.rank);

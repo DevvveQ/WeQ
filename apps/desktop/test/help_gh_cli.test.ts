@@ -56,22 +56,21 @@ describe('gh CLI 路径探测与环境补齐', () => {
     expect('PATH' in resolved.env).toBe(false);
   });
 
-  it('runGh 将解析出的绝对路径和补齐后的 env 传给 spawn 并正确处理 ENOENT', () => {
-    const spawn = vi.fn(() => ({
-      status: 0,
+  it('runGh 将解析出的绝对路径和补齐后的 env 异步传给 execFile 并正确处理 ENOENT', async () => {
+    const execFile = vi.fn(async () => ({
       stdout: 'gh version 2.60.0\n',
       stderr: '',
-    })) as unknown as NonNullable<Parameters<typeof runGh>[1]>['spawn'];
+    })) as unknown as NonNullable<Parameters<typeof runGh>[1]>['execFile'];
 
-    const ok = runGh(['--version'], {
+    const ok = await runGh(['--version'], {
       platform: 'darwin',
       env: { PATH: '/usr/bin:/bin' },
       home: '/Users/tester',
       isExecutable: (filePath) => filePath === '/usr/local/bin/gh',
-      spawn,
+      execFile,
     });
     expect(ok).toEqual({ ok: true, stdout: 'gh version 2.60.0\n' });
-    expect(spawn).toHaveBeenCalledWith(
+    expect(execFile).toHaveBeenCalledWith(
       '/usr/local/bin/gh',
       ['--version'],
       expect.objectContaining({
@@ -83,22 +82,35 @@ describe('gh CLI 路径探测与环境补齐', () => {
       }),
     );
 
-    const missingSpawn = vi.fn(() => ({
-      error: Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' }),
-      status: null,
-      stdout: '',
-      stderr: '',
-    })) as unknown as NonNullable<Parameters<typeof runGh>[1]>['spawn'];
-    const missing = runGh(['--version'], {
+    const missingExec = vi.fn(async () => {
+      throw Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' });
+    }) as unknown as NonNullable<Parameters<typeof runGh>[1]>['execFile'];
+    const missing = await runGh(['--version'], {
       platform: 'darwin',
       env: { PATH: '/usr/bin:/bin' },
       home: '/Users/tester',
       isExecutable: () => false,
-      spawn: missingSpawn,
+      execFile: missingExec,
     });
     expect(missing).toEqual({
       ok: false,
       error: '未找到 gh 命令行工具，请先安装 GitHub CLI',
     });
+
+    const failedExec = vi.fn(async () => {
+      throw Object.assign(new Error('Command failed'), {
+        code: 1,
+        stderr: 'not logged in\n',
+        stdout: '',
+      });
+    }) as unknown as NonNullable<Parameters<typeof runGh>[1]>['execFile'];
+    const failed = await runGh(['auth', 'status'], {
+      platform: 'darwin',
+      env: { PATH: '/usr/bin:/bin' },
+      home: '/Users/tester',
+      isExecutable: () => false,
+      execFile: failedExec,
+    });
+    expect(failed).toEqual({ ok: false, error: 'not logged in' });
   });
 });

@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { OperationError } from '@weq/service';
 import {
   createGuildPostComment,
@@ -26,6 +27,7 @@ import {
 } from '@weqbot/protocol/guild';
 import { z } from 'zod/v3';
 import { getAppContext } from '../../context/app_context';
+import { pickedBrowserFiles } from '../../browser_files';
 import { fullModeAllowed } from '../../context/full_mode';
 import { signChannelRequest } from '../../guild_turing';
 import { assertAccountBinding } from '../account_binding';
@@ -152,13 +154,7 @@ function offline() {
   return new OperationError('当前账号的 QQ 未在线或未启用在线能力，无法使用 QQ 频道。', 'expected');
 }
 
-/**
- * 只放行常见位图：base64 来自渲染层，先按魔数挡掉非图片再交给上传接口。
- * 上限与界面选择保持一致（10 MiB）。
- */
-function decodeImage(base64: string): Buffer {
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) throw new Error('图片格式无效。');
-  const bytes = Buffer.from(base64, 'base64');
+function validateImageBytes(bytes: Buffer): Buffer {
   if (!bytes.length || bytes.length > IMAGE_MAX_BYTES)
     throw new Error('请选择不超过 10 MB 的图片。');
   const png = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
@@ -169,6 +165,15 @@ function decodeImage(base64: string): Buffer {
     bytes.subarray(8, 12).toString('latin1') === 'WEBP';
   if (!png && !jpeg && !gif && !webp) throw new Error('图片格式无效。');
   return bytes;
+}
+
+/**
+ * 只放行常见位图：base64 来自渲染层，先按魔数挡掉非图片再交给上传接口。
+ * 上限与界面选择保持一致（10 MiB）。
+ */
+function decodeImage(base64: string): Buffer {
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) throw new Error('图片格式无效。');
+  return validateImageBytes(Buffer.from(base64, 'base64'));
 }
 
 async function read<T>(
@@ -437,21 +442,36 @@ export const guildRouter = router({
         return { items: matched };
       }),
     ),
-  /** 上传一张帖子 / 评论图片，返回可直接提交的图片引用。 */
+  /** 上传一张帖子 / 评论图片，返回可直接提交的图片引用。支持二进制暂存 uploadId 与兼容 base64。 */
   uploadImage: procedure
     .input(
-      source.extend({
-        guild: id,
-        base64: z
-          .string()
-          .min(1)
-          .max(14 * 1024 * 1024),
-      }),
+      source
+        .extend({
+          guild: id,
+          base64: z
+            .string()
+            .min(1)
+            .max(14 * 1024 * 1024)
+            .optional(),
+          uploadId: z.string().uuid().optional(),
+        })
+        .refine((value) => Boolean(value.base64) !== Boolean(value.uploadId), '请提供一张图片'),
     )
     .mutation(async ({ input }) =>
-      read(input, (credential) =>
-        uploadGuildImage(credential, input.guild, decodeImage(input.base64)),
-      ),
+      read(input, async (credential) => {
+        if (input.uploadId) {
+          const services = getAppContext().services;
+          if (!services) throw offline();
+          const path = await pickedBrowserFiles.consume(services, input.uploadId);
+          try {
+            const bytes = validateImageBytes(await readFile(path));
+            return await uploadGuildImage(credential, input.guild, bytes);
+          } finally {
+            await pickedBrowserFiles.discard(services, input.uploadId, true).catch(() => undefined);
+          }
+        }
+        return uploadGuildImage(credential, input.guild, decodeImage(input.base64!));
+      }),
     ),
   /**
    * 发布帖子。作者 tinyId 由服务端按当前票据读取，不信任渲染层传入的身份；

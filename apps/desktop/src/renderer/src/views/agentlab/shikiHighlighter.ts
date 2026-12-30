@@ -10,14 +10,13 @@
  * 直接拦下，代码块在运行时报错/不上色。shiki 的 createJavaScriptRegexEngine 是纯 JS
  * 正则实现，不碰 WebAssembly，天然绕开这条 CSP，且不必放宽应用的脚本安全边界。
  *
- * 异步接线：shiki 建实例、加载主题/语言都是异步的，而 streamdown 的 `highlight()` 要求
- * 同步返回（就绪后可走 callback 回填）。本模块因此维护一个惰性
- * 单例 + 「已加载语言」集合：主题与语言都就绪就同步出结果，否则触发后台加载、先返回
- * 原文 token，加载完成再用 callback 把该代码块补上色。语言按需动态 import，避免把上百种语法
- * 全量打进包里。
+ * 性能优化：
+ * - 内容键 LRU 缓存：重复渲染已定稿代码块零重算。
+ * - 已完成行前缀 + `grammarState` 增量高亮：流式输出追加新行时只 tokenize 增量部分。
+ * - 流式节流：在节流窗口内复用已完成行高亮，尾行先原文显示，窗口结束再增量补色。
  */
 
-import type { HighlighterCore } from 'shiki/core';
+import type { GrammarState, HighlighterCore, ThemedToken } from 'shiki/core';
 import { bundledLanguages } from 'shiki/langs';
 import type {
   BundledLanguage,
@@ -27,11 +26,18 @@ import type {
 } from 'streamdown';
 
 type ShikiBundledLanguage = keyof typeof bundledLanguages;
+type HighlightResult = NonNullable<ReturnType<CodeHighlighterPlugin['highlight']>>;
 
 /** 与 streamdown 默认一致的双主题：明/暗各一，随 .dark(data-theme) 切换。 */
 const LIGHT_THEME = 'github-light';
 const DARK_THEME = 'github-dark';
 const THEMES: [ThemeInput, ThemeInput] = [LIGHT_THEME, DARK_THEME];
+
+const MAX_CACHE_ENTRIES = 256;
+const MAX_CACHE_CHARS = 2 * 1024 * 1024;
+const MAX_CACHEABLE_CODE_CHARS = 256 * 1024;
+const MAX_PREFIX_ENTRIES = 16;
+const DEFAULT_STREAMING_THROTTLE_MS = 60;
 
 /** highlighter 单例：异步构建（promise）+ 建好后的同步句柄（codeToTokens 本身是同步的）。 */
 let highlighterPromise: Promise<HighlighterCore> | null = null;
@@ -66,6 +72,89 @@ const LANG_ALIASES: Record<string, string> = {
   proto: 'protobuf',
   dockerfile: 'docker',
 };
+
+type CachedHighlightEntry = { result: HighlightResult; chars: number };
+const highlightCache = new Map<string, CachedHighlightEntry>();
+let highlightCacheChars = 0;
+
+type CompletedPrefixEntry = {
+  lang: string;
+  /** 始终以 `\n` 结尾，代表已完成的 `0..k-1` 行。 */
+  prefix: string;
+  tokens: ThemedToken[][];
+  grammarState?: GrammarState;
+  bg?: string;
+  fg?: string;
+  rootStyle?: string | false;
+};
+const prefixCache: CompletedPrefixEntry[] = [];
+
+function cacheKey(lang: string, code: string): string {
+  return `${lang}\0${code}`;
+}
+
+function readCachedHighlight(key: string): HighlightResult | undefined {
+  const entry = highlightCache.get(key);
+  if (!entry) return undefined;
+  highlightCache.delete(key);
+  highlightCache.set(key, entry);
+  return entry.result;
+}
+
+function rememberCachedHighlight(key: string, chars: number, result: HighlightResult): void {
+  if (chars <= 0 || chars > MAX_CACHEABLE_CODE_CHARS) return;
+  const previous = highlightCache.get(key);
+  if (previous) {
+    highlightCacheChars -= previous.chars;
+    highlightCache.delete(key);
+  }
+  while (
+    highlightCache.size >= MAX_CACHE_ENTRIES ||
+    highlightCacheChars + chars > MAX_CACHE_CHARS
+  ) {
+    const oldest = highlightCache.keys().next().value;
+    if (oldest === undefined) break;
+    highlightCacheChars -= highlightCache.get(oldest)?.chars ?? 0;
+    highlightCache.delete(oldest);
+  }
+  highlightCache.set(key, { result, chars });
+  highlightCacheChars += chars;
+}
+
+function findBestPrefixEntry(
+  lang: string,
+  completedPrefix: string,
+): CompletedPrefixEntry | undefined {
+  if (!completedPrefix) return undefined;
+  let best: CompletedPrefixEntry | undefined;
+  for (let i = prefixCache.length - 1; i >= 0; i--) {
+    const entry = prefixCache[i]!;
+    if (entry.lang !== lang) continue;
+    if (entry.prefix.length > completedPrefix.length) continue;
+    if (!completedPrefix.startsWith(entry.prefix)) continue;
+    if (!best || entry.prefix.length > best.prefix.length) best = entry;
+  }
+  return best;
+}
+
+function rememberPrefixEntry(entry: CompletedPrefixEntry): void {
+  if (entry.prefix.length > MAX_CACHEABLE_CODE_CHARS) return;
+  const existing = prefixCache.findIndex(
+    (item) => item.lang === entry.lang && item.prefix === entry.prefix,
+  );
+  if (existing >= 0) prefixCache.splice(existing, 1);
+  prefixCache.push(entry);
+  if (prefixCache.length > MAX_PREFIX_ENTRIES) {
+    prefixCache.splice(0, prefixCache.length - MAX_PREFIX_ENTRIES);
+  }
+}
+
+/** 仅用于测试重置内存高亮缓存。 */
+export function clearShikiHighlightCache(): void {
+  highlightCache.clear();
+  highlightCacheChars = 0;
+  prefixCache.length = 0;
+}
 
 /** 把 fence 上的语言标签归一到 shiki 认识的名字；非法/未知统一回退到 text。 */
 function normalizeLang(raw: string): string {
@@ -131,8 +220,124 @@ function ensureLang(lang: string, onReady: () => void): boolean {
 }
 
 /** 加载期间也返回逐行原文，不能用空 token 代替正文。 */
-function plainResult(code: string) {
+function plainResult(code: string): HighlightResult {
   return { tokens: code.split('\n').map((content) => [{ content }]) };
+}
+
+function tokenizeCode(hl: HighlighterCore, lang: string, code: string): HighlightResult {
+  const key = cacheKey(lang, code);
+  const cached = readCachedHighlight(key);
+  if (cached) return cached;
+
+  const shikiLang = lang === 'text' ? 'text' : (lang as BundledLanguage);
+  const baseOptions = {
+    lang: shikiLang,
+    themes: { light: LIGHT_THEME, dark: DARK_THEME },
+    defaultColor: false as const, // 输出 --shiki-light/--shiki-dark 变量，交给 dark: 工具类切换。
+  };
+
+  const lastNl = code.lastIndexOf('\n');
+  let output: HighlightResult;
+
+  if (lastNl >= 0 && lang !== 'text') {
+    const completedPrefix = code.slice(0, lastNl + 1);
+    const tail = code.slice(lastNl + 1);
+    const best = findBestPrefixEntry(lang, completedPrefix);
+    let prefixEntry: CompletedPrefixEntry;
+
+    if (best && best.prefix === completedPrefix) {
+      prefixEntry = best;
+    } else if (best?.grammarState && completedPrefix.length > best.prefix.length) {
+      const deltaBody = completedPrefix.slice(best.prefix.length, -1);
+      const deltaResult = hl.codeToTokens(deltaBody, {
+        ...baseOptions,
+        grammarState: best.grammarState,
+      });
+      const nextState = hl.getLastGrammarState(deltaResult.tokens);
+      prefixEntry = {
+        lang,
+        prefix: completedPrefix,
+        tokens: [...best.tokens, ...deltaResult.tokens],
+        grammarState: nextState,
+        bg: deltaResult.bg ?? best.bg,
+        fg: deltaResult.fg ?? best.fg,
+        rootStyle: deltaResult.rootStyle ?? best.rootStyle,
+      };
+      rememberPrefixEntry(prefixEntry);
+    } else {
+      const prefixBody = completedPrefix.slice(0, -1);
+      const prefixResult = hl.codeToTokens(prefixBody, baseOptions);
+      const nextState = hl.getLastGrammarState(prefixResult.tokens);
+      prefixEntry = {
+        lang,
+        prefix: completedPrefix,
+        tokens: prefixResult.tokens,
+        grammarState: nextState,
+        bg: prefixResult.bg,
+        fg: prefixResult.fg,
+        rootStyle: prefixResult.rootStyle,
+      };
+      rememberPrefixEntry(prefixEntry);
+    }
+
+    if (tail.length === 0) {
+      output = {
+        tokens: [...prefixEntry.tokens, []],
+        bg: prefixEntry.bg,
+        fg: prefixEntry.fg,
+        rootStyle: prefixEntry.rootStyle,
+      };
+    } else if (prefixEntry.grammarState) {
+      const tailResult = hl.codeToTokens(tail, {
+        ...baseOptions,
+        grammarState: prefixEntry.grammarState,
+      });
+      output = {
+        tokens: [...prefixEntry.tokens, ...tailResult.tokens],
+        bg: tailResult.bg ?? prefixEntry.bg,
+        fg: tailResult.fg ?? prefixEntry.fg,
+        rootStyle: tailResult.rootStyle ?? prefixEntry.rootStyle,
+      };
+    } else {
+      const fullResult = hl.codeToTokens(code, baseOptions);
+      output = {
+        tokens: fullResult.tokens,
+        bg: fullResult.bg,
+        fg: fullResult.fg,
+        rootStyle: fullResult.rootStyle,
+      };
+    }
+  } else {
+    const result = hl.codeToTokens(code, baseOptions);
+    output = {
+      tokens: result.tokens,
+      bg: result.bg,
+      fg: result.fg,
+      rootStyle: result.rootStyle,
+    };
+  }
+
+  rememberCachedHighlight(key, code.length, output);
+  return output;
+}
+
+/**
+ * 节流窗口内拼接「已完成行高亮 + 未完成尾行纯文本」，避免 LLM 逐 token 同步重算。
+ */
+function previewWithCompletedPrefix(lang: string, code: string): HighlightResult {
+  const lastNl = code.lastIndexOf('\n');
+  if (lastNl < 0) return plainResult(code);
+  const completedPrefix = code.slice(0, lastNl + 1);
+  const best = findBestPrefixEntry(lang, completedPrefix);
+  if (!best) return plainResult(code);
+  const remainder = code.slice(best.prefix.length);
+  const tailLines = remainder.split('\n').map((content) => (content ? [{ content }] : []));
+  return {
+    tokens: [...best.tokens, ...tailLines],
+    bg: best.bg,
+    fg: best.fg,
+    rootStyle: best.rootStyle,
+  };
 }
 
 /**
@@ -141,8 +346,12 @@ function plainResult(code: string) {
  */
 function doHighlight(
   options: HighlightOptions,
-  callback?: (result: ReturnType<NonNullable<CodeHighlighterPlugin['highlight']>> & object) => void,
-): ReturnType<NonNullable<CodeHighlighterPlugin['highlight']>> {
+  callback?: (result: HighlightResult) => void,
+): HighlightResult {
+  const lang = normalizeLang(options.language);
+  const cached = readCachedHighlight(cacheKey(lang, options.code));
+  if (cached) return cached;
+
   // highlighter 实例还没建好：建好后重新触发一次高亮。
   if (!highlighter) {
     void getHighlighter()
@@ -154,39 +363,113 @@ function doHighlight(
     return plainResult(options.code);
   }
 
-  const lang = normalizeLang(options.language);
   // 语言语法未就绪：加载完再回填。
   if (!ensureLang(lang, () => callback?.(doHighlight(options) ?? plainResult(options.code)))) {
     return plainResult(options.code);
   }
 
-  // 主题与语言都就绪：同步 tokenize，返回 shiki 结果（结构即 HighlightResult）。
+  // 主题与语言都就绪：同步 tokenize（命中前缀缓存时只计算增量行）。
   try {
-    const result = highlighter.codeToTokens(options.code, {
-      lang: lang === 'text' ? 'text' : (lang as BundledLanguage),
-      themes: { light: LIGHT_THEME, dark: DARK_THEME },
-      defaultColor: false, // 输出 --shiki-light/--shiki-dark 变量，交给 dark: 工具类切换。
-    });
-    return {
-      tokens: result.tokens,
-      bg: result.bg,
-      fg: result.fg,
-      rootStyle: result.rootStyle,
-    };
+    return tokenizeCode(highlighter, lang, options.code);
   } catch {
     return plainResult(options.code);
   }
 }
 
+export interface StreamingShikiHighlighter extends CodeHighlighterPlugin {
+  /** 取消挂起的流式节流定时器（组件卸载或退出流式模式时调用）。 */
+  dispose(): void;
+}
+
+/**
+ * 流式消息专用代码高亮包装：
+ * - 命中缓存直接同步返回；
+ * - 距离上次 tokenize 未满节流间隔且带 callback 时，立即复用已完成行高亮 + 原文尾行，
+ *   并在窗口结束时异步补齐当前块的高亮。
+ */
+export function createStreamingShikiHighlighter(
+  throttleMs = DEFAULT_STREAMING_THROTTLE_MS,
+): StreamingShikiHighlighter {
+  let lastTokenizeAt = -Infinity;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const pending = new Map<
+    string,
+    { options: HighlightOptions; callbacks: Set<(result: HighlightResult) => void> }
+  >();
+
+  const flush = () => {
+    timer = undefined;
+    if (!pending.size) return;
+    const batch = [...pending.values()];
+    pending.clear();
+    lastTokenizeAt = performance.now();
+    for (const entry of batch) {
+      const result = doHighlight(entry.options);
+      for (const cb of entry.callbacks) cb(result);
+    }
+  };
+
+  const dispose = () => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    pending.clear();
+  };
+
+  return {
+    name: 'shiki',
+    type: 'code-highlighter',
+    getThemes: () => THEMES,
+    getSupportedLanguages: () => Object.keys(bundledLanguages) as BundledLanguage[],
+    supportsLanguage: () => true,
+    dispose,
+    highlight(options, callback) {
+      const lang = normalizeLang(options.language);
+      const key = cacheKey(lang, options.code);
+      const cached = readCachedHighlight(key);
+      if (cached) return cached;
+
+      if (!highlighter || !loadedLangs.has(lang)) {
+        return doHighlight(options, callback);
+      }
+
+      const now = performance.now();
+      const elapsed = now - lastTokenizeAt;
+      if (callback && throttleMs > 0 && elapsed < throttleMs) {
+        let slot = pending.get(key);
+        if (!slot) {
+          slot = { options, callbacks: new Set() };
+          pending.set(key, slot);
+        }
+        slot.callbacks.add(callback);
+        if (timer === undefined) {
+          const remaining = Math.max(1, throttleMs - elapsed);
+          timer = setTimeout(flush, remaining);
+        }
+        return previewWithCompletedPrefix(lang, options.code);
+      }
+
+      lastTokenizeAt = now;
+      return doHighlight(options, callback);
+    },
+  };
+}
+
+export type ShikiCodeHighlighterPlugin = CodeHighlighterPlugin & {
+  createStreaming?: (throttleMs?: number) => StreamingShikiHighlighter;
+};
+
 /**
  * streamdown 的代码高亮插件（shiki / JS 引擎）。
  * 传给 `<Streamdown plugins={{ code: shikiCodeHighlighter }} />`。
  */
-export const shikiCodeHighlighter: CodeHighlighterPlugin = {
+export const shikiCodeHighlighter: ShikiCodeHighlighterPlugin = {
   name: 'shiki',
   type: 'code-highlighter',
   getThemes: () => THEMES,
   getSupportedLanguages: () => Object.keys(bundledLanguages) as BundledLanguage[],
   supportsLanguage: () => true, // 未知语言在 highlight 内部回退到 text，不在此拦。
   highlight: doHighlight,
+  createStreaming: createStreamingShikiHighlighter,
 };

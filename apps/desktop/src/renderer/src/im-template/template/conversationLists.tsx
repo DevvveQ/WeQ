@@ -93,7 +93,7 @@ import { QQLevel } from '../../components/QQLevel';
 import { SegmentedControl } from '../../components/SegmentedControl';
 import { useContactOnlineStatuses } from '../../hooks/useContactOnlineStatuses';
 import { createConversationListMatcher } from '../../lib/conversationListSearchText';
-import { createPinyinMatcher } from '@weq/codec/pinyin-search';
+import { compilePinyinText, createPinyinMatcher } from '@weq/codec/pinyin-search';
 import { formatConversationTime } from '../../lib/conversationTime';
 import { useConversationClickTarget } from '../../hooks/useConversationClickTarget';
 import { useConversationHoverOrder } from '../../hooks/useConversationHoverOrder';
@@ -1843,19 +1843,31 @@ export const GroupList = memo(function GroupList({
   );
   const hasFilter = membership !== 'all';
   const needle = directory?.query.trim().toLocaleLowerCase() ?? '';
+  const groupSearchEntries = useMemo(
+    () =>
+      conversations
+        .filter((item): item is Extract<Conversation, { type: 'group' }> => item.type === 'group')
+        .map((item) => ({
+          item,
+          lowerText:
+            `${conversationTitle(item)} ${conversationSeed(item)} ${item.group.name}`.toLocaleLowerCase(),
+          remarkTokens: item.group.remark ? compilePinyinText(item.group.remark) : undefined,
+          nameTokens: item.group.name ? compilePinyinText(item.group.name) : undefined,
+        })),
+    [conversations],
+  );
   const searchable = useMemo(() => {
     const pinyin = createPinyinMatcher(needle);
-    return conversations.filter(
-      (item): item is Extract<Conversation, { type: 'group' }> =>
-        item.type === 'group' &&
-        (membership === 'all' || groupRelationship(item.group, relationships) === membership) &&
-        (!needle ||
-          `${conversationTitle(item)} ${conversationSeed(item)} ${item.group.name}`
-            .toLocaleLowerCase()
-            .includes(needle) ||
-          pinyin?.test(item.group.remark, item.group.name) === true),
-    );
-  }, [conversations, membership, needle, relationships]);
+    return groupSearchEntries
+      .filter(
+        ({ item, lowerText, remarkTokens, nameTokens }) =>
+          (membership === 'all' || groupRelationship(item.group, relationships) === membership) &&
+          (!needle ||
+            lowerText.includes(needle) ||
+            pinyin?.testCompiled(remarkTokens, nameTokens) === true),
+      )
+      .map(({ item }) => item);
+  }, [groupSearchEntries, membership, needle, relationships]);
   const groupSelection = useContentMultiSelect({ kind: 'contacts', container: 'groups' });
   const menuGroup =
     !groupSelection.selectionMode &&
@@ -2720,18 +2732,53 @@ const ContactListContent = memo(function ContactListContent({
   );
   const needle = directory?.query.trim().toLocaleLowerCase() ?? '';
   const pinyin = useMemo(() => createPinyinMatcher(needle), [needle]);
+  const contactSearchIndex = useMemo(() => {
+    const index = new WeakMap<
+      Contact,
+      {
+        lowerText: string;
+        remarkTokens?: ReturnType<typeof compilePinyinText>;
+        nickTokens?: ReturnType<typeof compilePinyinText>;
+        displayTokens?: ReturnType<typeof compilePinyinText>;
+      }
+    >();
+    for (const contact of allContacts) {
+      const display = displayUserName(contact);
+      index.set(contact, {
+        lowerText:
+          `${display} ${contact.nick ?? ''} ${contact.identityValue} ${occupationText(contact.extInfo?.occupation) ?? ''}`.toLocaleLowerCase(),
+        remarkTokens: contact.remark ? compilePinyinText(contact.remark) : undefined,
+        nickTokens: contact.nick ? compilePinyinText(contact.nick) : undefined,
+        displayTokens: display ? compilePinyinText(display) : undefined,
+      });
+    }
+    return index;
+  }, [allContacts]);
   const matchesSearchAndRelationship = useCallback(
-    (contact: Contact) =>
-      (relationshipFilter === 'all' ||
-        (!contact.clone &&
-          contact.identityLabel !== '设备' &&
-          personRelationship(contact, relationships) === relationshipFilter)) &&
-      (!needle ||
+    (contact: Contact) => {
+      if (
+        relationshipFilter !== 'all' &&
+        (contact.clone ||
+          contact.identityLabel === '设备' ||
+          personRelationship(contact, relationships) !== relationshipFilter)
+      )
+        return false;
+      if (!needle) return true;
+      const entry = contactSearchIndex.get(contact);
+      if (entry) {
+        return (
+          entry.lowerText.includes(needle) ||
+          pinyin?.testCompiled(entry.remarkTokens, entry.nickTokens, entry.displayTokens) === true
+        );
+      }
+      return (
         `${displayUserName(contact)} ${contact.nick ?? ''} ${contact.identityValue} ${occupationText(contact.extInfo?.occupation) ?? ''}`
           .toLocaleLowerCase()
           .includes(needle) ||
-        pinyin?.test(contact.remark, contact.nick, displayUserName(contact)) === true),
-    [needle, pinyin, relationshipFilter, relationships],
+        pinyin?.test(contact.remark, contact.nick, displayUserName(contact)) === true
+      );
+    },
+    [contactSearchIndex, needle, pinyin, relationshipFilter, relationships],
   );
   // 同一联系人可出现在多个分组。按 UID 去重，避免分组和在线状态回填触发重复读取。
   const presenceTargetKey = useMemo(

@@ -1,4 +1,9 @@
-import { comparableMessages, contentVersion } from '../../../shared/content_version';
+import {
+  bindContentVersion,
+  comparableMessages,
+  contentVersion,
+  getBoundContentVersion,
+} from '../../../shared/content_version';
 import type { MessageReadWindow } from '../../../shared/message_read';
 import type { QQWriteBinding } from '../hooks/useQQWriteSession';
 import { client } from '../trpc/client';
@@ -29,13 +34,28 @@ export async function readCachedMessageWindow(
     const result = await client.remoteCache.messages.query({
       ...input,
       count: previous.length,
-      version: contentVersion(comparableMessages(previous)),
+      version: getBoundContentVersion(previous) ?? contentVersion(comparableMessages(previous)),
     });
-    if (result.kind === 'unchanged') return previous;
+    const nextVersion = 'version' in result ? result.version : undefined;
+    if (result.kind === 'unchanged') {
+      if (nextVersion) bindContentVersion(previous, nextVersion);
+      return previous;
+    }
     const rows = result.rows.map(toMessageWire);
-    return result.kind === 'append'
-      ? [...previous, ...rows]
-      : mergeRefreshedWindow(previous, rows, input.limit);
+    if (result.kind === 'append') {
+      const next = [...previous, ...rows];
+      if (nextVersion) bindContentVersion(next, nextVersion);
+      return next;
+    }
+    const next = mergeRefreshedWindow(previous, rows, input.limit);
+    if (
+      nextVersion &&
+      next.length === rows.length &&
+      next.every((row, index) => row === rows[index])
+    ) {
+      bindContentVersion(next, nextVersion);
+    }
+    return next;
   } catch (error) {
     if (!cacheProcedureUnsupported(error)) throw error;
     return undefined;

@@ -1,6 +1,6 @@
 import type { AccountSession } from '@weq/account';
 import { classifyChatType, toChatTypeNumber, ChatType } from '@weq/codec';
-import { createPinyinMatcher } from '@weq/codec/pinyin-search';
+import { compilePinyinText, createPinyinMatcher } from '@weq/codec/pinyin-search';
 import { searchNameRank } from './search_policy';
 import { displayGroupName } from '../common/display_name';
 
@@ -43,15 +43,25 @@ function directoryMatcher(keyword: string) {
   const literal = keyword.trim().toLowerCase();
   return {
     pinyin,
-    matchesCandidate: (...fields: string[]) =>
-      !pinyin ||
-      fields.some((field) => field.toLowerCase().includes(literal)) ||
-      pinyin.test(...fields),
-    rank: (identity: string[], names: string[], preferredName?: string) =>
-      searchNameRank(keyword, ...identity, ...names) ||
-      (preferredName === undefined
-        ? 0
-        : (pinyin?.rankWithPreferredName(preferredName, ...names) ?? 0)),
+    matchesCandidate: (...fields: string[]) => {
+      if (!pinyin) return true;
+      for (let i = 0; i < fields.length; i++) {
+        const field = fields[i]!;
+        if (!field) continue;
+        if (field.toLowerCase().includes(literal)) return true;
+        if (pinyin.testCompiled(compilePinyinText(field))) return true;
+      }
+      return false;
+    },
+    rank: (identity: string[], names: string[], preferredName?: string) => {
+      const literalRank = searchNameRank(keyword, ...identity, ...names);
+      if (literalRank || preferredName === undefined || !pinyin) return literalRank;
+      const compiledPreferred = compilePinyinText(preferredName);
+      const compiledOthers = names.map((name) =>
+        name && name !== preferredName ? compilePinyinText(name) : undefined,
+      );
+      return pinyin.rankCompiledWithPreferredName(compiledPreferred, ...compiledOthers);
+    },
   };
 }
 

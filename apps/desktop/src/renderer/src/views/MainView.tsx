@@ -176,7 +176,11 @@ import { isMobileNavigationBusy, waitForMobileNavigationIdle } from '../lib/mobi
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import { mobileBack, useMobileBack } from '../hooks/useMobileNavigation';
 import { withBrowserFile } from '../lib/browserFileUpload';
-import { stageAccountFile, withStagedSendElements } from '../lib/accountFilePicker';
+import {
+  hasElectronBinaryUpload,
+  stageAccountFile,
+  withStagedSendElements,
+} from '../lib/accountFilePicker';
 import { WEB_NOTICE_OPEN } from '../lib/browserNotifications';
 import type { WebNotice } from '../../../main/web/notices';
 import type { ChatMsgWire as IncomingMessageWire } from '../../../main/ipc/serde';
@@ -10534,25 +10538,57 @@ function MainWorkspace(): ReactElement {
             reportToHost,
             `${target.peerType}:${target.targetId}`,
             (result) => !result.ok && (result.scene === 'group' || Boolean(result.result)),
+            controller.signal,
           );
         }
       } else if (plan.kind === 'voice') {
         // 录音是 webm/opus，主进程只收 WAV/SILK：先在渲染层解成 24k WAV。
         const wav = await decodeRecordingToWav(plan.recording);
-        outcome = await client.account.sendVoice.mutate({
-          ...operationRequest,
-          random: registerRequestRandom(),
-          expectedAccountUin: user.identityValue,
-          expectedAccountConfigId,
-          peerType: target.peerType,
-          targetId: target.targetId,
-          ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
-          wav: toIpcElements([wav])[0],
-          ...(plan.durationSec ? { durationSec: plan.durationSec } : {}),
-          ...(plan.voiceChanged ? { voiceChanged: true } : {}),
-          fileName: plan.fileName,
-          voiceTranscript: plan.voiceTranscript,
-        });
+        const voiceBinding = expectedAccountConfigId
+          ? { expectedAccountUin: user.identityValue, expectedAccountConfigId }
+          : undefined;
+        if (voiceBinding && (IS_WEB || hasElectronBinaryUpload())) {
+          const wavFile = new File([new Uint8Array(wav)], plan.fileName || 'voice.wav', {
+            type: 'audio/wav',
+          });
+          const staged = await stageAccountFile(wavFile, voiceBinding, controller.signal);
+          try {
+            if (!isCurrent()) throw new Error('账号或会话已切换，未发送');
+            outcome = await client.account.sendVoice.mutate({
+              ...operationRequest,
+              random: registerRequestRandom(),
+              expectedAccountUin: user.identityValue,
+              expectedAccountConfigId,
+              peerType: target.peerType,
+              targetId: target.targetId,
+              ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
+              wavPath: staged.path,
+              ...(plan.durationSec ? { durationSec: plan.durationSec } : {}),
+              ...(plan.voiceChanged ? { voiceChanged: true } : {}),
+              fileName: plan.fileName,
+              voiceTranscript: plan.voiceTranscript,
+            });
+          } finally {
+            void client.account.pickedFileDiscard
+              .mutate({ ...voiceBinding, uploadId: staged.uploadId })
+              .catch(() => {});
+          }
+        } else {
+          outcome = await client.account.sendVoice.mutate({
+            ...operationRequest,
+            random: registerRequestRandom(),
+            expectedAccountUin: user.identityValue,
+            expectedAccountConfigId,
+            peerType: target.peerType,
+            targetId: target.targetId,
+            ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
+            wav: toIpcElements([wav])[0],
+            ...(plan.durationSec ? { durationSec: plan.durationSec } : {}),
+            ...(plan.voiceChanged ? { voiceChanged: true } : {}),
+            fileName: plan.fileName,
+            voiceTranscript: plan.voiceTranscript,
+          });
+        }
       } else if (plan.kind === 'aiVoice') {
         if (target.peerType !== 'group') {
           pushToast({
@@ -11089,7 +11125,7 @@ function MainWorkspace(): ReactElement {
       );
     try {
       const source = payload.file
-        ? IS_WEB
+        ? IS_WEB || hasElectronBinaryUpload()
           ? payload.file
           : new Uint8Array(await payload.file.arrayBuffer())
         : (payload.bytes ?? payload.path);
@@ -11257,7 +11293,7 @@ function MainWorkspace(): ReactElement {
       );
     try {
       const source = payload.file
-        ? IS_WEB
+        ? IS_WEB || hasElectronBinaryUpload()
           ? payload.file
           : new Uint8Array(await payload.file.arrayBuffer())
         : (payload.bytes ?? payload.path);

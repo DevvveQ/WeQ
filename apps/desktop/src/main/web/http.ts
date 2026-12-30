@@ -33,8 +33,11 @@ import { handleAvatarRequest } from '../avatar_protocol';
 import { handleResourceRequest } from '../resource_protocol';
 import { getAppContext } from '../context/app_context';
 import { fileResponse } from '../file_response';
-import { uploadPickedFileChunk } from './picked_file_upload';
-import { PICKED_FILE_UPLOAD_PREFIX } from '../../shared/browser_file_upload';
+import { uploadBrowserFileChunk, uploadPickedFileChunk } from './picked_file_upload';
+import {
+  BROWSER_FILE_UPLOAD_PREFIX,
+  PICKED_FILE_UPLOAD_PREFIX,
+} from '../../shared/browser_file_upload';
 import { CALL_VIDEO_FRAME_WEB_PATH } from '../../shared/call_media_wire';
 import { handleCallVideoFrameUpload, type CallMediaResolvers } from './call_audio';
 
@@ -142,6 +145,8 @@ export async function handleRequest(
   // ---- authenticated routes ----
   if (path.startsWith(PICKED_FILE_UPLOAD_PREFIX))
     return uploadPickedFileChunk(req, res, path, (request) => opts.auth.isAuthed(request));
+  if (path.startsWith(BROWSER_FILE_UPLOAD_PREFIX))
+    return uploadBrowserFileChunk(req, res, path, (request) => opts.auth.isAuthed(request));
 
   if (path === CALL_VIDEO_FRAME_WEB_PATH && opts.callMedia) {
     return handleCallVideoFrameUpload(req, res, opts.callMedia.c2cManager, (request) =>
