@@ -6,6 +6,7 @@
  */
 
 import {
+  getDefaultSignPolicy,
   resolveSign,
   sendOidb,
   sendPacket,
@@ -13,7 +14,9 @@ import {
   UNCONFIRMED_SIGN_COMMANDS,
   type PacketNative,
   type ResolvedSign,
+  type SignPolicyView,
 } from '@weqbot/protocol';
+import { viewForPidSignPolicy } from '../bootstrap/sign_policy_runtime';
 import {
   debugBytesToBase64,
   debugBytesToHex,
@@ -52,12 +55,15 @@ export function describeDebugPacketSign(
     signMode?: DebugPacketSignMode;
     vmMode?: DebugPacketVmMode;
     platform?: NodeJS.Platform;
+    /** 调用方固定下来的当前策略视图；自动预览与实际发包必须共用它。 */
+    view?: SignPolicyView;
   } = {},
 ): DebugPacketSignInfo {
   const platform = options.platform ?? process.platform;
   const signMode = options.signMode ?? 'auto';
   const wire = cmd.wireCommand;
-  const resolved = resolveSign(wire, platform);
+  const view = options.view;
+  const resolved = view ? view.resolve(wire) : resolveSign(wire, platform);
   const inRules = Object.hasOwn(SIGN_RULES, wire);
   const unconfirmedNote = Object.hasOwn(UNCONFIRMED_SIGN_COMMANDS, wire)
     ? UNCONFIRMED_SIGN_COMMANDS[wire]
@@ -67,6 +73,11 @@ export function describeDebugPacketSign(
     : unconfirmedNote
       ? 'unconfirmed'
       : 'unregistered';
+  const policySource = view?.source;
+  const snapshot = view?.snapshot;
+  const matched = snapshot
+    ? snapshot.mode2.includes(wire) || snapshot.mode3.includes(wire)
+    : resolved.needSign;
 
   let needSign = resolved.needSign;
   let mode: DebugPacketVmMode = resolved.mode;
@@ -91,8 +102,23 @@ export function describeDebugPacketSign(
     mode,
     overridden,
     ruleSource,
+    registered: inRules,
+    matched,
+    ...(policySource ? { policySource } : {}),
+    ...(view ? { snapshotTarget: view.target } : {}),
+    ...(view?.wrapperSha256 ? { wrapperSha256: view.wrapperSha256 } : {}),
+    ...(snapshot ? { mode2Count: snapshot.mode2.length, mode3Count: snapshot.mode3.length } : {}),
     ...(unconfirmedNote ? { ruleNote: unconfirmedNote } : {}),
   };
+}
+
+function currentDebugPolicyView(pid: number): SignPolicyView | undefined {
+  const runtimeView = viewForPidSignPolicy(pid);
+  if (runtimeView) return runtimeView;
+  const policy = getDefaultSignPolicy();
+  if (!policy) return undefined;
+  const binding = policy.getSessionBinding(pid);
+  return binding ? policy.viewFor(binding) : undefined;
 }
 
 export interface SendDebugPacketInput {
@@ -144,9 +170,13 @@ export async function sendDebugPacket(input: SendDebugPacketInput): Promise<Debu
     isUid,
     stripEnvelope: input.stripEnvelope ?? true,
   });
+  // 预览与实际发包固定使用同一份当前策略视图，避免扫描表刚切换时预览用
+  // 内置表、或反过来用旧值覆盖动态结果。
+  const policyView = currentDebugPolicyView(input.pid);
   const sign = describeDebugPacketSign(cmd, {
     signMode: input.signMode ?? 'auto',
     vmMode: input.vmMode,
+    ...(policyView ? { view: policyView } : {}),
   });
   const timeoutMs = Math.min(
     MAX_DEBUG_PACKET_TIMEOUT_MS,
@@ -189,8 +219,9 @@ export async function sendDebugPacket(input: SendDebugPacketInput): Promise<Debu
             isUid,
           },
           override,
+          policyView,
         )
-      : sendPacket(input.nt, input.pid, cmd.cmd, plan.body, override);
+      : sendPacket(input.nt, input.pid, cmd.cmd, plan.body, override, policyView);
   // 只有底层 promise 真正结束才释放锁，避免超时后重叠重发。
   rawPromise.then(
     () => {

@@ -23,6 +23,7 @@ import {
 import type { Platform, QqSigningMode } from '@weq/platform';
 import type { AttachHook } from '../bootstrap/attach';
 import { getSignerHints } from '../bootstrap/signer_cache';
+import { bindPidSignPolicy } from '../bootstrap/sign_policy_runtime';
 import { getLogger } from '../common/logger';
 import { isCompleteSessionMaterial } from '../common/session_material';
 import { queueSsoWork, ssoWorkState } from './sso_lifecycle';
@@ -326,6 +327,9 @@ export async function registerSsoSessionInTurn(
     const { subAppId, clientVersion, qua, platform: hostPlatform } = client.identity;
 
     if (!isCurrent()) return false;
+    // 首包前同步绑定同端内置策略（PID 空间），摘要/命令表扫描在后台补齐，
+    // 成功后的下一次查询立即切到扫描表；不能让首包等待哈希或扫描。
+    bindPidSignPolicy(pid, client.wrapperPath);
     // 预热得到的 RVA：命中就跳过 native 侧的静态扫描（~2.5 s）。没有就当
     // 普通登记，native 会自己扫。
     const hints = getSignerHints(client.wrapperPath);
