@@ -955,7 +955,7 @@ export class ForwardSupplementStore {
   }
 
   /**
-   * 单条或批量写入独立补全库（默认绝不写 `nt_msg.db`）。
+   * 单条或批量写入独立补全库（绝不写入 QQ 原库 `nt_msg.db`）。
    * - 写入前核验本地 `nt_msg.db` 对应位置是否已有非空壳真实消息（命中则跳过并回报 `skippedExisting`）。
    * - 同步返回漫游窗口前置分流提示 `roamingHint`。
    */

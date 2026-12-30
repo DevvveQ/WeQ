@@ -1915,6 +1915,33 @@ html[data-theme='dark'] .weq-mf-mall-card {
 
 .weq-mf-anon-warnings li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
+}
+
+.weq-mf-anon-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  margin-inline-start: 4px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 44%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, var(--weq-bg-elevated));
+  color: var(--weq-accent-effective);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.weq-mf-anon-action:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.weq-mf-anon-feedback {
+  color: var(--weq-fg-secondary);
+  font-size: 11px;
 }

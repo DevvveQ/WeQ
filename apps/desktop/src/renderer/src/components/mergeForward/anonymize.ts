@@ -359,7 +359,7 @@ export function anonymizeForwardDraft(
     warnings.push({
       kind: 'external-card',
       count: counts['external-card'],
-      message: `含 ${counts['external-card']} 张嵌套转发卡片（内层将按原 resId 透传且未脱敏，建议移除或确认）`,
+      message: `含 ${counts['external-card']} 张嵌套转发卡片（原样发送会按旧 resId 透传且未脱敏，可一键展开并递归脱敏重传）`,
     });
   }
   if (counts['ark-xml'] > 0) {

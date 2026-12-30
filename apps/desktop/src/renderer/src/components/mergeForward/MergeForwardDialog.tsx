@@ -14,13 +14,15 @@ import { CompositionButton } from './CompositionButton';
  * protocol**。
  */
 
-import { useMemo, useState, type ReactElement } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ArrowLeft, Pencil, Save, Share2, ShieldCheck, X } from 'lucide-react';
 import { Modal } from '../Dialog';
 import { AvatarPicture } from '../AvatarPicture';
 import { useToast } from '../Toast.shared';
 import { APP_NAVIGATION } from '../../lib/appNavigation';
 import { isSingleColumnLayout } from '../../lib/responsiveLayout';
+import { client } from '../../trpc/client';
+import type { ForwardRecordWire } from '../../state/forwardWindow';
 import { runMergeForwardTask, type SendMergeForward } from './mergeForwardTask';
 import { accountBinding } from '../../lib/clientPreferences';
 import { MergeForwardComposer } from './MergeForwardComposer';
@@ -30,6 +32,7 @@ import type { MfPerson } from './SenderPicker';
 import { draftTitle, senderAvatarUrl, type MfDraft, type MfTarget } from './model';
 import type { CompositionBinding } from './workspaceModel';
 import { anonymizeForwardDraft, type ForwardAnonymizeOptions } from './anonymize';
+import { expandExternalCardsInDraft, hydrateForwardCardMedia } from './expandExternalCards';
 import { ForwardAnonymizeBar } from './ForwardAnonymizeBar';
 
 export function MergeForwardDialog({
@@ -67,25 +70,98 @@ export function MergeForwardDialog({
   const [editing, setEditing] = useState(false);
   const [anonActive, setAnonActive] = useState(false);
   const [anonOptions, setAnonOptions] = useState<ForwardAnonymizeOptions>({ mode: 'alias' });
+  const [expandedAnon, setExpandedAnon] = useState<{ source: MfDraft; draft: MfDraft } | null>(
+    null,
+  );
+  const [expandingCards, setExpandingCards] = useState(false);
+  const [expandFeedback, setExpandFeedback] = useState<string | null>(null);
+  const expandTokenRef = useRef(0);
+  useEffect(() => {
+    return () => {
+      expandTokenRef.current += 1;
+    };
+  }, []);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [sending, setSending] = useState(false);
   const [attempted, setAttempted] = useState<Set<string>>(new Set());
 
+  const anonBaseDraft = expandedAnon && expandedAnon.source === draft ? expandedAnon.draft : draft;
   const anonymized = useMemo(
-    () => (anonActive ? anonymizeForwardDraft(draft, anonOptions) : null),
-    [anonActive, draft, anonOptions],
+    () => (anonActive ? anonymizeForwardDraft(anonBaseDraft, anonOptions) : null),
+    [anonActive, anonBaseDraft, anonOptions],
   );
   const displayDraft = anonymized ? anonymized.draft : draft;
   const title = useMemo(() => displayDraft.title || draftTitle(displayDraft.nodes), [displayDraft]);
   const hasMessages = displayDraft.nodes.length > 0;
 
+  function exitAnonymize(): void {
+    expandTokenRef.current += 1;
+    setExpandingCards(false);
+    setExpandedAnon(null);
+    setExpandFeedback(null);
+    setAnonActive(false);
+  }
+
   function toggleAnonymize(): void {
     if (anonActive) {
-      setAnonActive(false);
+      exitAnonymize();
       return;
     }
     setEditing(false);
+    setExpandFeedback(null);
     setAnonActive(true);
+  }
+
+  async function expandExternalCards(): Promise<void> {
+    if (expandingCards) return;
+    const token = ++expandTokenRef.current;
+    const sourceSnapshot = draft;
+    const baseSnapshot = anonBaseDraft;
+    setExpandingCards(true);
+    setExpandFeedback(null);
+    try {
+      const result = await expandExternalCardsInDraft(baseSnapshot, {
+        loadRecords: async ({ resId, sourceMsgId }) =>
+          (await client.account.getForwardMessages.query({
+            msgId: sourceMsgId || 'forward-card',
+            resId,
+          })) as ForwardRecordWire[],
+        hydrateMedia: (elements, sendTimeMs) =>
+          hydrateForwardCardMedia(
+            (input) => client.account.mediaResource.findLocalFile.query(input),
+            elements,
+            sendTimeMs,
+          ),
+      });
+      if (expandTokenRef.current !== token) return;
+      if (result.expandedCount > 0) {
+        setExpandedAnon({ source: sourceSnapshot, draft: result.draft });
+      }
+      if (result.remainingCount === 0 && result.failures.length === 0) {
+        setExpandFeedback(null);
+        pushToast({
+          tone: 'success',
+          durationKind: 'success',
+          title: `已展开 ${result.expandedCount} 张嵌套转发卡片并同步脱敏`,
+        });
+      } else {
+        const firstReason = result.failures[0]?.reason ?? '未能获取内容';
+        const unexpandedCount = Math.max(result.remainingCount, result.failures.length);
+        const message =
+          result.expandedCount > 0
+            ? `已展开 ${result.expandedCount} 张，仍有 ${unexpandedCount} 处嵌套转发未展开：${firstReason}`
+            : `未能展开嵌套转发卡片：${firstReason}`;
+        setExpandFeedback(message);
+        pushToast({ tone: 'warning', title: message });
+      }
+    } catch (cause) {
+      if (expandTokenRef.current !== token) return;
+      const message = cause instanceof Error ? cause.message : String(cause);
+      setExpandFeedback(`展开嵌套转发卡片失败：${message}`);
+      pushToast({ tone: 'warning', title: `展开嵌套转发卡片失败：${message}` });
+    } finally {
+      if (expandTokenRef.current === token) setExpandingCards(false);
+    }
   }
 
   async function persist(): Promise<void> {
@@ -203,7 +279,11 @@ export function MergeForwardDialog({
                   options={anonOptions}
                   warnings={anonymized.warnings}
                   onChangeOptions={setAnonOptions}
-                  onRestore={() => setAnonActive(false)}
+                  onRestore={exitAnonymize}
+                  expandingCards={expandingCards}
+                  expandDisabled={sending}
+                  expandFeedback={expandFeedback}
+                  onExpandExternalCards={() => void expandExternalCards()}
                 />
               ) : null}
               <MergeForwardComposer
@@ -235,7 +315,7 @@ export function MergeForwardDialog({
                 aria-pressed={editing && !anonActive}
                 onClick={() => {
                   if (anonActive) {
-                    setAnonActive(false);
+                    exitAnonymize();
                     setEditing(true);
                   } else {
                     setEditing((current) => !current);
@@ -260,8 +340,8 @@ export function MergeForwardDialog({
             <CompositionButton
               type="button"
               className="weq-mf-soft"
-              disabled={!hasMessages}
-              disabledReason="请先添加有内容的预览消息"
+              disabled={!hasMessages || expandingCards}
+              disabledReason={expandingCards ? '正在展开嵌套转发卡片' : '请先添加有内容的预览消息'}
               onClick={() => void persist()}
             >
               <Save size={15} /> 保存为合成记录
@@ -270,8 +350,10 @@ export function MergeForwardDialog({
               <CompositionButton
                 type="button"
                 className="weq-mf-primary"
-                disabled={!hasMessages}
-                disabledReason="请先添加有内容的预览消息"
+                disabled={!hasMessages || expandingCards}
+                disabledReason={
+                  expandingCards ? '正在展开嵌套转发卡片' : '请先添加有内容的预览消息'
+                }
                 title={hasMessages ? '' : '还没有任何预览消息'}
                 onClick={() => setStep('targets')}
               >

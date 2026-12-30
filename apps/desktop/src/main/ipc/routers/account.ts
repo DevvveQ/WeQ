@@ -6077,7 +6077,7 @@ export const accountRouter = router({
   getForwardMessages: procedure
     .input(
       z.object({
-        kind: forwardCacheKindInput,
+        kind: forwardCacheKindInput.optional(),
         msgId: z.string().min(1),
         /**
          * Optional server resource id of the merged forward. When the local
@@ -6095,8 +6095,19 @@ export const accountRouter = router({
       // 不是正整数就当缓存未命中，交给下面的 resId 远程拉取（真发出去的卡片
       // 带服务端签发的 resId，点开就能拉到内容）。
       const msgId = /^\d+$/.test(input.msgId) ? BigInt(input.msgId) : null;
-      const records =
-        msgId === null || msgId <= 0n ? [] : await service.getLocal(input.kind, msgId);
+      let resolvedKind = input.kind;
+      let records: Awaited<ReturnType<typeof service.getLocal>> = [];
+      if (msgId !== null && msgId > 0n) {
+        if (resolvedKind) {
+          records = await service.getLocal(resolvedKind, msgId);
+        } else {
+          const hit = await service.getLocalByMsgId(msgId);
+          if (hit) {
+            resolvedKind = hit.kind;
+            records = hit.records;
+          }
+        }
+      }
       if (records.length === 0 && input.resId) {
         // 40900 缓存为空 -> 走协议在线拉取。要求 QQ 在线且已启用在线能力。
         const state = albumAccessState(requireServices());
@@ -6110,7 +6121,7 @@ export const accountRouter = router({
           (await service.fetchRemote(input.resId)).map(fetchedForwardRecordToWire),
         );
       }
-      const forwardScope = input.kind === 'group' ? 'group' : 'c2c';
+      const forwardScope = resolvedKind === 'group' ? 'group' : 'c2c';
       return finalizeMessageWires(
         requireServices(),
         null,
@@ -6324,6 +6335,40 @@ export const accountRouter = router({
               msgTimeMs = sendTimeSec * 1000;
             }
             offline = analyzeOfflineClientCluster(details.table, details.columns);
+            if (
+              details.table === 'c2c_msg_table' &&
+              offline.hint?.kind === 'desktop' &&
+              Number(details.columns['40005']) === 1 &&
+              Number(details.columns['40003']) > 1 &&
+              details.columns['40027'] != null
+            ) {
+              const rawPart = details.columns['40027'];
+              const part =
+                typeof rawPart === 'bigint'
+                  ? rawPart
+                  : typeof rawPart === 'number' && Number.isSafeInteger(rawPart)
+                    ? BigInt(rawPart)
+                    : typeof rawPart === 'string' && /^\d+$/.test(rawPart)
+                      ? BigInt(rawPart)
+                      : null;
+              const rawSeq = details.columns['40003'];
+              const seqVal =
+                typeof rawSeq === 'bigint' ||
+                typeof rawSeq === 'number' ||
+                typeof rawSeq === 'string'
+                  ? rawSeq
+                  : null;
+              if (part !== null && seqVal !== null) {
+                const isVerify = await services.msgs
+                  .hasC2cFriendVerifyContext?.(part, seqVal)
+                  .catch(() => false);
+                if (isVerify) {
+                  offline = analyzeOfflineClientCluster(details.table, details.columns, {
+                    friendVerifyContext: true,
+                  });
+                }
+              }
+            }
             localStatus = 'found';
           } else {
             localStatus = 'missing';

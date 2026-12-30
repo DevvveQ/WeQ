@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { AlertTriangle, RotateCcw, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, Layers, Loader2, RotateCcw, ShieldCheck } from 'lucide-react';
 import { CompositionButton } from './CompositionButton';
 import type {
   ForwardAnonymizeMode,
@@ -12,11 +12,19 @@ export function ForwardAnonymizeBar({
   warnings,
   onChangeOptions,
   onRestore,
+  expandingCards = false,
+  expandDisabled = false,
+  expandFeedback = null,
+  onExpandExternalCards,
 }: {
   options: ForwardAnonymizeOptions;
   warnings: readonly ForwardAnonymizeWarning[];
   onChangeOptions: (next: ForwardAnonymizeOptions) => void;
   onRestore: () => void;
+  expandingCards?: boolean;
+  expandDisabled?: boolean;
+  expandFeedback?: string | null;
+  onExpandExternalCards?: () => void;
 }): ReactElement {
   const setMode = (mode: ForwardAnonymizeMode) => onChangeOptions({ ...options, mode });
 
@@ -70,9 +78,30 @@ export function ForwardAnonymizeBar({
             <li key={w.kind}>
               <AlertTriangle size={12} />
               <span>{w.message}</span>
+              {w.kind === 'external-card' && onExpandExternalCards ? (
+                <CompositionButton
+                  type="button"
+                  className="weq-mf-anon-action"
+                  disabled={expandingCards || expandDisabled}
+                  disabledReason={expandingCards ? '正在展开嵌套转发卡片' : '当前操作尚未完成'}
+                  onClick={onExpandExternalCards}
+                >
+                  {expandingCards ? (
+                    <Loader2 size={12} className="weq-mf-spin" />
+                  ) : (
+                    <Layers size={12} />
+                  )}
+                  {expandingCards ? '正在展开…' : '一键展开并脱敏重传'}
+                </CompositionButton>
+              ) : null}
             </li>
           ))}
         </ul>
+      ) : null}
+      {expandFeedback ? (
+        <div className="weq-mf-anon-feedback" role="status">
+          {expandFeedback}
+        </div>
       ) : null}
     </div>
   );

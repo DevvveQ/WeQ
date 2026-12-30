@@ -1,9 +1,18 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   anonymizeForwardDraft,
   buildForwardNameReplacer,
 } from '../src/renderer/src/components/mergeForward/anonymize';
-import { draftToSendNodes, type MfDraft } from '../src/renderer/src/components/mergeForward/model';
+import {
+  countExternalCards,
+  expandExternalCardsInDraft,
+} from '../src/renderer/src/components/mergeForward/expandExternalCards';
+import {
+  draftToSendNodes,
+  validateDraft,
+  type MfDraft,
+} from '../src/renderer/src/components/mergeForward/model';
+import type { ForwardRecordWire } from '../src/renderer/src/state/forwardWindow';
 
 function sampleDraft(): MfDraft {
   return {
@@ -250,5 +259,326 @@ describe('anonymizeForwardDraft (Q3)', () => {
     expect(res.draft.nodes[0]!.sender.name).toBe('参与者 A');
     expect(res.draft.nodes[1]!.sender.name).toBe('参与者 B');
     expect(res.warnings.map((w) => w.kind)).toContain('flash-transfer');
+  });
+});
+
+describe('expandExternalCardsInDraft (Q3 P2)', () => {
+  it('递归展开多层嵌套外链卡片（含内嵌 subMsgs 空 resId）并与外层统一代号脱敏重传', async () => {
+    const original: MfDraft = {
+      id: 'draft-p2-1',
+      title: '张三的聊天记录',
+      createdAt: 1798600000,
+      updatedAt: 1798600000,
+      nodes: [
+        {
+          id: 'n-top-1',
+          sender: { uid: 'u_alice', uin: '100010001', name: '张三' },
+          time: 1798600100,
+          segs: [{ t: 'text', id: 's-top-1', text: '看下面两段记录' }],
+        },
+        {
+          id: 'n-card-1',
+          sourceMsgId: '777777',
+          sender: { uid: 'u_bob', uin: '100020002', name: '李四' },
+          time: 1798600120,
+          segs: [{ t: 'card', id: 'c-top', resId: 'res-level-1', source: '群聊的聊天记录' }],
+        },
+      ],
+    };
+    const snapshot = structuredClone(original);
+
+    const loadRecords = vi.fn(async ({ resId, sourceMsgId }) => {
+      if (resId === 'res-level-1') {
+        expect(sourceMsgId).toBe('777777');
+        return [
+          {
+            msgId: '101',
+            senderUin: '100010001',
+            sendNick: '张三',
+            sendTime: '1798600010',
+            elements: [
+              { type: 'text', data: { textContent: '我是外层同一个张三，联系王五' } },
+              {
+                type: 'at',
+                data: { atTargetUid: 'u_wang', atTargetUin: 100030003, textContent: '@王五' },
+              },
+            ],
+          },
+          // 带引用快照的普通图文消息（msgType=2）：subMsgs 绝不能被当成嵌套转发展开
+          {
+            msgId: '102',
+            msgType: 2,
+            senderUin: '100030003',
+            sendNick: '王五',
+            sendTime: '1798600020',
+            elements: [
+              {
+                type: 'reply',
+                data: {
+                  origMsgSeq: 50,
+                  origSenderUin: 100010001,
+                  origMsgTime: 1798599900,
+                  origText: '张三原话',
+                },
+              },
+              { type: 'text', data: { textContent: '引用回复一条' } },
+            ],
+            subMsgs: [
+              {
+                msgId: '101',
+                senderUin: '100010001',
+                sendNick: '张三',
+                sendTime: '1798600010',
+                elements: [{ type: 'text', data: { textContent: '引用快照正文' } }],
+              },
+            ],
+          },
+          // 内嵌空 resId 嵌套卡片（依赖 subMsgs 直接展开，不再发网络请求）
+          {
+            msgId: '103',
+            msgType: 8,
+            senderUin: '1094950020',
+            senderUid: 'u_B-xbHgFtPzMTjvfvZNVuqw',
+            senderSanitization: 'identity',
+            sendNick: '神秘群友',
+            sendTime: '1798600030',
+            elements: [{ type: 'multiMsg', data: { resId: '', xmlContent: '' } }],
+            subMsgs: [
+              {
+                msgId: '201',
+                senderUin: '100020002',
+                sendNick: '李四',
+                sendTime: '1798600001',
+                elements: [
+                  { type: 'text', data: { textContent: '深层内嵌消息' } },
+                  { type: 'ark', data: { arkData: '{"app":"com.example.card"}' } },
+                ],
+              },
+            ],
+          },
+          // 再套一层按 resId 拉取的远端卡片
+          {
+            msgId: '104',
+            senderUin: '100030003',
+            sendNick: '王五',
+            sendTime: '1798600040',
+            elements: [{ type: 'multiMsg', data: { resId: 'res-level-2', xmlContent: '' } }],
+          },
+        ] as ForwardRecordWire[];
+      }
+      if (resId === 'res-level-2') {
+        expect(sourceMsgId).toBeUndefined();
+        return [
+          {
+            msgId: '301',
+            senderUin: '100010001',
+            sendNick: '张三',
+            sendTime: '1798599990',
+            elements: [{ type: 'text', data: { textContent: '第二层远端卡正文' } }],
+          },
+        ] as ForwardRecordWire[];
+      }
+      return [];
+    });
+
+    const expanded = await expandExternalCardsInDraft(original, { loadRecords });
+    expect(original).toEqual(snapshot);
+    expect(expanded.expandedCount).toBe(3);
+    expect(expanded.remainingCount).toBe(0);
+    expect(expanded.failures).toEqual([]);
+    expect(countExternalCards(expanded.draft)).toBe(0);
+    expect(validateDraft(expanded.draft)).toBeNull();
+
+    const anonymized = anonymizeForwardDraft(expanded.draft, {
+      mode: 'alias',
+      replaceTextNames: true,
+      shiftTimestamps: true,
+      anchorTime: 1798700000,
+    });
+
+    // 外链卡片警告已消除，而深层内嵌卡片里的 Ark 自动浮现到警告中
+    expect(anonymized.warnings.map((w) => w.kind)).not.toContain('external-card');
+    expect(anonymized.warnings.map((w) => w.kind)).toContain('ark-xml');
+
+    // 发送时全部编译为 innerForward（不再透传旧 resId），且所有层级用户身份清零并共享代号
+    const sendNodes = draftToSendNodes(anonymized.draft, 'group');
+    expect(sendNodes).toHaveLength(2);
+    expect(sendNodes[0]!.nickname).toBe('参与者 A');
+    expect(sendNodes[1]!.nickname).toBe('参与者 B');
+    const level1 = sendNodes[1]!.innerForward!;
+    expect(level1).toHaveLength(4);
+    expect(level1[0]!.userUin).toBeUndefined();
+    expect(level1[0]!.nickname).toBe('参与者 A'); // 与顶层张三共享同一代号
+    expect(level1[1]!.nickname).toBe('参与者 C'); // 王五
+    expect(level1[1]!.innerForward).toBeUndefined(); // 引用快照未被误展成嵌套转发
+    expect(level1[2]!.nickname).toBe('参与者 D'); // 脱敏发言人按真名归并
+    expect(level1[2]!.innerForward![0]!.nickname).toBe('参与者 B'); // 深层李四与外层李四共享代号
+    expect(level1[3]!.innerForward![0]!.nickname).toBe('参与者 A'); // 第二层远端张三共享代号
+    // 确认产物里完全不含旧 resId
+    expect(JSON.stringify(sendNodes)).not.toContain('res-level-1');
+    expect(JSON.stringify(sendNodes)).not.toContain('res-level-2');
+  });
+
+  it('混排节点（文本 + 外链卡片）展开时自动拆分为合法相邻节点', async () => {
+    const draft: MfDraft = {
+      id: 'draft-mixed',
+      title: '测试',
+      createdAt: 1,
+      updatedAt: 1,
+      nodes: [
+        {
+          id: 'n1',
+          sender: { uid: 'u1', uin: '10001', name: '甲' },
+          time: 1000,
+          segs: [
+            { t: 'text', id: 't1', text: '附上一份聊天记录' },
+            { t: 'card', id: 'c1', resId: 'res-mixed' },
+          ],
+        },
+      ],
+    };
+    const expanded = await expandExternalCardsInDraft(draft, {
+      loadRecords: async () => [
+        {
+          msgId: '1',
+          senderUin: '10002',
+          sendNick: '乙',
+          sendTime: '999',
+          elements: [{ type: 'text', data: { textContent: '卡片内正文' } }],
+        },
+      ],
+    });
+    expect(expanded.expandedCount).toBe(1);
+    expect(expanded.remainingCount).toBe(0);
+    expect(expanded.draft.nodes).toHaveLength(2);
+    expect(expanded.draft.nodes[0]!.segs[0]).toMatchObject({ t: 'text', text: '附上一份聊天记录' });
+    expect(expanded.draft.nodes[1]!.segs[0]).toMatchObject({ t: 'node', nickname: '乙' });
+    expect(validateDraft(expanded.draft)).toBeNull();
+  });
+
+  it('遇到循环引用、超最大嵌套层数与拉取失败时保留原卡片并继续触发脱敏告警', async () => {
+    const draft: MfDraft = {
+      id: 'draft-guard',
+      title: '测试',
+      createdAt: 1,
+      updatedAt: 1,
+      nodes: [
+        {
+          id: 'n-cycle',
+          sender: { uid: 'u1', uin: '10001', name: '甲' },
+          time: 1000,
+          segs: [{ t: 'card', id: 'c-cycle', resId: 'res-cycle' }],
+        },
+        {
+          id: 'n-fail',
+          sender: { uid: 'u1', uin: '10001', name: '甲' },
+          time: 1001,
+          segs: [{ t: 'card', id: 'c-fail', resId: 'res-fail' }],
+        },
+      ],
+    };
+    const expanded = await expandExternalCardsInDraft(draft, {
+      maxDepth: 2,
+      loadRecords: async ({ resId }) => {
+        if (resId === 'res-cycle') {
+          return [
+            {
+              msgId: '1',
+              senderUin: '10002',
+              sendNick: '乙',
+              sendTime: '900',
+              elements: [{ type: 'multiMsg', data: { resId: 'res-cycle', xmlContent: '' } }],
+            },
+          ];
+        }
+        throw new Error('QQ 未在线');
+      },
+    });
+    expect(expanded.expandedCount).toBe(1);
+    expect(expanded.remainingCount).toBe(2);
+    expect(expanded.failures.map((f) => f.resId)).toEqual(['res-cycle', 'res-fail']);
+    expect(expanded.failures[0]!.reason).toContain('嵌套层数');
+    expect(expanded.failures[1]!.reason).toContain('QQ 未在线');
+
+    const anonymized = anonymizeForwardDraft(expanded.draft, { mode: 'alias' });
+    const cardWarning = anonymized.warnings.find((w) => w.kind === 'external-card');
+    expect(cardWarning?.count).toBe(2);
+
+    // maxDepth 充足时命中显式循环引用检测
+    const cycleExpanded = await expandExternalCardsInDraft(
+      {
+        id: 'draft-cycle-only',
+        title: '测试',
+        createdAt: 1,
+        updatedAt: 1,
+        nodes: [
+          {
+            id: 'n-c',
+            sender: { uid: 'u1', uin: '10001', name: '甲' },
+            time: 1000,
+            segs: [{ t: 'card', id: 'c-c', resId: 'res-loop' }],
+          },
+        ],
+      },
+      {
+        maxDepth: 8,
+        loadRecords: async () => [
+          {
+            msgId: '1',
+            senderUin: '10002',
+            sendNick: '乙',
+            sendTime: '900',
+            elements: [{ type: 'multiMsg', data: { resId: 'res-loop', xmlContent: '' } }],
+          },
+        ],
+      },
+    );
+    expect(cycleExpanded.expandedCount).toBe(1);
+    expect(cycleExpanded.remainingCount).toBe(1);
+    expect(cycleExpanded.failures[0]?.reason).toContain('循环引用');
+
+    // 空 resId 的内嵌 subMsgs 超深时即便 remainingCount === 0 也必须记录 failures
+    const emptyResIdDeep = await expandExternalCardsInDraft(
+      {
+        id: 'draft-empty-resid-deep',
+        title: '测试',
+        createdAt: 1,
+        updatedAt: 1,
+        nodes: [
+          {
+            id: 'n-deep',
+            sender: { uid: 'u1', uin: '10001', name: '甲' },
+            time: 1000,
+            segs: [{ t: 'card', id: 'c-deep', resId: 'res-outer' }],
+          },
+        ],
+      },
+      {
+        maxDepth: 2,
+        loadRecords: async () => [
+          {
+            msgId: '1',
+            msgType: 8,
+            senderUin: '10002',
+            sendNick: '乙',
+            sendTime: '900',
+            elements: [{ type: 'multiMsg', data: { resId: '', xmlContent: '' } }],
+            subMsgs: [
+              {
+                msgId: '2',
+                senderUin: '10003',
+                sendNick: '丙',
+                sendTime: '899',
+                elements: [{ type: 'text', data: { textContent: '超深内层' } }],
+              },
+            ],
+          },
+        ],
+      },
+    );
+    expect(emptyResIdDeep.expandedCount).toBe(1);
+    expect(emptyResIdDeep.remainingCount).toBe(0);
+    expect(emptyResIdDeep.failures).toHaveLength(1);
+    expect(emptyResIdDeep.failures[0]?.reason).toContain('嵌套层数');
   });
 });

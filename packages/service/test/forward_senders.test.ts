@@ -9,7 +9,7 @@ import {
 } from '@weq/codec';
 import { UidMap, type UserProfile } from '@weq/db';
 import { encode, LONG_MSG_RESULT, RECV_LONG_MSG_RESP, UPLOAD_MSG_INFO } from '@weqbot/protocol';
-import { gzipSync } from 'node:zlib';
+import { deflateSync, gzipSync } from 'node:zlib';
 import { expect, it, vi } from 'vitest';
 import { forwardCacheIdentity, ForwardMsgService } from '../src/account/forward';
 import { liftForwardRecords } from '../src/account/export/forward_expand';
@@ -472,4 +472,126 @@ it('fetchRemote 同样剥离官方占位发送者、保留群名片并过滤占�
     targetUin: '55667788',
     peerName: '真实来源群',
   });
+});
+
+it('fetchRemote 递归挂接同包 piggyback 内层转发并清洗内层发送者', async () => {
+  const f = fixture();
+  const arkJson = JSON.stringify({
+    app: 'com.tencent.multimsg',
+    meta: { detail: { resid: '', uniseq: 'nested-uuid-1' } },
+  });
+  const payload = encode(LONG_MSG_RESULT, {
+    action: [
+      {
+        actionCommand: 'MultiMsg',
+        actionData: {
+          msgBody: [
+            {
+              responseHead: { fromUin: 10002, fromUid: 'u_friend' },
+              contentHead: { msgType: 82, sequence: 20, timestamp: 1700000020 },
+              body: {
+                richText: {
+                  elems: [
+                    {
+                      lightApp: {
+                        data: Buffer.concat([
+                          Buffer.from([0x01]),
+                          deflateSync(Buffer.from(arkJson, 'utf8')),
+                        ]),
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        },
+      },
+      {
+        actionCommand: 'nested-uuid-1',
+        actionData: {
+          msgBody: [
+            {
+              responseHead: {
+                fromUin: Number(PLACEHOLDER_FORWARD_SENDER_UIN),
+                fromUid: PLACEHOLDER_FORWARD_SENDER_UID,
+                grp: {
+                  groupUin: Number(PLACEHOLDER_FORWARD_GROUP_PEER),
+                  memberCardType: 2,
+                  memberCard: new TextEncoder().encode('内层非好友'),
+                },
+              },
+              contentHead: { msgType: 82, sequence: 21, timestamp: 1700000021 },
+              body: { richText: { elems: [{ text: { str: '嵌套子消息' } }] } },
+            },
+            {
+              responseHead: { fromUin: 10002, fromUid: 'u_friend' },
+              contentHead: { msgType: 82, sequence: 22, timestamp: 1700000022 },
+              body: { richText: { elems: [{ text: { str: '内层好友消息' } }] } },
+            },
+          ],
+        },
+      },
+    ],
+  });
+  f.sendPacket.mockResolvedValue(
+    Buffer.from(
+      encode(RECV_LONG_MSG_RESP, {
+        result: { resId: 'remote-piggyback', payload: gzipSync(payload) },
+      }),
+    ),
+  );
+  const rows = await f.service.fetchRemote('remote-piggyback');
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.subMsgs).toHaveLength(2);
+  expect(rows[0]!.subMsgs![0]).toMatchObject({
+    sendNick: '内层非好友',
+    senderSanitization: 'identity',
+  });
+  expect(rows[0]!.subMsgs![0]).not.toHaveProperty('senderUin');
+  expect(rows[0]!.subMsgs![1]).toMatchObject({
+    senderUid: 'u_friend',
+    senderUin: '10002',
+    sendNick: '本地备注',
+  });
+});
+
+it('getLocalByMsgId 跨表命中本地 40900 缓存并走发送者脱敏清洗', async () => {
+  const listForward = vi.fn(async (kind: string, msgId: bigint) =>
+    kind === 'c2c' && msgId === 999n
+      ? ([
+          {
+            msgId: 10n,
+            senderUin: Number(PLACEHOLDER_FORWARD_SENDER_UIN),
+            senderUid: PLACEHOLDER_FORWARD_SENDER_UID,
+            sendNick: '脱敏发言人',
+          },
+        ] as MsgCacheRecord[])
+      : [],
+  );
+  const session = {
+    selfUid: 'u_self',
+    uidMap: UidMap.from([]),
+    forwardMsgs: { listForward },
+    profileInfo: {
+      profilesByUids: vi.fn(async () => []),
+      getProfileByUin: vi.fn(async () => null),
+    },
+  } as unknown as AccountSession;
+  const service = new ForwardMsgService(session, { sendPacket: vi.fn() }, () => 1);
+  const hit = await service.getLocalByMsgId(999n);
+  expect(hit?.kind).toBe('c2c');
+  expect(hit?.records).toHaveLength(1);
+  expect(hit?.records[0]).toMatchObject({
+    sendNick: '脱敏发言人',
+    senderSanitization: 'identity',
+  });
+  expect(hit?.records[0]).not.toHaveProperty('senderUin');
+
+  // 旧版 nt_msg.db 缺少 ai_assistant_msg_table 时应容错跳过并返回 null，不阻断在线回退
+  listForward.mockImplementation(async (kind: string) => {
+    if (kind === 'aiAssistant') throw new Error('no such table: ai_assistant_msg_table');
+    return [];
+  });
+  expect(await service.getLocalByMsgId(1000n)).toBeNull();
 });

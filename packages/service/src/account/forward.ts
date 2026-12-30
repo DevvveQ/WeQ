@@ -83,6 +83,8 @@ export interface FetchedForwardRecord {
   senderSanitization?: ForwardSenderSanitization;
   senderAvatarKey?: string;
   elements: RenderElement[];
+  /** 在线 `SsoRecvLongMsg` 同包 piggyback 的内层嵌套转发消息（与本地 40900 `subMsgs` 对齐）。 */
+  subMsgs?: FetchedForwardRecord[];
   decoration?: ReturnType<typeof renderProtocolMessageDecoration>;
 }
 
@@ -111,6 +113,28 @@ export class ForwardMsgService {
     return this.resolveSenders(records as SanitizedMsgCacheRecord[]);
   }
 
+  /** 不指定会话表时按 msgId 跨表查找本地 40900 转发缓存（用于外链卡片展开等离线优先场景）。 */
+  async getLocalByMsgId(
+    msgId: bigint,
+  ): Promise<{ kind: ForwardCacheKind; records: SanitizedMsgCacheRecord[] } | null> {
+    for (const kind of ['group', 'c2c', 'aiAssistant'] as const) {
+      let records: MsgCacheRecord[];
+      try {
+        records = await this.session.forwardMsgs.listForward(kind, msgId);
+      } catch {
+        // 旧版 nt_msg.db 可能缺少 ai_assistant_msg_table 等新表，单表异常不阻断继续探测或在线回退。
+        continue;
+      }
+      if (records.length > 0) {
+        return {
+          kind,
+          records: await this.resolveSenders(records as SanitizedMsgCacheRecord[]),
+        };
+      }
+    }
+    return null;
+  }
+
   /**
    * Fetch a merged-forward chain by resId from QQ servers when the local 40900
    * cache is empty. resolvePid throws when QQ is offline; callers (IPC layer)
@@ -130,8 +154,9 @@ export class ForwardMsgService {
     }
     const result = res.decodedResponse.result as { resId?: string } | undefined;
     if (result?.resId && result.resId !== resId) throw new Error('聊天记录资源与请求不一致');
+    const actionsByCommand = indexPiggybackActions(res.actions);
     const rawRecords = res.messages.map((raw) => ({
-      ...toFetchedForwardRecord(raw),
+      ...toFetchedForwardRecord(raw, actionsByCommand, new Set(['MultiMsg']), 0),
       recordIdentity: `remote:${sourceVersionHash(raw)}`,
     }));
     const records = await this.resolveSenders(rawRecords);
@@ -141,23 +166,27 @@ export class ForwardMsgService {
       if (this.snapshots.size > 4) this.snapshots.delete(this.snapshots.keys().next().value!);
     }
     const media = new Map<string, MediaElement[]>();
-    for (const row of records) {
-      let list = media.get(row.msgId);
-      for (const element of row.elements) {
-        if (
-          element.type !== 'file' &&
-          element.type !== 'video' &&
-          element.type !== 'bubbleVideo' &&
-          element.type !== 'ptt'
-        )
-          continue;
-        if (!list) {
-          list = [];
-          media.set(row.msgId, list);
+    const collectMedia = (rows: readonly FetchedForwardRecord[]) => {
+      for (const row of rows) {
+        let list = media.get(row.msgId);
+        for (const element of row.elements) {
+          if (
+            element.type !== 'file' &&
+            element.type !== 'video' &&
+            element.type !== 'bubbleVideo' &&
+            element.type !== 'ptt'
+          )
+            continue;
+          if (!list) {
+            list = [];
+            media.set(row.msgId, list);
+          }
+          list.push(mediaElementFromRenderElement(element));
         }
-        list.push(mediaElementFromRenderElement(element));
+        if (row.subMsgs?.length) collectMedia(row.subMsgs);
       }
-    }
+    };
+    collectMedia(records);
     this.fetchedMedia.delete(resId);
     this.fetchedMedia.set(resId, media);
     if (this.fetchedMedia.size > 8)
@@ -292,8 +321,65 @@ export class ForwardMsgService {
   }
 }
 
+const MAX_REMOTE_PIGGYBACK_DEPTH = 8;
+
+function indexPiggybackActions(
+  actions: readonly Record<string, unknown>[],
+): Map<string, Record<string, unknown>[]> {
+  const map = new Map<string, Record<string, unknown>[]>();
+  for (const action of actions) {
+    const command = typeof action.actionCommand === 'string' ? action.actionCommand.trim() : '';
+    if (!command || command === 'MultiMsg' || map.has(command)) continue;
+    const msgBody = (action.actionData as { msgBody?: unknown } | undefined)?.msgBody;
+    if (Array.isArray(msgBody) && msgBody.length > 0) {
+      map.set(command, msgBody as Record<string, unknown>[]);
+    }
+  }
+  return map;
+}
+
+function extractNestedForwardCommands(elements: readonly RenderElement[]): string[] {
+  const out: string[] = [];
+  for (const el of elements) {
+    if (el.type === 'multiMsg') {
+      const direct = typeof el.data.sessionId === 'string' ? el.data.sessionId.trim() : '';
+      if (direct) out.push(direct);
+      const xml = typeof el.data.xmlContent === 'string' ? el.data.xmlContent : '';
+      if (xml) {
+        const match = /m_fileName\s*=\s*["']([^"']+)["']/i.exec(xml);
+        if (match?.[1]?.trim()) out.push(match[1].trim());
+      }
+    } else if (el.type === 'ark' && typeof el.data.arkData === 'string') {
+      try {
+        const parsed = JSON.parse(el.data.arkData) as {
+          app?: string;
+          meta?: { detail?: { uniseq?: unknown } };
+          extra?: unknown;
+        };
+        if (parsed?.app !== 'com.tencent.multimsg') continue;
+        const uniseq = parsed.meta?.detail?.uniseq;
+        if (typeof uniseq === 'string' && uniseq.trim()) out.push(uniseq.trim());
+        if (typeof parsed.extra === 'string') {
+          const extra = JSON.parse(parsed.extra) as { filename?: unknown };
+          if (typeof extra?.filename === 'string' && extra.filename.trim()) {
+            out.push(extra.filename.trim());
+          }
+        }
+      } catch {
+        /* 忽略非法 Ark JSON。 */
+      }
+    }
+  }
+  return out;
+}
+
 /** Lift one SsoRecvLongMsg PushMsgBody into a forward-window renderable record. */
-function toFetchedForwardRecord(raw: Record<string, unknown>): FetchedForwardRecord {
+function toFetchedForwardRecord(
+  raw: Record<string, unknown>,
+  actionsByCommand?: ReadonlyMap<string, Record<string, unknown>[]>,
+  visitedCommands?: ReadonlySet<string>,
+  depth = 0,
+): FetchedForwardRecord {
   const decoded = decodeMessageBody(raw as RawMessageBody);
   const { head, sender, session, dress } = decoded;
   const decoration = renderProtocolMessageDecoration(dress);
@@ -318,6 +404,22 @@ function toFetchedForwardRecord(raw: Record<string, unknown>): FetchedForwardRec
   const targetUin = !peerIsPlaceholder && session.uin > 0 ? String(session.uin) : undefined;
   const peerUid = !peerIsPlaceholder && session.uid ? session.uid : undefined;
   const peerName = !peerIsPlaceholder && session.name ? session.name : undefined;
+  const elements = renderDecodedElements(decoded.elements);
+  let subMsgs: FetchedForwardRecord[] | undefined;
+  if (actionsByCommand && actionsByCommand.size > 0 && depth < MAX_REMOTE_PIGGYBACK_DEPTH) {
+    for (const command of extractNestedForwardCommands(elements)) {
+      if (visitedCommands?.has(command)) continue;
+      const nestedBodies = actionsByCommand.get(command);
+      if (!nestedBodies?.length) continue;
+      const nextVisited = new Set(visitedCommands);
+      nextVisited.add(command);
+      subMsgs = nestedBodies.map((child) => ({
+        ...toFetchedForwardRecord(child, actionsByCommand, nextVisited, depth + 1),
+        recordIdentity: `remote:${sourceVersionHash(child)}`,
+      }));
+      break;
+    }
+  }
   return {
     msgId: String(head.msgId),
     msgSeq: String(head.sequence),
@@ -332,7 +434,8 @@ function toFetchedForwardRecord(raw: Record<string, unknown>): FetchedForwardRec
     ...(peerUid ? { peerUid } : {}),
     ...(peerName ? { peerName } : {}),
     ...(senderInfo ? { senderInfo } : {}),
-    elements: renderDecodedElements(decoded.elements),
+    elements,
+    ...(subMsgs?.length ? { subMsgs } : {}),
     ...(decoration ? { decoration } : {}),
   };
 }
