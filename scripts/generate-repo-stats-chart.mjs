@@ -590,17 +590,48 @@ export async function fetchGitHubMetadata(repoSlug, token) {
 const NICE_MULTIPLIERS = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
 const PREFERRED_MULTIPLIERS = new Set([1, 2, 2.5, 5, 10]);
 
-function snapNiceStep(rawStep, minUnit = 1) {
+function snapNiceStep(rawStep, minUnit = 1, { integerOnly = false } = {}) {
   const safe = Math.max(rawStep, minUnit);
   const exp = Math.floor(Math.log10(safe));
   const base = 10 ** exp;
   for (const m of NICE_MULTIPLIERS) {
-    const cand = m * base;
+    const cand = Math.round(m * base * 1e6) / 1e6;
+    if (integerOnly && !Number.isInteger(cand)) continue;
     if (cand >= safe - 1e-9) {
-      return { step: Math.round(cand * 1e6) / 1e6, mult: m };
+      return { step: cand, mult: m };
     }
   }
   return { step: 10 * base, mult: 10 };
+}
+
+function decimalsForScaledValue(val, unit) {
+  if (!(val > 0)) return 0;
+  const ratio = val / unit;
+  for (let d = 0; d <= 6; d++) {
+    const scaled = ratio * 10 ** d;
+    if (Math.abs(scaled - Math.round(scaled)) < 1e-6) return d;
+  }
+  return 6;
+}
+
+function formatCompactUnit(val, step, unit, suffix) {
+  const decimals = Math.max(
+    step > 0 ? decimalsForScaledValue(step, unit) : 0,
+    decimalsForScaledValue(val, unit),
+  );
+  return `${(val / unit).toFixed(decimals)}${suffix}`;
+}
+
+function maxAxisTickDecimals(step, intervals, kThreshold) {
+  let maxDec = 0;
+  for (let i = 1; i <= intervals; i++) {
+    const v = i * step;
+    let d = 0;
+    if (v >= 1_000_000) d = decimalsForScaledValue(step, 1_000_000);
+    else if (v >= kThreshold) d = decimalsForScaledValue(step, 1_000);
+    if (d > maxDec) maxDec = d;
+  }
+  return maxDec;
 }
 
 /**
@@ -613,7 +644,9 @@ export function computeDualScales(maxLoc, maxStars) {
   for (const intervals of [5, 6, 7, 8]) {
     const locMinUnit = maxLoc >= 100_000 ? 10_000 : 1_000;
     const locCand = snapNiceStep((Math.max(maxLoc, 10_000) * 1.05) / intervals, locMinUnit);
-    const starCand = snapNiceStep((Math.max(maxStars, 10) * 1.08) / intervals, 1);
+    const starCand = snapNiceStep((Math.max(maxStars, 10) * 1.08) / intervals, 1, {
+      integerOnly: true,
+    });
 
     const locMax = locCand.step * intervals;
     const starMax = starCand.step * intervals;
@@ -624,13 +657,17 @@ export function computeDualScales(maxLoc, maxStars) {
 
     const locFill = maxLoc / locMax;
     const starFill = maxStars / starMax;
+    const locDecimals = maxAxisTickDecimals(locCand.step, intervals, 1_000);
+    const starDecimals = maxAxisTickDecimals(starCand.step, intervals, 10_000);
 
-    // Score: prefer fills around 0.85, clean multipliers, and 6-8 intervals
+    // Score: prefer fills around 0.85, clean multipliers, <= 1 decimal in display units, and 6-8 intervals
     let score = 0;
     score += Math.abs(locFill - 0.88) * 12;
     score += Math.abs(starFill - 0.85) * 10;
     if (!PREFERRED_MULTIPLIERS.has(locCand.mult)) score += 1.6;
     if (!PREFERRED_MULTIPLIERS.has(starCand.mult)) score += 1.2;
+    if (locDecimals > 1) score += (locDecimals - 1) * 20;
+    if (starDecimals > 1) score += (starDecimals - 1) * 20;
     if (intervals === 8) score -= 0.4;
     if (intervals === 6) score -= 0.3;
     if (locFill > 0.96) score += 6;
@@ -653,30 +690,15 @@ export function computeDualScales(maxLoc, maxStars) {
 
 export function formatLocTick(val, step = 0) {
   if (val === 0) return '0';
-  if (val >= 1_000_000) {
-    const m = val / 1_000_000;
-    const forceDecimal = step > 0 && step < 1_000_000;
-    return forceDecimal
-      ? `${m.toFixed(1)}M`
-      : `${Number.isInteger(m) ? m : m.toFixed(1).replace(/\.0$/, '')}M`;
-  }
-  if (val >= 1_000) {
-    const k = val / 1_000;
-    return `${Number.isInteger(k) ? k : k.toFixed(1).replace(/\.0$/, '')}K`;
-  }
+  if (val >= 1_000_000) return formatCompactUnit(val, step, 1_000_000, 'M');
+  if (val >= 1_000) return formatCompactUnit(val, step, 1_000, 'K');
   return String(val);
 }
 
-export function formatStarTick(val) {
+export function formatStarTick(val, step = 0) {
   if (val === 0) return '0';
-  if (val >= 1_000_000) {
-    const m = val / 1_000_000;
-    return `${Number.isInteger(m) ? m : m.toFixed(1).replace(/\.0$/, '')}M`;
-  }
-  if (val >= 10_000) {
-    const k = val / 1_000;
-    return `${Number.isInteger(k) ? k : k.toFixed(1).replace(/\.0$/, '')}K`;
-  }
+  if (val >= 1_000_000) return formatCompactUnit(val, step, 1_000_000, 'M');
+  if (val >= 10_000) return formatCompactUnit(val, step, 1_000, 'K');
   return val.toLocaleString('en-US');
 }
 
@@ -1232,7 +1254,7 @@ export function renderStatsSvg(dataset, themeName = 'light') {
       `<text x="${ML - 10}" y="${fmt(y + 3.5)}" text-anchor="end" class="ax-l">${escapeXml(formatLocTick(lv, scales.locStep))}</text>`,
     );
     yGridParts.push(
-      `<text x="${ML + PW + 10}" y="${fmt(y + 3.5)}" text-anchor="start" class="ax-r">${escapeXml(formatStarTick(sv))}</text>`,
+      `<text x="${ML + PW + 10}" y="${fmt(y + 3.5)}" text-anchor="start" class="ax-r">${escapeXml(formatStarTick(sv, scales.starStep))}</text>`,
     );
   }
 
