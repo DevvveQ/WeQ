@@ -11,14 +11,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function fixture() {
+function fixture(options?: Parameters<typeof useRecentContactHeadRefresh>[2]) {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const root = createRoot(document.createElement('div'));
   const load = vi.fn(async () => ({ isError: false }));
   let request!: ReturnType<typeof useRecentContactHeadRefresh>;
   function Probe({ scope }: { scope: string }) {
-    request = useRecentContactHeadRefresh(load, scope);
+    request = useRecentContactHeadRefresh(load, scope, options);
     return null;
   }
   const render = (scope = 'source-a') => {
@@ -32,6 +32,7 @@ function fixture() {
     render,
     request: () => request(),
     known: () => request('known'),
+    runNow: () => request.runNow(),
     callback: () => request,
     unmount,
   };
@@ -72,6 +73,34 @@ it('新会话和切回前台都提前执行待刷新项，前台事件维持原�
   await vi.advanceTimersByTimeAsync(100);
   expect(f.load).toHaveBeenCalledTimes(4);
   await vi.advanceTimersByTimeAsync(6000);
+  expect(f.load).toHaveBeenCalledTimes(4);
+});
+
+it('调用方自管前台恢复时不抢跑，runNow 清掉挂起校准，未执行就再隐藏仍补查', async () => {
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  const f = fixture({ resumeOnVisible: false });
+  f.known();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(f.load).toHaveBeenCalledOnce();
+  f.known();
+  visibility.mockReturnValue('visible');
+  document.dispatchEvent(new Event('visibilitychange'));
+  await vi.advanceTimersByTimeAsync(100);
+  expect(f.load).toHaveBeenCalledOnce();
+  await f.runNow();
+  expect(f.load).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(f.load).toHaveBeenCalledTimes(2);
+
+  visibility.mockReturnValue('hidden');
+  f.known();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(f.load).toHaveBeenCalledTimes(3);
+  f.known();
+  visibility.mockReturnValue('visible');
+  document.dispatchEvent(new Event('visibilitychange'));
+  visibility.mockReturnValue('hidden');
+  await vi.advanceTimersByTimeAsync(5000);
   expect(f.load).toHaveBeenCalledTimes(4);
 });
 

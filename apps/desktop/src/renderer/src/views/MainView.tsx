@@ -1146,8 +1146,9 @@ function MainWorkspace(): ReactElement {
       refetchOnReconnect: false,
     },
   );
-  const refreshRecentHead = useRecentContactHeadRefresh(recentHead.refetch, messageScope);
-  const refetchRecentHead = useStableCallback(recentHead.refetch);
+  const refreshRecentHead = useRecentContactHeadRefresh(recentHead.refetch, messageScope, {
+    resumeOnVisible: false,
+  });
   const refetchTopContacts = useStableCallback(topContacts.refetch);
   useEffect(() => {
     if (!messageScope) return;
@@ -1164,7 +1165,7 @@ function MainWorkspace(): ReactElement {
       cancel = scheduleBackgroundLoad(async () => {
         try {
           if (!current()) return;
-          const head = await refetchRecentHead({ cancelRefetch: false });
+          const head = await refreshRecentHead.runNow();
           if (!current()) return;
           if (head.isError) refreshRecentHead();
           await refetchTopContacts({ cancelRefetch: false });
@@ -1184,14 +1185,7 @@ function MainWorkspace(): ReactElement {
       window.removeEventListener('online', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [
-    messageScope,
-    messageScopeRef,
-    refetchRecentHead,
-    refetchTopContacts,
-    refreshRecentHead,
-    refreshRecentTargets,
-  ]);
+  }, [messageScope, messageScopeRef, refetchTopContacts, refreshRecentHead, refreshRecentTargets]);
 
   // Flatten the paginated recent-contact pages into one list for the memos
   // below (the sidebar can scroll-load more pages past the first window).
@@ -1206,6 +1200,12 @@ function MainWorkspace(): ReactElement {
       ),
     [contacts.data, recentHead.data, recentContactPreviewRows],
   );
+  const nativeRecentContactsByUid = useMemo(
+    () => new Map(nativeRecentContacts.map((row) => [row.targetUid, row])),
+    [nativeRecentContacts],
+  );
+  const nativeRecentContactsRef = useRef(nativeRecentContactsByUid);
+  nativeRecentContactsRef.current = nativeRecentContactsByUid;
   const { rows: rawRecentContactsData, observe: observeLiveRecentContact } = useLiveRecentContacts(
     nativeRecentContacts,
     messageScope,
@@ -1809,7 +1809,8 @@ function MainWorkspace(): ReactElement {
               const known =
                 desktopHidden() &&
                 notice.targets.every(({ kind, conv }) => {
-                  const contact = recentContactsForPush.current.get(conv);
+                  // 只认数据库已落库的会话，避免把实时推送临时合成的新会话误判成已知并延后读通知策略。
+                  const contact = nativeRecentContactsRef.current.get(conv);
                   return contact && unreadChatType(contact.chatType) === (kind === 'group' ? 2 : 1);
                 });
               refreshRecentHead(known ? 'known' : undefined);
