@@ -123,7 +123,7 @@ describe('防混血发包离线防回退守卫', () => {
     expect(c2cBuilt.elems.some((el) => 'generalFlags' in el || 'bubble' in el)).toBe(false);
   });
 
-  it('已治理的 WeQ 传输、邮箱、SSO 与装扮源码不回退至残缺/矛盾 UA 或已退役接口', () => {
+  it('已治理的 WeQ 传输、邮箱、SSO、装扮与外围腾讯域源码不回退至残缺/矛盾 UA 或已退役接口', () => {
     const files = [
       'packages/network/src/http_transport.ts',
       'packages/service/src/account/mail/auth.ts',
@@ -133,7 +133,12 @@ describe('防混血发包离线防回退守卫', () => {
       'packages/service/src/account/sso_session.ts',
       'packages/service/src/account/home_dress.ts',
       'packages/service/src/account/call_background.ts',
+      'packages/service/src/common/qq_group_join.ts',
+      'packages/service/src/account/flashtransfer/client.ts',
+      'packages/service/src/account/sys_emoji_download.ts',
+      'apps/desktop/src/main/media_protocol.ts',
       'apps/desktop/src/main/ipc/routers/gift_mall.ts',
+      'vendor/weqbot/packages/protocol/src/web/group-album.ts',
     ];
 
     const stripComments = (text: string) =>
@@ -142,8 +147,14 @@ describe('防混血发包离线防回退守卫', () => {
     for (const rel of files) {
       const code = stripComments(readFileSync(join(REPO_ROOT, rel), 'utf8'));
       expect(code, `${rel} 不得残留 Chrome/130`).not.toMatch(/Chrome\/130\b/);
+      expect(code, `${rel} 不得残留 Chrome/120`).not.toMatch(/Chrome\/120\b/);
       expect(code, `${rel} 不得残留 Chrome/157`).not.toMatch(/Chrome\/157\b/);
       expect(code, `${rel} 不得残留 MSIE 10.0`).not.toMatch(/MSIE 10\.0/);
+      expect(code, `${rel} 不得残留明文客户端标识 Mozilla/5.0 (WeQ)`).not.toContain(
+        'Mozilla/5.0 (WeQ)',
+      );
+      expect(code, `${rel} 不得残留缺版本号的残缺 Chrome UA`).not.toContain('Chrome Safari/537.36');
+      expect(code, `${rel} 不得残留裸 Mozilla/5.0 UA`).not.toMatch(/['"`]Mozilla\/5\.0['"`]/);
       expect(code, `${rel} 不得残留硬编码机型 2109119BC`).not.toMatch(/2109119BC/);
       expect(code, `${rel} 不得残留 HDBM_T 渠道串`).not.toMatch(/HDBM_T/);
       expect(code, `${rel} 不得调用已退役 /qs/list_notify`).not.toMatch(

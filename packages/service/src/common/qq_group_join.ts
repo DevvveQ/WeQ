@@ -1,4 +1,5 @@
 import { networkFetch } from '@weq/network';
+import { getDefaultClientIdentity } from '@weqbot/protocol';
 /**
  * QQ 群「分享码 → authKey → 深链接」转换工具。
  *
@@ -225,7 +226,7 @@ export async function resolveGroupShareAuthKey(
   const response = await fetchImpl(shareUrl, {
     redirect: 'manual',
     signal: withTimeout(options.timeoutMs ?? 10_000, options.signal),
-    headers: { 'user-agent': 'Mozilla/5.0 (WeQ)' },
+    headers: { 'user-agent': getDefaultClientIdentity().userAgent },
   });
 
   const location = response.headers.get('location');

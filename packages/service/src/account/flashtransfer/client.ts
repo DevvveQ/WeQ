@@ -1,4 +1,5 @@
 import { networkFetch } from '@weq/network';
+import { getDefaultClientIdentity } from '@weqbot/protocol';
 /**
  * qfile.qq.com 匿名 HTTP2RPC 客户端 —— 移植自 OpenList-QQ-Flash 的
  * internal/flash_transfer。三条接口：
@@ -16,8 +17,6 @@ import type { FlashListFile, FlashUploader } from './types';
 const BASE_URL = 'https://qfile.qq.com';
 /** 匿名 QQ UIN（OpenList 同款）。 */
 const ANON_COOKIE = 'uin=9000002; p_uin=9000002;';
-const BROWSER_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
 const PAGE_SIZE = 70;
 /** 分页安全上限，防止服务端不给 isEnd 导致死循环。 */
@@ -200,7 +199,7 @@ export class FlashTransferClient {
         headers: {
           'Content-Type': 'application/json',
           Cookie: ANON_COOKIE,
-          'User-Agent': BROWSER_UA,
+          'User-Agent': getDefaultClientIdentity().userAgent,
           'X-Oidb': oidbCmd,
         },
         body: JSON.stringify(payload),

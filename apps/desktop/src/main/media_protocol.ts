@@ -1,4 +1,5 @@
 import { bounded, networkFetch } from '@weq/network';
+import { getDefaultClientIdentity } from '@weqbot/protocol';
 import type { ForwardCacheKind } from '@weq/db';
 import { forwardCacheKindInput } from '../shared/forward_cache';
 /**
@@ -684,8 +685,7 @@ async function albumRemoteResponse(
     // Referer 的协议必须跟目标一致：Chromium 禁止 https→http 的 referrer 降级,
     // 撞上就是 ERR_BLOCKED_BY_CLIENT(资料卡精选图片走的 ugc.qpic.cn 只有 http)。
     Referer: `${target.protocol}//user.qzone.qq.com/`,
-    'User-Agent':
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome Safari/537.36',
+    'User-Agent': getDefaultClientIdentity().userAgent,
   };
   if (range) headers.Range = range;
   const res = await networkFetch(src, { headers, signal: incoming?.signal });
