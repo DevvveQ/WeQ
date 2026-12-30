@@ -1,7 +1,9 @@
 # WeQ Export v1 Schema
 
-状态：**待实现设计**。这些文件尚未接入业务导出器。格式版本 `1.0` 与 WeQ 应用版本
-无关。先读[设计理念](../../../docs/develop/export-format/README.md)。
+状态：**生产已接入（规范与字段覆盖持续演进）**。除 `archive-set.schema.json` 仍仅用于规范测试外，
+其余 11 个 schema 已由 `packages/service/src/account/export/archive.ts` 直接加载并接入七个领域的
+业务导出器、查看器与正式增量更新。格式版本 `1.0` 与 WeQ 应用版本无关。先读[设计理念](../../../docs/develop/export-format/README.md)，
+接入范围与剩余边界见[验证与实施状态](../../../docs/develop/export-format/validation.md)和[源码覆盖矩阵](../../../docs/develop/export-format/coverage.md)。
 
 ## 入口
 
@@ -62,7 +64,8 @@ pnpm exec biome check package.json schemas/export/v1
 `conformance.mjs` 是只用于规范测试的参考模型，不由应用引用；实现了 schema 注册、
 摘要与跨记录检查、JSONL 合成读写、投影和增量集合合并，**不是生产导出器或生产恢复工具**。
 它在内存处理小型合成样本，不验证流式内存上限、原子文件替换或真实来源字段完整性。
-根 devDependencies 显式登记已有锁文件中的 Ajv 8 / ajv-formats，未增加业务运行依赖。
+根 `devDependencies` 登记了离线契约测试所用的 Ajv 8 / `ajv-formats`，运行时读写校验则通过
+`packages/service/package.json` 的 `ajv` / `ajv-formats` 依赖直接加载本目录 schema。
 Ajv 使用标准 schema 形状约束；关闭其跨 allOf 无法完整推断的 strictTypes 静态提示，
 不关闭 strictSchema、实际类型校验、引用校验或反例。
 
