@@ -2,6 +2,7 @@ import { act, createElement as h, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ContentErrorBoundary } from '../src/renderer/src/components/ContentErrorBoundary';
+import { ConversationRenderBoundary } from '../src/renderer/src/components/ConversationRenderBoundary';
 import { RendererErrorBoundary } from '../src/renderer/src/components/RendererErrorBoundary';
 
 vi.mock('../src/renderer/src/lib/target', () => ({ IS_WEB: true }));
@@ -193,6 +194,46 @@ it('单个会话抛错时保留导航，重试或切换会话可以恢复会话�
     render('second');
     expect(host.querySelector('p')?.textContent).toBe('消息正文');
   } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('Remote 会话渲染异常展示脱敏诊断摘要并在重试或切换会话后清空', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  window.weqRemoteShell = { openMenu: () => {} };
+  const host = document.createElement('div');
+  const root = createRoot(host, { onCaughtError: () => {} });
+  let fails = true;
+  function BrokenConversation(): null {
+    if (fails) {
+      throw new TypeError("Cannot read properties of undefined (reading 'foo') token=secret123");
+    }
+    return null;
+  }
+  const render = (resetKey: string) =>
+    act(() =>
+      root.render(
+        h(ConversationRenderBoundary, { resetKey, onBack: () => {} }, h(BrokenConversation)),
+      ),
+    );
+  try {
+    render('conv-1');
+    expect(host.textContent).toContain('暂时无法显示这段会话');
+    expect(host.textContent).toContain(
+      "诊断摘要：TypeError: Cannot read properties of undefined (reading 'foo')",
+    );
+    expect(host.textContent).toContain('组件：BrokenConversation');
+    expect(host.textContent).not.toContain('secret123');
+    fails = false;
+    act(() => {
+      const retryBtn = Array.from(host.querySelectorAll('button')).find(
+        (btn) => btn.textContent === '重试',
+      );
+      retryBtn?.click();
+    });
+    expect(host.textContent).not.toContain('暂时无法显示这段会话');
+  } finally {
+    delete window.weqRemoteShell;
     act(() => root.unmount());
   }
 });
