@@ -12,6 +12,8 @@ import { mkdirSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
+import type { InvitationMember } from './group_invitation_search';
+import { JOIN_MERGE_WINDOW_SECONDS } from './group_invitations';
 import type {
   GroupInvitationActorRef,
   GroupJoinRecordMethod,
@@ -191,6 +193,7 @@ export class GroupInvitationIndexStore {
   private readonly queryMemberByUidStmt: StatementSync;
   private readonly queryMemberByUidAndUinStmt: StatementSync;
   private readonly queryMemberByUinStmt: StatementSync;
+  private readonly queryInviteeWindowStmt: StatementSync;
   private readonly countGroupStmt: StatementSync;
   private readonly deleteGroupEventsStmt: StatementSync;
   private readonly deleteGroupCursorStmt: StatementSync;
@@ -306,28 +309,36 @@ export class GroupInvitationIndexStore {
     this.queryGroupStmt = this.db.prepare(
       'SELECT * FROM join_events WHERE group_code = ? ORDER BY joined_at DESC, event_key ASC',
     );
+    // 显式写出部分索引的非空条件，绑定参数本身不足以让 SQLite 排除空值。
     this.queryMemberByUidStmt = this.db.prepare(`
       SELECT * FROM join_events WHERE group_code = ? AND member_uid = ?
       UNION
-      SELECT * FROM join_events WHERE group_code = ? AND inviter_uid = ?
+      SELECT * FROM join_events WHERE group_code = ? AND inviter_uid <> '' AND inviter_uid = ?
       ORDER BY joined_at DESC, event_key ASC
     `);
     this.queryMemberByUidAndUinStmt = this.db.prepare(`
       SELECT * FROM join_events WHERE group_code = ? AND member_uid = ?
       UNION
-      SELECT * FROM join_events WHERE group_code = ? AND inviter_uid = ?
+      SELECT * FROM join_events WHERE group_code = ? AND inviter_uid <> '' AND inviter_uid = ?
       UNION
-      SELECT * FROM join_events WHERE group_code = ? AND member_uin = ?
+      SELECT * FROM join_events WHERE group_code = ? AND member_uin <> '' AND member_uin = ?
       UNION
-      SELECT * FROM join_events WHERE group_code = ? AND inviter_uin = ?
+      SELECT * FROM join_events WHERE group_code = ? AND inviter_uin <> '' AND inviter_uin = ?
       ORDER BY joined_at DESC, event_key ASC
     `);
     this.queryMemberByUinStmt = this.db.prepare(`
-      SELECT * FROM join_events WHERE group_code = ? AND member_uin = ?
+      SELECT * FROM join_events WHERE group_code = ? AND member_uin <> '' AND member_uin = ?
       UNION
-      SELECT * FROM join_events WHERE group_code = ? AND inviter_uin = ?
+      SELECT * FROM join_events WHERE group_code = ? AND inviter_uin <> '' AND inviter_uin = ?
       ORDER BY joined_at DESC, event_key ASC
     `);
+    // 先枚举邀请窗口，再按本群受邀者和时间索引命中。近邻重进的灰条也要保留，防止串用审批。
+    const nearby = (field: 'uid' | 'uin') => `
+      SELECT e.* FROM json_each(:windows) w CROSS JOIN join_events e
+      WHERE e.group_code = :group AND e.member_${field} <> ''
+        AND e.member_${field} = json_extract(w.value, '$.${field}')
+        AND e.joined_at BETWEEN json_extract(w.value, '$.start') AND json_extract(w.value, '$.end')`;
+    this.queryInviteeWindowStmt = this.db.prepare(`${nearby('uid')} UNION ALL ${nearby('uin')}`);
     this.countGroupStmt = this.db.prepare(
       'SELECT COUNT(*) AS n FROM join_events WHERE group_code = ?',
     );
@@ -448,6 +459,7 @@ export class GroupInvitationIndexStore {
   queryMemberEvents(
     groupCode: string,
     identity: { uid?: string; uin?: string },
+    byId?: ReadonlyMap<string, InvitationMember | null>,
   ): ParsedJoinEvent[] {
     this.ensureOpen();
     const uid = identity.uid?.trim() || '';
@@ -469,7 +481,29 @@ export class GroupInvitationIndexStore {
           ? this.queryMemberByUidStmt.all(groupCode, uid, groupCode, uid)
           : this.queryMemberByUinStmt.all(groupCode, uin, groupCode, uin)
     ) as Array<Record<string, unknown>>;
-    return rows.map(rowToEvent);
+    if (!byId) return rows.map(rowToEvent);
+    // 入群审批只标申请人，不含邀请人。资料卡与群总览必须使用同一组可合并线索。
+    const windows = [];
+    for (const row of rows) {
+      if (!(uid && row.inviter_uid === uid) && !(uin && row.inviter_uin === uin)) continue;
+      const peer = byId.get(String(row.member_uid || row.member_uin));
+      if (peer === null) continue;
+      const at = Number(row.joined_at);
+      windows.push({
+        uid: row.member_uid || peer?.uid,
+        uin: row.member_uin || (peer && peer.uin > 0n ? String(peer.uin) : undefined),
+        start: at - JOIN_MERGE_WINDOW_SECONDS,
+        end: at + JOIN_MERGE_WINDOW_SECONDS,
+      });
+    }
+    if (!windows.length) return rows.map(rowToEvent);
+    const byKey = new Map(rows.map((row) => [row.event_key, row]));
+    for (const row of this.queryInviteeWindowStmt.iterate({
+      ':group': groupCode,
+      ':windows': JSON.stringify(windows),
+    }))
+      byKey.set(row.event_key, row);
+    return Array.from(byKey.values(), rowToEvent);
   }
 
   countGroupEvents(groupCode: string): number {

@@ -759,14 +759,17 @@ export class GroupInfoService {
       });
       grayTipTableAvailable = progress.grayTipTableAvailable;
       grayTipsPartial = progress.grayTipsPartial;
-      const targetMember = targetUid
-        ? invitationIdentityIndex(members, groupCode).get(targetUid)
-        : undefined;
+      const byId = targetUid ? invitationIdentityIndex(members, groupCode) : undefined;
+      const targetMember = targetUid ? byId?.get(targetUid) : undefined;
       events = targetUid
-        ? this.invitationScanner.store.queryMemberEvents(codeStr, {
-            uid: targetUid,
-            uin: targetMember && targetMember.uin > 0n ? targetMember.uin.toString() : undefined,
-          })
+        ? this.invitationScanner.store.queryMemberEvents(
+            codeStr,
+            {
+              uid: targetUid,
+              uin: targetMember && targetMember.uin > 0n ? targetMember.uin.toString() : undefined,
+            },
+            byId,
+          )
         : this.invitationScanner.store.queryGroupEvents(codeStr);
       events.push(...this.liveJoinEventsForGroup(codeStr));
     } else {
@@ -824,7 +827,8 @@ export class GroupInfoService {
         if (error instanceof Error && /no such table/i.test(error.message)) return [];
         throw error;
       });
-    const targetMember = invitationIdentityIndex(members, groupCode).get(targetUid);
+    const byId = invitationIdentityIndex(members, groupCode);
+    const targetMember = byId.get(targetUid);
     const targetUin =
       targetMember && targetMember.uin > 0n ? targetMember.uin.toString() : undefined;
     const progress = await this.invitationScanner.quickScanMember(
@@ -840,10 +844,14 @@ export class GroupInfoService {
       { members, signal: options?.signal, batchSize: options?.batchSize },
     );
     const events = [
-      ...this.invitationScanner.store.queryMemberEvents(codeStr, {
-        uid: targetUid,
-        uin: targetUin,
-      }),
+      ...this.invitationScanner.store.queryMemberEvents(
+        codeStr,
+        {
+          uid: targetUid,
+          uin: targetUin,
+        },
+        byId,
+      ),
       ...this.liveJoinEventsForGroup(codeStr),
     ];
     const profiles = await this.resolveInvitationProfiles(groupCode, members, events, targetUid);

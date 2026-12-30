@@ -39,6 +39,7 @@ import { GroupInfoPanel } from '../src/renderer/src/im-template/template/groupIn
 import type { GroupConversationView } from '../src/renderer/src/im-template/template/conversationDetailsTypes';
 
 const mockState = vi.hoisted(() => ({
+  configId: 'src-a',
   memberDetails: null as Record<string, unknown> | null,
   memberJoinMethod: vi.fn(async () => null as string | null),
   controlInvitationScan: vi.fn(async (input: { action: string }) => ({
@@ -220,7 +221,10 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
     }),
     account: {
       getAccountConfig: {
-        useQuery: () => ({ data: { uin: '10001', configId: 'src-a' }, refetch: vi.fn() }),
+        useQuery: () => ({
+          data: { uin: '10001', configId: mockState.configId },
+          refetch: vi.fn(),
+        }),
       },
       getGroupAlbumAccessState: {
         useQuery: () => ({ data: { qqOnline: false, attachEnabled: false } }),
@@ -251,6 +255,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount());
   for (const host of hosts.splice(0)) host.remove();
   mockState.memberDetails = null;
+  mockState.configId = 'src-a';
   vi.clearAllMocks();
 });
 
@@ -724,8 +729,8 @@ describe('资料卡、成员列表与群管理邀请关系 UI 组件', () => {
     mockState.controlInvitationScan.mockImplementation(async (input: { action: string }) => {
       if (input.action === 'start' || input.action === 'resume' || input.action === 'restart') {
         scanState = { ...scanState, taskStatus: 'running', pausedByUser: false };
-      } else if (input.action === 'pause') {
-        scanState = { ...scanState, taskStatus: 'paused', pausedByUser: true };
+      } else if (input.action === 'pause' || input.action === 'close') {
+        scanState = { ...scanState, taskStatus: 'paused', pausedByUser: input.action === 'pause' };
       }
       return { ...scanState };
     });
@@ -738,22 +743,25 @@ describe('资料卡、成员列表与群管理邀请关系 UI 组件', () => {
     hosts.push(host, anchor);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
-    act(() => {
-      root.render(
-        createElement(
-          QueryClientProvider,
-          { client: queryClient },
-          createElement(GroupInvitationsDialog, {
-            groupCode: '20001',
-            groupName: '测试群',
-            anchor,
-            onClose: vi.fn(),
-          }),
-        ),
-      );
-    });
-    await flush();
-    await flush();
+    const open = async (groupCode = '20001') => {
+      act(() => {
+        root.render(
+          createElement(
+            QueryClientProvider,
+            { client: queryClient },
+            createElement(GroupInvitationsDialog, {
+              groupCode,
+              groupName: '测试群',
+              anchor,
+              onClose: vi.fn(),
+            }),
+          ),
+        );
+      });
+      await flush();
+      await flush();
+    };
+    await open();
 
     // 自动启动增量扫描并显示扫描进度与暂停/后台进行入口
     expect(mockState.controlInvitationScan).toHaveBeenCalledWith(
@@ -765,7 +773,7 @@ describe('资料卡、成员列表与群管理邀请关系 UI 组件', () => {
         pageId: 'page-1',
       }),
     );
-    const dialog = document.querySelector('.weq-invitations-dialog')!;
+    let dialog = document.querySelector('.weq-invitations-dialog')!;
     expect(dialog.textContent).toContain('扫描历史记录中');
     expect(dialog.textContent).toContain('已索引 6 条记录');
 
@@ -778,6 +786,12 @@ describe('资料卡、成员列表与群管理邀请关系 UI 组件', () => {
     expect(mockState.controlInvitationScan).toHaveBeenCalledWith(
       expect.objectContaining({ groupCode: '20001', action: 'pause' }),
     );
+    expect(dialog.textContent).toContain('扫描已暂停');
+
+    // 手动暂停后重开仍保持暂停。
+    act(() => root.render(null));
+    await open();
+    dialog = document.querySelector('.weq-invitations-dialog')!;
     expect(dialog.textContent).toContain('扫描已暂停');
 
     // 点击「继续扫描」与「重新扫描」
@@ -795,5 +809,28 @@ describe('资料卡、成员列表与群管理邀请关系 UI 组件', () => {
     expect(mockState.controlInvitationScan).toHaveBeenCalledWith(
       expect.objectContaining({ groupCode: '20001', action: 'resume' }),
     );
+
+    // 关闭导致的暂停在重开后自动继续，不沿用查询缓存里的运行状态。
+    act(() => root.render(null));
+    expect(scanState.taskStatus).toBe('paused');
+    await open();
+    expect(scanState.taskStatus).toBe('running');
+
+    // 同一弹窗切到另一群时，原群暂停，新群独立启动。
+    scanState = { ...scanState, taskStatus: 'idle' };
+    await open('20002');
+    expect(mockState.controlInvitationScan).toHaveBeenLastCalledWith(
+      expect.objectContaining({ groupCode: '20002', action: 'start' }),
+    );
+
+    // 同账号同群来回切换数据源，不能沿用之前缓存的任务状态。
+    for (const configId of ['src-b', 'src-a']) {
+      mockState.configId = configId;
+      await open('20002');
+      expect(mockState.groupInvitationOverview).toHaveBeenLastCalledWith(
+        expect.objectContaining({ expectedAccountConfigId: configId, groupCode: '20002' }),
+        expect.anything(),
+      );
+    }
   });
 });

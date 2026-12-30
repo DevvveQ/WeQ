@@ -145,7 +145,7 @@ export interface LiveJoinObservation {
   conflicted?: true;
 }
 
-const JOIN_MERGE_WINDOW_SECONDS = 60;
+export const JOIN_MERGE_WINDOW_SECONDS = 60;
 
 function actorRef(person: InvitationActor): GroupInvitationActorRef {
   return {

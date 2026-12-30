@@ -368,6 +368,41 @@ describe('GroupInvitationIndexStore 文件身份绑定、持久化索引与查�
 });
 
 describe('GroupInvitationScanner 首屏轻量快扫、后台分批续扫与高水位增量', () => {
+  it('空群扫完后仍能增量读到首条灰条和两张表各自的首条审批，重复打开不重计', async () => {
+    const f = createFixture();
+    const store = new GroupInvitationIndexStore(':memory:');
+    stores.push(store);
+    const scanner = new GroupInvitationScanner(f.session, store);
+    expect((await scanner.scanAll(42n)).done).toBe(true);
+
+    f.addGrayTip(1, 1500, { kind: 'xml', xml: inviteXml('u_alice', 'u_bob') });
+    f.addNotify(-10, 'u_carol', 2500);
+    expect((await scanner.scanIncrementalNew(42n)).found).toBe(2);
+    f.addNotify(-5, 'u_alice', 1000, 'u_admin', 'doubt_group_notify_list');
+    expect((await scanner.scanBatch(42n)).found).toBe(1);
+    expect((await scanner.scanIncrementalNew(42n)).scanned).toBe(0);
+    expect(store.countGroupEvents('42')).toBe(3);
+  });
+
+  it('历史邀请的审批线索在整群和邀请人的成员详情一致', async () => {
+    const f = createFixture();
+    f.addGrayTip(1, 1200, { kind: 'xml', xml: inviteXml('u_alice', '10002') });
+    f.addNotify(10, 'u_bob', 1200);
+    // 近邻还有另一次入群，不能将其审批人计入 alice 的这条邀请。
+    f.addGrayTip(2, 1190, { kind: 'xml', xml: inviteXml('u_carol', 'u_bob') });
+    f.addNotify(11, 'u_bob', 1190, 'u_other');
+    const service = new GroupInfoService(f.session);
+    const store = new GroupInvitationIndexStore(':memory:');
+    stores.push(store);
+    service.setInvitationIndexStore(store);
+    const overview = await service.getGroupInvitationOverview(42n);
+    const { relation } = await service.quickScanMemberInvitationRelation(42n, 'u_alice');
+    expect(overview.inviters[0]?.invitees[0]?.approver?.uid).toBe('u_admin');
+    expect(relation.invitedMembers).toEqual(overview.inviters[0]!.invitees);
+    const full = await service.getMemberInvitationRelation(42n, 'u_alice');
+    expect(full.invitedMembers).toEqual(relation.invitedMembers);
+  });
+
   it('支持首屏按 joinTime 窄窗快扫，随后后台分批可中止/续扫并高水位增量发现新记录', async () => {
     const f = createFixture();
     // 构造多批灰条（跨 batchSize=16），bob 在 1500，carol 在 2500
