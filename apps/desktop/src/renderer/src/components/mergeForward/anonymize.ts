@@ -37,8 +37,11 @@ export type ForwardAnonymizeWarningKind =
   | 'flash-transfer'
   | 'opaque';
 
+export type ForwardAnonymizeWarningSeverity = 'high' | 'info';
+
 export interface ForwardAnonymizeWarning {
   kind: ForwardAnonymizeWarningKind;
+  severity: ForwardAnonymizeWarningSeverity;
   count: number;
   message: string;
 }
@@ -47,6 +50,12 @@ export interface ForwardAnonymizeResult {
   draft: MfDraft;
   warnings: ForwardAnonymizeWarning[];
   participantCount: number;
+  /** 正文、引用摘要与 Markdown 中命中的已知称呼总次数（无论是否开启替换）。 */
+  textNameMatchCount: number;
+}
+
+export function anonymizeModeLabel(mode: ForwardAnonymizeMode): string {
+  return mode === 'alias' ? '代号脱敏' : '彻底匿名';
 }
 
 const PLACEHOLDER_UIN = '1094950020';
@@ -163,15 +172,10 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/**
- * 专用最长前缀优先称呼替换器：
- *   - 只替换已登记的真实参与者称呼（按 Unicode 码点计长度 ≥ 2，跳过单字和单颗 Emoji），
- *     去重并按长度降序单次正则匹配，避免二次替换；
- *   - 纯 ASCII 词条加词边界（`(?<![A-Za-z0-9_])...(?![A-Za-z0-9_])`），防止误伤英文单词、URL 与数字。
- */
-export function buildForwardNameReplacer(
-  pairs: readonly { source: string; alias: string }[],
-): (text: string) => string {
+function buildForwardNameMatcher(pairs: readonly { source: string; alias: string }[]): {
+  map: Map<string, string>;
+  pattern: RegExp | null;
+} {
   const map = new Map<string, string>();
   const sorted = [...pairs]
     .filter((p) => [...p.source].length >= 2 && p.source !== p.alias)
@@ -180,7 +184,7 @@ export function buildForwardNameReplacer(
     if (!map.has(item.source)) map.set(item.source, item.alias);
   }
   const sources = [...map.keys()];
-  if (sources.length === 0) return (text) => text;
+  if (sources.length === 0) return { map, pattern: null };
   const pattern = new RegExp(
     sources
       .map((source) => {
@@ -192,6 +196,20 @@ export function buildForwardNameReplacer(
       .join('|'),
     'g',
   );
+  return { map, pattern };
+}
+
+/**
+ * 专用最长前缀优先称呼替换器：
+ *   - 只替换已登记的真实参与者称呼（按 Unicode 码点计长度 ≥ 2，跳过单字和单颗 Emoji），
+ *     去重并按长度降序单次正则匹配，避免二次替换；
+ *   - 纯 ASCII 词条加词边界（`(?<![A-Za-z0-9_])...(?![A-Za-z0-9_])`），防止误伤英文单词、URL 与数字。
+ */
+export function buildForwardNameReplacer(
+  pairs: readonly { source: string; alias: string }[],
+): (text: string) => string {
+  const { map, pattern } = buildForwardNameMatcher(pairs);
+  if (!pattern) return (text) => text;
   return (text: string) => {
     if (!text) return text;
     return text.replace(pattern, (matched) => map.get(matched) ?? matched);
@@ -241,9 +259,15 @@ export function anonymizeForwardDraft(
     collectTimesFromSegs(node.segs, allTimes);
   }
 
-  const replaceNames = options.replaceTextNames
-    ? buildForwardNameReplacer(registry.knownNamePairs())
-    : (text: string) => text;
+  const { map: nameMap, pattern: namePattern } = buildForwardNameMatcher(registry.knownNamePairs());
+  let textNameMatchCount = 0;
+  const replaceNames = (text: string): string => {
+    if (!text || !namePattern) return text;
+    return text.replace(namePattern, (matched) => {
+      textNameMatchCount += 1;
+      return options.replaceTextNames ? (nameMap.get(matched) ?? matched) : matched;
+    });
+  };
 
   let timeDelta = 0;
   if (options.shiftTimestamps && allTimes.length > 0) {
@@ -352,42 +376,47 @@ export function anonymizeForwardDraft(
   });
 
   const participantCount = registry.count();
-  const title = participantCount >= 2 ? '群聊的聊天记录' : '聊天记录';
+  const title = '聊天记录';
 
   const warnings: ForwardAnonymizeWarning[] = [];
   if (counts['external-card'] > 0) {
     warnings.push({
       kind: 'external-card',
+      severity: 'high',
       count: counts['external-card'],
-      message: `含 ${counts['external-card']} 张嵌套转发卡片（原样发送会按旧 resId 透传且未脱敏，可一键展开并递归脱敏重传）`,
+      message: `含 ${counts['external-card']} 条嵌套聊天记录，直接发送会保留其中的真实昵称和账号`,
     });
   }
   if (counts['ark-xml'] > 0) {
     warnings.push({
       kind: 'ark-xml',
+      severity: 'info',
       count: counts['ark-xml'],
-      message: `含 ${counts['ark-xml']} 张 JSON/XML 卡片（源码中可能带昵称、群名或链接，请复核）`,
+      message: `含 ${counts['ark-xml']} 张链接或小程序卡片，卡片内可能包含昵称、群名或链接，请留意`,
     });
   }
   if (counts['media-file'] > 0) {
     warnings.push({
       kind: 'media-file',
+      severity: 'info',
       count: counts['media-file'],
-      message: `含 ${counts['media-file']} 个图片/语音/视频/文件（画面、语音、文件名与快传 MD5 无法自动脱敏，请人工复核）`,
+      message: `含 ${counts['media-file']} 个图片、语音、视频或文件，画面、声音和文件名无法自动打码，请留意`,
     });
   }
   if (counts['flash-transfer'] > 0) {
     warnings.push({
       kind: 'flash-transfer',
+      severity: 'info',
       count: counts['flash-transfer'],
-      message: `含 ${counts['flash-transfer']} 张闪传卡片（含文件集 ID 与缩略图元数据，无法自动脱敏，建议移除或确认）`,
+      message: `含 ${counts['flash-transfer']} 张闪传文件卡片，无法自动脱敏，建议移除或确认`,
     });
   }
   if (counts.opaque > 0) {
     warnings.push({
       kind: 'opaque',
+      severity: 'info',
       count: counts.opaque,
-      message: `含 ${counts.opaque} 个原样展示元素（内容无法自动脱敏，请人工复核）`,
+      message: `含 ${counts.opaque} 条特殊消息（如红包、通话、位置等），无法自动脱敏，请留意`,
     });
   }
 
@@ -399,5 +428,6 @@ export function anonymizeForwardDraft(
     },
     warnings,
     participantCount,
+    textNameMatchCount,
   };
 }

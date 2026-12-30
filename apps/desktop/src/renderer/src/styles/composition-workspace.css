@@ -240,6 +240,19 @@ html[data-native-window-controls] .weq-composition-window-control {
   font-size: 12px;
   color: var(--weq-fg-muted);
 }
+.weq-composition-actions > button.weq-composition-anon-btn {
+  padding-inline: 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.weq-composition-actions > button.weq-composition-anon-btn[aria-pressed='true'],
+.weq-composition-actions
+  > button.weq-composition-anon-btn[aria-pressed='true']:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 48%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
+  color: var(--weq-accent-effective);
+  font-weight: 500;
+}
 .weq-composition-status {
   display: flex;
   align-items: center;
@@ -282,6 +295,7 @@ html[data-native-window-controls] .weq-composition-window-control {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
 }
 .weq-composition-send > p[role='alert'] {
   margin: 0;

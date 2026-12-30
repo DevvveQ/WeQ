@@ -10,6 +10,7 @@ import type {
 export function ForwardAnonymizeBar({
   options,
   warnings,
+  textNameMatchCount = 0,
   onChangeOptions,
   onRestore,
   expandingCards = false,
@@ -19,6 +20,7 @@ export function ForwardAnonymizeBar({
 }: {
   options: ForwardAnonymizeOptions;
   warnings: readonly ForwardAnonymizeWarning[];
+  textNameMatchCount?: number;
   onChangeOptions: (next: ForwardAnonymizeOptions) => void;
   onRestore: () => void;
   expandingCards?: boolean;
@@ -58,15 +60,17 @@ export function ForwardAnonymizeBar({
             checked={Boolean(options.replaceTextNames)}
             onChange={(e) => onChangeOptions({ ...options, replaceTextNames: e.target.checked })}
           />
-          替换正文已知称呼
+          {textNameMatchCount > 0
+            ? `替换正文已知称呼（发现 ${textNameMatchCount} 处）`
+            : '替换正文已知称呼'}
         </label>
-        <label className="weq-mf-anon-check">
+        <label className="weq-mf-anon-check" title="保留消息之间的相对间隔，抹去原始发送日期与时刻">
           <input
             type="checkbox"
             checked={Boolean(options.shiftTimestamps)}
             onChange={(e) => onChangeOptions({ ...options, shiftTimestamps: e.target.checked })}
           />
-          平移消息时间
+          隐藏真实时间
         </label>
         <CompositionButton type="button" className="weq-mf-anon-restore" onClick={onRestore}>
           <RotateCcw size={13} /> 还原原内容
@@ -75,7 +79,7 @@ export function ForwardAnonymizeBar({
       {warnings.length > 0 ? (
         <ul className="weq-mf-anon-warnings">
           {warnings.map((w) => (
-            <li key={w.kind}>
+            <li key={w.kind} data-severity={w.severity}>
               <AlertTriangle size={12} />
               <span>{w.message}</span>
               {w.kind === 'external-card' && onExpandExternalCards ? (
@@ -83,7 +87,7 @@ export function ForwardAnonymizeBar({
                   type="button"
                   className="weq-mf-anon-action"
                   disabled={expandingCards || expandDisabled}
-                  disabledReason={expandingCards ? '正在展开嵌套转发卡片' : '当前操作尚未完成'}
+                  disabledReason={expandingCards ? '正在展开嵌套聊天记录' : '当前操作尚未完成'}
                   onClick={onExpandExternalCards}
                 >
                   {expandingCards ? (
@@ -91,7 +95,7 @@ export function ForwardAnonymizeBar({
                   ) : (
                     <Layers size={12} />
                   )}
-                  {expandingCards ? '正在展开…' : '一键展开并脱敏重传'}
+                  {expandingCards ? '正在展开…' : '展开嵌套记录'}
                 </CompositionButton>
               ) : null}
             </li>

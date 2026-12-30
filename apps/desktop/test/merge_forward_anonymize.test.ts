@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   anonymizeForwardDraft,
+  anonymizeModeLabel,
   buildForwardNameReplacer,
 } from '../src/renderer/src/components/mergeForward/anonymize';
+import { compositionText } from '../src/renderer/src/components/mergeForward/workspaceModel';
 import {
   countExternalCards,
   expandExternalCardsInDraft,
@@ -97,7 +99,8 @@ describe('anonymizeForwardDraft (Q3)', () => {
     expect(original).toEqual(snapshot);
 
     expect(res.participantCount).toBe(2);
-    expect(res.draft.title).toBe('群聊的聊天记录');
+    expect(res.draft.title).toBe('聊天记录');
+    expect(res.textNameMatchCount).toBe(6);
 
     const [n1, n2, n3] = res.draft.nodes;
     // 1. 发送者清零 + 代号分配
@@ -151,12 +154,12 @@ describe('anonymizeForwardDraft (Q3)', () => {
       });
     }
 
-    // 7. 残留风险告警齐全
-    expect(res.warnings.map((w) => w.kind)).toEqual([
-      'external-card',
-      'ark-xml',
-      'media-file',
-      'opaque',
+    // 7. 残留风险告警齐全且仅嵌套外链卡片为高风险等级
+    expect(res.warnings.map((w) => [w.kind, w.severity])).toEqual([
+      ['external-card', 'high'],
+      ['ark-xml', 'info'],
+      ['media-file', 'info'],
+      ['opaque', 'info'],
     ]);
 
     // 8. 接入 draftToSendNodes 后省略 userUin，并由 seqGenerator 合成全新单调序号
@@ -180,6 +183,13 @@ describe('anonymizeForwardDraft (Q3)', () => {
     const sendNodes = draftToSendNodes(res.draft, 'group');
     expect(sendNodes[0]!.userUin).toBeUndefined();
     expect(sendNodes[0]!.nickname).toBeUndefined();
+    expect(res.textNameMatchCount).toBe(6);
+    expect(anonymizeModeLabel('alias')).toBe('代号脱敏');
+    expect(anonymizeModeLabel('anonymous')).toBe('彻底匿名');
+    // 彻底匿名模式导出文本兜底「QQ用户」，不再输出开头空行
+    const plain = compositionText(res.draft);
+    expect(plain.startsWith('QQ用户\n')).toBe(true);
+    expect(plain).not.toContain('\n\n\n');
   });
 
   it('已彻底脱敏的占位「QQ用户」节点不伪造连续参与者代号', () => {

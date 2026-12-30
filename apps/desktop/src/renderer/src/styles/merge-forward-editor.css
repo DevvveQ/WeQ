@@ -68,6 +68,35 @@
   font-weight: 650;
 }
 
+.weq-mf-head-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.weq-mf-anon-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 38%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, var(--weq-bg-elevated));
+  color: var(--weq-accent-effective);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.weq-mf-anon-pill.is-warn {
+  border-color: var(--weq-warn-border);
+  background: var(--weq-warn-bg);
+  color: var(--weq-warn-fg);
+}
+
 .weq-mf-title-input {
   width: 100%;
   padding: 2px 6px;
@@ -1891,10 +1920,16 @@ html[data-theme='dark'] .weq-mf-mall-card {
 .weq-mf-anon-check {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   color: var(--weq-fg-secondary);
   cursor: pointer;
   user-select: none;
+}
+
+.weq-mf-anon-check input[type='checkbox'] {
+  margin: 0;
+  accent-color: var(--weq-accent-effective);
+  cursor: pointer;
 }
 
 .weq-mf-anon-restore {
@@ -1905,12 +1940,12 @@ html[data-theme='dark'] .weq-mf-mall-card {
 .weq-mf-anon-warnings {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   margin: 0;
   padding: 0;
   list-style: none;
-  color: var(--weq-fg-muted);
-  font-size: 11px;
+  color: var(--weq-fg-secondary);
+  font-size: 11.5px;
 }
 
 .weq-mf-anon-warnings li {
@@ -1918,6 +1953,31 @@ html[data-theme='dark'] .weq-mf-mall-card {
   flex-wrap: wrap;
   align-items: center;
   gap: 5px;
+}
+
+.weq-mf-anon-warnings li > svg {
+  flex-shrink: 0;
+}
+
+.weq-mf-anon-warnings li > span {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.weq-mf-anon-warnings li[data-severity='high'] {
+  padding: 5px 8px;
+  border: 1px solid var(--weq-warn-border);
+  border-radius: 7px;
+  background: var(--weq-warn-bg);
+  color: var(--weq-warn-fg);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.weq-mf-anon-warnings li[data-severity='high'] .weq-mf-anon-action {
+  border-color: var(--weq-warn-border);
+  background: var(--weq-bg-surface);
+  color: var(--weq-warn-fg);
 }
 
 .weq-mf-anon-action {
