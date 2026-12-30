@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "QQ NT 本地聊天记录解密、导出、查看与年度报告",
-  "license": "GPL-3.0-or-later",
+  "license": "CC-BY-NC-SA-4.0",
   "packageManager": "pnpm@12.31.0",
   "engines": {
     "node": ">=24.15.0"

@@ -67,8 +67,9 @@ async function main() {
     if (unawaited) await Promise.race([Promise.allSettled([...outstanding]), new Promise(r => setTimeout(r, 3000))]);
     finish(true, stringify(value) ?? 'null', undefined, unawaited); return;
   }
-  const { getQuickJS } = require(cfg.quickjsPath);
-  const QuickJS = await getQuickJS();
+  const { newQuickJSWASMModuleFromVariant } = require(cfg.quickjsCorePath);
+  const variantMod = require(cfg.quickjsVariantPath);
+  const QuickJS = await newQuickJSWASMModuleFromVariant(variantMod.default || variantMod);
   vm = QuickJS.newContext();
   vm.runtime.setMemoryLimit(cfg.quickjsMemoryLimitBytes || 128 * 1024 * 1024);
   vm.runtime.setMaxStackSize(256 * 1024);

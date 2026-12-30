@@ -198,6 +198,27 @@ export function getActiveComposerSlashTrigger(editor: HTMLElement, savedRange: R
   return before === null ? null : slashEmojiTrigger(before);
 }
 
+/** 获取编辑器正文指定字符偏移的屏幕矩形（优先测量 1 字符范围，避免折叠光标返回全 0 矩形）。 */
+export function getComposerTextOffsetRect(editor: HTMLElement, offset: number): DOMRect | null {
+  try {
+    const startPosition = resolveComposerTextOffset(editor, offset);
+    const endPosition = resolveComposerTextOffset(editor, offset + 1);
+    const range = editor.ownerDocument.createRange();
+    range.setStart(startPosition.node, startPosition.offset);
+    range.setEnd(endPosition.node, endPosition.offset);
+    const rects = range.getClientRects?.();
+    if (rects) {
+      for (const rect of Array.from(rects)) {
+        if (rect.height > 0 || rect.width > 0) return rect;
+      }
+    }
+    const rect = range.getBoundingClientRect?.();
+    return rect && (rect.height > 0 || rect.width > 0) ? rect : null;
+  } catch {
+    return null;
+  }
+}
+
 /** 同一轮输入只序列化一次光标前的富文本，两种菜单沿用各自的匹配规则。 */
 export function getActiveComposerTriggers(
   editor: HTMLElement | null,

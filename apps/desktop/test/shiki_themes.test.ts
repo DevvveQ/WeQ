@@ -33,18 +33,34 @@ describe('Shiki 主题按需构建', () => {
     );
     await Promise.all(jobs);
   });
-  it('不再引用包含全部主题加载器的注册表', () => {
+  it('不再引用包含全部主题或全量语言加载器的注册表', () => {
     const source = readFileSync(
       join(__dirname, '../src/renderer/src/views/agentlab/shikiHighlighter.ts'),
       'utf8',
     );
     expect(source).not.toContain("import('shiki/themes')");
+    expect(source).not.toContain("from 'shiki/langs'");
+    expect(source).not.toContain("import('shiki/langs')");
   });
 
-  it('保留双主题高亮以及完整语言集合', async () => {
+  it('保留双主题高亮与常用语言集合，冷门语言回退纯文本', async () => {
     expect(shikiCodeHighlighter.getThemes()).toHaveLength(2);
-    expect(shikiCodeHighlighter.getSupportedLanguages()).toContain('typescript');
-    expect(shikiCodeHighlighter.getSupportedLanguages()).toContain('python');
+    const langs = shikiCodeHighlighter.getSupportedLanguages();
+    expect(langs).toContain('typescript');
+    expect(langs).toContain('python');
+    expect(langs).not.toContain('abap');
+    expect(langs).not.toContain('emacs-lisp');
+    const fallback = shikiCodeHighlighter.highlight({
+      code: 'WRITE / "HELLO".',
+      language: 'abap',
+      themes: shikiCodeHighlighter.getThemes(),
+    });
+    expect(
+      fallback?.tokens
+        .flat()
+        .map((token) => token.content)
+        .join(''),
+    ).toBe('WRITE / "HELLO".');
     const code = 'const answer = 42;';
     await vi.waitFor(() => {
       const result = shikiCodeHighlighter.highlight({

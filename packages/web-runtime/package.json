@@ -11,8 +11,9 @@
     "README.md"
   ],
   "dependencies": {
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@resvg/resvg-js": "2.6.2",
-    "quickjs-emscripten": "0.32.0",
+    "quickjs-emscripten-core": "0.32.0",
     "sharp": "0.35.6",
     "silk-wasm": "3.7.1",
     "ws": "8.23.4",

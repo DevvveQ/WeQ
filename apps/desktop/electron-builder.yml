@@ -1,5 +1,6 @@
 appId: app.weq.desktop
 productName: weQ
+compression: maximum
 electronLanguages:
   - en-US
   - en-GB
@@ -30,6 +31,13 @@ files:
   - "!node_modules/**/*.map"
   - "!node_modules/**/*.d.{ts,cts,mts}"
   - "!node_modules/exceljs/dist/**"
+  # tar-stream 在 Node.js 下走原生 node:fs，不加载 Holepunch Bare 运行时包。
+  - "!**/node_modules/bare-*/**"
+  # 仅运行 zxing-wasm/reader 解码（zxing_reader.wasm），排除 full/writer/浏览器整包。
+  - "!node_modules/zxing-wasm/dist/full/**"
+  - "!node_modules/zxing-wasm/dist/writer/**"
+  - "!node_modules/zxing-wasm/dist/iife/**"
+  - "!node_modules/zxing-wasm/dist/miniprogram/**"
   # satori 已随 coverWorker.mjs 完整内联（含 layout.wasm），无需打入 app.asar。
   - "!node_modules/satori/**"
   # 专用引擎单独生成增强资产，基础应用只带固定清单。
@@ -92,7 +100,7 @@ extraResources:
   # from the account's QQ NT dir, apart from the small classic fallback set.
   #
   # 例外：**Windows 不带打包的 CJK 字体**。`assistant/fonts/cover.otf` 是
-  # 16MB 的 Noto Sans CJK SC（satori 出 WeQ 助手推文封面用），而 Win10/11 自带
+  # 约 1.9MB 的 Noto Sans CJK SC 常用简体子集（satori 出 WeQ 助手推文封面用），而 Win10/11 自带
   # DengXian(`Deng.ttf`) / SimHei，`weq_assistant/cover.ts` 的字体候选会自然
   # 回落到它们，封面照常渲染。mac / linux 没有这么可靠的单字体文件（macOS 全是
   # satori 读不了的 .ttc），所以在下面各自把 fonts/ 补回来。
@@ -280,6 +288,9 @@ mac:
     - target: zip
   artifactName: ${productName}-${version}-mac-${arch}.${ext}
   category: public.app-category.social-networking
+dmg:
+  # Electron 45 最低要求 macOS 12+，ULFO（LZFSE）原生快速挂载且比默认 UDZO 显著更小。
+  format: ULFO
 
 # GitHub publish target for `electron-builder --publish always` (Release workflow).
 # Generates + uploads latest.yml / *.blockmap that the in-app updater reads.

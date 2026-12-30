@@ -312,6 +312,10 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
         if (composer) bottomControls.push(composer);
         const mention = element.querySelector<HTMLElement>('.mention-menu');
         if (mention) bottomControls.push(mention);
+        const slashMenu = element.ownerDocument.querySelector<HTMLElement>(
+          '.weq-slash-emoji-menu[data-weq-slash-anchor="composer"]',
+        );
+        if (slashMenu) bottomControls.push(slashMenu);
         const expanded = element.querySelector<HTMLElement>(
           '.mobile-composer-expanded:not([inert]) > .mobile-composer-expanded-sheet',
         );

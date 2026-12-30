@@ -92,8 +92,11 @@ export async function runJsSandbox(
         maxLogLines: MAX_LOG_LINES,
         maxLogChars: MAX_LOG_CHARS,
         quickjsMemoryLimitBytes: QUICKJS_MEMORY_LIMIT_BYTES,
-        // 依赖保持外置，worker 与已打包主进程从同一安装位置解析 WASM。
-        quickjsPath: createRequire(import.meta.url).resolve('quickjs-emscripten'),
+        // 依赖保持外置，worker 与已打包主进程从同一安装位置解析 WASM（仅保留 release-sync 变体）。
+        quickjsCorePath: createRequire(import.meta.url).resolve('quickjs-emscripten-core'),
+        quickjsVariantPath: createRequire(import.meta.url).resolve(
+          '@jitl/quickjs-wasmfile-release-sync',
+        ),
         unrestricted: options.permissionMode === 'unrestricted',
       },
       resourceLimits: { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 32 },

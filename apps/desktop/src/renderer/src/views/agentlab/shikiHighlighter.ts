@@ -16,8 +16,7 @@
  * - 流式节流：在节流窗口内复用已完成行高亮，尾行先原文显示，窗口结束再增量补色。
  */
 
-import type { GrammarState, HighlighterCore, ThemedToken } from 'shiki/core';
-import { bundledLanguages } from 'shiki/langs';
+import type { GrammarState, HighlighterCore, LanguageInput, ThemedToken } from 'shiki/core';
 import type {
   BundledLanguage,
   CodeHighlighterPlugin,
@@ -25,7 +24,61 @@ import type {
   ThemeInput,
 } from 'streamdown';
 
-type ShikiBundledLanguage = keyof typeof bundledLanguages;
+/**
+ * 常用语言按需加载表（不导入全量 `shiki/langs`，避免把 260+ 种冷门语法打进桌面与 Web 包；
+ * 未列出的语言在 `normalizeLang` 中优雅回退到 `text`）。
+ */
+const LANGUAGE_LOADERS: Record<string, () => Promise<{ default: LanguageInput }>> = {
+  javascript: () => import('shiki/langs/javascript.mjs'),
+  typescript: () => import('shiki/langs/typescript.mjs'),
+  jsx: () => import('shiki/langs/jsx.mjs'),
+  tsx: () => import('shiki/langs/tsx.mjs'),
+  html: () => import('shiki/langs/html.mjs'),
+  css: () => import('shiki/langs/css.mjs'),
+  scss: () => import('shiki/langs/scss.mjs'),
+  vue: () => import('shiki/langs/vue.mjs'),
+  svelte: () => import('shiki/langs/svelte.mjs'),
+  graphql: () => import('shiki/langs/graphql.mjs'),
+  json: () => import('shiki/langs/json.mjs'),
+  jsonc: () => import('shiki/langs/jsonc.mjs'),
+  yaml: () => import('shiki/langs/yaml.mjs'),
+  toml: () => import('shiki/langs/toml.mjs'),
+  xml: () => import('shiki/langs/xml.mjs'),
+  ini: () => import('shiki/langs/ini.mjs'),
+  csv: () => import('shiki/langs/csv.mjs'),
+  dotenv: () => import('shiki/langs/dotenv.mjs'),
+  markdown: () => import('shiki/langs/markdown.mjs'),
+  diff: () => import('shiki/langs/diff.mjs'),
+  regex: () => import('shiki/langs/regex.mjs'),
+  latex: () => import('shiki/langs/latex.mjs'),
+  http: () => import('shiki/langs/http.mjs'),
+  bash: () => import('shiki/langs/bash.mjs'),
+  powershell: () => import('shiki/langs/powershell.mjs'),
+  bat: () => import('shiki/langs/bat.mjs'),
+  docker: () => import('shiki/langs/docker.mjs'),
+  makefile: () => import('shiki/langs/makefile.mjs'),
+  cmake: () => import('shiki/langs/cmake.mjs'),
+  nginx: () => import('shiki/langs/nginx.mjs'),
+  python: () => import('shiki/langs/python.mjs'),
+  java: () => import('shiki/langs/java.mjs'),
+  c: () => import('shiki/langs/c.mjs'),
+  cpp: () => import('shiki/langs/cpp.mjs'),
+  csharp: () => import('shiki/langs/csharp.mjs'),
+  go: () => import('shiki/langs/go.mjs'),
+  rust: () => import('shiki/langs/rust.mjs'),
+  kotlin: () => import('shiki/langs/kotlin.mjs'),
+  swift: () => import('shiki/langs/swift.mjs'),
+  php: () => import('shiki/langs/php.mjs'),
+  ruby: () => import('shiki/langs/ruby.mjs'),
+  dart: () => import('shiki/langs/dart.mjs'),
+  lua: () => import('shiki/langs/lua.mjs'),
+  'objective-c': () => import('shiki/langs/objective-c.mjs'),
+  sql: () => import('shiki/langs/sql.mjs'),
+  protobuf: () => import('shiki/langs/protobuf.mjs'),
+};
+
+const SUPPORTED_LANGUAGE_LIST = Object.keys(LANGUAGE_LOADERS) as BundledLanguage[];
+
 type HighlightResult = NonNullable<ReturnType<CodeHighlighterPlugin['highlight']>>;
 
 /** 与 streamdown 默认一致的双主题：明/暗各一，随 .dark(data-theme) 切换。 */
@@ -54,8 +107,6 @@ const PLAINTEXT_LANGS = new Set(['text', 'txt', 'plaintext', 'ansi', '']);
 const LANG_ALIASES: Record<string, string> = {
   js: 'javascript',
   ts: 'typescript',
-  jsx: 'javascript',
-  tsx: 'tsx',
   py: 'python',
   rb: 'ruby',
   sh: 'bash',
@@ -71,6 +122,12 @@ const LANG_ALIASES: Record<string, string> = {
   kt: 'kotlin',
   proto: 'protobuf',
   dockerfile: 'docker',
+  batch: 'bat',
+  cmd: 'bat',
+  ps1: 'powershell',
+  pwsh: 'powershell',
+  objc: 'objective-c',
+  tex: 'latex',
 };
 
 type CachedHighlightEntry = { result: HighlightResult; chars: number };
@@ -161,8 +218,8 @@ function normalizeLang(raw: string): string {
   const lower = (raw || '').trim().toLowerCase();
   if (PLAINTEXT_LANGS.has(lower)) return 'text';
   const aliased = LANG_ALIASES[lower] ?? lower;
-  // 只有确实存在于 bundledLanguages 里的才尝试加载，否则当纯文本（避免 import 报错）。
-  return aliased in bundledLanguages ? aliased : 'text';
+  // 只有确实存在于常用语言白名单里的才尝试加载，否则当纯文本（避免 import 报错）。
+  return Object.hasOwn(LANGUAGE_LOADERS, aliased) ? aliased : 'text';
 }
 
 /** 惰性拿到 highlighter 单例（纯 JS 引擎 + 预载双主题，不含任何语言语法）。 */
@@ -200,10 +257,10 @@ function ensureLang(lang: string, onReady: () => void): boolean {
     const p = (async () => {
       try {
         const hl = await getHighlighter();
-        const loader = bundledLanguages[lang as ShikiBundledLanguage];
+        const loader = Object.hasOwn(LANGUAGE_LOADERS, lang) ? LANGUAGE_LOADERS[lang] : undefined;
         if (loader) {
           const mod = await loader();
-          await hl.loadLanguage(mod);
+          await hl.loadLanguage(mod.default);
         }
         loadedLangs.add(lang);
       } catch {
@@ -421,7 +478,7 @@ export function createStreamingShikiHighlighter(
     name: 'shiki',
     type: 'code-highlighter',
     getThemes: () => THEMES,
-    getSupportedLanguages: () => Object.keys(bundledLanguages) as BundledLanguage[],
+    getSupportedLanguages: () => SUPPORTED_LANGUAGE_LIST,
     supportsLanguage: () => true,
     dispose,
     highlight(options, callback) {
@@ -468,7 +525,7 @@ export const shikiCodeHighlighter: ShikiCodeHighlighterPlugin = {
   name: 'shiki',
   type: 'code-highlighter',
   getThemes: () => THEMES,
-  getSupportedLanguages: () => Object.keys(bundledLanguages) as BundledLanguage[],
+  getSupportedLanguages: () => SUPPORTED_LANGUAGE_LIST,
   supportsLanguage: () => true, // 未知语言在 highlight 内部回退到 text，不在此拦。
   highlight: doHighlight,
   createStreaming: createStreamingShikiHighlighter,

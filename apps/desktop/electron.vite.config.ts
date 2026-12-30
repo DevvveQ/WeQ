@@ -123,6 +123,7 @@ export default defineConfig({
       },
     },
     build: {
+      minify: !development,
       watch: development ? { buildDelay: 200 } : null,
       rollupOptions: {
         // The voice-transcription recognizer runs in a forked child process,
@@ -187,7 +188,7 @@ export default defineConfig({
             name === 'index'
               ? `const __WEQ_BUILD_REVISION__ = ${JSON.stringify(buildRevision(resolve(import.meta.dirname, '../..')))};\nglobalThis.__WEQ_QQ_SYNC_BUILD_ID__ = "${QQ_SYNC_BUILD_ID_PLACEHOLDER}";`
               : name === 'qqSyncWorker'
-                ? `const __WEQ_QQ_SYNC_BUILD_ID__ = "${QQ_SYNC_BUILD_ID_PLACEHOLDER}";`
+                ? `globalThis.__WEQ_QQ_SYNC_BUILD_ID__ = "${QQ_SYNC_BUILD_ID_PLACEHOLDER}";`
                 : '',
           entryFileNames: (chunk) =>
             chunk.name === 'computeWorker' ||

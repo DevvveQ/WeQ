@@ -9069,7 +9069,8 @@ function ChatPaneContent({
       redPacketPanelActive ||
       locationCardOpen ||
       (locationSharePanelActive && Boolean(locationShareTarget)) ||
-      Boolean(mentionMenu));
+      Boolean(mentionMenu) ||
+      slashOpen);
   const mediaSendDisabled = Boolean(sendGateReason);
   const composerActionContext: ComposerActionContext = {
     conversation,
@@ -11120,6 +11121,7 @@ function ChatPaneContent({
               items={slashItems}
               activeIndex={Math.min(slashMenu.activeIndex, Math.max(0, slashItems.length - 1))}
               editor={slashMenu.editor}
+              triggerStart={slashMenu.start}
               onSelect={insertSlashEmoji}
               onActiveIndexChange={(activeIndex) =>
                 setSlashMenu((current) => (current ? { ...current, activeIndex } : null))
@@ -11299,6 +11301,7 @@ function ChatPaneContent({
                 items={slashItems}
                 activeIndex={Math.min(slashMenu.activeIndex, Math.max(0, slashItems.length - 1))}
                 editor={slashMenu.editor}
+                triggerStart={slashMenu.start}
                 onSelect={insertSlashEmoji}
                 onActiveIndexChange={(activeIndex) =>
                   setSlashMenu((current) => (current ? { ...current, activeIndex } : null))

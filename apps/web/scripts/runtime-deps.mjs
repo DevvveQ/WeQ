@@ -5,8 +5,9 @@ import { isAbsolute, join, relative } from 'node:path';
 import { RESVG_BINDINGS } from './platform.mjs';
 
 export const RUNTIME_MODULES = [
+  '@jitl/quickjs-wasmfile-release-sync',
   '@resvg/resvg-js',
-  'quickjs-emscripten',
+  'quickjs-emscripten-core',
   'sharp',
   'silk-wasm',
   'ws',
@@ -172,7 +173,9 @@ export async function probeRuntime(dist, target) {
     .render()
     .asPng();
   if (!svg.length) throw new Error('resvg 原生探针失败');
-  const quickjs = await require('quickjs-emscripten').getQuickJS();
+  const { newQuickJSWASMModuleFromVariant } = require('quickjs-emscripten-core');
+  const quickjsVariant = require('@jitl/quickjs-wasmfile-release-sync');
+  const quickjs = await newQuickJSWASMModuleFromVariant(quickjsVariant.default ?? quickjsVariant);
   const context = quickjs.newContext();
   try {
     const result = context.evalCode('1 + 2');
