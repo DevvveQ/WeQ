@@ -56,8 +56,8 @@ const CHUNK_LRU_LIMIT = 64;
 const SOURCE_NATIVE = 1;
 const SOURCE_PROTOCOL = 2;
 
-/** 协议解码器版本：协议解码补齐新元素、封面尺寸或私聊来源群恢复时递增，驱动旧缓存按 protocolRaw 自动重解。 */
-export const PROTOCOL_DECODE_VERSION = 5;
+/** 协议解码器版本：协议解码补齐新元素、封面尺寸、私聊来源群或群机器人来源时递增，驱动旧缓存按 protocolRaw 自动重解。 */
+export const PROTOCOL_DECODE_VERSION = 6;
 const CONFIRMED_SENT_V2 = "local_sent=1 AND (kind='group' OR nt_seq_verified=1)";
 const CONFIRMED_SENT_LEGACY =
   "json_extract(payload,'$.localSent')=1 AND (kind='group' OR nt_seq_verified=1)";
@@ -166,12 +166,14 @@ function parseProtocolMessage(payload: SqlRow[number]): GapFetchedMessage {
       const decoded = decodeMessage(raw);
       let envelope:
         | {
+            responseHead?: { fromAppId?: number; grp?: { groupUin?: number } };
             contentHead?: { newId?: bigint };
           }
         | undefined;
       const readEnvelope = () => {
         if (!envelope) {
           envelope = decode(PUSH_MSG_BODY, raw) as {
+            responseHead?: { fromAppId?: number; grp?: { groupUin?: number } };
             contentHead?: { newId?: bigint };
           };
         }
@@ -206,6 +208,15 @@ function parseProtocolMessage(payload: SqlRow[number]): GapFetchedMessage {
         ) {
           const group = mediaSourceGroup(decoded.head.msgType, decoded.session.tempGroupUin);
           if (group !== undefined) message.mediaTempGroupId = group;
+        }
+        if (
+          message.kind === 'group' &&
+          message.deviceSource?.fromAppId === undefined &&
+          matchesMediaSource(message, decoded) &&
+          String(readEnvelope().responseHead?.grp?.groupUin ?? '') === message.conv &&
+          readEnvelope().responseHead?.fromAppId === 3091
+        ) {
+          message.deviceSource = { ...message.deviceSource, fromAppId: 3091 };
         }
         message.decodeVersion = PROTOCOL_DECODE_VERSION;
       }

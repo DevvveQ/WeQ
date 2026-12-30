@@ -132,8 +132,12 @@ export function decodeSsoHistoryWindow(
     ids.add(key);
     const gapMsg = toGapMessage(target.kind, target.conv, decoded, header?.forward?.tempGroupUin);
     // 仅保留本条群消息明确携带的机器人通道标记，是否排除仍由现有分类规则决定。
-    if (target.kind === 'group' && header?.fromAppId === 3091 && !gapMsg.deviceSource)
-      gapMsg.deviceSource = { fromAppId: header.fromAppId };
+    if (
+      target.kind === 'group' &&
+      header?.fromAppId === 3091 &&
+      gapMsg.deviceSource?.fromAppId === undefined
+    )
+      gapMsg.deviceSource = { ...gapMsg.deviceSource, fromAppId: header.fromAppId };
     messages.push({
       ...gapMsg,
       sourceFormat: 'protocol',

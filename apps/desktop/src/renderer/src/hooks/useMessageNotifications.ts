@@ -491,10 +491,18 @@ export function useMessageNotifications(options: {
         )
           continue;
       }
+      const poke = incomingPokeEvent(elements, options.selfUin, options.selfUid);
+      // QQ 的 NULL 空壳没有可展示正文，纯灰条（非戳一戳）也不作为普通聊天消息提醒。
+      // 实时推送尚未带齐正文时不提前写入 seen，避免落库后带正文的同一条被永久吞掉。
+      const hasBody =
+        elements.length > 0 && !elements.every((element) => /^grayTip/i.test(element.type ?? ''));
+      if (!poke && !hasBody) {
+        if (!message.live) seen.current.add(key);
+        continue;
+      }
       seen.current.add(key);
       const reading =
         notificationWindowFocused() && latest.current.foregroundConversation === message.conv;
-      const poke = incomingPokeEvent(elements, options.selfUin, options.selfUid);
       if (poke) {
         if (
           !incomingPokeNoticeEligible(message, {
@@ -530,12 +538,6 @@ export function useMessageNotifications(options: {
           freshSeconds: NEW_CONV_FRESH_SEC,
           reading,
         })
-      )
-        continue;
-      // QQ 的 NULL 空壳没有可展示正文，纯灰条也不作为普通聊天消息提醒。
-      if (
-        elements.length === 0 ||
-        elements.every((element) => /^grayTip/i.test(element.type ?? ''))
       )
         continue;
       const reasons: NotificationEvent[] = [];

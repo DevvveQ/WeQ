@@ -56,6 +56,8 @@ const MAX_DELTA = 500;
 const NEW_CONV_CAP = 5;
 /** 长时间无新文件事件的重试仍会重新观察一次全量水位。 */
 const WATERMARK_RECHECK_MS = 5_000;
+/** 同序号补读连续成功读取仍未见目标 msgId 的尝试上限，避免永久 30 秒空轮询。 */
+const SAME_SEQ_MAX_RETRIES = 6;
 
 function retryDelay(failures: number) {
   return Math.min(1000 * 2 ** Math.min(failures - 1, 5), 30_000);
@@ -290,7 +292,10 @@ export function createNtMsgDbHook(
   let prev: Map<string, ConvWatermark> | null = null;
   const queue = new Map<string, ConvWatermark>();
   const freshTargets = new Set<string>();
-  const retries = new Map<string, { seq: bigint; failures: number; at: number }>();
+  const retries = new Map<
+    string,
+    { seq: bigint; msgId?: bigint; failures: number; sameSeqMisses: number; at: number }
+  >();
   const seenSameSeq = new Map<string, { seq: bigint; ids: Set<bigint> }>();
   let disposed = false;
   const reads = new AbortController();
@@ -409,7 +414,13 @@ export function createNtMsgDbHook(
     for (const [key, cur] of [...queue]) {
       if (disposed || budget <= 0) break;
       const waiting = retries.get(key);
-      if (waiting && cur.msgSeq <= waiting.seq && waiting.at > Date.now()) continue;
+      if (
+        waiting &&
+        cur.msgSeq <= waiting.seq &&
+        (cur.msgSeq < waiting.seq || waiting.msgId === cur.msgId) &&
+        waiting.at > Date.now()
+      )
+        continue;
       budget--;
       queue.delete(key);
       const c2c: C2cMsg[] = [];
@@ -428,12 +439,16 @@ export function createNtMsgDbHook(
       const uid = cur.targetUid;
       const old = previous.get(key);
 
-      const retry = () => {
+      const sameTarget = waiting?.seq === cur.msgSeq && waiting?.msgId === cur.msgId;
+      const retry = (sameSeqMiss = false) => {
         if (disposed) return;
-        const failures = (waiting?.seq === cur.msgSeq ? waiting.failures : 0) + 1;
+        const failures = (sameTarget ? waiting!.failures : 0) + 1;
+        const sameSeqMisses = (sameTarget ? waiting!.sameSeqMisses : 0) + (sameSeqMiss ? 1 : 0);
         retries.set(key, {
           seq: cur.msgSeq,
+          msgId: cur.msgId,
           failures,
+          sameSeqMisses,
           at: Date.now() + retryDelay(failures),
         });
         queue.set(key, cur);
@@ -480,8 +495,11 @@ export function createNtMsgDbHook(
             while (seenIds.size > 64) seenIds.delete(seenIds.values().next().value!);
             seenSameSeq.set(key, { seq: old.msgSeq, ids: seenIds });
             if (!landed) {
-              retry();
-              continue;
+              const misses = (sameTarget ? waiting!.sameSeqMisses : 0) + 1;
+              if (misses < SAME_SEQ_MAX_RETRIES) {
+                retry(true);
+                continue;
+              }
             }
           }
           if (cur.msgSeq > old.msgSeq) queue.set(key, cur);
@@ -554,7 +572,7 @@ export function createNtMsgDbHook(
                 msgId: last.msgId,
               },
         );
-        if (missing) retry();
+        if (missing) retry(true);
         else if (seq < cur.msgSeq) queue.set(key, cur);
       } catch {
         retry();
@@ -725,6 +743,7 @@ async function fetchSameSeq(
     return { kind: 'c2c', msgs };
   }
   if (kind === 'dataline') {
+    if (!session.datalineMsgs?.listBySeqsInPartition) return null;
     const msgs = await session.datalineMsgs.listBySeqsInPartition(c2cPartition(session, uid), [
       seq,
     ]);

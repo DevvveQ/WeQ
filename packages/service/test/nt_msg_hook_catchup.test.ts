@@ -306,6 +306,24 @@ describe('nt_msg watcher batch catch-up', () => {
     expect(ids).toEqual([1n, 2n, 3n, 4n, 5n, 6n]);
   });
 
+  it('同序号缺失的 msgId 持续未落库时，达到重试上限后停止空轮询', async () => {
+    vi.useFakeTimers();
+    const f = fixture('group', 1);
+    f.rows.push({ ...message(1), msgId: 2n });
+    f.listSeqWatermarks.mockResolvedValue([
+      { targetUid: '123456', chatType: 2, msgSeq: 1n, sendTime: 1n, msgId: 999n },
+    ]);
+    const changed = f.hook.onDbFileChangeHook(DB_CHANGE);
+    await vi.advanceTimersByTimeAsync(1);
+    await changed;
+    // 推进超过全部退避总时长，确认达到上限后不再继续每 30 秒查询数据库。
+    await vi.advanceTimersByTimeAsync(180_000);
+    const settledCalls = f.listBySeqsInPartition.mock.calls.length;
+    expect(settledCalls).toBe(5);
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(f.listBySeqsInPartition).toHaveBeenCalledTimes(settledCalls);
+  });
+
   it('同序号戳一戳推进 sendTime 或 msgId 时精准推送新行，不重复旧正文', async () => {
     const baseMsg = {
       msgSeq: 792n,

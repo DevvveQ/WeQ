@@ -1912,9 +1912,29 @@ it('屏蔽只静默本群普通提醒，未知标记保留消息，@我与恢复
       ),
     );
     expect(f.notify).toHaveBeenCalledTimes(2);
+    // 空正文实时推送即使命中高亮也不提前写 seen，待落库带正文时补发提醒。
+    const emptyLive = {
+      ...member,
+      msgSeq: '53',
+      noticeIdentity: 'proxy:53:8:u_member',
+    };
+    await act(async () =>
+      f.receive?.(batch('8', { ...emptyLive, live: true, keywordChecked: true, elements: [] })),
+    );
+    expect(f.notify).toHaveBeenCalledTimes(2);
+    await act(async () =>
+      f.receive?.(
+        batch('55', {
+          ...emptyLive,
+          elements: [{ type: 'at', data: { atTargetUid: 'self' } }],
+        }),
+      ),
+    );
+    expect(f.notify).toHaveBeenCalledTimes(3);
+    expect(f.notify.mock.calls[2]?.[0]).toMatchObject({ title: '@你：测试群（共 3 条新消息）' });
     f.scopes = {};
     await act(async () => f.receive?.(batch('54', member)));
-    expect(f.notify.mock.calls[2]?.[0]).toMatchObject({ title: '@你：测试群（共 3 条新消息）' });
+    expect(f.notify.mock.calls[3]?.[0]).toMatchObject({ title: '@你：测试群（共 4 条新消息）' });
   } finally {
     await act(async () => root.unmount());
   }

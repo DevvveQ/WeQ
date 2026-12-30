@@ -422,3 +422,43 @@ it.each([
     }
   },
 );
+
+it('旧群漫游缓存重解时从同群 protocolRaw 恢复机器人来源 3091，串群不误标', async () => {
+  const raw = encode(PUSH_MSG_BODY, {
+    responseHead: {
+      fromUin: 10002,
+      fromUid: 'u_bot',
+      fromAppId: 3091,
+      grp: { groupUin: 70001 },
+    },
+    contentHead: {
+      msgType: 82,
+      msgId: 701,
+      sequence: 110,
+      timestamp: 1_700_000_000,
+    },
+    body: {
+      richText: {
+        elems: [{ text: { str: 'bot reply' } }],
+      },
+    },
+  });
+  const base: GapFetchedMessage = {
+    sourceFormat: 'protocol',
+    kind: 'group',
+    conv: '70001',
+    msgId: '701',
+    msgSeq: '110',
+    senderUid: 'u_bot',
+    senderUin: '10002',
+    sendTime: '1700000000',
+    elements: [{ type: 'text', data: { text: 'bot reply' } }],
+    decodeVersion: PROTOCOL_DECODE_VERSION - 1,
+    protocolRaw: Buffer.from(raw).toString('base64'),
+  };
+  const sameGroup = await openHistory(base);
+  expect((await sameGroup.findByMsgId('701'))?.deviceSource).toEqual({ fromAppId: 3091 });
+
+  const wrongGroup = await openHistory({ ...base, conv: '70002' });
+  expect((await wrongGroup.findByMsgId('701'))?.deviceSource).toBeUndefined();
+});
