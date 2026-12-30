@@ -5,7 +5,7 @@
   "type": "module",
   "description": "QQ NT 本地聊天记录解密、导出、查看与年度报告",
   "license": "GPL-3.0-or-later",
-  "packageManager": "pnpm@12.30.1",
+  "packageManager": "pnpm@12.31.0",
   "engines": {
     "node": ">=24"
   },
@@ -67,13 +67,13 @@
     "features:docs:check": "tsx scripts/sync-feature-docs.ts --check && tsx --test scripts/sync-feature-docs.test.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.5.4",
+    "@biomejs/biome": "~2.5.15",
     "@types/node": "^24.0.0",
-    "ajv": "8.20.0",
+    "ajv": "8.21.0",
     "ajv-formats": "3.0.1",
-    "esbuild": "^0.28.1",
-    "playwright": "1.65.0",
-    "tsx": "^4.22.4",
+    "esbuild": "^0.28.2",
+    "playwright": "1.66.1",
+    "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "typescript-ast": "npm:typescript@5.9.3"
   }

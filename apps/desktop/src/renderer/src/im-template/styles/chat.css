@@ -1257,10 +1257,8 @@ html[data-theme='dark'] .weq-qqshow-avatar {
 }
 
 /* 只缩同行之间的透明留白。译文、表态等跟在气泡后时，保留它们的间隔。 */
-.message-line:is(
-    [data-grouped-dress-bubble='middle'],
-    [data-grouped-dress-bubble='last']
-  ) .message-bubble
+.message-line:is([data-grouped-dress-bubble='middle'], [data-grouped-dress-bubble='last'])
+  .message-bubble
   > .weq-repeat-content
   > :is(.message-content, .weq-collapsible-wrap) {
   margin-block-start: calc(-1 * var(--weq-bubble-group-trim-start, 0px));

@@ -11,7 +11,8 @@ html[data-theme='dark'] {
 }
 
 /* 危险等级只改变配色；描边形态由按钮本身和外观预设决定。 */
-html[data-theme] body
+html[data-theme]
+  body
   :is(button, a, [role='button']):is(
     [data-danger='outline'],
     .weq-set-btn-danger,
@@ -106,7 +107,8 @@ html[data-theme]
 }
 
 /* 菜单入口只标红文字与图标，实际确认按钮仍沿用操作的危险等级。 */
-html[data-theme] body
+html[data-theme]
+  body
   :is(.message-context-menu, .weq-conversation-actions-menu, [role='menu'])
   button[data-danger] {
   border: 0;

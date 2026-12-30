@@ -74,7 +74,8 @@ html[data-theme='dark'] [data-component-preview='retro'] {
 }
 
 /* QQ NT 按钮复用经典基础样式；资料里的文字动作保留行内外观。 */
-html[data-component-style][data-theme]:not([data-component-style='classic']) body
+html[data-component-style][data-theme]:not([data-component-style='classic'])
+  body
   :is(
     .weq-action-primary,
     .weq-action-soft,
@@ -130,7 +131,8 @@ html[data-component-style][data-theme]:not([data-component-style='classic']) bod
 }
 
 /* 普通、危险和禁用状态共用几何；配色规则仍单独区分状态。 */
-html[data-component-style][data-theme]:not([data-component-style='classic']) body
+html[data-component-style][data-theme]:not([data-component-style='classic'])
+  body
   :is(
     .weq-action-soft,
     .weq-mf-soft,
@@ -318,7 +320,8 @@ html[data-weq-layout='single'][data-component-style][data-theme] .composer-plus-
 }
 
 /* 桌面工具浮到聊天画布上；单栏贴边和表情面板中的嵌入内容保留原布局。 */
-html[data-component-style][data-theme]:where(:not([data-weq-layout='single'])) body
+html[data-component-style][data-theme]:where(:not([data-weq-layout='single']))
+  body
   :is(.emoji-panel, .redpacket-panel, .ark-panel, .lbs-panel, .bounce-panel, .poke-panel):not(
     :where(.emoji-panel-body > *)
   ) {
@@ -337,7 +340,8 @@ html[data-component-style][data-theme]:where(:not([data-weq-layout='single'])) b
 }
 
 /* 菜单项跟随同一套转角，但保留自身的选中、禁用和危险状态。 */
-html[data-component-style][data-theme] body
+html[data-component-style][data-theme]
+  body
   :is(
     .message-context-menu,
     .weq-conversation-actions-menu,

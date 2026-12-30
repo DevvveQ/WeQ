@@ -15,15 +15,15 @@
     "@weq/agentlab": "workspace:*",
     "@weq/service": "workspace:*",
     "@weq/time": "workspace:*",
-    "ws": "^8.18.0"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
-    "@types/ws": "^8.5.13",
+    "@types/ws": "^8.18.2",
     "vitest": "^2.1.8"
   },
   "optionalDependencies": {
     "onnxruntime-node": "1.30.0",
-    "sharp": "0.35.5"
+    "sharp": "0.35.6"
   }
 }

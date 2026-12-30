@@ -33,7 +33,8 @@
 }
 
 /* 覆盖旧工具自带的固定弹窗尺寸，只保留外层工具容器。 */
-html[data-theme] .weq-tool-modal
+html[data-theme]
+  .weq-tool-modal
   > :is(.weq-maintenance-dialog, .weq-wtools-dialog, .weq-ra-dialog) {
   width: 100%;
   max-width: 100%;

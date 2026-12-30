@@ -26,6 +26,8 @@ import type {
   ThemeInput,
 } from 'streamdown';
 
+type ShikiBundledLanguage = keyof typeof bundledLanguages;
+
 /** 与 streamdown 默认一致的双主题：明/暗各一，随 .dark(data-theme) 切换。 */
 const LIGHT_THEME = 'github-light';
 const DARK_THEME = 'github-dark';
@@ -109,8 +111,11 @@ function ensureLang(lang: string, onReady: () => void): boolean {
     const p = (async () => {
       try {
         const hl = await getHighlighter();
-        const mod = await bundledLanguages[lang as BundledLanguage]();
-        await hl.loadLanguage(mod);
+        const loader = bundledLanguages[lang as ShikiBundledLanguage];
+        if (loader) {
+          const mod = await loader();
+          await hl.loadLanguage(mod);
+        }
         loadedLangs.add(lang);
       } catch {
         // 加载失败（罕见）：标记为已处理，之后按纯文本渲染，别卡在 loading。

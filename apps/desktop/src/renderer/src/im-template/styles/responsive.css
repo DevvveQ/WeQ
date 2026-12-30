@@ -1257,7 +1257,8 @@
 /* 深色下另有一条 `html[data-theme="dark"] … button:hover/:active/:focus`
 	   把底色设成 transparent（权重 0,3,2），比上面那条高，这里再抬一级盖回来。 */
 
-html:where([data-weq-layout='single'])[data-theme='dark'] .mobile-composer-expanded-tools
+html:where([data-weq-layout='single'])[data-theme='dark']
+  .mobile-composer-expanded-tools
   .composer-send-expanded:not(:disabled) {
   background: var(--weq-accent-solid, #0099ff);
   color: var(--weq-accent-solid-foreground, var(--primary-foreground));

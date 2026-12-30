@@ -43,9 +43,8 @@ html[data-theme]:where(:not([data-component-style='yunli']))
   pointer-events: none;
 }
 /* 跳转定位高亮复用当前样式的留边与圆角，与常规高亮区域完全重合。 */
-html[data-theme]:where(:not([data-component-style='yunli'])) .conversation-row.pinned:not(
-    .is-multiselected
-  )
+html[data-theme]:where(:not([data-component-style='yunli']))
+  .conversation-row.pinned:not(.is-multiselected)
   > .weq-conversation-locate-highlight {
   inset: 2px;
   border-radius: inherit;

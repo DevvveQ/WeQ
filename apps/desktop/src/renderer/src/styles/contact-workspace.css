@@ -474,7 +474,8 @@
 }
 
 /* 覆盖紧凑密度下 .weq-set-select 的固定 height: 28px，保持下拉框与「群名片」按钮等高对齐。 */
-.weq-contact-group-workspace .weq-profile-group-target
+.weq-contact-group-workspace
+  .weq-profile-group-target
   > :is(.weq-select-trigger, .weq-profile-group-link) {
   align-self: stretch;
   height: auto;

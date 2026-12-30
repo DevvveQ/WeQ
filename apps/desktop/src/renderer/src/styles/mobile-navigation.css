@@ -1,15 +1,15 @@
 /* 边缘返回和手动切页保留纵向滚动与双指缩放。 */
 :where(html[data-weq-layout='single']:not([data-mobile-navigation-zoomed]))
-  :is(
-    .weq-web-shell,
-    .weq-web-shell .sidebar,
-    .weq-web-shell .sidebar-body,
-    .weq-web-shell .chat-main,
-    .weq-mobile-more,
-    .message-scroll,
-    .weq-settings-nav-groups,
-    .weq-settings-body
-  ) {
+:is(
+  .weq-web-shell,
+  .weq-web-shell .sidebar,
+  .weq-web-shell .sidebar-body,
+  .weq-web-shell .chat-main,
+  .weq-mobile-more,
+  .message-scroll,
+  .weq-settings-nav-groups,
+  .weq-settings-body
+) {
   touch-action: pan-y pinch-zoom;
 }
 

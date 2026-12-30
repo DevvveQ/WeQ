@@ -16,7 +16,7 @@
     "test": "node ../../scripts/run-vitest.mjs"
   },
   "dependencies": {
-    "semver": "7.8.5",
+    "semver": "7.8.6",
     "undici": "7.30.1"
   },
   "devDependencies": {

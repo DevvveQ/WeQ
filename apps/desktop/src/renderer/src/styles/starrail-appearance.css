@@ -397,7 +397,8 @@ html[data-component-style='starrail'][data-theme]
 }
 
 /* 会话列表：暗色/浅色半透明卡片，选中项保留主题色并加金棕边线。 */
-html[data-component-style='starrail'][data-theme] body
+html[data-component-style='starrail'][data-theme]
+  body
   .app-shell
   :is(.conversation-row, .contact-row) {
   border-radius: 2px;
@@ -845,7 +846,8 @@ html[data-component-style='starrail'][data-theme]
 }
 
 /* 输入框、按钮、开关和分段控件统一到低圆角细线 + 语义主题色。 */
-html[data-component-style='starrail'][data-theme] body
+html[data-component-style='starrail'][data-theme]
+  body
   :is(
     .weq-input,
     .weq-set-input,

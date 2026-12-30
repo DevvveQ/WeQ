@@ -591,7 +591,8 @@
 .weq-group-resource-surface:is(
     [data-resource-kind='lucky-word'],
     [data-resource-kind='friend-lucky-word']
-  ) > .weq-profile-detail-embedded
+  )
+  > .weq-profile-detail-embedded
   > .weq-lucky-word-page {
   width: 100%;
   height: 100%;

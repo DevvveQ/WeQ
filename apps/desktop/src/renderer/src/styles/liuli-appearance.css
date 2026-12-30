@@ -298,7 +298,8 @@ html[data-theme][data-component-style='liuli']:not([data-weq-layout='single'])
 
 /* ── 侧栏导航与列表 ───────────────────────────────────────────── */
 
-html[data-theme][data-component-style='liuli'] body
+html[data-theme][data-component-style='liuli']
+  body
   .app-shell
   .app-rail
   :is(.rail-nav, .rail-footer)
@@ -381,7 +382,8 @@ html[data-theme][data-component-style='liuli']
 /* ── 聊天区 ───────────────────────────────────────────────────── */
 
 /* 头像按钮只承载头像本身，不套通用控件的玻璃外框。 */
-html[data-theme][data-component-style='liuli'] body
+html[data-theme][data-component-style='liuli']
+  body
   :is(.message-avatar-button, .weq-profile-avatar-button) {
   --weq-control-bg: transparent;
   --weq-control-border-width: 0px;
@@ -431,7 +433,8 @@ html[data-theme][data-component-style='liuli'] body .message-scroll {
 }
 
 /* 消息正文：对方为亚克力玻璃，自己为主色容器；文字沿用当前深浅的角色。 */
-html[data-theme][data-component-style='liuli'] body
+html[data-theme][data-component-style='liuli']
+  body
   .message-content:not(
     .qq-card-only,
     .qq-voice-only,
@@ -493,7 +496,8 @@ html[data-theme][data-component-style='liuli']
 }
 
 /* 复用 WeQ 现有「合并连续发言」标记，只收小相邻角；未开启时不改变分组行为。 */
-html[data-theme][data-component-style='liuli'] body
+html[data-theme][data-component-style='liuli']
+  body
   .message-line.theirs:is([data-message-group='first'], [data-message-group='middle'])
   > .message-bubble
   .message-content {
@@ -576,7 +580,8 @@ html[data-theme][data-component-style='liuli'] body .message-content .qq-md mark
 
 /* 桌面输入区：外层玻璃已在 .composer 上，编辑器不再套第二层圆角描边，避免三层嵌套错心。
  * 单栏移动端的 .composer 是通栏底条，保留编辑器自身圆角输入框。 */
-html[data-theme][data-component-style='liuli']:not([data-weq-layout='single']) body
+html[data-theme][data-component-style='liuli']:not([data-weq-layout='single'])
+  body
   .composer-editor {
   padding-block: 6px;
   border: 0;
@@ -606,7 +611,8 @@ html[data-theme][data-component-style='liuli'] body .composer-tools button {
 }
 
 /* 工具图标按钮保持无框透明，通用控件描边只留给有文字的真实按钮。 */
-html[data-theme][data-component-style='liuli'] body
+html[data-theme][data-component-style='liuli']
+  body
   .app-shell
   .chat-pane
   .composer-tools
@@ -768,7 +774,8 @@ html[data-theme][data-component-style='liuli'] body .weq-set-toggle-knob {
 
 /* ── 浮层、右键菜单与输入控件 ─────────────────────────────────── */
 
-html[data-theme][data-component-style='liuli'] body
+html[data-theme][data-component-style='liuli']
+  body
   :is(
     .weq-nonmodal-layer[tabindex] > :first-child,
     .weq-dialog-layer > .weq-modal,
@@ -875,7 +882,8 @@ html[data-theme][data-component-style='liuli'] body .weq-window-resize {
 }
 
 /* 输入框 / 下拉统一走玻璃输入面，保留 WeQ 的字段和禁用状态规则。 */
-html[data-theme][data-component-style='liuli'] body
+html[data-theme][data-component-style='liuli']
+  body
   :is(.weq-input, .weq-set-input, .weq-set-select, .weq-select-trigger, .form-field input) {
   border-radius: var(--weq-radius-control);
 }
@@ -887,7 +895,8 @@ html[data-theme][data-component-style='liuli']
 }
 
 /* 小标签与行内代码走 7px 内嵌圆角。 */
-html[data-theme][data-component-style='liuli'] body
+html[data-theme][data-component-style='liuli']
+  body
   :is(
     .weq-settings-scope,
     .weq-set-status-badge:not(.weq-title-status-indicator),
@@ -899,7 +908,8 @@ html[data-theme][data-component-style='liuli'] body
 }
 
 /* 核心功能页工具栏保持透明，内容页继承共享画布。 */
-html[data-theme][data-component-style='liuli'] body
+html[data-theme][data-component-style='liuli']
+  body
   :is(
     .weq-page-head,
     .weq-mobile-header,
@@ -1027,7 +1037,8 @@ html[data-theme][data-component-style='liuli'] body ::-webkit-scrollbar-thumb:ho
 }
 
 /* 琉璃禁用主按钮保留 1px 透明边框，与次按钮等高但不额外画出描边。 */
-html[data-theme][data-component-style='liuli'] body
+html[data-theme][data-component-style='liuli']
+  body
   :is(
     .weq-action-primary,
     .primary-button,

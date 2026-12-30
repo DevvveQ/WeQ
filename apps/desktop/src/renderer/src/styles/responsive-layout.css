@@ -187,9 +187,8 @@ html[data-weq-mobile-client='true'][data-weq-layout='wide'] .composer-editor {
 }
 
 /* iPadOS 键盘可只缩小可视视口，不能用布局视口的 max-height 判断。 */
-html[data-weq-mobile-client='true'][data-weq-layout='wide'] :where(
-    .app-shell-root[data-weq-compact-viewport]
-  )
+html[data-weq-mobile-client='true'][data-weq-layout='wide']
+  :where(.app-shell-root[data-weq-compact-viewport])
   .chat-pane:not(
     .composer-collapsed,
     .selection-mode,

@@ -77,12 +77,8 @@
   }
 
   /* 立体/S4U 风格边框 2px，留白收至 1px 并配合无额外纵边距保持外框 32px。 */
-  html:is([data-component-style='retro'], [data-component-style='s4u']) :is(
-      .weq-set-row-ctrl,
-      .weq-set-card-action,
-      .weq-mail-formatbar,
-      .weq-cache-panel-head
-    )
+  html:is([data-component-style='retro'], [data-component-style='s4u'])
+    :is(.weq-set-row-ctrl, .weq-set-card-action, .weq-mail-formatbar, .weq-cache-panel-head)
     > .weq-segmented {
     height: 32px;
     padding: 1px;
