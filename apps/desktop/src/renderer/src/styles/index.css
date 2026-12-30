@@ -8582,6 +8582,33 @@ html[data-theme='dark'] .weq-ark-map-name {
   color: #d8dde3;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
 }
+.weq-share-location-card {
+  cursor: default;
+}
+.weq-share-location-card.is-interactive {
+  cursor: pointer;
+}
+.weq-share-location-card.is-interactive:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--weq-accent-effective, #0099ff) 60%, transparent);
+  outline-offset: 2px;
+}
+.weq-share-location-desc {
+  color: var(--weq-fg-muted, #8c8c8c);
+  margin-bottom: 8px;
+}
+.weq-share-location-card.is-interactive .weq-ark-map-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--weq-accent-effective, #0099ff);
+  font-weight: 500;
+}
+.weq-share-location-card.is-live .weq-ark-map-name {
+  color: #1f9d5a;
+}
+html[data-theme='dark'] .weq-share-location-card.is-live .weq-ark-map-name {
+  color: #4cd98b;
+}
 
 /* ================= QQ 动态提示卡 (elementType=26, 独立视觉语言，不再套 weq-ark-*) ================= */
 

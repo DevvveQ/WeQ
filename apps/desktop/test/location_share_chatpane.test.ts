@@ -1,0 +1,325 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { act, createElement as h, type ComponentProps } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Storage } from 'happy-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ChatPane } from '../src/renderer/src/im-template/template/chatPane';
+import { qqMessageRenderer } from '../src/renderer/src/components/QqMessageContent.shared';
+import { createTemplateDemoData } from './support/templateDemoData';
+
+const lbsStart = vi.hoisted(() => vi.fn());
+const lbsStop = vi.hoisted(() => vi.fn());
+const lbsReport = vi.hoisted(() => vi.fn());
+const lbsQuery = vi.hoisted(() => vi.fn());
+
+vi.mock('../src/renderer/src/trpc/client', () => {
+  const proxy = (): unknown =>
+    new Proxy(() => proxy(), {
+      get: (_target, key) =>
+        key === 'useQuery'
+          ? () => ({ data: undefined, isLoading: false })
+          : key === 'useMutation'
+            ? () => ({ mutate: vi.fn(), isLoading: false })
+            : proxy(),
+    });
+  const accountProxy = new Proxy(
+    {
+      locationShareStart: { mutate: lbsStart },
+      locationShareStop: { mutate: lbsStop },
+      locationShareReport: { mutate: lbsReport },
+      locationShareQuery: { query: lbsQuery },
+      locationShareEvents: { subscribe: () => ({ unsubscribe: vi.fn() }) },
+    } as Record<string, unknown>,
+    {
+      get(target, key) {
+        if (typeof key === 'string' && key in target) return target[key];
+        return proxy();
+      },
+    },
+  );
+  const clientProxy = new Proxy({ account: accountProxy } as Record<string, unknown>, {
+    get(target, key) {
+      if (typeof key === 'string' && key in target) return target[key];
+      return proxy();
+    },
+  });
+  return { trpc: proxy(), client: clientProxy };
+});
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup();
+  vi.resetAllMocks();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function stubResizeObserver(width = 440, height = 260) {
+  class FakeResizeObserver {
+    constructor(private readonly cb: ResizeObserverCallback) {}
+    observe(target: Element) {
+      Object.defineProperty(target, 'clientWidth', { configurable: true, value: width });
+      Object.defineProperty(target, 'clientHeight', { configurable: true, value: height });
+      this.cb([], this as unknown as ResizeObserver);
+    }
+    unobserve() {}
+    disconnect() {}
+  }
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+}
+
+async function settleLazyPanels() {
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
+}
+
+function mountChat(
+  props: Partial<ComponentProps<typeof ChatPane>> = {},
+  options: { collapseComposer?: boolean; withStyles?: boolean } = {},
+) {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  stubResizeObserver();
+  const storage = new Storage();
+  if (options.collapseComposer) {
+    storage.setItem('chat-template.layout.composerCollapsed', '1');
+  }
+  vi.stubGlobal('localStorage', storage);
+
+  let styleEl: HTMLStyleElement | null = null;
+  if (options.withStyles) {
+    styleEl = document.createElement('style');
+    styleEl.textContent = readFileSync(
+      resolve(process.cwd(), 'src/renderer/src/im-template/styles/location-share.css'),
+      'utf8',
+    );
+    document.head.appendChild(styleEl);
+  }
+
+  const demo = createTemplateDemoData();
+  const groupConv = demo.conversations.find((row) => row.type === 'group')!;
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  cleanups.push(() => {
+    act(() => root.unmount());
+    host.remove();
+    styleEl?.remove();
+  });
+  act(() => {
+    root.render(
+      h(ChatPane, {
+        user: { ...demo.user, identityValue: '10001' },
+        conversation: groupConv,
+        messages: [],
+        draft: '',
+        loading: false,
+        messageRenderers: [qqMessageRenderer],
+        onDraftChange: vi.fn(),
+        onBack: vi.fn(),
+        ...props,
+      }),
+    );
+  });
+  const scroll = host.querySelector<HTMLElement>('.message-scroll')!;
+  vi.spyOn(scroll, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 300));
+  Object.defineProperty(scroll, 'clientWidth', { configurable: true, value: 500 });
+  return { host, scroll, demo, groupConv };
+}
+
+describe('ChatPane 位置共享入口、收起保活与状态条端到端交互', () => {
+  it('点击 [位置共享] 消息卡可自动展开已收起的输入区并打开面板；Esc 收起保持共享与顶部状态条，展开互斥表情面板，点停止才退房', async () => {
+    lbsStart.mockResolvedValue({ ok: true });
+    lbsStop.mockResolvedValue({ ok: true });
+    lbsReport.mockResolvedValue({ ok: true, interval: 2 });
+    lbsQuery.mockResolvedValue({
+      ok: true,
+      status: 1,
+      interval: 5,
+      members: [
+        { uin: 10001, longitude: 116.397428, latitude: 39.90923, joinedAt: 1, reportedAt: 0 },
+        { uin: 20002, longitude: 116.401, latitude: 39.912, joinedAt: 1, reportedAt: 0 },
+      ],
+    });
+
+    const demo = createTemplateDemoData();
+    const groupConv = demo.conversations.find((row) => row.type === 'group')!;
+    const peer = groupConv.members[0]!;
+    const shareMsg = {
+      id: 'msg-lbs-1',
+      conversationId: groupConv.id,
+      sender: peer,
+      body: '[位置共享]请在新版手机QQ查看。',
+      createdAt: new Date(1700000000000).toISOString(),
+      qqElements: [{ type: 'text', data: { textContent: '[位置共享]请在新版手机QQ查看。' } }],
+    };
+
+    const { host } = mountChat(
+      {
+        conversation: groupConv,
+        messages: [shareMsg],
+      },
+      { collapseComposer: true, withStyles: true },
+    );
+
+    // 初始输入区已收起
+    expect(host.querySelector('.chat-pane')?.classList.contains('composer-collapsed')).toBe(true);
+
+    // 点击消息列表里的 [位置共享] 卡片：应自动展开输入区并打开位置共享面板
+    const card = host.querySelector<HTMLElement>('.weq-share-location-card.is-interactive')!;
+    expect(card).toBeTruthy();
+    await act(async () => {
+      card.click();
+    });
+    await settleLazyPanels();
+
+    expect(host.querySelector('.chat-pane')?.classList.contains('composer-collapsed')).toBe(false);
+    const panel = host.querySelector<HTMLElement>('.lbs-panel')!;
+    expect(panel).toBeTruthy();
+    expect(getComputedStyle(panel).display).not.toBe('none');
+
+    // 点击加入已有共享 -> 顶部状态条出现
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('.lbs-idle .lbs-back')!.click();
+    });
+    expect(lbsStart).toHaveBeenCalledTimes(1);
+    const banner = host.querySelector<HTMLElement>('.lbs-chat-banner.is-active')!;
+    expect(banner).toBeTruthy();
+    expect(banner.textContent).toContain('正在共享位置');
+    expect(host.querySelector('.chat-pane')?.classList.contains('has-lbs-banner')).toBe(true);
+
+    // 按 Esc 仅收起浮层（真实 CSS 计算 display === none），不调用 stop
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(panel.classList.contains('is-collapsed')).toBe(true);
+    expect(getComputedStyle(panel).display).toBe('none');
+    expect(lbsStop).not.toHaveBeenCalled();
+
+    // 收起期间打开表情面板，再点顶部状态条「展开地图」应关闭表情面板并重新显示地图（不叠层）
+    const emojiBtn = host.querySelector<HTMLButtonElement>('button[title="表情"]')!;
+    await act(async () => {
+      emojiBtn.click();
+    });
+    await settleLazyPanels();
+    expect(host.querySelector('.emoji-panel')).not.toBeNull();
+
+    const expandBtn = [...banner.querySelectorAll<HTMLButtonElement>('.lbs-chat-banner-btn')].find(
+      (btn) => btn.textContent?.includes('展开地图'),
+    )!;
+    await act(async () => {
+      expandBtn.click();
+    });
+    expect(host.querySelector('.emoji-panel')).toBeNull();
+    expect(panel.classList.contains('is-collapsed')).toBe(false);
+    expect(getComputedStyle(panel).display).toBe('flex');
+
+    // 点击顶部状态条「停止」才真正发送 op=3 并移除状态条
+    const stopBtn = [...banner.querySelectorAll<HTMLButtonElement>('.lbs-chat-banner-btn')].find(
+      (btn) => btn.textContent?.includes('停止'),
+    )!;
+    await act(async () => {
+      stopBtn.click();
+    });
+    expect(lbsStop).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('.lbs-chat-banner')).toBeNull();
+  });
+
+  it('多选模式下点击 [位置共享] 消息卡不再抢占事件打开浮层，而是保持纯展示供多选', () => {
+    const demo = createTemplateDemoData();
+    const groupConv = demo.conversations.find((row) => row.type === 'group')!;
+    const peer = groupConv.members[0]!;
+    const shareMsg = {
+      id: 'msg-lbs-select',
+      conversationId: groupConv.id,
+      sender: peer,
+      body: '[位置共享]请在新版手机QQ查看。',
+      createdAt: new Date(1700000000000).toISOString(),
+      qqElements: [{ type: 'text', data: { textContent: '[位置共享]请在新版手机QQ查看。' } }],
+    };
+
+    const { host } = mountChat({
+      conversation: groupConv,
+      messages: [shareMsg],
+    });
+
+    // 通过右键菜单进入多选模式
+    const cardBefore = host.querySelector<HTMLElement>('.weq-share-location-card')!;
+    expect(cardBefore.classList.contains('is-interactive')).toBe(true);
+    act(() => {
+      cardBefore.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    });
+    const multiSelectBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      (btn) => btn.textContent?.trim() === '多选',
+    );
+    expect(multiSelectBtn).toBeTruthy();
+    act(() => {
+      multiSelectBtn!.click();
+    });
+    expect(host.querySelector('.chat-pane')?.classList.contains('selection-mode')).toBe(true);
+
+    // 多选模式下位置共享卡片不可交互，点击不会打开位置共享浮层
+    const card = host.querySelector<HTMLElement>('.weq-share-location-card')!;
+    expect(card.classList.contains('is-interactive')).toBe(false);
+    act(() => {
+      card.click();
+    });
+    expect(host.querySelector('.lbs-panel')).toBeNull();
+  });
+
+  it('私聊位置共享补齐对端昵称而非裸 QQ 号', async () => {
+    lbsStart.mockResolvedValue({ ok: true });
+    lbsStop.mockResolvedValue({ ok: true });
+    lbsReport.mockResolvedValue({ ok: true, interval: 2 });
+    lbsQuery.mockResolvedValue({
+      ok: true,
+      status: 1,
+      interval: 5,
+      members: [
+        { uin: 10001, longitude: 121.47, latitude: 31.23, joinedAt: 1, reportedAt: 0 },
+        { uin: 20002, longitude: 121.48, latitude: 31.24, joinedAt: 1, reportedAt: 0 },
+      ],
+    });
+
+    const demo = createTemplateDemoData();
+    const rawDirect = demo.conversations.find((row) => row.type === 'direct')!;
+    const directConv = {
+      ...rawDirect,
+      chatType: 1,
+      otherUser: {
+        ...rawDirect.otherUser,
+        identityValue: '20002',
+        displayName: '林晚晚',
+        remark: '',
+      },
+    };
+    const shareMsg = {
+      id: 'msg-lbs-direct',
+      conversationId: directConv.id,
+      sender: directConv.otherUser,
+      body: '[位置共享]请在新版手机QQ查看。',
+      createdAt: new Date(1700000000000).toISOString(),
+      qqElements: [{ type: 'text', data: { textContent: '[位置共享]请在新版手机QQ查看。' } }],
+    };
+
+    const { host } = mountChat({
+      conversation: directConv,
+      messages: [shareMsg],
+    });
+
+    const card = host.querySelector<HTMLElement>('.weq-share-location-card.is-interactive')!;
+    await act(async () => {
+      card.click();
+    });
+    await settleLazyPanels();
+
+    // 点「查房间」验证私聊对端显示为「林晚晚」而非「20002」
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('.lbs-probe-btn')!.click();
+    });
+    expect(host.querySelector('.lbs-idle-members')?.textContent).toContain('林晚晚');
+    expect(host.querySelector('.lbs-idle-members')?.textContent).not.toContain('20002');
+  });
+});

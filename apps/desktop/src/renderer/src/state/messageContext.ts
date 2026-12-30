@@ -76,6 +76,18 @@ const fileTransferTipScopeContext = createContext<FileTransferTipScope | null>(n
 export { fileTransferTipScopeContext as FileTransferTipScopeContext };
 
 /**
+ * 允许聊天消息中的位置共享卡片（`elementType=28` 及 `[位置共享]请在新版手机QQ查看。`
+ * 兼容文本）点击直接打开/加入当前会话的位置共享浮层。只读窗口、合并转发详情和单测
+ * 不提供此 context 时自动退回纯展示卡片。
+ */
+export interface LocationShareEntryAction {
+  open: (options?: { mode?: 'open' | 'join'; senderName?: string }) => void;
+  active: boolean;
+  disabledReason?: string | null;
+}
+export const LocationShareEntryContext = createContext<LocationShareEntryAction | null>(null);
+
+/**
  * 在主聊天时间线中，允许通话记录气泡直接发起语音 / 视频通话。
  * 默认为 null，因此合并转发、搜索预览、消息详情、只读面板与多选模式下保持纯展示。
  */

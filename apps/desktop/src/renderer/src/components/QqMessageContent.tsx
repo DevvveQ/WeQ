@@ -68,7 +68,7 @@ import { QqFlashTransfer, QqFlashTransferLink } from './QqFlashTransfer';
 import { QqWallet } from './QqWallet';
 import { QqGroupReceipt } from './QqGroupReceipt';
 import { QqCall } from './QqCall';
-import { QqShareLocation } from './QqShareLocation';
+import { QqShareLocation, isLegacyShareLocationText } from './QqShareLocation';
 import { QqDynamic } from './QqDynamic';
 import { qqDynamicElementProps } from './QqDynamic.shared';
 import { QqEmojiBounce } from './QqEmojiBounce';
@@ -530,6 +530,7 @@ type StandaloneCardKind =
   | 'flashLink'
   | 'wallet'
   | 'shareLocation'
+  | 'shareLocationText'
   | 'qqDynamic'
   | 'multiMsg'
   | 'structLongMsg';
@@ -568,10 +569,12 @@ function standaloneCardKindOf(element: RenderElement): StandaloneCardKind | null
       return isArkMultiMsg(element.data?.arkData) ? 'arkMultiMsg' : 'ark';
     case 'markdown':
       return flashTransferInfoOf(element) !== null ? 'flashMarkdown' : null;
-    case 'text':
-      return parseFlashShareCode(String(element.data?.textContent ?? '')) !== null
-        ? 'flashLink'
-        : null;
+    case 'text': {
+      const text = String(element.data?.textContent ?? '');
+      if (parseFlashShareCode(text) !== null) return 'flashLink';
+      if (isLegacyShareLocationText(text)) return 'shareLocationText';
+      return null;
+    }
     case 'wallet':
       return 'wallet';
     case 'shareLocation':
@@ -658,6 +661,26 @@ function filterLegacyFallbackElements(entries: IndexedElement[]): {
     if (allTextsAreFallback) {
       return {
         filtered: mfaceEntries,
+        botMarkdownCard: false,
+        botKeyboardCard: false,
+      };
+    }
+  }
+
+  const shareLocationEntries = entries.filter(({ element }) => element.type === 'shareLocation');
+  if (shareLocationEntries.length === 1 && entries.length > 1) {
+    const shareText = String(shareLocationEntries[0]!.element.data?.shareLocationText ?? '').trim();
+    const hasOnlyShareAndFallbackText = entries.every(
+      ({ element }) =>
+        element.type === 'shareLocation' ||
+        (element.type === 'text' &&
+          (isLegacyShareLocationText(plainTextOf(element)) ||
+            (shareText !== '' && plainTextOf(element).trim() === shareText) ||
+            plainTextOf(element).trim() === '发起了位置共享')),
+    );
+    if (hasOnlyShareAndFallbackText) {
+      return {
+        filtered: shareLocationEntries,
         botMarkdownCard: false,
         botKeyboardCard: false,
       };
@@ -762,7 +785,20 @@ function renderCardNode(
       );
     }
     case 'shareLocation':
-      return <QqShareLocation text={data.shareLocationText as string | undefined} />;
+      return (
+        <QqShareLocation
+          text={data.shareLocationText as string | undefined}
+          senderName={env.sender?.displayName || env.sender?.username}
+        />
+      );
+    case 'shareLocationText':
+      return (
+        <QqShareLocation
+          text="发起了位置共享"
+          legacyFallback
+          senderName={env.sender?.displayName || env.sender?.username}
+        />
+      );
     case 'qqDynamic':
       return <QqDynamic {...qqDynamicElementProps(data)} />;
     case 'multiMsg':
