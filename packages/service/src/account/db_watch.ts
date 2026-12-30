@@ -108,12 +108,13 @@ export interface DbWatchHandle {
 
 interface WatchEntry {
   readonly dbPath: string;
+  readonly dir: string;
+  readonly base: string;
   readonly task: DbWatchTask;
   /** Last size we acted on. Only advances when we actually fire the hook. */
   lastTotal: number;
   /** 各文件分别比较，不能让较新的主文件时间遮住 WAL 的原地写入。 */
   lastSignature: string | undefined;
-  watcher?: FSWatcher;
   lastWatcherEventAt?: number;
   lastSilentChangeAt?: number;
   /** A change was seen but the hook hasn't consumed it yet (trailing edge). */
@@ -127,6 +128,7 @@ export class DbWatchService {
   private readonly baselineChanged?: DbWatchOptions['baselineChanged'];
   private readonly beforeChange?: DbWatchOptions['beforeChange'];
   private readonly entries = new Set<WatchEntry>();
+  private readonly watchers = new Map<string, FSWatcher>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private eventTimer: ReturnType<typeof setTimeout> | null = null;
   private nextPollAt = 0;
@@ -151,6 +153,8 @@ export class DbWatchService {
     const changed = this.baselineChanged?.(dbPath, baseline.sharedIndex);
     const entry: WatchEntry = {
       dbPath,
+      dir: dirname(dbPath),
+      base: basename(dbPath),
       task,
       lastTotal: baseline.total,
       // 保留未送达的基线。尚有写入时需等下一轮重试，即便文件自挂载后没再变化。
@@ -159,23 +163,7 @@ export class DbWatchService {
       running: false,
     };
     this.entries.add(entry);
-    try {
-      // 监听目录以覆盖 WAL 的创建／替换；轮询继续兜底丢事件及不支持监听的文件系统。
-      entry.watcher = watch(dirname(dbPath), { persistent: false }, (_event, filename) => {
-        if (!this.entries.has(entry)) return;
-        if (filename !== null && !filename.toString().startsWith(basename(dbPath))) return;
-        if (filename !== null) entry.lastWatcherEventAt = Date.now();
-        this.requestPoll();
-      });
-      entry.watcher.on('error', () => {
-        // watcher 失效不代表任务卸载；共享轮询继续驱动原 hook。
-        entry.watcher?.close();
-        entry.watcher = undefined;
-        if (this.entries.has(entry)) this.ensureLoop();
-      });
-    } catch {
-      // 不支持文件事件时仍由原有轮询检测变化。
-    }
+    this.watchDirectory(entry.dir);
     this.ensureLoop();
     if (changed) this.requestPoll();
 
@@ -197,10 +185,40 @@ export class DbWatchService {
 
   // ---- internals ----
 
+  /** 同目录共用一个监听器，事件健康度仍按库判断，不能让活跃库掩盖其他库的漏报。 */
+  private watchDirectory(dir: string): void {
+    if (this.watchers.has(dir)) return;
+    try {
+      const watcher = watch(dir, { persistent: false }, (_event, filename) => {
+        if (this.watchers.get(dir) !== watcher) return;
+        const name = filename?.toString();
+        for (const entry of this.entries) {
+          if (entry.dir !== dir || (name !== undefined && !name.startsWith(entry.base))) continue;
+          if (name !== undefined) entry.lastWatcherEventAt = Date.now();
+          this.requestPoll();
+        }
+      });
+      this.watchers.set(dir, watcher);
+      watcher.on('error', () => {
+        if (this.watchers.get(dir) !== watcher) return;
+        this.watchers.delete(dir);
+        watcher.close();
+        for (const entry of this.entries) {
+          if (entry.dir === dir) entry.lastWatcherEventAt = undefined;
+        }
+        this.ensureLoop();
+      });
+    } catch {
+      // 不支持文件事件时仍由原有轮询检测变化。
+    }
+  }
+
   private unmountEntry(entry: WatchEntry): void {
     if (!this.entries.delete(entry)) return;
-    entry.watcher?.close();
-    entry.watcher = undefined;
+    if (![...this.entries].some((other) => other.dir === entry.dir)) {
+      this.watchers.get(entry.dir)?.close();
+      this.watchers.delete(entry.dir);
+    }
     try {
       // hook 的补齐／重试独立于文件轮询，卸载时必须一并停止。
       entry.task.dispose?.();
@@ -256,7 +274,7 @@ export class DbWatchService {
     const now = Date.now();
     for (const entry of this.entries) {
       if (
-        !entry.watcher ||
+        !this.watchers.has(entry.dir) ||
         entry.lastWatcherEventAt === undefined ||
         now - entry.lastWatcherEventAt >= EVENT_HEALTH_WINDOW_MS ||
         (entry.lastSilentChangeAt !== undefined &&
@@ -277,11 +295,13 @@ export class DbWatchService {
 
   private tick(): void {
     const at = Date.now();
+    // 仅复用本轮目录项，下一轮重新发现新增和移除的 WAL 等文件。
+    const listings = new Map<string, string[]>();
     const snapshots = new Map<string, ReturnType<typeof aggregate>>();
     for (const entry of this.entries) {
       let snapshot = snapshots.get(entry.dbPath);
       if (!snapshot) {
-        snapshot = aggregate(entry.dbPath);
+        snapshot = aggregate(entry.dbPath, listings);
         snapshots.set(entry.dbPath, snapshot);
       }
       const { total, files, signature } = snapshot;
@@ -293,7 +313,7 @@ export class DbWatchService {
         // 偶发误判（事件恰好在轮询前一刻到达、回调尚未执行）代价只是回到旧的 1Hz。
         if (
           entry.lastSignature !== undefined &&
-          entry.watcher &&
+          this.watchers.has(entry.dir) &&
           (entry.lastWatcherEventAt === undefined ||
             at - entry.lastWatcherEventAt > SILENT_CHANGE_GRACE_MS)
         ) {
@@ -366,7 +386,10 @@ export class DbWatchService {
  * share the full `nt_msg.db` prefix in the same folder — QQ doesn't create
  * such files, so this is fine in practice.
  */
-function aggregate(dbPath: string): {
+function aggregate(
+  dbPath: string,
+  listings?: Map<string, string[]>,
+): {
   total: number;
   files: DbFileSize[];
   signature: string;
@@ -378,7 +401,8 @@ function aggregate(dbPath: string): {
   const base = basename(dbPath);
   let names: string[];
   try {
-    names = readdirSync(dir);
+    names = listings?.get(dir) ?? readdirSync(dir);
+    listings?.set(dir, names);
   } catch {
     return { total: 0, files: [], signature: '' };
   }
