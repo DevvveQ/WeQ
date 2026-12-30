@@ -2980,10 +2980,28 @@ html[data-theme='dark'] .weq-mface-detail-nav {
     );
   }
   .weq-stats-logo {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     width: 56px;
     height: 56px;
     flex-shrink: 0;
-    filter: drop-shadow(0 8px 16px rgba(0, 122, 204, 0.22));
+    border-radius: 15px;
+    border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 24%, transparent);
+    background: linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--weq-accent-effective) 16%, var(--weq-bg-surface)),
+      color-mix(in srgb, var(--weq-accent-effective) 6%, var(--weq-bg-surface))
+    );
+    color: var(--weq-accent-ink, var(--weq-accent-effective));
+    box-shadow:
+      0 8px 20px -14px color-mix(in srgb, var(--weq-accent-effective) 50%, transparent),
+      inset 0 1px 0 color-mix(in srgb, #ffffff 72%, transparent);
+  }
+  .weq-stats-logo > svg {
+    width: 76%;
+    height: 76%;
+    display: block;
   }
   .weq-stats-head-info {
     display: flex;
@@ -7533,11 +7551,7 @@ html[data-theme='dark'] .weq-rail-account-signout:hover {
   height: 100%;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(
-    circle at center,
-    color-mix(in srgb, var(--weq-accent-effective) 3%, transparent) 0%,
-    transparent 70%
-  );
+  background: var(--chat-surface);
 }
 
 html[data-theme='dark'] .chat-empty {
@@ -7545,14 +7559,17 @@ html[data-theme='dark'] .chat-empty {
 }
 
 .chat-empty-logo {
-  width: 180px;
-  height: 180px;
-  font-size: 180px;
-  color: rgba(0, 0, 0, 0.055);
+  display: block;
+  flex-shrink: 0;
+  width: clamp(108px, 22vmin, 160px);
+  height: clamp(108px, 22vmin, 160px);
+  color: rgba(15, 23, 42, 0.09);
+  pointer-events: none;
+  user-select: none;
 }
 
 html[data-theme='dark'] .chat-empty-logo {
-  color: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.105);
 }
 
 .member-avatar-wrap {

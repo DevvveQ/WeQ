@@ -180,7 +180,7 @@ import {
   X,
 } from 'lucide-react';
 import { AiOutlineRedEnvelope } from '../../lib/reactIcons';
-import { dressUrl, collectionImageUrl, resourceUrl } from '../../lib/resourceUrl';
+import { dressUrl, collectionImageUrl } from '../../lib/resourceUrl';
 import { isSelfIdentity, selfIdentityValues } from '../../lib/selfIdentity';
 import { groupMemberEditing } from '../../lib/groupMemberEditing';
 import { groupPermission, recallPermission } from '@weq/service/qq-permissions';
@@ -197,7 +197,7 @@ import {
 import { MessageBatchActionDialog } from '../../components/MessageBatchActionDialog';
 import { confirmMessageDeletion } from '../../components/confirmMessageDeletion';
 import { deletionIdentity, hiddenDeletionLookup } from '../../lib/messageDeletion';
-import { useThemeStore } from '../../state/theme';
+import { WeqEmptyWatermark } from '../../components/WeqBrandMark';
 import {
   Fragment,
   useCallback,
@@ -1172,8 +1172,6 @@ function ChatPaneContent({
     'sendTuwenArk',
     typeof window !== 'undefined' ? window.electron?.process.platform : undefined,
   );
-  // 空态占位图按深浅色切换(im_1.png / im_2.jpg),订阅主题以即时跟随。
-  const theme = useThemeStore((s) => s.resolved);
   const mediaSave = useMediaSave();
   // 复用 replyJump 的跳转能力（含翻页/重建窗口），供群精华消息跳转使用。
   const parentJumpToSeq = useContext(ReplyJumpContext);
@@ -8670,12 +8668,7 @@ function ChatPaneContent({
   if (!conversation) {
     return (
       <section className={cn('chat-empty')}>
-        <img
-          className={cn('chat-empty-logo')}
-          src={resourceUrl('img', theme === 'dark' ? 'im_2.jpg' : 'im_1.png')}
-          alt=""
-          draggable={false}
-        />
+        <WeqEmptyWatermark className={cn('chat-empty-logo')} />
       </section>
     );
   }

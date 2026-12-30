@@ -3219,15 +3219,19 @@ html[data-theme='dark'] .composer-send:disabled {
   color: #714800;
 }
 
-/* Empty chat placeholder: one large flat-colour QQ penguin, QQ-native style. */
+/* 空聊天画布：居中固定比例的单色 WeQ 品牌水印，完整透出底层 --chat-surface。 */
 .chat-empty-logo {
-  width: 180px;
-  height: 180px;
-  color: rgba(0, 0, 0, 0.055);
+  display: block;
+  flex-shrink: 0;
+  width: clamp(108px, 22vmin, 160px);
+  height: clamp(108px, 22vmin, 160px);
+  color: rgba(15, 23, 42, 0.09);
+  pointer-events: none;
+  user-select: none;
 }
 
 html[data-theme='dark'] .chat-empty-logo {
-  color: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.105);
 }
 
 /* Native window drag: top header/rail areas drag the frameless window; their
