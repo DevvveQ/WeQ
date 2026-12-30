@@ -45,6 +45,12 @@ html {
   text-size-adjust: 100%;
 }
 
+/* 触控板重按入口内的非显式可拖拽图片与链接禁用原生拖拽，避免加力微移提前触发 pointercancel 打断重按。 */
+:is(img, a)[data-weq-force-click]:not([draggable='true']),
+[data-weq-force-click] :is(img, a):not([draggable='true']) {
+  -webkit-user-drag: none;
+}
+
 /* ──────────────────────────────────────────────────────────────────────
  * Design tokens. shadcn/ui-compatible variable names mapped to Tailwind v4's
  * theme via `@theme inline` so utilities like `bg-background` work directly.

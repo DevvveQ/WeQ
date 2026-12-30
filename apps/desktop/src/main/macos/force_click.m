@@ -1,12 +1,20 @@
 #import <AppKit/AppKit.h>
+#include <math.h>
 #include <node_api.h>
+
+static const CGFloat kInitialMoveSlop = 8.0;
+static const CGFloat kDeepPressMoveSlop = 12.0;
+static const CGFloat kInitialDragSuppressSlop = 3.0;
+static const CGFloat kDeepPressStageTransition = 0.15;
 
 @interface WeQForceClick : NSObject
 @property(nonatomic, weak) NSView *view;
 @property(nonatomic, strong) id monitor;
 @property(nonatomic, strong) NSEvent *pressure;
 @property(nonatomic, strong) NSEvent *mouseUp;
+@property(nonatomic) NSPoint downPoint;
 @property(nonatomic) BOOL pressed;
+@property(nonatomic) BOOL pressingDeep;
 @property(nonatomic) BOOL replaying;
 @property(nonatomic) BOOL consumed;
 @property(nonatomic) uint32_t sequence;
@@ -20,7 +28,7 @@
   NSEvent *release = self.mouseUp;
   self.pressure = nil;
   self.mouseUp = nil;
-  self.consumed = handled;
+  self.consumed = handled && release == nil;
   self.replaying = YES;
   if (!handled && pressure.window) [NSApp sendEvent:pressure];
   if (release.window) [NSApp sendEvent:release];
@@ -32,6 +40,9 @@
   self.monitor = nil;
   self.pressure = nil;
   self.mouseUp = nil;
+  self.pressed = NO;
+  self.pressingDeep = NO;
+  self.consumed = NO;
   if (self.callback) napi_delete_reference(self.env, self.callback);
   self.callback = NULL;
 }
@@ -58,25 +69,60 @@
     case NSEventTypeLeftMouseDown: {
       if (self.pressure) [self finish:NO];
       self.consumed = NO;
+      self.pressingDeep = NO;
+      self.downPoint = event.locationInWindow;
+      NSPoint viewPoint = [view convertPoint:self.downPoint fromView:nil];
       NSEventModifierFlags modifiers = NSEventModifierFlagShift | NSEventModifierFlagControl |
           NSEventModifierFlagOption | NSEventModifierFlagCommand;
-      self.pressed = (event.modifierFlags & modifiers) == 0;
+      self.pressed =
+          (event.modifierFlags & modifiers) == 0 && NSPointInRect(viewPoint, view.bounds);
       return event;
     }
-    case NSEventTypeLeftMouseDragged:
-      self.pressed = NO;
+    case NSEventTypeLeftMouseDragged: {
+      if (self.pressure || self.consumed) return nil;
+      if (!self.pressed) return event;
+      NSPoint current = event.locationInWindow;
+      CGFloat distance = hypot(current.x - self.downPoint.x, current.y - self.downPoint.y);
+      CGFloat maxSlop = self.pressingDeep ? kDeepPressMoveSlop : kInitialMoveSlop;
+      if (distance > maxSlop) {
+        self.pressed = NO;
+        self.pressingDeep = NO;
+        return event;
+      }
+      // 刚按下时的极小抖动，或进入二段压力过渡态后的容差内微移不透传给页面，
+      // 避免提前触发原生拖图（pointercancel）、意外划词或图谱拖拽。
+      if (self.pressingDeep || distance <= kInitialDragSuppressSlop) return nil;
       return event;
+    }
     case NSEventTypeLeftMouseUp:
       self.pressed = NO;
-      if (!self.pressure) return event;
+      self.pressingDeep = NO;
+      if (!self.pressure) {
+        self.consumed = NO;
+        return event;
+      }
       // 先让页面认领重按，再交还松手事件。页面可据此只取消同一次手势的普通 click。
       self.mouseUp = event;
       return nil;
     case NSEventTypePressure: {
       if (event.stage == 2 && (self.pressure || self.consumed)) return nil;
+      if (event.stage == 0) {
+        self.pressingDeep = NO;
+        return event;
+      }
+      if (event.stage == 1) {
+        if (self.pressed) self.pressingDeep = event.stageTransition >= kDeepPressStageTransition;
+        return event;
+      }
       if (!self.pressed || event.stage != 2) return event;
       self.pressed = NO;
-      NSPoint point = [view convertPoint:event.locationInWindow fromView:nil];
+      self.pressingDeep = NO;
+      NSPoint current = event.locationInWindow;
+      if (hypot(current.x - self.downPoint.x, current.y - self.downPoint.y) > kDeepPressMoveSlop) {
+        return event;
+      }
+      // 用按下起点做命中与锚点，避免加力过程中指腹轻微滚偏导致打偏小头像或滑入相邻文字。
+      NSPoint point = [view convertPoint:self.downPoint fromView:nil];
       if (!NSPointInRect(point, view.bounds)) return event;
       if (!view.flipped) point.y = NSHeight(view.bounds) - point.y;
       self.pressure = event;
