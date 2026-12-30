@@ -84,7 +84,15 @@ export function AccountSelector({
               >
                 <QqAvatar uin={acc.uin} url={acc.avatarUrl} size={40} />
                 <span className="weq-account-info">
-                  <strong>{acc.name}</strong>
+                  <span className="weq-account-name-row">
+                    <strong>{acc.name}</strong>
+                    {acc.openState === 'window' && (
+                      <span className="weq-account-open-tag">已打开</span>
+                    )}
+                    {acc.openState === 'instance' && (
+                      <span className="weq-account-open-tag">其他实例已打开</span>
+                    )}
+                  </span>
                   <span className="weq-account-identity">
                     <span className="weq-number weq-number-inherit">{acc.uin}</span>
                     <span>

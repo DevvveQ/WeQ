@@ -34,6 +34,7 @@ import { useQqCapabilityChange } from '../../hooks/useQqCapabilityChange';
 import type { AutoEnterTarget } from '@weq/service';
 import { accountSource } from './AccountSelector.shared';
 import { QqAvatar } from '../../components/QqAvatar';
+import { shellBridge } from '../../lib/target.shared';
 import { KeyField } from './KeyField';
 import { isCompleteKey } from './KeyField.shared';
 import { QrDialog } from './QrDialog';
@@ -103,6 +104,7 @@ export function LoginPanel({
   const [error, setError] = useState('');
   const [keyDetails, setKeyDetails] = useState(false);
   const autoOpening = useRef(false);
+  const enteringRef = useRef(false);
   const pendingKey = useRef<{
     accountKey: string;
     key: string;
@@ -362,87 +364,110 @@ export function LoginPanel({
   }
 
   async function enter(acc = selected, candidate = key, recover = true): Promise<void> {
-    if (!acc) return;
-    const selected = acc;
-    setError('');
+    if (!acc || enteringRef.current) return;
+    enteringRef.current = true;
+    try {
+      const selected = acc;
+      setError('');
 
-    // Static (offline) accounts have no live key gate — re-open them directly
-    // from their saved decrypted-db directory + (optional) stored key.
-    if (selected.static) {
-      if (!selected.dataDir) {
-        showError('无法打开', '该静态账号缺少数据库目录，请重新导入。');
+      const focusOpenWindow = shellBridge()?.accountInstances?.focus;
+      if (focusOpenWindow) {
+        try {
+          const focused = await focusOpenWindow({
+            uin: selected.uin,
+            ...(selected.configId ? { configId: selected.configId } : {}),
+          });
+          if (!alive.current) return;
+          if (focused) {
+            setBusy(false);
+            setStatus('');
+            return;
+          }
+        } catch {
+          // 唤出失败时不阻断后续正常打开流程，由实际打开给出准确错误。
+        }
+      }
+
+      // Static (offline) accounts have no live key gate — re-open them directly
+      // from their saved decrypted-db directory + (optional) stored key.
+      if (selected.static) {
+        if (!selected.dataDir) {
+          showError('无法打开', '该静态账号缺少数据库目录，请重新导入。');
+          return;
+        }
+        setBusy(true);
+        setStatus('正在打开本地数据库…');
+        try {
+          await client.bootstrap.openStaticAccount.mutate({
+            dirPath: selected.dataDir,
+            preview: {
+              uin: selected.uin,
+              displayName: selected.hasName ? selected.name : '',
+              avatarUrl: selected.avatarUrl ?? '',
+            },
+            ...(selected.dbKey ? { dbKey: selected.dbKey } : {}),
+            ...(selected.algos?.['nt_msg.db'] ? { algo: selected.algos['nt_msg.db'] } : {}),
+            ...(selected.mobile ? { mobile: true } : {}),
+          });
+          if (!alive.current) return;
+          await saveAutoEnterChoice(selected);
+          onEntered(selected.uin);
+        } catch (e) {
+          if (!alive.current) return;
+          setBusy(false);
+          setStatus('');
+          setError(errMsg(e));
+        }
+        return;
+      }
+
+      const k = candidate.trim();
+      if (!isCompleteKey(k)) {
+        if (recover) acquire(true);
+        else recoveryFailed('获取的密钥不完整，请手动填入数据库密钥。');
         return;
       }
       setBusy(true);
-      setStatus('正在打开本地数据库…');
+      setStatus('正在验证密钥…');
+      let keyValidated = false;
       try {
-        await client.bootstrap.openStaticAccount.mutate({
-          dirPath: selected.dataDir,
-          preview: {
-            uin: selected.uin,
-            displayName: selected.hasName ? selected.name : '',
-            avatarUrl: selected.avatarUrl ?? '',
-          },
-          ...(selected.dbKey ? { dbKey: selected.dbKey } : {}),
-          ...(selected.algos?.['nt_msg.db'] ? { algo: selected.algos['nt_msg.db'] } : {}),
-          ...(selected.mobile ? { mobile: true } : {}),
+        const test = await client.bootstrap.testDatabaseKey.mutate({ uin: selected.uin, dbKey: k });
+        if (!alive.current) return;
+        if (!test.success) {
+          setBusy(false);
+          setStatus('');
+          setError(test.error ?? '数据库密钥不正确，请重新获取密钥。');
+          if (recover) acquire(true);
+          else recoveryFailed(test.error ?? '获取的密钥无法打开数据库，请手动填入。');
+          return;
+        }
+        keyValidated = true;
+        await client.bootstrap.openAccount.mutate({
+          uin: selected.uin,
+          dbKey: k,
+          algo: test.algo,
+          ...(selected.hasName ? { displayName: selected.name } : {}),
+          ...(selected.avatarUrl ? { avatarUrl: selected.avatarUrl } : {}),
+          ...(selected.dataDir ? { dataDir: selected.dataDir } : {}),
+          ...(pskeyRef.current ? { pskey: pskeyRef.current } : {}),
         });
         if (!alive.current) return;
+
         await saveAutoEnterChoice(selected);
         onEntered(selected.uin);
+        setKeyDetails(false);
       } catch (e) {
         if (!alive.current) return;
         setBusy(false);
         setStatus('');
         setError(errMsg(e));
+        if (!keyValidated) {
+          if (recover) acquire(true);
+          else recoveryFailed(errMsg(e));
+        }
       }
-      return;
-    }
-
-    const k = candidate.trim();
-    if (!isCompleteKey(k)) {
-      if (recover) acquire(true);
-      else recoveryFailed('获取的密钥不完整，请手动填入数据库密钥。');
-      return;
-    }
-    setBusy(true);
-    setStatus('正在验证密钥…');
-    let keyValidated = false;
-    try {
-      const test = await client.bootstrap.testDatabaseKey.mutate({ uin: selected.uin, dbKey: k });
-      if (!alive.current) return;
-      if (!test.success) {
-        setBusy(false);
-        setStatus('');
-        setError(test.error ?? '数据库密钥不正确，请重新获取密钥。');
-        if (recover) acquire(true);
-        else recoveryFailed(test.error ?? '获取的密钥无法打开数据库，请手动填入。');
-        return;
-      }
-      keyValidated = true;
-      await client.bootstrap.openAccount.mutate({
-        uin: selected.uin,
-        dbKey: k,
-        algo: test.algo,
-        ...(selected.hasName ? { displayName: selected.name } : {}),
-        ...(selected.avatarUrl ? { avatarUrl: selected.avatarUrl } : {}),
-        ...(selected.dataDir ? { dataDir: selected.dataDir } : {}),
-        ...(pskeyRef.current ? { pskey: pskeyRef.current } : {}),
-      });
-      if (!alive.current) return;
-
-      await saveAutoEnterChoice(selected);
-      onEntered(selected.uin);
-      setKeyDetails(false);
-    } catch (e) {
-      if (!alive.current) return;
-      setBusy(false);
-      setStatus('');
-      setError(errMsg(e));
-      if (!keyValidated) {
-        if (recover) acquire(true);
-        else recoveryFailed(errMsg(e));
-      }
+    } finally {
+      enteringRef.current = false;
     }
   }
 
@@ -465,7 +490,17 @@ export function LoginPanel({
             </div>
           </div>
           <div className="weq-open-state">
-            {selected.static ? '本地备份已保存' : key ? '密钥已就绪' : '尚未获取密钥'}
+            {selected.openState === 'window'
+              ? '已在另一个窗口打开'
+              : selected.openState === 'window-other-source'
+                ? '此 QQ 号的其他数据源已在另一个窗口打开'
+                : selected.openState === 'instance'
+                  ? '已在另一个 WeQ 实例打开'
+                  : selected.static
+                    ? '本地备份已保存'
+                    : key
+                      ? '密钥已就绪'
+                      : '尚未获取密钥'}
           </div>
 
           {status && (
@@ -483,11 +518,11 @@ export function LoginPanel({
           <button
             type="button"
             className="weq-action-primary weq-open-primary"
-            onClick={selected.static ? () => void enter() : onAction}
+            onClick={onAction}
             disabled={working}
           >
             {busy ? <LoadingSpinner size={17} /> : <ArrowRight size={17} aria-hidden />}
-            {busy ? '正在处理…' : '打开账号'}
+            {busy ? '正在处理…' : selected.openState === 'window' ? '切换到该窗口' : '打开账号'}
           </button>
 
           {!selected.static && keyDetails && (

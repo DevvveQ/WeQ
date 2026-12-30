@@ -43,6 +43,7 @@ import {
   PRIVATE_ACCOUNT_HEADER,
   DesktopAccountRoutes,
   registerAccountWorker,
+  WINDOW_BUSY_FOR_OPEN_HERE,
   type RoutedAccount,
 } from '../src/main/desktop_services/accounts';
 import {
@@ -1348,5 +1349,130 @@ it('MCP 令牌限额先于全局上限，所有会话都在处理请求时返回
   } finally {
     await gateway.stop();
     worker.close();
+  }
+});
+
+it('Remote 或 MCP 打开账号时优先复用空闲选号窗，繁忙或并发时再开新窗', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'weq-routes-reuse-picker-'));
+  const accountsDir = join(root, 'config', 'accounts');
+  mkdirSync(accountsDir, { recursive: true });
+  for (const id of ['101', '202']) {
+    writeFileSync(
+      join(accountsDir, `${id}.json`),
+      JSON.stringify({ uin: id, configId: id, dbKey: 'fixture-key', lastLoginAt: Number(id) }),
+    );
+  }
+  const registry = new DesktopServiceRegistry(root);
+  const routes = new DesktopAccountRoutes(root, registry);
+  const core = {
+    entry: () => ({ handle: () => {}, attach: () => {}, close: () => {} }),
+  } as unknown as WebCore;
+
+  let pickerAccount: { configId: string; uin: string; session: object } | null = null;
+  let pickerBusy = false;
+  let rejectFirstOpenHere = false;
+  const openHereCalls: string[] = [];
+  const launchCalls: string[] = [];
+  const stops: Array<() => void> = [];
+
+  const launch = async (configId: string) => {
+    launchCalls.push(configId);
+    await registerDedicated(configId);
+  };
+  const registerDedicated = async (configId: string) => {
+    const session = {};
+    const runtime = new AccountRuntime();
+    const stop = await runtime.run(() =>
+      registerAccountWorker({
+        registry,
+        core,
+        assignedUin: configId,
+        currentAccount: () => ({ configId, uin: configId, session }),
+        watchClosing: () => () => {},
+        launch,
+        openHere: async () => {},
+        reveal: () => {},
+      }),
+    );
+    stops.push(stop);
+  };
+
+  try {
+    const pickerStop = await new AccountRuntime().run(() =>
+      registerAccountWorker({
+        registry,
+        core,
+        currentAccount: () => pickerAccount,
+        watchClosing: () => () => {},
+        isBusy: () => pickerBusy,
+        launch,
+        openHere: async (configId) => {
+          openHereCalls.push(configId);
+          if (rejectFirstOpenHere) {
+            rejectFirstOpenHere = false;
+            throw new Error(WINDOW_BUSY_FOR_OPEN_HERE);
+          }
+          pickerAccount = { configId, uin: configId, session: {} };
+        },
+        reveal: () => {},
+      }),
+    );
+    stops.push(pickerStop);
+
+    // 1. 选号窗空闲时直接原窗打开，不再弹第二个窗口
+    const first = await routes.open('101');
+    expect(first.account.configId).toBe('101');
+    expect(openHereCalls).toEqual(['101']);
+    expect(launchCalls).toEqual([]);
+
+    // 2. 重置回空闲但标记正在启动时，跳过选号窗改为新开窗口
+    pickerAccount = null;
+    pickerBusy = true;
+    const second = await routes.open('202');
+    expect(second.account.configId).toBe('202');
+    expect(openHereCalls).toEqual(['101']);
+    expect(launchCalls).toEqual(['202']);
+
+    // 3. 选号窗在 openHere 瞬间变忙时，优雅回退到新开窗口而不报错
+    pickerBusy = false;
+    rejectFirstOpenHere = true;
+    const fallback = await routes.open('101');
+    expect(fallback.account.configId).toBe('101');
+    expect(openHereCalls).toEqual(['101', '101']);
+    expect(launchCalls).toEqual(['202', '101']);
+
+    // 4. 专属窗口正处于同数据源启动中时等待其就绪，不误报冲突
+    let startingAccount: { configId: string; uin: string; session: object } | null = null;
+    let startingBusy = true;
+    writeFileSync(
+      join(accountsDir, '303.json'),
+      JSON.stringify({ uin: '303', configId: '303', dbKey: 'fixture-key', lastLoginAt: 303 }),
+    );
+    const startingStop = await new AccountRuntime().run(() =>
+      registerAccountWorker({
+        registry,
+        core,
+        assignedUin: '303',
+        startupConfigId: '303',
+        isBusy: () => startingBusy,
+        currentAccount: () => startingAccount,
+        watchClosing: () => () => {},
+        launch: async () => {},
+        openHere: async () => {},
+        reveal: () => {},
+      }),
+    );
+    stops.push(startingStop);
+    const waiting = routes.open('303');
+    setTimeout(() => {
+      startingAccount = { configId: '303', uin: '303', session: {} };
+      startingBusy = false;
+    }, 30);
+    const ready = await waiting;
+    expect(ready.account.configId).toBe('303');
+    expect(launchCalls).toEqual(['202', '101']);
+  } finally {
+    for (const stop of stops) stop();
+    rmSync(root, { force: true, recursive: true });
   }
 });

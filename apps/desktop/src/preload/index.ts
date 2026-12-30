@@ -79,6 +79,12 @@ const weqBridge = {
   accountInstances: {
     list: () => ipcRenderer.invoke('account-instances:list'),
     open: (configId) => ipcRenderer.invoke('account-instances:open', configId),
+    focus: (target) => ipcRenderer.invoke('account-instances:focus', target),
+    onChanged: (listener) => {
+      const handler = () => listener();
+      ipcRenderer.on('account-instances:changed', handler);
+      return () => ipcRenderer.removeListener('account-instances:changed', handler);
+    },
     newWindow: () => ipcRenderer.invoke('account-instances:new-window'),
   } satisfies AccountInstanceBridge,
   windowChrome: windowChromeBridge,

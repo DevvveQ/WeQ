@@ -176,22 +176,52 @@ export function accountPickerOwner(root: string, uin: string): string | undefine
 }
 
 export class AccountInstanceBusy extends Error {
-  constructor() {
-    super('此账号已在另一个 WeQ 实例打开。');
+  constructor(readonly scope: 'window' | 'instance' = 'instance') {
+    super(
+      scope === 'window' ? '此账号已在另一个 WeQ 窗口打开。' : '此账号已在另一个 WeQ 实例打开。',
+    );
   }
+}
+
+/** 仅当存在其他窗口且本窗是未打开账号的通用选号窗时，点关闭直接释放而不藏进托盘。 */
+export function shouldAllowUnopenedWindowClose(options: {
+  hasOtherWindow: boolean;
+  hasOpenAccount: boolean;
+  startupPending: boolean;
+  assignedUin?: string;
+}): boolean {
+  return (
+    options.hasOtherWindow &&
+    !options.hasOpenAccount &&
+    !options.startupPending &&
+    !options.assignedUin
+  );
+}
+
+export interface AccountInstancesOptions {
+  /** 判断目标 QQ 号是否正由当前进程中的其他窗口持有。 */
+  isHeldLocally?: (uin: string) => boolean;
+  /** 本窗口账号占用状态变化后通知宿主刷新托盘与选号页。 */
+  onChange?: () => void;
 }
 
 /** 普通窗口可逐次打开账号，独立窗口始终保留指定账号的所有权。 */
 export class AccountInstances implements AccountInstanceScope {
   private readonly locks = new Map<string, DatabaseSync>();
   private pending: Promise<unknown> = Promise.resolve();
+  private activeOperations = 0;
   private closing = false;
 
   constructor(
     private readonly root: string,
     private readonly assignedUin?: string,
     private readonly pickerId?: string,
+    private readonly options?: AccountInstancesOptions,
   ) {}
+
+  get busy(): boolean {
+    return this.activeOperations > 0;
+  }
 
   owns(uin: string): boolean {
     return this.locks.has(uin);
@@ -202,14 +232,18 @@ export class AccountInstances implements AccountInstanceScope {
   }
 
   dispose(): void {
+    const hadLocks = this.locks.size > 0;
     for (const lock of this.locks.values()) lock.close();
     this.locks.clear();
+    if (hadLocks) this.options?.onChange?.();
   }
 
   claim(uin: string): void {
     if (this.locks.has(uin)) return;
     const lock = lockAccount(this.root, uin);
-    if (!lock) throw new AccountInstanceBusy();
+    if (!lock) {
+      throw new AccountInstanceBusy(this.options?.isHeldLocally?.(uin) ? 'window' : 'instance');
+    }
     try {
       const ownerPath = pickerOwnerPath(this.root, uin);
       if (this.pickerId || existsSync(ownerPath))
@@ -219,6 +253,7 @@ export class AccountInstances implements AccountInstanceScope {
       throw error;
     }
     this.locks.set(uin, lock);
+    if (this.activeOperations === 0) this.options?.onChange?.();
   }
 
   run<T>(
@@ -226,22 +261,28 @@ export class AccountInstances implements AccountInstanceScope {
     operation: () => Promise<T>,
     opened: () => string | undefined,
   ): Promise<T> {
-    const result = this.pending.then(async () => {
-      if (uin && this.closing) throw new Error('账号窗口正在关闭。');
-      if (uin && this.assignedUin && uin !== this.assignedUin)
-        throw new Error('此窗口已绑定一个 QQ 账号，请在独立窗口打开其它账号。');
-      if (uin) this.claim(uin);
-      try {
-        return await operation();
-      } finally {
-        const active = opened();
-        for (const [owner, lock] of this.locks) {
-          if (owner === active || owner === this.assignedUin) continue;
-          lock.close();
-          this.locks.delete(owner);
+    this.activeOperations++;
+    const result = this.pending
+      .then(async () => {
+        if (uin && this.closing) throw new Error('账号窗口正在关闭。');
+        if (uin && this.assignedUin && uin !== this.assignedUin)
+          throw new Error('此窗口已绑定一个 QQ 账号，请在独立窗口打开其它账号。');
+        try {
+          if (uin) this.claim(uin);
+          return await operation();
+        } finally {
+          const active = opened();
+          for (const [owner, lock] of this.locks) {
+            if (owner === active || owner === this.assignedUin) continue;
+            lock.close();
+            this.locks.delete(owner);
+          }
+          this.options?.onChange?.();
         }
-      }
-    });
+      })
+      .finally(() => {
+        this.activeOperations--;
+      });
     this.pending = result.catch(() => undefined);
     return result;
   }
