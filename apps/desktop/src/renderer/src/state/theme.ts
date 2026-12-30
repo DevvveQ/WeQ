@@ -274,7 +274,11 @@ function canRunThemeRipple(): boolean {
 
 function runThemeRipple(commit: () => void) {
   const viewDocument = document as unknown as {
-    startViewTransition: (callback: () => void) => { finished: Promise<void> };
+    startViewTransition: (callback: () => void) => {
+      ready?: Promise<void>;
+      updateCallbackDone?: Promise<void>;
+      finished: Promise<void>;
+    };
   };
   const root = document.documentElement;
   const x = lastPointer?.x ?? window.innerWidth / 2;
@@ -293,6 +297,9 @@ function runThemeRipple(commit: () => void) {
   const seq = ++rippleSeq;
   try {
     const transition = viewDocument.startViewTransition(commit);
+    // Chromium 156 在连续切换主题抢占旧过渡时会分别 reject ready / updateCallbackDone / finished。
+    transition.ready?.catch(() => {});
+    transition.updateCallbackDone?.catch(() => {});
     transition.finished
       .catch(() => {})
       .then(() => {
