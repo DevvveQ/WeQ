@@ -7874,18 +7874,19 @@ export const accountRouter = router({
     .mutation(async ({ input }) => {
       const services = requireServices();
       const state = albumAccessState(services);
-      if (!state.qqOnline) throw new Error('需要先登录该账号的 QQ 客户端。');
+      if (!state.qqOnline) throw new OperationError('需要先登录该账号的 QQ 客户端。', 'expected');
       if (!state.attachEnabled) {
-        throw new Error(
+        throw new OperationError(
           '当前未启用 QQ 在线能力，无法开启在线转写，请在「QQ 能力档位」选择在线模式或完整模式后重试。',
+          'expected',
         );
       }
       const uin = services.accountConfig.getRecord()?.uin;
       if (!uin || (input?.uin && input.uin !== uin))
-        throw new Error('账号已切换，请重新开启在线转写。');
+        throw new OperationError('账号已切换，请重新开启在线转写。', 'expected');
       const checkAccount = () => {
         if (getAppContext().services !== services)
-          throw new Error('账号已切换，请重新开启在线转写。');
+          throw new OperationError('账号已切换，请重新开启在线转写。', 'expected');
       };
       return { ok: true, ...(await onlineTranscriber.arm(uin, checkAccount)) };
     }),
@@ -8100,15 +8101,17 @@ export const accountRouter = router({
       const record = services.accountConfig.getRecord();
       const offlineMode = !fullModeAllowed(ctx);
       if (offlineMode) {
-        throw new Error(
+        throw new OperationError(
           '当前未启用 QQ 在线能力，无法读取闪传变更记录，请在「QQ 能力档位」选择在线模式或完整模式后重试。',
+          'expected',
         );
       }
       if (!uin || !record?.qqOnline || !record.qqPid) {
-        throw new Error('QQ 未在线，无法读取闪传变更记录。');
+        throw new OperationError('QQ 未在线，无法读取闪传变更记录。', 'expected');
       }
       await ctx.bootstrap?.attachHook.ensure(record.qqPid, { uin, uid: record.uid ?? null });
-      if (requireServices() !== services) throw new Error('账号已切换，请重试。');
+      if (requireServices() !== services)
+        throw new OperationError('账号已切换，请重试。', 'expected');
       return services.flashTransfer.getChangeRecords(input.filesetId);
     }),
 
@@ -8370,7 +8373,7 @@ export const accountRouter = router({
     const services = requireServices();
     requireQqOnlineSession(services);
     const pid = services.accountConfig.getRecord()?.qqPid;
-    if (!pid) throw new Error('需要先登录该账号的 QQ 客户端。');
+    if (!pid) throw new OperationError('需要先登录该账号的 QQ 客户端。', 'expected');
     const target = await resolveRedBagTarget(services, input);
     return services.redbag.detail({ ...target, peerType: input.kind }, pid);
   }),
@@ -8388,7 +8391,7 @@ export const accountRouter = router({
     const services = requireServices();
     requireQqOnlineSession(services);
     const pid = services.accountConfig.getRecord()?.qqPid;
-    if (!pid) throw new Error('需要先登录该账号的 QQ 客户端。');
+    if (!pid) throw new OperationError('需要先登录该账号的 QQ 客户端。', 'expected');
     const target = await resolveRedBagTarget(services, input);
     return services.redbag.grab({ ...target, peerType: input.kind }, pid);
   }),
@@ -8450,7 +8453,7 @@ export const accountRouter = router({
     const services = requireServices();
     requireQqOnlineSession(services);
     const pid = services.accountConfig.getRecord()?.qqPid;
-    if (!pid) throw new Error('需要先登录该账号的 QQ 客户端。');
+    if (!pid) throw new OperationError('需要先登录该账号的 QQ 客户端。', 'expected');
     return services.redbag.passwords(pid);
   }),
 

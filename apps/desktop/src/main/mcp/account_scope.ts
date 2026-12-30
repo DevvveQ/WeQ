@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { OperationError } from '@weq/service';
 import { clearMcpSpillFiles } from './response_budget';
 
 export interface ToolExecutionOptions {
@@ -45,7 +46,7 @@ export function bindAccountTools(
 ): ToolRunner {
   const check = (): void => {
     if (closedAccounts.has(account) || currentAccount() !== account)
-      throw new Error('助手任务所属账号已关闭或切换。');
+      throw new OperationError('助手任务所属账号已关闭或切换。', 'expected');
   };
   return (name, args, options) =>
     withToolExecutionOptions(options ?? {}, () =>

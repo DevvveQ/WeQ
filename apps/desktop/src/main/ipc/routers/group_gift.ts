@@ -27,11 +27,12 @@ function requireServices(): AccountServices {
 function requireOnline(services = requireServices()): void {
   const record = services.accountConfig.getRecord();
   if (!(record?.qqOnline && record.qqPid)) {
-    throw new Error('群礼物需要先登录该账号的 QQ 客户端。');
+    throw new OperationError('群礼物需要先登录该账号的 QQ 客户端。', 'expected');
   }
   if (!fullModeAllowed(getAppContext())) {
-    throw new Error(
+    throw new OperationError(
       '当前未启用 QQ 在线能力，群礼物请在「QQ 能力档位」选择在线模式或完整模式后重试。',
+      'expected',
     );
   }
 }

@@ -231,7 +231,7 @@ function toolContext(): ReturnType<typeof getAppContext> {
 function services(): AccountServices {
   const svc = toolContext().services;
   if (!svc) {
-    throw new Error('当前没有已登录的账号，请先在 WeQ 里进入一个账号。');
+    throw new OperationError('当前没有已登录的账号，请先在 WeQ 里进入一个账号。', 'expected');
   }
   return svc;
 }
@@ -239,7 +239,8 @@ function services(): AccountServices {
 async function withMail<T>(run: (mail: AccountServices['mail']) => Promise<T>): Promise<T> {
   const account = services();
   const result = await run(account.mail);
-  if (toolContext().services !== account) throw new Error('账号或数据源已切换，请重新查询邮件。');
+  if (toolContext().services !== account)
+    throw new OperationError('账号或数据源已切换，请重新查询邮件。', 'expected');
   return result;
 }
 
@@ -273,8 +274,9 @@ function accountReadScope(online = false) {
   const check = () => {
     signal?.throwIfAborted();
     if (services() !== account || account.accountConfig.getRecord()?.configId !== configId)
-      throw new Error('账号或数据源已切换，请重新查询');
-    if (online && onlinePid() !== pid) throw new Error('QQ 运行时已改变，请重新查询');
+      throw new OperationError('账号或数据源已切换，请重新查询', 'expected');
+    if (online && onlinePid() !== pid)
+      throw new OperationError('QQ 运行时已改变，请重新查询', 'expected');
   };
   check();
   return { account, check };
@@ -301,11 +303,12 @@ function onlinePid(): number {
   const ctx = toolContext();
   const record = services().accountConfig.getRecord();
   if (!record?.qqOnline || !record.qqPid) {
-    throw new Error('需要先登录该账号的 QQ 客户端（本工具要走在线实例）。');
+    throw new OperationError('需要先登录该账号的 QQ 客户端（本工具要走在线实例）。', 'expected');
   }
   if (!fullModeAllowed(ctx)) {
-    throw new Error(
+    throw new OperationError(
       '当前未启用 QQ 在线能力，本工具不可用（可在「QQ 能力档位」切换为在线模式或完整模式）。',
+      'expected',
     );
   }
   return record.qqPid;
@@ -315,16 +318,21 @@ function onlinePid(): number {
 function webCredentialPid(): number {
   const ctx = toolContext();
   const record = services().accountConfig.getRecord();
-  if (!record?.qqOnline || !record.qqPid) throw new Error('需要先登录该账号的 QQ 客户端。');
+  if (!record?.qqOnline || !record.qqPid)
+    throw new OperationError('需要先登录该账号的 QQ 客户端。', 'expected');
   const mode = ctx.bootstrap?.userConfig.getSetting('qqCapabilityMode');
   const lowMode = mode === 'read-only' || mode === 'local';
   if (lowMode) {
     if (!ctx.bootstrap?.userConfig.getSetting('ptLoginCredentialsEnabled'))
-      throw new Error(
+      throw new OperationError(
         '请在「设置 → QQ → 能力档位」切换为在线模式，或开启「检测本地 pt_login 端口」。',
+        'expected',
       );
   } else if (!fullModeAllowed(ctx)) {
-    throw new Error('当前未启用 QQ 在线能力，请在「QQ 能力档位」选择在线模式或完整模式后重试。');
+    throw new OperationError(
+      '当前未启用 QQ 在线能力，请在「QQ 能力档位」选择在线模式或完整模式后重试。',
+      'expected',
+    );
   }
   return record.qqPid;
 }
@@ -332,7 +340,7 @@ function webCredentialPid(): number {
 /** 当前账号的 uin（字符串形式）。 */
 function currentUin(): string {
   const uin = toolContext().account?.context.uin;
-  if (!uin) throw new Error('当前没有已登录的账号。');
+  if (!uin) throw new OperationError('当前没有已登录的账号。', 'expected');
   return String(uin);
 }
 
@@ -5936,7 +5944,7 @@ export const AI_TOOLS: AiTool[] = [
             '在线接口只能识别聊天记录里的图片（要有图片的 fileToken）：请改用 kind/conv/msgId 定位，或把 engine 改成 local。',
           );
         }
-        if (blocker) throw new Error(blocker);
+        if (blocker) throw new OperationError(blocker, 'expected');
         legs.push('online');
       } else if (engine === 'local') {
         if (!local) {

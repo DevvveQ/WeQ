@@ -354,6 +354,7 @@ import {
   logRequest,
   getLogDir,
   logErrorContext,
+  OperationError,
   type AccountConfigMetadata,
   type DbWatchHandle,
   type NewMessages,
@@ -4754,12 +4755,14 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       const services = this.services;
       const record = services?.accountConfig.getRecord();
       if (!monitor || !record?.qqOnline || !record.qqPid)
-        throw new Error('需要先登录该账号的 QQ 客户端。');
-      if (!fullModeAllowed(this)) throw new Error('本次运行尚未启用 QQ 在线能力。');
+        throw new OperationError('需要先登录该账号的 QQ 客户端。', 'expected');
+      if (!fullModeAllowed(this))
+        throw new OperationError('本次运行尚未启用 QQ 在线能力。', 'expected');
       await monitor.ensureCredentialsReady(record.qqPid);
       if (state.accountMonitor !== monitor || this.services !== services)
-        throw new Error('账号已切换，请重新读取。');
-      if (!fullModeAllowed(this)) throw new Error('本次运行尚未启用 QQ 在线能力。');
+        throw new OperationError('账号已切换，请重新读取。', 'expected');
+      if (!fullModeAllowed(this))
+        throw new OperationError('本次运行尚未启用 QQ 在线能力。', 'expected');
     },
     flushPacketSequence(): void {
       state.accountMonitor?.flushPacketSequence();
