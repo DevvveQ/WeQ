@@ -343,7 +343,9 @@ describe('QQ 频道竖屏页面与更多页入口', () => {
       // 点击搜索结果「打开」直接进入对应子频道
       act(() => findButton(f.host, '打开')!.click());
       expect(workspace.dataset.portraitScreen).toBe('subchannel');
-      expect(f.host.querySelector('h1')?.textContent).toBe('摄影论坛');
+      expect(
+        f.host.querySelector('.weq-channel-portrait-layer.is-subchannel h1')?.textContent,
+      ).toBe('摄影论坛');
 
       // 退回一级后进入无子频道的「外设研究所」，自动展示动态且不渲染空子频道页签
       act(() => findButton(f.host, '返回频道')!.click());

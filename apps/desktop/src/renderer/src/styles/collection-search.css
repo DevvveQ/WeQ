@@ -18,7 +18,7 @@ html[data-theme='dark'] .weq-content-collection > .weq-collection-dialog {
   background: transparent;
 }
 
-.weq-collection-dialog > .weq-collection-head {
+.weq-collection-dialog .weq-collection-head {
   flex: none;
   flex-direction: row;
   flex-wrap: nowrap;
@@ -51,7 +51,7 @@ html[data-theme='dark'] .weq-content-collection > .weq-collection-dialog {
 }
 
 @media (max-width: 650px) {
-  .weq-collection-dialog > .weq-collection-head {
+  .weq-collection-dialog .weq-collection-head {
     flex-wrap: wrap;
   }
 
