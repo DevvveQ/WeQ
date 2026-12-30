@@ -79,12 +79,14 @@ describe('LocationShareMap 缩放与成员交互', () => {
       const captureSpy = vi.fn();
       mapEl.setPointerCapture = captureSpy;
 
-      // 即使传入小数 zoom，瓦片地址也必须使用整数 z=15
+      // 即使传入小数 zoom，瓦片地址也必须使用整数 z=15，并保持平滑缩放矩阵
       const tiles = [...host.querySelectorAll<HTMLImageElement>('.lbs-map-tile')];
       expect(tiles.length).toBeGreaterThan(0);
       for (const tile of tiles) {
         expect(tile.src).toContain('z=15&');
       }
+      const tileLayer = host.querySelector<HTMLElement>('.lbs-map-tiles')!;
+      expect(tileLayer.style.transform).toContain('scale(');
 
       const plusBtn = host.querySelector<HTMLButtonElement>('button[title="放大"]')!;
       const minusBtn = host.querySelector<HTMLButtonElement>('button[title="缩小"]')!;
@@ -95,6 +97,20 @@ describe('LocationShareMap 缩放与成员交互', () => {
       expect(captureSpy).not.toHaveBeenCalled();
       expect(onViewChange).toHaveBeenCalledWith(expect.objectContaining({ zoom: 16 }));
 
+      // 模拟宿主不更新 prop 的单测场景时，viewRef 已先同步为 16，再次点缩小应回落到 15；
+      // 同步回传 15.4 后再点缩小应落到 14。
+      act(() => {
+        root.render(
+          h(LocationShareMap, {
+            view: { lng: 116.397428, lat: 39.90923, zoom: 15.4 },
+            onViewChange: (next) => {
+              currentView = next;
+              onViewChange(next);
+            },
+            members: [],
+          }),
+        );
+      });
       act(() => {
         minusBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
         minusBtn.click();
@@ -107,24 +123,32 @@ describe('LocationShareMap 缩放与成员交互', () => {
     }
   });
 
-  it('双击空白地图放大一级；纯横向滚轮(deltaY=0)不触发缩放，纵向滚轮正常缩放', () => {
+  it('双击空白地图放大一级；纯横向滚轮(deltaY=0)不触发缩放，触控板捏合与滚轮连续无极缩放', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     stubResizeObserver(400, 260);
     const host = document.createElement('div');
     document.body.appendChild(host);
     const root = createRoot(host);
-    const onViewChange = vi.fn();
+    let currentView: MapView = { lng: 116.397428, lat: 39.90923, zoom: 15 };
+    const onViewChange = vi.fn((next: MapView) => {
+      currentView = next;
+    });
+    const renderMap = (pickEnabled = false) => {
+      root.render(
+        h(LocationShareMap, {
+          view: currentView,
+          onViewChange: (next) => {
+            onViewChange(next);
+            renderMap(pickEnabled);
+          },
+          members: [],
+          pickEnabled,
+        }),
+      );
+    };
 
     try {
-      act(() => {
-        root.render(
-          h(LocationShareMap, {
-            view: { lng: 116.397428, lat: 39.90923, zoom: 15 },
-            onViewChange,
-            members: [],
-          }),
-        );
-      });
+      act(() => renderMap(false));
       const mapEl = host.querySelector<HTMLDivElement>('.lbs-map')!;
       const horizEvent = new WheelEvent('wheel', {
         bubbles: true,
@@ -138,6 +162,30 @@ describe('LocationShareMap 缩放与成员交互', () => {
       expect(horizEvent.defaultPrevented).toBe(false);
       expect(onViewChange).not.toHaveBeenCalled();
 
+      // 触控板双指捏合（ctrlKey=true）小步连续输入：立即生效，无阈值积压与冷却吞事件
+      const makePinchWheel = (deltaY: number) => {
+        const ev = new WheelEvent('wheel', {
+          bubbles: true,
+          cancelable: true,
+          ctrlKey: true,
+          deltaY,
+        });
+        if (!ev.ctrlKey) {
+          Object.defineProperty(ev, 'ctrlKey', { value: true });
+        }
+        return ev;
+      };
+      const pinchWheel1 = makePinchWheel(-10);
+      const pinchWheel2 = makePinchWheel(-15);
+      act(() => {
+        mapEl.dispatchEvent(pinchWheel1);
+        mapEl.dispatchEvent(pinchWheel2);
+      });
+      expect(pinchWheel1.defaultPrevented).toBe(true);
+      expect(pinchWheel2.defaultPrevented).toBe(true);
+      expect(currentView.zoom).toBeCloseTo(15.25, 4);
+
+      // 普通纵向滚轮：连续缩放 0.5 级
       const vertEvent = new WheelEvent('wheel', {
         bubbles: true,
         cancelable: true,
@@ -147,34 +195,50 @@ describe('LocationShareMap 缩放与成员交互', () => {
         mapEl.dispatchEvent(vertEvent);
       });
       expect(vertEvent.defaultPrevented).toBe(true);
-      expect(onViewChange).toHaveBeenCalledTimes(1);
-      expect(onViewChange).toHaveBeenLastCalledWith(expect.objectContaining({ zoom: 16 }));
+      expect(currentView.zoom).toBeCloseTo(15.75, 4);
 
+      // Safari 触控板 gesturestart/gesturechange 同样连续无极缩放
+      const makeGesture = (type: string, scale: number) => {
+        const ev = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperties(ev, {
+          scale: { value: scale },
+          clientX: { value: 200 },
+          clientY: { value: 130 },
+        });
+        return ev;
+      };
+      const gStart = makeGesture('gesturestart', 1);
+      const gChange = makeGesture('gesturechange', 1.25);
+      const gEnd = makeGesture('gestureend', 1.25);
+      act(() => {
+        mapEl.dispatchEvent(gStart);
+        mapEl.dispatchEvent(gChange);
+        mapEl.dispatchEvent(gEnd);
+      });
+      expect(gStart.defaultPrevented).toBe(true);
+      expect(gChange.defaultPrevented).toBe(true);
+      expect(currentView.zoom).toBeCloseTo(15.75 + Math.log2(1.25), 4);
+
+      // 回到整数级后双击空白放大一级
+      currentView = { lng: 116.397428, lat: 39.90923, zoom: 15 };
+      act(() => renderMap(false));
+      const callsBeforeDbl = onViewChange.mock.calls.length;
       act(() => {
         mapEl.dispatchEvent(
           new MouseEvent('dblclick', { bubbles: true, clientX: 200, clientY: 130 }),
         );
       });
-      expect(onViewChange).toHaveBeenCalledTimes(2);
-      expect(onViewChange).toHaveBeenLastCalledWith(expect.objectContaining({ zoom: 16 }));
+      expect(onViewChange).toHaveBeenCalledTimes(callsBeforeDbl + 1);
+      expect(currentView.zoom).toBe(16);
 
       // 选点模式下双击不触发放大
-      act(() => {
-        root.render(
-          h(LocationShareMap, {
-            view: { lng: 116.397428, lat: 39.90923, zoom: 15 },
-            onViewChange,
-            members: [],
-            pickEnabled: true,
-          }),
-        );
-      });
+      act(() => renderMap(true));
       act(() => {
         mapEl.dispatchEvent(
           new MouseEvent('dblclick', { bubbles: true, clientX: 200, clientY: 130 }),
         );
       });
-      expect(onViewChange).toHaveBeenCalledTimes(2);
+      expect(onViewChange).toHaveBeenCalledTimes(callsBeforeDbl + 1);
     } finally {
       act(() => root.unmount());
       host.remove();
@@ -663,7 +727,7 @@ describe('位置共享消息入口识别与点击加入', () => {
     }
   });
 
-  it('LocationShareMap 支持双指捏合缩放且松手回落单指不误触发选点', () => {
+  it('LocationShareMap 双指连续捏合松手不回弹、跨级保留底图过渡，且松手回落单指不误触发选点', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     stubResizeObserver();
     const host = document.createElement('div');
@@ -722,42 +786,79 @@ describe('位置共享消息入口识别与点击加入', () => {
         mapEl.dispatchEvent(ev);
       };
 
-      // 双指落下：间距 100px
+      // 先让 z=15 初始瓦片加载完成，以便跨级时验证 underlay 垫底过渡
+      act(() => {
+        for (const img of host.querySelectorAll<HTMLImageElement>('.lbs-map-tile')) {
+          img.dispatchEvent(new Event('load'));
+        }
+      });
+
+      // 双指落下：间距 100px，外扩到 135px（非整数倍率 ~15.43）
       act(() => {
         dispatchPointer('pointerdown', 1, 150, 150);
         dispatchPointer('pointerdown', 2, 250, 150);
+        dispatchPointer('pointermove', 2, 285, 150);
       });
-      // 双指外扩到 220px：放大一级（zoom 15 -> 16）
-      act(() => {
-        dispatchPointer('pointermove', 1, 90, 150);
-        dispatchPointer('pointermove', 2, 310, 150);
-      });
-      expect(currentView.zoom).toBe(16);
+      const expectedMidZoom = 15 + Math.log2(1.35);
+      expect(currentView.zoom).toBeCloseTo(expectedMidZoom, 4);
 
-      // 先松开一指，剩下一指继续平移再松开：不误触发 onPick，且瓦片层恢复未缩放状态
-      const lngBeforeSinglePan = currentView.lng;
+      // 停在非整数级松手：必须稳定停留在 ~15.43，不能回弹回 15
       act(() => {
-        dispatchPointer('pointerup', 2, 310, 150);
-        dispatchPointer('pointermove', 1, 130, 150);
-        dispatchPointer('pointerup', 1, 130, 150);
+        dispatchPointer('pointerup', 2, 285, 150);
+        dispatchPointer('pointerup', 1, 150, 150);
       });
-      expect(currentView.lng).not.toBeCloseTo(lngBeforeSinglePan, 6);
+      expect(currentView.zoom).toBeCloseTo(expectedMidZoom, 4);
       expect(onPick).not.toHaveBeenCalled();
-      const tilesEl = host.querySelector<HTMLElement>('.lbs-map-tiles')!;
-      expect(tilesEl.style.transform).toBe('');
 
-      // 捏合中途 pointercancel 立即复原瓦片缩放
+      // 继续双指外扩跨越 15.65 迟滞阈值到 ~16.2：活跃层切到 z=16，旧层 z=15 作为 underlay 垫底
       act(() => {
         dispatchPointer('pointerdown', 3, 150, 150);
         dispatchPointer('pointerdown', 4, 250, 150);
-        dispatchPointer('pointermove', 4, 280, 150);
+        dispatchPointer('pointermove', 3, 115, 150);
+        dispatchPointer('pointermove', 4, 285, 150);
       });
-      expect(tilesEl.style.transform).toContain('scale(');
+      expect(currentView.zoom).toBeGreaterThan(16);
+      const activeLayer = host.querySelector<HTMLElement>('.lbs-map-tiles:not(.is-underlay)')!;
+      const underlayLayer = host.querySelector<HTMLElement>('.lbs-map-tiles.is-underlay');
+      expect(activeLayer.querySelector<HTMLImageElement>('.lbs-map-tile')?.src).toContain('z=16&');
+      expect(underlayLayer).not.toBeNull();
+      expect(underlayLayer?.querySelector<HTMLImageElement>('.lbs-map-tile')?.src).toContain(
+        'z=15&',
+      );
+
+      // 新层全部加载完成后自动撤掉 underlay
       act(() => {
-        dispatchPointer('pointercancel', 4, 280, 150);
-        dispatchPointer('pointercancel', 3, 150, 150);
+        for (const img of activeLayer.querySelectorAll<HTMLImageElement>('.lbs-map-tile')) {
+          img.dispatchEvent(new Event('load'));
+        }
       });
-      expect(tilesEl.style.transform).toBe('');
+      expect(host.querySelector('.lbs-map-tiles.is-underlay')).toBeNull();
+
+      // 先松开一指，剩下一指继续平移再松开：保持连续 zoom 不回弹、平移生效且不误触发 onPick
+      const zoomBeforeRelease = currentView.zoom;
+      const lngBeforeSinglePan = currentView.lng;
+      act(() => {
+        dispatchPointer('pointerup', 4, 285, 150);
+        dispatchPointer('pointermove', 3, 155, 150);
+        dispatchPointer('pointerup', 3, 155, 150);
+      });
+      expect(currentView.zoom).toBeCloseTo(zoomBeforeRelease, 5);
+      expect(currentView.lng).not.toBeCloseTo(lngBeforeSinglePan, 6);
+      expect(onPick).not.toHaveBeenCalled();
+
+      // 捏合中途 pointercancel 清理指针态，不破坏当前缩放且不误触发 onPick
+      act(() => {
+        dispatchPointer('pointerdown', 5, 150, 150);
+        dispatchPointer('pointerdown', 6, 250, 150);
+        dispatchPointer('pointermove', 6, 270, 150);
+      });
+      const zoomBeforeCancel = currentView.zoom;
+      act(() => {
+        dispatchPointer('pointercancel', 6, 270, 150);
+        dispatchPointer('pointercancel', 5, 150, 150);
+      });
+      expect(currentView.zoom).toBeCloseTo(zoomBeforeCancel, 5);
+      expect(onPick).not.toHaveBeenCalled();
     } finally {
       act(() => root.unmount());
       host.remove();
@@ -883,26 +984,41 @@ describe('位置共享消息入口识别与点击加入', () => {
         dispatchPointer('pointermove', 1, 50, 75);
         dispatchPointer('pointermove', 2, 270, 75);
       });
-      expect(host.querySelector<HTMLImageElement>('.ark-map-tile')?.src ?? '').toContain('z=16');
+      const activeLayer = host.querySelector<HTMLElement>('.ark-map-tiles:not(.is-underlay)')!;
+      expect(activeLayer.querySelector<HTMLImageElement>('.ark-map-tile')?.src ?? '').toContain(
+        'z=16&',
+      );
+      const transformBeforeRelease = activeLayer.style.transform;
+      expect(transformBeforeRelease).toContain('scale(');
 
+      // 松手后保留当前连续缩放倍率（不回弹），且不误触发落点
       act(() => {
         dispatchPointer('pointerup', 2, 270, 75);
         dispatchPointer('pointerup', 1, 50, 75);
       });
       expect(onPick).not.toHaveBeenCalled();
-      expect(host.querySelector<HTMLElement>('.ark-map-tiles')!.style.transform).toBe('');
+      expect(activeLayer.style.transform).toBe(transformBeforeRelease);
 
-      // 捏合中途切为 disabled=true：立刻复原瓦片缩放，重新启用后单指落点恢复正常
+      // 触控板捏合 wheel（ctrlKey=true）连续无极缩放立即生效
+      const trackpadPinch = new WheelEvent('wheel', {
+        bubbles: true,
+        cancelable: true,
+        ctrlKey: true,
+        deltaY: -15,
+      });
+      act(() => {
+        mapEl.dispatchEvent(trackpadPinch);
+      });
+      expect(trackpadPinch.defaultPrevented).toBe(true);
+      expect(activeLayer.style.transform).not.toBe(transformBeforeRelease);
+
+      // 捏合中途切为 disabled=true：清理手势指针，重新启用后单指落点恢复正常
       act(() => {
         dispatchPointer('pointerdown', 3, 120, 75);
         dispatchPointer('pointerdown', 4, 200, 75);
         dispatchPointer('pointermove', 4, 224, 75);
       });
-      expect(host.querySelector<HTMLElement>('.ark-map-tiles')!.style.transform).toContain(
-        'scale(',
-      );
       act(() => renderPicker(true));
-      expect(host.querySelector<HTMLElement>('.ark-map-tiles')!.style.transform).toBe('');
       act(() => renderPicker(false));
       act(() => {
         dispatchPointer('pointerdown', 5, 160, 75);
