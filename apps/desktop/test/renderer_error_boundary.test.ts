@@ -137,6 +137,37 @@ it.each(['render', 'effect'])('%s 异常保留恢复界面，不自动重载或�
   }
 });
 
+it('渲染异常兜底页支持复制脱敏诊断摘要与 Agent 指南链接', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const writeText = vi.fn(async (_text: string) => {});
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host, { onCaughtError: () => {} });
+  function BrokenView(): null {
+    throw new TypeError('boom token=secret-abc');
+  }
+  try {
+    act(() => root.render(h(RendererErrorBoundary, null, h(BrokenView))));
+    const copyButton = [...host.querySelectorAll<HTMLButtonElement>('button')].find((btn) =>
+      btn.textContent?.includes('复制诊断信息'),
+    )!;
+    expect(copyButton).toBeTruthy();
+    await act(async () => copyButton.click());
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const copied = writeText.mock.calls[0]?.[0] ?? '';
+    expect(copied).toContain('https://raw.githubusercontent.com/DevvveQ/WeQ/dev/AGENT_GUIDE.md');
+    expect(copied).toContain('TypeError: boom');
+    expect(copied).toContain('组件：BrokenView');
+    expect(copied).not.toContain('secret-abc');
+    expect(copyButton.textContent).toContain('已复制诊断信息');
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
 it('正常界面和事件处理不受影响', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');

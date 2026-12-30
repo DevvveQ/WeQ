@@ -193,7 +193,44 @@ it.each([false, true])('兼容旧反馈草稿：有实际修改=%s', (edited) =>
     page.dispose();
   }
 });
-it('反馈使用公共页标题/四个模块，保留编辑预览、hexdump 和三个提交入口但不自动提交', async () => {
+it('复制给 AI Agent 协助排查时带上指南链接与运行环境，未改动默认模板时不附空占位', async () => {
+  const writeText = vi.fn(async (_text: string) => {});
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  });
+  const page = mountFeedback();
+  try {
+    f.environment = '## WeQ 运行环境\n版本：2.8.15';
+    page.render();
+    const clickAgentCopy = async () =>
+      act(async () =>
+        [...page.host.querySelectorAll<HTMLButtonElement>('.weq-help-bug-actions button')]
+          .find((button) => button.textContent?.includes('Agent'))!
+          .click(),
+      );
+    await clickAgentCopy();
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const firstPayload = writeText.mock.calls[0]?.[0] ?? '';
+    expect(firstPayload).toContain(
+      'https://raw.githubusercontent.com/DevvveQ/WeQ/dev/AGENT_GUIDE.md',
+    );
+    expect(firstPayload).toContain('版本：2.8.15');
+    expect(firstPayload).not.toContain('## 错误的功能描述');
+
+    inputValue(page.title(), '导出大群 HTML 超时');
+    inputValue(page.body(), '复现：导出 10 万条消息时卡死');
+    await clickAgentCopy();
+    const secondPayload = writeText.mock.calls[1]?.[0] ?? '';
+    expect(secondPayload).toContain('## 标题\n导出大群 HTML 超时');
+    expect(secondPayload).toContain('## 反馈内容\n复现：导出 10 万条消息时卡死');
+    expect(secondPayload).toContain('版本：2.8.15');
+  } finally {
+    page.dispose();
+  }
+});
+
+it('反馈使用公共页标题/四个模块，保留编辑预览、hexdump 和四个提交入口但不自动提交', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   document.body.append(host);
@@ -204,7 +241,7 @@ it('反馈使用公共页标题/四个模块，保留编辑预览、hexdump 和�
     render();
     expect(host.querySelector('.weq-set-title')?.textContent).toBe(SETTINGS_PAGE_LABELS.feedback);
     expect(host.querySelectorAll('.weq-set-card')).toHaveLength(4);
-    expect(host.querySelectorAll('.weq-help-bug-actions button')).toHaveLength(3);
+    expect(host.querySelectorAll('.weq-help-bug-actions button')).toHaveLength(4);
     expect(host.querySelector('[aria-label="选择当前账号的数据库"]')).not.toBeNull();
     const textarea = host.querySelector<HTMLTextAreaElement>('[aria-label="反馈正文 Markdown"]')!;
     expect(textarea.value).toContain('## 预期的功能描述');

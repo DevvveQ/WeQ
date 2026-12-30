@@ -5,10 +5,11 @@
  * hexdump 工具（前 200 字节 + 复制）、标题 + Markdown 正文（编辑/预览，GitHub
  * 式模板：清单 + 错误描述 + 预期描述）。提交时附带实际运行环境。
  *
- * 底部三个出口：
- *   1. 打开 GitHub issue 页面（带标题与正文预填）
- *   2. 用本地 gh 直接创建 issue（正文末尾自动附上两份最新日志）
- *   3. 打开 WeQ 交流群或显示加群方式
+ * 底部四个出口：
+ *   1. 复制给 AI Agent 协助排查（带上 AGENT_GUIDE.md、草稿、运行环境与 hexdump）
+ *   2. 打开 GitHub issue 页面（带标题与正文预填）
+ *   3. 用本地 gh 直接创建 issue（正文末尾自动附上两份最新日志）
+ *   4. 打开 WeQ 交流群或显示加群方式
  */
 
 import { useContext, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
@@ -17,6 +18,7 @@ import { usePageDraftConfirmation, usePageState } from '../PageSnapshots.shared'
 import { pageValue } from '../../lib/pageSnapshots';
 import {
   AlertTriangle,
+  Bot,
   Check,
   Copy,
   Database,
@@ -49,12 +51,13 @@ import { BeforeLoginSettingsContext, OPEN_ACCOUNT_SETTINGS_HINT } from './contro
 import '../../styles/help-markdown.css';
 import { SegmentedControl } from '../SegmentedControl';
 import { ProjectGroupFeedback, type ProjectGroupFeedbackProps } from './ProjectGroupFeedback';
+import { buildAgentFeedbackPrompt } from '../../lib/agentFeedbackPrompt';
 
 const REMARK_PLUGINS = [remarkGfm];
 const PLUGINS = { code: shikiCodeHighlighter };
 const DEFAULT_CHECKS = { isBug: true, knowCause: false, willingPr: false };
 const DEFAULT_TEMPLATE = [
-  '- [x] 我反馈的是一个 bug（feature 意见请删除本模板，前往 issue 或 QQ 群交流）',
+  '- [x] 我反馈的是一个 bug（功能建议也可以直接说明场景与想法）',
   '- [ ] 我知道错误的原因',
   '- [ ] 我愿意 PR 修复',
   '',
@@ -86,7 +89,7 @@ const CHECKBOX_MARKS: ReadonlyArray<{
   {
     key: 'isBug',
     label: '我反馈的是一个 bug',
-    hint: 'feature 意见请删除本模板，前往 issue 或 QQ 群交流',
+    hint: '功能建议也可以直接说明场景与想法',
   },
   { key: 'knowCause', label: '我知道错误的原因', hint: '' },
   { key: 'willingPr', label: '我愿意 PR 修复', hint: '' },
@@ -128,6 +131,7 @@ export function BugReportPanel({
   const activity = useRef(active);
   activity.current = active;
   const copyTimer = useRef<number | null>(null);
+  const agentCopyTimer = useRef<number | null>(null);
   const pushToast = useToast((s) => s.push);
   const showError = useDialog((s) => s.showError);
   const confirm = useDialog((s) => s.confirm);
@@ -175,10 +179,15 @@ export function BugReportPanel({
   const [hexdump, setHexdump] = useState<HexdumpView | null>(null);
   const [hexBusy, setHexBusy] = useState(false);
   const [copiedHex, setCopiedHex] = useState(false);
+  const [copiedAgent, setCopiedAgent] = useState(false);
   useEffect(() => {
-    if (!active) setCopiedHex(false);
+    if (!active) {
+      setCopiedHex(false);
+      setCopiedAgent(false);
+    }
     return () => {
       if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+      if (agentCopyTimer.current !== null) window.clearTimeout(agentCopyTimer.current);
     };
   }, [active]);
   const [submitting, setSubmitting] = useState(false);
@@ -261,6 +270,33 @@ export function BugReportPanel({
     if (!t) return { ok: false, title: t, body: b, error: '请先填写标题' };
     if (!b) return { ok: false, title: t, body: b, error: '请先填写反馈内容' };
     return { ok: true, title: t, body: b };
+  };
+
+  const copyForAgent = async (): Promise<void> => {
+    const prompt = buildAgentFeedbackPrompt({
+      title,
+      body,
+      defaultTemplate: templateBody ?? DEFAULT_TEMPLATE,
+      environment: environment.data,
+      hexdump,
+    });
+    try {
+      await navigator.clipboard.writeText(prompt);
+      if (!activity.current) return;
+      setCopiedAgent(true);
+      pushToast({
+        tone: 'success',
+        title: '已复制给 AI Agent 的排查上下文',
+        detail: '直接粘贴到 Claude Code、Codex 或 Cursor 等编码 Agent 即可开始排查。',
+      });
+      if (agentCopyTimer.current !== null) window.clearTimeout(agentCopyTimer.current);
+      agentCopyTimer.current = window.setTimeout(() => {
+        setCopiedAgent(false);
+        agentCopyTimer.current = null;
+      }, 1500);
+    } catch (e) {
+      showError('复制失败', errMsg(e));
+    }
   };
 
   /** 出口 1：打开 GitHub issue 页面（有标题/正文则预填，不强制填写）。 */
@@ -536,9 +572,18 @@ export function BugReportPanel({
         </div>
       </Card>
 
-      {/* 三个出口 */}
+      {/* 四个出口 */}
       <Card title="提交方式" icon={<Send size={15} strokeWidth={1.8} />}>
         <div className="weq-help-bug-actions">
+          <button type="button" className="weq-help-bug-action" onClick={() => void copyForAgent()}>
+            <span className="weq-help-bug-action-ico is-agent">
+              {copiedAgent ? <Check size={16} aria-hidden /> : <Bot size={16} aria-hidden />}
+            </span>
+            <span>
+              <strong>{copiedAgent ? '已复制排查上下文' : '复制给 AI Agent 协助排查'}</strong>
+              <small>带上 Agent 指南、当前草稿与运行环境，直接粘贴到 Claude Code / Codex</small>
+            </span>
+          </button>
           <button
             type="button"
             className="weq-help-bug-action"
