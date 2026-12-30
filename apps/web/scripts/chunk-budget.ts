@@ -1,8 +1,9 @@
 import { stripVTControlCharacters } from 'node:util';
 import type { Logger, Plugin, ResolvedConfig, Rolldown } from 'vite';
 
-const LANGUAGE_MODULE = /\/node_modules\/@shikijs\/langs\//;
-const GRAMMAR_MODULE = /\/node_modules\/@shikijs\/langs\/dist\/(cpp|cpp-macro|emacs-lisp)\.mjs$/;
+const LANGUAGE_MODULE = /\/node_modules\/(?:@shikijs\/langs|shiki\/dist\/langs)\//;
+const GRAMMAR_MODULE =
+  /\/node_modules\/(?:@shikijs\/langs|shiki\/dist\/langs)\/(?:dist\/)?(cpp|cpp-macro|glsl|emacs-lisp)\.mjs$/;
 
 // 仅这两份已知按需语法使用独立预算；业务脚本仍遵循 Vite 的默认阈值。
 const GRAMMAR_BUDGETS = { cpp: 850_000, 'emacs-lisp': 900_000 };
@@ -85,7 +86,8 @@ export function webChunkBudget() {
           const ids = Object.keys(chunk.modules);
           const grammars = ids.map((id) => GRAMMAR_MODULE.exec(id.replaceAll('\\', '/'))?.[1]);
           const family =
-            grammars.length && grammars.every((name) => name === 'cpp' || name === 'cpp-macro')
+            grammars.length &&
+            grammars.every((name) => name === 'cpp' || name === 'cpp-macro' || name === 'glsl')
               ? 'cpp'
               : grammars.length && grammars.every((name) => name === 'emacs-lisp')
                 ? 'emacs-lisp'

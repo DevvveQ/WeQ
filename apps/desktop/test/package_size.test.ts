@@ -30,11 +30,13 @@ import { releaseDesktopManifest } from '../../../scripts/prepare-electron-builde
 const desktop = resolve(__dirname, '..');
 const manifest = JSON.parse(readFileSync(join(desktop, 'package.json'), 'utf8'));
 const rendererOnly = [
+  '@phosphor-icons/react',
   '@tanstack/react-query',
   '@trpc/react-query',
   'd3',
   'dompurify',
   'lottie-web',
+  'react',
   'react-dom',
   'react-icons',
   'remark-gfm',
@@ -61,6 +63,8 @@ const { load } = appBuilderRequire('js-yaml') as { load: (source: string) => unk
 type BuildFiles = { files?: (string | { filter: string[] })[] };
 type Config = BuildFiles &
   Record<'mac' | 'win' | 'linux', BuildFiles> & {
+    compression?: string;
+    dmg?: { format?: string };
     electronLanguages: string[];
     asarUnpack: string[];
     extraResources: { from: string; to: string }[];
@@ -102,9 +106,16 @@ describe('桌面发行包瘦身', () => {
       ),
     ).toBe(false);
   });
-  it('仅保留中英文，macOS 使用实际的 lproj 名称', () => {
+  it('仅保留中英文，macOS 使用实际的 lproj 名称，且启用高压缩与 ULFO DMG', () => {
     expect(config.electronLanguages).toEqual(['en-US', 'en-GB', 'zh-CN', 'zh-TW']);
     expect(rawConfig.mac).toHaveProperty('electronLanguages', ['en', 'en_GB', 'zh_CN', 'zh_TW']);
+    expect(rawConfig.compression).toBe('maximum');
+    expect(rawConfig.dmg?.format).toBe('ULFO');
+  });
+
+  it('助手封面字体保持简体子集精简体积', () => {
+    const coverFont = join(desktop, '../../resources/assistant/fonts/cover.otf');
+    expect(statSync(coverFont).size).toBeLessThan(4 * 1024 * 1024);
   });
   it('转写引擎不再解包或内置，改由增强包准备', () => {
     const unpack = getFileMatchers(config, 'asarUnpack', '/fixture/package', {
@@ -163,7 +174,8 @@ describe('桌面发行包瘦身', () => {
       'electron-trpc',
       '@trpc/client',
       '@trpc/server',
-      'react',
+      'quickjs-emscripten-core',
+      '@jitl/quickjs-wasmfile-release-sync',
       'exceljs',
       'sharp',
       '@resvg/resvg-js',
@@ -171,6 +183,8 @@ describe('桌面发行包瘦身', () => {
     ]) {
       expect(manifest.dependencies, name).toHaveProperty(name);
     }
+    expect(manifest.dependencies).not.toHaveProperty('quickjs-emscripten');
+    expect(manifest.devDependencies).not.toHaveProperty('quickjs-emscripten');
     for (const name of [
       'onnxruntime-node',
       'onnxruntime-common',
@@ -273,6 +287,18 @@ describe('桌面发行包瘦身', () => {
         expect(includes('node_modules/exceljs/excel.js')).toBe(true);
         expect(includes('node_modules/exceljs/LICENSE')).toBe(true);
         expect(includes('node_modules/exceljs/lib/doc/workbook.js.map')).toBe(false);
+        expect(includes('node_modules/bare-url/prebuilds/win32-x64/bare-url.bare')).toBe(false);
+        expect(
+          includes(
+            'node_modules/.pnpm/bare-fs@4.10.0/node_modules/bare-fs/prebuilds/darwin-arm64/bare-fs.bare',
+          ),
+        ).toBe(false);
+        expect(includes('node_modules/zxing-wasm/dist/full/zxing_full.wasm')).toBe(false);
+        expect(includes('node_modules/zxing-wasm/dist/writer/zxing_writer.wasm')).toBe(false);
+        expect(includes('node_modules/zxing-wasm/dist/iife/reader/index.js')).toBe(false);
+        expect(includes('node_modules/zxing-wasm/dist/miniprogram/index.js')).toBe(false);
+        expect(includes('node_modules/zxing-wasm/dist/reader/zxing_reader.wasm')).toBe(true);
+        expect(includes('node_modules/zxing-wasm/dist/cjs/reader/index.js')).toBe(true);
         expect(includes('node_modules/sharp/lib/index.js')).toBe(true);
         for (const name of [
           'onnxruntime-node',

@@ -27,14 +27,26 @@ function packagedModule(resolver, name) {
   return file;
 }
 
-for (const name of ['react-icons', 'mermaid', 'shiki', 'lottie-web', 'react-dom', 'streamdown']) {
-  assert.equal(existsSync(join(asar, 'node_modules', name)), false, `不应携带前端原始包 ${name}`);
+for (const name of [
+  '@phosphor-icons/react',
+  'react',
+  'react-icons',
+  'mermaid',
+  'shiki',
+  'lottie-web',
+  'react-dom',
+  'streamdown',
+  'quickjs-emscripten',
+]) {
+  assert.equal(existsSync(join(asar, 'node_modules', name)), false, `不应携带冗余包 ${name}`);
 }
 assert.ok(existsSync(join(asar, 'out/renderer/index.html')));
 assert.ok(readdirSync(join(asar, 'out/renderer/assets')).length > 0);
 assert.equal(existsSync(join(asar, 'out/types-node')), false);
 assert.equal(existsSync(join(asar, 'out/types-web')), false);
 assert.equal(existsSync(join(asar, 'node_modules/exceljs/dist')), false);
+assert.equal(existsSync(join(asar, 'node_modules/zxing-wasm/dist/full')), false);
+assert.equal(existsSync(join(asar, 'node_modules/zxing-wasm/dist/writer')), false);
 assert.equal(
   existsSync(join(asar, 'node_modules/satori')),
   false,
@@ -53,10 +65,32 @@ for (const name of [
   '@trpc/server',
   '@trpc/client',
   '@modelcontextprotocol/sdk/server/mcp.js',
+  'quickjs-emscripten-core',
+  '@jitl/quickjs-wasmfile-release-sync',
+  'zxing-wasm/reader',
+  'zxing-wasm/reader/zxing_reader.wasm',
   'ws',
 ]) {
   packagedModule(require, name);
 }
+
+const { newQuickJSWASMModuleFromVariant } = require('quickjs-emscripten-core');
+const quickjsVariant = require('@jitl/quickjs-wasmfile-release-sync');
+const quickjs = await newQuickJSWASMModuleFromVariant(quickjsVariant.default ?? quickjsVariant);
+const quickjsContext = quickjs.newContext();
+try {
+  const evaluated = quickjsContext.evalCode('1 + 2');
+  try {
+    assert.equal(evaluated.error, undefined);
+    assert.equal(quickjsContext.dump(evaluated.value), 3);
+  } finally {
+    evaluated.error?.dispose();
+    evaluated.value?.dispose();
+  }
+} finally {
+  quickjsContext.dispose();
+}
+console.log('PASS QuickJS WASM 沙箱精简变体校验');
 
 const ExcelJS = require('exceljs');
 const workbook = new ExcelJS.Workbook();
