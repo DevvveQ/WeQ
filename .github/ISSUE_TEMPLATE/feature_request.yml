@@ -1,0 +1,35 @@
+name: 功能建议与优化
+description: 提出新功能想法、体验改进或性能优化建议
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎提出改进建议！如果准备动手实现较大功能，建议先在这里商定方向，再向 `dev` 提交 PR。
+
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 使用场景与问题
+      description: 你在什么场景下遇到不便？希望解决什么问题？
+      placeholder: 例如：大群导出某类消息时缺少…… / 某页面在数据量大时响应偏慢……
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的效果或思路
+      description: 你希望 WeQ 怎么表现？如果有参考方案或设计想法也欢迎一起贴上
+      placeholder: 描述期望的交互或实现思路……
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: pr-willingness
+    attributes:
+      label: 参与意向（选填）
+      options:
+        - label: 方向确认后，我愿意（或用 Coding Agent 协助）提交 PR 实现
+          required: false

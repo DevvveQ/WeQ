@@ -13,7 +13,7 @@
 | `native` | nt_helper 产物的固定版本清单 |
 | `docs` | WeqDocs 子模块和 VitePress 文档站 |
 
-- 使用 [`package.json`](./package.json) 指定的 Node 和 pnpm 版本。`pnpm dev` 准备依赖、native 和必要构建，来源配置见[开发启动](./docs/develop/dev-startup.md)。
+- 使用 [`package.json`](./package.json) 指定的 Node 和 pnpm 版本。`pnpm dev` 默认读取 `weq.dev.json` 指向本地 `../nt_helper`（供拥有原生源码的维护者使用，见[开发启动](./docs/develop/dev-startup.md)）；外部贡献者无 `nt_helper` 源码时无需运行 `pnpm dev`，直接通过离线单测与 `pnpm ci:fast` 开发验证，详见 [AGENT_GUIDE.md](./AGENT_GUIDE.md)。
 - 先搜现有实现。共用能力优先复用 `packages/service`、`packages/db` 和 `packages/codec` 的接口、类型和工具。协议改动在 WeqBot 实施，再更新子模块指针。
 - QQ 能力优先复用 [nt_helper 接口](./docs/develop/nt-helper-interface.md)。表结构查[数据库文档](./docs/database/index.md)，加解密查[原理文档](./docs/develop/principles/index.md)。
 - 跨包重构、新增依赖或协议改动先明确影响范围。新增依赖用 `pnpm add` 更新锁文件。产品决策会实质改变结果、需求本身无法判断时，先确认具体选择。

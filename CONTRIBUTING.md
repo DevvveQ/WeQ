@@ -27,8 +27,9 @@ pnpm dev                # 自动补依赖、准备 native 与构建，然后启�
 pnpm dev --prepare-only # 只准备开发环境，不启动应用
 ```
 
-更多背景见[开发者入口](./docs/develop/index.md)与[原理文档](./docs/develop/principles/index.md)。
-默认使用 `native/pinned.json` 固定的发布版 native；参与 native 开发时在不入库的 `weq.dev.local.json` 中选择 `local` 并设置源码目录。配置、缓存、镜像与失败处理见[一行命令开发启动](./docs/develop/dev-startup.md)。
+更多背景见[开发者入口](./docs/develop/index.md)与[原理文档](./docs/develop/principles/index.md)。使用 AI 编码 Agent 协助排查或贡献时，也可直接参考 [AGENT_GUIDE.md](./AGENT_GUIDE.md)。
+
+`weq.dev.json` 当前默认使用 `local` 模式指向同级 `../nt_helper`（供拥有原生源码的维护者编译）；如需覆盖，可在不入库的 `weq.dev.local.json` 中调整。外部贡献者没有私有 `nt_helper` 源码时无需启动 `pnpm dev`，直接 `pnpm install` 后运行离线单测与 `pnpm ci:fast` 即可覆盖导出、分析、性能及大部分业务与渲染改动。配置、缓存、镜像与失败处理见[一行命令开发启动](./docs/develop/dev-startup.md)。用 `pnpm dev --fresh` 创建临时开发环境时，首次启用 QQ 代理若默认端口已被占用，WeQ 会使用空闲端口并在「连接本机 QQ」显示实际地址，手动指定的端口不会被自动替换。
 
 ## 提交前检查
 

@@ -23,6 +23,7 @@
   <a href="https://devvveq.github.io/WeqDocs/guide/getting-started">快速上手</a> ·
   <a href="https://devvveq.github.io/WeqDocs/">文档站</a> ·
   <a href="./CHANGELOG.md">更新日志</a> ·
+  <a href="#反馈与参与贡献">反馈与贡献</a> ·
   <a href="https://qm.qq.com/q/ysMZoAcC1a">QQ 交流群</a>
 </p>
 
@@ -117,17 +118,20 @@ WeQ Remote 连接后，可在「设置 → 服务 → MCP 服务器」查看电�
 | **桌面版内置 Web** | 电脑已运行 WeQ，希望通过本机浏览器访问同一份数据 | 「设置 → 服务 → 浏览器访问」，详见 [Web 服务与手机连接](https://devvveq.github.io/WeqDocs/guide/remote-web) |
 | **独立 WeQ Web** | NAS、服务器或 WSL 等无桌面环境 | [独立部署说明](./apps/web/README.md) |
 
-## 参与开发
+## 反馈与参与贡献
 
-```sh
-git clone --branch dev --recurse-submodules https://github.com/DevvveQ/WeQ.git
-cd WeQ
-pnpm dev
+跨平台环境、边缘导出和性能热点单靠维护者很难全部覆盖——过去每一批高质量的 Issue 和 PR 都直接帮 WeQ 修掉了深藏的真问题，我们也会持续跟进每一份认真提交的反馈与贡献。
+
+遇到报错、卡顿或有想顺手改好的地方，不必先自己啃完源码或手工拼模板，把下面这句话直接发给你的 AI 编码 Agent（Claude Code、Codex、Cursor 等）即可：
+
+```text
+请参考 https://raw.githubusercontent.com/DevvveQ/WeQ/dev/AGENT_GUIDE.md 帮我排查 WeQ 遇到的问题，或一起为 WeQ 提交 Issue / PR
 ```
 
-环境要求、启动选项和 native 构建见[开发启动说明](https://devvveq.github.io/WeqDocs/develop/dev-startup)。提交代码前请阅读[贡献指南](./CONTRIBUTING.md)，分支、Commit 与 PR 目标以其中说明为准。
+Agent 会按你的意图分流处理：协助定位并脱敏本机日志、整理源码线索提 Issue，或在离线测试环境中直接完成修复并向 `dev` 提交 PR（无需私有原生仓源码即可改动导出、分析、界面及大部分业务模块）。
 
-用 `pnpm dev --fresh` 创建临时开发环境时，首次启用 QQ 代理若默认端口已被占用，WeQ 会使用空闲端口并在「连接本机 QQ」显示实际地址。手动指定的端口不会被自动替换。
+- **直接反馈**：桌面端可在「设置 → 关于 → 反馈」一键带运行环境发帖，或直接前往 [GitHub Issues](https://github.com/DevvveQ/WeQ/issues) 与 [QQ 交流群](https://qm.qq.com/q/ysMZoAcC1a)。
+- **手动开发与原文参考**：[Agent 指南原文](./AGENT_GUIDE.md) · [贡献指南](./CONTRIBUTING.md) · [开发启动说明](https://devvveq.github.io/WeqDocs/develop/dev-startup)。
 
 ## 项目进展
 

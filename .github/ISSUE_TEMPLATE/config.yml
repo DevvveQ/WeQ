@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 用 AI 编码 Agent 协助排查或提 PR
+    url: https://github.com/DevvveQ/WeQ/blob/dev/AGENT_GUIDE.md
+    about: 让 Claude Code / Codex / Cursor 等自动帮你脱敏日志、定位原因，或在离线测试环境中完成修复并提 PR
+  - name: WeQ 文档站（快速上手与常见问题）
+    url: https://devvveq.github.io/WeqDocs/
+    about: 首次安装、macOS 放行、支持的 QQ 版本与各模块使用说明
+  - name: QQ 交流群
+    url: https://qm.qq.com/q/ysMZoAcC1a
+    about: 日常使用交流与版本测试反馈
