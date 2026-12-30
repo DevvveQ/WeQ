@@ -216,8 +216,9 @@ export class DbWatchService {
   private unmountEntry(entry: WatchEntry): void {
     if (!this.entries.delete(entry)) return;
     if (![...this.entries].some((other) => other.dir === entry.dir)) {
-      this.watchers.get(entry.dir)?.close();
+      const watcher = this.watchers.get(entry.dir);
       this.watchers.delete(entry.dir);
+      watcher?.close();
     }
     try {
       // hook 的补齐／重试独立于文件轮询，卸载时必须一并停止。
