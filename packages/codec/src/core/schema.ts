@@ -21,7 +21,6 @@ import {
   LongType,
   MessageType,
   type PartialMessage,
-  reflectionLongConvert,
   RepeatType,
   ScalarType,
   UnknownFieldHandler,
@@ -232,6 +231,20 @@ function expectedScalarWire(t: ScalarType): WireType {
   }
 }
 
+function convertLong(
+  long: { toBigInt(): bigint; toNumber(): number; toString(): string },
+  type?: LongType,
+): bigint | number | string {
+  switch (type) {
+    case LongType.BIGINT:
+      return long.toBigInt();
+    case LongType.NUMBER:
+      return long.toNumber();
+    default:
+      return long.toString();
+  }
+}
+
 function readStrictScalar(reader: BinaryReader, type: ScalarType, longType?: LongType): unknown {
   switch (type) {
     case ScalarType.INT32:
@@ -245,11 +258,11 @@ function readStrictScalar(reader: BinaryReader, type: ScalarType, longType?: Lon
     case ScalarType.FLOAT:
       return reader.float();
     case ScalarType.INT64:
-      return reflectionLongConvert(reader.int64(), longType);
+      return convertLong(reader.int64(), longType);
     case ScalarType.UINT64:
-      return reflectionLongConvert(reader.uint64(), longType);
+      return convertLong(reader.uint64(), longType);
     case ScalarType.FIXED64:
-      return reflectionLongConvert(reader.fixed64(), longType);
+      return convertLong(reader.fixed64(), longType);
     case ScalarType.BYTES:
       return reader.bytes();
     case ScalarType.FIXED32:
@@ -257,11 +270,11 @@ function readStrictScalar(reader: BinaryReader, type: ScalarType, longType?: Lon
     case ScalarType.SFIXED32:
       return reader.sfixed32();
     case ScalarType.SFIXED64:
-      return reflectionLongConvert(reader.sfixed64(), longType);
+      return convertLong(reader.sfixed64(), longType);
     case ScalarType.SINT32:
       return reader.sint32();
     case ScalarType.SINT64:
-      return reflectionLongConvert(reader.sint64(), longType);
+      return convertLong(reader.sint64(), longType);
     case ScalarType.UINT32:
       return reader.uint32();
     default:
