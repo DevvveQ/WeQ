@@ -1669,7 +1669,6 @@ html[data-theme='dark'] .chat-pane > .lbs-chat-banner {
 
 :where(html[data-weq-layout='single']) .lbs-controls {
   gap: 12px;
-  padding: 10px 12px 10px 16px;
 }
 
 :where(html[data-weq-layout='single']) .lbs-joystick {
