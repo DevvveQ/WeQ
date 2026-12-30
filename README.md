@@ -73,7 +73,7 @@
       <sub><b>统一导出</b>：按时间范围、导出格式和媒体选项归档聊天记录</sub>
     </td>
     <td width="50%" align="center" valign="top">
-      <img src="./.github/readme-assets/annual-report.png" alt="WeQ 年度报告封面">
+      <img src="./.github/readme-assets/annual-report.png" alt="WeQ 年度报告：好友榜与互动统计">
       <br>
       <sub><b>年度报告</b>：全部在本机计算的聊天回忆与互动概览</sub>
     </td>
