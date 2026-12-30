@@ -74,3 +74,10 @@ export type FileTransferTipScope = {
 };
 const fileTransferTipScopeContext = createContext<FileTransferTipScope | null>(null);
 export { fileTransferTipScopeContext as FileTransferTipScopeContext };
+
+/**
+ * 在主聊天时间线中，允许通话记录气泡直接发起语音 / 视频通话。
+ * 默认为 null，因此合并转发、搜索预览、消息详情、只读面板与多选模式下保持纯展示。
+ */
+export type StartCallAction = (media: 'audio' | 'video') => void | Promise<void>;
+export const CallActionContext = createContext<StartCallAction | null>(null);

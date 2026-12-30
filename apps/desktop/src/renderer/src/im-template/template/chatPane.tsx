@@ -210,7 +210,11 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { flushSync } from 'react-dom';
-import { ReplyJumpContext } from '../../state/messageContext';
+import {
+  CallActionContext,
+  ReplyJumpContext,
+  type StartCallAction,
+} from '../../state/messageContext';
 import { ImportantMessagesPanel } from '../../components/ImportantMessages';
 import { ChatMediaGallery } from '../../components/ChatMediaGallery';
 import { openMediaPreview } from '../../components/mediaPreviewStore.shared';
@@ -7816,6 +7820,21 @@ function ChatPaneContent({
     ...defaultConversationPreference,
     ...preference,
   };
+  const startCallRef = useRef(startCall);
+  startCallRef.current = startCall;
+  const canStartCallFromTimeline = Boolean(
+    (conversation?.type === 'direct' || conversation?.type === 'group') &&
+      onStartCall &&
+      !selectionMode &&
+      !readOnly &&
+      !restrictedSource &&
+      !dataLine &&
+      !currentPreference.blocked,
+  );
+  const timelineCallAction = useMemo<StartCallAction | null>(
+    () => (canStartCallFromTimeline ? (media) => startCallRef.current(media) : null),
+    [canStartCallFromTimeline],
+  );
   const actionGateReason = !sendAvailable
     ? sendBlockedReason || '在线能力受限，无法发送消息'
     : currentPreference.blocked
@@ -9529,7 +9548,9 @@ function ChatPaneContent({
             : undefined
         }
       >
-        {chatTimelineElement}
+        <CallActionContext.Provider value={timelineCallAction}>
+          {chatTimelineElement}
+        </CallActionContext.Provider>
         {messageImage.portal}
       </IntentSenseProvider>
       {loadingOlder ? (
