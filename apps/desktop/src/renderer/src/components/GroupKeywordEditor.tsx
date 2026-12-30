@@ -547,7 +547,7 @@ export function GroupKeywordEditor({
                     ) : (
                       <div className="group-keyword-scope-hint">
                         {entry.memberUids.length === 0
-                          ? '当前不限定发言人 —— 任何成员提到这个词都会提醒。'
+                          ? '不限定发言人，任何成员提到该词都会提醒。'
                           : '只有列表内的成员提到这个词才会提醒。'}
                       </div>
                     )}

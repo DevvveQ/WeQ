@@ -161,7 +161,7 @@ function parseCloneChatInput(
           return element.textContent;
         }
       }
-      throw new Error('克隆会话暂不支持这种消息内容，请使用文字或系统表情。');
+      throw new Error('克隆会话仅支持文字和系统表情。');
     })
     .join('');
   return { text, mentions: [...mentions] };

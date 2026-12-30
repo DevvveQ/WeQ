@@ -365,11 +365,11 @@ export function BugReportPanel({
           </li>
           <li>
             <AlertTriangle size={13} aria-hidden />
-            反馈前务必完整阅读 {REPO} 的全部 issue，保证没有重复。
+            反馈前请先搜索 {REPO} 已有 issue，避免重复提交。
           </li>
           <li>
             <Terminal size={13} aria-hidden />
-            保证使用的是最新版本，或者最新代码的构建（<code>pnpm dev</code>）。
+            请先确认使用的是最新版本或最新源码构建（<code>pnpm dev</code>）。
           </li>
           <li>
             <FileCode2 size={13} aria-hidden />

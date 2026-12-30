@@ -1348,9 +1348,7 @@ function MessageBubbleBody({
                       `is-${optimistic}`,
                       optimisticRejected && 'is-rejected',
                     )}
-                    title={
-                      '服务端回了成功但没有分配消息序号，这条很可能被静默丢弃了 —— 请让对方确认是否收到'
-                    }
+                    title={'服务端未分配消息序号，这条消息可能未被送达，请与对方确认。'}
                   >
                     <TriangleAlert size={12} />
                     <span>{optimisticText}</span>

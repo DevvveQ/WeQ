@@ -347,7 +347,7 @@ export function ForwardSupplementDialog({
             <div>
               <div>
                 <strong>仅写入 WeQ 独立补全层，不修改 QQ 原数据库</strong>
-                ，不会影响年度报告、搜索索引或原库结构，并可随时一键撤销。
+                ，不影响年度报告、搜索索引或原库结构，可随时撤销。
               </div>
               {stats.sanitizedCount > 0 ? (
                 <div className="weq-forward-supplement-subnote">

@@ -179,12 +179,12 @@ function dailyPageHtml(): string {
     <div class="card">
       <h1>欢迎使用 WeQ！</h1>
       <div class="date"><span class="dot"></span>${date} 本机运行</div>
-      <p><b>WeQ</b> 是一个 NTQQ 自主的<b>本地消息数据库</b>解密、解析与导出工具。所有解密、解析与展示都在你本机完成，消息、封面与本页都来自你自己的 WeQ 服务。</p>
+      <p><b>WeQ</b> 是面向 QQ NT 的<b>本地消息数据库</b>解密、解析与导出工具。所有解密、解析与展示都在本机完成，消息、封面与本页均由本地 WeQ 服务生成。</p>
       <div class="feats">
-        <div class="feat"><div class="ic">${lucide('smartphone', 18)}</div><div class="ft"><b>高仿 QQ 界面</b> —— 聊天列表、联系人等核心界面高度还原，全消息类型适配。</div></div>
-        <div class="feat"><div class="ic">${lucide('refresh-cw', 18)}</div><div class="ft"><b>实时更新</b> —— 外部监听数据库，消息变更时增量更新；支持媒体下载与查看。</div></div>
-        <div class="feat"><div class="ic">${lucide('package', 18)}</div><div class="ft"><b>多格式导出</b> —— TXT / JSON / JSONL / SQLite / CSV / XLSX，以及群相册批量下载。</div></div>
-        <div class="feat"><div class="ic">${lucide('shield-check', 18)}</div><div class="ft"><b>完全离线</b> —— 不经过任何外部服务器，仅用于个人数据的本地备份与分析。</div></div>
+        <div class="feat"><div class="ic">${lucide('smartphone', 18)}</div><div class="ft"><b>QQ 风格界面</b>：还原聊天列表、联系人与常见消息类型。</div></div>
+        <div class="feat"><div class="ic">${lucide('refresh-cw', 18)}</div><div class="ft"><b>实时更新</b>：监听本地数据库变化，增量更新消息，支持媒体查看与下载。</div></div>
+        <div class="feat"><div class="ic">${lucide('package', 18)}</div><div class="ft"><b>多格式导出</b>：支持 TXT / JSON / JSONL / SQLite / CSV / XLSX，以及群相册批量下载。</div></div>
+        <div class="feat"><div class="ic">${lucide('shield-check', 18)}</div><div class="ft"><b>本地处理</b>：解密与页面均在本机完成，不经外部服务器，用于个人数据的本地备份与分析。</div></div>
       </div>
     </div>
     <div class="foot">${lucide('lock', 13)} Served locally by WeQ (localhost.weixin.qq.com)</div>

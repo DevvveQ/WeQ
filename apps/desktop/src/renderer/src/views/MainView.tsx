@@ -4767,8 +4767,8 @@ function MainWorkspace(): ReactElement {
             tone: 'warning',
             message: '聊天记录卡片可能未被服务端接收',
             detail:
-              '承载卡片的那步回了成功但没分配消息序号 —— 内容已上传，但收端很可能看不到这张卡。' +
-              '请让对方确认；若没有，重发一次。',
+              '内容已上传，但服务端未分配消息序号，对方可能看不到这张卡片。' +
+              '请与对方确认，如未收到请重发。',
           });
         }
         return { seq: cardKeys.seq };
@@ -10699,7 +10699,7 @@ function MainWorkspace(): ReactElement {
         pushToast({
           tone: 'warning',
           message: '这条消息可能未被服务端接收',
-          detail: '服务端回了成功但没有分配消息序号，这通常意味着它静默丢弃了这条。请让对方确认。',
+          detail: '服务端未分配消息序号，这条消息可能未被送达，请与对方确认。',
         });
       throw new Error('服务端未分配消息序号，未确认发送成功');
     }
@@ -11747,8 +11747,8 @@ function MainWorkspace(): ReactElement {
             tone: 'warning',
             message: `${payload.kind === 'qq' ? '推荐好友卡片' : '推荐群卡片'}可能未被服务端接收`,
             detail:
-              '服务端回了成功但没有分配消息序号，这通常意味着它静默丢弃了这条。' +
-              '请让对方确认是否收到；若没有，换一种内容重发。',
+              '服务端未分配消息序号，卡片可能未被送达。' +
+              '请与对方确认，如未收到请调整内容后重发。',
           });
           return;
         }
@@ -11874,8 +11874,8 @@ function MainWorkspace(): ReactElement {
           tone: 'warning',
           message: '卡片可能未被服务端接收',
           detail:
-            '服务端回了成功但没有分配消息序号，这通常意味着它静默丢弃了这条（常见于签名 / 内容不合规）。' +
-            '请让对方确认是否收到；若没有，换一种内容重发。',
+            '服务端未分配消息序号，卡片可能已被拦截（常见于签名或内容不合规）。' +
+            '请与对方确认，如未收到请调整内容后重发。',
         });
         return 'unconfirmed';
       }

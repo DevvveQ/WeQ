@@ -603,9 +603,7 @@ export function GroupConversationGraph({
 
   if (report.nodes.length === 0) {
     return (
-      <p className="ga-placeholder">
-        这个群还没聊出成对的对话 —— 要么消息太少，要么基本都是各说各的。
-      </p>
+      <p className="ga-placeholder">这个群暂无成对互动记录，可能消息较少或成员多为各自发言。</p>
     );
   }
 

@@ -243,7 +243,7 @@ export function GroupJoinBatches({
           <NumericText>
             {report.datedMemberCount === 0
               ? '拿不到成员入群时间，这次分析跳过了。'
-              : `${windowHours} 小时内从没挤进过 ${report.threshold} 个人 —— 这个群的人是零散加进来的。`}
+              : `${windowHours} 小时内没有集中入群（少于 ${report.threshold} 人），成员多为零散加入。`}
           </NumericText>
         </p>
       ) : (
@@ -340,8 +340,8 @@ export function GroupJoinBatches({
 
       {hidden > 0 ? (
         <p className="ga-placeholder gc-more">
-          还有 <span className="weq-number weq-number-inherit">{hidden}</span> 个批次没列 ——
-          时间在后面的那些，点开图片或滚动时间轴也能看到。
+          还有 <span className="weq-number weq-number-inherit">{hidden}</span>{' '}
+          个较晚批次未展开，可在时间轴中查看。
         </p>
       ) : null}
     </div>
