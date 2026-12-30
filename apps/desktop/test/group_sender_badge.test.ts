@@ -170,6 +170,8 @@ it('同一 UID 的连续消息遇到号码冲突、入群分界或来源变化�
     undefined,
   ]);
   expect(pair({ profileType: 2 }, { profileType: 1 })).toEqual([undefined, undefined]);
+  const missing = { profileType: 2, memberUin: '0', senderUin: '0' };
+  expect(pair({ ...missing, profileUin: '66600000' }, missing)).toEqual([undefined, undefined]);
 });
 
 it.each([
@@ -186,14 +188,13 @@ it.each([
   },
 );
 
-it('群内官方固定号 66600000 叠加资料类型 2 渲染为小Q', () => {
-  const row = show({
-    profileType: 2,
-    profileUin: '66600000',
-    memberUin: '66600000',
-    senderUin: '66600000',
-  });
-  expect(row.badge?.textContent).toBe('小Q');
+it.each([
+  ['66600000', '66600000', '小Q'],
+  ['66600000', '0', '小Q'],
+  ['2854196310', '2854196310', '来源未确认'],
+] as const)('群内固定号 %s 与消息号码 %s 叠加资料类型 2 显示 %s', (profileUin, number, label) => {
+  const row = show({ profileType: 2, profileUin, memberUin: number, senderUin: number });
+  expect(row.badge?.textContent).toBe(label);
   expect(row.icon).toBeNull();
 });
 

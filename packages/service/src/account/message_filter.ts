@@ -132,7 +132,7 @@ export function resolveMessageBotClassification(
   const uinStr = String(message.senderUin ?? '').trim();
   const map = context?.botClassifications;
   const cleared = context?.clearedHumanUids;
-  const senderClassification =
+  let senderClassification =
     (uid ? map?.get(uid) : undefined) ??
     (uinStr && uinStr !== '0' ? map?.get(`uin:${uinStr}`) : undefined) ??
     null;
@@ -147,6 +147,15 @@ export function resolveMessageBotClassification(
     message.deviceSource?.liveCluster === 'bot' ||
     message.offlineDeviceHint?.kind === 'bot' ||
     message.offlineDeviceCluster === 'bot';
+
+  // 名录未命中时，固定号仍要和本条消息的来源交叉核对。宽号段不能覆盖消息标记或完整名录。
+  if (!senderClassification && !explicitlyClearedHuman && uinStr && uinStr !== '0') {
+    const exactOnly = hasMsgSignal || context?.botDirectoryAuthoritative;
+    if (!exactOnly || matchBotUinRange(uinStr)?.kind === 'exact') {
+      const uinOnly = classifyBotAccount({ profile: { uid, uin: uinStr } });
+      if (uinOnly.isBot) senderClassification = uinOnly;
+    }
+  }
 
   if (hasMsgSignal) {
     const hint = message.offlineDeviceHint;
@@ -170,19 +179,7 @@ export function resolveMessageBotClassification(
     });
   }
 
-  if (explicitlyClearedHuman) return senderClassification ?? null;
-  if (senderClassification) return senderClassification;
-  if (uinStr && uinStr !== '0') {
-    // 当调用方已提供完整融合目录时，禁止对未命中宽号段（3889/401）重新触发纯 UIN 猜测，
-    // 仅允许精确官方固定号（如 66600000 小Q / 2854196310 Q群管家）兜底。
-    if (context?.botDirectoryAuthoritative) {
-      const rule = matchBotUinRange(uinStr);
-      if (rule?.kind !== 'exact') return null;
-    }
-    const uinOnly = classifyBotAccount({ profile: { uid, uin: uinStr } });
-    if (uinOnly.isBot) return uinOnly;
-  }
-  return null;
+  return senderClassification;
 }
 
 export function messageSelectionKey(

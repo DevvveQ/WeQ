@@ -642,7 +642,7 @@ describe('机器人来源与排除依据', () => {
       badgeLabel: '小Q',
       shortLabel: '小Q',
       suppressGroupLevel: true,
-      cacheKey: '310:2',
+      cacheKey: '310:2:xiaoq',
     });
 
     const conflict = resolveGroupBotPresentation({
@@ -656,7 +656,7 @@ describe('机器人来源与排除依据', () => {
       conflict: true,
       badgeLabel: '来源未确认',
       suppressGroupLevel: true,
-      cacheKey: '310:1',
+      cacheKey: '310:1:unknown-bot',
     });
 
     const human = resolveGroupBotPresentation({ titleDisplay: 10315 });
