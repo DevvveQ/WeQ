@@ -1,6 +1,10 @@
 import { isOfficialBotTitleDisplay, resolveGroupBotPresentation } from '@weq/codec';
 import { formatGroupBotTooltip } from '../../lib/groupTitleDisplay';
-import { ChatAvatarMenuContext, ProfileChatShortcutContext } from '../../lib/chatNavigation';
+import {
+  ChatAvatarMenuContext,
+  directPokePeerId,
+  ProfileChatShortcutContext,
+} from '../../lib/chatNavigation';
 import { activateProfile, type ProfileShortcut } from '../../lib/profileClick';
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { IS_WEB } from '../../lib/target.shared';
@@ -140,7 +144,9 @@ export const MessageStickyAvatar = memo(function MessageStickyAvatar({
                     tempSourceGroupCode: conversation.group.identityValue,
                     tempSourceGroupName: conversation.group.name,
                   }
-                : {}),
+                : conversation.type === 'direct'
+                  ? { pokePeerId: directPokePeerId(conversation) }
+                  : {}),
             })
           : undefined,
     );
@@ -788,7 +794,9 @@ function MessageBubbleBody({
                     tempSourceGroupCode: conversation.group.identityValue,
                     tempSourceGroupName: conversation.group.name,
                   }
-                : {}),
+                : conversation.type === 'direct'
+                  ? { pokePeerId: directPokePeerId(conversation) }
+                  : {}),
             })
           : undefined,
     );

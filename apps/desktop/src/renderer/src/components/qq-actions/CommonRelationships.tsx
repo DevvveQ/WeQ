@@ -181,10 +181,10 @@ function CommonRelationshipsBody({ uin, onNavigate }: { uin: string; onNavigate?
                         name: group.name || code,
                         avatar: avatarFromGroupCode(code) ?? '',
                       }),
-                    })?.landscape;
+                    })?.openChat;
                     const trigger = event.currentTarget;
                     activateProfile(event, () => setSelection({ code, trigger }), {
-                      landscape:
+                      openChat:
                         open &&
                         (() => {
                           setSelection(null);

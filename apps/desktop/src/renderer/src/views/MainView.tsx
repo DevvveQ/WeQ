@@ -16220,7 +16220,7 @@ function MainWorkspace(): ReactElement {
     );
   });
   const pokeProfile = useStableCallback(
-    (binding: QQWriteBinding, targetId: string, groupCode?: string) => {
+    (binding: QQWriteBinding, targetId: string, groupCode?: string, peerId?: string) => {
       if (
         !sendAvailable ||
         useViewState.getState().openedUin !== binding.expectedAccountUin ||
@@ -16233,7 +16233,7 @@ function MainWorkspace(): ReactElement {
           : card,
       );
       const pendingToastId = pushToast({
-        key: `poke:${groupCode ?? targetId}`,
+        key: `poke:${groupCode ?? peerId ?? targetId}`,
         tone: 'info',
         durationKind: 'success',
         title: '正在戳一戳…',
@@ -16243,7 +16243,9 @@ function MainWorkspace(): ReactElement {
         .mutate(
           groupCode
             ? { ...binding, peerType: 'group', targetId: groupCode, targetUin: targetId }
-            : { ...binding, peerType: 'c2c', targetId },
+            : peerId && peerId !== targetId
+              ? { ...binding, peerType: 'c2c', targetId: peerId, targetUin: targetId }
+              : { ...binding, peerType: 'c2c', targetId },
         )
         .then(() => {
           useToast.getState().update(pendingToastId, {
@@ -16286,7 +16288,7 @@ function MainWorkspace(): ReactElement {
       )
         return;
     }
-    const landscape = () =>
+    const openChat = () =>
       settingsNavigation.navigate(() => {
         if (useViewState.getState().openedUin !== openedUin) return;
         if (searchPanelOpen) {
@@ -16299,13 +16301,28 @@ function MainWorkspace(): ReactElement {
         navigateProfileChat(target);
       });
     const binding = pinSession.binding;
-    if (target.kind !== 'direct' || isSelf || !sendAvailable || !binding) return { landscape };
-    const { user: peer, pokeGroupCode } = target;
-    const peerId =
-      peer.identityLabel === 'QQ' && /^[1-9]\d{4,19}$/.test(peer.identityValue)
-        ? peer.identityValue
-        : peer.id;
-    return { landscape, portrait: () => pokeProfile(binding, peerId, pokeGroupCode) };
+    if (target.kind !== 'direct' || !sendAvailable || !binding) return { openChat };
+    const { user: peer, pokeGroupCode, pokePeerId } = target;
+    const selfSet = selfIdentityValues(user);
+    const selfUin = /^[1-9]\d{4,19}$/.test(user.identityValue) ? user.identityValue : undefined;
+    const normalizedPeerId =
+      pokePeerId && selfUin && selfSet.includes(pokePeerId) ? selfUin : pokePeerId;
+    const validPeerId =
+      normalizedPeerId &&
+      (/^[1-9]\d{4,19}$/.test(normalizedPeerId) || /^u_[A-Za-z0-9_-]+$/.test(normalizedPeerId))
+        ? normalizedPeerId
+        : undefined;
+    if (isSelf && !pokeGroupCode && !validPeerId) return { openChat };
+    const pokeTargetId =
+      isSelf && selfUin
+        ? selfUin
+        : peer.identityLabel === 'QQ' && /^[1-9]\d{4,19}$/.test(peer.identityValue)
+          ? peer.identityValue
+          : peer.id;
+    return {
+      openChat,
+      poke: () => pokeProfile(binding, pokeTargetId, pokeGroupCode, validPeerId),
+    };
   });
   const workspace = notificationContent(
     notificationOrigin,

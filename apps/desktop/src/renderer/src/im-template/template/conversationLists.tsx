@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { z } from 'zod/v3';
 import { usePageState } from '../../components/PageSnapshots.shared';
-import { ProfileChatShortcutContext } from '../../lib/chatNavigation';
+import { directPokePeerId, ProfileChatShortcutContext } from '../../lib/chatNavigation';
 import { activateProfile } from '../../lib/profileClick';
 import { runForceClick } from '../../lib/forceClick';
 import { NumericText } from '../../components/NumericText';
@@ -1613,8 +1613,11 @@ export const ConversationList = memo(function ConversationList({
                 singleMenuConversation?.type === 'direct' &&
                 conversationSupportsAction(singleMenuConversation, 'roaming') &&
                 !preferences[singleMenuConversation.id]?.blocked
-                  ? profileShortcut?.({ kind: 'direct', user: singleMenuConversation.otherUser })
-                      ?.portrait
+                  ? profileShortcut?.({
+                      kind: 'direct',
+                      user: singleMenuConversation.otherUser,
+                      pokePeerId: directPokePeerId(singleMenuConversation),
+                    })?.poke
                   : undefined
               }
               containedCount={

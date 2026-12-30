@@ -16,7 +16,7 @@ function Fixture() {
   return (
     <ProfileChatShortcutContext.Provider
       value={(target) => ({
-        landscape: () => {
+        openChat: () => {
           setMember(null);
           document.documentElement.dataset.openedProfileChat =
             target.kind === 'direct' ? target.user.id : target.conversation.id;

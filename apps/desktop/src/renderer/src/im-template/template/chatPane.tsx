@@ -78,6 +78,7 @@ import { useStableCallback } from '../../hooks/useStableCallback';
 import {
   ChatAvatarMenuContext,
   ChatAvatarMenuHostContext,
+  directPokePeerId,
   ProfileChatShortcutContext,
 } from '../../lib/chatNavigation';
 import {
@@ -2017,16 +2018,18 @@ function ChatPaneContent({
       const target = clonePrivateTargetFor(member);
       if (!target) return;
       return {
-        landscape: () => {
+        openChat: () => {
           setCloneMemberProfile(null);
           directory?.onVirtual(target);
         },
       };
     }
+    const directPeerId = directPokePeerId(conversation);
     const shortcut = profileShortcut?.({
       kind: 'direct',
       user: member,
       pokeGroupCode: conversation?.type === 'group' ? conversation.group.identityValue : undefined,
+      pokePeerId: directPeerId,
       tempSourceGroupCode:
         conversation?.type === 'group' && !conversation.generated
           ? conversation.group.identityValue
@@ -2036,12 +2039,12 @@ function ChatPaneContent({
           ? conversation.group.name
           : undefined,
     });
-    const portrait = shortcut?.portrait;
-    if (!canPokeAvatar || !portrait) return { landscape: shortcut?.landscape };
+    const poke = shortcut?.poke;
+    if (!canPokeAvatar || !poke) return { openChat: shortcut?.openChat };
     const scope = actionScopeRef.current;
     return {
-      landscape: shortcut?.landscape,
-      portrait: () => runAvatarPoke(scope, portrait),
+      openChat: shortcut?.openChat,
+      poke: () => runAvatarPoke(scope, poke),
     };
   });
   const [mobileComposerEditorHeight, setMobileComposerEditorHeight] = useState(42);

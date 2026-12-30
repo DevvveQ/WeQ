@@ -17,6 +17,7 @@ export type ProfileTarget = {
   avatarUrl?: string | null;
   group?: ProfileGroup;
   member?: Partial<GroupMember>;
+  pokePeerId?: string;
 };
 
 /** 群公告等来源可能返回 UID 或 QQ 号，不能把数字身份伪造成 UID。 */

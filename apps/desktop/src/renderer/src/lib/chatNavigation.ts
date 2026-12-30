@@ -1,5 +1,6 @@
 import { createContext, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
-import type { User, GroupConversation } from '../im-template/template/types';
+import { isDatalineUid } from '@weq/codec';
+import type { Conversation, GroupConversation, User } from '../im-template/template/types';
 import type { ProfilePerson } from '../hooks/useContactCard';
 import type { ProfileShortcut } from './profileClick';
 
@@ -15,7 +16,32 @@ export const ChatNavigationContext = createContext<((target: ProfileChatTarget) 
   null,
 );
 
-export type ProfileShortcutTarget = ProfileChatTarget & { pokeGroupCode?: string };
+export type ProfileShortcutTarget = ProfileChatTarget & {
+  pokeGroupCode?: string;
+  pokePeerId?: string;
+};
+
+/** 仅真人私聊（含自聊）提供对端标识，排除数据线、克隆与合成会话。 */
+export function directPokePeerId(conversation?: Conversation | null): string | undefined {
+  if (conversation?.type !== 'direct' || conversation.generated) return undefined;
+  const peer = conversation.otherUser;
+  if (
+    peer.clone ||
+    peer.identityLabel === '设备' ||
+    conversation.id.startsWith('dataline:') ||
+    isDatalineUid(peer.id)
+  )
+    return undefined;
+  if (peer.identityLabel === 'QQ' && /^[1-9]\d{4,19}$/.test(peer.identityValue))
+    return peer.identityValue;
+  if (
+    /^u_[A-Za-z0-9_-]+$/.test(peer.id) ||
+    /^self:[1-9]\d{4,19}$/.test(peer.id) ||
+    /^[1-9]\d{4,19}$/.test(peer.id)
+  )
+    return peer.id;
+  return undefined;
+}
 export const ProfileChatShortcutContext = createContext<
   ((target: ProfileShortcutTarget) => ProfileShortcut | undefined) | null
 >(null);

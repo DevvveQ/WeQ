@@ -1,5 +1,6 @@
 import { createContext } from 'react';
 import type { Conversation, Message, User } from '../im-template/template/types';
+import { directPokePeerId } from './chatNavigation';
 import { profileTargetUser, type ProfileTarget } from './profileNavigation';
 import { selfIdentityValues } from './selfIdentity';
 
@@ -96,11 +97,13 @@ export function grayTipProfileTarget(
   if (!identity) return;
   const code =
     conversation?.type === 'group' ? conversation.group.identityValue || conversation.id : '';
+  const directPeerId = directPokePeerId(conversation);
   return {
     identity,
     uin: [...uins][0],
     name,
     avatarUrl: matches[0]?.avatarUrl,
+    ...(directPeerId ? { pokePeerId: directPeerId } : {}),
     ...(conversation?.type === 'group' && /^[1-9]\d*$/.test(code)
       ? {
           group: { code, name: conversation.group.name },

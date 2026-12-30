@@ -32,8 +32,8 @@ export function ConversationMenuTarget({
   function activate(event: MouseEvent<HTMLButtonElement>) {
     const anchor = event.currentTarget;
     activateProfile(event, () => onOpenProfile?.(anchor), {
-      landscape: onOpenChat ? () => onOpenChat(event) : undefined,
-      portrait: onPoke,
+      openChat: onOpenChat ? () => onOpenChat(event) : undefined,
+      poke: onPoke,
     });
   }
   const numberLabel = kind === 'group' ? '群号' : /^\d+$/.test(identity) ? 'QQ 号' : 'ID';

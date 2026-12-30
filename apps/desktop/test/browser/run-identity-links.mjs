@@ -177,9 +177,9 @@ try {
   );
   cases++;
 
-  for (const [width, height, action] of [
-    [1180, 850, 'chat'],
-    [390, 850, 'poke'],
+  for (const [width, height] of [
+    [1180, 850],
+    [390, 850],
   ]) {
     await page.setViewportSize({ width, height });
     await page.goto(shortcutUrl);
@@ -201,12 +201,9 @@ try {
     await page.mouse.click(point.x, point.y);
     assert.equal(
       await page.locator('html').getAttribute('data-identity-activations'),
-      `|profile:10002|${action}:10002`,
+      '|profile:10002|chat:10002',
     );
-    assert.equal(
-      await page.getByRole('button', { name: '名片按钮' }).count(),
-      action === 'poke' ? 1 : 0,
-    );
+    assert.equal(await page.getByRole('button', { name: '名片按钮' }).count(), 0);
     cases++;
   }
 
@@ -234,21 +231,32 @@ try {
   );
   await touch.goto(`${shortcutUrl}&mobile`);
   await touch.getByRole('button', { name: '查看 合成作者 的资料' }).tap();
-  assert.equal(
-    await touch.locator('html').getAttribute('data-identity-activations'),
-    '|profile:10002',
+  await touch.waitForFunction(
+    () => document.documentElement.dataset.identityActivations === '|profile:10002',
   );
   await touch.setViewportSize({ width: 850, height: 620 });
   await touch.goto(`${shortcutUrl}&mobile`);
   const self = touch.getByRole('button', { name: '查看我的名片' }).locator('.avatar');
   await self.tap();
+  assert.equal(
+    await touch.locator('html').getAttribute('data-identity-activations'),
+    '|profile:10001',
+  );
   await self.tap();
   assert.equal(
     await touch.locator('html').getAttribute('data-identity-activations'),
-    '|profile:10001|chat:10001',
+    '|profile:10001|profile:10001',
+  );
+  await touch.goto(`${shortcutUrl}&mobile`);
+  const touchAuthor = touch.getByRole('button', { name: '查看 合成作者 的资料' });
+  await touchAuthor.tap();
+  await touchAuthor.tap();
+  assert.equal(
+    await touch.locator('html').getAttribute('data-identity-activations'),
+    '|poke:10002',
   );
   await touch.close();
-  cases += 2;
+  cases += 3;
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ cases, errors }));
 } finally {

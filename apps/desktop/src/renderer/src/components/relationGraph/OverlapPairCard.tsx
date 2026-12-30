@@ -148,13 +148,13 @@ export function OverlapPairCard({
                   event,
                   () => onOpenMember(node, anchor, { code: selection.a, name: nameA }),
                   {
-                    landscape:
-                      shortcut?.landscape &&
+                    openChat:
+                      shortcut?.openChat &&
                       (() => {
                         onClose();
-                        shortcut.landscape?.();
+                        shortcut.openChat?.();
                       }),
-                    portrait: shortcut?.portrait,
+                    poke: shortcut?.poke,
                   },
                 );
               }}
