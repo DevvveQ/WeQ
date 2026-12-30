@@ -141,11 +141,12 @@ try {
         await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
         false,
       );
+      const expectedBackground = theme === 'light' ? 'rgb(244, 246, 249)' : 'rgb(13, 20, 32)';
       for (const log of await page.locator('.weq-exp-detail-stage [role="log"]').all()) {
         assert.equal(await log.evaluate((element) => getComputedStyle(element).height), '180px');
         assert.equal(
           await log.evaluate((element) => getComputedStyle(element).backgroundColor),
-          'rgb(13, 20, 32)',
+          expectedBackground,
         );
       }
       assert.equal(

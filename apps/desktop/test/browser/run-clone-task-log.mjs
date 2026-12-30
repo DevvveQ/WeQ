@@ -134,21 +134,24 @@ try {
           .height,
       };
     });
+    const lightPalette = theme === 'light';
+    const expectedBg = lightPalette ? 'rgb(244, 246, 249)' : 'rgb(13, 20, 32)';
+    const expectedFg = lightPalette ? 'rgb(31, 41, 55)' : 'rgb(200, 211, 224)';
     assert.ok(palette.surfaces.length >= 6);
     for (const surface of palette.surfaces) {
-      assert.equal(surface.background, 'rgb(13, 20, 32)', `${theme}/${width}`);
-      assert.equal(surface.color, 'rgb(200, 211, 224)', `${theme}/${width}`);
+      assert.equal(surface.background, expectedBg, `${theme}/${width}`);
+      assert.equal(surface.color, expectedFg, `${theme}/${width}`);
       assert.ok(contrast(surface.color, surface.background) >= 4.5);
     }
     for (const [group, expected] of [
-      [palette.muted, 'rgb(133, 149, 172)'],
-      [palette.warnings, 'rgb(226, 179, 90)'],
-      [palette.errors, 'rgb(239, 107, 107)'],
+      [palette.muted, lightPalette ? 'rgb(92, 104, 120)' : 'rgb(133, 149, 172)'],
+      [palette.warnings, lightPalette ? 'rgb(138, 83, 0)' : 'rgb(226, 179, 90)'],
+      [palette.errors, lightPalette ? 'rgb(180, 35, 24)' : 'rgb(239, 107, 107)'],
     ]) {
       assert.ok(group.length > 0);
       for (const style of group) {
         assert.equal(style.color, expected);
-        assert.ok(contrast(style.color, 'rgb(13, 20, 32)') >= 4.5);
+        assert.ok(contrast(style.color, expectedBg) >= 4.5);
       }
     }
     assert.equal(palette.previewCount, 5);

@@ -330,7 +330,12 @@ html[data-component-style='yunli'] {
   cursor: pointer;
 }
 
-.weq-workspace-menu button:hover:not(:disabled):not(.weq-long-task) {
+.weq-workspace-menu-head button:hover:not(:disabled),
+.weq-workspace-menu .weq-workspace-control:hover:not(:disabled),
+.weq-workspace-menu .weq-workspace-controls button:hover:not(:disabled),
+.weq-workspace-actions > button:hover:not(:disabled),
+.weq-workspace-menu .weq-announcement-entry:hover:not(:disabled),
+.weq-workspace-menu .weq-schedule-select:hover:not(:disabled) {
   background: color-mix(in srgb, var(--weq-accent-effective) 9%, transparent);
 }
 
