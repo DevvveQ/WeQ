@@ -141,7 +141,14 @@ html:where(
     display: grid;
     position: absolute;
     z-index: 7;
-    top: calc(var(--chat-header-height) + (100% - var(--chat-header-height)) / 2);
+    /* 位于「考虑输入框中点」与「不考虑输入框中点」的中点，兼顾左侧消息区与右侧通高侧栏。 */
+    top: calc(
+      var(--chat-header-height) +
+      (100% - var(--chat-header-height)) /
+      2 -
+      var(--composer-height, 190px) /
+      4
+    );
     right: 0;
     width: 20px;
     height: 50px;
@@ -186,7 +193,14 @@ html[data-component-style='yunli']:not(
     display: grid;
     position: absolute;
     z-index: 7;
-    top: calc(var(--chat-header-height) + (100% - var(--chat-header-height)) / 2);
+    /* 位于「考虑输入框中点」与「不考虑输入框中点」的中点，兼顾左侧消息区与右侧通高侧栏。 */
+    top: calc(
+      var(--chat-header-height) +
+      (100% - var(--chat-header-height)) /
+      2 -
+      var(--composer-height, 190px) /
+      4
+    );
     right: 0;
     width: 22px;
     height: 76px;
@@ -302,8 +316,25 @@ html[data-component-style='yunli']:not(
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .chat-pane[data-group-info-motion] > .group-info-toggle,
+  body:not(.is-resizing-composer) .chat-pane > .group-info-toggle {
+    transition:
+      top var(--weq-chat-slide),
+      opacity 100ms ease-out,
+      background 100ms ease-out,
+      color 100ms ease-out;
+  }
+
+  body:not(.is-resizing-composer) .chat-pane[data-group-info-motion] > .group-info-toggle,
   body:not(.is-resizing-composer) .chat-pane > .composer-toggle {
+    transition:
+      translate var(--weq-chat-slide),
+      top var(--weq-chat-slide),
+      opacity 100ms ease-out,
+      background 100ms ease-out,
+      color 100ms ease-out;
+  }
+
+  body.is-resizing-composer .chat-pane[data-group-info-motion] > .group-info-toggle {
     transition:
       translate var(--weq-chat-slide),
       opacity 100ms ease-out,

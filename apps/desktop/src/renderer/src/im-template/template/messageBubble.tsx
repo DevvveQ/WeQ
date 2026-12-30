@@ -1,5 +1,6 @@
 import { isOfficialBotTitleDisplay, resolveGroupBotPresentation } from '@weq/codec';
 import { formatGroupBotTooltip } from '../../lib/groupTitleDisplay';
+import { MOBILE_EDGE_SWIPE_INSET } from '../../lib/mobileNavigation';
 import {
   ChatAvatarMenuContext,
   directPokePeerId,
@@ -553,11 +554,21 @@ function MessageBubbleBody({
     const target = event.target;
     if (event.pointerType === 'touch') {
       resetSwipeReply();
+      const pane = event.currentTarget.closest<HTMLElement>('.chat-pane');
+      const paneRect = pane?.getBoundingClientRect();
+      // 竖屏群聊右边缘留给群聊侧栏拉出手势，与消息左滑引用区分。
+      const insideRightGroupEdge =
+        Boolean(pane?.classList.contains('with-group-info')) &&
+        Boolean(pane?.classList.contains('has-compact-header')) &&
+        paneRect !== undefined &&
+        paneRect.width > 0 &&
+        paneRect.right - event.clientX <= MOBILE_EDGE_SWIPE_INSET;
       if (
         onSwipeReply &&
         event.isPrimary &&
         event.button === 0 &&
-        event.clientX > 24 &&
+        event.clientX > MOBILE_EDGE_SWIPE_INSET &&
+        !insideRightGroupEdge &&
         target instanceof Element &&
         // 引用预览可轻点跳转，也可从这里开始滑动整条消息。
         !target.closest(

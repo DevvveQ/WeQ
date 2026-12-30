@@ -89,6 +89,7 @@ import {
 import { outgoingCanCancel } from '../../lib/outgoingCancellation';
 import { handoffMobileKeyboardToPanel, useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 import { useMobileBack } from '../../hooks/useMobileNavigation';
+import { useGroupSidebarEdgeSwipe } from '../../hooks/useGroupSidebarEdgeSwipe';
 import {
   isMobileClient,
   isSingleColumnLayout,
@@ -1258,6 +1259,8 @@ function ChatPaneContent({
   const [groupInfoCollapsed, setGroupInfoCollapsed] = useState(loadGroupInfoCollapsed);
   const [groupInfoMotionId, setGroupInfoMotionId] = useState<string>();
   const [mobileGroupInfoOpen, setMobileGroupInfoOpen] = useState(false);
+  const [mobileGroupInfoDragging, setMobileGroupInfoDragging] = useState(false);
+  const [groupInfoCloseKey, setGroupInfoCloseKey] = useState(0);
   const viewportGroupInfoOverlay = useSyncExternalStore(
     subscribeResponsiveLayout,
     isGroupInfoOverlayLayout,
@@ -1296,10 +1299,11 @@ function ChatPaneContent({
   const groupInfoOverlay = viewportGroupInfoOverlay || narrowGroupInfoOverlay;
   const mobileGroupInfoVisible = groupInfoOverlay && mobileGroupInfoOpen;
   const groupInfoVisible = groupInfoOverlay ? mobileGroupInfoVisible : !groupInfoCollapsed;
-  const groupInfoPresent = useClosingContent(
+  const groupInfoClosing = useClosingContent(
     groupInfoVisible ? true : null,
-    `${conversation?.id}:${groupInfoOverlay}`,
+    `${conversation?.id}:${groupInfoOverlay}:${groupInfoCloseKey}`,
   );
+  const groupInfoPresent = Boolean(groupInfoClosing) || mobileGroupInfoDragging;
   const [importantMessagesOpen, setImportantMessagesOpen] = useState(false);
   const importantDockRef = useRef<HTMLDivElement>(null);
   const [importantMessagesVisited, setImportantMessagesVisited] = useState<string | null>(null);
@@ -1317,25 +1321,37 @@ function ChatPaneContent({
     }
   }, [tabActive, onCloseMessageRecords]);
   const groupInfoTriggerRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => setMobileGroupInfoOpen(false), [conversation?.id, tabActive, groupInfoOverlay]);
+  useEffect(() => {
+    setMobileGroupInfoOpen(false);
+    setMobileGroupInfoDragging(false);
+  }, [conversation?.id, tabActive, groupInfoOverlay]);
   /**
    * 关闭浮层并把焦点还给打开它的按钮。布局切换导致的自动关闭不走这里 ——
    * 那时用户并没有在操作这个浮层，抢焦点只会打断别的输入。
    */
   const closeMobileGroupInfo = useCallback(() => {
     setMobileGroupInfoOpen(false);
-    window.requestAnimationFrame(() => groupInfoTriggerRef.current?.focus());
+    setMobileGroupInfoDragging(false);
+    window.requestAnimationFrame(() => {
+      if (groupInfoTriggerRef.current?.isConnected) groupInfoTriggerRef.current.focus();
+    });
   }, []);
+  const closeMobileGroupInfoFromBack = useCallback(() => {
+    const panel = chatPaneRef.current?.querySelector<HTMLElement>('.group-info-panel');
+    if (panel?.style.transform) {
+      // 侧滑返回已完成整屏滑出，立即卸载避免释放 transform 后再重播 CSS 退场。
+      setGroupInfoCloseKey((value) => value + 1);
+    }
+    closeMobileGroupInfo();
+  }, [closeMobileGroupInfo]);
   // 空间不足时群资料是浮在聊天区上的最上层，系统返回必须先关掉它，
-  // 否则 Android 的返回会穿过聊天页直接结束应用。
+  // 否则 Android 的返回会穿过聊天页直接结束应用；使用 overlay 避免与侧栏自身滑入动画叠加。
   useMobileBack(
     mobileGroupInfoVisible,
-    closeMobileGroupInfo,
+    closeMobileGroupInfoFromBack,
     20,
-    () =>
-      groupInfoTriggerRef.current
-        ?.closest('.chat-pane')
-        ?.querySelector<HTMLElement>('.group-info-panel') ?? null,
+    () => chatPaneRef.current?.querySelector<HTMLElement>('.group-info-panel') ?? null,
+    'overlay',
   );
   const sidecarOpen = useWorkspaceSidecarOpen();
   // 桌面沿用收纳偏好；手机输入区常驻，但进入会话不自动聚焦。
@@ -2434,6 +2450,25 @@ function ChatPaneContent({
     [expandFoldGroup, foldScope],
   );
   const compactHeader = useMobileWebLayout();
+  const openMobileGroupInfoFromSwipe = useCallback(() => {
+    groupInfoTriggerRef.current = null;
+    setImportantMessagesOpen(false);
+    onCloseMessageRecords?.();
+    setMobileGroupInfoOpen(true);
+  }, [onCloseMessageRecords]);
+  useGroupSidebarEdgeSwipe({
+    paneRef: chatPaneRef,
+    enabled:
+      tabActive &&
+      conversation?.type === 'group' &&
+      compactHeader &&
+      !mobileGroupInfoVisible &&
+      !sidecarOpen &&
+      !messageHistoryActive &&
+      !selectionMode,
+    onDragStateChange: setMobileGroupInfoDragging,
+    onCommitOpen: openMobileGroupInfoFromSwipe,
+  });
   const desktopMessageRecords = useClosingContent(
     !compactHeader && tabActive ? (messageRecords ?? null) : null,
     conversation?.id,
@@ -9311,7 +9346,7 @@ function ChatPaneContent({
     >
       <ChatBackdrop {...backdrop} />
       <ChatHeader
-        onBack={onBack}
+        onBack={mobileGroupInfoVisible ? closeMobileGroupInfo : onBack}
         title={
           <>
             {conversation.type === 'group' ||
@@ -9564,6 +9599,7 @@ function ChatPaneContent({
                       }))
                     : undefined
                 }
+                groupInfoOpen={groupInfoVisible && !messageHistoryActive}
                 onGroupInfo={
                   conversation.type === 'group' && !sidecarOpen
                     ? (anchor) => {
@@ -9898,7 +9934,7 @@ function ChatPaneContent({
               {groupInfoVisible ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
             </button>
           ) : null}
-          {mobileGroupInfoVisible ? (
+          {mobileGroupInfoVisible && !compactHeader ? (
             // 浮在上层时，聊天区那一侧既不能"看得见点不着"，也不能让点击
             // 穿透到消息上（会误触语音、图片、引用）。这层透明遮罩负责吃掉
             // 那一下：只关浮层，不动消息。

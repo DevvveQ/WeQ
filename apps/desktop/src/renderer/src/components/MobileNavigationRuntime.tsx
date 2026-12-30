@@ -8,7 +8,11 @@ import {
   mobileBackWithPending,
 } from '../hooks/useMobileNavigation';
 import { getSingleColumnLayoutSnapshot, subscribeResponsiveLayout } from '../lib/responsiveLayout';
-import { shouldCompleteMobileSwipe, type MobileNavigationChange } from '../lib/mobileNavigation';
+import {
+  MOBILE_EDGE_SWIPE_INSET,
+  shouldCompleteMobileSwipe,
+  type MobileNavigationChange,
+} from '../lib/mobileNavigation';
 import { containingSurface, topSurface } from '../lib/surfaceEscape';
 import { setMobileNavigationBusy } from '../lib/mobilePageLoading';
 import { createMobileRootTransition, mobileRootTab } from '../lib/mobileRootTransition';
@@ -309,7 +313,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       const touch = event.touches[0]!;
       const origin = event.target instanceof Element ? event.target : null;
       if (!origin) return;
-      const edge = touch.clientX <= 24;
+      const edge = touch.clientX <= MOBILE_EDGE_SWIPE_INSET;
       if (!edge && element.hasAttribute('data-mobile-detail')) return;
       if (
         document.getSelection()?.isCollapsed === false ||

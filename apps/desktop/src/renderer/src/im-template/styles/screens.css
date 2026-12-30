@@ -154,7 +154,7 @@ html[data-theme='dark'] .bot-list-row.active {
 
 @media (hover: hover) {
   html[data-theme='dark'] .rail-nav button:not(.weq-reminder-count, .active):hover,
-  html[data-theme='dark'] .icon-button:not(.active):hover,
+  html[data-theme='dark'] .icon-button:not(.active, [aria-pressed='true']):hover,
   html[data-theme='dark'] .sidebar-add:not(.active):hover,
   html[data-theme='dark'] .contact-tools > button:not(.active):hover,
   html[data-theme='dark'] .message-context-menu button:hover,

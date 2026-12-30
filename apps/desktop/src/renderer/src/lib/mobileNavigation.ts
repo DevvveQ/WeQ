@@ -76,6 +76,9 @@ export class MobileBackStack {
   }
 }
 
+/** 屏幕左右边缘手势热区宽度（左缘用于返回，竖屏群聊右缘用于拉出群聊侧栏）。 */
+export const MOBILE_EDGE_SWIPE_INSET = 24;
+
 export function shouldCompleteMobileSwipe(distance: number, elapsed: number, width: number) {
   return (
     distance >= Math.min(width * 0.3, 120) ||
