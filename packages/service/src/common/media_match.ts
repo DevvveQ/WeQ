@@ -65,3 +65,22 @@ export function matchesMediaElement(
   }
   return tokens.fileToken === token;
 }
+
+/** 旧调用未区分原片与封面时，优先原片。封面只在找不到同标识的原片时使用。 */
+export function findMatchingMediaElement<T extends MediaMatchElementLike>(
+  elements: Iterable<T>,
+  kind: MediaMatchKind,
+  token: string,
+  videoPart?: VideoMediaPart,
+): T | undefined {
+  let cover: T | undefined;
+  for (const el of elements) {
+    if (!matchesMediaElement(el, kind, token, videoPart)) continue;
+    if (kind === 'video' && !videoPart && token && elementTokens(el).fileToken !== token) {
+      cover ??= el;
+      continue;
+    }
+    return el;
+  }
+  return cover;
+}

@@ -31,7 +31,7 @@ import { PROTOCOL_DECODE_VERSION, RoamMsgCacheDb, type SentFileRecord } from './
 import type { UnreadSequenceRange } from './unread_info';
 import type { DeletedMsgStore } from './deleted_msgs';
 import { mediaElementFromRenderElement, type MediaElement } from './media_url';
-import { matchesMediaElement } from '../common/media_match';
+import { findMatchingMediaElement } from '../common/media_match';
 import { withRoamingRequest } from '../common/roaming_request_queue';
 import { logErrorContext, getLogger } from '../common/logger';
 import { existsSync, statfsSync } from 'node:fs';
@@ -500,7 +500,7 @@ export class GapHistoryService {
   ): Promise<{ element: MediaElement; conv: 'c2c' | 'group' } | null> {
     const gap = await this.findByMsgId(msgId);
     if (!gap) return null;
-    const el = gap.elements.find((item) => matchesMediaElement(item, kind, token, videoPart));
+    const el = findMatchingMediaElement(gap.elements, kind, token, videoPart);
     if (!el) return null;
     const element = mediaElementFromRenderElement(el);
     const privateMedia =

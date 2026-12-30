@@ -17,7 +17,7 @@ import type { ForwardCacheKind } from '@weq/db';
 
 import { withMessageRegex } from './regex_search';
 import { displayGroupName } from '../common/display_name';
-import { matchesMediaElement, matchesMediaElementKind } from '../common/media_match';
+import { findMatchingMediaElement } from '../common/media_match';
 import { createHash } from 'node:crypto';
 import type { AccountSession } from '@weq/account';
 import {
@@ -2384,9 +2384,11 @@ export class MsgService {
     token: string,
     videoPart?: 'original' | 'cover',
   ): Promise<Element | null> {
+    // 旧链接缺少子消息 ID 时传入 0n，只有此时才允许按标识搜索整棵转发树。
+    if (!subMsgId && !token) return null;
     const records = await this.listForward(kind, msgId);
-    if (records.length === 0) return null;
-    return findMediaInCache(records, subMsgId, mediaKind, token, videoPart);
+    const elements = walkForwardElements(records, subMsgId);
+    return findMatchingMediaElement(elements, mediaKind, token, videoPart) ?? null;
   }
 
   // ---- reply media enrichment ----------------------------------------------
@@ -2577,72 +2579,22 @@ function cachedQuotedMedia(cache: MsgCacheRecord[]): unknown[] {
   return withFlashPhotoFlag(els, record.msgType, record.msgSubType);
 }
 
-/** A 40900 record as far as the media walk cares. */
-interface CacheRecordLike {
-  msgId?: number | bigint;
-  elements?: unknown[];
-  subMsgs?: MsgCacheRecord[];
-}
-
-/**
- * Depth-first search of a 40900 cache tree for a sub-message's media element.
- * Matches the record by msgId, then picks the element by kind + fileToken (the
- * token only disambiguates — a sub-message with one video/file matches without).
- *
- * A record whose msgId doesn't match is still searched for an exact `token` hit:
- * fileToken uniquely identifies the media regardless of which record carries it,
- * so this rescues the case where the renderer's sub-msgId went missing. Only
- * runs after the whole tree failed the id match, so it never shadows it.
- */
-function findMediaInCache(
+function* walkForwardElements(
   records: MsgCacheRecord[],
   subMsgId: bigint,
-  mediaKind: 'video' | 'file' | 'ptt',
-  token: string,
-  videoPart?: 'original' | 'cover',
   depth = 0,
-): Element | null {
-  const matchesToken = (e: Element): boolean => matchesMediaElement(e, mediaKind, token, videoPart);
-  const byId = walkCache(
-    records,
-    mediaKind,
-    depth,
-    (rec) => rec.msgId != null && BigInt(rec.msgId) === subMsgId,
-  );
-  if (byId) {
-    const hit = token ? byId.find(matchesToken) : byId[0];
-    if (hit) return hit;
-  }
-  if (!token) return null;
-  const anywhere = walkCache(records, mediaKind, depth, () => true);
-  return anywhere?.find(matchesToken) ?? null;
-}
-
-/** Collect every media element of `mediaKind` from records passing `accept`. */
-function walkCache(
-  records: MsgCacheRecord[],
-  mediaKind: 'video' | 'file' | 'ptt',
-  depth: number,
-  accept: (rec: CacheRecordLike) => boolean,
-): Element[] | null {
-  if (depth > 16) return null;
-  const out: Element[] = [];
-  for (const raw of records) {
-    const rec = raw as CacheRecordLike;
-    if (accept(rec) && Array.isArray(rec.elements)) {
-      for (const wire of rec.elements) {
+): Generator<Element> {
+  if (depth > 16) return;
+  for (const rec of records) {
+    if (!subMsgId || (rec.msgId != null && BigInt(rec.msgId) === subMsgId)) {
+      for (const wire of rec.elements ?? []) {
         try {
-          const el = decodeElement(wire as never);
-          if (matchesMediaElementKind(el, mediaKind)) out.push(el);
+          yield decodeElement(wire);
         } catch {
           /* skip an element the codec can't parse — others may still match */
         }
       }
     }
-    if (Array.isArray(rec.subMsgs) && rec.subMsgs.length > 0) {
-      const nested = walkCache(rec.subMsgs, mediaKind, depth + 1, accept);
-      if (nested) out.push(...nested);
-    }
+    if (rec.subMsgs?.length) yield* walkForwardElements(rec.subMsgs, subMsgId, depth + 1);
   }
-  return out.length > 0 ? out : null;
 }

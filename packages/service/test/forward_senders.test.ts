@@ -137,9 +137,24 @@ it('合并转发的本地缓存按原片与封面分别查询，冲突时不取�
           { elementType: 5, fileName: 'one.mp4', fileToken: 'first', videoToken: 'shared' },
           { elementType: 5, fileName: 'two.mp4', fileToken: 'shared', videoToken: 'second-cover' },
         ],
+        subMsgs: [
+          {
+            msgId: 702n,
+            elements: [{ elementType: 5, fileName: 'three.mp4', fileToken: 'third' }],
+          },
+        ],
       },
     ],
   }) as MsgService;
+  expect(await service.findForwardedMediaElement('c2c', 2n, 701n, 'video', 'third')).toBeNull();
+  expect(await service.findForwardedMediaElement('c2c', 2n, 0n, 'video', 'third')).toMatchObject({
+    fileName: 'three.mp4',
+  });
+  expect(await service.findForwardedMediaElement('c2c', 2n, 701n, 'video', 'shared')).toMatchObject(
+    {
+      fileName: 'two.mp4',
+    },
+  );
   expect(
     await service.findForwardedMediaElement('c2c', 2n, 701n, 'video', 'shared', 'original'),
   ).toMatchObject({ fileName: 'two.mp4' });

@@ -116,18 +116,33 @@ function hasConflictingStoredMedia(
   for (const el of stored) {
     if (el.type !== 'video' && el.type !== 'bubbleVideo' && el.type !== 'ptt') continue;
     const token = el.data?.fileToken;
-    if (!token) continue;
     const videoToken =
       el.type === 'video' || el.type === 'bubbleVideo' ? el.data?.videoToken : undefined;
+    if (!token && !videoToken) continue;
     const matched = decoded.some(
       (item) =>
         item.kind === el.type &&
-        item.fileToken === token &&
+        (!token || item.fileToken === token) &&
         (!videoToken || item.videoToken === videoToken),
     );
     if (!matched) return true;
   }
   return false;
+}
+
+// 同一段媒体可以在多条消息中重复出现，不能只凭文件标识覆盖旧投影。
+function matchesMediaSource(
+  message: GapFetchedMessage,
+  { head, sender, session }: ReturnType<typeof decodeMessage>,
+): boolean {
+  if (
+    String(head.sequence) !== message.msgSeq ||
+    String(head.timestamp) !== message.sendTime ||
+    (message.senderUid && sender.uid !== message.senderUid)
+  )
+    return false;
+  if (message.kind === 'group') return head.msgType === 82 && String(session.uin) === message.conv;
+  return head.msgType !== 82 && (sender.uid === message.conv || session.uid === message.conv);
 }
 
 function parseProtocolMessage(payload: SqlRow[number]): GapFetchedMessage {
@@ -170,25 +185,24 @@ function parseProtocolMessage(payload: SqlRow[number]): GapFetchedMessage {
           readEnvelope().contentHead?.newId &&
             String(readEnvelope().contentHead!.newId) === message.msgId,
         );
-      if (idMatches && !hasConflictingStoredMedia(message.elements, decoded.elements)) {
+      const hasMedia = decoded.elements.some(
+        (item) => item.kind === 'video' || item.kind === 'bubbleVideo' || item.kind === 'ptt',
+      );
+      if (
+        idMatches &&
+        (!hasMedia || matchesMediaSource(message, decoded)) &&
+        !hasConflictingStoredMedia(message.elements, decoded.elements)
+      ) {
         message.elements = renderDecodedElements(decoded.elements);
         if (!message.decoration) {
           const decoration = renderProtocolMessageDecoration(decoded.dress);
           if (decoration) message.decoration = decoration;
         }
-        const hasPrivateMedia =
+        if (
+          hasMedia &&
           message.kind === 'c2c' &&
           /^u_[A-Za-z0-9_-]+$/.test(message.conv) &&
-          decoded.elements.some(
-            (item) => item.kind === 'video' || item.kind === 'bubbleVideo' || item.kind === 'ptt',
-          );
-        if (
-          hasPrivateMedia &&
-          message.mediaTempGroupId === undefined &&
-          String(decoded.head.sequence) === message.msgSeq &&
-          String(decoded.head.timestamp) === message.sendTime &&
-          (decoded.sender.uid === message.conv || decoded.session.uid === message.conv) &&
-          (!message.senderUid || decoded.sender.uid === message.senderUid)
+          message.mediaTempGroupId === undefined
         ) {
           const group = mediaSourceGroup(decoded.head.msgType, decoded.session.tempGroupUin);
           if (group !== undefined) message.mediaTempGroupId = group;

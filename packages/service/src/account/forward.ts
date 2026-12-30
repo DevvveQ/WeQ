@@ -24,7 +24,7 @@ import {
   type RenderElement,
 } from './msg_view';
 import { mediaElementFromRenderElement, type MediaElement } from './media_url';
-import { matchesMediaElement } from '../common/media_match';
+import { findMatchingMediaElement } from '../common/media_match';
 import { sourceVersionHash } from './collection_capture';
 
 export function forwardCacheIdentity(row: MsgCacheRecord, depth = 0): string {
@@ -149,13 +149,7 @@ export class ForwardMsgService {
     if (!token || (kind !== 'video' && kind !== 'file' && kind !== 'ptt')) return undefined;
     const list = this.fetchedMedia.get(resId)?.get(msgId);
     if (!list?.length) return undefined;
-    if (kind === 'video' && videoPart === undefined) {
-      return (
-        list.find((item) => matchesMediaElement(item, 'video', token, 'original')) ??
-        list.find((item) => matchesMediaElement(item, 'video', token, 'cover'))
-      );
-    }
-    return list.find((item) => matchesMediaElement(item, kind, token, videoPart));
+    return findMatchingMediaElement(list, kind, token, videoPart);
   }
 
   /** 转发快照常常没有昵称；本地资料优先，缺项仍保留快照，不为显示名称联网。 */

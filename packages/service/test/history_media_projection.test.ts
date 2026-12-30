@@ -161,10 +161,11 @@ it.each([11, 12, 14])(
   },
 );
 
-it('旧缓存原包的目标、消息、时间或媒体标识冲突时不借用临时来源', async () => {
+it('旧缓存原包的目标、消息、时间或媒体标识冲突时保留已有媒体，不借用临时来源', async () => {
   const old = protocolMessage(11, true);
   const item = old.elements[0]!;
   if (item.type !== 'video') throw Error('缺少测试视频');
+  delete item.data.imgWidth;
   for (const patch of [
     { msgId: '702' },
     { msgSeq: '111' },
@@ -184,6 +185,7 @@ it('旧缓存原包的目标、消息、时间或媒体标识冲突时不借用�
     const found = await history.findMediaElement(row.msgId, 'video', 'movie');
     expect(found?.element.fileToken).toBe('movie');
     expect(found?.element.privateRoute).toBeUndefined();
+    expect(videoCoverFromElement(found!.element)).not.toHaveProperty('width');
   }
 });
 
@@ -315,7 +317,7 @@ it('泡泡视频经过漫游缓存仍能用本片和封面分别定位，哈希�
 it('同一条历史含多种媒体时按类型精确匹配，空标识兼容旧调用，错误标识不回退首项', async () => {
   const history = await cacheRows(
     ...renderDecodedElements([
-      video('video', 'first'),
+      { ...video('video', 'first'), videoToken: 'second' },
       video('bubbleVideo', 'second'),
       { kind: 'ptt', fileToken: 'voice', pttDuration: 5 },
       { kind: 'file', fileName: 'a', fileToken: 'file-a' },
@@ -330,7 +332,12 @@ it('同一条历史含多种媒体时按类型精确匹配，空标识兼容旧�
   expect(await history.findMediaElement('701', 'video', 'cover-second')).toMatchObject({
     element: { kind: 'bubbleVideo', fileToken: 'second' },
   });
-  expect(await history.findMediaElement('701', 'video', 'second', 'cover')).toBeNull();
+  expect(await history.findMediaElement('701', 'video', 'second')).toMatchObject({
+    element: { kind: 'bubbleVideo', fileToken: 'second' },
+  });
+  expect(await history.findMediaElement('701', 'video', 'second', 'cover')).toMatchObject({
+    element: { fileToken: 'first' },
+  });
   expect(await history.findMediaElement('701', 'video', 'cover-second', 'original')).toBeNull();
   expect(await history.findMediaElement('701', 'video', 'cover-second', 'cover')).toMatchObject({
     element: { fileToken: 'second' },
@@ -371,7 +378,15 @@ it('兼容旧泡泡缓存的序号字节表和 Buffer JSON，坏数据不生成�
   expect(videoCoverFromElement(legacy)).not.toHaveProperty('fileSha1');
 });
 
-it.each(['matching', 'wrong-cover', 'wrong-video', 'wrong-message', 'broken', 'missing'])(
+it.each([
+  'matching',
+  'wrong-cover',
+  'wrong-video',
+  'wrong-message',
+  'wrong-group',
+  'broken',
+  'missing',
+])(
   '旧投影缺少封面尺寸时仅在 parseProtocolMessage 重解中从相同消息、原片和封面恢复（%s）',
   async (scenario) => {
     const row: GapFetchedMessage = {
@@ -385,6 +400,7 @@ it.each(['matching', 'wrong-cover', 'wrong-video', 'wrong-message', 'broken', 'm
     if (scenario === 'wrong-cover') item.data.videoToken = 'other-cover';
     if (scenario === 'wrong-video') item.data.fileToken = 'other-video';
     if (scenario === 'wrong-message') row.msgId = '702';
+    if (scenario === 'wrong-group') row.conv = '70002';
     if (scenario === 'broken') row.protocolRaw = '//8=';
     if (scenario === 'missing') delete row.protocolRaw;
     const history = await openHistory(row);
