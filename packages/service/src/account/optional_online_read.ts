@@ -189,13 +189,18 @@ export class OptionalReadCooldown {
     const { delay, kind } = stop;
     const pauses = (this.key ? accountPauses.get(this.key) : this.local) ?? {};
     const scope = kind === 'authentication' ? 'auth' : 'server';
+    const pid = scope === 'auth' ? normalizePid(this.resolvePid) : undefined;
+    if (
+      scope === 'auth' &&
+      pauses.auth?.pid !== undefined &&
+      pid !== undefined &&
+      pauses.auth.pid !== pid
+    ) {
+      delete pauses.auth;
+    }
     const until = now + delay;
     if ((pauses[scope]?.until ?? 0) >= until) return delay;
-    pauses[scope] = {
-      until,
-      kind,
-      pid: scope === 'auth' ? normalizePid(this.resolvePid) : undefined,
-    };
+    pauses[scope] = { until, kind, pid };
     if (this.key) {
       for (const [id, entry] of accountPauses) {
         if ((entry.server?.until ?? 0) <= now && (entry.auth?.until ?? 0) <= now)

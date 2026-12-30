@@ -196,6 +196,13 @@ it('普通单次 WebAuthError 不触发 60 秒全局冷却，换票仍被拒标�
   pid = 200;
   expect(() => gate.requireReady()).not.toThrow();
 
+  // 换 PID 后尚未读取 active() 即记录同刻或更短鉴权冷却时，新 PID 冷却不能被旧 PID 误清。
+  gate.record(refusedAuth);
+  pid = 300;
+  expect(gate.record(refusedAuth)).toBe(60_000);
+  expect(() => gate.requireReady()).toThrow('暂停');
+  clearOptionalReadCooldown('74010');
+
   // 显式清理仅影响指定账号。
   const other = new OptionalReadCooldown('74011', 'peer-dress', () => 300);
   gate.record({ status: 429, retryAfterMs: 90_000 });
