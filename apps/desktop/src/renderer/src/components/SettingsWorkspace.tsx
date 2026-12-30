@@ -311,29 +311,42 @@ function SettingsContent({
       alive.current = false;
     };
   }, [open]);
-  const [pendingNavigation, setPendingNavigation] = useState<{ navigate: () => void } | null>(null);
+  const [pendingNavigation, setPendingNavigation] = useState<{
+    navigate: () => void;
+    resolve?: (allow: boolean) => void;
+  } | null>(null);
+  const swipeLeaveApproved = useRef(false);
   const snapshotDraft = useCallback(
     () => ({ dirty: snapshots.hasDrafts(), busy: false }),
     [snapshots],
   );
-  const requestNavigation = useCallback<SettingsNavigation>(
-    (navigate) => {
+  const inspectDraftState = useCallback((): 'clean' | 'dirty' | 'busy' => {
+    const drafts = [...guard.drafts].filter((read) => read !== snapshotDraft).map((read) => read());
+    if (drafts.some((draft) => draft.busy)) return 'busy';
+    if (activeSnapshots.hasDrafts() || drafts.some((draft) => draft.dirty)) return 'dirty';
+    return 'clean';
+  }, [activeSnapshots, guard.drafts, snapshotDraft]);
+  const requestNavigation = useCallback(
+    (navigate: () => void): void | Promise<void> => {
       const check = () => {
         if (!alive.current) return;
-        const drafts = [...guard.drafts]
-          .filter((read) => read !== snapshotDraft)
-          .map((read) => read());
-        if (drafts.some((draft) => draft.busy)) return;
-        if (!activeSnapshots.hasDrafts() && !drafts.some((draft) => draft.dirty)) {
+        if (swipeLeaveApproved.current) {
+          swipeLeaveApproved.current = false;
+          navigate();
+          return;
+        }
+        const state = inspectDraftState();
+        if (state === 'busy') return;
+        if (state === 'clean') {
           navigate();
           return;
         }
         setPendingNavigation((current) => current ?? { navigate });
       };
-      if (hasPendingSettingsSaves()) void flushSettingsSaves().then(check);
-      else check();
+      if (hasPendingSettingsSaves()) return flushSettingsSaves().then(check);
+      check();
     },
-    [activeSnapshots, guard.drafts, snapshotDraft],
+    [inspectDraftState],
   );
   const switchSection = useCallback(
     (section: SettingsPageId, showMobileDetail: boolean, fromDirectory: boolean) => {
@@ -425,12 +438,13 @@ function SettingsContent({
     }
   }, [nav, open, activePage, singleColumn, hasExplicitTarget]);
 
-  const requestClose = () => {
-    if (hasPendingSettingsSaves())
-      void flushSettingsSaves().then(() => {
+  const requestClose = (): void | Promise<void> => {
+    if (hasPendingSettingsSaves()) {
+      return flushSettingsSaves().then(() => {
         if (alive.current) guard.requestClose();
       });
-    else guard.requestClose();
+    }
+    guard.requestClose();
   };
   const previousDetail = singleColumn ? detailReturns.at(-1) : undefined;
   const returnToDirectory =
@@ -442,22 +456,44 @@ function SettingsContent({
       : beforeLogin
         ? '关闭设置'
         : '返回';
-  const back = () => {
+  const beforeSwipeBack = (): boolean | Promise<boolean> => {
+    if (searching) return true;
+    const state = inspectDraftState();
+    if (state === 'busy') return false;
+    if (state === 'dirty') {
+      return new Promise<boolean>((resolve) => {
+        setPendingNavigation((current) => {
+          if (current) {
+            resolve(false);
+            return current;
+          }
+          return {
+            navigate: () => {
+              swipeLeaveApproved.current = true;
+            },
+            resolve,
+          };
+        });
+      });
+    }
+    return true;
+  };
+  const back = (): void | Promise<void> => {
     if (searching) {
       closeSearch();
     } else if (previousDetail) {
-      requestNavigation(() => {
+      return requestNavigation(() => {
         setDetailReturns((current) => current.slice(0, -1));
         setActiveId(previousDetail.page);
         setLinkedTarget(previousDetail.target);
       });
     } else if (returnToDirectory) {
-      requestNavigation(() => {
+      return requestNavigation(() => {
         setLinkedTarget(null);
         setMobileDetailOpen(false);
       });
-    } else if (beforeLogin) requestClose();
-    else requestNavigation(onClose);
+    } else if (beforeLogin) return requestClose();
+    else return requestNavigation(onClose);
   };
   useMobileBack(
     Boolean(nav) &&
@@ -469,12 +505,16 @@ function SettingsContent({
     30,
     () =>
       searching ? (searchResultsRef.current ?? nav?.parentElement ?? null) : detailLayerRef.current,
+    'page',
+    beforeSwipeBack,
   );
   useMobileBack(
     embedded && tabActive && open && !closing && Boolean(onClose),
     back,
     20,
     () => pageRef.current,
+    'page',
+    beforeSwipeBack,
   );
   const closeOnEscape = searching ? closeSearch : requestClose;
   useSurfaceEscape(
@@ -780,7 +820,11 @@ function SettingsContent({
       )}
       {pendingNavigation && (
         <Modal
-          onClose={() => setPendingNavigation(null)}
+          onClose={() => {
+            const resolve = pendingNavigation.resolve;
+            setPendingNavigation(null);
+            resolve?.(false);
+          }}
           className="weq-message-modal"
           labelledBy="weq-settings-leave-title"
         >
@@ -796,7 +840,11 @@ function SettingsContent({
                 type="button"
                 className="weq-dialog-x"
                 aria-label="继续编辑"
-                onClick={() => setPendingNavigation(null)}
+                onClick={() => {
+                  const resolve = pendingNavigation.resolve;
+                  setPendingNavigation(null);
+                  resolve?.(false);
+                }}
               >
                 <X size={16} />
               </button>
@@ -809,9 +857,10 @@ function SettingsContent({
                 type="button"
                 className="weq-action-soft"
                 onClick={() => {
-                  const navigate = pendingNavigation.navigate;
+                  const { navigate, resolve } = pendingNavigation;
                   setPendingNavigation(null);
                   navigate();
+                  resolve?.(true);
                 }}
               >
                 暂时离开
@@ -820,7 +869,9 @@ function SettingsContent({
                 type="button"
                 className="weq-action-primary"
                 onClick={() => {
+                  const resolve = pendingNavigation.resolve;
                   setPendingNavigation(null);
+                  resolve?.(false);
                   const body = nav?.parentElement?.querySelector('.weq-settings-body');
                   const save = [
                     ...(body?.querySelectorAll<HTMLButtonElement>('button') ?? []),

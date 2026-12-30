@@ -460,3 +460,127 @@ it('仅视口高度变化（如软键盘收起）触发 resize 时不取消进�
   await act(async () => entryAnimation.finish());
   expect(isMobileNavigationBusy()).toBe(false);
 });
+
+it('异步返回守卫拒绝时先平滑回弹不滑飞，允许时顺势滑出再提交且不重复派发 back 信号', async () => {
+  let resolveGuard!: (allow: boolean) => void;
+  const onBack = vi.fn();
+  const backSignals: string[] = [];
+  const onNavigate = (event: Event) => {
+    const detail = (event as CustomEvent<{ direction: string }>).detail;
+    if (detail.direction === 'back') backSignals.push('back');
+  };
+  function GuardedFixture() {
+    const shell = useRef<HTMLDivElement>(null);
+    const page = useRef<HTMLDivElement>(null);
+    const [open, setOpen] = useState(true);
+    useMobileBack(
+      open,
+      () => {
+        onBack();
+        setOpen(false);
+      },
+      30,
+      () => page.current,
+      'page',
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveGuard = resolve;
+        }),
+    );
+    return createElement(
+      'div',
+      { ref: shell },
+      createElement(MobileNavigationRuntime, { root: shell }),
+      open && createElement('div', { ref: page, 'data-testid': 'guarded' }, '草稿页'),
+    );
+  }
+  window.addEventListener('weq-mobile-navigate', onNavigate);
+  try {
+    await act(async () => root.render(createElement(GuardedFixture)));
+    animations = [];
+    const shell = host.firstElementChild as HTMLElement;
+    const page = host.querySelector('[data-testid="guarded"]') as HTMLElement;
+
+    // 1. 守卫拒绝：等待决议期间不先滑飞整页、不加 animating 遮罩，拒绝后平滑回弹。
+    touch(page, 'touchstart', 4);
+    touch(page, 'touchmove', 164);
+    touch(page, 'touchend', 164);
+    expect(animations).toHaveLength(0);
+    expect(shell.dataset.mobileAnimating).toBeUndefined();
+    expect(page.style.transform).toBe('translateX(160px)');
+    await act(async () => {
+      resolveGuard(false);
+      await Promise.resolve();
+    });
+    expect(animations).toHaveLength(1);
+    expect(page.style.transform).toBe('translateX(0px)');
+    await act(async () => animations[0]!.finish());
+    expect(page.style.transform).toBe('');
+    expect(onBack).not.toHaveBeenCalled();
+
+    // 2. 守卫允许：顺势滑出到 390px 后提交，卸载 cleanup 不再重复派发第二个 back 信号。
+    animations = [];
+    backSignals.length = 0;
+    touch(page, 'touchstart', 4);
+    touch(page, 'touchmove', 164);
+    touch(page, 'touchend', 164);
+    await act(async () => {
+      resolveGuard(true);
+      await Promise.resolve();
+    });
+    expect(animations).toHaveLength(1);
+    expect(page.style.transform).toBe('translateX(390px)');
+    await act(async () => animations[0]!.finish());
+    expect(onBack).toHaveBeenCalledOnce();
+    expect(host.querySelector('[data-testid="guarded"]')).toBeNull();
+    expect(backSignals).toEqual(['back']);
+  } finally {
+    window.removeEventListener('weq-mobile-navigate', onNavigate);
+  }
+});
+
+it('异步提交（如设置防抖保存队列）期间保持滑出完成态，落盘后再清场', async () => {
+  let finishSave!: () => void;
+  const committed = vi.fn();
+  function AsyncBackFixture() {
+    const shell = useRef<HTMLDivElement>(null);
+    const page = useRef<HTMLDivElement>(null);
+    const [open, setOpen] = useState(true);
+    useMobileBack(
+      open,
+      () =>
+        new Promise<void>((resolve) => {
+          finishSave = () => {
+            committed();
+            setOpen(false);
+            resolve();
+          };
+        }),
+      30,
+      () => page.current,
+    );
+    return createElement(
+      'div',
+      { ref: shell },
+      createElement(MobileNavigationRuntime, { root: shell }),
+      open && createElement('div', { ref: page, 'data-testid': 'async-save' }, '保存中页'),
+    );
+  }
+  await act(async () => root.render(createElement(AsyncBackFixture)));
+  animations = [];
+  const page = host.querySelector('[data-testid="async-save"]') as HTMLElement;
+  touch(page, 'touchstart', 4);
+  touch(page, 'touchmove', 164);
+  touch(page, 'touchend', 164);
+  await act(async () => animations.at(-1)!.finish());
+  // 异步保存尚未完成前，节点维持 translateX(390px) 不瞬移弹回。
+  expect(page.style.transform).toBe('translateX(390px)');
+  expect(isMobileNavigationBusy()).toBe(true);
+  await act(async () => {
+    finishSave();
+    await Promise.resolve();
+  });
+  expect(committed).toHaveBeenCalledOnce();
+  expect(host.querySelector('[data-testid="async-save"]')).toBeNull();
+  expect(isMobileNavigationBusy()).toBe(false);
+});

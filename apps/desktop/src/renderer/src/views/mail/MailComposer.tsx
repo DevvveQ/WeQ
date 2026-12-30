@@ -131,25 +131,49 @@ export function MailComposer({
     return () => window.removeEventListener('beforeunload', beforeUnload);
   }, [dirty]);
 
+  const swipeDiscardApproved = useRef(false);
+  async function confirmDiscard(): Promise<boolean> {
+    if (busy || uploading) return false;
+    if (!dirty) return true;
+    return useDialog.getState().confirm('放弃未保存的邮件？', '当前内容尚未保存到草稿箱。', {
+      danger: 'outline',
+      okLabel: '放弃',
+      cancelLabel: '继续编辑',
+      tone: 'warning',
+    });
+  }
+
   async function close(): Promise<void> {
     if (busy || uploading) return;
-    if (
-      dirty &&
-      !(await useDialog.getState().confirm('放弃未保存的邮件？', '当前内容尚未保存到草稿箱。', {
-        danger: 'outline',
-        okLabel: '放弃',
-        cancelLabel: '继续编辑',
-        tone: 'warning',
-      }))
-    )
+    if (swipeDiscardApproved.current) {
+      swipeDiscardApproved.current = false;
+      onClose();
       return;
+    }
+    if (!(await confirmDiscard())) return;
     onClose();
   }
   useMobileBack(
     !hidden,
-    () => void close(),
+    () => {
+      if (swipeDiscardApproved.current) {
+        swipeDiscardApproved.current = false;
+        onClose();
+        return;
+      }
+      void close();
+    },
     50,
     () => pane.current,
+    'page',
+    () => {
+      if (busy || uploading) return false;
+      if (!dirty) return true;
+      return confirmDiscard().then((ok) => {
+        if (ok) swipeDiscardApproved.current = true;
+        return ok;
+      });
+    },
   );
 
   function format(command: string, value?: string): void {

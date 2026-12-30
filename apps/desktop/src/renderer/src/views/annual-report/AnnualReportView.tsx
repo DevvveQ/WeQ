@@ -500,7 +500,7 @@ function ReportDeckView({
   const homeCardIndex = useRef(0);
   /** 报告内的浮层宿主（目前只有 QQ 空间分享灯箱）—— 详见 ReportViewContextValue。 */
   const overlayHostRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!tabActive || !rootRef.current?.querySelector('[data-layout="reading"]')) return;
     rootRef.current
       .querySelector<HTMLElement>('.weq-report-tick[aria-current="true"]')

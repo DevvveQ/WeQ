@@ -3,9 +3,9 @@ import { flushSync } from 'react-dom';
 import {
   attachMobileHistory,
   isMobileNavigation,
-  mobileBack,
   mobileBackEntry,
   mobileBackTarget,
+  mobileBackWithPending,
 } from '../hooks/useMobileNavigation';
 import { getSingleColumnLayoutSnapshot, subscribeResponsiveLayout } from '../lib/responsiveLayout';
 import { shouldCompleteMobileSwipe, type MobileNavigationChange } from '../lib/mobileNavigation';
@@ -46,6 +46,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
     let pendingSwipeMove = false;
     let pendingNavigate = false;
     let navigationToken = 0;
+    let swipeToken = 0;
     let animation: Animation | undefined;
     let animationCleanup: (() => void) | undefined;
     let completing = false;
@@ -112,6 +113,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       swipe = undefined;
     };
     const clearSwipe = () => {
+      swipeToken += 1;
       stopTracking();
       cancelSwipeMove();
       if (swipe?.kind === 'back' && swipe.layout) {
@@ -258,11 +260,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
             return;
           }
           if (direction === 'back') {
-            animate(
-              target,
-              [{ transform: 'translate3d(-16px, 0, 0)' }, { transform: 'translate3d(0, 0, 0)' }],
-              160,
-            );
+            animate(target, [{ opacity: 0.94 }, { opacity: 1 }], 120);
             return;
           }
           animate(target, [{ opacity: 0.96 }, { opacity: 1 }], 100);
@@ -488,41 +486,87 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
         void completeRootTransition(current.distance, accepted, next);
         return;
       }
-      const endDistance = accepted ? sign * width : 0;
-      const frames = reduceMotion
-        ? [{ opacity: current.target.style.opacity || 1 }, { opacity: accepted ? 0.6 : 1 }]
-        : [
-            { transform: `translateX(${current.distance}px)` },
-            { transform: `translateX(${endDistance}px)` },
-          ];
-      completing = true;
-      element.dataset.mobileAnimating = 'true';
-      if (reduceMotion) current.target.style.opacity = accepted ? '0.6' : '1';
-      else current.target.style.transform = `translateX(${endDistance}px)`;
-      animate(
-        current.target,
-        frames,
-        200,
-        () => {
-          backCommitted = accepted;
-          try {
-            if (accepted) {
-              // 同步刷出退出后的 DOM 状态，再还原拖动节点，无需等待多余的 2-rAF 且不闪回。
-              flushSync(() => {
-                mobileBack(current.entryId);
-              });
+      const runBackSlide = (shouldCommit: boolean) => {
+        const endDistance = shouldCommit ? sign * width : 0;
+        const frames = reduceMotion
+          ? [{ opacity: current.target.style.opacity || 1 }, { opacity: shouldCommit ? 0.6 : 1 }]
+          : [
+              { transform: `translateX(${current.distance}px)` },
+              { transform: `translateX(${endDistance}px)` },
+            ];
+        completing = true;
+        element.dataset.mobileAnimating = 'true';
+        if (reduceMotion) current.target.style.opacity = shouldCommit ? '0.6' : '1';
+        else current.target.style.transform = `translateX(${endDistance}px)`;
+        const token = swipeToken;
+        animate(
+          current.target,
+          frames,
+          200,
+          () => {
+            if (token !== swipeToken) return;
+            backCommitted = shouldCommit;
+            let pending: Promise<void> | undefined;
+            try {
+              if (shouldCommit) {
+                // 同步刷出退出后的 DOM 状态，再还原拖动节点，无需等待多余的 2-rAF 且不闪回。
+                flushSync(() => {
+                  pending = mobileBackWithPending(current.entryId).pending;
+                });
+              }
+            } catch (error) {
+              completing = false;
+              clearSwipe();
+              throw error;
             }
-          } finally {
+            if (pending) {
+              // 异步保存收尾期间保持滑出完成态，避免提前重置 transform 造成瞬移弹回。
+              void pending.finally(() => {
+                if (token !== swipeToken) return;
+                completing = false;
+                clearSwipe();
+              });
+            } else {
+              completing = false;
+              clearSwipe();
+            }
+          },
+          undefined,
+          () => {
+            if (token !== swipeToken) return;
             completing = false;
             clearSwipe();
-          }
-        },
-        undefined,
-        () => {
-          completing = false;
-          clearSwipe();
-        },
-      );
+          },
+        );
+      };
+
+      const entry = accepted ? mobileBackEntry() : undefined;
+      if (accepted && entry && entry.id === current.entryId && entry.beforeSwipeBack) {
+        completing = true;
+        const token = swipeToken;
+        let decision: boolean | Promise<boolean>;
+        try {
+          decision = entry.beforeSwipeBack();
+        } catch {
+          decision = false;
+        }
+        if (typeof decision === 'boolean') {
+          runBackSlide(decision);
+        } else {
+          void decision.then(
+            (allow) => {
+              if (token !== swipeToken) return;
+              runBackSlide(Boolean(allow));
+            },
+            () => {
+              if (token !== swipeToken) return;
+              runBackSlide(false);
+            },
+          );
+        }
+        return;
+      }
+      runBackSlide(accepted);
     };
     function end(event: TouchEvent) {
       if (!swipe || completing) return;

@@ -1,7 +1,9 @@
 export type MobileBackEntry = {
   id: string;
   priority: number;
-  back: () => void;
+  back: () => void | Promise<void>;
+  /** 侧滑松手达到提交阈值时的返回守卫；返回 false 或 Promise<false> 时平滑回弹，不先滑飞整页。 */
+  beforeSwipeBack?: () => boolean | Promise<boolean>;
   target?: () => HTMLElement | null;
   retained?: boolean;
   /** 区分页面级与浮层/菜单级返回项，避免轻菜单开合震动底层主标签分页器。 */
@@ -52,12 +54,20 @@ export class MobileBackStack {
     this.entries = [];
   }
 
-  back(): boolean {
+  backWithPending(): { handled: boolean; pending?: Promise<void> } {
     const entry = this.top;
-    if (!entry) return false;
+    if (!entry) return { handled: false };
     if (!entry.retained) this.remove(entry.id);
-    entry.back();
-    return true;
+    const result = entry.back();
+    const pending =
+      result && typeof (result as Promise<void>).then === 'function'
+        ? (result as Promise<void>)
+        : undefined;
+    return { handled: true, pending };
+  }
+
+  back(): boolean {
+    return this.backWithPending().handled;
   }
 }
 

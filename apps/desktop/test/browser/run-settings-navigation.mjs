@@ -30,8 +30,7 @@ const server = await createServer({
 });
 const settingsNav = (page) => page.locator('.weq-settings-nav');
 async function openSettingsDirectory(page) {
-  const nav = settingsNav(page);
-  if (await nav.isVisible()) return;
+  if (await page.locator('.weq-settings-nav:not([inert])').isVisible()) return;
   const back = page.getByRole('button', { name: '返回设置', exact: true });
   if (await back.isVisible()) {
     await back.click();
@@ -44,7 +43,7 @@ async function openSettingsDirectory(page) {
     await page.getByText('消息页面', { exact: true }).waitFor();
     await page.getByRole('button', { name: '打开设置', exact: true }).click();
   }
-  await nav.waitFor();
+  await page.locator('.weq-settings-nav:not([inert])').waitFor();
 }
 async function openSetting(page, name) {
   await openSettingsDirectory(page);
@@ -486,15 +485,25 @@ try {
   await backToSettings.waitFor();
   await defaultDetail.waitFor();
   await backToSettings.click();
+  // 单栏目录滚到中段后进入子页，目录仍留在底层并 inert 冻结，返回后精确保持滚位且拉宽无残留 inert。
+  const directoryScroll = settingsNav(remotePage).locator('.weq-settings-nav-groups').first();
+  await directoryScroll.evaluate((node) => {
+    node.scrollTop = 140;
+  });
   await settingsNav(remotePage).getByRole('button', { name: '消息显示', exact: true }).click();
   const messageDisplay = remotePage.getByRole('group', { name: '消息元数据', exact: true });
   await messageDisplay.waitFor();
+  assert.equal(await settingsNav(remotePage).evaluate((node) => node.inert), true);
+  assert.equal(await directoryScroll.evaluate((node) => node.scrollTop), 140);
   await remotePage.setViewportSize(landscape);
-  await settingsNav(remotePage).waitFor();
+  await remotePage.locator('.weq-settings-nav:not([inert])').waitFor();
   await messageDisplay.waitFor();
   await remotePage.setViewportSize(portrait);
   await backToSettings.waitFor();
   await messageDisplay.waitFor();
+  await backToSettings.click();
+  await remotePage.locator('.weq-settings-nav:not([inert])').waitFor();
+  assert.equal(await directoryScroll.evaluate((node) => node.scrollTop), 140);
   for (const width of [1180, 390]) {
     await remotePage.setViewportSize({ width, height: 844 });
     await remotePage.goto(

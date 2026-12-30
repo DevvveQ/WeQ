@@ -25,6 +25,19 @@ let ignoringPopTimer: number | null = null;
 let attached = false;
 const marker = `weq-mobile-${Date.now()}`;
 const pendingConsumedRetained = new Map<string, number>();
+const recentlyConsumedSignals = new Map<string, number>();
+
+function markConsumedSignal(id: string) {
+  const token = ++retainedConsumeToken;
+  recentlyConsumedSignals.set(id, token);
+  window.setTimeout(() => {
+    if (recentlyConsumedSignals.get(id) === token) recentlyConsumedSignals.delete(id);
+  }, 120);
+}
+
+function clearConsumedSignal(id: string) {
+  return recentlyConsumedSignals.delete(id);
+}
 
 function clearIgnoringPopTimer() {
   if (ignoringPopTimer !== null) {
@@ -54,6 +67,7 @@ function releasePendingConsumedRetained(id: string) {
 
 function clearPendingConsumedRetained() {
   pendingConsumedRetained.clear();
+  recentlyConsumedSignals.clear();
 }
 
 function markRetainedConsumed(id: string) {
@@ -102,24 +116,34 @@ function syncHistory() {
   });
 }
 
-function consumeBack(expectedId?: string) {
+function consumeBackWithPending(expectedId?: string): {
+  handled: boolean;
+  pending?: Promise<void>;
+} {
   const top = stack.top;
-  if (!top) return false;
-  if (expectedId !== undefined && top.id !== expectedId) return false;
-  if (top.retained && pendingConsumedRetained.has(top.id)) return false;
+  if (!top) return { handled: false };
+  if (expectedId !== undefined && top.id !== expectedId) return { handled: false };
+  if (top.retained && pendingConsumedRetained.has(top.id)) return { handled: false };
   blurMobileEditor();
   const source = top.target?.();
   if (top.retained) markRetainedConsumed(top.id);
-  let consumed = false;
+  markConsumedSignal(top.id);
+  let result: { handled: boolean; pending?: Promise<void> };
   try {
-    consumed = stack.back();
+    result = stack.backWithPending();
   } catch (error) {
     if (top.retained) releasePendingConsumedRetained(top.id);
+    clearConsumedSignal(top.id);
     throw error;
   }
-  if (consumed) signal('back', source, top.kind);
+  if (result.handled) signal('back', source, top.kind);
+  else clearConsumedSignal(top.id);
   syncHistory();
-  return consumed;
+  return result;
+}
+
+function consumeBack(expectedId?: string) {
+  return consumeBackWithPending(expectedId).handled;
 }
 
 export function mobileBack(expectedId?: string) {
@@ -127,6 +151,14 @@ export function mobileBack(expectedId?: string) {
   if (!stack.size) return false;
   // 立即同步提交返回状态，不再等待浏览器异步 popstate；历史哨兵在后台对齐。
   return consumeBack(expectedId);
+}
+
+export function mobileBackWithPending(expectedId?: string): {
+  handled: boolean;
+  pending?: Promise<void>;
+} {
+  if (!isMobileNavigation() || !stack.size) return { handled: false };
+  return consumeBackWithPending(expectedId);
 }
 
 export function mobileBackTarget() {
@@ -146,6 +178,7 @@ export function registerMobileBack(entry: MobileBackEntry) {
   // React 卸载时 ref 已可能清空，保留原节点以识别本次退出来自哪个页面或浮层。
   const source = entry.target?.();
   releasePendingConsumedRetained(entry.id);
+  clearConsumedSignal(entry.id);
   const remove = stack.register(entry);
   signal('forward', source, entry.kind);
   syncHistory();
@@ -153,8 +186,9 @@ export function registerMobileBack(entry: MobileBackEntry) {
     const top = stack.top?.id === entry.id;
     const departing = entry.target?.() ?? source;
     releasePendingConsumedRetained(entry.id);
+    const alreadySignaled = clearConsumedSignal(entry.id);
     remove();
-    if (top) signal('back', departing, entry.kind);
+    if (top && !alreadySignaled) signal('back', departing, entry.kind);
     syncHistory();
   };
 }
@@ -180,10 +214,11 @@ function blurMobileEditor() {
 
 export function useMobileBack(
   active: boolean,
-  back: () => void,
+  back: () => void | Promise<void>,
   priority = 20,
   target?: () => HTMLElement | null,
   kind: 'page' | 'overlay' = 'page',
+  beforeSwipeBack?: () => boolean | Promise<boolean>,
 ) {
   const renderDocument = useRenderDocument();
   const tabActive = useTabActive();
@@ -193,8 +228,8 @@ export function useMobileBack(
     () => false,
   );
   const id = useRef(`layer-${++sequence}`);
-  const latest = useRef({ back, target });
-  latest.current = { back, target };
+  const latest = useRef({ back, target, beforeSwipeBack });
+  latest.current = { back, target, beforeSwipeBack };
   useLayoutEffect(() => {
     // 系统工具窗有自己的目录导航，不向主窗口的浏览历史注册返回动作。
     if (!active || !tabActive || !mobile || renderDocument !== document) return;
@@ -204,6 +239,9 @@ export function useMobileBack(
       retained: true,
       kind,
       back: () => latest.current.back(),
+      beforeSwipeBack: latest.current.beforeSwipeBack
+        ? () => latest.current.beforeSwipeBack?.() ?? true
+        : undefined,
       target: () => latest.current.target?.() ?? null,
     });
   }, [active, tabActive, priority, renderDocument, mobile, kind]);
