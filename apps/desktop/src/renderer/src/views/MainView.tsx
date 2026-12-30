@@ -14622,7 +14622,11 @@ function MainWorkspace(): ReactElement {
                 shell.view === 'qzone' ||
                 shell.view === 'mail' ||
                 channelActive ? null : (
-                  <RetainedTabs snapshotKey="main" activeKey={shell.view} panelRef={mainPanelRef}>
+                  <RetainedTabs
+                    snapshotKey="main"
+                    activeKey={mobileLayout && shell.mobileChatUnderlay ? 'messages' : shell.view}
+                    panelRef={mainPanelRef}
+                  >
                     <TabActivity
                       active={
                         shell.view === 'contacts' ||
@@ -14710,7 +14714,9 @@ function MainWorkspace(): ReactElement {
                             if (!mobileLayout || !mobileBack()) shell.switchView('messages');
                           }}
                         />
-                      ) : shell.view === 'contacts' && shell.contactNotice ? (
+                      ) : !(mobileLayout && shell.mobileChatUnderlay) &&
+                        shell.view === 'contacts' &&
+                        shell.contactNotice ? (
                         <ContactNoticesPanel
                           open
                           tab={shell.contactNotice}
@@ -14746,7 +14752,9 @@ function MainWorkspace(): ReactElement {
                           }
                           onOpenGroupProfile={openNoticeGroupProfile}
                         />
-                      ) : shell.view === 'contacts' && shell.contactOnlineStatus ? (
+                      ) : !(mobileLayout && shell.mobileChatUnderlay) &&
+                        shell.view === 'contacts' &&
+                        shell.contactOnlineStatus ? (
                         <OnlineStatusOverviewPage
                           onClose={shell.backContactOnlineStatus}
                           showBack={shell.onlineStatusReturnPending}
@@ -14777,310 +14785,413 @@ function MainWorkspace(): ReactElement {
                         </Suspense>
                       ) : (
                         <div className="weq-template-main-wrap">
-                          <div className="weq-readonly-chat">
-                            <ChatMainContent
-                              key={messageScope}
-                              draftScope={messageScope || undefined}
-                              onLoadOlder={requestOlderMessages}
-                              onLoadNewer={requestNewerMessages}
-                              hasOlder={hasOlder}
-                              onTimelineElement={captureNotificationTimeline}
-                              user={user}
-                              view={shell.view}
-                              contactTab={shell.contactTab}
-                              selectedContact={selectedContactForDetail}
-                              onPreviewContactChat={(contact) =>
-                                void previewPrivateChat(contact, 'contact')
-                              }
-                              contactPreviewContent={
-                                privatePreview?.source === 'contact' && !privatePreview.anchor
-                                  ? conversationPreviewContent
-                                  : null
-                              }
-                              contactWorkspaceTab={shell.contactWorkspaceTab}
-                              contactWorkspaceRequest={shell.contactWorkspaceRequest}
-                              onContactWorkspaceTabChange={shell.setContactWorkspaceTab}
-                              selectedGroupConversation={selectedGroupConversationForDetail}
-                              groupWorkspaceLocation={groupWorkspaceLocation ?? undefined}
-                              activeConversation={
-                                activeConversation?.type === 'merged'
-                                  ? undefined
-                                  : activeConversation
-                              }
-                              peerProfiles={profileByUid}
-                              messages={templateMessages}
-                              peerTyping={qqPeerTyping}
-                              messageRenderers={messageRenderers}
-                              loadingMessages={messagesLoading}
-                              locatingMessage={locatingMessage}
-                              loadError={
-                                failedStage === 'entry'
-                                  ? loaded.length
-                                    ? '部分聊天记录暂时无法加载'
-                                    : '这段聊天记录暂时无法加载'
-                                  : undefined
-                              }
-                              onRetryMessageLoad={retryEntry}
-                              pagingLoadError={failedStage === 'entry' ? undefined : failedStage}
-                              loadingNewer={loadingNewerMessages}
-                              entryCalibrationRevision={entryCalibrationRevision}
-                              initialReadingPosition={initialReadingPosition}
-                              atLatest={anchoredToLatest}
-                              latestMessageSeq={
-                                selectedUid
-                                  ? recentContactsByUid.get(selectedUid)?.msgSeq
-                                  : undefined
-                              }
-                              onPreviewLatest={(conversation) =>
-                                void previewConversation(conversation, 'latest')
-                              }
-                              onJumpToLatest={async () => {
-                                const selection = selectionRef.current;
-                                const previousWindow = windowRef.current;
-                                const account = user.identityValue;
-                                const scroll = nativeMessageScrollRef.current;
-                                const viewport = scroll && timelineViewport(scroll);
-                                const scrollRevision = viewport?.scrollRevision?.();
-                                if (!selection) return false;
-                                try {
-                                  const page = await client.account.listLatest.query({
-                                    ...messageBindingRef.current,
-                                    readWindow: selection.readWindow,
-                                    deferReplyMedia: true,
-                                    kind: selection.kind === 'group' ? 'group' : 'c2c',
-                                    conv: selection.id,
-                                    limit: PAGE_SIZE,
-                                  });
-                                  if (
-                                    selectionRef.current !== selection ||
-                                    windowRef.current !== previousWindow ||
-                                    viewport?.scrollRevision?.() !== scrollRevision ||
-                                    useViewState.getState().openedUin !== account
-                                  )
-                                    return false;
-                                  const rows = page.map(toMessageWire).reverse();
-                                  pendingScrollRestoreRef.current = null;
-                                  cachedScrollRef.current = null;
-                                  windowRef.current = {
-                                    minSeq: rows[0]?.msgSeq ?? null,
-                                    anchored: true,
-                                  };
-                                  loadedRef.current = rows;
-                                  verifiedWindowRowsRef.current = rows;
-                                  loadedRevisionRef.current = conversationWindows.revision;
-                                  windowVerifiedAtRef.current = Date.now();
-                                  setLoaded(rows);
-                                  setAnchoredToLatest(true);
-                                  setHasNewer(false);
-                                  setHasOlder(page.length >= PAGE_SIZE);
-                                  return true;
-                                } catch (error) {
-                                  pushToast({
-                                    tone: 'error',
-                                    message: '无法定位到最新消息',
-                                    source: conversationNotificationSource(selectedConversation),
-                                    detail: error instanceof Error ? error.message : String(error),
-                                  });
-                                  return false;
+                          <div
+                            className="weq-readonly-chat"
+                            inert={mobileLayout && shell.mobileChatUnderlay ? true : undefined}
+                            aria-hidden={
+                              mobileLayout && shell.mobileChatUnderlay ? true : undefined
+                            }
+                          >
+                            <TabActivity
+                              active={!(mobileLayout && shell.mobileChatUnderlay)}
+                              keepMounted={mobileLayout && shell.mobileChatUnderlay}
+                            >
+                              <ChatMainContent
+                                key={messageScope}
+                                draftScope={messageScope || undefined}
+                                onLoadOlder={requestOlderMessages}
+                                onLoadNewer={requestNewerMessages}
+                                hasOlder={hasOlder}
+                                onTimelineElement={captureNotificationTimeline}
+                                user={user}
+                                view={
+                                  mobileLayout && shell.mobileChatUnderlay ? 'messages' : shell.view
                                 }
-                              }}
-                              onJumpToReadingPosition={
-                                readingPrompt.show ? jumpToReadingPosition : undefined
-                              }
-                              onDismissReadingJump={readingPrompt.dismiss}
-                              chatJumpLayout={mergeChatJumpButtons ? 'combined' : 'separate'}
-                              readThroughViewport={readThroughViewport}
-                              confirmedReadSeq={cachedReadPosition?.readSeq ?? undefined}
-                              unreadDividerRange={
-                                entryFirstUnreadSeq && entryLastUnreadSeq
-                                  ? { firstSeq: entryFirstUnreadSeq, lastSeq: entryLastUnreadSeq }
-                                  : undefined
-                              }
-                              onReadCurrentConversation={
-                                readThroughViewport && !readViewportActive
-                                  ? undefined
-                                  : (conv, visibleSeqs, throughSeq) => {
-                                      if (
-                                        visibleSeqs ||
-                                        throughSeq ||
-                                        unreadSnapshotPendingRef.current?.convId !== conv.id
-                                      )
-                                        return markVisibleConversationRead(conv, {
-                                          visibleSeqs,
-                                          throughSeq,
-                                        });
-                                      return undefined;
-                                    }
-                              }
-                              onSeeReplies={
-                                readViewportActive && (!IS_WEB || firstPageStreamReady)
-                                  ? confirmVisibleReplies
-                                  : undefined
-                              }
-                              pendingInteractions={
-                                messagesTabActive &&
-                                !settingsOpen &&
-                                !dressUpOpen &&
-                                !interactionViewportLocked &&
-                                (!mobileLayout || !mobileConversationList) &&
-                                selectedConversation &&
-                                selectedConversation.type !== 'merged'
-                                  ? interactionBadges.byConversation.get(
-                                      `${selectedConversation.type === 'group' ? 'group' : 'c2c'}:${selectedConversation.id}`,
+                                contactTab={shell.contactTab}
+                                selectedContact={selectedContactForDetail}
+                                onPreviewContactChat={(contact) =>
+                                  void previewPrivateChat(contact, 'contact')
+                                }
+                                contactPreviewContent={
+                                  privatePreview?.source === 'contact' && !privatePreview.anchor
+                                    ? conversationPreviewContent
+                                    : null
+                                }
+                                contactWorkspaceTab={shell.contactWorkspaceTab}
+                                contactWorkspaceRequest={shell.contactWorkspaceRequest}
+                                onContactWorkspaceTabChange={shell.setContactWorkspaceTab}
+                                selectedGroupConversation={selectedGroupConversationForDetail}
+                                groupWorkspaceLocation={groupWorkspaceLocation ?? undefined}
+                                activeConversation={
+                                  activeConversation?.type === 'merged'
+                                    ? undefined
+                                    : activeConversation
+                                }
+                                peerProfiles={profileByUid}
+                                messages={templateMessages}
+                                peerTyping={qqPeerTyping}
+                                messageRenderers={messageRenderers}
+                                loadingMessages={messagesLoading}
+                                locatingMessage={locatingMessage}
+                                loadError={
+                                  failedStage === 'entry'
+                                    ? loaded.length
+                                      ? '部分聊天记录暂时无法加载'
+                                      : '这段聊天记录暂时无法加载'
+                                    : undefined
+                                }
+                                onRetryMessageLoad={retryEntry}
+                                pagingLoadError={failedStage === 'entry' ? undefined : failedStage}
+                                loadingNewer={loadingNewerMessages}
+                                entryCalibrationRevision={entryCalibrationRevision}
+                                initialReadingPosition={initialReadingPosition}
+                                atLatest={anchoredToLatest}
+                                latestMessageSeq={
+                                  selectedUid
+                                    ? recentContactsByUid.get(selectedUid)?.msgSeq
+                                    : undefined
+                                }
+                                onPreviewLatest={(conversation) =>
+                                  void previewConversation(conversation, 'latest')
+                                }
+                                onJumpToLatest={async () => {
+                                  const selection = selectionRef.current;
+                                  const previousWindow = windowRef.current;
+                                  const account = user.identityValue;
+                                  const scroll = nativeMessageScrollRef.current;
+                                  const viewport = scroll && timelineViewport(scroll);
+                                  const scrollRevision = viewport?.scrollRevision?.();
+                                  if (!selection) return false;
+                                  try {
+                                    const page = await client.account.listLatest.query({
+                                      ...messageBindingRef.current,
+                                      readWindow: selection.readWindow,
+                                      deferReplyMedia: true,
+                                      kind: selection.kind === 'group' ? 'group' : 'c2c',
+                                      conv: selection.id,
+                                      limit: PAGE_SIZE,
+                                    });
+                                    if (
+                                      selectionRef.current !== selection ||
+                                      windowRef.current !== previousWindow ||
+                                      viewport?.scrollRevision?.() !== scrollRevision ||
+                                      useViewState.getState().openedUin !== account
                                     )
-                                  : undefined
-                              }
-                              onSeeInteractions={
-                                qqReadOnly ? undefined : interactionBadges.acknowledge
-                              }
-                              conversationPrefs={conversationPrefs}
-                              drafts={drafts}
-                              query={shell.query}
-                              onBackContact={shell.backContact}
-                              onBackGroup={shell.backGroup}
-                              onLoadMoreGroupMembers={requestMoreGroupMembers}
-                              onGroupMemberDemand={onGroupMemberDemand}
-                              groupMembersLoading={selectedGroupMembersLoading}
-                              groupMembersError={selectedGroupMembersError}
-                              mapGroupRosterMember={mapGroupMemberWire}
-                              profileLoading={groupDetail.isLoading}
-                              sendAvailable={sendAvailable}
-                              sendBlockedReason={sendBlockedReason}
-                              onSend={sendComposerMessage}
-                              onSendMeme={sendMeme}
-                              onStartOutgoingMessage={(message) => {
-                                if (
-                                  message.conversationId === selectedConversation?.id &&
-                                  sendAvailable
-                                )
-                                  outgoingQueue.current.start(message.id);
-                              }}
-                              onCancelOutgoingMessage={cancelOutgoing}
-                              onRepeatMessage={repeatMessage}
-                              onResolveMentions={resolveMentions}
-                              onSearchMentionMembers={async (query, conversation) => {
-                                const result = await client.account.searchGroupMembers.query({
-                                  groupCode: conversation.id,
-                                  keyword: query,
-                                  limit: 200,
-                                  offset: 0,
-                                });
-                                return result.members.map(mapGroupMemberWire);
-                              }}
-                              onStartCall={startVoiceCall}
-                              onSendArk={sendArkCard}
-                              arkLocation={arkLocation}
-                              arkContacts={arkContacts}
-                              arkContext={arkContext}
-                              onSendElementMode={sendElementMode}
-                              onSendFlash={sendFlashTransfer}
-                              onSendFlashPhoto={sendFlashPhoto}
-                              onSendBubbleVideo={sendBubbleVideo}
-                              onSendRedPacket={sendRedPacket}
-                              onDraftChange={updateDraft}
-                              onSentSpeechDraft={clearSentSpeechDraft}
-                              onDraftClear={(_conversationId) => updateDraft(_conversationId, '')}
-                              onBackConversation={shell.backConversation}
-                              onMessageRecordEdited={
-                                qqReadOnly ? undefined : handleMessageRecordEdited
-                              }
-                              onDeleteMessage={qqReadOnly ? undefined : handleDeleteMessage}
-                              onDismissUnsentMessage={dismissUnsentOutgoing}
-                              onOpenGroupAlbums={handleOpenGroupAlbums}
-                              onOpenGroupFiles={handleOpenGroupFiles}
-                              onOpenGroupAnnouncements={handleOpenGroupAnnouncements}
-                              groupSidebarFeature={
-                                activeGroupSidebarPopover?.groupCode === selectedUid
-                                  ? activeGroupSidebarPopover.kind
-                                  : undefined
-                              }
-                              groupTodos={
-                                selectedConversation?.type === 'group' ? (
-                                  <GroupTodos
-                                    key={`${noticeAccountKey}:${selectedConversation.id}`}
-                                    groupId={Number(selectedConversation.group.identityValue)}
-                                    groupName={selectedConversation.group.name}
-                                    onJumpToMessage={(sequence) =>
-                                      jumpToConvSeq('group', selectedConversation.id, sequence)
-                                    }
-                                    popoverOpen={activeGroupSidebarPopover?.kind === 'todos'}
-                                    onPopoverOpenChange={(open, anchor) => {
-                                      if (open && anchor)
-                                        toggleGroupSidebarPopover(
-                                          'todos',
-                                          selectedConversation,
-                                          anchor,
-                                        );
-                                      else
-                                        setGroupSidebarPopover((current) =>
-                                          current?.kind === 'todos' ? null : current,
-                                        );
-                                    }}
-                                    embedded
-                                  />
-                                ) : undefined
-                              }
-                              onOpenGroupSign={handleOpenGroupSign}
-                              onOpenGroupEssence={handleOpenGroupEssence}
-                              onOpenGroupLuckyWord={handleOpenGroupLuckyWord}
-                              onOpenFriendLuckyWord={handleOpenFriendLuckyWord}
-                              onOpenOnlineOverview={() =>
-                                settingsNavigation.navigate(() => {
-                                  if (shell.view === 'messages') flushAllDirtyDrafts();
-                                  shell.openContactOnlineStatus();
-                                })
-                              }
-                              onOpenGroupInfoDetail={handleOpenGroupInfoDetail}
-                              onRenameGroupMember={handleRenameGroupMember}
-                              onChangeGroupMemberTitle={handleChangeGroupMemberTitle}
-                              onKickGroupMember={handleKickGroupMember}
-                              onOpenConversationSettings={handleOpenConversationSettings}
-                              onOpenGroupBug={handleOpenGroupBug}
-                              onOpenGroupEvents={handleOpenGroupEvents}
-                              onOpenGroupLeftMembers={handleOpenGroupLeftMembers}
-                              groupBugOnline={groupBugStatus.data?.online ?? false}
-                              onOpenGroupMember={handleOpenGroupMember}
-                              onAddMessage={handleAddMessage}
-                              onMergeForward={handleMergeForward}
-                              onAddToComposition={handleAddToComposition}
-                              onForwardMessages={(messages) =>
-                                openSequentialForward(messages, selectedConversation ?? undefined)
-                              }
-                              onViewDeleted={handleViewDeleted}
-                              onViewRecalled={handleViewRecalled}
-                              messageRecords={conversationRecords}
-                              onCloseMessageRecords={closeConversationRecords}
-                              onOpenGapMessages={handleOpenGapMessages}
-                              onLoadSelectionMessages={loadSelectionMessages}
-                              onSearchChatRecords={handleSearchChatRecords}
-                              searchQuote={
-                                searchQuote?.scope === messageScope
-                                  ? searchQuote.message
-                                  : undefined
-                              }
-                              onSearchQuoteHandled={clearSearchQuote}
-                              onOpenRoamingBackfill={(conversation) => {
-                                const target = conversationRoamingTarget(conversation);
-                                if (target) handleRoamingTargets([target]);
-                              }}
-                              deletedIds={deletedIds}
-                              hiddenDeletedIds={hiddenDeletedIds}
-                              onRestoreMessage={
-                                qqReadOnly
-                                  ? undefined
-                                  : (msgId) => handleRestoreMessage(msgId, selectedConversation)
-                              }
-                              unreadDock={unreadSelectionId === null ? null : unreadDock}
-                              unreadDockEntryPending={
-                                unreadSelectionId !== null && !currentUnreadEntry?.snapshot
-                              }
-                              unreadDockViewportActive={readViewportActive}
-                              onConsumeUnreadDock={onConsumeUnreadDock}
-                              missingJumpSeq={missingJumpSeq}
-                              resolvedGapIds={resolvedGaps}
-                              knownEmptySeqs={knownEmptySeqs}
-                            />
+                                      return false;
+                                    const rows = page.map(toMessageWire).reverse();
+                                    pendingScrollRestoreRef.current = null;
+                                    cachedScrollRef.current = null;
+                                    windowRef.current = {
+                                      minSeq: rows[0]?.msgSeq ?? null,
+                                      anchored: true,
+                                    };
+                                    loadedRef.current = rows;
+                                    verifiedWindowRowsRef.current = rows;
+                                    loadedRevisionRef.current = conversationWindows.revision;
+                                    windowVerifiedAtRef.current = Date.now();
+                                    setLoaded(rows);
+                                    setAnchoredToLatest(true);
+                                    setHasNewer(false);
+                                    setHasOlder(page.length >= PAGE_SIZE);
+                                    return true;
+                                  } catch (error) {
+                                    pushToast({
+                                      tone: 'error',
+                                      message: '无法定位到最新消息',
+                                      source: conversationNotificationSource(selectedConversation),
+                                      detail:
+                                        error instanceof Error ? error.message : String(error),
+                                    });
+                                    return false;
+                                  }
+                                }}
+                                onJumpToReadingPosition={
+                                  readingPrompt.show ? jumpToReadingPosition : undefined
+                                }
+                                onDismissReadingJump={readingPrompt.dismiss}
+                                chatJumpLayout={mergeChatJumpButtons ? 'combined' : 'separate'}
+                                readThroughViewport={readThroughViewport}
+                                confirmedReadSeq={cachedReadPosition?.readSeq ?? undefined}
+                                unreadDividerRange={
+                                  entryFirstUnreadSeq && entryLastUnreadSeq
+                                    ? { firstSeq: entryFirstUnreadSeq, lastSeq: entryLastUnreadSeq }
+                                    : undefined
+                                }
+                                onReadCurrentConversation={
+                                  readThroughViewport && !readViewportActive
+                                    ? undefined
+                                    : (conv, visibleSeqs, throughSeq) => {
+                                        if (
+                                          visibleSeqs ||
+                                          throughSeq ||
+                                          unreadSnapshotPendingRef.current?.convId !== conv.id
+                                        )
+                                          return markVisibleConversationRead(conv, {
+                                            visibleSeqs,
+                                            throughSeq,
+                                          });
+                                        return undefined;
+                                      }
+                                }
+                                onSeeReplies={
+                                  readViewportActive && (!IS_WEB || firstPageStreamReady)
+                                    ? confirmVisibleReplies
+                                    : undefined
+                                }
+                                pendingInteractions={
+                                  messagesTabActive &&
+                                  !settingsOpen &&
+                                  !dressUpOpen &&
+                                  !interactionViewportLocked &&
+                                  (!mobileLayout || !mobileConversationList) &&
+                                  selectedConversation &&
+                                  selectedConversation.type !== 'merged'
+                                    ? interactionBadges.byConversation.get(
+                                        `${selectedConversation.type === 'group' ? 'group' : 'c2c'}:${selectedConversation.id}`,
+                                      )
+                                    : undefined
+                                }
+                                onSeeInteractions={
+                                  qqReadOnly ? undefined : interactionBadges.acknowledge
+                                }
+                                conversationPrefs={conversationPrefs}
+                                drafts={drafts}
+                                query={shell.query}
+                                onBackContact={shell.backContact}
+                                onBackGroup={shell.backGroup}
+                                onLoadMoreGroupMembers={requestMoreGroupMembers}
+                                onGroupMemberDemand={onGroupMemberDemand}
+                                groupMembersLoading={selectedGroupMembersLoading}
+                                groupMembersError={selectedGroupMembersError}
+                                mapGroupRosterMember={mapGroupMemberWire}
+                                profileLoading={groupDetail.isLoading}
+                                sendAvailable={sendAvailable}
+                                sendBlockedReason={sendBlockedReason}
+                                onSend={sendComposerMessage}
+                                onSendMeme={sendMeme}
+                                onStartOutgoingMessage={(message) => {
+                                  if (
+                                    message.conversationId === selectedConversation?.id &&
+                                    sendAvailable
+                                  )
+                                    outgoingQueue.current.start(message.id);
+                                }}
+                                onCancelOutgoingMessage={cancelOutgoing}
+                                onRepeatMessage={repeatMessage}
+                                onResolveMentions={resolveMentions}
+                                onSearchMentionMembers={async (query, conversation) => {
+                                  const result = await client.account.searchGroupMembers.query({
+                                    groupCode: conversation.id,
+                                    keyword: query,
+                                    limit: 200,
+                                    offset: 0,
+                                  });
+                                  return result.members.map(mapGroupMemberWire);
+                                }}
+                                onStartCall={startVoiceCall}
+                                onSendArk={sendArkCard}
+                                arkLocation={arkLocation}
+                                arkContacts={arkContacts}
+                                arkContext={arkContext}
+                                onSendElementMode={sendElementMode}
+                                onSendFlash={sendFlashTransfer}
+                                onSendFlashPhoto={sendFlashPhoto}
+                                onSendBubbleVideo={sendBubbleVideo}
+                                onSendRedPacket={sendRedPacket}
+                                onDraftChange={updateDraft}
+                                onSentSpeechDraft={clearSentSpeechDraft}
+                                onDraftClear={(_conversationId) => updateDraft(_conversationId, '')}
+                                onBackConversation={shell.backConversation}
+                                onMessageRecordEdited={
+                                  qqReadOnly ? undefined : handleMessageRecordEdited
+                                }
+                                onDeleteMessage={qqReadOnly ? undefined : handleDeleteMessage}
+                                onDismissUnsentMessage={dismissUnsentOutgoing}
+                                onOpenGroupAlbums={handleOpenGroupAlbums}
+                                onOpenGroupFiles={handleOpenGroupFiles}
+                                onOpenGroupAnnouncements={handleOpenGroupAnnouncements}
+                                groupSidebarFeature={
+                                  activeGroupSidebarPopover?.groupCode === selectedUid
+                                    ? activeGroupSidebarPopover.kind
+                                    : undefined
+                                }
+                                groupTodos={
+                                  selectedConversation?.type === 'group' ? (
+                                    <GroupTodos
+                                      key={`${noticeAccountKey}:${selectedConversation.id}`}
+                                      groupId={Number(selectedConversation.group.identityValue)}
+                                      groupName={selectedConversation.group.name}
+                                      onJumpToMessage={(sequence) =>
+                                        jumpToConvSeq('group', selectedConversation.id, sequence)
+                                      }
+                                      popoverOpen={activeGroupSidebarPopover?.kind === 'todos'}
+                                      onPopoverOpenChange={(open, anchor) => {
+                                        if (open && anchor)
+                                          toggleGroupSidebarPopover(
+                                            'todos',
+                                            selectedConversation,
+                                            anchor,
+                                          );
+                                        else
+                                          setGroupSidebarPopover((current) =>
+                                            current?.kind === 'todos' ? null : current,
+                                          );
+                                      }}
+                                      embedded
+                                    />
+                                  ) : undefined
+                                }
+                                onOpenGroupSign={handleOpenGroupSign}
+                                onOpenGroupEssence={handleOpenGroupEssence}
+                                onOpenGroupLuckyWord={handleOpenGroupLuckyWord}
+                                onOpenFriendLuckyWord={handleOpenFriendLuckyWord}
+                                onOpenOnlineOverview={() =>
+                                  settingsNavigation.navigate(() => {
+                                    if (shell.view === 'messages') flushAllDirtyDrafts();
+                                    shell.openContactOnlineStatus();
+                                  })
+                                }
+                                onOpenGroupInfoDetail={handleOpenGroupInfoDetail}
+                                onRenameGroupMember={handleRenameGroupMember}
+                                onChangeGroupMemberTitle={handleChangeGroupMemberTitle}
+                                onKickGroupMember={handleKickGroupMember}
+                                onOpenConversationSettings={handleOpenConversationSettings}
+                                onOpenGroupBug={handleOpenGroupBug}
+                                onOpenGroupEvents={handleOpenGroupEvents}
+                                onOpenGroupLeftMembers={handleOpenGroupLeftMembers}
+                                groupBugOnline={groupBugStatus.data?.online ?? false}
+                                onOpenGroupMember={handleOpenGroupMember}
+                                onAddMessage={handleAddMessage}
+                                onMergeForward={handleMergeForward}
+                                onAddToComposition={handleAddToComposition}
+                                onForwardMessages={(messages) =>
+                                  openSequentialForward(messages, selectedConversation ?? undefined)
+                                }
+                                onViewDeleted={handleViewDeleted}
+                                onViewRecalled={handleViewRecalled}
+                                messageRecords={conversationRecords}
+                                onCloseMessageRecords={closeConversationRecords}
+                                onOpenGapMessages={handleOpenGapMessages}
+                                onLoadSelectionMessages={loadSelectionMessages}
+                                onSearchChatRecords={handleSearchChatRecords}
+                                searchQuote={
+                                  searchQuote?.scope === messageScope
+                                    ? searchQuote.message
+                                    : undefined
+                                }
+                                onSearchQuoteHandled={clearSearchQuote}
+                                onOpenRoamingBackfill={(conversation) => {
+                                  const target = conversationRoamingTarget(conversation);
+                                  if (target) handleRoamingTargets([target]);
+                                }}
+                                deletedIds={deletedIds}
+                                hiddenDeletedIds={hiddenDeletedIds}
+                                onRestoreMessage={
+                                  qqReadOnly
+                                    ? undefined
+                                    : (msgId) => handleRestoreMessage(msgId, selectedConversation)
+                                }
+                                unreadDock={unreadSelectionId === null ? null : unreadDock}
+                                unreadDockEntryPending={
+                                  unreadSelectionId !== null && !currentUnreadEntry?.snapshot
+                                }
+                                unreadDockViewportActive={readViewportActive}
+                                onConsumeUnreadDock={onConsumeUnreadDock}
+                                missingJumpSeq={missingJumpSeq}
+                                resolvedGapIds={resolvedGaps}
+                                knownEmptySeqs={knownEmptySeqs}
+                              />
+                            </TabActivity>
                           </div>
+                          {mobileLayout && shell.mobileChatUnderlay ? (
+                            <div className="weq-mobile-chat-subdetail">
+                              {shell.contactNotice ? (
+                                <ContactNoticesPanel
+                                  open
+                                  tab={shell.contactNotice}
+                                  onTabChange={shell.openContactNotice}
+                                  friendRequests={effectiveContactRequests}
+                                  groupRequests={groupRequests}
+                                  friendInbox={friendNoticeInbox}
+                                  groupInbox={groupNoticeInbox}
+                                  friendError={
+                                    buddyRequests.isError
+                                      ? buddyRequests.error instanceof Error
+                                        ? buddyRequests.error.message
+                                        : String(buddyRequests.error ?? '读取好友通知失败')
+                                      : undefined
+                                  }
+                                  groupError={
+                                    groupNotifies.isError
+                                      ? groupNotifies.error instanceof Error
+                                        ? groupNotifies.error.message
+                                        : String(groupNotifies.error ?? '读取群通知失败')
+                                      : undefined
+                                  }
+                                  friendUnreadCount={unreadMarkers.requests ? friendNoticeCount : 0}
+                                  groupUnreadCount={unreadMarkers.requests ? groupNoticeCount : 0}
+                                  onViewedGroup={
+                                    canReportRead && readSequence != null
+                                      ? reportViewedGroupNotices
+                                      : undefined
+                                  }
+                                  onClose={shell.backContactNotice}
+                                  onOpenProfile={(member, anchor, group) =>
+                                    setMemberCard({ member, anchor, groupContext: group ?? null })
+                                  }
+                                  onOpenGroupProfile={openNoticeGroupProfile}
+                                />
+                              ) : shell.contactOnlineStatus ? (
+                                <OnlineStatusOverviewPage
+                                  onClose={shell.backContactOnlineStatus}
+                                  showBack={shell.onlineStatusReturnPending}
+                                  onOpenProfile={(member, anchor) =>
+                                    setMemberCard({ member, anchor, groupContext: null })
+                                  }
+                                />
+                              ) : (
+                                <ChatMainContent
+                                  key={`${messageScope}:subdetail`}
+                                  draftScope={messageScope || undefined}
+                                  user={user}
+                                  view="contacts"
+                                  contactTab={shell.contactTab}
+                                  selectedContact={selectedContactForDetail}
+                                  onPreviewContactChat={(contact) =>
+                                    void previewPrivateChat(contact, 'contact')
+                                  }
+                                  contactPreviewContent={
+                                    privatePreview?.source === 'contact' && !privatePreview.anchor
+                                      ? conversationPreviewContent
+                                      : null
+                                  }
+                                  contactWorkspaceTab={shell.contactWorkspaceTab}
+                                  contactWorkspaceRequest={shell.contactWorkspaceRequest}
+                                  onContactWorkspaceTabChange={shell.setContactWorkspaceTab}
+                                  selectedGroupConversation={selectedGroupConversationForDetail}
+                                  groupWorkspaceLocation={groupWorkspaceLocation ?? undefined}
+                                  messages={[]}
+                                  loadingMessages={false}
+                                  conversationPrefs={conversationPrefs}
+                                  drafts={drafts}
+                                  query={shell.query}
+                                  onBackContact={shell.backContact}
+                                  onBackGroup={shell.backGroup}
+                                  onBackConversation={shell.backConversation}
+                                  onLoadMoreGroupMembers={requestMoreGroupMembers}
+                                  onGroupMemberDemand={onGroupMemberDemand}
+                                  groupMembersLoading={selectedGroupMembersLoading}
+                                  groupMembersError={selectedGroupMembersError}
+                                  mapGroupRosterMember={mapGroupMemberWire}
+                                  profileLoading={groupDetail.isLoading}
+                                  sendAvailable={false}
+                                  onSend={async () => {}}
+                                  onDraftChange={() => {}}
+                                  onDraftClear={() => {}}
+                                />
+                              )}
+                            </div>
+                          ) : null}
                         </div>
                       )}
                     </TabActivity>

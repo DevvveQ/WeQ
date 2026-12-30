@@ -155,6 +155,7 @@ export function useChatShellController({
     initialActiveConversationId,
     pageValue.optionalString,
   );
+  const [mobileChatUnderlay, setMobileChatUnderlay] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(() =>
     loadLayoutNumber(sidebarWidthStorageKey, DEFAULT_SIDEBAR_WIDTH, 220, 520),
   );
@@ -193,6 +194,7 @@ export function useChatShellController({
       profileReturn: profileReturn.current,
       onlineStatusReturn: onlineStatusReturn.current,
       pageReturn: pageReturn.current,
+      mobileChatUnderlay,
       query,
       ...selection,
     };
@@ -200,6 +202,7 @@ export function useChatShellController({
       profileReturn.current = snapshot.profileReturn;
       onlineStatusReturn.current = snapshot.onlineStatusReturn;
       pageReturn.current = snapshot.pageReturn;
+      setMobileChatUnderlay(snapshot.mobileChatUnderlay);
       setView(snapshot.view);
       setActiveConversationId(snapshot.activeConversationId);
       setContactNotice(snapshot.contactNotice);
@@ -227,13 +230,17 @@ export function useChatShellController({
         restore();
         restoreWorkspace?.();
       };
-      const remove = pushMobileBack(back, () =>
-        document.querySelector<HTMLElement>('.weq-web-shell .chat-main'),
+      const remove = pushMobileBack(
+        back,
+        () =>
+          document.querySelector<HTMLElement>('.weq-web-shell .weq-mobile-chat-subdetail') ??
+          document.querySelector<HTMLElement>('.weq-web-shell .chat-main'),
       );
       mobileDetailReturns.current.push(back);
     };
     const replaceShell = () => {
       mobileDetailReturns.current = [];
+      setMobileChatUnderlay(false);
       if (isMobileNavigation()) resetMobileRoot();
       else historyAdapter.replaceShell();
     };
@@ -435,6 +442,7 @@ export function useChatShellController({
       profileReturn.current = null;
       onlineStatusReturn.current = null;
       pageReturn.current = null;
+      setMobileChatUnderlay(false);
       if (navigation !== 'detail') history.restoreRootDetails(nextView);
       setView(nextView);
       if (isMobileNavigation() && navigation === 'detail' && nextView === 'messages') {
@@ -507,7 +515,12 @@ export function useChatShellController({
     (kind: ContactNoticeView = 'all') => {
       const alreadyOpen =
         backStateRef.current.view === 'contacts' && backStateRef.current.contactNotice !== null;
+      const fromChat =
+        isSingleColumnLayout() &&
+        backStateRef.current.view === 'messages' &&
+        Boolean(backStateRef.current.activeConversationId);
       if (!alreadyOpen) history.pushShellDetail();
+      if (fromChat) setMobileChatUnderlay(true);
       profileReturn.current = null;
       onlineStatusReturn.current = null;
       pageReturn.current = null;
@@ -542,9 +555,14 @@ export function useChatShellController({
       backStateRef.current.view === 'contacts' && backStateRef.current.contactOnlineStatus;
     if (alreadyOpen) return;
     const fromContacts = backStateRef.current.view === 'contacts';
+    const fromChat =
+      isSingleColumnLayout() &&
+      backStateRef.current.view === 'messages' &&
+      Boolean(backStateRef.current.activeConversationId);
     const returnSnapshot = fromContacts ? null : restoreRef.current();
     if (fromContacts) history.pushContactDirectoryDetail();
     else history.pushShellDetail();
+    if (fromChat) setMobileChatUnderlay(true);
     profileReturn.current = null;
     pageReturn.current = null;
     onlineStatusReturn.current = returnSnapshot;
@@ -629,7 +647,12 @@ export function useChatShellController({
 
   const openContactDetails = useCallback(
     (contact: Contact, tab: ContactWorkspaceTab = 'profile') => {
+      const fromChat =
+        isSingleColumnLayout() &&
+        backStateRef.current.view === 'messages' &&
+        Boolean(backStateRef.current.activeConversationId);
       history.pushShellDetail();
+      if (fromChat) setMobileChatUnderlay(true);
       if (view !== 'contacts') profileReturn.current = restoreRef.current();
       onlineStatusReturn.current = null;
       setView('contacts');
@@ -659,7 +682,12 @@ export function useChatShellController({
 
   const openGroupDetails = useCallback(
     (conversation: GroupConversation) => {
+      const fromChat =
+        isSingleColumnLayout() &&
+        backStateRef.current.view === 'messages' &&
+        Boolean(backStateRef.current.activeConversationId);
       history.pushShellDetail();
+      if (fromChat) setMobileChatUnderlay(true);
       if (view !== 'contacts') profileReturn.current = restoreRef.current();
       onlineStatusReturn.current = null;
       setView('contacts');
@@ -814,6 +842,7 @@ export function useChatShellController({
     onlineStatusReturnPending:
       view === 'contacts' && contactOnlineStatus && onlineStatusReturn.current !== null,
     profileReturnPending: view === 'contacts' && profileReturn.current !== null,
+    mobileChatUnderlay: mobileChatUnderlay && view === 'contacts' && Boolean(activeConversation),
     query,
     selectContact,
     selectConversation,

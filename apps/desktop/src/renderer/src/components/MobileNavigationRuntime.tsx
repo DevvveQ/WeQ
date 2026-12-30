@@ -12,7 +12,6 @@ import { shouldCompleteMobileSwipe, type MobileNavigationChange } from '../lib/m
 import { containingSurface, topSurface } from '../lib/surfaceEscape';
 import { setMobileNavigationBusy } from '../lib/mobilePageLoading';
 import { createMobileRootTransition, mobileRootTab } from '../lib/mobileRootTransition';
-import { createMobileBackPreview } from '../lib/mobileBackPreview';
 import { WORKSPACE_FALLBACK_SURFACE } from '../lib/mobileBackSurface';
 import '../styles/mobile-navigation.css';
 import { observeRemoteWindowLayout } from '../lib/remoteWindowLayout';
@@ -51,7 +50,6 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
     let animationCleanup: (() => void) | undefined;
     let completing = false;
     let backCommitted = false;
-    let removeBackPreview: (() => void) | undefined;
     const cancelSwipeMove = () => {
       if (swipeFrame) {
         cancelAnimationFrame(swipeFrame);
@@ -116,8 +114,6 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
     const clearSwipe = () => {
       stopTracking();
       cancelSwipeMove();
-      removeBackPreview?.();
-      removeBackPreview = undefined;
       if (swipe?.kind === 'back' && swipe.layout) {
         Object.assign(swipe.target.style, swipe.layout.style);
       }
@@ -431,7 +427,6 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
           },
         };
         if (swipe.kind === 'back') {
-          removeBackPreview = createMobileBackPreview(target);
           target.style.willChange = prefersReducedMotion ? 'opacity' : 'transform';
         }
         setMobileNavigationBusy(true);

@@ -411,3 +411,23 @@ html[data-theme='dark'] .weq-conversation-action-confirm {
   background: var(--background);
   border-color: var(--weq-border-strong);
 }
+
+:where(html[data-weq-layout='single']) .weq-conversation-directory-stack {
+  height: 100%;
+}
+
+:where(html[data-weq-layout='single']) .weq-conversation-regular-underlay {
+  background: var(--weq-bg-surface);
+}
+
+:where(html[data-weq-layout='single']) .weq-conversation-regular-underlay-toolbar {
+  height: 44px;
+  flex: none;
+  border-bottom: 1px solid var(--weq-border-subtle);
+}
+
+:where(html[data-weq-layout='single']) .weq-conversation-regular-underlay-viewport {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}

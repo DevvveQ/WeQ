@@ -2876,19 +2876,26 @@ function ExportToolBody({
           <RetainedTabs snapshotKey="export-tasks" activeKey={visibleTaskTab} animateSwitch>
             {visibleTaskTab === 'schedules' ? (
               pagedTasks ? (
-                activeSchedule ? (
-                  <TaskDetailPage
-                    title="计划详情"
-                    backLabel="返回定时任务"
-                    onBack={() => setOpenedScheduleId(null)}
+                <>
+                  <div
+                    className="weq-task-list-underlay"
+                    inert={activeSchedule ? true : undefined}
+                    aria-hidden={activeSchedule ? true : undefined}
                   >
-                    {scheduleDetail}
-                  </TaskDetailPage>
-                ) : (
-                  <RetainedTabs snapshotKey="schedule-task-page" activeKey="list">
-                    {scheduleList}
-                  </RetainedTabs>
-                )
+                    <RetainedTabs snapshotKey="schedule-task-page" activeKey="list">
+                      {scheduleList}
+                    </RetainedTabs>
+                  </div>
+                  {activeSchedule ? (
+                    <TaskDetailPage
+                      title="计划详情"
+                      backLabel="返回定时任务"
+                      onBack={() => setOpenedScheduleId(null)}
+                    >
+                      {scheduleDetail}
+                    </TaskDetailPage>
+                  ) : null}
+                </>
               ) : (
                 <div className="weq-schedule-workspace">
                   {scheduleList}

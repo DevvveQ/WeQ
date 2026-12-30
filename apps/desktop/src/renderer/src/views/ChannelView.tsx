@@ -427,6 +427,22 @@ export function ChannelView({
   }, [isPortrait]);
   const portraitScreen = resolvePortraitScreen({ searchKeyword, guild, channelId });
   const contentRef = useRef<HTMLDivElement>(null);
+  const rootContentRef = useRef<HTMLDivElement>(null);
+  const guildLayerRef = useRef<HTMLDivElement>(null);
+  const guildContentRef = useRef<HTMLDivElement>(null);
+  const subchannelLayerRef = useRef<HTMLDivElement>(null);
+  const subchannelContentRef = useRef<HTMLDivElement>(null);
+  const searchLayerRef = useRef<HTMLDivElement>(null);
+  const searchContentRef = useRef<HTMLDivElement>(null);
+  const activeScrollRef = !isPortrait
+    ? contentRef
+    : searchKeyword || portraitSearchOpen
+      ? searchContentRef
+      : portraitScreen === 'subchannel'
+        ? subchannelContentRef
+        : portraitScreen === 'guild'
+          ? guildContentRef
+          : rootContentRef;
   const channelViewKey = isPortrait
     ? `${portraitScreen}:${portraitRootTab}:${portraitGuildTab}:${guild ?? ''}:${channelId ?? ''}:${tab}`
     : guild && channelId
@@ -437,11 +453,11 @@ export function ChannelView({
     const prev = previousChannelViewKey.current;
     if (prev === channelViewKey) return;
     previousChannelViewKey.current = channelViewKey;
-    // 初始加载自动选中首个频道/子频道时不播切换淡入，避免加载完成后再闪一下。
-    if (!prev || !channelViewKey) return;
+    // 竖屏使用独立叠层，返回与进入不重播底层淡入；桌面端初始加载自动选中首个频道/子频道时不播切换淡入。
+    if (isPortrait || !prev || !channelViewKey) return;
     const motion = fadeInSurface(contentRef.current);
     return () => motion?.cancel();
-  }, [channelViewKey]);
+  }, [channelViewKey, isPortrait]);
   const moreRef = useRef<HTMLButtonElement>(null);
   const olderRef = useRef<HTMLDivElement>(null);
   // 往前翻页前记录滚动高度，插到顶部后按增量补回视口，阅读位置不跳。
@@ -466,23 +482,26 @@ export function ChannelView({
   // 1 文字、2 语音、7 论坛都能在本地看；论坛走帖子列表，文字走消息流，语音走成员面板。
   const subchannelKind = channelId && subchannel ? resolveSubchannelKind(subchannel.type) : null;
   // 帖子、语音等视图从顶部开始；文字子频道停在最新消息（见下方消息列表）。
-  const viewKey = `${guild ?? ''}:${channelId ?? ''}:${tab}:${isPortrait ? `${portraitScreen}:${portraitRootTab}:${effectivePortraitGuildTab}` : ''}`;
+  // 竖屏三级页各有独立滚动容器，只在同层切标签/排序或桌面端切视图时回到顶部，返回上一层保留精确滚位。
+  const viewKey = isPortrait
+    ? `${tab}:${portraitRootTab}:${effectivePortraitGuildTab}`
+    : `${guild ?? ''}:${channelId ?? ''}:${tab}`;
   const lastViewKey = useRef('');
   useEffect(() => {
     if (lastViewKey.current === viewKey) return;
     lastViewKey.current = viewKey;
     messagesScrolledUp.current = false;
-    if (subchannelKind !== 'text') contentRef.current?.scrollTo(0, 0);
-  }, [subchannelKind, viewKey]);
+    if (subchannelKind !== 'text') activeScrollRef.current?.scrollTo(0, 0);
+  }, [subchannelKind, viewKey, activeScrollRef]);
   useEffect(() => {
-    const root = contentRef.current;
+    const root = activeScrollRef.current;
     if (subchannelKind !== 'text' || !root) return;
     const onScroll = () => {
       if (root.scrollTop > 0) messagesScrolledUp.current = true;
     };
     root.addEventListener('scroll', onScroll, { passive: true });
     return () => root.removeEventListener('scroll', onScroll);
-  }, [subchannelKind, viewKey]);
+  }, [subchannelKind, viewKey, activeScrollRef, guild, channelId]);
   const canShowFeed = !guild || (!!info.data && (!channelId || subchannelKind === 'forum'));
   // 消息和语音接口只认内部数字频道 ID，不能用频道短号。
   const channelGuild = info.data?.id;
@@ -526,7 +545,7 @@ export function ChannelView({
   /** 手动「加载更早的消息」：同样先记锚点，失败时位置不动。 */
   function loadOlderMessages() {
     if (!messages.hasNextPage || messages.isFetchingNextPage) return;
-    olderAnchor.current = contentRef.current?.scrollHeight ?? null;
+    olderAnchor.current = activeScrollRef.current?.scrollHeight ?? null;
     void messages.fetchNextPage({ cancelRefetch: false });
   }
   const loadOlderOnScroll = useEffectEvent(loadOlderMessages);
@@ -537,18 +556,18 @@ export function ChannelView({
     const marker = `${messageViewKey}:${active}`;
     if (messageViewMarker.current === marker) return;
     messageViewMarker.current = marker;
-    const root = contentRef.current;
+    const root = activeScrollRef.current;
     if (root) root.scrollTop = root.scrollHeight;
-  }, [active, messageItems, messageViewKey, subchannelKind]);
+  }, [active, messageItems, messageViewKey, subchannelKind, activeScrollRef]);
   // 更早的一页插到顶部后，把新增高度补进 scrollTop，视口继续停在原来那条消息。
   useLayoutEffect(() => {
-    const root = contentRef.current;
+    const root = activeScrollRef.current;
     const anchor = olderAnchor.current;
     if (!root || anchor === null || messages.isFetchingNextPage) return;
     olderAnchor.current = null;
     const grown = root.scrollHeight - anchor;
     if (grown > 0) root.scrollTop += grown;
-  }, [messages.data, messages.isFetchingNextPage]);
+  }, [messages.data, messages.isFetchingNextPage, activeScrollRef]);
   const feedInput = { ...input, guild, channelId, tab: channelId ? ('latest' as const) : tab };
   const feed = trpc.account.guild.feed.useInfiniteQuery(feedInput, {
     ...queryOptions,
@@ -572,6 +591,15 @@ export function ChannelView({
       canContinueAutomatically: pages.length === 1 || unique.size > previousCount,
     };
   }, [feed.data]);
+
+  // 竖屏进入具体频道后缓存首页动态快照，确保侧滑频道页露出底层首页动态时不串台。
+  const cachedRootPostsRef = useRef<FeedCard[]>([]);
+  if (!guild && posts.length > 0) cachedRootPostsRef.current = posts;
+  const cachedGuildPostsRef = useRef<{ guild: string; posts: FeedCard[] }>({
+    guild: '',
+    posts: [],
+  });
+  if (guild && !channelId && posts.length > 0) cachedGuildPostsRef.current = { guild, posts };
 
   // 频道全局搜索：帖子、频道和用户混排，结果在内容区取代频道正文。
   const search = trpc.account.guild.search.useInfiniteQuery(
@@ -606,7 +634,7 @@ export function ChannelView({
     messages.hasNextPage &&
     !messages.isFetchingNextPage;
   useEffect(() => {
-    const root = contentRef.current;
+    const root = activeScrollRef.current;
     const sentinel = olderRef.current;
     const Observer = root?.ownerDocument.defaultView?.IntersectionObserver;
     if (!canAutoLoadOlder || !root || !sentinel || !Observer) return;
@@ -623,7 +651,7 @@ export function ChannelView({
       observer.disconnect();
       observer.takeRecords();
     };
-  }, [canAutoLoadOlder, messages.data]);
+  }, [canAutoLoadOlder, messages.data, activeScrollRef]);
 
   const autoPage =
     enabled &&
@@ -636,7 +664,7 @@ export function ChannelView({
     if (autoPage) void feed.fetchNextPage({ cancelRefetch: false });
   });
   useEffect(() => {
-    const root = contentRef.current;
+    const root = activeScrollRef.current;
     const more = moreRef.current;
     const Observer = root?.ownerDocument.defaultView?.IntersectionObserver;
     if (!autoPage || !root || !more || !Observer) return;
@@ -653,7 +681,7 @@ export function ChannelView({
       observer.disconnect();
       observer.takeRecords();
     };
-  }, [autoPage, feed.data]);
+  }, [autoPage, feed.data, activeScrollRef]);
 
   function openGuild(id: string | undefined, options?: { portraitTab?: PortraitGuildTab }) {
     setGuild(id);
@@ -690,13 +718,13 @@ export function ChannelView({
     active && isPortrait && (Boolean(searchKeyword) || portraitSearchOpen),
     closePortraitSearch,
     35,
-    () => workspaceRef.current,
+    () => searchLayerRef.current ?? workspaceRef.current,
   );
   useMobileBack(
     active && isPortrait && Boolean(guild && channelId) && !searchKeyword,
     () => setChannelId(undefined),
     30,
-    () => workspaceRef.current,
+    () => subchannelLayerRef.current ?? workspaceRef.current,
   );
   useMobileBack(
     active && isPortrait && Boolean(guild) && !channelId && !searchKeyword,
@@ -706,7 +734,7 @@ export function ChannelView({
       setFindGuild(false);
     },
     25,
-    () => workspaceRef.current,
+    () => guildLayerRef.current ?? workspaceRef.current,
   );
 
   function submitSearch(event: FormEvent) {
@@ -922,7 +950,7 @@ export function ChannelView({
         hasMore={Boolean(search.hasNextPage)}
         loading={search.isFetchingNextPage}
         error={search.isError}
-        root={contentRef}
+        root={isPortrait ? searchContentRef : contentRef}
         loadingText="正在加载…"
         onLoad={() => void search.fetchNextPage({ cancelRefetch: false })}
         onRetry={() => void search.fetchNextPage({ cancelRefetch: false })}
@@ -1123,6 +1151,16 @@ export function ChannelView({
     />
   );
 
+  const portraitSearchActive = Boolean(searchKeyword) || portraitSearchOpen;
+  const portraitBaseScreen = guild ? (channelId ? 'subchannel' : 'guild') : 'root';
+  const showPortraitRoot =
+    portraitBaseScreen === 'root' || (portraitBaseScreen === 'guild' && !portraitSearchActive);
+  const showPortraitGuild =
+    Boolean(guild) &&
+    (portraitBaseScreen === 'guild' ||
+      (portraitBaseScreen === 'subchannel' && !portraitSearchActive));
+  const showPortraitSubchannel = Boolean(guild && channelId);
+
   return (
     <section
       ref={workspaceRef}
@@ -1132,34 +1170,7 @@ export function ChannelView({
       aria-label="QQ 频道"
       hidden={!active}
     >
-      {isPortrait ? (
-        <PortraitChannelHeader
-          screen={portraitScreen}
-          searchOpen={portraitSearchOpen}
-          keyword={keyword}
-          enabled={enabled}
-          onlineError={online === 'error'}
-          guild={guild}
-          guildInfo={info.data}
-          joinedGuild={joinedGuild}
-          subchannel={subchannel}
-          subchannelKind={subchannelKind}
-          refreshing={subchannelRefreshing}
-          onKeywordChange={setKeyword}
-          onSubmitSearch={submitSearch}
-          onOpenSearch={() => setPortraitSearchOpen(true)}
-          onCloseSearch={closePortraitSearch}
-          onClearSearch={() => {
-            setKeyword('');
-            setSearchKeyword('');
-          }}
-          onBack={backFromPortraitScreen}
-          onOpenDirect={onOpenDirect}
-          onOpenMembers={() => setMembersOpen(true)}
-          onOpenComposer={() => setComposerOpen(true)}
-          onRefreshSubchannel={refreshCurrentSubchannel}
-        />
-      ) : (
+      {!isPortrait ? (
         <header className="weq-channel-bar">
           <div className="weq-channel-identity">
             <ChannelHeaderIcon size={20} strokeWidth={1.9} aria-hidden />
@@ -1205,142 +1216,350 @@ export function ChannelView({
             </button>
           </div>
         </header>
-      )}
+      ) : null}
 
       {statusContent ? (
-        statusContent
+        <>
+          {isPortrait ? (
+            <PortraitChannelHeader
+              screen={portraitScreen}
+              searchOpen={portraitSearchOpen}
+              keyword={keyword}
+              enabled={enabled}
+              onlineError={online === 'error'}
+              guild={guild}
+              guildInfo={info.data}
+              joinedGuild={joinedGuild}
+              subchannel={subchannel}
+              subchannelKind={subchannelKind}
+              refreshing={subchannelRefreshing}
+              onKeywordChange={setKeyword}
+              onSubmitSearch={submitSearch}
+              onOpenSearch={() => setPortraitSearchOpen(true)}
+              onCloseSearch={closePortraitSearch}
+              onClearSearch={() => {
+                setKeyword('');
+                setSearchKeyword('');
+              }}
+              onBack={backFromPortraitScreen}
+              onOpenDirect={onOpenDirect}
+              onOpenMembers={() => setMembersOpen(true)}
+              onOpenComposer={() => setComposerOpen(true)}
+              onRefreshSubchannel={refreshCurrentSubchannel}
+            />
+          ) : null}
+          {statusContent}
+        </>
       ) : isPortrait ? (
-        <div className="weq-channel-portrait-shell">
-          {portraitScreen === 'root' && (
-            <nav className="weq-channel-portrait-nav" aria-label="频道视图切换">
-              <div className="weq-channel-tabs weq-channel-portrait-segment" role="group">
-                <button
-                  type="button"
-                  aria-pressed={portraitRootTab === 'feed'}
-                  onClick={() => setPortraitRootTab('feed')}
-                >
-                  <Compass size={14} aria-hidden />
-                  首页动态
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={portraitRootTab === 'guilds'}
-                  onClick={() => setPortraitRootTab('guilds')}
-                >
-                  <LayoutList size={14} aria-hidden />
-                  我的频道
-                  {memberships.data && memberships.data.length > 0 && (
-                    <span className="weq-channel-portrait-count">{memberships.data.length}</span>
-                  )}
-                </button>
-              </div>
-            </nav>
-          )}
-          {portraitScreen === 'guild' && info.data && info.data.channels.length > 0 && (
-            <nav className="weq-channel-portrait-nav" aria-label="频道内视图切换">
-              <div className="weq-channel-tabs weq-channel-portrait-segment" role="group">
-                <button
-                  type="button"
-                  aria-pressed={effectivePortraitGuildTab === 'channels'}
-                  onClick={() => setPortraitGuildTab('channels')}
-                >
-                  <Hash size={14} aria-hidden />
-                  子频道
-                  <span className="weq-channel-portrait-count">{info.data.channels.length}</span>
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={effectivePortraitGuildTab === 'feed'}
-                  onClick={() => setPortraitGuildTab('feed')}
-                >
-                  <Compass size={14} aria-hidden />
-                  频道动态
-                </button>
-              </div>
-            </nav>
-          )}
-          <div className="weq-channel-content" ref={contentRef}>
-            {searchKeyword ? (
-              searchResultsContent
-            ) : portraitScreen === 'root' ? (
-              portraitRootTab === 'guilds' ? (
-                <PortraitGuildDirectory
-                  memberships={memberships.data}
-                  loading={memberships.isInitialLoading}
-                  errorMessage={memberships.isError ? memberships.error.message : null}
-                  findGuild={findGuild}
-                  guildNumber={guildNumber}
-                  guildNumberInvalid={guildNumberInvalid}
-                  onToggleFindGuild={() => setFindGuild((prev) => !prev)}
-                  onGuildNumberChange={(value) => {
-                    setGuildNumber(value);
-                    setGuildNumberInvalid(false);
-                  }}
-                  onSubmitFindGuild={findChannel}
-                  onRetry={() => void memberships.refetch()}
-                  onSelectGuild={(number) => openGuild(number, { portraitTab: 'channels' })}
-                />
-              ) : (
-                feedStreamContent
-              )
-            ) : guildErrorOrLoading ? (
-              guildErrorOrLoading
-            ) : portraitScreen === 'guild' ? (
-              effectivePortraitGuildTab === 'channels' && info.data ? (
-                <PortraitGuildSubchannels
-                  info={info.data}
-                  joined={Boolean(joinedGuild)}
-                  avatarUrl={joinedGuild?.avatarUrl}
-                  onSelectChannel={(id) => setChannelId(id)}
-                  onSwitchToFeed={() => setPortraitGuildTab('feed')}
-                  onOpenOfficial={() => {
-                    if (info.data) void openExternalLink(officialUrl(info.data.number));
-                  }}
-                />
-              ) : (
-                <>
-                  {info.data && (!joinedGuild || info.data.channels.length === 0) && (
-                    <div className="weq-channel-portrait-card weq-channel-portrait-hero">
-                      <QqAvatar
-                        url={joinedGuild?.avatarUrl || info.data.avatarUrl}
-                        size={44}
-                        className="weq-channel-avatar weq-channel-guild-avatar"
-                      />
-                      <div className="weq-channel-portrait-hero-copy">
-                        <h2>{info.data.name}</h2>
-                        {info.data.profile && <p>{info.data.profile}</p>}
-                      </div>
-                      {!joinedGuild && (
-                        <button
-                          type="button"
-                          className="weq-set-btn weq-set-btn-primary weq-channel-portrait-web-join"
-                          onClick={() => {
-                            if (info.data) void openExternalLink(officialUrl(info.data.number));
-                          }}
-                        >
-                          加入
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  {feedStreamContent}
-                </>
-              )
-            ) : subchannelKind === 'voice' ? (
-              <GuildVoiceRoomView
-                room={voice.data}
-                loading={voice.isInitialLoading || voice.isFetching}
-                failed={voice.isError}
-                onRetry={() => void voice.refetch()}
+        <div className="weq-channel-portrait-stack">
+          {showPortraitRoot ? (
+            <div
+              className="weq-channel-portrait-layer is-root"
+              inert={portraitScreen !== 'root' ? true : undefined}
+              aria-hidden={portraitScreen !== 'root' ? true : undefined}
+            >
+              <PortraitChannelHeader
+                screen="root"
+                searchOpen={false}
+                keyword={keyword}
+                enabled={enabled}
+                onlineError={online === 'error'}
+                guild={undefined}
+                guildInfo={undefined}
+                joinedGuild={undefined}
+                subchannel={undefined}
+                subchannelKind={null}
+                refreshing={feed.isFetching}
+                onKeywordChange={setKeyword}
+                onSubmitSearch={submitSearch}
+                onOpenSearch={() => setPortraitSearchOpen(true)}
+                onCloseSearch={closePortraitSearch}
+                onClearSearch={() => {
+                  setKeyword('');
+                  setSearchKeyword('');
+                }}
+                onBack={backFromPortraitScreen}
+                onOpenDirect={onOpenDirect}
+                onOpenMembers={() => setMembersOpen(true)}
+                onOpenComposer={() => setComposerOpen(true)}
+                onRefreshSubchannel={refreshCurrentSubchannel}
               />
-            ) : subchannelKind === 'text' ? (
-              textSubchannelContent
-            ) : !canShowFeed ? (
-              subchannelFallbackContent
-            ) : (
-              feedStreamContent
-            )}
-          </div>
+              <div className="weq-channel-portrait-shell">
+                <nav className="weq-channel-portrait-nav" aria-label="频道视图切换">
+                  <div className="weq-channel-tabs weq-channel-portrait-segment" role="group">
+                    <button
+                      type="button"
+                      aria-pressed={portraitRootTab === 'feed'}
+                      onClick={() => setPortraitRootTab('feed')}
+                    >
+                      <Compass size={14} aria-hidden />
+                      首页动态
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={portraitRootTab === 'guilds'}
+                      onClick={() => setPortraitRootTab('guilds')}
+                    >
+                      <LayoutList size={14} aria-hidden />
+                      我的频道
+                      {memberships.data && memberships.data.length > 0 && (
+                        <span className="weq-channel-portrait-count">
+                          {memberships.data.length}
+                        </span>
+                      )}
+                    </button>
+                  </div>
+                </nav>
+                <div className="weq-channel-content" ref={rootContentRef}>
+                  {portraitRootTab === 'guilds' ? (
+                    <PortraitGuildDirectory
+                      memberships={memberships.data}
+                      loading={memberships.isInitialLoading}
+                      errorMessage={memberships.isError ? memberships.error.message : null}
+                      findGuild={findGuild}
+                      guildNumber={guildNumber}
+                      guildNumberInvalid={guildNumberInvalid}
+                      onToggleFindGuild={() => setFindGuild((prev) => !prev)}
+                      onGuildNumberChange={(value) => {
+                        setGuildNumber(value);
+                        setGuildNumberInvalid(false);
+                      }}
+                      onSubmitFindGuild={findChannel}
+                      onRetry={() => void memberships.refetch()}
+                      onSelectGuild={(number) => openGuild(number, { portraitTab: 'channels' })}
+                    />
+                  ) : !guild ? (
+                    feedStreamContent
+                  ) : (
+                    cachedRootPostsRef.current.map((post) => (
+                      <FeedPost
+                        key={post.id}
+                        post={post}
+                        binding={null}
+                        openGuild={undefined}
+                        onOpenComments={() => {}}
+                      />
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {showPortraitGuild ? (
+            <div
+              ref={guildLayerRef}
+              className="weq-channel-portrait-layer is-guild"
+              inert={portraitScreen !== 'guild' ? true : undefined}
+              aria-hidden={portraitScreen !== 'guild' ? true : undefined}
+            >
+              <PortraitChannelHeader
+                screen="guild"
+                searchOpen={false}
+                keyword={keyword}
+                enabled={enabled}
+                onlineError={online === 'error'}
+                guild={guild}
+                guildInfo={info.data}
+                joinedGuild={joinedGuild}
+                subchannel={undefined}
+                subchannelKind={null}
+                refreshing={feed.isFetching}
+                onKeywordChange={setKeyword}
+                onSubmitSearch={submitSearch}
+                onOpenSearch={() => setPortraitSearchOpen(true)}
+                onCloseSearch={closePortraitSearch}
+                onClearSearch={() => {
+                  setKeyword('');
+                  setSearchKeyword('');
+                }}
+                onBack={() => {
+                  setGuild(undefined);
+                  setChannelId(undefined);
+                  setFindGuild(false);
+                }}
+                onOpenDirect={onOpenDirect}
+                onOpenMembers={() => setMembersOpen(true)}
+                onOpenComposer={() => setComposerOpen(true)}
+                onRefreshSubchannel={refreshCurrentSubchannel}
+              />
+              <div className="weq-channel-portrait-shell">
+                {info.data && info.data.channels.length > 0 && (
+                  <nav className="weq-channel-portrait-nav" aria-label="频道内视图切换">
+                    <div className="weq-channel-tabs weq-channel-portrait-segment" role="group">
+                      <button
+                        type="button"
+                        aria-pressed={effectivePortraitGuildTab === 'channels'}
+                        onClick={() => setPortraitGuildTab('channels')}
+                      >
+                        <Hash size={14} aria-hidden />
+                        子频道
+                        <span className="weq-channel-portrait-count">
+                          {info.data.channels.length}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={effectivePortraitGuildTab === 'feed'}
+                        onClick={() => setPortraitGuildTab('feed')}
+                      >
+                        <Compass size={14} aria-hidden />
+                        频道动态
+                      </button>
+                    </div>
+                  </nav>
+                )}
+                <div className="weq-channel-content" ref={guildContentRef}>
+                  {guildErrorOrLoading ? (
+                    guildErrorOrLoading
+                  ) : effectivePortraitGuildTab === 'channels' && info.data ? (
+                    <PortraitGuildSubchannels
+                      info={info.data}
+                      joined={Boolean(joinedGuild)}
+                      avatarUrl={joinedGuild?.avatarUrl}
+                      onSelectChannel={(id) => setChannelId(id)}
+                      onSwitchToFeed={() => setPortraitGuildTab('feed')}
+                      onOpenOfficial={() => {
+                        if (info.data) void openExternalLink(officialUrl(info.data.number));
+                      }}
+                    />
+                  ) : (
+                    <>
+                      {info.data && (!joinedGuild || info.data.channels.length === 0) && (
+                        <div className="weq-channel-portrait-card weq-channel-portrait-hero">
+                          <QqAvatar
+                            url={joinedGuild?.avatarUrl || info.data.avatarUrl}
+                            size={44}
+                            className="weq-channel-avatar weq-channel-guild-avatar"
+                          />
+                          <div className="weq-channel-portrait-hero-copy">
+                            <h2>{info.data.name}</h2>
+                            {info.data.profile && <p>{info.data.profile}</p>}
+                          </div>
+                          {!joinedGuild && (
+                            <button
+                              type="button"
+                              className="weq-set-btn weq-set-btn-primary weq-channel-portrait-web-join"
+                              onClick={() => {
+                                if (info.data) void openExternalLink(officialUrl(info.data.number));
+                              }}
+                            >
+                              加入
+                            </button>
+                          )}
+                        </div>
+                      )}
+                      {!channelId
+                        ? feedStreamContent
+                        : cachedGuildPostsRef.current.guild === guild
+                          ? cachedGuildPostsRef.current.posts.map((post) => (
+                              <FeedPost
+                                key={post.id}
+                                post={post}
+                                binding={null}
+                                openGuild={undefined}
+                                onOpenComments={() => {}}
+                              />
+                            ))
+                          : null}
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {showPortraitSubchannel ? (
+            <div
+              ref={subchannelLayerRef}
+              className="weq-channel-portrait-layer is-subchannel"
+              inert={portraitScreen !== 'subchannel' ? true : undefined}
+              aria-hidden={portraitScreen !== 'subchannel' ? true : undefined}
+            >
+              <PortraitChannelHeader
+                screen="subchannel"
+                searchOpen={false}
+                keyword={keyword}
+                enabled={enabled}
+                onlineError={online === 'error'}
+                guild={guild}
+                guildInfo={info.data}
+                joinedGuild={joinedGuild}
+                subchannel={subchannel}
+                subchannelKind={subchannelKind}
+                refreshing={subchannelRefreshing}
+                onKeywordChange={setKeyword}
+                onSubmitSearch={submitSearch}
+                onOpenSearch={() => setPortraitSearchOpen(true)}
+                onCloseSearch={closePortraitSearch}
+                onClearSearch={() => {
+                  setKeyword('');
+                  setSearchKeyword('');
+                }}
+                onBack={() => setChannelId(undefined)}
+                onOpenDirect={onOpenDirect}
+                onOpenMembers={() => setMembersOpen(true)}
+                onOpenComposer={() => setComposerOpen(true)}
+                onRefreshSubchannel={refreshCurrentSubchannel}
+              />
+              <div className="weq-channel-portrait-shell">
+                <div className="weq-channel-content" ref={subchannelContentRef}>
+                  {guildErrorOrLoading ? (
+                    guildErrorOrLoading
+                  ) : subchannelKind === 'voice' ? (
+                    <GuildVoiceRoomView
+                      room={voice.data}
+                      loading={voice.isInitialLoading || voice.isFetching}
+                      failed={voice.isError}
+                      onRetry={() => void voice.refetch()}
+                    />
+                  ) : subchannelKind === 'text' ? (
+                    textSubchannelContent
+                  ) : !canShowFeed ? (
+                    subchannelFallbackContent
+                  ) : (
+                    feedStreamContent
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {portraitSearchActive ? (
+            <div ref={searchLayerRef} className="weq-channel-portrait-layer is-search">
+              <PortraitChannelHeader
+                screen="search"
+                searchOpen
+                keyword={keyword}
+                enabled={enabled}
+                onlineError={online === 'error'}
+                guild={guild}
+                guildInfo={info.data}
+                joinedGuild={joinedGuild}
+                subchannel={subchannel}
+                subchannelKind={subchannelKind}
+                refreshing={subchannelRefreshing}
+                onKeywordChange={setKeyword}
+                onSubmitSearch={submitSearch}
+                onOpenSearch={() => setPortraitSearchOpen(true)}
+                onCloseSearch={closePortraitSearch}
+                onClearSearch={() => {
+                  setKeyword('');
+                  setSearchKeyword('');
+                }}
+                onBack={closePortraitSearch}
+                onOpenDirect={onOpenDirect}
+                onOpenMembers={() => setMembersOpen(true)}
+                onOpenComposer={() => setComposerOpen(true)}
+                onRefreshSubchannel={refreshCurrentSubchannel}
+              />
+              <div className="weq-channel-portrait-shell">
+                <div className="weq-channel-content" ref={searchContentRef}>
+                  {searchKeyword ? searchResultsContent : null}
+                </div>
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : (
         <div className="weq-channel-layout">

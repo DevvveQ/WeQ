@@ -1021,19 +1021,32 @@ html[data-privacy] .weq-mail-text-editor {
     padding: 6px 9px;
   }
   .weq-mail-layout {
+    position: relative;
     grid-template-columns: minmax(0, 1fr);
   }
   .weq-mail-list {
+    grid-row: 2;
     grid-column: 1;
+    z-index: 1;
   }
   .weq-mail-reader-shell {
+    position: relative;
     display: none;
+    grid-row: 2;
     grid-column: 1;
+    z-index: 3;
+    background: transparent;
+  }
+  .weq-mail-reader-shell > .weq-mail-reader {
+    background: var(--weq-bg-surface);
+  }
+  .weq-mail-reader-shell > .weq-mail-composer:not([hidden]) {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    background: var(--weq-bg-surface);
   }
   .weq-mail-resize {
-    display: none;
-  }
-  .weq-mail-workspace[data-detail='true'] .weq-mail-list {
     display: none;
   }
   .weq-mail-workspace[data-detail='true'] .weq-mail-reader-shell {

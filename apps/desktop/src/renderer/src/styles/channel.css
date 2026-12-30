@@ -747,11 +747,11 @@
   background: transparent;
 }
 
-.weq-channel-workspace[data-portrait='true'] > .weq-channel-bar,
+.weq-channel-workspace[data-portrait='true'] .weq-channel-bar,
 html[data-theme]
   :is(.weq-workspace-content, .weq-workspace-page-fallback)
   .weq-channel-workspace[data-portrait='true']
-  > .weq-channel-bar {
+  .weq-channel-bar {
   flex-wrap: nowrap;
   min-height: 52px;
   gap: 8px;
@@ -760,11 +760,11 @@ html[data-theme]
   background: var(--weq-page-bar, var(--weq-bg-surface));
 }
 
-.weq-channel-workspace[data-portrait='true'] > .weq-channel-bar.is-portrait-search,
+.weq-channel-workspace[data-portrait='true'] .weq-channel-bar.is-portrait-search,
 html[data-theme]
   :is(.weq-workspace-content, .weq-workspace-page-fallback)
   .weq-channel-workspace[data-portrait='true']
-  > .weq-channel-bar.is-portrait-search {
+  .weq-channel-bar.is-portrait-search {
   gap: 8px;
 }
 
@@ -887,6 +887,46 @@ html[data-theme]
   background: var(--weq-page-item, transparent);
   color: var(--weq-fg-primary);
   font-size: 13px;
+}
+
+.weq-channel-portrait-stack {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.weq-channel-portrait-layer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--weq-bg-surface);
+}
+
+.weq-channel-portrait-layer.is-guild,
+.weq-channel-portrait-layer.is-subchannel,
+.weq-channel-portrait-layer.is-search {
+  position: absolute;
+  inset: 0;
+}
+
+.weq-channel-portrait-layer.is-guild {
+  z-index: 3;
+}
+
+.weq-channel-portrait-layer.is-subchannel {
+  z-index: 4;
+}
+
+.weq-channel-portrait-layer.is-search {
+  z-index: 5;
 }
 
 .weq-channel-portrait-shell {
@@ -1401,13 +1441,29 @@ html[data-theme='dark'] .weq-channel-portrait-kind-pill {
   min-width: 0;
 }
 
+.weq-guild-direct-detail {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
 @media (max-width: 720px) {
+  .weq-guild-direct-body {
+    position: relative;
+  }
   .weq-guild-direct .weq-guild-direct-side {
     flex: 1;
     border-right: 0;
   }
-  .weq-guild-direct.has-selected-session .weq-guild-direct-side {
+  .weq-guild-direct:not(.has-selected-session) .weq-guild-direct-detail {
     display: none;
+  }
+  .weq-guild-direct.has-selected-session .weq-guild-direct-detail {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    background: var(--weq-bg-surface);
   }
   .weq-guild-direct:not(.is-chat-only) .weq-guild-direct-empty[role='status'] {
     display: none;

@@ -3,6 +3,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -228,6 +229,8 @@ function SettingsContent({
   const locked = useAppLock((state) => state.locked);
   const singleColumn = useMobileWebLayout();
   const [nav, setNav] = useState<HTMLElement | null>(null);
+  const detailLayerRef = useRef<HTMLDivElement>(null);
+  const searchResultsRef = useRef<HTMLDivElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const tabActive = useTabActive();
   const [query, setQuery] = useState<string | null>(null);
@@ -413,13 +416,14 @@ function SettingsContent({
     if (open && !closing && !singleColumn && !mobileDetailOpen) setMobileDetailOpen(true);
   }, [open, closing, singleColumn, mobileDetailOpen]);
 
-  useEffect(() => {
-    if (open && (!singleColumn || !mobileDetailOpen)) {
+  useLayoutEffect(() => {
+    // 多栏或外部直达具体设置页时在首帧前对齐目录高亮；单栏从子页返回目录保留原滚位，不重新 scrollIntoView。
+    if (open && (!singleColumn || hasExplicitTarget)) {
       nav
         ?.querySelector<HTMLElement>('.weq-settings-nav-item.is-active')
         ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     }
-  }, [nav, open, activePage, mobileDetailOpen, singleColumn]);
+  }, [nav, open, activePage, singleColumn, hasExplicitTarget]);
 
   const requestClose = () => {
     if (hasPendingSettingsSaves())
@@ -456,10 +460,15 @@ function SettingsContent({
     else requestNavigation(onClose);
   };
   useMobileBack(
-    Boolean(nav) && open && !closing && singleColumn && (mobileDetailOpen || searching),
+    Boolean(nav) &&
+      open &&
+      !closing &&
+      singleColumn &&
+      (searching || (mobileDetailOpen && (returnToDirectory || Boolean(previousDetail)))),
     back,
     30,
-    () => nav?.parentElement ?? null,
+    () =>
+      searching ? (searchResultsRef.current ?? nav?.parentElement ?? null) : detailLayerRef.current,
   );
   useMobileBack(
     embedded && tabActive && open && !closing && Boolean(onClose),
@@ -575,6 +584,8 @@ function SettingsContent({
     </>
   );
 
+  const directoryBackLabel = beforeLogin ? '关闭设置' : '返回';
+  const directoryInert = singleColumn && mobileDetailOpen;
   const settingsSection = (
     <section
       className="weq-settings-dialog weq-mobile-settings"
@@ -584,20 +595,30 @@ function SettingsContent({
       aria-label="设置"
       onMouseDown={(e) => e.stopPropagation()}
     >
-      <header className="weq-mobile-settings-header">
-        {(!nativeWindow || mobileDetailOpen) && (
+      <header
+        className="weq-mobile-settings-header weq-mobile-settings-directory-header"
+        inert={directoryInert || undefined}
+        aria-hidden={directoryInert || undefined}
+      >
+        {!nativeWindow && (
           <button
             type="button"
-            aria-label={backLabel}
-            title={backLabel}
+            aria-label={directoryBackLabel}
+            title={directoryBackLabel}
             onClick={() => mobileBack() || back()}
           >
             <ArrowLeft size={22} />
           </button>
         )}
-        {singleColumn && !mobileDetailOpen ? directoryHeader : <strong>设置</strong>}
+        {directoryHeader}
       </header>
-      <nav ref={setNav} className="weq-settings-nav" aria-label="设置页面">
+      <nav
+        ref={setNav}
+        className="weq-settings-nav"
+        aria-label="设置页面"
+        inert={directoryInert || undefined}
+        aria-hidden={directoryInert || undefined}
+      >
         {!singleColumn && (
           <div className={`weq-settings-nav-heading${searching ? ' is-searching' : ''}`}>
             {directoryHeader}
@@ -605,6 +626,7 @@ function SettingsContent({
         )}
         {keyword && (
           <div
+            ref={searchResultsRef}
             className="weq-settings-nav-groups weq-settings-results"
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
@@ -684,7 +706,20 @@ function SettingsContent({
           })}
         </div>
       </nav>
-      <div className="weq-settings-pages">
+      <div ref={detailLayerRef} className="weq-settings-pages">
+        {singleColumn && mobileDetailOpen ? (
+          <header className="weq-mobile-settings-header weq-mobile-settings-detail-header">
+            <button
+              type="button"
+              aria-label={backLabel}
+              title={backLabel}
+              onClick={() => mobileBack() || back()}
+            >
+              <ArrowLeft size={22} />
+            </button>
+            <strong>设置</strong>
+          </header>
+        ) : null}
         {!singleColumn || mobileDetailOpen ? (
           <TabActivity active={!locked}>
             <PageContent
