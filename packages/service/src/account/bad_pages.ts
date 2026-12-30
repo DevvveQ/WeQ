@@ -9,8 +9,8 @@
  *     `undefined is not a function`；
  *   - 调用方只管把 dbPath / dbName / key / algo 凑齐（账号配置或已开账号都行）。
  *
- * ⚠ `usedHmac === false` 时 `badPages` 必然为空 —— 那不是"库是好的"，而是"这个库没开
- * 页 HMAC（或它压根是明文库，见 `plaintext`），地图没有意义"。界面必须如实展示。
+ * 注意：`usedHmac === false` 时 `badPages` 必然为空，表示该库未开启
+ * 页 HMAC（或本身是明文库，见 `plaintext`），扫描结果不代表库完好，界面必须如实展示。
  */
 
 import { assertSalvageCapable } from '@weq/db';

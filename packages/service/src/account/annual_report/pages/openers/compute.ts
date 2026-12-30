@@ -67,7 +67,7 @@ async function excludedPeerUids(q: import('../../types').ReportQueries): Promise
  * 而不是音量。
  *
  * 底层由 `C2cMsgDb.initiationTallies` 一次扫会话元数据完成（无正文解码），
- * 页面在这里只做三件事：汇总裁体的两方开场次数、挑三位有故事的人、补名字头像。
+ * 页面在这里汇总双方的开场次数、选出三位代表好友并补全名称与头像。
  */
 export const openersPage: ReportPageDefinition<OpenersPageData> = {
   manifest: {

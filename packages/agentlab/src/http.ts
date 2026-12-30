@@ -425,7 +425,7 @@ function buildSystemPrompt(
     : '';
   lines.push(
     '',
-    '【输出格式】（最重要，务必严格遵守）',
+    '【输出格式】',
     '- 你的整个回复必须是一个 JSON 数组，数组里每个元素是你要连着发出的一条消息，按顺序发。',
     `- 每个元素形如 {"type":"text","content":"..."}；type 只能是 ${allowedTypes.map((t) => `"${t}"`).join('、')} 之一：`,
     ...typeLines,
