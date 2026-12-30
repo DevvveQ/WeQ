@@ -5169,8 +5169,8 @@ function MainWorkspace(): ReactElement {
   ]);
   useEffect(() => {
     if (!IS_WEB) return;
-    return subscribeWorkspaceRecovery(() => {
-      conversationWindows.markDirty();
+    return subscribeWorkspaceRecovery((scope) => {
+      if (scope === 'workspace') conversationWindows.markDirty();
       refreshRecentTargets();
       requestUnreadRefreshRef.current?.();
       void refreshWindow();
@@ -5596,23 +5596,24 @@ function MainWorkspace(): ReactElement {
     const sub = client.account.onGroupInfoChanged.subscribe(binding, {
       onData(change) {
         if (messageScopeRef.current !== messageScope) return;
-        if (change.invitationGroups) {
+        const isInvitationEvent = change.invitationGroups !== undefined;
+        if (change.invitationGroups?.length) {
           for (const group of change.invitationGroups) invitationGroups.add(group);
-          refresh.request();
-          return;
         }
         if (change.groupCode) {
           changedGroups.add(change.groupCode);
           detailChangedGroups.add(change.groupCode);
           attemptedGroupNames.current.delete(change.groupCode);
           detailRefresh.request();
-        } else {
+        } else if (!isInvitationEvent) {
           // QQ 文件事件缺少群号，优先校准打开的群，目录与未打开群留到低频对账。
           fileChanged = true;
           if (change.directory !== false) directoryChanged = true;
         }
-        refresh.request();
-        if (change.directory !== false) reconcile.request();
+        if (change.groupCode || change.invitationGroups?.length || !isInvitationEvent)
+          refresh.request();
+        if (change.directory !== false && (change.groupCode || !isInvitationEvent))
+          reconcile.request();
       },
       onError(error) {
         console.error('[group-members] 群资料变更订阅失败', error);

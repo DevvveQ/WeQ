@@ -30,7 +30,7 @@ import {
   remoteWorkspaceCheckPending,
 } from '../lib/remoteWorkspaceCheck';
 import { isRemoteClient } from '../lib/remoteClient';
-import { watchRemoteForeground } from '../lib/remoteForegroundRecovery';
+import { bindWebForegroundRecovery } from '../lib/remoteForegroundRecovery';
 import { remoteCacheLink } from './remoteCacheLink';
 import { createRemoteSubscriptionClient } from './remoteSubscriptionClient';
 import {
@@ -74,13 +74,11 @@ const wsOptions = {
 };
 const wsClient = createRemoteSubscriptionClient(wsOptions);
 if (typeof document !== 'undefined') {
-  const canCheck = () => !remoteWorkspaceCheckPending() && document.visibilityState !== 'hidden';
-  watchRemoteForeground((verified) => {
-    if (!canCheck()) return;
-    if (verified) useWebConnection.getState().foregroundVerified();
-    void wsClient.check(canCheck).then((replied) => {
-      if (!verified && replied && canCheck()) useWebConnection.getState().foregroundVerified();
-    });
+  bindWebForegroundRecovery({
+    remote: isRemoteClient(),
+    canCheck: () => !remoteWorkspaceCheckPending() && document.visibilityState !== 'hidden',
+    checkConnection: (canReplace) => wsClient.check(canReplace),
+    onForegroundVerified: () => useWebConnection.getState().foregroundVerified(),
   });
 }
 

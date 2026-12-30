@@ -276,7 +276,10 @@ export function isGroupJoinTip(tip: Element, self?: SelfIdentity): boolean {
   if (tip.kind === 'grayTipGroup') return tip.groupTipType === TipGroupElementType.KMEMBERADD;
   if (tip.kind !== 'grayTipXml' && tip.kind !== 'grayTipPoke') return false;
   const json = tip.tipJson?.trim();
-  if (json && json !== '{}') return Boolean(evidence(tip, self));
+  if (json && json !== '{}') {
+    const inv = evidence(tip, self);
+    if (inv !== undefined) return Boolean(inv);
+  }
   return Boolean(tip.grayTipXmlContent && xmlJoinEvidence(tip.grayTipXmlContent, self));
 }
 

@@ -5,8 +5,14 @@ import {
   createWorkspaceQueryRecovery,
   subscribeWorkspaceRecovery,
 } from '../src/renderer/src/lib/connectionRecovery';
-import { setRemoteWorkspaceCheckPending } from '../src/renderer/src/lib/remoteWorkspaceCheck';
-import { watchRemoteForeground } from '../src/renderer/src/lib/remoteForegroundRecovery';
+import {
+  remoteWorkspaceCheckPending,
+  setRemoteWorkspaceCheckPending,
+} from '../src/renderer/src/lib/remoteWorkspaceCheck';
+import {
+  bindWebForegroundRecovery,
+  watchRemoteForeground,
+} from '../src/renderer/src/lib/remoteForegroundRecovery';
 import { useWebConnection } from '../src/renderer/src/state/webConnection';
 import { createRemoteSubscriptionClient } from '../src/renderer/src/trpc/remoteSubscriptionClient';
 
@@ -98,6 +104,43 @@ it('网页回前台时等待工作区验证，断网恢复时重新探测订阅'
   expect(resume.mock.calls).toEqual([[false]]);
   window.dispatchEvent(new Event('online'));
   expect(resume.mock.calls).toEqual([[false], [false]]);
+});
+
+it('桌面网页短切标签页只探活不触发前台重刷，长隐藏或断网恢复才补查', async () => {
+  vi.useFakeTimers();
+  const checkConnection = vi.fn(async () => true);
+  const onForegroundVerified = vi.fn();
+  cleanup.push(
+    bindWebForegroundRecovery({
+      remote: false,
+      canCheck: () => !remoteWorkspaceCheckPending() && document.visibilityState !== 'hidden',
+      checkConnection,
+      onForegroundVerified,
+      minHiddenMs: 30_000,
+    }),
+  );
+
+  // 短时切换标签页：探活正常则不刷新前台查询。
+  show('hidden');
+  await vi.advanceTimersByTimeAsync(5_000);
+  show('visible');
+  await Promise.resolve();
+  expect(checkConnection).toHaveBeenCalledTimes(1);
+  expect(onForegroundVerified).not.toHaveBeenCalled();
+
+  // 长时间后台后回到前台：探活正常后补查前台状态。
+  show('hidden');
+  await vi.advanceTimersByTimeAsync(30_000);
+  show('visible');
+  await Promise.resolve();
+  expect(checkConnection).toHaveBeenCalledTimes(2);
+  expect(onForegroundVerified).toHaveBeenCalledTimes(1);
+
+  // 断网恢复事件：即使未隐藏也探活并补查。
+  window.dispatchEvent(new Event('online'));
+  await Promise.resolve();
+  expect(checkConnection).toHaveBeenCalledTimes(3);
+  expect(onForegroundVerified).toHaveBeenCalledTimes(2);
 });
 
 it('仅回前台时补查任务，不重复读取其他面板或主动拉取不活跃任务', async () => {

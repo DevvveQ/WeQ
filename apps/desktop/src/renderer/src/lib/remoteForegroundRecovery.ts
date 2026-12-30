@@ -44,3 +44,55 @@ export function watchRemoteForeground(resume: (verified: boolean) => void) {
     window.removeEventListener('weq-remote-connection', check);
   };
 }
+
+/** 普通桌面浏览器短时切标签页只探活连接，隐藏达到该时长或网络恢复才额外补查前台状态。 */
+export const WEB_FOREGROUND_REFRESH_MIN_HIDDEN_MS = 30_000;
+
+export function bindWebForegroundRecovery(options: {
+  remote: boolean;
+  canCheck: () => boolean;
+  checkConnection: (canReplace: () => boolean) => Promise<boolean>;
+  onForegroundVerified: () => void;
+  minHiddenMs?: number;
+}) {
+  const minHiddenMs = options.minHiddenMs ?? WEB_FOREGROUND_REFRESH_MIN_HIDDEN_MS;
+  let disposed = false;
+  let hiddenAt: number | undefined = document.visibilityState === 'hidden' ? Date.now() : undefined;
+  let onlineRecovery = false;
+  let pendingForegroundRefresh = false;
+  const onVisibility = () => {
+    if (document.visibilityState === 'hidden') hiddenAt = Date.now();
+  };
+  const onOnline = () => {
+    onlineRecovery = true;
+  };
+  if (!options.remote) {
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
+  }
+  const stop = watchRemoteForeground((verified) => {
+    if (disposed || !options.canCheck()) return;
+    const shouldRefreshForeground =
+      options.remote ||
+      onlineRecovery ||
+      pendingForegroundRefresh ||
+      (hiddenAt !== undefined && Date.now() - hiddenAt >= minHiddenMs);
+    hiddenAt = undefined;
+    onlineRecovery = false;
+    pendingForegroundRefresh = false;
+    if (verified) options.onForegroundVerified();
+    void options.checkConnection(options.canCheck).then((replied) => {
+      if (disposed || verified || !replied || !shouldRefreshForeground) return;
+      if (options.canCheck()) options.onForegroundVerified();
+      else pendingForegroundRefresh = true;
+    });
+  });
+  return () => {
+    disposed = true;
+    stop();
+    if (!options.remote) {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
+    }
+  };
+}
