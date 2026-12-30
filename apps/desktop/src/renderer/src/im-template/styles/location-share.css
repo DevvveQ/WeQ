@@ -470,6 +470,12 @@ html[data-theme='dark'] .lbs-map {
   padding: 0 14px 12px;
 }
 
+.lbs-panel.is-active > .lbs-error {
+  max-width: none;
+  padding: 0 14px 12px;
+  text-align: left;
+}
+
 .lbs-status {
   display: inline-flex;
   align-items: center;

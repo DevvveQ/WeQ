@@ -388,6 +388,10 @@ html[data-theme='dark'] .weq-provider-window > .weq-provider-modal {
   padding-top: 6px;
 }
 
+.weq-provider-test-note:empty {
+  display: none;
+}
+
 @media (max-width: 520px) {
   .weq-api-provider-actions {
     display: grid;

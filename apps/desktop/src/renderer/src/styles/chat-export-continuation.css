@@ -96,7 +96,7 @@ html[data-theme='dark']
   display: grid;
   grid-template-columns: minmax(0, 1fr) 32px 32px;
   gap: 8px;
-  margin: 16px 0;
+  margin: 4px 0;
 }
 
 .weq-export-baseline-root input {
@@ -112,7 +112,7 @@ html[data-theme='dark']
   border: 0;
   border-top: 1px solid var(--weq-border-subtle);
   padding: 12px 0;
-  margin: 12px 0 0;
+  margin: 0;
   min-width: 0;
 }
 
@@ -173,6 +173,9 @@ html[data-theme='dark'] .weq-export-baseline-root input {
   background: var(--weq-bg-surface);
 }
 .weq-export-authorization {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   box-sizing: border-box;
   max-width: 100%;
   width: min(460px, 100%);
@@ -198,7 +201,7 @@ html[data-theme='dark'] .weq-export-baseline-root input {
 .weq-export-authorization footer {
   flex-wrap: wrap;
   justify-content: flex-end;
-  margin-top: 16px;
+  margin-top: 4px;
 }
 html[data-theme='dark'] .weq-export-baseline input,
 html[data-theme='dark'] .weq-export-authorization {

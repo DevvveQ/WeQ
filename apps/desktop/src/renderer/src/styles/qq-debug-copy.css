@@ -95,11 +95,15 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  margin: 8px 0;
   color: var(--weq-accent-effective);
 }
 .weq-qq-debug-progress svg {
   animation: weq-qq-debug-spin 1.2s linear infinite;
   flex-shrink: 0;
+}
+.weq-qq-debug > p:is([role='status'], [role='alert']) {
+  margin: 8px 0;
 }
 .weq-qq-debug [role='alert'] {
   overflow-wrap: anywhere;
@@ -129,6 +133,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  margin: 8px 0 10px;
 }
 .weq-qq-debug-permission-select .weq-select-trigger {
   min-width: 0;
@@ -147,12 +152,16 @@
 }
 .weq-qq-debug-permission-steps {
   list-style: decimal;
+  margin: 0 0 10px;
   padding-left: 20px;
   line-height: 1.7;
   color: var(--weq-fg-secondary);
 }
 .weq-qq-debug-permission-steps li + li {
   margin-top: 8px;
+}
+.weq-qq-debug-permission-path {
+  margin: 8px 0;
 }
 .weq-qq-debug-permission-path,
 .weq-qq-debug-permission-troubleshoot code {

@@ -3266,6 +3266,9 @@ html[data-theme='dark'] .weq-mface-detail-nav {
 }
 
 .weq-message-calendar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   padding: 16px;
   color: var(--weq-fg-primary);
 }
@@ -3273,11 +3276,14 @@ html[data-theme='dark'] .weq-mface-detail-nav {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
+  gap: 8px;
 }
 .weq-message-calendar header > .weq-dialog-x {
   width: 32px;
   height: 32px;
+}
+.weq-message-calendar > .weq-set-btn {
+  align-self: flex-start;
 }
 
 .weq-calendar-grid button.has-messages {
@@ -11631,7 +11637,7 @@ html[data-theme='dark'] .weq-persona-modal {
 }
 .weq-provider-modal-body {
   overflow-y: auto;
-  padding: 14px 18px 4px;
+  padding: 14px 18px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -14844,7 +14850,7 @@ html[data-theme='dark'] .essence-unknown {
 }
 
 .weq-search-more-total {
-  padding: 2px 18px 8px;
+  padding: 8px 18px 6px;
   font-size: 12px;
   color: var(--weq-fg-muted);
 }

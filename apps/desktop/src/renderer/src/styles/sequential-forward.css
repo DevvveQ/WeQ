@@ -71,6 +71,10 @@
   overflow-wrap: anywhere;
   margin-bottom: 12px;
 }
+.weq-sequential-forward > p[role='alert'] {
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+}
 .weq-sequential-forward footer {
   justify-content: space-between;
 }

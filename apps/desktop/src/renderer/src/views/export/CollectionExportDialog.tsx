@@ -49,8 +49,8 @@ export function CollectionExportDialog({
           </button>
         </header>
         <p>{cids ? <NumericText>{`已选 ${cids.length} 条收藏`}</NumericText> : '全部收藏'}</p>
-        <label>
-          文件格式{' '}
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span>文件格式</span>
           <SegmentedControl
             label="收藏导出格式"
             value={format}

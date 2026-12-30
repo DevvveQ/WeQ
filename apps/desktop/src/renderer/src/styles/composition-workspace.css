@@ -274,6 +274,7 @@ html[data-native-window-controls] .weq-composition-window-control {
 .weq-composition-send {
   display: flex;
   flex-direction: column;
+  gap: 10px;
   height: min(650px, 80vh);
   padding: 12px;
 }
@@ -281,6 +282,10 @@ html[data-native-window-controls] .weq-composition-window-control {
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+.weq-composition-send > p[role='alert'] {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .weq-composition-send .weq-mf-targets {
   flex: 1;

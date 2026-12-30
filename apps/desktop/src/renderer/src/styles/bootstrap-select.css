@@ -574,13 +574,19 @@ html[data-theme='dark'] .weq-select .weq-acct-row.is-active {
 }
 .weq-account-detail {
   display: flex;
-  align-items: flex-start;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 16px;
   min-width: 0;
   padding: 18px 0 18px 32px;
   border-left: 1px solid var(--weq-border-subtle);
 }
+.weq-account-detail > .weq-qq-data-access {
+  margin-bottom: 0;
+}
 .weq-account-workspace .weq-login-panel {
   flex: 1;
+  width: 100%;
   min-width: 0;
   max-width: 380px;
   justify-content: flex-start;
