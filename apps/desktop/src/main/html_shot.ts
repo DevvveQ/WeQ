@@ -28,6 +28,8 @@ import { labelPerformanceWindow } from './performance_process_labels';
 import { BrowserWindow, nativeImage, type NativeImage } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { loadIsolatedHtml } from './html_load';
+import { imageProcessor, imageStitchBgraToPng } from './image_processor';
+import { resolveCapturedBitmapSize } from './captured_bitmap_size';
 
 /** 加载 + 字体就绪的硬超时：无论成功与否都不把窗口留在后台。 */
 const LOAD_TIMEOUT_MS = 15_000;
@@ -45,6 +47,8 @@ const SHARE_SCALE = 2;
 const MIN_CAPTURE_SCALE = 0.1;
 /** BrowserWindow 内容区的尺寸上限（各 OS 不同，这里取一个保守值）。 */
 const MAX_CONTENT_SIDE = 16_000;
+/** 截图拼接与 PNG 编码允许的最大总像素数（覆盖多页超采样年度报告长图）。 */
+const MAX_SHOT_PIXELS = 256 * 1024 * 1024;
 
 /**
  * 截图前注入的覆盖样式。
@@ -67,8 +71,12 @@ export const CAPTURE_CSS = `
 
 type SlideSize = { width: number; height: number };
 type CaptureRect = { x: number; y: number; width: number; height: number };
-/** 一页截图的成品：位图 + 它的真实像素尺寸（长图拼接按这个算行跨距）。 */
-type CapturedPage = { image: NativeImage; bitmap: Buffer; width: number; height: number };
+/** 一页截图的成品：位图 + 它的真实像素尺寸（无法精确反推时置空，由单页回退 toPNG）。 */
+type CapturedPage = {
+  image: NativeImage;
+  bitmap: Buffer;
+  size: { width: number; height: number } | null;
+};
 
 export type HtmlShotOptions = {
   /** 只截这些下标（0-based，按文档顺序）；省略 = 全部。 */
@@ -314,6 +322,7 @@ async function captureSlide(
   index: number,
   overlayHtml?: string,
   avoidBitmap?: Buffer,
+  preferredWidth?: number,
 ): Promise<CapturedPage> {
   if (overlayHtml) {
     await win.webContents
@@ -330,8 +339,9 @@ async function captureSlide(
   await scrollSlideToTop(win, index);
   const image = await captureSettledFrame(win, rect, avoidBitmap);
   if (image.isEmpty()) throw new Error(`第 ${index + 1} 页截图失败`);
-  const size = image.getSize();
-  return { image, bitmap: image.toBitmap(), width: size.width, height: size.height };
+  const bitmap = image.toBitmap();
+  const size = resolveCapturedBitmapSize(image, bitmap.length, preferredWidth);
+  return { image, bitmap, size };
 }
 
 /** 把文档里的全部 `.slide` 逐页截成 PNG（按文档顺序）。 */
@@ -355,7 +365,21 @@ export async function renderHtmlToSlidesPng(
     for (const index of indexes) {
       const page = await captureSlide(win, rect, index, opts.overlayHtml, previous);
       previous = page.bitmap;
-      out.push(page.image.toPNG());
+      if (!page.size) {
+        out.push(page.image.toPNG());
+        continue;
+      }
+      try {
+        out.push(
+          await imageStitchBgraToPng(
+            [{ width: page.size.width, height: page.size.height, data: page.bitmap }],
+            MAX_SHOT_PIXELS,
+          ),
+        );
+      } catch (error) {
+        if (!imageProcessor.isUnavailable()) throw error;
+        out.push(page.image.toPNG());
+      }
     }
     return out;
   } finally {
@@ -366,8 +390,8 @@ export async function renderHtmlToSlidesPng(
 /**
  * 把文档里的全部 `.slide` 竖向无缝拼成一张长图 PNG。
  *
- * 不直接整页截图：十几页 A4 叠起来远超窗口尺寸上限。逐页截完在原生位图缓冲里
- * 逐行拼接 —— `toBitmap()` / `createFromBitmap()` 都是 BGRA 原始像素，往返无损。
+ * 不直接整页截图：十几页 A4 叠起来远超窗口尺寸上限。逐页截完把 BGRA 原始位图交给
+ * `imageWorker.mjs` 子进程完成拼接与 PNG 编码，避免大位图拷贝与编码阻塞主线程。
  */
 export async function renderHtmlToLongPng(html: string): Promise<Buffer> {
   const win = await openWindow(html);
@@ -379,39 +403,54 @@ export async function renderHtmlToLongPng(html: string): Promise<Buffer> {
     const pages: CapturedPage[] = [];
     // 上一页的位图：下一页若截出和它一模一样的一帧，就是窗口没重画的旧帧。
     let previous: Buffer | undefined;
+    let preferredWidth: number | undefined;
     for (let index = 0; index < total; index += 1) {
-      const page = await captureSlide(win, rect, index, undefined, previous);
+      const page = await captureSlide(win, rect, index, undefined, previous, preferredWidth);
       previous = page.bitmap;
+      preferredWidth ??= page.size?.width;
       pages.push(page);
     }
-    const strip = composeStrip(pages);
-    return nativeImage
-      .createFromBitmap(strip.buffer, { width: strip.width, height: strip.height })
-      .toPNG();
+    const { width, height } = validateStripPages(pages);
+    try {
+      return await imageStitchBgraToPng(
+        pages.map((page) => ({ width, height, data: page.bitmap })),
+        MAX_SHOT_PIXELS,
+      );
+    } catch (error) {
+      if (!imageProcessor.isUnavailable()) throw error;
+      const strip = composeStrip(pages);
+      return nativeImage
+        .createFromBitmap(strip.buffer, { width: strip.width, height: strip.height })
+        .toPNG();
+    }
   } finally {
     if (!win.isDestroyed()) win.destroy();
   }
 }
 
-/**
- * 把等宽的 BGRA 位图逐行拷进一张竖长缓冲。
- *
- * 行跨距按**每张位图的真实像素尺寸**算：不同 DPR 下 `toBitmap()` 的像素数不等于
- * DIP 尺寸，用「请求高」当像素高会把画面撕成斜条纹（同一行错一位地往下滚）。
- * 顺带校验各页尺寸一致 —— 不一致说明窗口被压过，宁可明确报错也不拼出一张烂图。
- */
-function composeStrip(pages: CapturedPage[]): { buffer: Buffer; width: number; height: number } {
+function validateStripPages(pages: CapturedPage[]): { width: number; height: number } {
   if (pages.length === 0) throw new Error('没有可拼接的页面');
-  const { width, height } = pages[0]!;
+  const firstSize = pages[0]!.size;
+  if (!firstSize) throw new Error('截图位图尺寸异常，无法拼成长图');
+  const { width, height } = firstSize;
   const rowBytes = width * 4;
   for (const page of pages) {
-    if (page.width !== width || page.height !== height) {
+    if (!page.size || page.size.width !== width || page.size.height !== height) {
       throw new Error('各页截图尺寸不一致，无法拼成长图');
     }
-    if (page.bitmap.length < rowBytes * height) {
+    if (page.bitmap.length !== rowBytes * height) {
       throw new Error('截图位图尺寸异常，无法拼成长图');
     }
   }
+  return { width, height };
+}
+
+/**
+ * 兜底：仅在 `imageWorker` 不可用（sharp 原生环境崩溃）时在主进程回退拼接。
+ */
+function composeStrip(pages: CapturedPage[]): { buffer: Buffer; width: number; height: number } {
+  const { width, height } = validateStripPages(pages);
+  const rowBytes = width * 4;
   const buffer = Buffer.allocUnsafe(rowBytes * height * pages.length);
   pages.forEach((page, index) => {
     const base = index * height * rowBytes;

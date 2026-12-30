@@ -218,6 +218,7 @@ import {
   type OnlineCredentialIssue,
 } from '@weq/service';
 import { autoOcrController } from '../ocr/auto_ocr';
+import { shutdownOcrEngine } from '../ocr/engine';
 import { resolveLocalOcrFilterModel, runLocalOcrFile, runLocalOcrFilterFile } from '../ocr/local';
 import { OnlineImageOcr } from '../ocr/online';
 import { createLinuxAttachHook } from '../attach_elevation';
@@ -2562,6 +2563,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
     cancelAnnualReportWarmup();
     invalidateAccountTools(target.account);
     cancelAssistantRuns();
+    shutdownOcrEngine();
     target.services?.assistant.cancelPendingTitles();
     target.scheduler?.stop();
     target.scheduler = null;

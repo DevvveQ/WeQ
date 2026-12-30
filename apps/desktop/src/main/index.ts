@@ -20,6 +20,8 @@ import {
   registerMessageImageIpc,
   registerMessageImageWindow,
 } from './message_image';
+import { imageProcessor } from './image_processor';
+import { shutdownOcrEngine } from './ocr/engine';
 import { labelPerformanceWindow } from './performance_process_labels';
 import { installCallDisplayMediaHandler } from './call_display_media';
 import {
@@ -925,18 +927,22 @@ function registerMediaIpc(): void {
 }
 
 /**
- * 把 NativeImage 写进系统剪贴板。
+ * 把 PNG 字节写进系统剪贴板。
  *
  * Electron 44 对齐 W3C Clipboard API，移除了 `clipboard.writeImage`，统一走
  * 异步的 `clipboard.write([ClipboardItem])`；图片按 PNG 编码后以 `image/png`
  * MIME 交给系统。
  */
-async function writeImageToClipboard(image: Electron.NativeImage): Promise<void> {
+async function writePngToClipboard(png: Uint8Array): Promise<void> {
   await clipboard.write([
     new ClipboardItem({
-      'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }),
+      'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }),
     }),
   ]);
+}
+
+async function writeImageToClipboard(image: Electron.NativeImage): Promise<void> {
+  await writePngToClipboard(image.toPNG());
 }
 
 /**
@@ -1793,7 +1799,7 @@ async function startDesktop(): Promise<void> {
   registerSystemAuthIpc();
   registerTotpIpc();
   registerCaptureIpc();
-  registerMessageImageIpc(writeImageToClipboard);
+  registerMessageImageIpc(writePngToClipboard);
   registerAnalyticsExportIpc();
   registerChannelIpc();
   registerQzoneIpc();
@@ -2204,6 +2210,8 @@ if (hasSingleInstanceLock) {
           botRuntime.shutdownAttached('app-quit'),
           stopDesktopServices?.(),
         ]);
+        shutdownOcrEngine();
+        imageProcessor.close();
       } finally {
         await flushFileLogger();
       }

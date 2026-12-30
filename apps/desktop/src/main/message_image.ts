@@ -1,4 +1,5 @@
-import { ipcMain, nativeImage, type BrowserWindow, type NativeImage } from 'electron';
+import { ipcMain, nativeImage, type BrowserWindow } from 'electron';
+import { imageMetadata, imageProcessor, imageStitchPngTiles } from './image_processor';
 import { floatingWindowTypeOption } from './linux_window_backend';
 import { labelPerformanceWindow } from './performance_process_labels';
 import {
@@ -17,7 +18,7 @@ type MessageImageJob = {
   busy: boolean;
   finished: boolean;
   bottom?: number;
-  tiles: { png: Buffer; rows: number }[];
+  tiles: { png: Buffer; rows: number; height: number }[];
   pixelWidth: number;
   pixelHeight: number;
 };
@@ -127,17 +128,31 @@ async function captureBatch(job: MessageImageJob): Promise<void> {
         clip: { x, y: top, width, height: tileHeight + Number(!Number.isInteger(scale)), scale: 1 },
       })) as { data: string };
       const png = Buffer.from(data, 'base64');
-      const tile = nativeImage.createFromBuffer(png);
-      const size = tile.getSize();
-      if (tile.isEmpty()) throw new Error('截图为空');
-      if (size.height < rows || (job.pixelWidth && size.width !== job.pixelWidth))
+      let tileWidth = 0;
+      let tileHeightPx = 0;
+      try {
+        const meta = await imageMetadata(png, MAX_PIXELS);
+        tileWidth = meta.width ?? 0;
+        tileHeightPx = meta.height ?? 0;
+      } catch {
+        if (imageProcessor.isUnavailable()) {
+          const tile = nativeImage.createFromBuffer(png);
+          if (!tile.isEmpty()) {
+            const size = tile.getSize();
+            tileWidth = size.width;
+            tileHeightPx = size.height;
+          }
+        }
+      }
+      if (tileWidth <= 0 || tileHeightPx <= 0) throw new Error('截图为空');
+      if (tileHeightPx < rows || (job.pixelWidth && tileWidth !== job.pixelWidth))
         throw new Error('聊天长图的截图尺寸不一致');
       const pixelHeight = job.pixelHeight + rows;
-      if (pixelHeight > MAX_HEIGHT || size.width * pixelHeight > MAX_PIXELS)
+      if (pixelHeight > MAX_HEIGHT || tileWidth * pixelHeight > MAX_PIXELS)
         throw new Error(TOO_LARGE);
-      job.pixelWidth = size.width;
+      job.pixelWidth = tileWidth;
       job.pixelHeight = pixelHeight;
-      job.tiles.push({ png, rows });
+      job.tiles.push({ png, rows, height: tileHeightPx });
     }
     job.bottom = bottom;
   } finally {
@@ -145,26 +160,35 @@ async function captureBatch(job: MessageImageJob): Promise<void> {
   }
 }
 
-function composeImage({ tiles, pixelWidth, pixelHeight }: MessageImageJob): NativeImage {
+async function composeImage({ tiles, pixelWidth, pixelHeight }: MessageImageJob): Promise<Buffer> {
   if (!tiles.length) throw new Error('聊天长图没有可复制的内容');
-  const rowBytes = pixelWidth * 4;
-  if (tiles.length === 1) {
-    const tile = nativeImage.createFromBuffer(tiles[0]!.png);
-    if (tile.getSize().height === pixelHeight) return tile;
+  if (tiles.length === 1 && tiles[0]!.height === pixelHeight) {
+    return tiles[0]!.png;
   }
-  const output = Buffer.allocUnsafe(rowBytes * pixelHeight);
-  let offset = 0;
-  for (const { png, rows } of tiles) {
-    const bitmap = nativeImage.createFromBuffer(png).toBitmap();
-    const length = rows * rowBytes;
-    if (bitmap.length < length) throw new Error('聊天长图的截图尺寸不一致');
-    bitmap.copy(output, offset, 0, length);
-    offset += length;
+  try {
+    return await imageStitchPngTiles(
+      tiles.map(({ png, rows }) => ({ png, rows })),
+      pixelWidth,
+      pixelHeight,
+      MAX_PIXELS,
+    );
+  } catch (error) {
+    if (!imageProcessor.isUnavailable()) throw error;
+    const rowBytes = pixelWidth * 4;
+    const output = Buffer.allocUnsafe(rowBytes * pixelHeight);
+    let offset = 0;
+    for (const { png, rows } of tiles) {
+      const bitmap = nativeImage.createFromBuffer(png).toBitmap();
+      const length = rows * rowBytes;
+      if (bitmap.length < length) throw new Error('聊天长图的截图尺寸不一致');
+      bitmap.copy(output, offset, 0, length);
+      offset += length;
+    }
+    return nativeImage.createFromBitmap(output, { width: pixelWidth, height: pixelHeight }).toPNG();
   }
-  return nativeImage.createFromBitmap(output, { width: pixelWidth, height: pixelHeight });
 }
 
-export function registerMessageImageIpc(write: (image: NativeImage) => Promise<void>) {
+export function registerMessageImageIpc(write: (png: Uint8Array) => Promise<void>) {
   ipcMain.handle(
     MESSAGE_IMAGE_CHANNEL,
     async (event, action: unknown): Promise<MessageImageResult> => {
@@ -189,11 +213,11 @@ export function registerMessageImageIpc(write: (image: NativeImage) => Promise<v
           await captureBatch(entry);
           return { ok: true };
         }
-        const image = composeImage(entry);
-        if (image.isEmpty()) throw new Error('截图为空');
+        const png = await composeImage(entry);
+        if (!png.byteLength) throw new Error('截图为空');
         if (event.sender.isDestroyed() || entry.window.isDestroyed())
           return { ok: false, error: '聊天长图窗口已关闭' };
-        await write(image);
+        await write(png);
         entry.finished = true;
         return { ok: true };
       } catch (error) {

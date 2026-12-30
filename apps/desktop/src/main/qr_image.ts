@@ -19,7 +19,6 @@ import { handleAvatarRequest } from './avatar_protocol';
 import { readResponseBytes, waitWithSignal } from './bounded_response';
 import { imageRgba, QR_DECODE_MAX_SIDE } from './image_processor';
 import { handleMediaRequest } from './media_protocol';
-import { decodeImageBytes } from './ocr/image';
 import { toProtocolAssetUrl } from './protocol_asset_url';
 import { handleResourceRequest } from './resource_protocol';
 
@@ -57,17 +56,6 @@ function toLocalProtocolUrl(raw: string): string | null {
   return null;
 }
 
-function rgbToRgba(rgb: Uint8Array, width: number, height: number): Uint8ClampedArray {
-  const rgba = new Uint8ClampedArray(width * height * 4);
-  for (let i = 0, j = 0; i < width * height; i += 1, j += 4) {
-    rgba[j] = rgb[i * 3]!;
-    rgba[j + 1] = rgb[i * 3 + 1]!;
-    rgba[j + 2] = rgb[i * 3 + 2]!;
-    rgba[j + 3] = 255;
-  }
-  return rgba;
-}
-
 /** 从图片原始字节解码并识别二维码与条码。 */
 export async function decodeQrFromImageBytes(
   bytes: Uint8Array,
@@ -87,15 +75,6 @@ export async function decodeQrFromImageBytes(
       signal: options.signal,
     });
   } catch (error) {
-    if (process.versions.electron) {
-      const fallback = decodeImageBytes(Buffer.from(bytes));
-      if (fallback) {
-        const rgba = rgbToRgba(fallback.data, fallback.width, fallback.height);
-        return await decodeQrFromRgba(rgba, fallback.width, fallback.height, {
-          signal: options.signal,
-        });
-      }
-    }
     throw new Error(`图片解码失败：${error instanceof Error ? error.message : String(error)}`);
   }
 }

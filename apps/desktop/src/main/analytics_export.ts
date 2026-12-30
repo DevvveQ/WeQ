@@ -30,6 +30,8 @@ import { is } from '@electron-toolkit/utils';
 import type { AnalyticsExportPayload, AnalyticsExportResult } from '../shared/analytics_export';
 import { floatingWindowTypeOption } from './linux_window_backend';
 import { setAnalyticsRenderer, startAnalyticsSave } from './analytics_save';
+import { imageProcessor, imageStitchBgraToPng } from './image_processor';
+import { resolveCapturedBitmapSize } from './captured_bitmap_size';
 
 // 主进程产物是 ESM，`__dirname` 这个全局并不存在（同 index.ts / transcribe/engine.ts）。
 const moduleDir = dirname(fileURLToPath(import.meta.url));
@@ -60,6 +62,8 @@ const STABLE_ROUNDS = 3;
 const MAX_CONTENT_SIDE = 16_000;
 /** 导出宽度：屏幕上是弹窗宽度，导出时按长图口径铺开。 */
 const EXPORT_WIDTH = 840;
+/** 拼接与 PNG 编码允许的最大总像素数。 */
+const MAX_EXPORT_PIXELS = 256 * 1024 * 1024;
 
 /** 待认领的载荷：可见窗口递过来，导出窗口启动时领走。 */
 const pendingPayloads = new WeakMap<Electron.WebContents, AnalyticsExportPayload>();
@@ -192,28 +196,21 @@ async function scrollTo(win: BrowserWindow, y: number): Promise<void> {
 }
 
 /**
- * 把等宽的若干段位图竖向拼成一张（BGRA 原始像素往返无损）。
- *
- * 行跨距按**每张位图的真实像素尺寸**算：高 DPI 下 `capturePage` 的位图像素数不等于
- * DIP 尺寸，按 DIP 硬拼会把画面撕成斜条纹（沿用 html_shot.ts 的同一条经验）。
+ * 兜底：仅在 `imageWorker` 不可用（sharp 原生环境崩溃）时在主进程回退拼接。
  */
-function composeVertical(pages: Array<{ bitmap: Buffer; dipHeight: number }>): Buffer {
+function composeVertical(pages: Array<{ bitmap: Buffer; width: number; height: number }>): Buffer {
   const first = pages[0];
   if (!first) throw new Error('没有可拼接的截图');
-  const rowBytes = first.bitmap.length / Math.round(first.dipHeight);
-  if (!Number.isFinite(rowBytes) || rowBytes <= 0 || rowBytes % 4 !== 0) {
+  const rowBytes = first.width * 4;
+  if (!Number.isFinite(rowBytes) || rowBytes <= 0) {
     throw new Error('截图位图尺寸异常，无法拼成长图');
   }
-  const pageRows: Buffer[] = [];
-  for (const page of pages) {
-    const rows = Math.round(page.bitmap.length / rowBytes);
-    pageRows.push(page.bitmap.subarray(0, rows * rowBytes));
-  }
-  return Buffer.concat(pageRows);
+  return Buffer.concat(pages.map((page) => page.bitmap.subarray(0, page.height * rowBytes)));
 }
 
 /**
- * 抓整张卡片：窗口够高就一次成帧，否则按窗口高度分段滚动拍再拼。返回可落盘的 PNG。
+ * 抓整张卡片：窗口够高就一次成帧，否则按窗口高度分段滚动拍再拼。
+ * 位图拼接与 PNG 编码交给 `imageWorker.mjs` 子进程执行，保留圆角透明通道。
  */
 async function captureCard(win: BrowserWindow, card: CardRect): Promise<Buffer> {
   const [contentWidth = 0, contentHeight = 0] = win.getContentSize();
@@ -231,12 +228,24 @@ async function captureCard(win: BrowserWindow, card: CardRect): Promise<Buffer> 
       height: cardHeight,
     });
     if (image.isEmpty()) throw new Error('截图为空');
-    return image.toPNG();
+    const bitmap = image.toBitmap();
+    const size = resolveCapturedBitmapSize(image, bitmap.length);
+    if (!size) return image.toPNG();
+    try {
+      return await imageStitchBgraToPng(
+        [{ width: size.width, height: size.height, data: bitmap }],
+        MAX_EXPORT_PIXELS,
+      );
+    } catch (error) {
+      if (!imageProcessor.isUnavailable()) throw error;
+      return image.toPNG();
+    }
   }
 
   // 兜底：窗口被系统压小了。分段滚动拍 —— 隐藏窗口里滚动没有可见影响。
   const bandHeight = Math.max(1, Math.min(contentHeight, cardHeight));
-  const pages: Array<{ bitmap: Buffer; dipHeight: number }> = [];
+  const pages: Array<{ bitmap: Buffer; width: number; height: number }> = [];
+  let preferredWidth: number | undefined;
   for (let y = 0; y < cardHeight; y += bandHeight) {
     const height = Math.min(bandHeight, cardHeight - y);
     await scrollTo(win, y);
@@ -249,22 +258,32 @@ async function captureCard(win: BrowserWindow, card: CardRect): Promise<Buffer> 
       height,
     });
     if (image.isEmpty()) throw new Error('截图为空');
-    pages.push({ bitmap: image.toBitmap(), dipHeight: height });
+    const bitmap = image.toBitmap();
+    const size = resolveCapturedBitmapSize(image, bitmap.length, preferredWidth);
+    if (!size || bitmap.length !== size.width * size.height * 4) {
+      throw new Error('截图位图尺寸异常');
+    }
+    preferredWidth ??= size.width;
+    pages.push({ bitmap, width: size.width, height: size.height });
   }
 
   const first = pages[0];
   if (!first) throw new Error('没有可拼接的截图');
-  const rows = pages[0]!.bitmap.length / 4 / Math.round(pages[0]!.dipHeight);
-  if (!Number.isFinite(rows) || rows <= 0) throw new Error('截图位图尺寸异常');
-  if (pages.length === 1) {
+  try {
+    return await imageStitchBgraToPng(
+      pages.map((page) => ({ width: page.width, height: page.height, data: page.bitmap })),
+      MAX_EXPORT_PIXELS,
+    );
+  } catch (error) {
+    if (!imageProcessor.isUnavailable()) throw error;
+    const totalHeight = pages.reduce((sum, page) => sum + page.height, 0);
     return nativeImage
-      .createFromBitmap(first.bitmap, { width: Math.round(rows), height: cardHeight })
+      .createFromBitmap(pages.length === 1 ? first.bitmap : composeVertical(pages), {
+        width: first.width,
+        height: totalHeight,
+      })
       .toPNG();
   }
-  const height = pages.reduce((sum, page) => sum + Math.round(page.dipHeight), 0);
-  return nativeImage
-    .createFromBitmap(composeVertical(pages), { width: Math.round(rows), height })
-    .toPNG();
 }
 
 /** 捕获只返回 PNG；结果保存由公共资源任务处理。 */

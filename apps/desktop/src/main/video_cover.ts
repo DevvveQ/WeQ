@@ -14,8 +14,10 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, extname, join } from 'node:path';
 import type { VideoCoverExtractor } from '@weq/service';
+import { imageVideoCover } from './image_processor';
 
 const MAX_COVER_EDGE = 640;
+const MAX_COVER_PIXELS = 64 * 1024 * 1024;
 const EXTRACT_TIMEOUT_MS = 10_000;
 const MAX_FFMPEG_OUTPUT_BYTES = 4 * 1024 * 1024;
 const MAX_QLMANAGE_COPY_BYTES = 64 * 1024 * 1024;
@@ -67,17 +69,11 @@ function defaultExecBuffer(
 }
 
 async function defaultConvertPngToJpeg(png: Uint8Array): Promise<Uint8Array> {
-  const { default: sharp } = await import('sharp');
-  const output = await sharp(png)
-    .flatten({ background: '#000000' })
-    .resize({
-      width: MAX_COVER_EDGE,
-      height: MAX_COVER_EDGE,
-      fit: 'inside',
-      withoutEnlargement: true,
-    })
-    .jpeg({ quality: 80 })
-    .toBuffer();
+  const output = await imageVideoCover(png, {
+    maxPixels: MAX_COVER_PIXELS,
+    maxEdge: MAX_COVER_EDGE,
+    quality: 80,
+  });
   return new Uint8Array(output);
 }
 

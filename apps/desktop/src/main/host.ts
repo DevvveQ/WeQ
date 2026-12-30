@@ -30,6 +30,9 @@ import {
 import { isNotificationPrivacyHidden } from './notification_state';
 import { PRIVATE_MESSAGE_NOTICE } from '../shared/notification_copy';
 import { systemNotifications } from './system_notifications';
+import { imageMetadata, imageProcessor } from './image_processor';
+
+const HOST_IMAGE_MAX_PIXELS = 64 * 1024 * 1024;
 
 let startup: AppAutostart | null = null;
 let applicationRestart: AbortController | undefined;
@@ -278,11 +281,36 @@ export const electronHost: HostBridge = {
   restartApplication,
   fetchMedia: (url, opts) => networkFetch(url, opts),
   async validateImageBuffer(bytes) {
-    return !nativeImage.createFromBuffer(Buffer.from(bytes)).isEmpty();
+    if (!bytes.byteLength) return false;
+    try {
+      const meta = await imageMetadata(bytes, HOST_IMAGE_MAX_PIXELS);
+      const width = meta.width ?? 0;
+      const height = meta.pageHeight || meta.height || 0;
+      return width > 0 && height > 0;
+    } catch {
+      if (imageProcessor.isUnavailable()) {
+        return !nativeImage.createFromBuffer(Buffer.from(bytes)).isEmpty();
+      }
+      return false;
+    }
   },
   async inspectCollectionImage(path) {
-    const image = nativeImage.createFromPath(path);
-    return image.isEmpty() ? null : image.getSize();
+    try {
+      const meta = await imageMetadata(path, HOST_IMAGE_MAX_PIXELS);
+      const rawWidth = meta.width ?? 0;
+      const rawHeight = meta.pageHeight || meta.height || 0;
+      if (rawWidth <= 0 || rawHeight <= 0) return null;
+      const rotated = (meta.orientation ?? 1) >= 5 && (meta.orientation ?? 1) <= 8;
+      return rotated
+        ? { width: rawHeight, height: rawWidth }
+        : { width: rawWidth, height: rawHeight };
+    } catch {
+      if (imageProcessor.isUnavailable()) {
+        const image = nativeImage.createFromPath(path);
+        return image.isEmpty() ? null : image.getSize();
+      }
+      return null;
+    }
   },
   canReveal: true,
 

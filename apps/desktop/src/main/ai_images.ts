@@ -6,7 +6,6 @@ import {
   AiImageProcessor,
   DIRECT_IMAGE_MAX_LONG_EDGE,
   imageDescriptionCache,
-  readDataUrlImageDimensions,
   type AiImagePort,
   type AiImageRef,
 } from '@weq/agentlab';
@@ -18,9 +17,11 @@ import { resolveLocalOcrModel, runLocalOcr } from './ocr/local';
 import { chatImageFileLocalPath, isChatImageFileTarget } from '@weq/service/message-filter';
 import { chatFileThumbnailCacheKey } from '@weq/service/file-image';
 import { resolveChatFileThumbnail } from './chat_file_thumbnail';
-import { imageMetadata } from './image_processor';
+import { imageMetadata, imageResizeFormat, type ImageMetadata } from './image_processor';
 
 const MAX_BYTES = 32 * 1024 * 1024;
+const STATIC_RESIZE_MAX_PIXELS = 64 * 1024 * 1024;
+const ANIMATED_RESIZE_MAX_PIXELS = 268_402_689;
 const processors = new WeakMap<object, AiImageProcessor>();
 type ImageSettings = ReturnType<ReturnType<typeof context>['boot']['userConfig']['getSettings']>;
 const taskImages = new AsyncLocalStorage<{
@@ -62,29 +63,32 @@ function isAnimatedPng(bytes: Buffer): boolean {
 async function dataUrlWithinLongEdge(
   bytes: Buffer,
   format: 'png' | 'jpeg' | 'gif' | 'webp',
+  meta: ImageMetadata,
+  check: () => void,
 ): Promise<string> {
-  const original = `data:image/${format};base64,${bytes.toString('base64')}`;
-  const dimensions = readDataUrlImageDimensions(original);
-  if (!dimensions || Math.max(dimensions.width, dimensions.height) <= DIRECT_IMAGE_MAX_LONG_EDGE)
-    return original;
+  const width = meta.width ?? 0;
+  const height = meta.pageHeight || meta.height || 0;
+  if (!width || !height || Math.max(width, height) <= DIRECT_IMAGE_MAX_LONG_EDGE) {
+    return `data:image/${format};base64,${bytes.toString('base64')}`;
+  }
   // sharp 不支持保留 APNG 动画帧写回，避免静默压成静态首帧，交由直传长边护栏走降级路径。
-  if (format === 'png' && isAnimatedPng(bytes)) return original;
+  if (format === 'png' && (meta.format === 'apng' || isAnimatedPng(bytes))) {
+    return `data:image/${format};base64,${bytes.toString('base64')}`;
+  }
   try {
-    const { default: sharp } = await import('sharp');
     const animated = format === 'gif' || format === 'webp';
-    const resized = await sharp(bytes, animated ? { animated: true } : undefined)
-      .rotate()
-      .resize({
-        width: DIRECT_IMAGE_MAX_LONG_EDGE,
-        height: DIRECT_IMAGE_MAX_LONG_EDGE,
-        fit: 'inside',
-        withoutEnlargement: true,
-      })
-      .toFormat(format)
-      .toBuffer();
+    const resized = await imageResizeFormat(bytes, {
+      maxPixels: animated ? ANIMATED_RESIZE_MAX_PIXELS : STATIC_RESIZE_MAX_PIXELS,
+      maxLongEdge: DIRECT_IMAGE_MAX_LONG_EDGE,
+      format,
+      animated,
+    });
+    check();
     return `data:image/${format};base64,${resized.toString('base64')}`;
-  } catch {
-    return original;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error;
+    check();
+    return `data:image/${format};base64,${bytes.toString('base64')}`;
   }
 }
 function context() {
@@ -317,11 +321,11 @@ function processor(): AiImageProcessor {
       if ((await stat(file.path)).size > MAX_BYTES) throw new Error('图片超过 32 MiB');
       const bytes = await readFile(file.path);
       if (bytes.length > MAX_BYTES) throw new Error('图片超过 32 MiB');
-      await imageMetadata(bytes, 64 * 1024 * 1024);
+      const meta = await imageMetadata(bytes, STATIC_RESIZE_MAX_PIXELS);
       check(signal);
       const key = createHash('sha256').update(bytes).digest('hex');
       return {
-        dataUrl: await dataUrlWithinLongEdge(bytes, imageFormat(bytes)),
+        dataUrl: await dataUrlWithinLongEdge(bytes, imageFormat(bytes), meta, () => check(signal)),
         key,
       };
     },

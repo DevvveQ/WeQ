@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as imageProcessor from '../src/main/image_processor';
 import { extractHostVideoCover } from '../src/main/video_cover';
 
 const execFileAsync = promisify(execFile);
@@ -128,6 +129,40 @@ describe('extractHostVideoCover', () => {
     );
     expect(cover).toBeNull();
     expect(calls).toEqual(['ffmpeg']);
+  });
+
+  it('默认 PNG→JPEG 封面转换委托给 imageWorker，不直接加载主线程 sharp', async () => {
+    const dir = await makeTempDir();
+    const raw = join(dir, 'clip.mov');
+    await writeFile(raw, Buffer.from('fake-video'));
+    const videoCoverSpy = vi
+      .spyOn(imageProcessor, 'imageVideoCover')
+      .mockResolvedValueOnce(Buffer.from(FAKE_JPEG));
+    try {
+      const cover = await extractHostVideoCover(
+        { source: raw, fileName: 'clip.mov' },
+        {
+          platform: 'darwin',
+          execBuffer: async (cmd, args) => {
+            if (cmd !== '/usr/bin/qlmanage') {
+              throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+            }
+            const outDir = args[args.indexOf('-o') + 1]!;
+            const qlInput = args[args.length - 1]!;
+            await writeFile(join(outDir, `${basename(qlInput)}.png`), FAKE_PNG);
+            return new Uint8Array(0);
+          },
+        },
+      );
+      expect(cover).toEqual(FAKE_JPEG);
+      expect(videoCoverSpy).toHaveBeenCalledOnce();
+      expect(videoCoverSpy).toHaveBeenCalledWith(
+        FAKE_PNG,
+        expect.objectContaining({ maxEdge: 640, quality: 80 }),
+      );
+    } finally {
+      videoCoverSpy.mockRestore();
+    }
   });
 
   it('真实 .mov 样本可通过宿主提取出有效 JPEG 首帧', async () => {

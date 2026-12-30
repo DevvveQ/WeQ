@@ -6,18 +6,20 @@ import { join } from 'node:path';
 import { networkScope } from '@weq/service/network-scope';
 import { getAppContext } from './context/app_context';
 import { hostDataSaver } from './data_saver';
+import { imageProcessor, imageSquareIconPng } from './image_processor';
 
 const MAX_AVATAR_LOOKUPS = 8;
 const AVATAR_WAIT_MS = 1200;
 const MAX_ICON_SIZE = 192;
 const MAX_ICON_FILES = 128;
+const AVATAR_MAX_PIXELS = 16 * 1024 * 1024;
 let activeLookups = 0;
 let fileSequence = 0;
 let iconDirectory: Promise<string> | undefined;
 const iconFiles = new Map<string, Promise<string>>();
 
 type Conversation = { kind: 'c2c' | 'group'; conv: string };
-export type ConversationIcon = { image: NativeImage; windowsPath?: string };
+export type ConversationIcon = { image?: NativeImage; windowsPath?: string };
 
 export async function conversationNotificationIcon(
   conversation: Conversation,
@@ -28,12 +30,18 @@ export async function conversationNotificationIcon(
   const deadline = new Promise<undefined>((resolve) => {
     timer = setTimeout(() => resolve(undefined), AVATAR_WAIT_MS);
   });
-  const lookup = loadAvatar(conversation)
-    .then(async (image) => {
-      if (!image) return undefined;
-      if (process.platform !== 'win32') return { image };
-      const windowsPath = await saveWindowsIcon(image).catch(() => undefined);
-      return { image, windowsPath };
+  const lookup = loadAvatarBytes(conversation)
+    .then(async (bytes) => {
+      if (!bytes?.byteLength) return undefined;
+      if (process.platform === 'win32') {
+        const windowsPath = await saveWindowsIcon(bytes).catch(() => undefined);
+        if (windowsPath) return { windowsPath };
+        const image = nativeImage.createFromBuffer(bytes);
+        return image.isEmpty() ? undefined : { image };
+      }
+      // macOS / Linux 系统通知由 Electron `Notification({ icon })` 接收 NativeImage。
+      const image = nativeImage.createFromBuffer(bytes);
+      return image.isEmpty() ? undefined : { image };
     })
     .catch(() => undefined)
     .finally(() => activeLookups--);
@@ -62,7 +70,7 @@ export function conversationNotificationOptions(
   return { ...notice, toastXml };
 }
 
-async function loadAvatar({ kind, conv }: Conversation): Promise<NativeImage | undefined> {
+async function loadAvatarBytes({ kind, conv }: Conversation): Promise<Buffer | undefined> {
   const { account, services, bootstrap } = getAppContext();
   if (!services) return undefined;
   const numeric = /^[1-9]\d*$/.test(conv);
@@ -75,10 +83,7 @@ async function loadAvatar({ kind, conv }: Conversation): Promise<NativeImage | u
   ).catch(() => null);
   if (local) {
     const data = await readFile(local).catch(() => undefined);
-    if (data) {
-      const image = nativeImage.createFromBuffer(data);
-      if (!image.isEmpty()) return image;
-    }
+    if (data?.byteLength) return data;
   }
 
   if (!bootstrap || getAppContext().services !== services) return undefined;
@@ -93,23 +98,32 @@ async function loadAvatar({ kind, conv }: Conversation): Promise<NativeImage | u
     { restricted, intent: 'prefetch', resource: 'avatar' },
     () => bootstrap.avatarCache.get(url),
   );
-  const image = nativeImage.createFromBuffer(data);
-  return image.isEmpty() ? undefined : image;
+  return data.byteLength ? Buffer.from(data) : undefined;
 }
 
-function saveWindowsIcon(image: NativeImage): Promise<string> {
-  const { width, height } = image.getSize();
-  const side = Math.min(width, height);
-  const square = image.crop({
-    x: Math.floor((width - side) / 2),
-    y: Math.floor((height - side) / 2),
-    width: side,
-    height: side,
-  });
-  const png =
-    side > MAX_ICON_SIZE
+async function encodeWindowsIconPng(bytes: Buffer): Promise<Buffer> {
+  try {
+    return await imageSquareIconPng(bytes, AVATAR_MAX_PIXELS, MAX_ICON_SIZE);
+  } catch (error) {
+    if (!imageProcessor.isUnavailable()) throw error;
+    const image = nativeImage.createFromBuffer(bytes);
+    if (image.isEmpty()) throw new Error('头像格式无效');
+    const { width, height } = image.getSize();
+    const side = Math.min(width, height);
+    const square = image.crop({
+      x: Math.floor((width - side) / 2),
+      y: Math.floor((height - side) / 2),
+      width: side,
+      height: side,
+    });
+    return side > MAX_ICON_SIZE
       ? square.resize({ width: MAX_ICON_SIZE, height: MAX_ICON_SIZE }).toPNG()
       : square.toPNG();
+  }
+}
+
+async function saveWindowsIcon(bytes: Buffer): Promise<string> {
+  const png = await encodeWindowsIconPng(bytes);
   const key = createHash('sha256').update(png).digest('hex');
   const cached = iconFiles.get(key);
   if (cached) {
@@ -157,7 +171,7 @@ function escapeXml(value: string): string {
   return (
     value
       // biome-ignore lint/suspicious/noControlCharactersInRegex: XML 1.0 禁止这些字符。
-      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]/gu, '�')
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]/gu, '\uFFFD')
       .replaceAll('&', '&amp;')
       .replaceAll('<', '&lt;')
       .replaceAll('>', '&gt;')

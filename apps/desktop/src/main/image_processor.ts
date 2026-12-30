@@ -4,11 +4,14 @@ import { fileURLToPath } from 'node:url';
 import { resolveChildWorkerPath } from './worker_path';
 import type {
   AnimatedPreviewOptions,
+  BgraSlice,
   ImageMetadata,
   ImageReply,
   ImageRequest,
   ImageResult,
+  ImageRgb,
   ImageRgba,
+  PngTile,
 } from './image_worker_protocol';
 export {
   ANIMATED_MAX_INTERMEDIATE_PIXELS,
@@ -18,6 +21,11 @@ export {
   PREVIEW_MAX_SIDE,
   QR_DECODE_MAX_SIDE,
   type AnimatedPreviewOptions,
+  type BgraSlice,
+  type ImageMetadata,
+  type ImageRgb,
+  type ImageRgba,
+  type PngTile,
 } from './image_worker_protocol';
 
 /** 只有原生崩溃才说明这个 worker 运行时本身不可用，普通超时可以换一张图重试。 */
@@ -195,4 +203,84 @@ export async function imageRgba(
     maxPixels,
     ...(maxSide ? { maxSide } : {}),
   })) as ImageRgba;
+}
+
+export async function imageRgb(input: Uint8Array | string, maxPixels: number): Promise<ImageRgb> {
+  return (await imageProcessor.run({
+    operation: 'rgb',
+    input,
+    maxPixels,
+  })) as ImageRgb;
+}
+
+export async function imageResizeFormat(
+  input: Uint8Array,
+  options: {
+    maxPixels: number;
+    maxLongEdge: number;
+    format: 'png' | 'jpeg' | 'gif' | 'webp';
+    animated?: boolean;
+  },
+): Promise<Buffer> {
+  return (await imageProcessor.run({
+    operation: 'resizeFormat',
+    input,
+    ...options,
+  })) as Buffer;
+}
+
+export async function imageVideoCover(
+  input: Uint8Array,
+  options: {
+    maxPixels: number;
+    maxEdge: number;
+    quality?: number;
+  },
+): Promise<Buffer> {
+  return (await imageProcessor.run({
+    operation: 'videoCover',
+    input,
+    ...options,
+  })) as Buffer;
+}
+
+export async function imageStitchBgraToPng(
+  slices: BgraSlice[],
+  maxPixels: number,
+  premultiplied?: boolean,
+): Promise<Buffer> {
+  return (await imageProcessor.run({
+    operation: 'stitchBgraToPng',
+    slices,
+    maxPixels,
+    ...(premultiplied === undefined ? {} : { premultiplied }),
+  })) as Buffer;
+}
+
+export async function imageStitchPngTiles(
+  tiles: PngTile[],
+  width: number,
+  height: number,
+  maxPixels: number,
+): Promise<Buffer> {
+  return (await imageProcessor.run({
+    operation: 'stitchPngTiles',
+    tiles,
+    width,
+    height,
+    maxPixels,
+  })) as Buffer;
+}
+
+export async function imageSquareIconPng(
+  input: Uint8Array,
+  maxPixels: number,
+  maxSize: number,
+): Promise<Buffer> {
+  return (await imageProcessor.run({
+    operation: 'squareIconPng',
+    input,
+    maxPixels,
+    maxSize,
+  })) as Buffer;
 }

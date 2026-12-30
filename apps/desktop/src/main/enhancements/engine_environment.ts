@@ -43,6 +43,9 @@ export function enhancementEngineEnvironment(kind: EnhancementEngineKind): NodeJ
     ELECTRON_RUN_AS_NODE: '1',
   };
 }
+export function isEnhancementEngineCandidate(kind: EnhancementEngineKind): boolean {
+  return Boolean(candidateDirectories.getStore()?.[kind]);
+}
 export function enhancementEngineAvailable(kind: EnhancementEngineKind): boolean {
   return (
     !!candidateDirectories.getStore()?.[kind] ||
