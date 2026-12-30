@@ -1128,6 +1128,25 @@ describe('两档连续灰条分类、结构化摘要与交互投影', () => {
     expect(mixedGroup.summary.count).toBe(8);
   });
 
+  it('本群屏蔽仅折叠成员自己撤回的提示，不关联他群同 UID 或管理员撤回', () => {
+    const selfRecall = { recallSenderUid: 'u_alice', recallRevokeUid: 'u_alice' };
+    const { messageToGroupId } = buildGrayTipFoldProjection(
+      [
+        revokeTip('own', selfRecall),
+        { ...textMsg('other'), conversationId: '99999' },
+        { ...revokeTip('otherRecall', selfRecall), conversationId: '99999' },
+        revokeTip('admin', { ...selfRecall, recallRevokeUid: 'u_bob' }),
+      ],
+      {
+        enabled: false,
+        conversation: groupConv,
+        user: selfUser,
+        shieldedMemberUids: new Set(['u_alice']),
+      },
+    );
+    expect([...messageToGroupId.keys()]).toEqual(['own']);
+  });
+
   it('已屏蔽群成员单条折叠、连续多条（含其发起的戳一戳）合并为一条，且关闭灰条折叠时照常生效', () => {
     const msgs = [
       textMsg('s0', '正常发言'),

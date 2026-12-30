@@ -110,11 +110,11 @@ export function GroupInvitationScanBar({
 
   useEffect(() => {
     if (!active || !autoStart || !canControl || !scan || autoStarted.current) return;
-    autoStarted.current = true;
     if (
       !complete &&
       (taskStatus === 'idle' || (taskStatus === 'paused' && !taskBackground && !taskPausedByUser))
     ) {
+      autoStarted.current = true;
       void controlRef.current('start');
     }
   }, [active, autoStart, canControl, scan, complete, taskStatus, taskBackground, taskPausedByUser]);

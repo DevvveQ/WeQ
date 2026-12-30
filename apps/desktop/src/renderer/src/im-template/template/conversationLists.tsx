@@ -1221,9 +1221,75 @@ export const ConversationList = memo(function ConversationList({
     // 排除从菜单、弹窗等 Portal 冒泡的交互；程序滚动不会产生此处监听的输入事件。
     if (event.currentTarget.contains(event.target as Node)) directory?.onListInteraction?.();
   };
-  return (
+  const stackedSubdirectory = mobile && Boolean(directory?.returnToRegular);
+  const regularUnderlay = (() => {
+    if (!stackedSubdirectory) return null;
+    const regularRows = directory?.views?.regular ?? [];
+    const regularKey = `${account}:regular:${queries.regular ?? ''}`;
+    const regularScrollTop = scrollPositions.current.get(regularKey) ?? 0;
+    const safeRowHeight = Math.max(rowHeight, 1);
+    const startIndex = Math.max(0, Math.floor(regularScrollTop / safeRowHeight));
+    const visibleCount = Math.ceil(Math.max(listHeight, 1) / safeRowHeight) + 2;
+    const slice = regularRows.slice(startIndex, startIndex + visibleCount);
+    const offsetY = -(regularScrollTop % safeRowHeight);
+    return (
+      <div
+        className="weq-mobile-layer-base weq-conversation-regular-underlay"
+        inert
+        aria-hidden="true"
+      >
+        <div className="weq-conversation-regular-underlay-toolbar" />
+        <div className="weq-conversation-regular-underlay-viewport">
+          <div
+            className="weq-conversation-regular-underlay-rows"
+            style={{ transform: `translate3d(0, ${offsetY}px, 0)` }}
+          >
+            {slice.map((conversation) => (
+              <div
+                key={conversation.id}
+                className={listRowClass(false, 'conversation-row')}
+                style={{ height: `${safeRowHeight}px` }}
+              >
+                {conversation.type === 'merged' ? (
+                  <span className="merged-avatar">
+                    <Users size={20} />
+                  </span>
+                ) : (
+                  <Avatar
+                    resolution="small"
+                    name={conversationTitle(conversation)}
+                    avatarUrl={conversationAvatarUrl(conversation)}
+                    seed={conversationSeed(conversation)}
+                  />
+                )}
+                <ConversationRowContent
+                  title={<span className="row-title-text">{conversationTitle(conversation)}</span>}
+                  preview={
+                    showPreview ? (
+                      <PreviewNodes nodes={conversationPreviewNodes(conversation)} />
+                    ) : null
+                  }
+                  meta={
+                    conversation.updatedAt ? (
+                      <TimeLabel value={conversation.updatedAt}>
+                        {formatConversationTime(conversation.updatedAt)}
+                      </TimeLabel>
+                    ) : null
+                  }
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  })();
+  const directoryNode = (
     <div
-      className="list-stack weq-conversation-directory"
+      className={cn(
+        'list-stack weq-conversation-directory',
+        stackedSubdirectory && 'weq-mobile-layer-detail',
+      )}
       {...multi.rootProps}
       ref={(element) => {
         directoryRef.current = element;
@@ -1710,6 +1776,13 @@ export const ConversationList = memo(function ConversationList({
         />
       ) : null}
       {batch.confirmation}
+    </div>
+  );
+  if (!stackedSubdirectory) return directoryNode;
+  return (
+    <div className="weq-mobile-layer-stack weq-conversation-directory-stack">
+      {regularUnderlay}
+      {directoryNode}
     </div>
   );
 });

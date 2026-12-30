@@ -23,14 +23,17 @@
   grid-area: 1 / 1;
 }
 :where(html[data-weq-layout='single'])
-  [data-mobile-root-page][inert]:not([data-mobile-transition-page]) {
+  [data-mobile-root-page][inert]:not([data-mobile-transition-page]):not([data-mobile-underlay]) {
   transform: translate3d(-100vw, 0, 0);
 }
-:where(html[data-weq-layout='single']) .weq-mobile-more[inert]:not([data-mobile-transition-page]) {
+:where(html[data-weq-layout='single'])
+  .weq-mobile-more[inert]:not([data-mobile-transition-page]):not([data-mobile-underlay]) {
   visibility: hidden;
 }
-:where(html[data-weq-layout='single']) [data-mobile-root-page]:not([inert]) {
+:where(html[data-weq-layout='single']) [data-mobile-root-page]:not([inert]),
+:where(html[data-weq-layout='single']) [data-mobile-root-page][data-mobile-underlay] {
   transform: translate3d(0, 0, 0);
+  visibility: visible;
 }
 
 /* 主标签由同一个横向滚动容器承载，页内纵向列表仍各自滚动。 */
@@ -130,7 +133,42 @@
   z-index: 60;
 }
 :where(html[data-weq-layout='single'])
-  .weq-web-shell[data-mobile-swiping][data-mobile-detail]
-  .weq-mobile-navigation[aria-hidden='true'] {
+  .weq-web-shell[data-mobile-swiping]:is(
+    [data-mobile-detail],
+    [data-mobile-workspace],
+    [data-mobile-workspace-detail-open]
+  )
+  .weq-mobile-navigation {
   visibility: visible;
+}
+
+/* 单栏页内双层叠放：底层列表保活并 inert 冻结，前景详情绝对定位盖在上方，拉宽自动恢复常规布局。 */
+:where(html[data-weq-layout='single']) .weq-mobile-layer-stack {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+:where(html[data-weq-layout='single']) .weq-mobile-layer-stack > .weq-mobile-layer-base {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+:where(html[data-weq-layout='single']) .weq-mobile-layer-stack > .weq-mobile-layer-detail {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--weq-bg-surface);
 }

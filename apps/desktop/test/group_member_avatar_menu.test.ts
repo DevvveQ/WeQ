@@ -315,23 +315,27 @@ describe('群成员头像菜单', () => {
         [`member:${groupCode}:u_peer`]: 'shield',
       });
       expect(f.host.textContent).toContain('已屏蔽成员的消息');
-      expect(
+      const folded = () =>
         f.host.querySelector(
           '[data-weq-fold-kind="shielded-member"][data-weq-fold-role="collapsed"]',
-        ),
-      ).not.toBeNull();
+        );
+      expect(folded()).not.toBeNull();
       expect(f.host.querySelector('.weq-sticky-avatar-item')).toBeNull();
+      act(() => folded()!.querySelector<HTMLButtonElement>('[data-weq-fold-toggle]')!.click());
+      expect(f.host.textContent).toContain('合成消息');
 
       // 从侧栏右键取消屏蔽，消息恢复展示
       f.open('sidebar');
       expect(f.button('取消屏蔽')).toBeDefined();
       await act(async () => f.button('取消屏蔽')!.click());
       expect(sharedAccountRecords('notifications')).toEqual({});
-      expect(
-        f.host.querySelector(
-          '[data-weq-fold-kind="shielded-member"][data-weq-fold-role="collapsed"]',
-        ),
-      ).toBeNull();
+      expect(folded()).toBeNull();
+      expect(f.host.textContent).toContain('合成消息');
+      // 重新屏蔽不能沿用上次临时展开的状态。
+      f.open('sidebar');
+      await act(async () => f.button('屏蔽 Ta 的消息')!.click());
+      expect(folded()).not.toBeNull();
+      expect(f.host.textContent).not.toContain('合成消息');
     },
   );
 

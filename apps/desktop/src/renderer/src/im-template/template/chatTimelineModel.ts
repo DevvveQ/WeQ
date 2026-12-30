@@ -373,6 +373,9 @@ export function messageGroups(
               isOfficialBotTitleDisplay(sender.titleDisplay))
               ? resolveGroupBotPresentation({
                   profileType: sender.botProfileType,
+                  uin:
+                    sender.uin ??
+                    (sender.identityLabel === 'QQ' ? sender.identityValue : undefined),
                   titleDisplay: sender.titleDisplay,
                   markedBot: sender.kind === 'bot',
                 }).cacheKey || undefined

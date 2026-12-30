@@ -4,7 +4,7 @@ import { createMailApi } from './mail/api';
 import { X } from 'lucide-react';
 import { Modal } from '../components/Dialog';
 import { MailSettingsSection } from '../components/settings/MailSettingsSection';
-import { useTabActive } from '../components/RetainedTabs.shared';
+import { useTabActive, useTabKeepMounted } from '../components/RetainedTabs.shared';
 import { PageSnapshotScope } from '../components/PageSnapshots';
 import type { MailOpenTarget } from '../lib/mailNavigation';
 import { trpc } from '../trpc/client';
@@ -20,14 +20,16 @@ export const MailWorkspace = memo(function MailWorkspace({
   searchTarget?: MailOpenTarget | null;
 }) {
   const parentActive = useTabActive();
+  const parentKeepMounted = useTabKeepMounted();
   const foreground = active && parentActive;
+  const visible = active && (parentActive || parentKeepMounted);
   const preferences = trpc.settings.mail.get.useQuery(undefined, { enabled: foreground });
   const [settingsAnchor, setSettingsAnchor] = useState<HTMLButtonElement | null>(null);
   const closeSettings = () => setSettingsAnchor(null);
   const api = useMemo(() => createMailApi(selfUin), [selfUin]);
   return (
     <PageSnapshotScope name="mail">
-      <div hidden={!foreground} className="weq-mail-retained">
+      <div hidden={!visible} className="weq-mail-retained">
         <MailPage
           key={selfUin}
           api={api}

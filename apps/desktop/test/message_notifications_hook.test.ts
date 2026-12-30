@@ -1255,18 +1255,27 @@ it('发送者解析失败仍显示消息，长名称和正文不超过原生通�
     await act(async () => root.unmount());
   }
 });
-it.each(['unmount', 'reading', 'disabled'])(
+it.each(['unmount', 'reading', 'disabled', 'muted', 'groupAssistant'])(
   '发送者查询未完成时 %s，不再弹出旧通知',
   async (state) => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.spyOn(Document.prototype, 'hasFocus').mockReturnValue(true);
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
     setMessageNotifications(true);
+    if (state === 'muted' || state === 'groupAssistant') {
+      Object.assign(f.scopes, { 'member:10003:u_member': 'focus' });
+      f.scopes.groupMemberFocus = {
+        mode: state === 'muted' ? 'nonMuted' : 'nonGroupAssistant',
+        targets: [],
+      };
+    }
     let finish!: (name: string) => void;
     const resolveGroupSenderName = () => new Promise<string>((resolve) => (finish = resolve));
     const root = createRoot(document.createElement('div'));
     await act(async () => root.render(createElement(Probe, { resolveGroupSenderName })));
-    await act(async () => f.receive?.(batch('28', { kind: 'group', conv: '10003' })));
+    await act(async () =>
+      f.receive?.(batch('28', { kind: 'group', conv: '10003', senderUid: 'u_member' })),
+    );
     try {
       if (state === 'unmount') await act(async () => root.unmount());
       else {
@@ -1276,6 +1285,8 @@ it.each(['unmount', 'reading', 'disabled'])(
             createElement(Probe, {
               resolveGroupSenderName,
               foregroundConversation: state === 'reading' ? '10003' : undefined,
+              preferences: { '10003': { pinned: false, muted: state === 'muted', blocked: false } },
+              groupAssistantIds: state === 'groupAssistant' ? new Set(['10003']) : undefined,
             }),
           ),
         );

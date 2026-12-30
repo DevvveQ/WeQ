@@ -417,6 +417,7 @@ import {
   clampCollapseGrayTipsThreshold,
   expandFoldSelectionIds,
   resolveFoldSelectionState,
+  SHIELD_FOLD_ROW_ID_PREFIX,
   type GrayTipFoldGroup,
 } from './grayTipFold';
 import { GrayTipFoldRow } from '../../components/GrayTipFoldRow';
@@ -2265,6 +2266,19 @@ function ChatPaneContent({
   );
   foldGroupsRef.current = foldProjection.groups;
   messageToFoldGroupRef.current = foldProjection.messageToGroupId;
+  // 取消屏蔽、换群或切源时，清除屏蔽消息的临时展开状态，保留普通灰条的选择。
+  useEffect(() => {
+    if (!expandedFoldState.groups.size) return;
+    let retained: Map<string, readonly string[]> | undefined;
+    for (const id of expandedFoldState.groups.keys()) {
+      if (!id.startsWith(SHIELD_FOLD_ROW_ID_PREFIX)) continue;
+      if (expandedFoldState.scope === foldScope && foldProjection.groups.get(id)?.expanded)
+        continue;
+      retained ??= new Map(expandedFoldState.groups);
+      retained.delete(id);
+    }
+    if (retained) setExpandedFoldState({ scope: expandedFoldState.scope, groups: retained });
+  }, [expandedFoldState, foldScope, foldProjection.groups]);
   const groupPositions = useMemo(() => {
     if (!groupConsecutiveMessages) return undefined;
     return messageGroups(visibleMessages, {

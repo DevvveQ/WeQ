@@ -19,6 +19,7 @@ import { ContentReferenceToolbar } from './ContentReferenceToolbar';
 import { contentReferenceKey, type ContentReference } from '../../../shared/content_selection';
 import { groupAlbumMediaKey } from '../../../shared/album_media_identity';
 import { mobileBack, useMobileBack } from '../hooks/useMobileNavigation';
+import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import {
   ArrowLeft,
   Film,
@@ -175,6 +176,9 @@ function GroupAlbumDialogBody({
     pageValue.number,
   );
   const body = useRef<HTMLDivElement>(null);
+  const detailLayerRef = useRef<HTMLDivElement>(null);
+  const singleColumn = useMobileWebLayout();
+  const stackedDetail = singleColumn && !standalone && !detached;
   const listPosition = useRef(0);
   const mediaKey = (albumId: string) =>
     JSON.stringify(['group-album-media', binding, groupCode, albumId]);
@@ -190,6 +194,7 @@ function GroupAlbumDialogBody({
     const albumId = mediaState.album?.id;
     setLastAlbumId(null);
     setMediaState({ status: 'idle', album: null, items: [], error: null });
+    if (stackedDetail) return;
     view.requestAnimationFrame(() => {
       if (alive.current && revision === run.current && body.current) {
         body.current.scrollTop = listPosition.current;
@@ -199,11 +204,8 @@ function GroupAlbumDialogBody({
       }
     });
   };
-  useMobileBack(
-    Boolean(mediaState.album) && !standalone && !detached,
-    backToAlbums,
-    30,
-    () => body.current,
+  useMobileBack(Boolean(mediaState.album) && !standalone && !detached, backToAlbums, 30, () =>
+    stackedDetail ? detailLayerRef.current : body.current,
   );
 
   useEffect(() => {
@@ -435,73 +437,152 @@ function GroupAlbumDialogBody({
           )}
         </header>
 
-        <PageScrollSnapshot
-          className="group-album-body"
-          scrollRef={body}
-          snapshotKey={JSON.stringify(['group-albums', groupCode, mediaState.album?.id])}
-        >
-          {standalone ? (
-            <GroupResourceNavigation
-              label="群相册目录"
-              items={[
-                { id: 'albums', name: '全部相册' },
-                ...(mediaState.album
-                  ? [{ id: mediaState.album.id, name: mediaState.album.title || '未命名相册' }]
-                  : []),
-              ]}
-              onBack={backToAlbums}
-              onSelect={(index) => {
-                if (index === 0 && mediaState.album) backToAlbums();
-              }}
-            />
-          ) : null}
-          {!standalone ? management : null}
-          {mediaState.album ? (
-            <AlbumMediaView
-              key={mediaState.album.id}
-              state={mediaState}
-              groupCode={groupCode}
-              hideNavigation={standalone}
-              onChanged={() => {
-                setAlbumRevision((value) => value + 1);
-                if (mediaState.album) void openAlbum(mediaState.album, true);
-              }}
-              onBack={() => {
-                if (standalone || detached || !mobileBack()) backToAlbums();
-              }}
-            />
-          ) : (
-            <AlbumListView
-              groupCode={groupCode}
-              albums={albums}
-              loading={loadingAlbums}
-              hasSnapshot={hasAlbumSnapshot}
-              error={albumError ?? (albumIncomplete ? '相册列表未读全，已显示取得的相册。' : null)}
-              disabled={!activity.enabled || mediaState.status === 'loading'}
-              paused={!activity.enabled}
-              search={search}
-              onSearch={(value) => {
-                setSearch(value);
-                setAlbumVisibleCount(120);
-              }}
-              sort={sort}
-              onSort={(value) => {
-                setSort(value);
-                setAlbumVisibleCount(120);
-              }}
-              visibleCount={albumVisibleCount}
-              onMore={() => setAlbumVisibleCount((count) => count + 120)}
-              onRefresh={() => {
-                handledSearch.current = '';
-                setAlbumRevision((value) => value + 1);
-              }}
-              onOpenAlbum={(album) => {
-                handledSearch.current = initialAlbumId ?? album.id;
-                void openAlbum(album);
-              }}
-            />
-          )}
-        </PageScrollSnapshot>
+        {stackedDetail ? (
+          <div className="weq-mobile-layer-stack group-album-layer-stack">
+            <PageScrollSnapshot
+              className="group-album-body weq-mobile-layer-base"
+              scrollRef={body}
+              snapshotKey={JSON.stringify(['group-albums', groupCode, 'list'])}
+            >
+              <div
+                className="group-album-list-wrap"
+                inert={mediaState.album ? true : undefined}
+                aria-hidden={mediaState.album ? true : undefined}
+              >
+                <GroupAlbumManagement
+                  key={`${groupCode}:new`}
+                  groupCode={groupCode}
+                  album={null}
+                  onChanged={() => {
+                    setAlbumRevision((value) => value + 1);
+                  }}
+                />
+                <AlbumListView
+                  groupCode={groupCode}
+                  albums={albums}
+                  loading={loadingAlbums}
+                  hasSnapshot={hasAlbumSnapshot}
+                  error={
+                    albumError ?? (albumIncomplete ? '相册列表未读全，已显示取得的相册。' : null)
+                  }
+                  disabled={!activity.enabled || mediaState.status === 'loading'}
+                  paused={!activity.enabled}
+                  search={search}
+                  onSearch={(value) => {
+                    setSearch(value);
+                    setAlbumVisibleCount(120);
+                  }}
+                  sort={sort}
+                  onSort={(value) => {
+                    setSort(value);
+                    setAlbumVisibleCount(120);
+                  }}
+                  visibleCount={albumVisibleCount}
+                  onMore={() => setAlbumVisibleCount((count) => count + 120)}
+                  onRefresh={() => {
+                    handledSearch.current = '';
+                    setAlbumRevision((value) => value + 1);
+                  }}
+                  onOpenAlbum={(album) => {
+                    handledSearch.current = initialAlbumId ?? album.id;
+                    void openAlbum(album);
+                  }}
+                />
+              </div>
+            </PageScrollSnapshot>
+            {mediaState.album ? (
+              <div
+                ref={detailLayerRef}
+                className="weq-mobile-layer-detail group-album-body group-album-detail-layer"
+              >
+                {management}
+                <AlbumMediaView
+                  key={mediaState.album.id}
+                  state={mediaState}
+                  groupCode={groupCode}
+                  hideNavigation={false}
+                  onChanged={() => {
+                    setAlbumRevision((value) => value + 1);
+                    if (mediaState.album) void openAlbum(mediaState.album, true);
+                  }}
+                  onBack={() => {
+                    if (!mobileBack()) backToAlbums();
+                  }}
+                />
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <PageScrollSnapshot
+            className="group-album-body"
+            scrollRef={body}
+            snapshotKey={JSON.stringify(['group-albums', groupCode, mediaState.album?.id])}
+          >
+            {standalone ? (
+              <GroupResourceNavigation
+                label="群相册目录"
+                items={[
+                  { id: 'albums', name: '全部相册' },
+                  ...(mediaState.album
+                    ? [{ id: mediaState.album.id, name: mediaState.album.title || '未命名相册' }]
+                    : []),
+                ]}
+                onBack={backToAlbums}
+                onSelect={(index) => {
+                  if (index === 0 && mediaState.album) backToAlbums();
+                }}
+              />
+            ) : null}
+            {!standalone ? management : null}
+            {mediaState.album ? (
+              <AlbumMediaView
+                key={mediaState.album.id}
+                state={mediaState}
+                groupCode={groupCode}
+                hideNavigation={standalone}
+                onChanged={() => {
+                  setAlbumRevision((value) => value + 1);
+                  if (mediaState.album) void openAlbum(mediaState.album, true);
+                }}
+                onBack={() => {
+                  if (standalone || detached || !mobileBack()) backToAlbums();
+                }}
+              />
+            ) : (
+              <AlbumListView
+                groupCode={groupCode}
+                albums={albums}
+                loading={loadingAlbums}
+                hasSnapshot={hasAlbumSnapshot}
+                error={
+                  albumError ?? (albumIncomplete ? '相册列表未读全，已显示取得的相册。' : null)
+                }
+                disabled={!activity.enabled || mediaState.status === 'loading'}
+                paused={!activity.enabled}
+                search={search}
+                onSearch={(value) => {
+                  setSearch(value);
+                  setAlbumVisibleCount(120);
+                }}
+                sort={sort}
+                onSort={(value) => {
+                  setSort(value);
+                  setAlbumVisibleCount(120);
+                }}
+                visibleCount={albumVisibleCount}
+                onMore={() => setAlbumVisibleCount((count) => count + 120)}
+                onRefresh={() => {
+                  handledSearch.current = '';
+                  setAlbumRevision((value) => value + 1);
+                }}
+                onOpenAlbum={(album) => {
+                  handledSearch.current = initialAlbumId ?? album.id;
+                  void openAlbum(album);
+                }}
+              />
+            )}
+          </PageScrollSnapshot>
+        )}
       </section>
     </ProfileDetailSurface>
   );

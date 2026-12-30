@@ -54,6 +54,9 @@ export function GroupInvitationsDialog({
 
   const query = useQuery({
     ...PROFILE_QUERY_OPTIONS,
+    // 关闭前台窗口后任务可能已暂停，重开先读索引和最新任务状态。
+    staleTime: 0,
+    refetchOnMount: 'always',
     queryKey: ['group-invitation-overview', key, groupCode],
     queryFn: ({ signal }) =>
       readMemberHistory(binding!, signal, (readWindow) =>
@@ -69,6 +72,7 @@ export function GroupInvitationsDialog({
   const needle = keyword.trim().toLowerCase();
   const data = query.data;
   const scan = readGroupInvitationScan(data);
+  const partial = data?.grayTipsPartial || (scan && !scan.complete);
 
   const filteredInviters = useMemo(() => {
     if (!data) return [];
@@ -177,12 +181,13 @@ export function GroupInvitationsDialog({
       </div>
 
       <GroupInvitationScanBar
+        key={`${key}:${groupCode}`}
         binding={binding}
         groupCode={groupCode}
         groupName={groupName}
         scan={scan}
         active={active}
-        autoStart
+        autoStart={!query.isFetching}
         onRefresh={() => query.refetch()}
         onBackground={onClose}
       />
@@ -217,7 +222,7 @@ export function GroupInvitationsDialog({
               title={
                 needle
                   ? '没有匹配的邀请关系'
-                  : data?.grayTipsPartial
+                  : partial
                     ? '已查范围内没有邀请记录'
                     : '暂无本地邀请记录'
               }
@@ -297,7 +302,7 @@ export function GroupInvitationsDialog({
             title={
               needle
                 ? '没有匹配的入群记录'
-                : data?.grayTipsPartial
+                : partial
                   ? '已查范围内没有入群记录'
                   : '暂无本地入群记录'
             }

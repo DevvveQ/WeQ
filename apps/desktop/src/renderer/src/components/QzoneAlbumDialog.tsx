@@ -42,6 +42,7 @@ import { ContentReferenceToolbar } from './ContentReferenceToolbar';
 import { contentReferenceKey, type ContentReference } from '../../../shared/content_selection';
 import { qzoneAlbumMediaKey } from '../../../shared/album_media_identity';
 import { mobileBack, useMobileBack } from '../hooks/useMobileNavigation';
+import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import { ArrowLeft, Check, Images, Inbox, Loader2, Play, X, RefreshCw } from 'lucide-react';
 import { Modal } from './Dialog';
 import type { QzoneAlbumRequest, QzoneMediaDestination } from '../lib/qzoneNavigation';
@@ -771,7 +772,12 @@ function OpenQzoneAlbumDialog({
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) void loadAlbumPage();
       },
-      { root: element.closest('.weq-qzn-scroll, .weq-qzone-album-body'), rootMargin: '300px' },
+      {
+        root: element.closest(
+          '.weq-qzone-album-list-layer, .weq-qzn-scroll, .weq-qzone-album-body',
+        ),
+        rootMargin: '300px',
+      },
     );
     observer.observe(element);
     return () => observer.disconnect();
@@ -979,11 +985,11 @@ function OpenQzoneAlbumDialog({
     setMediaLoadingMore(false);
   }, [setLastAlbumId]);
   const surface = useRef<HTMLDivElement>(null);
-  useMobileBack(
-    requestedActive && Boolean(selected) && !onJumpToAlbum,
-    backToList,
-    50,
-    () => surface.current,
+  const detailLayerRef = useRef<HTMLDivElement>(null);
+  const singleColumn = useMobileWebLayout();
+  const stackedDetail = singleColumn && !onJumpToAlbum;
+  useMobileBack(requestedActive && Boolean(selected) && !onJumpToAlbum, backToList, 50, () =>
+    stackedDetail ? detailLayerRef.current : surface.current,
   );
 
   const offline = access
@@ -993,10 +999,143 @@ function OpenQzoneAlbumDialog({
   const hasMore = selected ? media.length < mediaTotal : false;
   const title = selected ? albumName || '相册' : '空间相册';
 
+  const albumListContent =
+    access === null && !albumsError && !albums && !hasMedia && !selected ? (
+      <AlbumListSkeleton />
+    ) : offline && !albums && !hasMedia ? (
+      <div className="weq-qzone-album-empty weq-qzone-album-offline">
+        <Inbox size={26} />
+        <span>
+          {access?.accountIsStatic
+            ? '静态备份不支持空间相册'
+            : access?.safeMode
+              ? '安全模式已暂停在线能力'
+              : offlineMode
+                ? 'QQ 在线能力未启用'
+                : '需要登录 QQ 客户端'}
+        </span>
+        <small>
+          {access?.accountIsStatic
+            ? '当前打开的是静态备份，请切换到本机 QQ 账号后查看空间相册。'
+            : access?.safeMode
+              ? '当前以安全模式启动，请正常重启 WeQ 后查看空间相册。'
+              : offlineMode
+                ? '空间相册需要在线凭据才能访问。请在「QQ 能力档位」选择在线模式或完整模式后重试。'
+                : '空间相册需要当前账号在本机 QQ 在线以获取访问凭据。请打开并登录 QQ 后重试。'}
+        </small>
+      </div>
+    ) : albumsError && !albums && !selected ? (
+      <div className="weq-qzone-album-empty is-error">
+        <Inbox size={26} />
+        <span>相册列表加载失败</span>
+        <small>{albumsError}</small>
+        <button
+          type="button"
+          onClick={() => setAlbumRetry((value) => value + 1)}
+          className="weq-retry-button"
+        >
+          <RefreshCw size={14} aria-hidden />
+          重试
+        </button>
+      </div>
+    ) : onJumpToAlbum || !albums ? (
+      <AlbumListSkeleton />
+    ) : albums.length === 0 ? (
+      <div className="weq-qzone-album-empty">
+        <Inbox size={26} />
+        <span>{albumsError ? '相册清单尚未读取完整' : '这个空间还没有相册'}</span>
+      </div>
+    ) : (
+      <>
+        <AlbumGridView
+          key={`${selfUin}:${hostUin}`}
+          active={active}
+          albums={albums}
+          hostUin={hostUin}
+          pageCount={embedded ? albumPages.current.size : undefined}
+          onOpen={(album) => void openAlbum(album)}
+        />
+        <div ref={albumSentinel} className="weq-qzal-sentinel">
+          {albumNext !== null ? (
+            albumsError ? (
+              <QzonePageButton label="重试加载相册" retry onClick={() => void loadAlbumPage()} />
+            ) : albumsLoading ? (
+              <span className="weq-qzal-sentinel-text" role="status">
+                <Loader2 size={13} className="weq-spin" aria-hidden />
+                正在加载相册…
+              </span>
+            ) : null
+          ) : (
+            <span className="weq-qzal-sentinel-text">
+              {albumTotal === null ? (
+                '已到本次列表末尾（总数未知）'
+              ) : (
+                <NumericText>{`已加载 ${albums.length} / ${albumTotal} 个相册`}</NumericText>
+              )}
+            </span>
+          )}
+        </div>
+      </>
+    );
+
+  const mediaDetailContent = selected ? (
+    <MediaView
+      key={`${selfUin}:${hostUin}:${selected.id}`}
+      active={active && access?.qqOnline === true}
+      embedded={embedded}
+      photos={media}
+      total={mediaTotal}
+      loading={(mediaLoading || (access === null && active)) && !hasMedia}
+      loadingMore={mediaLoadingMore}
+      error={mediaError ?? (offline && !hasMedia ? 'QQ 当前不可用，无法读取此相册。' : null)}
+      hasMore={hasMore}
+      fetchedPages={mediaPages.current.size}
+      albumName={albumName}
+      hostUin={hostUin}
+      selfUin={selfUin}
+      topicId={selected.id}
+      onBack={() => {
+        if (!mobileBack()) backToList();
+      }}
+      onJumpToAlbum={onJumpToAlbum ? () => onJumpToAlbum(albumName) : undefined}
+      onLoadMore={() => loadMore()}
+    />
+  ) : null;
+
+  const listNotices = (
+    <>
+      {refreshing && !refreshRequest?.pending && albums ? (
+        <p className="weq-qzn-loading" role="status">
+          <Loader2 size={16} className="weq-spin" />
+          正在刷新…
+        </p>
+      ) : null}
+      {albumsError && albums ? (
+        <div className="weq-qzn-status">
+          {albumsError}
+          {!albumLoaded.current && active ? (
+            <QzonePageButton
+              label="重试读取相册"
+              retry
+              onClick={() => setAlbumRetry((value) => value + 1)}
+            />
+          ) : null}
+        </div>
+      ) : null}
+      {offline && (albums || hasMedia) ? (
+        <p className="weq-qzn-status">QQ 当前不可用，正在显示已读取的相册。</p>
+      ) : null}
+    </>
+  );
+
   const body = (
     <div
       ref={surface}
-      className={embedded ? 'weq-qzn-timeline weq-qzone-album-embedded' : 'weq-qzone-album'}
+      className={
+        embedded
+          ? `weq-qzn-timeline weq-qzone-album-embedded${stackedDetail ? ' weq-qzone-album-stacked' : ''}`
+          : `weq-qzone-album${stackedDetail ? ' weq-qzone-album-stacked' : ''}`
+      }
     >
       {!embedded ? (
         <header className="weq-qzone-album-head">
@@ -1019,135 +1158,34 @@ function OpenQzoneAlbumDialog({
         </header>
       ) : null}
 
-      <PageScrollSnapshot
-        className={embedded ? undefined : 'weq-qzone-album-body'}
-        snapshotKey={JSON.stringify([listKey, selected?.id])}
-      >
-        {refreshing && !refreshRequest?.pending && albums ? (
-          <p className="weq-qzn-loading" role="status">
-            <Loader2 size={16} className="weq-spin" />
-            正在刷新…
-          </p>
-        ) : null}
-        {albumsError && albums ? (
-          <div className="weq-qzn-status">
-            {albumsError}
-            {!albumLoaded.current && active ? (
-              <QzonePageButton
-                label="重试读取相册"
-                retry
-                onClick={() => setAlbumRetry((value) => value + 1)}
-              />
-            ) : null}
+      {stackedDetail ? (
+        <div className="weq-mobile-layer-stack weq-qzone-album-layer-stack">
+          <div
+            className="weq-mobile-layer-base weq-qzone-album-list-layer"
+            inert={selected ? true : undefined}
+            aria-hidden={selected ? true : undefined}
+          >
+            {listNotices}
+            {albumListContent}
           </div>
-        ) : null}
-        {offline && (albums || hasMedia) ? (
-          <p className="weq-qzn-status">QQ 当前不可用，正在显示已读取的相册。</p>
-        ) : null}
-        {access === null && !albumsError && !albums && !hasMedia && !selected ? (
-          <AlbumListSkeleton />
-        ) : offline && !albums && !hasMedia ? (
-          <div className="weq-qzone-album-empty weq-qzone-album-offline">
-            <Inbox size={26} />
-            <span>
-              {access?.accountIsStatic
-                ? '静态备份不支持空间相册'
-                : access?.safeMode
-                  ? '安全模式已暂停在线能力'
-                  : offlineMode
-                    ? 'QQ 在线能力未启用'
-                    : '需要登录 QQ 客户端'}
-            </span>
-            <small>
-              {access?.accountIsStatic
-                ? '当前打开的是静态备份，请切换到本机 QQ 账号后查看空间相册。'
-                : access?.safeMode
-                  ? '当前以安全模式启动，请正常重启 WeQ 后查看空间相册。'
-                  : offlineMode
-                    ? '空间相册需要在线凭据才能访问。请在「QQ 能力档位」选择在线模式或完整模式后重试。'
-                    : '空间相册需要当前账号在本机 QQ 在线以获取访问凭据。请打开并登录 QQ 后重试。'}
-            </small>
-          </div>
-        ) : albumsError && !albums && !selected ? (
-          <div className="weq-qzone-album-empty is-error">
-            <Inbox size={26} />
-            <span>相册列表加载失败</span>
-            <small>{albumsError}</small>
-            <button
-              type="button"
-              onClick={() => setAlbumRetry((value) => value + 1)}
-              className="weq-retry-button"
+          {selected ? (
+            <div
+              ref={detailLayerRef}
+              className="weq-mobile-layer-detail weq-qzone-album-detail-layer"
             >
-              <RefreshCw size={14} aria-hidden />
-              重试
-            </button>
-          </div>
-        ) : selected ? (
-          <MediaView
-            key={`${selfUin}:${hostUin}:${selected.id}`}
-            active={active && access?.qqOnline === true}
-            embedded={embedded}
-            photos={media}
-            total={mediaTotal}
-            loading={(mediaLoading || (access === null && active)) && !hasMedia}
-            loadingMore={mediaLoadingMore}
-            error={mediaError ?? (offline && !hasMedia ? 'QQ 当前不可用，无法读取此相册。' : null)}
-            hasMore={hasMore}
-            fetchedPages={mediaPages.current.size}
-            albumName={albumName}
-            hostUin={hostUin}
-            selfUin={selfUin}
-            topicId={selected.id}
-            onBack={() => {
-              if (!mobileBack()) backToList();
-            }}
-            onJumpToAlbum={onJumpToAlbum ? () => onJumpToAlbum(albumName) : undefined}
-            onLoadMore={() => loadMore()}
-          />
-        ) : onJumpToAlbum || !albums ? (
-          <AlbumListSkeleton />
-        ) : albums.length === 0 ? (
-          <div className="weq-qzone-album-empty">
-            <Inbox size={26} />
-            <span>{albumsError ? '相册清单尚未读取完整' : '这个空间还没有相册'}</span>
-          </div>
-        ) : (
-          <>
-            <AlbumGridView
-              key={`${selfUin}:${hostUin}`}
-              active={active}
-              albums={albums}
-              hostUin={hostUin}
-              pageCount={embedded ? albumPages.current.size : undefined}
-              onOpen={(album) => void openAlbum(album)}
-            />
-            <div ref={albumSentinel} className="weq-qzal-sentinel">
-              {albumNext !== null ? (
-                albumsError ? (
-                  <QzonePageButton
-                    label="重试加载相册"
-                    retry
-                    onClick={() => void loadAlbumPage()}
-                  />
-                ) : albumsLoading ? (
-                  <span className="weq-qzal-sentinel-text" role="status">
-                    <Loader2 size={13} className="weq-spin" aria-hidden />
-                    正在加载相册…
-                  </span>
-                ) : null
-              ) : (
-                <span className="weq-qzal-sentinel-text">
-                  {albumTotal === null ? (
-                    '已到本次列表末尾（总数未知）'
-                  ) : (
-                    <NumericText>{`已加载 ${albums.length} / ${albumTotal} 个相册`}</NumericText>
-                  )}
-                </span>
-              )}
+              {mediaDetailContent}
             </div>
-          </>
-        )}
-      </PageScrollSnapshot>
+          ) : null}
+        </div>
+      ) : (
+        <PageScrollSnapshot
+          className={embedded ? undefined : 'weq-qzone-album-body'}
+          snapshotKey={JSON.stringify([listKey, selected?.id])}
+        >
+          {listNotices}
+          {selected ? mediaDetailContent : albumListContent}
+        </PageScrollSnapshot>
+      )}
     </div>
   );
   return embedded ? (

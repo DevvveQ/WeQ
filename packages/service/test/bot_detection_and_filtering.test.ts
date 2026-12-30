@@ -243,6 +243,14 @@ describe('BotDetectionService 融合识别、跨群核对与过滤排除统计',
     expect(onlyXiaoq(mk('u_3p', 4010057831n))).toBe(false);
     expect(onlyXiaoq(mk('u_human', 1707889225n))).toBe(false);
 
+    // 名录缺失时，消息级标记也要核对固定号，不能把小Q或冲突的 Q群管家归进普通 AI。
+    const aiHint = { offlineDeviceHint: { kind: 'bot', botType: 2 } };
+    const onlyAgent = compileMessageFilter({ onlyBotSources: ['ai-agent'] }, ctx);
+    expect(onlyXiaoq(mk('u_missing', 66600000n, { deviceSource: { fromAppId: 3091 } }))).toBe(true);
+    expect(onlyXiaoq(mk('u_missing', 66600000n, aiHint))).toBe(true);
+    expect(onlyAgent(mk('u_missing', 2854196310n, aiHint))).toBe(false);
+    expect(onlyAgent(mk('u_missing', 4010000123n, aiHint))).toBe(true);
+
     // evaluateMessageFilter 明确区分 bot-excluded 与 other-filter
     const botEval = evaluateMessageFilter(
       mk('u_3p', 4010057831n),

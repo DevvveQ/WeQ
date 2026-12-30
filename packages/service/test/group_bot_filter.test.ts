@@ -226,6 +226,23 @@ async function compareStages(group: GroupInfoService, groupCode: bigint, scope: 
   return report;
 }
 
+it('固定号只细分已有标记，身份冲突或仅有号码的消息保留', async () => {
+  const { group, addMessage, msg } = fixture();
+  const mark = msg.encode({ dress: { botInfo: { botType: 2 } } });
+  addMessage.run(20, 20, 'u_q', '999', 66600000, 110, mark);
+  addMessage.run(21, 21, 'u_manager', '999', 2854196310, 111, mark);
+  addMessage.run(22, 22, 'u_ai', '999', 4010000123, 112, mark);
+  addMessage.run(23, 23, 'u_q', '999', 66600000, 113, null);
+  const report = await compareStages(group, 999n);
+  expect(report.botFilter).toMatchObject({
+    excluded: 2,
+    conflicts: 1,
+    candidates: 1,
+    bySource: { xiaoq: 1, 'ai-agent': 1 },
+  });
+  expect(report.totals.totalMessages).toBe(2);
+});
+
 it('当前群身份不早于本次入群，单条消息标记不扩散到同人其他时间或其他群', async () => {
   const { group, sql, addMessage, msg } = fixture();
   sql.exec(`UPDATE group_member3 SET "64007"=102 WHERE "60001"=777 AND "1000"='u_official'`);

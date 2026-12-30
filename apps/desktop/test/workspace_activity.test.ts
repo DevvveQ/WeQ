@@ -100,3 +100,88 @@ it('内层保留标签不能覆盖祖先的非活动状态', () => {
     act(() => root.unmount());
   }
 });
+
+it('单栏工作区仅保活紧邻顶层的 1 层底层并冻结活动态，拉宽后自动卸载还原', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', new Storage());
+  let narrow = true;
+  vi.stubGlobal('innerWidth', 390);
+  vi.stubGlobal('matchMedia', (query: string) =>
+    Object.assign(new EventTarget(), {
+      matches: narrow && query.includes('max-width'),
+      media: query,
+    }),
+  );
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  let setDepth: (depth: 0 | 1 | 2) => void = () => {};
+  function Probe({ id }: { id: string }) {
+    const active = useTabActive();
+    return h('span', { [`data-probe-${id}`]: String(active) }, id);
+  }
+  function View() {
+    const [depth, update] = useState<0 | 1 | 2>(0);
+    setDepth = update;
+    return h(
+      PageSnapshots,
+      { scope: 'account-mobile' },
+      h(
+        WorkspacePages,
+        { navigationKey: 'messages' },
+        h(
+          WorkspaceContent,
+          null,
+          h(RetainedTabs, { activeKey: 'messages' }, h(Probe, { id: 'base' })),
+          h(
+            TabActivity,
+            { active: false },
+            h(RetainedTabs, { activeKey: 'hidden' }, h(Probe, { id: 'inactive-child' })),
+          ),
+        ),
+        depth >= 1 && h(WorkspacePage, { title: '一级页' }, h(Probe, { id: 'first' })),
+        depth >= 2 && h(WorkspacePage, { title: '二级页' }, h(Probe, { id: 'second' })),
+      ),
+    );
+  }
+  try {
+    act(() => root.render(h(View)));
+    const baseProbe = host.querySelector('[data-probe-base]')!;
+    expect(baseProbe.getAttribute('data-probe-base')).toBe('true');
+    expect(host.querySelector('[data-probe-inactive-child]')).toBeNull();
+
+    // 第 1 层打开：底层 base 保活挂载且 inert + useTabActive()=false；内部非活动分支不复活。
+    act(() => setDepth(1));
+    const baseEl = host.querySelector<HTMLElement>('.weq-workspace-base')!;
+    expect(baseEl.hidden).toBe(false);
+    expect(baseEl.inert).toBe(true);
+    expect(host.querySelector('[data-probe-base]')).toBe(baseProbe);
+    expect(baseProbe.getAttribute('data-probe-base')).toBe('false');
+    expect(host.querySelector('[data-probe-inactive-child]')).toBeNull();
+    expect(host.querySelector('[data-probe-first]')?.getAttribute('data-probe-first')).toBe('true');
+
+    // 第 2 层打开：base 卸载，紧邻的 1 层 page 保活且 inert + useTabActive()=false。
+    const firstProbe = host.querySelector('[data-probe-first]')!;
+    act(() => setDepth(2));
+    expect(baseEl.hidden).toBe(true);
+    expect(host.querySelector('[data-probe-base]')).toBeNull();
+    expect(host.querySelector('[data-probe-first]')).toBe(firstProbe);
+    expect(firstProbe.getAttribute('data-probe-first')).toBe('false');
+    expect(firstProbe.closest<HTMLElement>('.weq-workspace-page')?.inert).toBe(true);
+    expect(host.querySelector('[data-probe-second]')?.getAttribute('data-probe-second')).toBe(
+      'true',
+    );
+
+    // 拉宽到双栏：不再保留单栏 underlay，自动卸载且不残留 inert。
+    act(() => {
+      narrow = false;
+      vi.stubGlobal('innerWidth', 1200);
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(host.querySelector('[data-probe-first]')).toBeNull();
+    expect(host.querySelector('.weq-workspace-page[data-mobile-underlay]')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});

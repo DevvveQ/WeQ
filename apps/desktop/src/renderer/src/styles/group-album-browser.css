@@ -7,6 +7,17 @@
   display: flex;
   flex-direction: column;
 }
+.group-album-browser .group-album-layer-stack > .group-album-body.weq-mobile-layer-base,
+.group-album-browser .group-album-layer-stack > .group-album-body.group-album-detail-layer {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.group-album-browser .group-album-list-wrap {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: 12px;
+}
 .group-album-browser .group-album-media-view {
   display: flex;
   flex: 1 0 auto;

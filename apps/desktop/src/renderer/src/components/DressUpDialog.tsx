@@ -336,7 +336,14 @@ export function DressUpDialog({
   const tabActive = useTabActive();
   const pageRef = useRef<HTMLDivElement>(null);
   const developmentDressTools = useDevelopmentDressTools();
-  useMobileBack(embedded && tabActive && Boolean(onClose), onClose, 20, () => pageRef.current);
+  useMobileBack(
+    embedded && tabActive && Boolean(onClose),
+    onClose,
+    20,
+    () =>
+      pageRef.current?.closest<HTMLElement>('.weq-web-shell .app-shell > .chat-main') ??
+      pageRef.current,
+  );
   useSurfaceEscape(pageRef, embedded ? onClose : undefined, embedded && tabActive, false, false);
   const dialog = useAppDialog();
   const download = useDressDownload();

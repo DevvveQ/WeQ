@@ -1836,11 +1836,11 @@ it('手动刷新在 stop/重启后清掉挂起的 inflight，并在中途收回�
   }
 });
 
-it('monitor stop 与 QQ PID 重连会按账号清理可选在线读取冷却且不误伤其他账号', async () => {
+it('QQ 重连只清当前账号的鉴权冷却，保留服务端限流和其他账号的等待', async () => {
   clearOptionalReadCooldown();
   const f = fixture(true);
-  const selfCooldown = new OptionalReadCooldown('12345', 'web');
-  const otherCooldown = new OptionalReadCooldown('20002', 'web');
+  const selfCooldown = new OptionalReadCooldown('12345', 'vip');
+  const otherCooldown = new OptionalReadCooldown('20002', 'vip');
   const now = Date.now();
   selfCooldown.record(markOptionalReadAuthRefused(new Error('refused')), true, now);
   otherCooldown.record(markOptionalReadAuthRefused(new Error('refused')), true, now);
@@ -1854,20 +1854,22 @@ it('monitor stop 与 QQ PID 重连会按账号清理可选在线读取冷却且�
     expect(selfCooldown.until(Date.now())).toBe(0);
     expect(otherCooldown.until(Date.now())).toBeGreaterThan(0);
 
-    // 再次进入冷却后，PID 切换应清理冷却
+    // 较晚的鉴权失败不能覆盖先前的限流期限。
+    selfCooldown.record({ status: 429, retryAfterMs: 90_000 });
+    await vi.advanceTimersByTimeAsync(40_000);
     selfCooldown.record(markOptionalReadAuthRefused(new Error('refused')), true, Date.now());
     expect(selfCooldown.until(Date.now())).toBeGreaterThan(0);
     f.setPid(99);
     await vi.advanceTimersByTimeAsync(15_000);
-    expect(selfCooldown.until(Date.now())).toBe(0);
+    expect(selfCooldown.until(Date.now())).toBe(now + 90_000);
 
-    // 再次进入冷却后，stop() 应立即清理冷却
+    // stop() 同样只清除会话鉴权等待。
     selfCooldown.record(markOptionalReadAuthRefused(new Error('refused')), true, Date.now());
     expect(selfCooldown.until(Date.now())).toBeGreaterThan(0);
   } finally {
     f.monitor.stop();
   }
-  expect(selfCooldown.until(Date.now())).toBe(0);
+  expect(selfCooldown.until(Date.now())).toBe(now + 90_000);
   expect(otherCooldown.until(Date.now())).toBeGreaterThan(0);
   clearOptionalReadCooldown();
 });

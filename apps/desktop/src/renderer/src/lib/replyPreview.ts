@@ -8,6 +8,14 @@ interface ReplySource {
   elements: unknown[];
 }
 
+/** 私聊本地记录常把发送方序号放在 origMsgSeq，显式 0 表示没有单列该字段。 */
+export function privateReplySequence(data: Record<string, unknown>): number | undefined {
+  const client = Number(data.origClientSeq);
+  if (Number.isSafeInteger(client) && client > 0) return client;
+  const seq = Number(data.origMsgSeq);
+  return Number.isSafeInteger(seq) && seq > 0 ? seq : undefined;
+}
+
 export function chooseReplySource<T>(
   candidates: readonly T[],
   data: Record<string, unknown>,
@@ -70,21 +78,20 @@ export function findReplySource(
   sources: ReplySource[] | ReplyPreviewIndex,
 ): ReplySource | undefined {
   const pointer = Number(kind === 'group' ? data.origMsgSeq : data.origMsgIndex);
-  const clientSeq = Number(
-    kind === 'c2c' ? (data.origClientSeq ?? data.origMsgSeq) : data.origClientSeq,
-  );
+  const clientSeq = kind === 'c2c' ? privateReplySequence(data) : undefined;
   const candidates = Array.isArray(sources)
     ? sources
     : ((pointer > 0
         ? sources.bySeq.get(String(pointer))
-        : clientSeq > 0
+        : clientSeq !== undefined
           ? sources.byClientSeq.get(String(clientSeq))
           : undefined) ?? []);
   const viable = candidates.filter(
     (row) =>
       (pointer > 0
-        ? row.msgSeq === String(pointer)
-        : clientSeq > 0 && row.clientSeq === String(clientSeq)) &&
+        ? row.msgSeq === String(pointer) &&
+          (!clientSeq || !Number(row.clientSeq) || row.clientSeq === String(clientSeq))
+        : clientSeq !== undefined && row.clientSeq === String(clientSeq)) &&
       row.elements.some((item) => !(item as { type?: string } | null)?.type?.startsWith('grayTip')),
   );
   return chooseReplySource(viable, data, (row) => row, pointer <= 0 || !Number.isFinite(pointer));

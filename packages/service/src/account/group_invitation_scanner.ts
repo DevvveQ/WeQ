@@ -187,8 +187,8 @@ export class GroupInvitationScanner {
       );
       const self = this.selfIdentity();
 
-      // 1) 灰条高水位增量：仅当存在历史高水位且表可用时，从最新向前扫到高水位即止。
-      if (cursor.grayTableAvailable && cursor.grayHighTime !== undefined && !cursor.grayPartial) {
+      // 已扫完的空表没有高水位，也要能发现首条新记录。首次打开仍由分批扫描负责历史。
+      if (!cursor.grayPartial && (cursor.grayComplete || cursor.grayHighTime !== undefined)) {
         let pageCursor: { time: number; rowId: string } | undefined;
         let nextHighTime = cursor.grayHighTime;
         let nextHighRowId = cursor.grayHighRowId;
@@ -199,7 +199,7 @@ export class GroupInvitationScanner {
           try {
             page = await this.session.groupMsgs.browseRows(
               codeStr,
-              { grayTipsOnly: true, start: cursor.grayHighTime, end: 0xffffffff },
+              { grayTipsOnly: true, start: cursor.grayHighTime ?? 1, end: 0xffffffff },
               pageCursor,
               limit,
             );
@@ -213,6 +213,7 @@ export class GroupInvitationScanner {
           for (const row of page) {
             const rowTime = Number(row.time);
             if (
+              cursor.grayHighTime !== undefined &&
               isAtOrBelowGrayHigh(rowTime, row.rowId, cursor.grayHighTime, cursor.grayHighRowId)
             ) {
               reachedHighWater = true;
@@ -251,6 +252,7 @@ export class GroupInvitationScanner {
           nextHighRowId !== cursor.grayHighRowId
         ) {
           found += this.store.upsertEvents(codeStr, events, {
+            grayTableAvailable: true,
             grayHighTime: nextHighTime,
             grayHighRowId: nextHighRowId,
           });
@@ -259,14 +261,17 @@ export class GroupInvitationScanner {
 
       // 2) 入群通知高水位增量：优先走 GroupNotifyDb.listApprovedJoinsPage(direction: 'newer', afterRowId)。
       const listPage = this.paginatedNotifies();
-      if (listPage && (cursor.notifyHighNormalRowId || cursor.notifyHighDoubtRowId)) {
+      if (
+        listPage &&
+        (cursor.notifyComplete || cursor.notifyHighNormalRowId || cursor.notifyHighDoubtRowId)
+      ) {
         const events: ParsedJoinEvent[] = [];
         let highNormal = cursor.notifyHighNormalRowId;
         let highDoubt = cursor.notifyHighDoubtRowId;
         for (const table of ['group_notify_list', 'doubt_group_notify_list'] as const) {
-          const afterRowId = table === 'group_notify_list' ? highNormal : highDoubt;
-          if (!afterRowId) continue;
-          let after = afterRowId;
+          let after = table === 'group_notify_list' ? highNormal : highDoubt;
+          // 两张表独立起步，缺省游标从第一行读，不能用 0 排除合法的负行号。
+          if (after === undefined && !cursor.notifyComplete) continue;
           for (;;) {
             signal?.throwIfAborted();
             const page = await listPage({
@@ -341,7 +346,6 @@ export class GroupInvitationScanner {
         let scanned = 0;
         let found = 0;
         let scannedTime: number | undefined;
-        let grayTableAvailable = this.store.getCursor(codeStr).grayTableAvailable;
 
         // 1) 仅当成员有明确 joinTime 时，快扫其入群时间窗附近的灰条与通知。
         if (target.joinTime && Number.isSafeInteger(target.joinTime) && target.joinTime > 1) {
@@ -364,7 +368,6 @@ export class GroupInvitationScanner {
             } catch (error) {
               signal?.throwIfAborted();
               if (isMissingTableError(error)) {
-                grayTableAvailable = false;
                 this.store.saveCursor(codeStr, {
                   grayTableAvailable: false,
                   grayComplete: true,
@@ -452,7 +455,7 @@ export class GroupInvitationScanner {
           scanned,
           found,
           ...(scannedTime !== undefined ? { scannedTime } : {}),
-          grayTipTableAvailable: grayTableAvailable && state.grayTableAvailable,
+          grayTipTableAvailable: state.grayTableAvailable,
           ...(state.grayPartial ? { grayTipsPartial: true as const } : {}),
         };
       },
@@ -496,7 +499,8 @@ export class GroupInvitationScanner {
         // 先做一次轻量高水位增量，避免新消息落在已扫完的高水位之外。
         if (
           !options.restart &&
-          (cursor.grayHighTime !== undefined ||
+          ((cursor.grayComplete && cursor.notifyComplete) ||
+            cursor.grayHighTime !== undefined ||
             cursor.notifyHighNormalRowId ||
             cursor.notifyHighDoubtRowId)
         ) {

@@ -131,25 +131,40 @@ export function MailComposer({
     return () => window.removeEventListener('beforeunload', beforeUnload);
   }, [dirty]);
 
+  async function confirmDiscard(): Promise<boolean> {
+    if (busy || uploading) return false;
+    if (!dirty) return true;
+    return useDialog.getState().confirm('放弃未保存的邮件？', '当前内容尚未保存到草稿箱。', {
+      danger: 'outline',
+      okLabel: '放弃',
+      cancelLabel: '继续编辑',
+      tone: 'warning',
+    });
+  }
+
   async function close(): Promise<void> {
     if (busy || uploading) return;
-    if (
-      dirty &&
-      !(await useDialog.getState().confirm('放弃未保存的邮件？', '当前内容尚未保存到草稿箱。', {
-        danger: 'outline',
-        okLabel: '放弃',
-        cancelLabel: '继续编辑',
-        tone: 'warning',
-      }))
-    )
-      return;
+    if (!(await confirmDiscard())) return;
     onClose();
   }
   useMobileBack(
     !hidden,
-    () => void close(),
+    (options) => {
+      if (busy || uploading) return;
+      if (options?.swipeApproved) {
+        onClose();
+        return;
+      }
+      void close();
+    },
     50,
     () => pane.current,
+    'page',
+    () => {
+      if (busy || uploading) return false;
+      if (!dirty) return true;
+      return confirmDiscard();
+    },
   );
 
   function format(command: string, value?: string): void {

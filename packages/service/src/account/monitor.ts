@@ -37,7 +37,7 @@ import { registerSsoSessionInTurn, resolveSsoClientSnapshot } from './sso_sessio
 import { unbindPidSignPolicy } from '../bootstrap/sign_policy_runtime';
 import { queueSsoWork, ssoWorkState, type SsoWorkState } from './sso_lifecycle';
 import { fetchHomeDress, HOME_DRESS_TTL_MS, type HomeDressSnapshot } from './home_dress';
-import { clearOptionalReadCooldown } from './optional_online_read';
+import { clearOptionalReadSession } from './optional_online_read';
 import type { WebQueryService } from './web';
 import type { WebCredentialProvider } from './web/credential';
 import { fetchDownloadRkeys } from './online_ticket';
@@ -616,7 +616,7 @@ export class AccountMonitorService {
     this.lastPersistedPacketSequence = null;
     this.rkeyCircuitSkipUntil = null;
     this.ssoRegistrations.clear();
-    clearOptionalReadCooldown(this.uin);
+    clearOptionalReadSession(this.uin);
     this.logger.info('stopped account monitor', { event: 'monitor-stop' });
   }
 
@@ -657,7 +657,7 @@ export class AccountMonitorService {
     }
 
     this.attachedPid = pid;
-    clearOptionalReadCooldown(this.uin);
+    clearOptionalReadSession(this.uin);
     this.harvestRetry = null;
     this.rkeyCircuitSkipUntil = null;
     this.credentialIssueState = null;
@@ -747,7 +747,7 @@ export class AccountMonitorService {
       this.attachHook.reset(attached);
       this.platform.forgetQqRuntimeWrapper?.(attached);
       this.forgetSsoSession(attached);
-      clearOptionalReadCooldown(this.uin);
+      clearOptionalReadSession(this.uin);
       this.logger.info('account online probe no longer confirms QQ; marking offline', {
         event: 'account-offline',
         pid: attached,
@@ -783,7 +783,7 @@ export class AccountMonitorService {
       this.attachHook.reset(attached);
       this.platform.forgetQqRuntimeWrapper?.(attached);
       this.forgetSsoSession(attached);
-      clearOptionalReadCooldown(this.uin);
+      clearOptionalReadSession(this.uin);
       this.attachedPid = pid;
       this.harvestRetry = null;
       this.rkeyCircuitSkipUntil = null;

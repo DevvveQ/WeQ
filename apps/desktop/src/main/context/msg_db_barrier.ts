@@ -4,7 +4,7 @@ import { aliasDatabaseBinding, databaseRequestSignal } from '@weq/db';
 import type { NtHelperBinding } from '@weq/native';
 import { OperationError } from '@weq/service';
 
-const inBarrierCheck = new AsyncLocalStorage<boolean>();
+const checkedBinding = new AsyncLocalStorage<NtHelperBinding>();
 
 export type MsgDbReadBarrier = () => boolean | Promise<boolean>;
 
@@ -19,7 +19,7 @@ export interface MsgDbReadBarrierHandle {
  *   其他数据库零开销透传；可选方法（`executeDatabaseRead` / `executeSqlBudgeted`）仅在底层存在时暴露包装；
  * - 调用 `aliasDatabaseBinding(wrapped, binding)` 与底层 `ntHelper` 共享 `query_schedule` 绑定标识；
  * - 正常监听期间 `barrier()` 同步返回 `true` 时零额外微任务开销；
- * - 通过 `AsyncLocalStorage` 防重入，避免 `DatabaseReaderRefresh.refreshed()` 补齐初始水位时递归自锁；
+ * - 先检查再入队，同一绑定在本次查询内直接调用原生方法，其他账号仍独立检查；
  * - 等待期间若请求已取消或读前屏障判定不可读，立即中断并返回可重试的 `OperationError('unavailable')`。
  */
 export function wrapBindingWithMsgDbReadBarrier(
@@ -30,16 +30,22 @@ export function wrapBindingWithMsgDbReadBarrier(
   let barrier: MsgDbReadBarrier | undefined;
 
   const guardCall = <T>(dbPath: string, run: () => Promise<T>): Promise<T> => {
-    if (!barrier || inBarrierCheck.getStore() || resolve(dbPath) !== targetPath) {
+    if (
+      !barrier ||
+      checkedBinding.getStore() === wrapped ||
+      (dbPath !== targetPath && resolve(dbPath) !== targetPath)
+    ) {
       return run();
     }
     const active = barrier;
-    const ready = inBarrierCheck.run(true, () => active());
-    if (ready === true) return run();
-    return Promise.resolve(ready).then((available) => {
-      databaseRequestSignal()?.throwIfAborted();
-      if (!available) throw new OperationError('消息库正在更新，请稍后重试。', 'unavailable');
-      return run();
+    return checkedBinding.run(wrapped, () => {
+      const ready = active();
+      if (ready === true) return run();
+      return Promise.resolve(ready).then((available) => {
+        databaseRequestSignal()?.throwIfAborted();
+        if (!available) throw new OperationError('消息库正在更新，请稍后重试。', 'unavailable');
+        return run();
+      });
     });
   };
 
@@ -69,6 +75,7 @@ export function wrapBindingWithMsgDbReadBarrier(
       },
     }),
     binding,
+    guardCall,
   );
 
   return {

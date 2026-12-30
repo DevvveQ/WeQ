@@ -43,9 +43,9 @@ function readStop(error: unknown, current = true): Stop | undefined {
       : 0;
   const delay = Math.max(60_000, wait);
   if (kind === 'rate-limit' || status === 429) return { kind: 'rate-limit', delay };
+  if (wait) return { kind: 'refused', delay };
   if (kind === 'authentication' || status === 401 || status === 403)
     return { kind: 'authentication', delay };
-  if (wait) return { kind: 'refused', delay };
   const text = typeof message === 'string' ? message : '';
   if (
     diagnostic === 'cancelled' ||
@@ -89,33 +89,33 @@ export type OptionalReadKind =
 interface Pause {
   until: number;
   kind: Refusal;
-  /** 绑定触发冷却时的在线 QQ PID；重连或换 PID 时自动失效。 */
   pid?: number;
 }
 
-// 仅在当前账号会话与同一在线 PID 生命周期内共享同类查询的等待截止时间与原因。
-// QQ 重连、PID 变更或切换账号时通过 clearOptionalReadCooldown 显式清空。
-const accountPauses = new Map<string, Pause>();
+// 进程变化只能解除旧会话的鉴权等待。并发请求的限流和鉴权失败可能交错到达。
+interface Pauses {
+  server?: Pause;
+  auth?: Pause;
+}
+const accountPauses = new Map<string, Pauses>();
 
-/**
- * 显式清理可选在线读取的冷却暂停状态（QQ 重连、换 PID 或账号切换时调用）。
- *
- * - 传入 `accountUin` 与 `category`：仅清该账号该类别；
- * - 仅传入 `accountUin`：清该账号全部类别；
- * - 均省略：清空全局映射（用于全量重置或测试清理）。
- */
-export function clearOptionalReadCooldown(accountUin?: string, category?: OptionalReadKind): void {
-  if (!accountUin) {
-    accountPauses.clear();
-    return;
-  }
-  if (category) {
-    accountPauses.delete(`${category}:${accountUin}`);
-    return;
-  }
+export function clearOptionalReadSession(accountUin: string): void {
   const suffix = `:${accountUin}`;
-  for (const key of accountPauses.keys()) {
-    if (key.endsWith(suffix)) accountPauses.delete(key);
+  for (const [key, pauses] of accountPauses) {
+    if (!key.endsWith(suffix)) continue;
+    if (pauses.server) delete pauses.auth;
+    else accountPauses.delete(key);
+  }
+}
+
+/** 显式重置指定范围内的全部等待。重连使用 clearOptionalReadSession。 */
+export function clearOptionalReadCooldown(accountUin?: string, category?: OptionalReadKind): void {
+  if (!accountUin) accountPauses.clear();
+  else if (category) accountPauses.delete(`${category}:${accountUin}`);
+  else {
+    for (const key of accountPauses.keys()) {
+      if (key.endsWith(`:${accountUin}`)) accountPauses.delete(key);
+    }
   }
 }
 
@@ -144,7 +144,7 @@ class OptionalReadPaused extends OperationError {
 
 export class OptionalReadCooldown {
   private readonly key?: string;
-  private local?: Pause;
+  private local?: Pauses;
 
   constructor(
     accountUin?: string,
@@ -155,15 +155,16 @@ export class OptionalReadCooldown {
   }
 
   private active(now: number): Pause | undefined {
-    const pause = this.key ? accountPauses.get(this.key) : this.local;
-    if (!pause) return undefined;
-    const currentPid = normalizePid(this.resolvePid);
-    const pidChanged =
-      pause.pid !== undefined && currentPid !== undefined && pause.pid !== currentPid;
-    if (!pidChanged && now < pause.until) return pause;
-    if (this.key) accountPauses.delete(this.key);
-    else this.local = undefined;
-    return undefined;
+    const pauses = this.key ? accountPauses.get(this.key) : this.local;
+    if (!pauses) return;
+    const { server, auth } = pauses;
+    if (auth?.pid !== undefined) {
+      const pid = normalizePid(this.resolvePid);
+      if (pid !== undefined && auth.pid !== pid) delete pauses.auth;
+    }
+    const active = (server?.until ?? 0) >= (pauses.auth?.until ?? 0) ? server : pauses.auth;
+    if (active && now < active.until) return active;
+    this.clear();
   }
 
   clear(): void {
@@ -186,14 +187,22 @@ export class OptionalReadCooldown {
     const stop = readStop(error, current);
     if (!stop?.delay || stop.kind === 'busy' || stop.kind === 'cancelled') return 0;
     const { delay, kind } = stop;
-    const pid = normalizePid(this.resolvePid);
-    const pause: Pause =
-      pid !== undefined ? { until: now + delay, kind, pid } : { until: now + delay, kind };
-    if (this.until(now) >= pause.until) return delay;
+    const pauses = (this.key ? accountPauses.get(this.key) : this.local) ?? {};
+    const scope = kind === 'authentication' ? 'auth' : 'server';
+    const until = now + delay;
+    if ((pauses[scope]?.until ?? 0) >= until) return delay;
+    pauses[scope] = {
+      until,
+      kind,
+      pid: scope === 'auth' ? normalizePid(this.resolvePid) : undefined,
+    };
     if (this.key) {
-      for (const [id, entry] of accountPauses) if (entry.until <= now) accountPauses.delete(id);
-      accountPauses.set(this.key, pause);
-    } else this.local = pause;
+      for (const [id, entry] of accountPauses) {
+        if ((entry.server?.until ?? 0) <= now && (entry.auth?.until ?? 0) <= now)
+          accountPauses.delete(id);
+      }
+      accountPauses.set(this.key, pauses);
+    } else this.local = pauses;
     return delay;
   }
 }

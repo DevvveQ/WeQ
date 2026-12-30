@@ -1902,7 +1902,7 @@ function isShieldedMemberMessage(
   ctx: ClassifyContext,
   shieldedUids: ReadonlySet<string>,
 ): boolean {
-  if (!shieldedUids.size || classified === null) return false;
+  if (message.conversationId !== ctx.conversation?.id || classified === null) return false;
   if (classified === 'not-gray-tip') {
     if (isSelfIdentity(ctx.selfIds, message.senderId)) return false;
     return Boolean(message.senderUid && shieldedUids.has(message.senderUid));

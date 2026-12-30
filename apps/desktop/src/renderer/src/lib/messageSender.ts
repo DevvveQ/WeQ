@@ -159,18 +159,23 @@ function groupBotIdentity(
   ) {
     return { titleDisplay: officialBotTitle ? undefined : titleDisplay, bot: false };
   }
-  const resolvedUin =
-    message.senderUin && message.senderUin !== '0' ? message.senderUin : member?.uin;
+  // 消息与名册可能都没有号码。只在身份和入群时间核对后才采用同 UID 的资料号。
+  const botUin = isMemberUin(message.senderUin)
+    ? message.senderUin
+    : member?.uin && isMemberUin(member.uin)
+      ? member.uin
+      : profile?.uin;
   const presentation = resolveGroupBotPresentation({
     profileType,
     titleDisplay,
-    ...(resolvedUin ? { uin: resolvedUin } : {}),
+    uin: botUin,
   });
   // 全局名录包含其他群的身份和弱线索，不能据此给本群历史消息挂角标。
   const marked = presentation.evidence.includes('profile');
   if (!marked && !officialBotTitle) return { titleDisplay, bot: false };
   return {
     titleDisplay,
+    botUin,
     botProfileType: profileType,
     bot: Boolean(marked && !presentation.conflict),
   };
@@ -207,7 +212,7 @@ export function messageSender(
       lookupByUin,
     );
     const { member, remark, nick, name, isMine } = identity;
-    const { titleDisplay, botProfileType, bot } = groupBotIdentity(message, identity);
+    const { titleDisplay, botProfileType, botUin, bot } = groupBotIdentity(message, identity);
     const badges =
       isOfficialBotTitleDisplay(member?.titleDisplay) && titleDisplay === undefined
         ? undefined
@@ -218,7 +223,7 @@ export function messageSender(
         ? (user.uin ?? (user.identityLabel === 'QQ' ? user.identityValue : undefined))
         : message.senderUin && message.senderUin !== '0'
           ? message.senderUin
-          : member?.uin,
+          : (botUin ?? member?.uin),
       identityLabel: isMine
         ? user.identityLabel
         : message.senderUin && message.senderUin !== '0'

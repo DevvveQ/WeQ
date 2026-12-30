@@ -911,7 +911,17 @@ export function useMessageNotifications(options: {
       }
     }
   }, [scopeKey, options.conversations, options.selfUin, options.selfUid]);
+  // 免打扰和群助手来自会话列表，切换时不一定触发账号偏好订阅。
+  const previousPolicies = useRef(policies);
   useEffect(() => {
+    const before = previousPolicies.current;
+    previousPolicies.current = policies;
+    if (scopeKey && before !== policies && accountNotificationsReady()) {
+      digestController.current?.reconcileGroupMemberNotices(
+        sharedAccountRecords('notifications'),
+        before,
+      );
+    }
     process.current();
   }, [policies, scopeKey, policy.ready]);
   useEffect(() => {
