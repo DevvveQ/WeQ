@@ -20,7 +20,7 @@ import { createPortal } from 'react-dom';
 import { Minimize2, PhoneOff, X } from 'lucide-react';
 import type { CallVideoEncoding } from '@weq/service';
 import { trpc } from '../trpc/client';
-import { resourceUrl } from '../lib/resourceUrl';
+import { startCallRingtone } from '../lib/callRingtone';
 import { requestOpenSettings } from '../lib/callSettingsBridge';
 import { AvatarPicture } from './AvatarPicture';
 import { Modal } from './Dialog';
@@ -296,14 +296,8 @@ export function CallWindowContent({
   // ── 铃声 ──
   useEffect(() => {
     if (info.state !== 'ringing' && info.state !== 'calling') return;
-    const audio = new Audio(resourceUrl('call', 'ringtone-caller.mp3'));
-    audio.loop = true;
-    // 自动播放策略：发起通话一定来自用户点击，这条播放是被允许的。
-    void audio.play().catch(() => {});
-    return () => {
-      audio.pause();
-      audio.currentTime = 0;
-    };
+    const ringtone = startCallRingtone();
+    return () => ringtone.stop();
   }, [info.state]);
 
   // 结束后停留一会儿让用户看到结果。录过音就不自动关 —— 录音卡片要留给用户操作。

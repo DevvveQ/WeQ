@@ -1,8 +1,8 @@
 /**
  * 群幸运字符面板。
  *
- * 大卡片用官方浅色底图（resources/lucky-word/bg-large-card.png），所以卡片内部
- * 固定用深棕文字，不跟随深浅色；卡片外的列表、按钮全部走语义 token。
+ * 大卡片采用原创矢量星月饰框，自适应浅色羊皮纸金纹与深色曜石香槟金两套配色；
+ * 卡片外的列表、按钮全部走语义 token。
  */
 
 .weq-lucky-word-page {
@@ -175,6 +175,28 @@
 /* ── 大卡片 ── */
 
 .weq-lucky-word-card {
+  --weq-lw-bg-core: #fffdf8;
+  --weq-lw-bg-mid: #faf2e3;
+  --weq-lw-bg-edge: #f1e2c5;
+  --weq-lw-gold: #c29958;
+  --weq-lw-gold-soft: rgba(194, 153, 88, 0.44);
+  --weq-lw-fan-fill: rgba(194, 153, 88, 0.13);
+  --weq-lw-emblem-fill: rgba(194, 153, 88, 0.18);
+  --weq-lw-grain: rgba(176, 136, 74, 0.16);
+  --weq-lw-crest-bg: #fdf8ee;
+  --weq-lw-ink: #523419;
+  --weq-lw-ink-secondary: #765738;
+  --weq-lw-ink-muted: #91714d;
+  --weq-lw-empty: #9f815b;
+  --weq-lw-track: rgba(126, 86, 36, 0.15);
+  --weq-lw-progress-start: #ebb144;
+  --weq-lw-progress-end: #d87e22;
+  --weq-lw-btn-bg: #fffaf1;
+  --weq-lw-btn-border: #d8be95;
+  --weq-lw-btn-active-bg: #7a4c21;
+  --weq-lw-btn-active-fg: #fffaf2;
+  --weq-lw-img-shadow: drop-shadow(0 8px 14px rgba(120, 82, 32, 0.18));
+
   position: relative;
   display: grid;
   grid-template-rows: clamp(120px, 20vh, 180px) auto;
@@ -182,17 +204,142 @@
   align-content: center;
   gap: 6px;
   min-height: 300px;
-  padding: 32px 9% 28px;
-  border-radius: 6px;
-  background-color: #fdf8ee;
-  background-repeat: no-repeat;
-  background-position: center;
-  background-size: 100% 100%;
-  color: #6b4a2b;
-  box-shadow: 0 14px 30px -22px rgba(120, 82, 32, 0.55);
+  overflow: hidden;
+  padding: 36px 9% 28px;
+  border: 1px solid color-mix(in srgb, var(--weq-lw-gold) 36%, transparent);
+  border-radius: 10px;
+  background:
+    radial-gradient(ellipse 84% 72% at 50% 34%, var(--weq-lw-bg-core) 0%, transparent 72%),
+    radial-gradient(ellipse 110% 96% at 50% 100%, var(--weq-lw-bg-edge) 0%, transparent 70%),
+    linear-gradient(
+      180deg,
+      var(--weq-lw-bg-core) 0%,
+      var(--weq-lw-bg-mid) 56%,
+      var(--weq-lw-bg-edge) 100%
+    );
+  color: var(--weq-lw-ink);
+  box-shadow:
+    0 14px 32px -22px rgba(120, 82, 32, 0.44),
+    inset 0 1px 0 rgba(255, 255, 255, 0.82);
+}
+
+html[data-theme='dark'] .weq-lucky-word-card,
+.dark .weq-lucky-word-card {
+  --weq-lw-bg-core: #282018;
+  --weq-lw-bg-mid: #1d1712;
+  --weq-lw-bg-edge: #14100d;
+  --weq-lw-gold: #cfb076;
+  --weq-lw-gold-soft: rgba(207, 176, 118, 0.34);
+  --weq-lw-fan-fill: rgba(207, 176, 118, 0.11);
+  --weq-lw-emblem-fill: rgba(207, 176, 118, 0.18);
+  --weq-lw-grain: rgba(214, 184, 128, 0.11);
+  --weq-lw-crest-bg: #1e1813;
+  --weq-lw-ink: #f5ead5;
+  --weq-lw-ink-secondary: #d4c2a3;
+  --weq-lw-ink-muted: #b09d7f;
+  --weq-lw-empty: #9f8d72;
+  --weq-lw-track: rgba(207, 176, 118, 0.17);
+  --weq-lw-progress-start: #e6ba61;
+  --weq-lw-progress-end: #cf8a35;
+  --weq-lw-btn-bg: #241d17;
+  --weq-lw-btn-border: rgba(207, 176, 118, 0.34);
+  --weq-lw-btn-active-bg: #cfa862;
+  --weq-lw-btn-active-fg: #1b140d;
+  --weq-lw-img-shadow: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.48));
+
+  border-color: rgba(207, 176, 118, 0.28);
+  box-shadow:
+    0 18px 38px -22px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(235, 206, 148, 0.12);
+}
+
+.weq-lucky-word-card-frame {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.weq-lucky-word-card-grain {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.weq-lucky-word-card-border {
+  position: absolute;
+  inset: 12px;
+  border: 1px solid color-mix(in srgb, var(--weq-lw-gold) 78%, transparent);
+  border-radius: 5px;
+}
+
+.weq-lucky-word-card-border::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border: 1px solid var(--weq-lw-gold-soft);
+  border-radius: 3px;
+}
+
+.weq-lucky-word-card-crest {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  width: 184px;
+  height: 24px;
+  transform: translateX(-50%);
+}
+
+.weq-lucky-word-card-corner {
+  position: absolute;
+  width: 48px;
+  height: 48px;
+}
+
+.weq-lucky-word-card-corner.is-tl {
+  top: 10px;
+  left: 10px;
+}
+
+.weq-lucky-word-card-corner.is-tr {
+  top: 10px;
+  right: 10px;
+  transform: scaleX(-1);
+}
+
+.weq-lucky-word-card-corner.is-bl {
+  bottom: 10px;
+  left: 10px;
+  transform: scaleY(-1);
+}
+
+.weq-lucky-word-card-corner.is-br {
+  right: 10px;
+  bottom: 10px;
+  transform: scale(-1);
+}
+
+.weq-lucky-word-card-emblem {
+  position: absolute;
+  top: 50%;
+  width: 32px;
+  height: 32px;
+  transform: translateY(-50%);
+}
+
+.weq-lucky-word-card-emblem.is-left {
+  left: 1px;
+}
+
+.weq-lucky-word-card-emblem.is-right {
+  right: 1px;
 }
 
 .weq-lucky-word-card-image {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -203,7 +350,7 @@
   max-width: 82%;
   max-height: 100%;
   object-fit: contain;
-  filter: drop-shadow(0 8px 14px rgba(120, 82, 32, 0.18));
+  filter: var(--weq-lw-img-shadow);
   animation: weq-lucky-word-pop 0.32s ease-out;
 }
 
@@ -220,13 +367,15 @@
 
 .weq-lucky-word-card-empty {
   max-width: 260px;
-  color: #a98a5f;
+  color: var(--weq-lw-empty);
   font-size: 12px;
   line-height: 1.6;
   text-align: center;
 }
 
 .weq-lucky-word-card-info {
+  position: relative;
+  z-index: 1;
   display: grid;
   justify-items: center;
   gap: 4px;
@@ -243,7 +392,7 @@
 .weq-lucky-word-card-info > p {
   max-width: 90%;
   margin: 0;
-  color: #8a6a42;
+  color: var(--weq-lw-ink-secondary);
   font-size: 12px;
   line-height: 1.55;
 }
@@ -255,7 +404,7 @@
   gap: 4px 12px;
   margin: 2px 0 0;
   padding: 0;
-  color: #9a7b52;
+  color: var(--weq-lw-ink-muted);
   font-size: 11px;
   list-style: none;
 }
@@ -271,15 +420,15 @@
   height: 6px;
   margin-top: 6px;
   overflow: hidden;
-  border-radius: 2px;
-  background: rgba(120, 82, 32, 0.16);
+  border-radius: 999px;
+  background: var(--weq-lw-track);
 }
 
 .weq-lucky-word-progress > span {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, #f2b544, #e98b2a);
+  background: linear-gradient(90deg, var(--weq-lw-progress-start), var(--weq-lw-progress-end));
   transition: width 0.35s ease;
 }
 
@@ -297,22 +446,26 @@
   min-width: 28px;
   height: 28px;
   padding: 0 5px;
-  border: 1px solid #dbc3a3;
+  border: 1px solid var(--weq-lw-btn-border);
   border-radius: 4px;
-  background: #fffaf1;
+  background: var(--weq-lw-btn-bg);
   color: inherit;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    color 0.15s ease;
 }
 
 .weq-lucky-word-index button:hover {
-  border-color: currentColor;
+  border-color: var(--weq-lw-gold);
 }
 
 .weq-lucky-word-index button[aria-pressed='true'] {
-  border-color: #805024;
-  background: #805024;
-  color: white;
+  border-color: var(--weq-lw-btn-active-bg);
+  background: var(--weq-lw-btn-active-bg);
+  color: var(--weq-lw-btn-active-fg);
   font-weight: 600;
 }
 
@@ -620,7 +773,22 @@
 
   .weq-lucky-word-card {
     min-height: 240px;
-    padding: 24px 8% 20px;
+    padding: 32px 10% 22px;
+  }
+
+  .weq-lucky-word-card-corner {
+    width: 38px;
+    height: 38px;
+  }
+
+  .weq-lucky-word-card-emblem {
+    width: 26px;
+    height: 26px;
+  }
+
+  .weq-lucky-word-card-crest {
+    width: 148px;
+    height: 20px;
   }
 
   .weq-lucky-word-grid {
