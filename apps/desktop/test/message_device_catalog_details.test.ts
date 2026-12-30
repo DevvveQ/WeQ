@@ -19,12 +19,17 @@ function markup(evidence: ReturnType<typeof deviceBuildEvidence>) {
   );
 }
 
+function plainText(html: string) {
+  return html.replace(/<[^>]+>/g, '');
+}
+
 describe('消息设备详情证据', () => {
   it('显示公开来源、日期、安装包与多版本，粗略实时端簇保留原始构建号', () => {
     const build = resolveQqClientBuild(537266450).build;
     const html = markup(deviceBuildEvidence(build, bundledQqClientBuildCatalog));
-    expect(html).toContain('9.9.17-31219 / 9.9.17-31245');
-    expect(html).toContain('2025-01-06 / 2025-01-07');
+    const text = plainText(html);
+    expect(text).toContain('9.9.17-31219 / 9.9.17-31245');
+    expect(text).toContain('2025-01-06 / 2025-01-07');
     expect(html).toContain('CattaFish/QQNT-Patcher');
     expect(html).toContain('https://github.com/');
     expect(liveDeviceClusterLabel('android-main')).toBe('Android 主线');
@@ -47,11 +52,12 @@ describe('消息设备详情证据', () => {
       bundledQqClientBuildCatalog,
     );
     const html = markup(evidence);
-    expect(html).toContain('按同版本渠道块推断');
-    expect(html).toContain('537402551');
+    const text = plainText(html);
+    expect(text).toContain('按同版本渠道块推断');
+    expect(text).toContain('537402551');
     expect(html).toContain('+<span');
     expect(html).toContain('>7</span>');
-    expect(html).toContain('渠道槽 7');
+    expect(text).toContain('渠道槽 7');
 
     // 跨平台桌面模板：相对锚点为真实差值（537404806 - 537404830 = -24），同时展示批次槽与夹逼版本
     const without537404806 = {
@@ -66,26 +72,35 @@ describe('消息设备详情证据', () => {
         without537404806,
       ),
     );
-    expect(win55173Html).toContain('推测版本');
-    expect(win55173Html).toContain('9.9.38');
-    expect(win55173Html).toContain('537404830');
+    const win55173Text = plainText(win55173Html);
+    expect(win55173Text).toContain('推测版本');
+    expect(win55173Text).toContain('9.9.38');
+    expect(win55173Text).toContain('537404830');
     expect(win55173Html).toContain('-<span');
     expect(win55173Html).toContain('>24</span>');
-    expect(win55173Html).toContain('批次槽 1');
+    expect(win55173Text).toContain('批次槽 1');
 
     // 双边区间与仅有下界
-    const linux54985Html = markup(
-      deviceBuildEvidence(resolveQqClientBuild(537404088).build, bundledQqClientBuildCatalog),
+    const linux54985Text = plainText(
+      markup(
+        deviceBuildEvidence(resolveQqClientBuild(537404088).build, bundledQqClientBuildCatalog),
+      ),
     );
-    expect(linux54985Html).toContain('推测版本范围');
-    expect(linux54985Html).toContain('3.2.35–3.2.36');
-    expect(linux54985Html).toContain('批次槽 37');
+    expect(linux54985Text).toContain('推测版本范围');
+    expect(linux54985Text).toContain('3.2.35–3.2.36');
+    expect(linux54985Text).toContain('批次槽 37');
 
-    const linuxTailHtml = markup(
-      deviceBuildEvidence(resolveQqClientBuild(537414142).build, bundledQqClientBuildCatalog),
+    const tailCatalog = {
+      ...bundledQqClientBuildCatalog,
+      entries: Object.fromEntries(
+        Object.entries(bundledQqClientBuildCatalog.entries).filter(([k]) => Number(k) <= 537414142),
+      ),
+    };
+    const linuxTailText = plainText(
+      markup(deviceBuildEvidence(resolveQqClientBuild(537414142, tailCatalog).build, tailCatalog)),
     );
-    expect(linuxTailHtml).toContain('推测版本范围');
-    expect(linuxTailHtml).toContain('不早于 3.2.36');
+    expect(linuxTailText).toContain('推测版本范围');
+    expect(linuxTailText).toContain('不早于 3.2.36');
   });
 
   it('未核实的鸿蒙编号不展示版本和同批次锚点', () => {

@@ -1,7 +1,7 @@
 import { useContext, useMemo } from 'react';
 import type { Conversation, Message, User } from '../im-template/template/types';
 import { DOMParser, type Node } from '@xmldom/xmldom';
-import littleIconUrl from '@resources/img/little_icon.png';
+import redbagTipIconUrl from '@resources/img/redbag-tip-icon.svg';
 import { FaceEmoji } from './FaceEmoji';
 import { GrayTipLink } from './GrayTipLink';
 import { GrayTipPerson } from './GrayTipPerson';
@@ -26,7 +26,7 @@ interface GrayTipXmlMessageProps {
 }
 
 const LOCAL_TIP_ICONS: Record<string, string> = {
-  'qqwallet_custom_tips_icon.png': littleIconUrl,
+  'qqwallet_custom_tips_icon.png': redbagTipIconUrl,
 };
 
 function getNodeValue(node: Node, attribute: string): string {

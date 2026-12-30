@@ -3,7 +3,9 @@
   max-width: 100%;
 }
 .weq-self-signature-editor {
-  padding: 0 16px 12px;
+  flex-shrink: 0;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--weq-border-subtle);
   min-width: 0;
 }
 .weq-self-signature-editor .weq-set-row-main {
@@ -97,4 +99,9 @@
 }
 html[data-theme='dark'] .weq-self-field-display > button:hover {
   background: color-mix(in srgb, var(--weq-accent-effective) 20%, transparent);
+}
+@media (max-width: 480px) {
+  .weq-self-signature-editor {
+    padding: 10px 12px;
+  }
 }

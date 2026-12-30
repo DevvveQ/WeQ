@@ -178,8 +178,69 @@
 .message-menu-touch.message-menu-v2 button {
   min-height: 44px;
 }
+.message-menu-locate-group {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.message-menu-v2.message-context-menu button.message-menu-locate-toggle {
+  grid-template-columns: 18px minmax(0, 1fr) 16px;
+}
+.message-menu-v2.message-context-menu
+  button.message-menu-locate-toggle
+  .message-menu-locate-chevron {
+  width: 15px;
+  height: 15px;
+  color: var(--weq-fg-secondary);
+  justify-self: end;
+}
+.message-menu-locate-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: var(--weq-radius-row, 6px);
+  background: color-mix(in srgb, var(--weq-fg-primary) 3.5%, transparent);
+}
+.message-menu-v2.message-context-menu button.message-menu-locate-item {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  min-height: 32px;
+  padding: 6px 8px;
+  gap: 6px;
+  border-radius: max(0px, calc(var(--weq-radius-row, 6px) - 3px));
+}
+.message-menu-v2.message-context-menu button.message-menu-locate-item svg {
+  width: 15px;
+  height: 15px;
+  color: var(--weq-fg-secondary);
+}
+.message-menu-v2.message-context-menu
+  button.message-menu-locate-item
+  > .message-menu-locate-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.message-menu-v2.message-context-menu
+  button.message-menu-locate-item
+  > .message-menu-locate-item-detail {
+  color: var(--weq-fg-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.message-menu-touch.message-menu-v2 button.message-menu-locate-item {
+  min-height: 40px;
+}
 html[data-theme='dark'] .message-menu-v2.message-context-menu {
   border-color: var(--weq-border-strong);
+}
+html[data-theme='dark'] .message-menu-locate-list {
+  border-color: var(--weq-border-strong);
+  background: color-mix(in srgb, var(--weq-fg-primary) 5%, transparent);
 }
 @media (hover: hover) {
   html[data-theme='dark'] .message-menu-v2.message-context-menu button:hover {

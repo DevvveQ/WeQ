@@ -191,3 +191,108 @@ it('没有 orig_body 时退回灰条的 47710 原稿副本，仍显示原消息'
   );
   expect(message?.elements.some((element) => element.type === 'grayTipRevoke')).toBe(false);
 });
+
+it('getReplyMedia 回退 40090 群名片且不透传占位发送者 1094950020', async () => {
+  const session = {
+    forwardMsgs: {
+      listForMessages: async () =>
+        new Map([
+          [
+            10n,
+            [
+              {
+                msgId: 501n,
+                msgSeq: 77,
+                senderUid: 'u_B-xbHgFtPzMTjvfvZNVuqw',
+                senderUin: 1094950020,
+                sendNick: '',
+                sendMemberName: '群名片原发言人',
+                elements: [],
+              },
+            ],
+          ],
+          [
+            11n,
+            [
+              {
+                msgId: 502n,
+                msgSeq: 78,
+                senderUid: 'u_B-xbHgFtPzMTjvfvZNVuqw',
+                senderUin: 1094950020,
+                sendNick: '1094950020',
+                elements: [],
+              },
+            ],
+          ],
+        ]),
+    },
+  } as unknown as AccountSession;
+  const result = await new MsgService(session).getReplyMedia('group', [10n, 11n], true);
+  expect(result).toHaveLength(1);
+  expect(result[0]).toMatchObject({
+    msgId: '10',
+    quotedSender: { name: '群名片原发言人', uid: '', seq: '77', msgId: '501' },
+  });
+});
+
+it('getC2cBefore 在本地无更早消息或两页缝隙间向补全层传递锚点 maxSendTime', async () => {
+  const listBefore = vi.fn(async () => []);
+  const listBySeqsInPartition = vi.fn(async () => [
+    { msgId: 99n, msgSeq: 10n, sendTime: 1700000500n, elements: [] },
+  ]);
+  const listForConversationRange = vi.fn(async () => [
+    {
+      supplementKey: 'c2c:u_peer:cseq:701:t:1700000200',
+      kind: 'c2c' as const,
+      convId: 'u_peer',
+      msgSeq: '0',
+      clientSeq: '701',
+      sendTime: 1700000200,
+      sourceForwardKind: 'c2c' as const,
+      sourceForwardMsgId: 'fwd_1',
+      sourceForwardConvId: 'u_other',
+      supplementedAt: 1700001000000,
+      sanitizationLevel: 'identity' as const,
+      senderUid: '',
+      senderUin: '',
+      sendNick: '好友',
+      sendMemberName: '',
+      msgType: 2,
+      record: { elements: [{ type: 'text' as const, data: { textContent: '更早 seqless' } }] },
+    },
+  ]);
+  const session = {
+    msgDbPath: '/synthetic/c2c-before-seqless.db',
+    uidMap: UidMap.from([{ uid: 'u_peer', sortNo: 9n, uin: 30001n }]),
+    c2cMsgs: { listBefore, listBySeqsInPartition },
+  } as unknown as AccountSession;
+  const service = new MsgService(
+    session,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {
+      hasSupplementsFor: () => true,
+      listForConversationRange,
+    } as never,
+  );
+
+  const rows = await service.getC2cBefore('u_peer', 10n, 20, { deferReplyMedia: true });
+  expect(listForConversationRange).toHaveBeenCalledWith(
+    'c2c',
+    'u_peer',
+    expect.objectContaining({
+      minSeq: 1n,
+      maxSeq: 9n,
+      minSendTime: 1,
+      maxSendTime: 1700000500,
+      descending: true,
+      limit: 20,
+    }),
+  );
+  expect(rows).toHaveLength(1);
+  expect(rows[0]?.forwardSupplement?.seqless).toBe(true);
+});

@@ -346,6 +346,11 @@
   color: var(--weq-fg-secondary);
 }
 
+.weq-field-history-body > p[role='alert']:not(:only-child) {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+
 .weq-field-history-body ol {
   margin: 0;
   padding: 0;

@@ -103,7 +103,7 @@ it('Remote 装扮复用已缓存成品，只在新版手机和策略允许时发
   });
   vi.stubGlobal('window', shell);
   const host = 'https://tianquan.gtimg.cn';
-  const proxy = (path: string) => `/_media/dress?src=${encodeURIComponent(host + path)}&theme=dark`;
+  const proxy = (path: string) => `/_media/dress?src=${encodeURIComponent(host + path)}`;
   const card = `${proxy('/card/item/123/new1.jpg')}&_weq_dress_direct=1`;
   const smallData = card.replace('_direct=1', '_direct=0') + '&ds=1';
   expect(remoteDressImageSource(card)).toBeNull();

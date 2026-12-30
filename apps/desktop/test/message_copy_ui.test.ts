@@ -414,7 +414,7 @@ describe('聊天内容复制交互', () => {
       expect(copied).not.toHaveBeenCalled();
       await act(async () => button('正文').click());
       await act(async () => button('结构化数据').click());
-      expect(currentSection()).toBe(button('消息元素'));
+      expect(currentSection()).toBe(button('卡片载荷'));
     } finally {
       f.close();
     }

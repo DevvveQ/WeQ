@@ -7,7 +7,7 @@ export function WorkspaceStartupLoading() {
       role="status"
       data-weq-startup-pending
       data-weq-startup-page
-      className="weq-home-shell h-screen overflow-hidden font-sans text-foreground"
+      className="weq-home-shell weq-initial-startup h-screen overflow-hidden font-sans text-foreground"
     >
       <WarmupSplash hint="正在加载会话界面" />
     </div>

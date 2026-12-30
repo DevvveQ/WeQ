@@ -101,7 +101,7 @@ try {
       await sender.locator('time').evaluate((node) => getComputedStyle(node).fontSize),
       '12px',
     );
-    await details.getByRole('radio', { name: '结构化数据' }).click();
+    await details.getByRole('tab', { name: '结构化数据' }).click();
     const preview = details.locator('pre');
     assert.match(await preview.textContent(), /\*\*hello\*\*/);
     assert.equal(await preview.evaluate((node) => getComputedStyle(node).fontSize), '12px');

@@ -19,20 +19,52 @@ const message: C2cMsg = {
 function fixture(uidMap: UidMap) {
   const history = vi.fn().mockResolvedValue([message]);
   const calendar = vi.fn().mockResolvedValue([message]);
-  const profile = vi.fn().mockResolvedValue({ nick: '本地公众号', uin: 10002n });
+  const profile = vi.fn().mockResolvedValue([{ uid: peerUid, nick: '本地公众号', uin: 10002n }]);
+  const recent = vi.fn().mockResolvedValue([
+    { chatType: 1, targetUid: 'u_friend' },
+    { chatType: 103, targetUid: peerUid, targetDisplayName: '目录名称', targetUin: 10001n },
+  ]);
   const session = {
     uidMap,
-    recentContacts: {
-      getRecentContact: vi.fn().mockResolvedValue([
-        { chatType: 1, targetUid: 'u_friend' },
-        { chatType: 103, targetUid: peerUid, targetDisplayName: '目录名称', targetUin: 10001n },
-      ]),
-    },
+    recentContacts: { getRecentContact: recent },
     c2cMsgs: { listHistory: history, calendarMessage: calendar },
-    profileInfo: { getProfile: profile },
+    profileInfo: { memberNamesByUids: profile },
   } as unknown as AccountSession;
-  return { service: new OfficialAccountService(session), history, calendar, profile };
+  return { service: new OfficialAccountService(session), history, calendar, profile, recent };
 }
+
+it('只读目录摘要，公众号资料按 UID 批量匹配，缺失字段沿用原值和顺序', async () => {
+  const f = fixture(UidMap.from([]));
+  f.recent.mockResolvedValue([
+    { chatType: 1, targetUid: 'u_friend' },
+    { chatType: 103, targetUid: 'u_a', targetUin: 101n, targetDisplayName: '甲', sendTime: 5n },
+    { chatType: 118, targetUid: 'u_service' },
+    { chatType: 103, targetUid: 'u_b', targetUin: 102n, targetDisplayName: '乙', sendTime: 4n },
+    { chatType: 103, targetUid: 'u_c', targetUin: 103n, targetDisplayName: '丙', sendTime: 3n },
+  ]);
+  f.profile.mockResolvedValue([
+    { uid: 'u_c', nick: '', uin: 9007199254740993n },
+    { uid: 'u_a', nick: '新甲', uin: 0n },
+  ]);
+  f.history.mockResolvedValue([]);
+  const rows = await f.service.listAccounts();
+  expect(f.recent).toHaveBeenCalledWith(undefined, undefined, { summaryOnly: true });
+  expect(f.profile.mock.calls).toEqual([[['u_a', 'u_b', 'u_c']]]);
+  expect(rows).toMatchObject([
+    { peerUid: 'u_a', displayName: '新甲', targetUin: '101', sendTime: 5n },
+    { peerUid: 'u_b', displayName: '乙', targetUin: '102', sendTime: 4n },
+    { peerUid: 'u_c', displayName: '丙', targetUin: '9007199254740993', sendTime: 3n },
+  ]);
+  expect(f.history).toHaveBeenCalledTimes(3);
+});
+
+it('最近会话没有公众号时跳过资料和消息查询', async () => {
+  const f = fixture(UidMap.from([]));
+  f.recent.mockResolvedValue([{ chatType: 2, targetUid: 'group' }]);
+  expect(await f.service.listAccounts()).toEqual([]);
+  expect(f.profile).not.toHaveBeenCalled();
+  expect(f.history).not.toHaveBeenCalled();
+});
 
 it.each([0n, 42n, 9007199254740993n])(
   '公众号摘要和详情使用已知 sortNo=%s，摘要及 ARK 内容保持完整',

@@ -380,7 +380,7 @@ export function ReverseTool({
       ) : (
         <div className="weq-wtools-rv-empty">
           <span>粘贴 protobuf / JCE 字节后点击「解析」，结果以 {`{tag: value}`} 形式展示。</span>
-          <span>bytes 字段可一键转文本、Base64，或按 protobuf / JCE 嵌套解析（混合嵌套）。</span>
+          <span>bytes 字段可转为文本、Base64，或按 protobuf / JCE 嵌套解析（混合嵌套）。</span>
         </div>
       )}
     </div>

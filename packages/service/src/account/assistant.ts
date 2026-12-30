@@ -2464,7 +2464,7 @@ export class AssistantService {
       ...(wantsReport
         ? [
             '【写报告 / 文档】（成体系长内容调 write_report，优先 kind="html"，内置 Tailwind + rp-* 离线渲染，写完回复概括一两句）',
-            '- **定位与灵魂**：rp-* 是调色板而非固定模板，按主题自由取舍并可叠 Tailwind 或 <style>；每份报告须穿插你的解读与点评（如 rp-callout），避免纯数据堆砌。',
+            '- **定位**：rp-* 是样式组件而非固定模板，按主题自由取舍并可叠 Tailwind 或 <style>；每份报告须穿插你的解读与点评（如 rp-callout），避免纯数据堆砌。',
             '- **皮肤（挂 body）**：rp-aurora/rose/emerald/ocean/sunset/grape/mono/paper/midnight/ink；纹理 rp-pat-dots/grid/rays；可覆写 --rp-accent。',
             '- **开篇**：rp-hero(rp-eyebrow/h1/p) | rp-masthead | rp-cover | rp-band。',
             '- **积木**：rp-page | rp-grid rp-grid-2/-3/-4 + rp-stat(-label/-value/-sub) | rp-section/-title | rp-card | rp-rank>-item(-name+-bar>span[--rp-pct]+-val) | rp-table(rp-num) | rp-badge(-up/-down/-info/-warn) | rp-quote(cite) | rp-callout | rp-divider | rp-footer | rp-timeline>rp-tl-item(rp-tl-time) | rp-chips>rp-chip | rp-ava(--c) | rp-cloud>rp-cloud-word(--rp-w:0~1)。',

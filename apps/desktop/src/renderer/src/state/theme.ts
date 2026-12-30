@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { changePreference, preferenceValue, PREFERENCES_CHANGED } from '../lib/clientPreferences';
 import { accentColors, normalizeHex } from '../../../shared/theme_colors';
+import { useStartupProgress } from './startupProgress';
 import '../styles/component-appearance.css';
 import '../styles/qqnt-appearance.css';
 import '../styles/retro-appearance.css';
@@ -74,6 +75,10 @@ type ThemeState = {
 
 function isThemePreference(value: string | null): value is ThemePreference {
   return value === 'system' || value === 'light' || value === 'dark';
+}
+
+function isThemeResolved(value: string | undefined): value is ThemeResolved {
+  return value === 'light' || value === 'dark';
 }
 
 function isThemeBackground(value: string | null): value is ThemeBackground {
@@ -156,9 +161,18 @@ function readComponentStyle(): ThemeComponentStyle {
 
 function resolvePreference(preference: ThemePreference): ThemeResolved {
   if (preference === 'system') {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return 'light';
     return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   }
   return preference;
+}
+
+function readInitialResolved(): ThemeResolved {
+  if (typeof document !== 'undefined') {
+    const domTheme = document.documentElement?.dataset?.theme;
+    if (isThemeResolved(domTheme)) return domTheme;
+  }
+  return resolvePreference(readPreference());
 }
 
 function applyTheme({
@@ -173,7 +187,7 @@ function applyTheme({
   background: ThemeBackground;
   componentStyle: ThemeComponentStyle;
   density: ThemeDensity;
-}) {
+}): ThemeResolved {
   const resolved = resolvePreference(preference);
   const appliedAccent = normalizeHex(nativeThemeAccent()) ?? accent;
   const colors = accentColors(appliedAccent, resolved);
@@ -214,7 +228,7 @@ function applyTheme({
   // Safe when no such window is open; the bridge may be absent in non-electron
   // contexts (tests), hence the optional chaining.
   try {
-    window.weq?.setWindowTheme?.(resolved);
+    window.weq?.setWindowTheme?.(resolved, componentStyle);
     window.weq?.channel?.setTheme?.(preference);
     window.weq?.qzone?.setTheme?.(preference);
     // The 每日推文 ARK 封面 / 跳转页 render in the main process (no localStorage),
@@ -227,6 +241,7 @@ function applyTheme({
     remoteShell.weqRemoteLinks?.themeMode?.(resolved);
     remoteShell.webkit?.messageHandlers?.weqShell?.postMessage({ themeMode: resolved });
   } catch {}
+  return resolved;
 }
 
 function persist(key: string, value: string) {
@@ -248,6 +263,7 @@ const rippleMaxMs = 700;
 /** 最近一次指针落点，作为扩散圆心；键盘触发等场景回落到视口中心。 */
 let lastPointer: { x: number; y: number } | null = null;
 let pointerTracked = false;
+let pointerCleanup: (() => void) | null = null;
 /** 递增序号：连续快切时只让最后一次的收尾清掉 ripple class。 */
 let rippleSeq = 0;
 let preferenceRevision = 0;
@@ -255,13 +271,13 @@ let preferenceRevision = 0;
 function ensurePointerTracking() {
   if (pointerTracked) return;
   pointerTracked = true;
-  window.addEventListener(
-    'pointerdown',
-    (event) => {
-      lastPointer = { x: event.clientX, y: event.clientY };
-    },
-    { capture: true, passive: true },
-  );
+  const onPointerDown = (event: PointerEvent) => {
+    lastPointer = { x: event.clientX, y: event.clientY };
+  };
+  window.addEventListener('pointerdown', onPointerDown, { capture: true, passive: true });
+  pointerCleanup = () => {
+    window.removeEventListener('pointerdown', onPointerDown, { capture: true });
+  };
 }
 
 function canRunThemeRipple(): boolean {
@@ -313,7 +329,8 @@ function runThemeRipple(commit: () => void) {
 
 export const useThemeStore = create<ThemeState>((set, get) => ({
   ...DEFAULT_THEME_SETTINGS,
-  resolved: 'light',
+  preference: readPreference(),
+  resolved: readInitialResolved(),
   initialized: false,
   nativeAccentSettings: false,
   setPreference: (preference) => {
@@ -322,11 +339,11 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
     const commit = () => {
       if (revision !== preferenceRevision) return;
       const { accent, background, componentStyle, density } = get();
-      applyTheme({ preference, accent, background, componentStyle, density });
+      const nextResolved = applyTheme({ preference, accent, background, componentStyle, density });
       persist(storageKeys.preference, preference);
       set({
         preference,
-        resolved: resolvePreference(preference),
+        resolved: nextResolved,
         initialized: true,
       });
       void changePreference('preference', preference);
@@ -341,36 +358,35 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
   setAccent: (input) => {
     const accent = normalizeHex(input) ?? '';
     const { preference, background, componentStyle, density } = get();
-    applyTheme({ preference, accent, background, componentStyle, density });
+    const resolved = applyTheme({ preference, accent, background, componentStyle, density });
     persist(storageKeys.accent, accent);
-    set({ accent, initialized: true });
+    set({ accent, resolved, initialized: true });
     void changePreference('accent', accent);
   },
   setBackground: (background) => {
     const { preference, accent, componentStyle, density } = get();
-    applyTheme({ preference, accent, background, componentStyle, density });
+    const resolved = applyTheme({ preference, accent, background, componentStyle, density });
     persist(storageKeys.background, background);
-    set({ background, initialized: true });
+    set({ background, resolved, initialized: true });
     void changePreference('background', background);
   },
   setComponentStyle: (componentStyle) => {
     const { preference, accent, background, density } = get();
-    applyTheme({ preference, accent, background, componentStyle, density });
+    const resolved = applyTheme({ preference, accent, background, componentStyle, density });
     persist(storageKeys.componentStyle, componentStyle);
-    set({ componentStyle, initialized: true });
+    set({ componentStyle, resolved, initialized: true });
     void changePreference('componentStyle', componentStyle);
   },
   setDensity: (density) => {
     const { preference, accent, background, componentStyle } = get();
-    applyTheme({ preference, accent, background, componentStyle, density });
+    const resolved = applyTheme({ preference, accent, background, componentStyle, density });
     persist(storageKeys.density, density);
-    set({ density, initialized: true });
+    set({ density, resolved, initialized: true });
     void changePreference('density', density);
   },
   syncResolved: () => {
     const { preference, accent, background, componentStyle, density } = get();
-    const resolved = resolvePreference(preference);
-    applyTheme({ preference, accent, background, componentStyle, density });
+    const resolved = applyTheme({ preference, accent, background, componentStyle, density });
     set({ resolved });
   },
   hydrate: () => {
@@ -401,7 +417,12 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
         nativeAccentSettings: nativeThemeAccent() !== undefined,
       });
     };
-    if (prev.initialized && prev.resolved !== resolved && canRunThemeRipple()) {
+    if (
+      prev.initialized &&
+      prev.resolved !== resolved &&
+      !useStartupProgress.getState().active &&
+      canRunThemeRipple()
+    ) {
       runThemeRipple(commit);
       return;
     }
@@ -409,14 +430,35 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
   },
 }));
 
+let preferencesCleanup: (() => void) | null = null;
+let remoteAccentCleanup: (() => void) | null = null;
 let systemCleanup: (() => void) | null = null;
 let hydrated = false;
 
 function setupSystemListener(onChange: () => void) {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return () => {};
+  }
   const media = window.matchMedia('(prefers-color-scheme: dark)');
+  if (typeof media?.addEventListener !== 'function') {
+    return () => {};
+  }
   const handler = () => onChange();
   media.addEventListener('change', handler);
   return () => media.removeEventListener('change', handler);
+}
+
+export function disposeThemeListeners() {
+  pointerCleanup?.();
+  pointerCleanup = null;
+  pointerTracked = false;
+  preferencesCleanup?.();
+  preferencesCleanup = null;
+  remoteAccentCleanup?.();
+  remoteAccentCleanup = null;
+  systemCleanup?.();
+  systemCleanup = null;
+  hydrated = false;
 }
 
 export function ensureThemeInitialized() {
@@ -427,8 +469,14 @@ export function ensureThemeInitialized() {
 
   const store = useThemeStore.getState();
   store.hydrate();
-  window.addEventListener(PREFERENCES_CHANGED, () => useThemeStore.getState().hydrate());
-  window.addEventListener('weq-remote-theme-accent', () => useThemeStore.getState().syncResolved());
+
+  const onPreferencesChanged = () => useThemeStore.getState().hydrate();
+  window.addEventListener(PREFERENCES_CHANGED, onPreferencesChanged);
+  preferencesCleanup = () => window.removeEventListener(PREFERENCES_CHANGED, onPreferencesChanged);
+
+  const onRemoteAccent = () => useThemeStore.getState().syncResolved();
+  window.addEventListener('weq-remote-theme-accent', onRemoteAccent);
+  remoteAccentCleanup = () => window.removeEventListener('weq-remote-theme-accent', onRemoteAccent);
 
   if (systemCleanup) {
     systemCleanup();
@@ -439,5 +487,15 @@ export function ensureThemeInitialized() {
     const current = useThemeStore.getState();
     if (current.preference !== 'system') return;
     current.syncResolved();
+  });
+}
+
+if (import.meta.hot) {
+  if (import.meta.hot.data?.wasHydrated) {
+    ensureThemeInitialized();
+  }
+  import.meta.hot.dispose((data) => {
+    data.wasHydrated = hydrated;
+    disposeThemeListeners();
   });
 }

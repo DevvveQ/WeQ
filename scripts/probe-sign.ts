@@ -1,7 +1,7 @@
 /**
  * 探测「QQ 自己给哪些命令签名」——**只连 pipe，不注入**。
  *
- * 前提：QQ 已被 SnowLuma/nnphook 的 hook 注入并上线。本脚本不负责注入，只做两件事：
+ * 前提：QQ 已被 SnowLuma/nnphook 的 hook 注入并上线。本脚本不负责注入，执行两步：
  *
  *   1. 通过 hook 的 control pipe 发 `sendRequest`，让 **QQ 本体**组帧发出。
  *      签名不签由 QQ 决定，我们不干预 —— 这正是要测的东西。

@@ -112,7 +112,7 @@ class SystemAuthService {
     if (process.platform === 'win32') {
       try {
         const result = requirePlatform().native.ntHelper.verifyWindowsHello(
-          reason || '请验证您的身份以解锁 WeQ',
+          reason || '请验证身份以解锁 WeQ',
           null,
         );
         if (result.success) {
@@ -142,7 +142,7 @@ class SystemAuthService {
     }
 
     try {
-      await systemPreferences.promptTouchID(reason || '请验证您的身份');
+      await systemPreferences.promptTouchID(reason || '请验证身份');
       return { success: true, method: 'touch-id' };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

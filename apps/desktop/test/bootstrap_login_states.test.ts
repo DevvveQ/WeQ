@@ -170,3 +170,56 @@ it('从账号卡片打开环境诊断，只诊断点击的账号并保留上方�
   act(() => document.querySelector<HTMLButtonElement>('[aria-label="关闭环境诊断"]')!.click());
   expect(document.querySelector('.weq-stats')).toBeNull();
 });
+
+it('选号页同步已打开窗口状态并在收到变更通知后刷新', async () => {
+  let listener: (() => void) | undefined;
+  const list = vi
+    .fn()
+    .mockResolvedValueOnce([
+      {
+        configId: 'synthetic',
+        uin: '10001',
+        running: true,
+        openInApp: true,
+        openUinInApp: true,
+      },
+    ])
+    .mockResolvedValueOnce([
+      {
+        configId: 'synthetic',
+        uin: '10001',
+        running: false,
+        openInApp: false,
+        openUinInApp: false,
+      },
+    ]);
+  vi.stubGlobal('weq', {
+    accountInstances: {
+      list,
+      open: vi.fn(),
+      focus: vi.fn(),
+      onChanged: (cb: () => void) => {
+        listener = cb;
+        return () => {
+          listener = undefined;
+        };
+      },
+      newWindow: vi.fn(),
+    },
+  });
+  api.mode = 'stale';
+  useViewState.getState().enterSelect('existing');
+  await act(async () => {
+    render();
+    await Promise.resolve();
+  });
+  expect(host.querySelector('.weq-account-open-tag')?.textContent).toBe('已打开');
+  expect(host.querySelector('.weq-open-primary')?.textContent).toContain('切换到该窗口');
+
+  await act(async () => {
+    listener?.();
+    await Promise.resolve();
+  });
+  expect(host.querySelector('.weq-account-open-tag')).toBeNull();
+  expect(host.querySelector('.weq-open-primary')?.textContent).toContain('打开账号');
+});

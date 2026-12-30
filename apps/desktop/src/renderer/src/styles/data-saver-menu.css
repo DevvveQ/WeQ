@@ -57,6 +57,16 @@
   padding: 12px 16px;
   border-bottom: 1px solid var(--weq-border-subtle);
 }
+:is(html[data-weq-layout='single'], html[data-weq-input='touch'])
+  .weq-data-saver-panel
+  > header
+  > .weq-set-iconbtn {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  margin: -8px -8px -8px 0;
+}
 .weq-data-saver-panel h2 {
   display: flex;
   align-items: center;

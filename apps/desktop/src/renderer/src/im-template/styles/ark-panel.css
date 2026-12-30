@@ -25,8 +25,13 @@
   max-height: min(
     520px,
     max(
-      236px,
-      calc(100dvh - var(--chat-header-height, 40px) - var(--composer-height, 190px) - 56px)
+      200px,
+      calc(
+        var(--weq-mobile-viewport-height, 100dvh) -
+        var(--chat-header-height, 40px) -
+        var(--composer-height, 190px) -
+        56px
+      )
     )
   );
   grid-template-rows: auto minmax(0, 1fr) auto auto;
@@ -71,11 +76,23 @@
   color: var(--media-danger, #f0483e);
 }
 
-/* 位置卡片面板在窄屏（手机端也能从位置菜单进入）跟红包面板同一套收边：
- * 面板宽度撑满输入区两侧，别为 540px 的桌面宽度留出横向溢出。 */
-:where(html[data-weq-layout='single']) .ark-panel.location-card-panel {
+/* 所有 Ark 卡片面板（发送位置 / 推荐好友 / 图文卡片）在单栏下统一收窄左右边距，
+ * 并按可视视口限高，避免弹起软键盘时顶出聊天头。 */
+:where(html[data-weq-layout='single']) .ark-panel {
   left: 8px;
   width: calc(100% - 16px);
+  max-height: min(
+    520px,
+    max(
+      200px,
+      calc(
+        var(--weq-mobile-viewport-height, 100dvh) -
+        var(--chat-header-height, 56px) -
+        var(--composer-height, 104px) -
+        16px
+      )
+    )
+  );
 }
 
 /* 不带 tab 的面板（位置卡片，见 locationCardPanel.tsx）用一行标题代替 tab 条：
@@ -866,7 +883,18 @@ html[data-theme='dark'] .tuwen-domain-warning {
 
 .ark-map-tiles {
   position: absolute;
-  inset: 0;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.ark-map-tiles.is-underlay {
+  z-index: 1;
 }
 
 .ark-map-tile {
@@ -875,6 +903,12 @@ html[data-theme='dark'] .tuwen-domain-warning {
   height: 256px;
   max-width: none;
   pointer-events: none;
+}
+
+/* 非 1:1 缩放时微扩 0.5px 消除相邻栅格瓦片间的亚像素拼缝，整数级保持 256px 原生锐度。 */
+.ark-map-tiles.is-scaled .ark-map-tile {
+  width: 256.5px;
+  height: 256.5px;
 }
 
 /* 深色：高德没有暗色栅格瓦片，用滤镜把亮色底图翻成暗色（这是通用做法）。 */
@@ -951,6 +985,11 @@ html[data-theme='dark'] .ark-map {
 .ark-map-zoom button:disabled {
   cursor: not-allowed;
   opacity: 0.45;
+}
+
+html[data-weq-input='touch'] .ark-map-zoom button {
+  width: 34px;
+  height: 34px;
 }
 
 .ark-map-credit {
@@ -1120,7 +1159,11 @@ html[data-theme='dark'] .ark-contact-list {
 }
 
 :where(html[data-weq-layout='single']) .chat-pane.has-composer-element-mode {
-  --mobile-element-mode-height: clamp(240px, 46dvh, 380px);
+  --mobile-element-mode-height: clamp(
+    200px,
+    calc(var(--weq-mobile-viewport-height, 100dvh) * 0.46),
+    380px
+  );
   --composer-height: calc(
     var(--mobile-element-mode-height) +
     62px +

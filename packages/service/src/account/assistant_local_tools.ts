@@ -51,7 +51,7 @@ export const ANALYZE_ATTACHED_IMAGE_SPEC: AssistantToolSpec = {
  *
  * 模型通过它们把「计划」和「读到/确认的关键事实」写进本轮工作区（不落最终答复、
  * 不落会话历史），服务端每轮把最新状态注入模型上下文——解决长任务里模型做完一步
- * 就忘掉早期材料的痛点（借鉴 WeFlow agentInvestigationPlan + research checkpoints）。
+ * 就忘掉早期材料的问题（借鉴 WeFlow agentInvestigationPlan + research checkpoints）。
  * 只 push 一个简短结果消息回灌模型，不 emit tool_call/tool_result 过程步骤
  * （前端由专用 plan / notes step 渲染成面板，不占聊天过程的视觉重量）。
  */

@@ -12,7 +12,7 @@
  *   回落父类全量读取（O_NOFOLLOW 安全路径）。
  * - 全量读取前后各 stat 一次，不一致（读取撞上外部写入）则本次不入缓存，
  *   避免缓存到半新半旧的组合。
- * - 入缓存的记录深冻结：bot 全链路（runtime / webui / boot）对 getPersona 结果只读，
+ * - 入缓存的记录深冻结：bot 各环节（runtime / webui / boot）对 getPersona 结果只读，
  *   冻结把「未来代码原地改写共享缓存」从静默污染变成显式 TypeError。未入缓存的
  *   回落返回值保持父类语义（新鲜可变对象），调用方对两者都应当只读。
  * - listPersonas 不缓存：仍返回新鲜可变对象（boot 的 refClips 路径回填依赖可写）。

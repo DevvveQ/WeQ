@@ -301,6 +301,13 @@ import {
 } from '../lib/messageSender';
 import { isLocalOutgoingMessage } from '../lib/messageSelection';
 import { messageBatchBlockReason } from '../lib/messageBatchAction';
+import {
+  FORWARD_SUPPLEMENT_CHANGED_EVENT,
+  forwardSupplementRemoveParams,
+  isForwardSupplementSenderProtected,
+  notifyForwardSupplementChanged,
+  type ForwardSupplementChangedDetail,
+} from '../lib/forwardSupplementUi';
 import { deletionIdentity, shareDeletionIds } from '../lib/messageDeletion';
 import type { LoadSelectionMessages } from '../lib/messageSelection';
 import {
@@ -2567,7 +2574,7 @@ function MainWorkspace(): ReactElement {
   const handleDeleteMessage = useCallback(
     async (message: Message, conversation: Conversation, hidden = false) => {
       const pushToast = sourceToastPush(messageNotificationSource(conversation, message));
-      if (messageBatchBlockReason(message, 'delete')) return;
+      if (message.forwardSupplement || messageBatchBlockReason(message, 'delete')) return;
       if (isLocalOutgoingMessage(message)) {
         dismissFailedOutgoing(message, conversation.id);
         return;
@@ -2616,6 +2623,82 @@ function MainWorkspace(): ReactElement {
       selectionRef,
     ],
   );
+
+  // 合并转发手动补全仅存放在 WeQ 独立补全层：移除时调用 forwardSupplement.remove 并刷新当前会话投影，零修改 QQ 原库。
+  const handleRemoveForwardSupplement = useCallback(
+    async (message: Message, conversation: Conversation) => {
+      const params = forwardSupplementRemoveParams(message, conversation);
+      if (!params) return;
+      const scope = messageScopeRef.current;
+      const binding = messageBindingRef.current;
+      if (!scope || !binding) throw new Error('账号或数据源尚未就绪');
+      const pushToast = sourceToastPush(messageNotificationSource(conversation, message));
+      try {
+        await client.forwardSupplement.remove.mutate({
+          ...params,
+          ...binding,
+        });
+        conversationWindows.markDirty(conversationWindowKey(scope, params.kind, params.convId));
+        if (messageScopeRef.current === scope && selectionRef.current?.id === conversation.id) {
+          setLoaded((current) =>
+            current.filter((row) => row.forwardSupplement?.supplementKey !== params.supplementKey),
+          );
+        }
+        void utils.forwardSupplement.list.invalidate();
+        void utils.account.listLatest.invalidate();
+        void utils.account.listFrom.invalidate();
+        void utils.account.listBefore.invalidate();
+        void utils.account.listAfter.invalidate();
+        notifyForwardSupplementChanged({
+          kind: params.kind,
+          convId: params.convId,
+          sourceForwardMsgId: message.forwardSupplement?.sourceForwardMsgId,
+        });
+        void refreshWindow();
+      } catch (e) {
+        console.error('[MainView] Failed to remove forward supplement:', e);
+        pushToast({
+          tone: 'error',
+          title: '移除合并转发补全失败',
+          detail: e instanceof Error ? e.message : String(e),
+        });
+      }
+    },
+    [
+      conversationWindows,
+      messageBindingRef,
+      messageScopeRef,
+      refreshWindow,
+      selectionRef,
+      setLoaded,
+      sourceToastPush,
+      utils,
+    ],
+  );
+
+  useEffect(() => {
+    const onSupplementChanged = (event: Event) => {
+      const detail = (event as CustomEvent<ForwardSupplementChangedDetail | undefined>).detail;
+      const scope = messageScopeRef.current;
+      if (!scope) return;
+      if (detail?.kind && detail?.convId) {
+        conversationWindows.markDirty(conversationWindowKey(scope, detail.kind, detail.convId));
+      } else {
+        conversationWindows.markDirty();
+      }
+      const sel = selectionRef.current;
+      if (
+        sel &&
+        (!detail?.convId ||
+          (sel.id === detail.convId &&
+            (!detail.kind || (sel.kind === 'group' ? 'group' : 'c2c') === detail.kind)))
+      ) {
+        void refreshWindow();
+      }
+    };
+    window.addEventListener(FORWARD_SUPPLEMENT_CHANGED_EVENT, onSupplementChanged);
+    return () => window.removeEventListener(FORWARD_SUPPLEMENT_CHANGED_EVENT, onSupplementChanged);
+  }, [conversationWindows, messageScopeRef, refreshWindow, selectionRef]);
 
   const handleOpenGroupAlbums = useCallback(
     (conversation: Extract<Conversation, { type: 'group' }>) => {
@@ -4357,11 +4440,7 @@ function MainWorkspace(): ReactElement {
               }
             }
           }
-          segs = snapshot.flatMap((raw, index) => {
-            const element = renderElements[index];
-            const seg = codecElementToSeg(raw, element);
-            return seg ? [seg] : [];
-          });
+          segs = codecElementsToSegs(snapshot, renderElements);
         } else if (msgId && !isLocalOutgoingMessage(message)) {
           try {
             const raw = await client.account.getRawElements.query({ msgId });
@@ -4707,8 +4786,8 @@ function MainWorkspace(): ReactElement {
             tone: 'warning',
             message: '聊天记录卡片可能未被服务端接收',
             detail:
-              '承载卡片的那步回了成功但没分配消息序号 —— 内容已上传，但收端很可能看不到这张卡。' +
-              '请让对方确认；若没有，重发一次。',
+              '内容已上传，但服务端未分配消息序号，对方可能看不到这张卡片。' +
+              '请与对方确认，如未收到请重发。',
           });
         }
         return { seq: cardKeys.seq };
@@ -5997,7 +6076,7 @@ function MainWorkspace(): ReactElement {
     const groupCode = selectedUid;
     const referencedUids = [
       user.uid ?? '',
-      ...loaded.map((m) => m.senderUid),
+      ...loaded.map((m) => (isForwardSupplementSenderProtected(m) ? '' : m.senderUid)),
       // Gray-tip payloads reference members by uid inside their element bodies
       // (poke/invite XML, mute info) — resolve those too, not just senders.
       ...loaded.flatMap((m) => extractGrayTipUids(m.elements)),
@@ -10639,7 +10718,7 @@ function MainWorkspace(): ReactElement {
         pushToast({
           tone: 'warning',
           message: '这条消息可能未被服务端接收',
-          detail: '服务端回了成功但没有分配消息序号，这通常意味着它静默丢弃了这条。请让对方确认。',
+          detail: '服务端未分配消息序号，这条消息可能未被送达，请与对方确认。',
         });
       throw new Error('服务端未分配消息序号，未确认发送成功');
     }
@@ -11687,8 +11766,8 @@ function MainWorkspace(): ReactElement {
             tone: 'warning',
             message: `${payload.kind === 'qq' ? '推荐好友卡片' : '推荐群卡片'}可能未被服务端接收`,
             detail:
-              '服务端回了成功但没有分配消息序号，这通常意味着它静默丢弃了这条。' +
-              '请让对方确认是否收到；若没有，换一种内容重发。',
+              '服务端未分配消息序号，卡片可能未被送达。' +
+              '请与对方确认，如未收到请调整内容后重发。',
           });
           return;
         }
@@ -11814,8 +11893,8 @@ function MainWorkspace(): ReactElement {
           tone: 'warning',
           message: '卡片可能未被服务端接收',
           detail:
-            '服务端回了成功但没有分配消息序号，这通常意味着它静默丢弃了这条（常见于签名 / 内容不合规）。' +
-            '请让对方确认是否收到；若没有，换一种内容重发。',
+            '服务端未分配消息序号，卡片可能已被拦截（常见于签名或内容不合规）。' +
+            '请与对方确认，如未收到请调整内容后重发。',
         });
         return 'unconfirmed';
       }
@@ -13757,15 +13836,68 @@ function MainWorkspace(): ReactElement {
           }));
           useWorkspaceMenu.getState().focusTask(target.id);
         } else if (target.kind === 'conversation') {
-          jumpToConvSeq(
-            target.conversationKind === 'group' ? 'group' : 'c2c',
-            target.conv,
-            target.seq,
-            false,
-            undefined,
-            target.msgId,
-            { notification: true },
-          );
+          const kind = target.conversationKind === 'group' ? 'group' : 'c2c';
+          if (
+            target.conv &&
+            target.conversationKind !== 'dataline' &&
+            !conversations.some((row) => row.id === target.conv) &&
+            !hiddenConversationsById.has(target.conv) &&
+            !deletedConversationsById.has(target.conv) &&
+            !temporaryConversations[target.conv] &&
+            ![
+              ...(conversationViewsRef.current?.official ?? []),
+              ...(conversationViewsRef.current?.service ?? []),
+            ].some(
+              (row) =>
+                row.id === target.conv ||
+                (row.type === 'direct' && row.otherUser.id === target.conv),
+            )
+          ) {
+            const profile = kind === 'c2c' ? profileByUid.get(target.conv) : undefined;
+            const displayName =
+              kind === 'group'
+                ? groupNameByCode.get(target.conv) || target.conv
+                : profile?.remark || profile?.nick || target.conv;
+            const fallbackConversation: Conversation =
+              kind === 'group'
+                ? sharedGroupConversation({
+                    code: target.conv,
+                    name: displayName,
+                    avatar: avatarFromGroupCode(target.conv) ?? '',
+                  })
+                : {
+                    id: target.conv,
+                    type: 'direct',
+                    directoryKind: 'qq',
+                    chatType: 'c2c',
+                    otherUser: {
+                      id: target.conv,
+                      uid: target.conv,
+                      username: displayName,
+                      displayName,
+                      identityLabel: 'UID',
+                      identityValue: target.conv,
+                      avatarUrl: null,
+                    },
+                    group: null,
+                    members: [],
+                    updatedAt: '',
+                    preference: fallbackPreference,
+                    unreadCount: 0,
+                    lastMessage: null,
+                  };
+            setTemporaryConversations((current) =>
+              current[target.conv]
+                ? current
+                : {
+                    ...current,
+                    [target.conv]: { conversation: fallbackConversation, appearedAt: Date.now() },
+                  },
+            );
+          }
+          jumpToConvSeq(kind, target.conv, target.seq, false, undefined, target.msgId, {
+            notification: true,
+          });
         } else if (target.kind === 'flash-share') {
           if (shell.view === 'settings' || shell.view === 'dressup') backShellPage();
           setTaskFlashShare({ ...target, scope: messageScope });
@@ -15035,6 +15167,7 @@ function MainWorkspace(): ReactElement {
                                 }
                                 onDeleteMessage={qqReadOnly ? undefined : handleDeleteMessage}
                                 onDismissUnsentMessage={dismissUnsentOutgoing}
+                                onRemoveForwardSupplement={handleRemoveForwardSupplement}
                                 onOpenGroupAlbums={handleOpenGroupAlbums}
                                 onOpenGroupFiles={handleOpenGroupFiles}
                                 onOpenGroupAnnouncements={handleOpenGroupAnnouncements}

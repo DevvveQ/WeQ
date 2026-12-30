@@ -66,10 +66,104 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
     expect(check(flash)).toBeNull();
     expect(check('[戳一戳]请使用最新版手机QQ体验新功能')).toBeNull();
     expect(check('请求添加你为好友')).toBeNull();
+    expect(check('我们已成功添加为好友，现在可以开始聊天啦～', 2, 10)).toBeNull();
+    expect(check('我们已成功添加为好友，现在可以开始聊天啦～', 2, 0)).toBeNull();
+    expect(check('[位置共享]请在新版手机QQ查看。', 20, 12775)).toBeNull();
+    expect(check('发送了一条泡泡消息，请在最新版本手机QQ查看。', 21, 2250)).toBeNull();
+    expect(check('请查看群内的班级作业 (系统发送的提醒，无需回复)', 22, 3300)).toBeNull();
     expect(check('自定义验证', 1, 1)).toBeNull();
+    // 普通聊天碰巧走到 clientSeq=10 不应误杀
+    expect(check('这个可以无限用', 9152, 10)).toBe('desktop');
     expect(check('你好', 1, 42)).toBe('desktop');
     expect(check('你好', 42, 1)).toBe('desktop');
     expect(check('提示内容是' + flash)).toBe('desktop');
+    // 重加好友验证上下文显式撤回桌面推断
+    const verifyBody = fieldLen(40800, [
+      ...fieldVarint(45002, 1),
+      ...fieldLen(45101, [...Buffer.from('自定义重加验证')]),
+    ]);
+    expect(
+      analyzeOfflineClientCluster(
+        'c2c_msg_table',
+        {
+          '40003': '51',
+          '40005': 1n,
+          '40011': 2,
+          '40012': 1,
+          '40013': 0,
+          '40800': { data: hex(Uint8Array.from(verifyBody)) },
+          '40801': desktop,
+        },
+        { friendVerifyContext: true },
+      ).hint,
+    ).toBeNull();
+  });
+
+  it('实时私聊区分 3233/3130 系统代发、NT 桌面 1,9,37 与经典 PCQQ 1,37,9', () => {
+    const elems1379 = [
+      { text: { str: '普通文本' } },
+      { generalFlags: { font: { fontId2: 0 } } },
+      { bubble: {} },
+    ];
+    const elems1937 = [
+      { text: { str: '普通文本' } },
+      { bubble: {} },
+      { generalFlags: { font: { fontId2: 0 } } },
+    ];
+    // 3233 / 3130 系统通道一律不推端簇，但保留 elemTags 排障
+    expect(
+      inferLiveClientClusterFromElems('c2c', elems1379, { seq: 51, clientSeq: 1, fromAppId: 3233 }),
+    ).toEqual({ cluster: null, elemTags: [1, 37, 9], basis: null });
+    expect(
+      inferLiveClientClusterFromElems('c2c', elems1937, {
+        seq: 10,
+        clientSeq: 20,
+        fromAppId: 3130,
+      }),
+    ).toEqual({ cluster: null, elemTags: [1, 9, 37], basis: null });
+    // NT 桌面（fromAppId=1001）要求 bubble 不在 generalFlags 之后，拒绝 1,37,9，放行 1,9,37 与 1,45,9,37
+    expect(
+      inferLiveClientClusterFromElems('c2c', elems1379, {
+        seq: 20,
+        clientSeq: 30,
+        fromAppId: 1001,
+      }),
+    ).toMatchObject({ cluster: null, elemTags: [1, 37, 9] });
+    expect(
+      inferLiveClientClusterFromElems('c2c', elems1937, {
+        seq: 20,
+        clientSeq: 30,
+        fromAppId: 1001,
+      }),
+    ).toMatchObject({ cluster: 'desktop', elemTags: [1, 9, 37] });
+    expect(
+      inferLiveClientClusterFromElems(
+        'c2c',
+        [
+          { text: { str: '回复' } },
+          { replyElement: {} },
+          { bubble: {} },
+          { generalFlags: { font: { fontId2: 0 } } },
+        ],
+        { seq: 21, clientSeq: 31, fromAppId: 1001 },
+      ),
+    ).toMatchObject({ cluster: 'desktop', elemTags: [1, 45, 9, 37] });
+    // 经典 PCQQ（fromAppId=1）实测私聊会发 1,37,9，保留 desktop 以支撑相邻图片 sequenceHint
+    expect(
+      inferLiveClientClusterFromElems('c2c', elems1379, {
+        seq: 10594,
+        clientSeq: 21882,
+        fromAppId: 1,
+      }),
+    ).toMatchObject({ cluster: 'desktop', elemTags: [1, 37, 9] });
+    // 其他非 1001/1 业务 fromAppId 不参与私聊桌面端簇推断
+    expect(
+      inferLiveClientClusterFromElems('c2c', elems1937, {
+        seq: 20,
+        clientSeq: 30,
+        fromAppId: 3214,
+      }),
+    ).toMatchObject({ cluster: null, elemTags: [1, 9, 37] });
   });
 
   it('私聊 2/1 纯文本覆盖收到与本人发出（40013=0/1/2），排除转发/灰条与非文本', () => {
@@ -349,6 +443,7 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
     ];
     expect(inferLiveClientClusterFromElems('c2c', androidText)).toEqual({
       cluster: 'android-main',
+      rule: 'gf-41-55',
       elemTags: [37, 9, 1],
       basis: 'generalFlags.19 含 41, 55',
     });
@@ -360,6 +455,7 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
     ];
     expect(inferLiveClientClusterFromElems('c2c', androidCommonElem)).toMatchObject({
       cluster: 'android-main',
+      rule: 'gf-41-55',
       elemTags: [37, 9, 53],
     });
 
@@ -370,6 +466,7 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
     ];
     expect(inferLiveClientClusterFromElems('c2c', iosText)).toMatchObject({
       cluster: 'ios-ipad',
+      rule: 'c2c-gf-16-96',
       elemTags: [37, 9, 1],
     });
 
@@ -380,6 +477,7 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
     ];
     expect(inferLiveClientClusterFromElems('c2c', desktopText)).toMatchObject({
       cluster: 'desktop',
+      rule: 'c2c-elem-order-desktop',
       elemTags: [1, 9, 37],
     });
     const desktopReply = [
@@ -519,6 +617,7 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
     ];
     expect(inferLiveClientClusterFromElems('c2c', liveIosPic)).toMatchObject({
       cluster: 'ios-ipad',
+      rule: 'c2c-pic-md5',
       elemTags: [53, 9, 37],
     });
     const liveDesktopPic = [
@@ -531,6 +630,33 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
       elemTags: [53, 9, 37],
       basis: null,
     });
+    const matchedGroup = analyzeOfflineClientClusterFromBlob(
+      'group',
+      wrap40801([
+        ...fieldVarint(41511, 0),
+        ...fieldVarint(41512, 0),
+        ...fieldVarint(41521, 0),
+        ...fieldVarint(41532, 0),
+      ]),
+      2,
+      1,
+      0,
+    );
+    expect(matchedGroup.hint?.kind).toBe('android-main');
+    expect(matchedGroup.diagnostic.presentTags).toEqual([41511, 41512, 41521, 41532]);
+    expect(matchedGroup.diagnostic.missingTags).toEqual([41528, 41531]);
+    const matchedC2c = analyzeOfflineClientClusterFromBlob(
+      'c2c',
+      wrap40801([...fieldVarint(41511, 0), ...fieldVarint(41512, 0)]),
+      2,
+      1,
+      0,
+    );
+    expect(matchedC2c.hint?.kind).toBe('ios-ipad');
+    expect(matchedC2c.diagnostic.presentTags).toEqual([41511, 41512]);
+    expect(matchedC2c.diagnostic.missingTags).toEqual([
+      41519, 41520, 41521, 41522, 41523, 41524, 41525, 41532,
+    ]);
     const liveAndroidFlag = [
       { commonElem: { serviceType: 48, businessType: 10, pbElem: wrapCommonElemPic(md5Lower) } },
       { generalFlags: { font: { flag51: 0 } } },

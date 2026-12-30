@@ -7,7 +7,6 @@
  * instead. `VITE_WEQ_TARGET` is set by each app's vite config.
  */
 
-import { useThemeStore } from '../state/theme';
 import { dataSaverActive, useDataSaver } from './dataSaver';
 import { networkClientId } from './networkClientId';
 import { remoteCachedResource } from './remoteDataCache';
@@ -230,8 +229,7 @@ export function collectionImageUrl(src: string, preview = false): string {
  */
 export function dressUrl(src: string): string {
   if (!src) return '';
-  // 带上当前深浅色:被拦截的 QQ 会员广告图按主题回不同占位图(见 media_protocol.ts)。
-  return mediaUrl('dress', { src, theme: useThemeStore.getState().resolved });
+  return mediaUrl('dress', { src });
 }
 
 /**

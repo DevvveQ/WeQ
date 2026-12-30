@@ -6,6 +6,9 @@
   padding: 4px 0 10px;
   color: var(--weq-fg-primary);
 }
+.weq-mf-body .weq-mf-targets-header {
+  padding: 0.7rem 0.9rem 0.25rem;
+}
 .weq-mf-targets-header button {
   display: grid;
   place-items: center;

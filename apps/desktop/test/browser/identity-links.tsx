@@ -24,7 +24,7 @@ const mobile = params.has('mobile');
 document.documentElement.dataset.weqLayout = mobile ? 'single' : 'split';
 const user = {
   id: 'self:10001',
-  uid: 'u_self',
+  uid: params.get('status') === 'none' ? undefined : 'u_self',
   username: '合成账号',
   displayName: params.has('long-name') ? '用于验证竖屏顶栏省略的很长合成昵称' : '合成账号',
   identityLabel: 'UIN',

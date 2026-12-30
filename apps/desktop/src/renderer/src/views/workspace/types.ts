@@ -1,10 +1,14 @@
 import type { FileSyncReceipt } from '../../lib/fileSendReconcile';
 import type { ConversationReadingPosition } from '../../lib/conversationReadingPosition';
 import type { MfCardPreview } from '../../components/mergeForward/model';
-import type { MessageBubbleSkin, RecallInfo } from '@weq/service';
+import type {
+  EmptyMessageKind,
+  ForwardSupplementMeta,
+  MessageBubbleSkin,
+  RecallInfo,
+} from '@weq/service';
 import type { Message, ProfileExtInfo } from '../../im-template/template';
 import type { SetEmojiItem } from '@weq/codec';
-import type { EmptyMessageKind } from '@weq/service';
 
 export type RecentContactWire = {
   chatType: string | number;
@@ -131,6 +135,10 @@ export type MessageWire = {
   /** Deleted origin: 'weq' (restorable) or 'qq' (native recall, not). */
   deletedKind?: 'weq' | 'qq';
   recall?: RecallInfo;
+  /** 来自 WeQ 自有辅助库合并转发手动补全层的只读投影标记（零污染 QQ 原库）。 */
+  forwardSupplement?: ForwardSupplementMeta;
+  /** 补全消息（脱敏/外源快照）无法查本地资料时的回退展示名。 */
+  senderName?: string;
   /**
    * Per-message decoration from column 40801 (0 = not set).
    * `fontId1Raw` / `fontId2Raw` 是铭牌与字体的原始 wire 值（41525 / 41531），
@@ -172,6 +180,8 @@ export type ChatMsgWire = {
   setEmojiList?: SetEmojiItem[];
   deletedKind?: 'weq' | 'qq';
   recall?: RecallInfo;
+  forwardSupplement?: ForwardSupplementMeta;
+  senderName?: string;
   decoration?: {
     bubbleId: number;
     fontId: number;

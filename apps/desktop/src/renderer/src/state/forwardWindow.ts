@@ -16,8 +16,14 @@ export interface ForwardRecordWire {
   isSender?: boolean;
   senderUid?: string;
   senderUin?: string;
+  peerUid?: string;
+  peerName?: string;
+  targetUin?: string | number;
   sendTime?: string | number;
   sendNick?: string;
+  sendMemberName?: string;
+  senderSanitization?: import('@weq/codec').ForwardSenderSanitization;
+  senderAvatarKey?: string;
   senderInfo?: {
     avatar?: {
       avatarUrl?: string;
@@ -63,6 +69,8 @@ export interface ForwardWindowState {
    * 40900 already nests every level. Media downloads resolve through it.
    */
   rootMsgId: string;
+  /** 嵌套合并转发从根 40900 向下钻取的顶层索引路径（供 Q4 来源识别/省略上下文/差异比对使用）。 */
+  subPath?: number[];
   exportSource?: { owner: ContentOwner; carrierId: string; card: ForwardExportTarget };
   /** Inline records (for nested opens we already have the payload). */
   records: ForwardRecordWire[] | null;
@@ -90,6 +98,7 @@ type OpenForwardOptions = {
   conv: string;
   msgId: string;
   rootMsgId?: string;
+  subPath?: number[];
   exportSource?: ForwardWindowState['exportSource'];
   records?: ForwardRecordWire[];
   resId?: string;
@@ -161,6 +170,7 @@ export const useForwardStore = create<ForwardStore>((set, get) => ({
           conv: opts.conv,
           msgId: opts.msgId,
           rootMsgId: opts.rootMsgId || opts.msgId,
+          subPath: opts.subPath?.length ? [...opts.subPath] : undefined,
           exportSource: opts.exportSource,
           records: opts.records ?? null,
           resId: opts.resId,

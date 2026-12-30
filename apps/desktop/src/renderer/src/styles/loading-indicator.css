@@ -15,11 +15,17 @@
 
 .weq-loading-indicator-spinner {
   display: inline-flex;
-  flex: 0 0 16px;
-  width: 16px;
-  height: 16px;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 var(--weq-spinner-size, 16px);
+  width: var(--weq-spinner-size, 16px);
+  height: var(--weq-spinner-size, 16px);
   color: var(--weq-accent-ink);
   animation: weq-loading-indicator-spin 900ms linear infinite;
+}
+
+button .weq-loading-indicator-spinner {
+  color: currentColor;
 }
 
 .weq-panel-loading {
@@ -46,14 +52,30 @@
   height: min(
     420px,
     max(
-      236px,
-      calc(100dvh - var(--chat-header-height, 40px) - var(--composer-height, 190px) - 56px)
+      200px,
+      calc(
+        var(--weq-mobile-viewport-height, 100dvh) -
+        var(--chat-header-height, 40px) -
+        var(--composer-height, 190px) -
+        56px
+      )
     )
   );
 }
 
 .lbs-panel.weq-composer-panel-loading {
-  height: min(360px, calc(100dvh - 180px));
+  height: min(
+    360px,
+    max(
+      200px,
+      calc(
+        var(--weq-mobile-viewport-height, 100dvh) -
+        var(--chat-header-height, 40px) -
+        var(--composer-height, 190px) -
+        48px
+      )
+    )
+  );
 }
 
 .weq-profile-loading-card {

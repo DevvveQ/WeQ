@@ -11,7 +11,7 @@ import {
   grayTipJsonPersonParam,
   GrayTipNamesContext,
 } from '../lib/grayTipProfile';
-import littleIconUrl from '@resources/img/little_icon.png';
+import redbagTipIconUrl from '@resources/img/redbag-tip-icon.svg';
 import { resolveTipImgRef } from './grayTipImg.shared';
 
 interface GrayTipPokeMessageProps {
@@ -123,7 +123,7 @@ interface TipJsonItem {
  * upgrade legacy QQ nudge icons to their HTTPS URL for Remote.
  */
 const LOCAL_TIP_ICONS: Record<string, string> = {
-  'qqwallet_custom_tips_icon.png': littleIconUrl,
+  'qqwallet_custom_tips_icon.png': redbagTipIconUrl,
 };
 
 function resolveTipImgSrc(src: string): string | null {

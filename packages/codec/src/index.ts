@@ -23,8 +23,16 @@ export {
   type AntiRecallInterceptTipPayload,
 } from './domain/msg/anti_recall_tip';
 export {
+  FRIEND_ACCEPT_GREETING_TEXT,
+  LIVE_CLIENT_CLUSTER_RULES,
+  SYSTEM_DEVICE_FROM_APP_IDS,
+  isNonClientDeviceFromAppId,
+  systemDeviceFromAppIdKind,
   messageBotType,
+  type LiveClientClusterRule,
   type MessageBotType,
+  type PrivateTextContext,
+  type SystemDeviceFromAppIdKind,
   analyzeOfflineClientCluster,
   analyzeOfflineClientClusterFromBlob,
   inferLiveClientClusterFromElems,

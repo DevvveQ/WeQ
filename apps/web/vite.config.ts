@@ -10,7 +10,10 @@ import {
   remoteStartupAssets,
 } from './scripts/startup-assets.ts';
 import { remoteStartupChunks } from './scripts/startup-chunks.ts';
-import { developmentSourceMaps } from './scripts/development-assets.ts';
+import {
+  developmentSourceMaps,
+  developmentTailwindSourceMaps,
+} from './scripts/development-assets.ts';
 import { developmentIconSubset } from './scripts/icon-subset.ts';
 
 const developmentViteLogging: typeof import('../desktop/src/main/development_vite').developmentViteLogging =
@@ -48,7 +51,7 @@ export default defineConfig(({ command }) => ({
     remoteStartupAssets(),
     developmentStartupAssets(),
     react(),
-    tailwindcss(),
+    ...developmentTailwindSourceMaps(tailwindcss()),
   ],
   define: {
     'import.meta.env.VITE_WEQ_TARGET': JSON.stringify('web'),

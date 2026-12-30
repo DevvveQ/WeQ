@@ -15,6 +15,7 @@
 
 import ExcelJS from 'exceljs';
 import { statSync } from 'node:fs';
+import { isPlaceholderForwardSender } from '@weq/codec';
 import { MessageAudit } from './message_audit';
 import type { MsgService } from '../msg';
 import { toExportedMessage, type RoamMessageSource } from './message_source';
@@ -99,7 +100,13 @@ export async function exportToXlsx(
       rowsInSheet = 0;
     }
     const exported = toExportedMessage(m, opts.useRecordedSenderName);
-    opts.collectSenders?.add(exported.senderUin);
+    if (
+      exported.senderUin &&
+      exported.senderUin !== '0' &&
+      !isPlaceholderForwardSender(exported.senderUid, exported.senderUin)
+    ) {
+      opts.collectSenders?.add(exported.senderUin);
+    }
     if (opts.collectFaces) collectFaceIds(exported.elements, opts.collectFaces);
     await expandForwards(msgs, opts.kind, exported);
     audit.observe(exported.elements);

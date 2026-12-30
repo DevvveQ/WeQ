@@ -1,3 +1,5 @@
+import { isPlaceholderForwardSender } from '@weq/codec';
+
 interface ReplySource {
   msgSeq: string;
   clientSeq?: string;
@@ -22,23 +24,33 @@ export function chooseReplySource<T>(
   source: (candidate: T) => { senderUid?: string; senderUin?: string; sendTime?: string | number },
   senderLocalSeq = false,
 ): T | undefined {
-  const uid = typeof data.origSenderUid === 'string' ? data.origSenderUid : '';
-  const uin = Number(data.origSenderUin) > 0 ? String(data.origSenderUin) : '';
+  const rawUid = typeof data.origSenderUid === 'string' ? data.origSenderUid : '';
+  const rawUin = Number(data.origSenderUin) > 0 ? String(data.origSenderUin) : '';
+  const uid = isPlaceholderForwardSender(rawUid, undefined) ? '' : rawUid;
+  const uin = isPlaceholderForwardSender(undefined, rawUin) ? '' : rawUin;
   const time = Number(data.origMsgTime) > 0 ? String(data.origMsgTime) : undefined;
-  const viable = candidates.filter((candidate) => {
+  const rowIdentity = (candidate: T) => {
     const row = source(candidate);
+    return {
+      row,
+      uid: isPlaceholderForwardSender(row.senderUid, undefined) ? '' : (row.senderUid ?? ''),
+      uin: isPlaceholderForwardSender(undefined, row.senderUin) ? '' : (row.senderUin ?? ''),
+    };
+  };
+  const viable = candidates.filter((candidate) => {
+    const { row, uid: rowUid, uin: rowUin } = rowIdentity(candidate);
     // 同一 UID 不能覆盖明确冲突的号码，避免把另一人的历史称谓、正文补入引用。
-    if (uid && row.senderUid && uid !== row.senderUid) return false;
-    if (uin && row.senderUin && row.senderUin !== '0') return row.senderUin === uin;
-    if (uid && row.senderUid) return true;
+    if (uid && rowUid && uid !== rowUid) return false;
+    if (uin && rowUin && rowUin !== '0') return rowUin === uin;
+    if (uid && rowUid) return true;
     return (
       !senderLocalSeq || (!uid && !uin) || (time !== undefined && String(row.sendTime) === time)
     );
   });
   if (viable.length === 1) return viable[0];
   const bySender = viable.filter((candidate) => {
-    const row = source(candidate);
-    return uid && row.senderUid ? uid === row.senderUid : Boolean(uin && row.senderUin === uin);
+    const { uid: rowUid, uin: rowUin } = rowIdentity(candidate);
+    return uid && rowUid ? uid === rowUid : Boolean(uin && rowUin === uin);
   });
   if (bySender.length === 1) return bySender[0];
   if (time === undefined) return;

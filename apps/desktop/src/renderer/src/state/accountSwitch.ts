@@ -17,22 +17,49 @@ import type { WarmupProgress } from '../lib/accountWarmup';
 interface AccountSwitchState {
   /** 真时 App 渲染载入页而非 MainView。 */
   active: boolean;
-  /** 转圈阶段的文案（打开账号中，此时还没有百分比）。 */
+  /** 过渡阶段的提示文案。 */
   hint: string;
-  /** 预热进度；null 表示还在转圈阶段。 */
+  /** 过渡进度；默认使用确定阶段进度，避免退化成无数字滑块。 */
   progress: WarmupProgress | null;
-  begin(hint: string): void;
+  begin(hint: string, progress?: WarmupProgress | null): void;
   setHint(hint: string): void;
   setProgress(progress: WarmupProgress | null): void;
   end(): void;
 }
 
+const DEFAULT_SWITCH_PROGRESS: WarmupProgress = { done: 1, total: 10, pending: null };
+
 export const useAccountSwitch = create<AccountSwitchState>((set) => ({
   active: false,
   hint: '正在切换账号…',
   progress: null,
-  begin: (hint) => set({ active: true, hint, progress: null }),
-  setHint: (hint) => set({ hint }),
-  setProgress: (progress) => set({ progress }),
+  begin: (hint, progress) =>
+    set({
+      active: true,
+      hint,
+      progress: progress ?? { ...DEFAULT_SWITCH_PROGRESS, label: hint },
+    }),
+  setHint: (hint) =>
+    set((state) => ({
+      hint,
+      progress: state.progress?.label ? { ...state.progress, label: hint } : state.progress,
+    })),
+  setProgress: (progress) =>
+    set((state) => {
+      if (!progress) return { progress };
+      if (state.progress) {
+        const prevPct = state.progress.done / Math.max(1, state.progress.total);
+        const nextPct = progress.done / Math.max(1, progress.total);
+        if (nextPct < prevPct) {
+          return {
+            progress: {
+              ...progress,
+              done: Math.ceil(prevPct * Math.max(1, progress.total)),
+            },
+          };
+        }
+      }
+      return { progress };
+    }),
   end: () => set({ active: false, progress: null }),
 }));

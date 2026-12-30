@@ -83,10 +83,14 @@ export function DataSaverMenu() {
   useEffect(() => {
     const show = (event: Event) => {
       const parent = root.current?.parentElement;
+      const host = parent?.classList.contains('weq-mobile-header-status-group')
+        ? parent.parentElement
+        : parent;
       if (
-        parent?.getClientRects().length &&
+        host?.getClientRects().length &&
         !root.current?.closest('[hidden], [inert], [aria-hidden="true"]') &&
-        getComputedStyle(parent).visibility !== 'hidden'
+        getComputedStyle(host).visibility !== 'hidden' &&
+        !host.querySelector('.weq-titlebar-search.is-expanded')
       ) {
         event.preventDefault();
         showMenu();

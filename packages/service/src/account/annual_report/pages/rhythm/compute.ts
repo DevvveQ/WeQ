@@ -56,7 +56,7 @@ const DARK_KINDS: ReadonlySet<RhythmWindowKind> = new Set(['night', 'us']);
 
 /**
  * 我的作息 —— 一次扫两张表、不解码消息体，只看自己发出的消息落在本地
- * 时间的哪个钟点。真正的主角不是峰值数字，而是由这段分布反推出来的那个词：
+ * 时间的哪个钟点。核心输出是由这段分布反推出来的作息标签：
  * “夜猫子 / 早八人 / 美国作息…” 它才是人设，曲线和 7×24 墙只是证据。
  */
 export const rhythmPage: ReportPageDefinition<RhythmPageData> = {

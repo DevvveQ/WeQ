@@ -105,6 +105,9 @@ function elementPreviewText(element: MessageElement): string {
  * 只有缺会话内序号的本地乐观消息和系统灰条不给引。
  */
 export function quoteBlockReason(message: Message): string | null {
+  if (message.forwardSupplement) {
+    return '合并转发补全消息不支持引用回复';
+  }
   const seq = Number((message as { msgSeq?: unknown }).msgSeq);
   const clientSeq = Number((message as { clientSeq?: unknown }).clientSeq);
   const usable = (v: number): boolean => Number.isSafeInteger(v) && v > 0;

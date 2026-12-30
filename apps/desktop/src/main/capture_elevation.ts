@@ -246,8 +246,7 @@ export async function startElevatedCaptureWorker(
   if (!(await sudoCredentialsCached())) {
     const entered = await requestSudoPassword(
       '提权抓包',
-      '抓包要打开网卡原始套接字（需要管理员权限），而 WeQ 不能以管理员身份运行 —— ' +
-        '请授权一个临时的管理员子进程来完成抓包。请输入你的管理员密码。',
+      '抓包需要打开网卡原始套接字，WeQ 不以管理员身份运行。请输入管理员密码，授权临时子进程完成抓包。',
     );
     if (!entered) throw new Error('已取消授权，未开始抓包。');
     password = entered;

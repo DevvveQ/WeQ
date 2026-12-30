@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { raw } from '@weq/codec';
+import {
+  PLACEHOLDER_FORWARD_SENDER_UID,
+  PLACEHOLDER_FORWARD_SENDER_UIN,
+  ProtoMsg,
+  raw,
+} from '@weq/codec';
 import { ElementWire } from '@weq/codec/proto/msg/element';
-import { extractNativeProto } from '../src/account/export/archive_native';
+import { MsgCacheBody } from '@weq/codec/proto/msg/40900';
+import { makeEntry } from '../src/account/export/archive';
+import {
+  attachNativeMessageSource,
+  extractNativeProto,
+} from '../src/account/export/archive_native';
 
 const key = (tag: number, wire: number) => raw.writeVarint((BigInt(tag) << 3n) | BigInt(wire));
 const text = (value: string) =>
@@ -45,5 +55,76 @@ describe('原生字段提取', () => {
     );
     expect(extracted.cells.map((cell) => cell.value)).toEqual(['首次', '再次']);
     expect(extracted.residuals).toEqual([]);
+  });
+
+  it('40900 语义发送者接入 40090 sendMemberName 并纳入映射白名单，同时保留原始 40033/40020 无损', () => {
+    const cacheBlob = new ProtoMsg(MsgCacheBody).encode({
+      msgs: [
+        {
+          msgId: 901n,
+          msgSeq: 12,
+          senderUin: Number(PLACEHOLDER_FORWARD_SENDER_UIN),
+          senderUid: PLACEHOLDER_FORWARD_SENDER_UID,
+          sendNick: '',
+          sendMemberName: '原始群名片',
+          sendTime: 1700000000,
+          elements: [{ elementType: 1, textContent: '转发正文' }],
+        },
+      ],
+    });
+    const entry = makeEntry(
+      'message',
+      ['test-account', 'group', '777', '1'],
+      {
+        conversation: { kind: 'group', id: '777' },
+        messageId: '1',
+        seq: '1',
+        sentAt: { unixSeconds: '1700000000', precision: 'second' },
+        sender: { identities: [] },
+        content: [
+          {
+            type: 'forward',
+            status: 'complete',
+            records: [
+              {
+                id: 'forward:node-0',
+                sender: { identities: [] },
+                sentAt: null,
+                seq: null,
+                content: [{ type: 'text', text: '转发正文' }],
+              },
+            ],
+          },
+        ],
+      },
+      { profile: 'full' },
+    );
+
+    attachNativeMessageSource(
+      entry,
+      { table: 'group_msg_table', rowId: '1', columns: { '40900': cacheBlob } },
+      true,
+      'source:test',
+    );
+
+    const forwardNode = (
+      entry.record.data.content as Array<{ records: Array<Record<string, unknown>> }>
+    )[0]!.records[0]!;
+    expect(forwardNode.sender).toEqual({
+      identities: [
+        { namespace: 'qq-uin', value: PLACEHOLDER_FORWARD_SENDER_UIN },
+        { namespace: 'qq-uid', value: PLACEHOLDER_FORWARD_SENDER_UID },
+      ],
+      name: '原始群名片',
+    });
+    const attributes = (entry.record.native as { attributes: Array<{ name: string }> }).attributes;
+    expect(attributes.some((attr) => attr.name.includes('sendMemberName'))).toBe(false);
+    const mappings = (entry.observation.mappings ?? []) as Array<{ from: string; to: string }>;
+    expect(
+      mappings.some(
+        (m) =>
+          m.from.startsWith('/40900/40900/0/40090/') && m.to === '/data/content/0/records/0/sender',
+      ),
+    ).toBe(true);
   });
 });

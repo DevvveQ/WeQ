@@ -5,7 +5,7 @@
  * （48 个表情包）。该接口跟其它 QQ 秀命令一样按 Android appid 放行，PC/Linux 调用一律
  * 返回 `319 rule type not match appid`，所以只能固化，不能实时拉取。
  *
- * 本模块只做两件事：
+ * 本模块负责两项工作：
  *   1. 读快照并整理成前端好用的形状（按类型分组、带图标 URL）；
  *   2. 把「表情包 + 变体」拼成发送时 `extBizInfo.pic.bytesPbReserveC2c` 里的
  *      `36`（互动表情包定义）+ `35`（类型标记）。

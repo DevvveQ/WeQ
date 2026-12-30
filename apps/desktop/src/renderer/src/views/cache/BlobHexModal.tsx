@@ -24,6 +24,7 @@ import { buildEditTree, encodeEditTree, PbEncodeError, type PbNode } from '@weq/
 import { useAppDialog } from '../../lib/dialogUtils';
 import { useRenderDocument } from '../../lib/renderDocument';
 import { copyTextToClipboard } from '../../im-template/template/clipboard';
+import { useToastApi } from '../../components/Toast.shared';
 import { BlobProtoTree } from './BlobProtoTree';
 import { OverlayLayer } from '../../components/OverlayLayer';
 import '../../styles/cache.css';
@@ -60,12 +61,13 @@ export function BlobHexModal({
   onSave?: (hex: string) => Promise<void>;
 }): ReactElement {
   const dialog = useAppDialog();
+  const toast = useToastApi();
   const ownerDocument = useRenderDocument();
   const [data, setData] = useState<number[]>(() => parseHex(hex));
-  const [bulk, setBulk] = useState<string>(() => formatHexBlock(parseHex(hex)));
+  const [bulk, setBulk] = useState<string>(() => (editable && onSave ? formatHexBlock(data) : ''));
   const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState<Tab>('hex');
-  const [proto, setProto] = useState<ProtoState | null>(() => buildProto(parseHex(hex)));
+  const [proto, setProto] = useState<ProtoState | null>(() => buildProto(data));
 
   const canEdit = editable && Boolean(onSave);
   const inlineEditable = canEdit && data.length <= MAX_EDIT_BYTES;
@@ -127,9 +129,17 @@ export function BlobHexModal({
         ownerDocument,
       );
       if (!ok) throw new Error('无法写入剪贴板');
-      dialog.success('已复制', 'Protobuf 已复制为 JSON（bytes 字段以 hex 表示）');
+      toast.push({
+        tone: 'success',
+        title: '已复制',
+        detail: 'Protobuf 已复制为 JSON（bytes 字段以 hex 表示）',
+      });
     } catch (e) {
-      dialog.error('复制失败', e instanceof Error ? e.message : String(e));
+      toast.push({
+        tone: 'error',
+        title: '复制失败',
+        detail: e instanceof Error ? e.message : String(e),
+      });
     }
   }
 
@@ -138,9 +148,17 @@ export function BlobHexModal({
       const hexText = bytesToHex(data);
       const ok = hexText ? await copyTextToClipboard(hexText, ownerDocument) : true;
       if (!ok) throw new Error('无法写入剪贴板');
-      dialog.success('已复制', `${data.length} 字节的 Hex 已复制到剪贴板`);
+      toast.push({
+        tone: 'success',
+        title: '已复制',
+        detail: `${data.length} 字节的 Hex 已复制到剪贴板`,
+      });
     } catch (e) {
-      dialog.error('复制失败', e instanceof Error ? e.message : String(e));
+      toast.push({
+        tone: 'error',
+        title: '复制失败',
+        detail: e instanceof Error ? e.message : String(e),
+      });
     }
   }
 
@@ -174,7 +192,8 @@ export function BlobHexModal({
           <div className="weq-blob-title">
             <h3>二进制数据{columnName ? `（${columnName}）` : ''}</h3>
             <code>
-              {data.length} 字节{canEdit ? '' : '（只读）'}
+              <span className="weq-number weq-number-inherit">{data.length}</span> 字节
+              {canEdit ? '' : '（只读）'}
             </code>
           </div>
           <div className="weq-blob-tabs">
@@ -276,7 +295,10 @@ export function BlobHexModal({
                 <div className="weq-blob-elided">
                   仅显示前 <span className="weq-number weq-number-inherit">{MAX_RENDER_BYTES}</span>{' '}
                   字节，其余 <span className="weq-number weq-number-inherit">{elided}</span>{' '}
-                  字节已省略（可在下方「原始 Hex」中查看 / 编辑完整内容）。
+                  字节已省略
+                  {canEdit
+                    ? '（可在下方「原始 Hex」中查看 / 编辑完整内容）。'
+                    : '（可点击下方「复制 Hex」获取完整内容）。'}
                 </div>
               ) : null}
             </div>

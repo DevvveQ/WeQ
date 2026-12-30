@@ -1,3 +1,4 @@
+import { FileText } from 'lucide-react';
 import { TimeLabel } from './TimeLabel';
 import { clockFormatter, formatDateTime, timeDate } from '@weq/time';
 import {
@@ -15,6 +16,7 @@ import { subscribeResponsiveLayout } from '../lib/responsiveLayout';
 import type { Conversation, Message } from '../im-template/template/types';
 import { deviceSourceInferredKind } from '../../../shared/message_device_source';
 import '../styles/message-metadata.css';
+import { cn } from '../lib/utils';
 import { CopyButton } from './CopyButton';
 import { MessageDeviceIcon } from './MessageDeviceIcon';
 import { OutgoingSendProgress, type OutgoingSendProgressState } from './OutgoingSendProgress';
@@ -34,6 +36,7 @@ import {
   type MessageDisplaySurface,
   type MessageMetaFieldPolicy,
   type MessageProvenanceSource,
+  type MessageSideVoiceAction,
 } from './MessageProvenance.shared';
 
 type MessageMetadataSource = Partial<
@@ -280,11 +283,20 @@ function measureAndApplySideMetaLayout(side: HTMLDivElement) {
   const messageHeight = Math.max(0, contentRect.height + trimStart + trimEnd);
   const rowStyle = getComputedStyle(row);
   const sideGap = Number.parseFloat(rowStyle.columnGap) || 6;
-  const actionEl = side.querySelector<HTMLElement>(
-    ':scope > :is(.weq-message-repeat, .weq-message-sending)',
+  const actionEls = Array.from(
+    side.querySelectorAll<HTMLElement>(
+      ':scope > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always)',
+    ),
   );
-  const actionRect = actionEl?.getBoundingClientRect();
-  const actionGap = actionEl ? Number.parseFloat(getComputedStyle(side).columnGap) || 6 : 0;
+  const actionGap =
+    actionEls.length > 0 ? Number.parseFloat(getComputedStyle(side).columnGap) || 6 : 0;
+  let actionWidth = 0;
+  let actionHeight = 0;
+  for (let index = 0; index < actionEls.length; index++) {
+    const rect = actionEls[index]!.getBoundingClientRect();
+    actionWidth += rect.width + (index > 0 ? actionGap : 0);
+    actionHeight = Math.max(actionHeight, rect.height);
+  }
   const groupStyle = getComputedStyle(alwaysGroup);
   const metaGapX = Number.parseFloat(groupStyle.columnGap) || 6;
   const metaGapY = Number.parseFloat(groupStyle.rowGap) || 2;
@@ -296,8 +308,8 @@ function measureAndApplySideMetaLayout(side: HTMLDivElement) {
     availableWidth: rowWidth - contentRect.width - sideGap,
     messageHeight,
     items,
-    actionWidth: actionRect?.width ?? 0,
-    actionHeight: actionRect?.height ?? 0,
+    actionWidth,
+    actionHeight,
     actionGap,
     metaGapX,
     metaGapY,
@@ -318,6 +330,7 @@ function measureAndApplySideMetaLayout(side: HTMLDivElement) {
 
 export function MessageSideSlot({
   action,
+  voiceAction,
   sendingState,
   message,
   conversation,
@@ -330,6 +343,7 @@ export function MessageSideSlot({
   onOpenDeviceDetails,
 }: {
   action?: ReactNode;
+  voiceAction?: MessageSideVoiceAction | null;
   sendingState?: OutgoingSendProgressState | null;
   message: MessageMetadataSource;
   conversation?: Conversation | null;
@@ -378,6 +392,26 @@ export function MessageSideSlot({
       typeof document !== 'undefined' && document.documentElement.dataset.weqLayout === 'single',
   );
   const hasAction = Boolean(effectiveAction);
+  const alwaysVoiceActionKey =
+    voiceAction?.mode === 'always' ? `${voiceAction.label}:${voiceAction.title}` : '';
+  const voiceActionNode = voiceAction ? (
+    <button
+      type="button"
+      className={cn(
+        'qq-voice-transcribe-btn',
+        voiceAction.mode === 'hover' ? 'is-hover-only' : 'is-always',
+      )}
+      title={voiceAction.title}
+      aria-label={voiceAction.title}
+      onClick={(event) => {
+        event.stopPropagation();
+        voiceAction.onActivate();
+      }}
+    >
+      <FileText size={13} strokeWidth={2} aria-hidden />
+      <span>{voiceAction.label}</span>
+    </button>
+  ) : null;
 
   useLayoutEffect(() => {
     const side = sideRef.current;
@@ -423,7 +457,7 @@ export function MessageSideSlot({
       unsubscribe();
       observer?.disconnect();
     };
-  }, [hasAlwaysMeta, hasAction, layoutKey, singleLayout]);
+  }, [hasAlwaysMeta, hasAction, alwaysVoiceActionKey, layoutKey, singleLayout]);
 
   useLayoutEffect(
     () => () => {
@@ -435,10 +469,11 @@ export function MessageSideSlot({
     [],
   );
 
-  if (!effectiveAction && !provenance) return null;
+  if (!effectiveAction && !voiceActionNode && !provenance) return null;
   return (
     <div ref={sideRef} className="weq-message-side">
       {effectiveAction}
+      {voiceActionNode}
       {provenance}
     </div>
   );

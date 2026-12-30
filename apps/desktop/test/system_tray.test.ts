@@ -27,7 +27,7 @@ vi.mock('electron', async () => {
 });
 vi.mock('../src/main/resource', () => ({ resolveResource: mocks.resolveResource }));
 
-import { createSystemTray } from '../src/main/system_tray';
+import { createSystemTray, refreshSystemTrayMenu } from '../src/main/system_tray';
 
 function imageStub(empty = false) {
   const image = {
@@ -140,5 +140,67 @@ describe('系统托盘', () => {
     mocks.createFromPath.mockReturnValue(imageStub(true));
     expect(() => setup()).toThrow('无法读取 WeQ 托盘图标');
     expect(mocks.buildFromTemplate).not.toHaveBeenCalled();
+  });
+
+  it('macOS 右键实时列出已打开的账号窗口并支持直接唤出，同时转义菜单中的 &', () => {
+    const focusA = vi.fn();
+    const focusB = vi.fn();
+    let windows = [{ label: '小A & 昵称（10001）', click: focusA }];
+    const tray = createSystemTray({
+      platform: 'darwin',
+      locale: 'zh-CN',
+      openMainWindow: vi.fn(),
+      newWindow: vi.fn(),
+      restart: vi.fn(),
+      quit: vi.fn(),
+      listAccountWindows: () => windows,
+    });
+
+    windows = [
+      { label: '小A & 昵称（10001）', click: focusA },
+      { label: '小B（10002）', click: focusB },
+    ];
+    tray.emit('right-click');
+    const latestMenu = mocks.buildFromTemplate.mock.results.at(-1)!.value as {
+      items: MenuItemConstructorOptions[];
+    };
+    expect(tray.popUpContextMenu).toHaveBeenLastCalledWith(latestMenu);
+    expect(latestMenu.items.map((item) => item.label ?? item.type)).toEqual([
+      '显示主窗口',
+      '新建窗口',
+      'separator',
+      '小A && 昵称（10001）',
+      '小B（10002）',
+      'separator',
+      '重启 WeQ',
+      '退出 WeQ',
+    ]);
+    (latestMenu.items[3]!.click as () => void)();
+    (latestMenu.items[4]!.click as () => void)();
+    expect(focusA).toHaveBeenCalledOnce();
+    expect(focusB).toHaveBeenCalledOnce();
+  });
+
+  it('非 macOS 平台通过 refreshSystemTrayMenu 同步刷新托盘里的已开账号窗口列表', () => {
+    const focusA = vi.fn();
+    let windows: Array<{ label: string; click: () => void }> = [];
+    const tray = createSystemTray({
+      platform: 'win32',
+      locale: 'zh-CN',
+      openMainWindow: vi.fn(),
+      newWindow: vi.fn(),
+      restart: vi.fn(),
+      quit: vi.fn(),
+      listAccountWindows: () => windows,
+    });
+    expect(tray.setContextMenu).toHaveBeenCalledTimes(1);
+
+    windows = [{ label: '测试号（10001）', click: focusA }];
+    refreshSystemTrayMenu(tray);
+    expect(tray.setContextMenu).toHaveBeenCalledTimes(2);
+    const updated = mocks.buildFromTemplate.mock.results.at(-1)!.value as {
+      items: MenuItemConstructorOptions[];
+    };
+    expect(updated.items.map((item) => item.label ?? item.type)).toContain('测试号（10001）');
   });
 });

@@ -68,16 +68,16 @@
 }
 .weq-dialog-layer.weq-nonmodal-layer.is-popover[tabindex] > .weq-modal.weq-extras-dialog,
 .weq-extras-dialog {
-  height: min(640px, 88dvh);
-  max-height: min(820px, 88dvh);
+  height: min(640px, calc(var(--weq-mobile-viewport-height, 100dvh) * 0.88));
+  max-height: min(820px, calc(var(--weq-mobile-viewport-height, 100dvh) * 0.88));
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 .weq-dialog-layer.weq-nonmodal-layer.is-popover[tabindex]
   > .weq-modal.weq-signature-history-dialog {
-  height: min(560px, calc(100dvh - 16px));
-  max-height: min(560px, calc(100dvh - 16px));
+  height: min(560px, calc(var(--weq-mobile-viewport-height, 100dvh) - 16px));
+  max-height: min(560px, calc(var(--weq-mobile-viewport-height, 100dvh) - 16px));
 }
 .weq-extras-header {
   display: flex;
@@ -185,8 +185,8 @@
 .weq-overlay-layer.weq-nonmodal-layer.is-popover[tabindex] > .weq-label-album {
   width: min(360px, calc(100vw - 16px));
   max-width: calc(100vw - 16px);
-  height: min(460px, calc(100dvh - 16px));
-  max-height: min(460px, calc(100dvh - 16px));
+  height: min(460px, calc(var(--weq-mobile-viewport-height, 100dvh) - 16px));
+  max-height: min(460px, calc(var(--weq-mobile-viewport-height, 100dvh) - 16px));
   display: flex;
   flex-direction: column;
   overflow: hidden;

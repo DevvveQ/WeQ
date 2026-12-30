@@ -9,6 +9,7 @@ import { useViewState } from '../state/view';
 import { Modal } from './Dialog';
 import { PageShell } from './PageShell';
 import { useToast } from './Toast.shared';
+import '../styles/update-settings.css';
 
 const UpdateCard = lazy(() =>
   import('./settings/UpdateCard').then((m) => ({ default: m.UpdateCard })),
@@ -84,11 +85,19 @@ export function AppUpdateNotifications() {
   if (!dialog) return null;
   const title = dialog === 'version' ? '软件更新' : '增强包';
   return (
-    <Modal width={560} onClose={close} centered labelledBy="weq-app-update-title">
+    <Modal
+      width={560}
+      onClose={close}
+      centered
+      labelledBy="weq-app-update-title"
+      className="weq-app-update-dialog"
+    >
       <PageShell title={title} titleId="weq-app-update-title" onClose={close}>
-        <Suspense fallback={null}>
-          {dialog === 'version' ? <UpdateCard /> : <EnhancementPacks />}
-        </Suspense>
+        <div className="weq-app-update-body">
+          <Suspense fallback={null}>
+            {dialog === 'version' ? <UpdateCard /> : <EnhancementPacks />}
+          </Suspense>
+        </div>
       </PageShell>
     </Modal>
   );

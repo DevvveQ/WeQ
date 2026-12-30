@@ -21,7 +21,7 @@ html[data-theme='dark'] .weq-gift-layer {
   display: flex;
   flex-direction: column;
   width: min(1120px, calc(100vw - 56px));
-  height: min(764px, calc(100vh - 56px));
+  height: min(764px, calc(var(--weq-mobile-viewport-height, 100dvh) - 56px));
   border: 1px solid var(--weq-border-subtle);
   border-radius: 18px;
   background: var(--weq-bg-surface);
@@ -155,15 +155,23 @@ html[data-theme='dark'] .weq-gift-dialog {
   gap: 6px;
   flex: none;
   padding: 10px 18px 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.weq-gift-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .weq-gift-tab {
+  flex: none;
   padding: 5px 13px;
   border: 1px solid transparent;
   border-radius: 999px;
   background: transparent;
   color: var(--weq-fg-secondary);
   font-size: 13px;
+  white-space: nowrap;
   cursor: pointer;
   transition:
     color 0.14s ease,
@@ -710,5 +718,69 @@ html[data-theme='dark'] .weq-gift-detail-result.is-ok {
 
   .weq-gift-detail-info {
     overflow: visible;
+  }
+}
+
+/* 竖屏窄视口：收窄外边距、头部搜索框换行铺满、礼物列表改两列排布。 */
+@media (max-width: 640px) {
+  .weq-gift-dialog {
+    width: calc(100vw - 16px);
+    height: min(
+      764px,
+      var(--weq-dialog-max-height, calc(var(--weq-mobile-viewport-height, 100dvh) - 16px))
+    );
+    border-radius: 14px;
+    overflow-y: auto;
+  }
+
+  .weq-gift-body {
+    overflow-y: visible;
+    padding: 4px 12px 14px;
+  }
+
+  .weq-gift-head {
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    padding: 10px 12px;
+  }
+
+  .weq-gift-title {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .weq-gift-search {
+    order: 3;
+    flex: 1 0 100%;
+    max-width: none;
+    margin-left: 0;
+    height: 36px;
+  }
+
+  .weq-gift-search input {
+    font-size: 16px;
+  }
+
+  .weq-gift-close {
+    margin-left: auto;
+  }
+
+  .weq-gift-tabs {
+    padding: 8px 12px 0;
+  }
+
+  .weq-gift-subtabs {
+    padding: 8px 12px;
+  }
+
+  .weq-gift-grid,
+  .weq-gift-skeleton {
+    grid-template-columns: repeat(auto-fill, minmax(144px, 1fr));
+    gap: 10px;
+  }
+
+  .weq-gift-detail {
+    overflow-y: visible;
+    padding: 12px 12px 16px;
   }
 }

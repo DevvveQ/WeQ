@@ -2,7 +2,7 @@
  * 给 QQ 的下载地址换一个**带签名的临时 URL**。
  *
  * 为什么需要：`pcConfig.json` 给的 `qqdl.gtimg.cn/qqfile/QQNTV2/...` 路径直接
- * GET 一律 403（我们只带普通头时）。官网页面并不是直接跳这个地址，而是先调
+ * GET 一律 403（我们只带普通头时）。官网页面不会直接跳这个地址，会先调
  * 这个内部接口拿一个带 `?sign=...&t=...` 的短时链接：
  *
  *   POST https://im.qq.com/http2rpc/gotrpc/noauth/trpc.qqntv2.urlsign.UrlSign/GetSign

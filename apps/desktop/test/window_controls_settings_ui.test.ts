@@ -57,7 +57,9 @@ it.each(['darwin', 'linux', 'win32'])(
         return;
       }
       expect(toggle?.getAttribute('aria-checked')).toBe('false');
-      expect(host.textContent).toContain('账号选择页保持统一样式');
+      expect(host.textContent).toContain(
+        platform === 'linux' ? '账号选择页与主窗口统一跟随此设置' : '账号选择页保持统一样式',
+      );
       await act(async () => toggle!.click());
       expect(f.save).toHaveBeenCalledWith({ enabled: true });
       expect(f.refetch).toHaveBeenCalledOnce();

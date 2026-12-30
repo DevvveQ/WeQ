@@ -34,6 +34,11 @@ import {
   chatFileThumbnailCacheIdentity,
   resolveChatFileThumbnail,
 } from '../chat_file_thumbnail';
+import {
+  isPlaceholderForwardSender,
+  recordDisplayName,
+  type ForwardSenderSanitization,
+} from '@weq/codec';
 import { createPinyinMatcher } from '@weq/codec/pinyin-search';
 import { dressKind } from '@weqbot/protocol';
 import { getAppContext, type AccountServices } from '../context/app_context';
@@ -5012,8 +5017,10 @@ export const AI_TOOLS: AiTool[] = [
       interface ForwardNode {
         msgId?: string | number | bigint;
         sendNick?: unknown;
+        sendMemberName?: unknown;
         senderUin?: string | number | bigint;
         senderUid?: string;
+        senderSanitization?: ForwardSenderSanitization;
         isSender?: boolean;
         sendTime?: string | number | bigint;
         elements?: readonly unknown[];
@@ -5053,8 +5060,11 @@ export const AI_TOOLS: AiTool[] = [
         sender: string;
         mine: boolean;
         text: string;
+        senderSanitized?: ForwardSenderSanitization;
       }> = [];
       let truncated = false;
+      let hasSanitized = false;
+      let hasFullSanitized = false;
       const ocrCache = ocrResultCache();
       const walk = async (node: ForwardNode, depth: number): Promise<void> => {
         if (items.length >= limit) {
@@ -5062,18 +5072,46 @@ export const AI_TOOLS: AiTool[] = [
           return;
         }
         if (depth > maxDepth) return;
-        const uin = node.senderUin !== undefined ? String(node.senderUin) : '';
-        const sender = String(node.sendNick ?? '') || uin || node.senderUid || '未知';
+        const rawUin = node.senderUin !== undefined ? String(node.senderUin) : '';
+        const sanitized =
+          node.senderSanitization ??
+          (isPlaceholderForwardSender(node.senderUid, rawUin) ? 'identity' : undefined);
+        const uin = !sanitized && !isPlaceholderForwardSender(node.senderUid, rawUin) ? rawUin : '';
+        const uid =
+          !sanitized && !isPlaceholderForwardSender(node.senderUid, rawUin)
+            ? (node.senderUid ?? '')
+            : '';
+        const display = recordDisplayName({
+          sendNick: typeof node.sendNick === 'string' ? node.sendNick : undefined,
+          sendMemberName: typeof node.sendMemberName === 'string' ? node.sendMemberName : undefined,
+        });
+        const sender = display || uin || uid || '未知';
+        if (sanitized) {
+          hasSanitized = true;
+          if (sanitized === 'full') hasFullSanitized = true;
+        }
         items.push({
           depth,
           time: node.sendTime !== undefined ? fmtTime(Number(node.sendTime)) : '',
           sender,
-          mine: node.isSender ?? Boolean(self && self === uin),
+          mine: !sanitized && Boolean(node.isSender ?? Boolean(self && uin && self === uin)),
           text: await flattenElementsWithOcr(node.elements ?? [], ocrCache),
+          ...(sanitized ? { senderSanitized: sanitized } : {}),
         });
         for (const sub of node.subMsgs ?? []) await walk(sub, depth + 1);
       };
       for (const root of roots) await walk(root, 0);
+      const hintParts: string[] = [];
+      if (items.length === 0) {
+        hintParts.push('缓存记录存在但没有可投影的文字内容（可能全是媒体/灰条）。');
+      } else if (truncated) {
+        hintParts.push(`转发内容较长，已截断为 ${limit} 条；如需更深层可调 maxDepth。`);
+      }
+      if (hasFullSanitized) {
+        hintParts.push(
+          '部分或全部消息发送者已被 QQ 脱敏为「QQ用户」，多条「QQ用户」可能分属不同发言人，切勿归为同一人。',
+        );
+      }
       return {
         found: true,
         kind,
@@ -5082,13 +5120,9 @@ export const AI_TOOLS: AiTool[] = [
         count: items.length,
         truncated,
         hasMore: truncated,
+        ...(hasSanitized ? { senderSanitized: hasFullSanitized ? 'full' : 'identity' } : {}),
         messages: items,
-        hint:
-          items.length === 0
-            ? '缓存记录存在但没有可投影的文字内容（可能全是媒体/灰条）。'
-            : truncated
-              ? `转发内容较长，已截断为 ${limit} 条；如需更深层可调 maxDepth。`
-              : '',
+        hint: hintParts.join(' '),
       };
     },
   }),

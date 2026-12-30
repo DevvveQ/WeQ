@@ -932,7 +932,7 @@ html[data-theme='dark'] .weq-phone-backup-online.is-online {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 4px 2px 2px;
+  padding: 18px 20px;
   color: var(--weq-fg-primary);
 }
 

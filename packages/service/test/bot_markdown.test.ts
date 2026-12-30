@@ -61,4 +61,25 @@ describe('bot / Adelie streaming markdown normalization', () => {
     ];
     expect(normalizeBotMarkdownElements(flash)).toHaveLength(2);
   });
+
+  it('带空链接版本头 [](...) 的普通机器人 Markdown 仍能识别并剔除旧端回退文本', () => {
+    const botMsg = [
+      {
+        type: 'markdown',
+        data: {
+          markdownContent:
+            '[](%7B%22version%22%3A2%7D)\n## WeQ 2.8.13 发布\n\n**说明**：[Release 页面](https://example.com/r)',
+        },
+      },
+      {
+        type: 'text',
+        data: {
+          textContent: 'WeQ 2.8.13 发布\n说明：Release 页面',
+        },
+      },
+    ];
+    const normalized = normalizeBotMarkdownElements(botMsg);
+    expect(normalized).toHaveLength(1);
+    expect(normalized[0]?.type).toBe('markdown');
+  });
 });

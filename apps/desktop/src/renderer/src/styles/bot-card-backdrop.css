@@ -1,0 +1,132 @@
+/**
+ * 机器人个性主页原创背景样式（浅色晴空钴蓝氛围 / 深色午夜星图曜石）。
+ *
+ * 与 `.weq-perhome.is-onphoto` 协同工作：背景本身提供丰富层次与几何星座水印，
+ * 顶部和底部经由柔顺遮罩稳住白色文字与磨砂控件的对比度。
+ */
+
+.weq-bot-backdrop {
+  --weq-bot-bg-top: #3e82cf;
+  --weq-bot-bg-mid: #2c62ab;
+  --weq-bot-bg-bot: #1f4882;
+  --weq-bot-bloom-a: rgba(162, 228, 255, 0.5);
+  --weq-bot-bloom-b: rgba(154, 174, 255, 0.34);
+  --weq-bot-bloom-c: rgba(102, 214, 245, 0.28);
+  --weq-bot-grid: rgba(255, 255, 255, 0.095);
+  --weq-bot-halo-core: #dcf4ff;
+  --weq-bot-halo-mid: #86d3ff;
+  --weq-bot-line: #cdeeff;
+  --weq-bot-line-bright: #ffffff;
+  --weq-bot-node: #eef8ff;
+  --weq-bot-emblem-hi: #ffffff;
+  --weq-bot-emblem-lo: #bae6fd;
+  --weq-bot-emblem-opacity: 0.34;
+
+  background: linear-gradient(
+    162deg,
+    var(--weq-bot-bg-top) 0%,
+    var(--weq-bot-bg-mid) 50%,
+    var(--weq-bot-bg-bot) 100%
+  );
+}
+
+html[data-theme='dark'] .weq-bot-backdrop,
+.dark .weq-bot-backdrop {
+  --weq-bot-bg-top: #0d1729;
+  --weq-bot-bg-mid: #0a1222;
+  --weq-bot-bg-bot: #070b15;
+  --weq-bot-bloom-a: color-mix(in srgb, var(--weq-accent-effective, #56a8f7) 26%, transparent);
+  --weq-bot-bloom-b: rgba(99, 102, 241, 0.18);
+  --weq-bot-bloom-c: rgba(34, 211, 238, 0.14);
+  --weq-bot-grid: rgba(186, 230, 253, 0.055);
+  --weq-bot-halo-core: #38bdf8;
+  --weq-bot-halo-mid: #3b82f6;
+  --weq-bot-line: #7dd3fc;
+  --weq-bot-line-bright: #bae6fd;
+  --weq-bot-node: #7dd3fc;
+  --weq-bot-emblem-hi: #bae6fd;
+  --weq-bot-emblem-lo: #38bdf8;
+  --weq-bot-emblem-opacity: 0.24;
+}
+
+.weq-bot-backdrop-atmosphere {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 76% 48% at 78% 12%, var(--weq-bot-bloom-a), transparent 70%),
+    radial-gradient(ellipse 68% 52% at 14% 78%, var(--weq-bot-bloom-b), transparent 72%),
+    radial-gradient(ellipse 56% 42% at 50% 30%, var(--weq-bot-bloom-c), transparent 68%),
+    radial-gradient(circle, var(--weq-bot-grid) 1px, transparent 1px);
+  background-size:
+    100% 100%,
+    100% 100%,
+    100% 100%,
+    22px 22px;
+}
+
+.weq-bot-backdrop-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.weq-bot-backdrop-scrim {
+  background:
+    linear-gradient(
+      to bottom,
+      rgba(12, 34, 68, 0.14) 0%,
+      rgba(12, 34, 68, 0.06) 36%,
+      rgba(11, 30, 62, 0.28) 72%,
+      rgba(10, 26, 54, 0.42) 100%
+    ),
+    radial-gradient(ellipse at 50% 24%, transparent 34%, rgba(10, 26, 56, 0.18) 100%);
+}
+
+html[data-theme='dark'] .weq-bot-backdrop-scrim,
+.dark .weq-bot-backdrop-scrim {
+  background:
+    linear-gradient(
+      to bottom,
+      rgba(3, 6, 14, 0.14) 0%,
+      rgba(3, 6, 14, 0.06) 38%,
+      rgba(3, 6, 14, 0.34) 76%,
+      rgba(2, 5, 12, 0.56) 100%
+    ),
+    radial-gradient(ellipse at 50% 26%, transparent 36%, rgba(2, 5, 12, 0.34) 100%);
+}
+
+/* 机器人名片卡内的主操作按钮（查看消息 / 查看空间）在深蓝/星图底上用磨砂亮色。 */
+.weq-perhome.is-bot-backdrop .weq-profile-perhome {
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.32);
+}
+
+.weq-perhome.is-bot-backdrop .weq-profile-perhome:hover {
+  border-color: rgba(255, 255, 255, 0.44);
+  background: rgba(255, 255, 255, 0.22);
+}
+
+html[data-theme='dark'] .weq-perhome.is-bot-backdrop .weq-profile-perhome,
+.dark .weq-perhome.is-bot-backdrop .weq-profile-perhome {
+  border-color: rgba(186, 230, 253, 0.26);
+  background: rgba(125, 211, 252, 0.12);
+  color: #f0f9ff;
+}
+
+html[data-theme='dark'] .weq-perhome.is-bot-backdrop .weq-profile-perhome:hover,
+.dark .weq-perhome.is-bot-backdrop .weq-profile-perhome:hover {
+  border-color: rgba(186, 230, 253, 0.42);
+  background: rgba(125, 211, 252, 0.2);
+}
+
+/* 内嵌在联系人资料面板时，用柔和内边框收束氛围背景边界。 */
+.weq-contact-personality.is-bot-backdrop {
+  border-radius: 12px;
+  overflow: hidden;
+}

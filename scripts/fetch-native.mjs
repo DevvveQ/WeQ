@@ -11,7 +11,7 @@ import * as timeFormat from '../packages/time/src/index.mjs';
  * 跨版本混用会直接解不开。显式补旧配套索引时仍从同一个 release tag 取 `.node` 与 `.dat`。
  * 应用安装包不携带三份大索引，运行时按 resources/dress/index-manifest.json 独立获取。
  *
- * **默认不是 latest，而是 `native/pinned.json` 里锚定的那个 tag**：WeQ 的代码是照着
+ * **默认使用 `native/pinned.json` 固定的 tag（而非 latest）**：WeQ 的代码是照着
  * 某一份 native 构建写的（类型、能力、装扮资源的密钥都由它决定），跟着 latest 漂会
  * 在"WeQ 已经用到新字段、而本地那份还是旧的"这类情况下静默降级。锚文件是这个仓库里
  * 唯一一处"我们认哪一份 native"的记录，升级它是一次显式提交（见 --write-pin）。

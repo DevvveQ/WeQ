@@ -30,7 +30,8 @@ import {
 } from '../lib/deferredSurfaceHandoff';
 import { IS_WEB } from '../lib/target.shared';
 
-type Box = { x: number; y: number; width: number; height: number };
+export type WindowSurfaceBox = { x: number; y: number; width: number; height: number };
+type Box = WindowSurfaceBox;
 const resizeHandles = ['n', 'e', 's', 'w', 'nw', 'ne', 'sw'] as const;
 type ResizeHandle = (typeof resizeHandles)[number] | 'se';
 const margin = 8;
@@ -70,6 +71,17 @@ function resizeBox(
   };
 }
 
+function hasBlockingOverlay(
+  ownerDocument: Document | undefined,
+  selfLayer: HTMLElement | null,
+): boolean {
+  if (hasActiveModal(ownerDocument)) return true;
+  if (!ownerDocument) return false;
+  return [...ownerDocument.querySelectorAll('.weq-member-pop-scrim')].some(
+    (element) => element !== selfLayer && !element.closest('[hidden], [inert]'),
+  );
+}
+
 /** 应用内浮窗与原位任务窗格共用边界、焦点和层级；不创建系统窗口。 */
 export function WindowSurface({
   children,
@@ -79,6 +91,8 @@ export function WindowSurface({
   centered = false,
   resizeEdges = false,
   width = 640,
+  initialBox,
+  onGeometryChange,
   labelledBy,
   title,
   className,
@@ -98,6 +112,8 @@ export function WindowSurface({
   centered?: boolean;
   resizeEdges?: boolean;
   width?: number | string;
+  initialBox?: WindowSurfaceBox | null;
+  onGeometryChange?: (box: WindowSurfaceBox | null) => void;
   labelledBy?: string;
   title?: string;
   className?: string;
@@ -141,7 +157,7 @@ export function WindowSurface({
     },
     [viewport],
   );
-  const initial = useCallback(() => {
+  const defaultInitial = useCallback(() => {
     const size = viewport();
     const w = typeof width === 'number' ? width : 640;
     const h = Math.min(
@@ -159,9 +175,15 @@ export function WindowSurface({
       height: h,
     });
   }, [viewport, width, mode, fitViewport, origin]);
+  const initial = useCallback(
+    () => (mode === 'floating' && initialBox ? fitViewport(initialBox) : defaultInitial()),
+    [mode, initialBox, fitViewport, defaultInitial],
+  );
   const [box, setBox] = useState(initial);
   const latest = useRef(box);
   latest.current = box;
+  const onGeometryChangeRef = useRef(onGeometryChange);
+  onGeometryChangeRef.current = onGeometryChange;
   const [layerRevision, setLayerRevision] = useState(0);
   const { layer, scope } = useOverlayLayerScope(active, {
     revision: layerRevision,
@@ -177,6 +199,7 @@ export function WindowSurface({
     box: Box;
     edge: ResizeHandle | undefined;
     capture: Element;
+    moved: boolean;
   } | null>(null);
   const finish = useCallback((event?: PointerEvent<HTMLDivElement>) => {
     const current = gesture.current;
@@ -184,6 +207,7 @@ export function WindowSurface({
     gesture.current = null;
     if (current.capture.hasPointerCapture(current.pointerId))
       current.capture.releasePointerCapture(current.pointerId);
+    if (current.moved) onGeometryChangeRef.current?.({ ...latest.current });
   }, []);
   useEffect(() => {
     if (!active) finish();
@@ -251,9 +275,9 @@ export function WindowSurface({
   const start = (event: PointerEvent<HTMLDivElement>) => {
     placement.capture(event);
     if (!active || !event.currentTarget.contains(event.target as Node)) return;
-    // 模态确认框打开期间不再抢层：它和本窗是两个互不相关的 body portal，
-    // 这里每 pointerdown 一次都抬高的话，会把确认框压到任务窗下面。
-    if (!hasActiveModal(document)) raise();
+    // 模态确认框或独立名片浮层打开期间不再抢层：它们与本窗是互不相关的 body portal，
+    // 这里每 pointerdown 一次都抬高的话，会把确认框或刚弹出的名片压到任务窗下面。
+    if (!hasBlockingOverlay(document, layerRef.current)) raise();
     if (mode !== 'floating' || event.button !== 0 || !(event.target instanceof Element)) return;
     const resizeHandle = event.target.closest<HTMLElement>('[data-window-resize]');
     const edge = resizeHandle?.dataset.windowResize as ResizeHandle | undefined;
@@ -273,6 +297,7 @@ export function WindowSurface({
       box: { ...latest.current },
       edge,
       capture,
+      moved: false,
     };
     capture.setPointerCapture(event.pointerId);
   };
@@ -281,11 +306,12 @@ export function WindowSurface({
     if (!current || current.pointerId !== event.pointerId) return;
     const dx = event.clientX - current.x,
       dy = event.clientY - current.y;
-    setBox(
-      current.edge
-        ? resizeBox(current.box, current.edge, dx, dy, viewport())
-        : fitViewport({ ...current.box, x: current.box.x + dx, y: current.box.y + dy }),
-    );
+    if (dx !== 0 || dy !== 0) current.moved = true;
+    const next = current.edge
+      ? resizeBox(current.box, current.edge, dx, dy, viewport())
+      : fitViewport({ ...current.box, x: current.box.x + dx, y: current.box.y + dy });
+    latest.current = next;
+    setBox(next);
   };
   return createPortal(
     <div
@@ -316,7 +342,10 @@ export function WindowSurface({
         onPointerCancel={finish}
         onLostPointerCapture={finish}
         onFocusCapture={(event) => {
-          if (!hasActiveModal(document) && event.currentTarget.contains(event.target as Node))
+          if (
+            !hasBlockingOverlay(document, layerRef.current) &&
+            event.currentTarget.contains(event.target as Node)
+          )
             raise();
         }}
         onDoubleClick={(event) => {
@@ -325,8 +354,10 @@ export function WindowSurface({
             event.target instanceof Element &&
             event.target.closest('[data-window-drag-handle]') &&
             !event.target.closest('button, input, select, textarea')
-          )
-            setBox(initial());
+          ) {
+            setBox(defaultInitial());
+            onGeometryChangeRef.current?.(null);
+          }
         }}
       >
         <div className="weq-window-content">
@@ -358,15 +389,17 @@ export function WindowSurface({
               event.preventDefault();
               event.stopPropagation();
               const step = event.shiftKey ? 64 : 16;
-              setBox((current) =>
-                resizeBox(
+              setBox((current) => {
+                const next = resizeBox(
                   current,
                   'se',
                   event.key === 'ArrowRight' ? step : event.key === 'ArrowLeft' ? -step : 0,
                   event.key === 'ArrowDown' ? step : event.key === 'ArrowUp' ? -step : 0,
                   viewport(),
-                ),
-              );
+                );
+                onGeometryChangeRef.current?.(next);
+                return next;
+              });
             }}
           >
             <MoveDiagonal2 size={14} />

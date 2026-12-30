@@ -34,13 +34,25 @@ export class OfficialAccountService {
    * 列出已登记公众号，最新记录不含 Ark 时也保留会话。
    */
   async listAccounts(): Promise<OfficialAccountSummary[]> {
-    const contacts = await this.session.recentContacts.getRecentContact();
+    // 沿用最近会话的默认窗口。预览来自下方真实消息，目录无需读取和解码 40051。
+    const recent = await this.session.recentContacts.getRecentContact(undefined, undefined, {
+      summaryOnly: true,
+    });
+    const contacts = recent.filter((row) => classifyChatType(row.chatType) === 'official');
+    if (!contacts.length) return [];
+
+    const profiles = new Map<string, { nick: string; uin: bigint }>();
+    try {
+      const names = await this.session.profileInfo.memberNamesByUids(
+        contacts.map((row) => row.targetUid),
+      );
+      for (const row of names) profiles.set(row.uid, row);
+    } catch {
+      // 资料库不可用时仍用最近会话里的名称和号码。
+    }
     const out: OfficialAccountSummary[] = [];
 
     for (const c of contacts) {
-      if (classifyChatType(c.chatType) !== 'official') continue;
-
-      // Pull the real latest message (ignore 40051 preview blob).
       const latest = await this.session.c2cMsgs.listHistory(
         await resolveC2cPartition(this.session.uidMap, c.targetUid),
         {
@@ -54,24 +66,13 @@ export class OfficialAccountService {
       const rendered = latest.map((msg: C2cMsg) => this.renderC2c(msg));
       const first = rendered[0];
 
-      // 尝试从 profile_info.db 的 public_account_profile 表获取公众号名称和 uin
-      let displayName = c.targetDisplayName;
-      let targetUin = String(c.targetUin);
-      try {
-        const profile = await this.session.profileInfo.getProfile(c.targetUid);
-        if (profile) {
-          if (profile.nick) displayName = profile.nick;
-          if (profile.uin && profile.uin !== 0n) targetUin = String(profile.uin);
-        }
-      } catch {
-        // Fallback to recent_contact fields
-      }
+      const profile = profiles.get(c.targetUid);
 
       out.push({
         peerUid: c.targetUid,
-        displayName,
+        displayName: profile?.nick || c.targetDisplayName,
         avatarUrl: null, // 前端用 targetUin 拼接
-        targetUin,
+        targetUin: String(profile?.uin || c.targetUin),
         sendTime: first?.sendTime ?? c.sendTime,
         prompt: first ? feedConversationPreview(first.elements) : '',
         latestReadPosition: first ? messageReadPosition(first) : '0:0:0',

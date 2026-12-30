@@ -186,7 +186,7 @@ export function RemoteAccountSwitcher({
         {choices.isLoading ? (
           <p role="status">正在读取账号…</p>
         ) : choices.isError ? (
-          <>
+          <div className="weq-remote-account-error">
             <p role="alert">无法读取账号列表。</p>
             <button
               type="button"
@@ -196,7 +196,7 @@ export function RemoteAccountSwitcher({
             >
               重试
             </button>
-          </>
+          </div>
         ) : !choices.data.length ? (
           <p>电脑上的 WeQ 暂无账号。</p>
         ) : (

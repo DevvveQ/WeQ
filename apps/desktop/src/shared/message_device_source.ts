@@ -9,29 +9,58 @@ import {
   type QqClientProduct,
 } from '@weq/codec/qq-client-builds';
 import {
+  FRIEND_ACCEPT_GREETING_TEXT,
+  LIVE_CLIENT_CLUSTER_RULES,
+  SYSTEM_DEVICE_FROM_APP_IDS,
   analyzeOfflineClientCluster,
   analyzeOfflineClientClusterFromBlob,
   inferLiveClientClusterFromElems,
   inferOfflineClientCluster,
   inferOfflineClientClusterFromBlob,
+  isNonClientDeviceFromAppId,
+  systemDeviceFromAppIdKind,
+  type LiveClientClusterRule,
   type LiveWireClientClusterHint,
   type OfflineClientClusterAnalysis,
   type OfflineClientClusterDiagnostic,
   type OfflineClientClusterHint,
   type OfflineClientClusterKind,
+  type SystemDeviceFromAppIdKind,
 } from '@weq/codec/client-cluster';
 
 export {
+  FRIEND_ACCEPT_GREETING_TEXT,
+  LIVE_CLIENT_CLUSTER_RULES,
+  SYSTEM_DEVICE_FROM_APP_IDS,
   analyzeOfflineClientCluster,
   analyzeOfflineClientClusterFromBlob,
   inferLiveClientClusterFromElems,
   inferOfflineClientCluster,
   inferOfflineClientClusterFromBlob,
+  isNonClientDeviceFromAppId,
+  systemDeviceFromAppIdKind,
+  type LiveClientClusterRule,
   type LiveWireClientClusterHint,
   type OfflineClientClusterAnalysis,
   type OfflineClientClusterDiagnostic,
   type OfflineClientClusterHint,
   type OfflineClientClusterKind,
+  type SystemDeviceFromAppIdKind,
+};
+
+export const SYSTEM_DEVICE_FROM_APP_ID_LABELS: Readonly<
+  Record<SystemDeviceFromAppIdKind, { title: string; method: string; source: string }>
+> = {
+  'friend-verify': {
+    title: '系统代发消息',
+    method: '系统代发',
+    source: '好友关系系统代发（3233）',
+  },
+  'location-share-fallback': {
+    title: '系统兼容提示',
+    method: '兼容提示',
+    source: '位置共享兼容提示（3130）',
+  },
 };
 
 export type DeviceHostPlatform = 'windows' | 'macos' | 'linux';
@@ -56,6 +85,8 @@ export interface MessageDeviceSourceWire {
   fromInstId?: number;
   /** 实时 MsgPush 经 `generalFlags(37)` / `elemTags` 推断出的粗略端簇（私聊 166 缺 `from_instid` 时尤为关键）。 */
   liveCluster?: OfflineClientClusterKind;
+  /** 命中的实时端簇推断规则标识（供详情页精确还原命中的实时规则与子字段；旧记录可为空）。 */
+  liveRule?: LiveClientClusterRule;
   /** 实时 MsgPush 原始元素 tag 顺序（如 `[1, 9, 37]`），供详情页排障。 */
   elemTags?: number[];
   /** 私聊 `msgType=166` 实时 `contentHead.sequence`（同人不同端各自独立跳号）。 */
@@ -484,6 +515,7 @@ export function resolveDeviceSourcePresentation(
   const direct = resolveDirectSource(source, catalog, overrides, offlineCluster, options);
   if (
     !hint ||
+    isNonClientDeviceFromAppId(source?.fromAppId) ||
     options?.isSelf ||
     options?.isSentFromWeq ||
     source?.sentFromWeq ||
@@ -586,6 +618,10 @@ function resolveDirectSource(
       fromInstId,
       fromAppId,
     };
+  }
+  // 服务端系统代发或兼容提示（如 3233 好友验证/通过、3130 位置共享兼容文本）不对应真实发送端，短路阻断旧 liveCluster 与离线 40801 回退。
+  if (systemDeviceFromAppIdKind(fromAppId) !== null) {
+    return null;
   }
 
   const auto = fromInstId ? resolveQqClientBuild(fromInstId, catalog) : null;

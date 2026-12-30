@@ -1,5 +1,6 @@
 import type { QqClientBuildCatalog } from '@weq/codec/qq-client-builds';
 import {
+  isNonClientDeviceFromAppId,
   resolveDeviceSourcePresentation,
   type DeviceSourceForm,
   type DeviceSourceIconKind,
@@ -7,7 +8,11 @@ import {
   type MessageDeviceSourceWire,
   type OfflineClientClusterKind,
 } from '../shared/message_device_source';
-import type { MessageDeviceSourceStore } from './message_device_sources';
+import {
+  matchesDeviceSourceIdentity,
+  type MessageDeviceSourceStore,
+  type StoredDeviceSourceEntry,
+} from './message_device_sources';
 
 import {
   alternatingVersions,
@@ -26,8 +31,7 @@ export function privateSequenceSample(
 ) {
   if (
     source?.sentFromWeq ||
-    source?.fromAppId === 3091 ||
-    source?.fromAppId === 1016 ||
+    isNonClientDeviceFromAppId(source?.fromAppId) ||
     source?.liveCluster === 'bot' ||
     row.cluster === 'bot' ||
     (source?.liveCluster && row.cluster && source.liveCluster !== row.cluster)
@@ -60,7 +64,8 @@ export function sequenceEvidence(rows: readonly Sample[]) {
 
 export function contactDevices(
   samples: { privateRows: (Sample & { seq: string })[]; groupRows: (Sample & { seq: string })[] },
-  store: Pick<MessageDeviceSourceStore, 'recentGroupSources' | 'lookupBatch'>,
+  store: Pick<MessageDeviceSourceStore, 'recentGroupSources' | 'lookupBatch'> &
+    Partial<Pick<MessageDeviceSourceStore, 'lookupBatchEntries'>>,
   uid: string,
   groupCode: string | undefined,
   catalog: QqClientBuildCatalog,
@@ -99,19 +104,38 @@ export function contactDevices(
     return resolved.get(key) ?? null;
   }
   function addLocal(rows: typeof samples.privateRows, kind: 'group' | 'c2c', conv: string) {
-    const live = store.lookupBatch(
-      kind,
-      conv,
-      rows.filter((row) => kind === 'c2c' || !inGroup.has(row.seq)).map((row) => row.seq),
-    );
+    const seqs = rows
+      .filter((row) => kind === 'c2c' || !inGroup.has(row.seq))
+      .map((row) => row.seq);
+    const liveEntries: Map<string, StoredDeviceSourceEntry> =
+      typeof store.lookupBatchEntries === 'function'
+        ? store.lookupBatchEntries(kind, conv, seqs)
+        : new Map(
+            Array.from(store.lookupBatch(kind, conv, seqs), ([seq, source]) => [
+              seq,
+              { source, ...(source.sentFromWeq ? { isSelf: true } : {}) },
+            ]),
+          );
     for (const row of rows) {
       const current = kind === 'group' ? inGroup.get(row.seq) : undefined;
-      const source = current?.source ?? live.get(row.seq);
+      let source: MessageDeviceSourceWire | undefined = current?.source;
+      if (!source) {
+        const entry = liveEntries.get(row.seq);
+        if (
+          entry &&
+          matchesDeviceSourceIdentity(kind, entry, {
+            clientSeq: kind === 'c2c' && row.clientSeq > 0 ? row.clientSeq : undefined,
+            sendType: 0,
+            isSelf: false,
+          })
+        ) {
+          source = entry.source;
+        }
+      }
       if (current) inGroup.delete(row.seq);
       if (
         source?.sentFromWeq ||
-        source?.fromAppId === 3091 ||
-        source?.fromAppId === 1016 ||
+        isNonClientDeviceFromAppId(source?.fromAppId) ||
         source?.liveCluster === 'bot' ||
         row.cluster === 'bot'
       )

@@ -491,7 +491,7 @@ export class CollectionService {
     this.details?.reload();
   }
 
-  /** 统一的 weiyun.com 凭据调用闭环：遇 WebAuthError 自动驱逐旧票并重试一次，确保过期 seed 不永久短路。 */
+  /** 统一封装 weiyun.com 凭据调用：遇 WebAuthError 自动驱逐旧票并重试一次，避免过期 seed 永久短路。 */
   private async withWeiyunCredential<T>(
     fn: (credential: WebCredential) => Promise<T>,
     beforeSend?: () => void,

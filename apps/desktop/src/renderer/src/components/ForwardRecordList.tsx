@@ -17,12 +17,19 @@ import {
   Download,
   FileText,
   Forward,
+  GitCompareArrows,
   Image as ImageIcon,
   ListPlus,
   Share2,
   X,
 } from 'lucide-react';
 import { MAX_INTENT_CONTEXT_MESSAGES } from '@weq/service/intent-context';
+import type {
+  ForwardLocalDiffItem,
+  ForwardSourceNodeAnchor,
+  ForwardSourceResolution,
+  OmittedContextGap,
+} from '@weq/service';
 import type { Message, User } from '../im-template/template/types';
 import { hasActiveModal } from '../lib/overlayStack';
 import { useMessageBatchReview } from '../hooks/useMessageBatchReview';
@@ -30,6 +37,7 @@ import type { MessageBatchAction } from '../lib/messageBatchAction';
 import { MessageBatchActionDialog } from './MessageBatchActionDialog';
 import {
   MessageContextMenu,
+  type MessageContextLocateTarget,
   type MessageContextMenuState,
   type MessageDetailsSelection,
 } from '../im-template/template/messageContextMenu';
@@ -68,6 +76,7 @@ import {
   forwardIntentText,
   forwardMessage,
   forwardRecordTarget,
+  forwardSanitizationNotice,
   forwardTextClipboard,
   isForwardContinuation,
   type ForwardEntry,
@@ -92,6 +101,27 @@ import {
 } from './intentSense/context.shared';
 import { useRestrictedMode } from '../state/restrictedMode';
 import { restrictedActionTitle } from '../lib/restrictedMode';
+import {
+  ForwardOmittedContextDivider,
+  INITIAL_OMITTED_GAP_STATE,
+  type OmittedGapUiState,
+} from './ForwardOmittedContextDivider';
+import { forwardDiffRowBadgeLabel } from './ForwardLocalDiffModal';
+
+export interface ForwardQ4ContextProps {
+  sourceResolution: ForwardSourceResolution | null;
+  syntheticNotice: string | null;
+  showOmittedContext: boolean;
+  omittedGaps: readonly OmittedContextGap[];
+  gapStates: Readonly<Record<string, OmittedGapUiState>>;
+  onExpandGap: (gap: OmittedContextGap) => void;
+  onCollapseGap: (gapId: string) => void;
+  onLoadMoreGap: (gap: OmittedContextGap) => void;
+  onJumpToSource?: (anchor?: { msgId?: string; msgSeq?: string }) => void;
+  onLocateNodeAnchor?: (anchor: ForwardSourceNodeAnchor) => void;
+  diffs: readonly ForwardLocalDiffItem[];
+  onOpenDiffAt: (diffIndex: number) => void;
+}
 
 export interface ForwardActions {
   binding: QQWriteBinding | null;
@@ -127,6 +157,7 @@ export function ForwardRecordList({
   entries,
   actions,
   groupMessages,
+  q4,
   renderRow,
   dismissRef,
 }: {
@@ -134,6 +165,7 @@ export function ForwardRecordList({
   entries: ForwardEntry[];
   actions: ForwardActions;
   groupMessages: boolean;
+  q4?: ForwardQ4ContextProps;
   renderRow: (
     entry: ForwardEntry,
     standalone?: boolean,
@@ -647,6 +679,31 @@ export function ForwardRecordList({
     setTools({ kind, anchor: button, x: rect.right, y: rect.top - 4 });
   }
 
+  const sanitizationNotice = useMemo(() => forwardSanitizationNotice(entries), [entries]);
+  const diffsByIndex = useMemo(() => {
+    const map = new Map<number, { diff: ForwardLocalDiffItem; diffIndex: number }>();
+    q4?.diffs.forEach((diff, diffIndex) => {
+      if (!map.has(diff.recordIndex)) map.set(diff.recordIndex, { diff, diffIndex });
+    });
+    return map;
+  }, [q4?.diffs]);
+  const gapsBySlot = useMemo(() => {
+    const beforeHead: OmittedContextGap[] = [];
+    const afterTail: OmittedContextGap[] = [];
+    const afterIndex = new Map<number, OmittedContextGap[]>();
+    if (q4?.showOmittedContext) {
+      for (const gap of q4.omittedGaps) {
+        if (gap.position === 'before-head') beforeHead.push(gap);
+        else if (gap.position === 'after-tail') afterTail.push(gap);
+        else if (gap.afterRecordIndex !== undefined) {
+          const list = afterIndex.get(gap.afterRecordIndex);
+          if (list) list.push(gap);
+          else afterIndex.set(gap.afterRecordIndex, [gap]);
+        }
+      }
+    }
+    return { beforeHead, afterTail, afterIndex };
+  }, [q4?.showOmittedContext, q4?.omittedGaps]);
   const media = menu?.state.mediaTarget;
   const save = media ? messageMediaSaveSource(media) : null;
   const rawVoice = media ? messageRawVoiceSaveSource(media) : null;
@@ -677,98 +734,161 @@ export function ForwardRecordList({
           else void copySelected(event.shiftKey ? 'rich' : 'text');
         }}
       >
-        {entries.map((entry) => (
-          <Fragment key={entry.id}>
-            {entry.showTime ? <MessageTimeDivider value={entry.sendTimeMs} /> : null}
-            <div
-              data-message-id={entry.id}
-              data-forward-continuation={isForwardContinuation(entry) || undefined}
-              className={`weq-forward-item weq-message-selectable${mode ? ' selection-mode' : ''}${visibleIds.has(entry.id) ? ' is-selected' : ''}`}
-              tabIndex={0}
-              role="group"
-              onContextMenu={(event: MouseEvent<HTMLDivElement>) => {
-                event.preventDefault();
-                event.stopPropagation();
-                const touch = press.current !== null || suppressTouchClick.current;
-                endPress();
-                if (!mode && !suppressTouchClick.current) {
-                  if (touch) suppressTouchClick.current = true;
-                  openMenu(
-                    entry,
-                    event.currentTarget,
-                    event.target,
-                    { x: event.clientX, y: event.clientY },
-                    touch ? 'mobile' : 'desktop',
-                  );
-                }
-              }}
-              onPointerDown={(event) => beginTouch(event, entry)}
-              onPointerMove={(event) => {
-                const start = press.current;
-                if (
-                  start?.pointer === event.pointerId &&
-                  Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8
-                )
-                  endPress();
-              }}
-              onPointerUp={endPress}
-              onPointerCancel={endPress}
-              onClickCapture={(event) => {
-                if (
-                  runForceClick(event.nativeEvent, 'message', (target) => {
-                    if (mode) return false;
-                    const state = messageTarget(entry, event.currentTarget, target);
-                    closeMenu();
-                    setDetails({
-                      entry,
-                      selection: {
-                        message: state.message,
-                        cardElements: messageCardElements(state),
-                      },
-                    });
-                    return true;
-                  })
-                ) {
+        {sanitizationNotice ? (
+          <div className="weq-forward-sanitization-notice" role="note">
+            {sanitizationNotice}
+          </div>
+        ) : null}
+        {q4?.syntheticNotice ? (
+          <div className="weq-forward-synthetic-notice" role="note">
+            {q4.syntheticNotice}
+          </div>
+        ) : null}
+        {gapsBySlot.beforeHead.map((gap) => (
+          <ForwardOmittedContextDivider
+            key={gap.gapId}
+            gap={gap}
+            state={q4?.gapStates[gap.gapId] ?? INITIAL_OMITTED_GAP_STATE}
+            onExpand={(target) => q4?.onExpandGap(target)}
+            onCollapse={(gapId) => q4?.onCollapseGap(gapId)}
+            onLoadMore={(target) => q4?.onLoadMoreGap(target)}
+            onJumpToSource={q4?.onJumpToSource}
+          />
+        ))}
+        {entries.map((entry) => {
+          const rowDiff = diffsByIndex.get(entry.index);
+          const betweenGaps = gapsBySlot.afterIndex.get(entry.index) ?? [];
+          return (
+            <Fragment key={entry.id}>
+              {entry.showTime ? <MessageTimeDivider value={entry.sendTimeMs} /> : null}
+              <div
+                data-message-id={entry.id}
+                data-forward-continuation={isForwardContinuation(entry) || undefined}
+                className={`weq-forward-item weq-message-selectable${mode ? ' selection-mode' : ''}${visibleIds.has(entry.id) ? ' is-selected' : ''}`}
+                tabIndex={0}
+                role="group"
+                onContextMenu={(event: MouseEvent<HTMLDivElement>) => {
+                  event.preventDefault();
                   event.stopPropagation();
-                  return;
-                }
-                if (!mode && !suppressTouchClick.current) return;
-                event.preventDefault();
-                event.stopPropagation();
-                if (suppressTouchClick.current) suppressTouchClick.current = false;
-                else toggle(entry.id, event);
-              }}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                const menuKey =
-                  event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10');
-                const toggleKey =
-                  mode &&
-                  event.target === event.currentTarget &&
-                  (event.key === ' ' || event.key === 'Enter');
-                if ((!menuKey || mode) && !toggleKey) return;
-                event.preventDefault();
-                event.stopPropagation();
-                if (toggleKey) toggle(entry.id, event);
-                else {
-                  const { left, top } = event.currentTarget.getBoundingClientRect();
-                  openMenu(
-                    entry,
-                    event.currentTarget,
-                    event.target,
-                    { x: left + 8, y: top + 8 },
-                    'desktop',
-                  );
-                }
-              }}
-            >
-              {mode ? <MessageSelectionMark selected={visibleIds.has(entry.id)} /> : null}
-              {mode ? (
-                <span className="sr-only">{ids.has(entry.id) ? '已选中' : '未选中'}</span>
+                  const touch = press.current !== null || suppressTouchClick.current;
+                  endPress();
+                  if (!mode && !suppressTouchClick.current) {
+                    if (touch) suppressTouchClick.current = true;
+                    openMenu(
+                      entry,
+                      event.currentTarget,
+                      event.target,
+                      { x: event.clientX, y: event.clientY },
+                      touch ? 'mobile' : 'desktop',
+                    );
+                  }
+                }}
+                onPointerDown={(event) => beginTouch(event, entry)}
+                onPointerMove={(event) => {
+                  const start = press.current;
+                  if (
+                    start?.pointer === event.pointerId &&
+                    Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8
+                  )
+                    endPress();
+                }}
+                onPointerUp={endPress}
+                onPointerCancel={endPress}
+                onClickCapture={(event) => {
+                  if (
+                    runForceClick(event.nativeEvent, 'message', (target) => {
+                      if (mode) return false;
+                      const state = messageTarget(entry, event.currentTarget, target);
+                      closeMenu();
+                      setDetails({
+                        entry,
+                        selection: {
+                          message: state.message,
+                          cardElements: messageCardElements(state),
+                        },
+                      });
+                      return true;
+                    })
+                  ) {
+                    event.stopPropagation();
+                    return;
+                  }
+                  if (!mode && !suppressTouchClick.current) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  if (suppressTouchClick.current) suppressTouchClick.current = false;
+                  else toggle(entry.id, event);
+                }}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                  const menuKey =
+                    event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10');
+                  const toggleKey =
+                    mode &&
+                    event.target === event.currentTarget &&
+                    (event.key === ' ' || event.key === 'Enter');
+                  if ((!menuKey || mode) && !toggleKey) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  if (toggleKey) toggle(entry.id, event);
+                  else {
+                    const { left, top } = event.currentTarget.getBoundingClientRect();
+                    openMenu(
+                      entry,
+                      event.currentTarget,
+                      event.target,
+                      { x: left + 8, y: top + 8 },
+                      'desktop',
+                    );
+                  }
+                }}
+              >
+                {mode ? <MessageSelectionMark selected={visibleIds.has(entry.id)} /> : null}
+                {mode ? (
+                  <span className="sr-only">{ids.has(entry.id) ? '已选中' : '未选中'}</span>
+                ) : null}
+                {renderRow(entry, false, openDeviceDetails)}
+              </div>
+              {rowDiff && q4 ? (
+                <div className="weq-forward-row-diff">
+                  <button
+                    type="button"
+                    className="weq-forward-row-diff-btn"
+                    data-weq-fold-toggle=""
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      q4.onOpenDiffAt(rowDiff.diffIndex);
+                    }}
+                  >
+                    <GitCompareArrows size={12} strokeWidth={1.85} aria-hidden="true" />
+                    <span>{forwardDiffRowBadgeLabel(rowDiff.diff)} · 比对</span>
+                  </button>
+                </div>
               ) : null}
-              {renderRow(entry, false, openDeviceDetails)}
-            </div>
-          </Fragment>
+              {betweenGaps.map((gap) => (
+                <ForwardOmittedContextDivider
+                  key={gap.gapId}
+                  gap={gap}
+                  state={q4?.gapStates[gap.gapId] ?? INITIAL_OMITTED_GAP_STATE}
+                  onExpand={(target) => q4?.onExpandGap(target)}
+                  onCollapse={(gapId) => q4?.onCollapseGap(gapId)}
+                  onLoadMore={(target) => q4?.onLoadMoreGap(target)}
+                  onJumpToSource={q4?.onJumpToSource}
+                />
+              ))}
+            </Fragment>
+          );
+        })}
+        {gapsBySlot.afterTail.map((gap) => (
+          <ForwardOmittedContextDivider
+            key={gap.gapId}
+            gap={gap}
+            state={q4?.gapStates[gap.gapId] ?? INITIAL_OMITTED_GAP_STATE}
+            onExpand={(target) => q4?.onExpandGap(target)}
+            onCollapse={(gapId) => q4?.onCollapseGap(gapId)}
+            onLoadMore={(target) => q4?.onLoadMoreGap(target)}
+            onJumpToSource={q4?.onJumpToSource}
+          />
         ))}
         {marquee.box ? (
           <div className="weq-message-marquee" aria-hidden style={marquee.box} />
@@ -910,101 +1030,138 @@ export function ForwardRecordList({
           }
         />
       )}
-      {menu && (
-        <MessageContextMenu
-          state={menu.state}
-          metadataPrecision={grayTipOf(menu.entry.record) ? undefined : 'second'}
-          metadataSequence={menu.entry.record.msgSeq?.toString()}
-          onClose={closeMenu}
-          onCopy={() => copyOne(menu)}
-          onMultiSelect={() => {
-            closeMenu();
-            startSelection();
-            menu.state.originElement?.focus({ preventScroll: true });
-            anchor.current = menu.entry.id;
-            setIds(new Set([menu.entry.id]));
-          }}
-          onForward={(message) => {
-            closeMenu();
-            actions.forward([message]);
-          }}
-          forwardBlockedReason={forwardBlockedReason ?? null}
-          onAddToComposition={
-            actions.binding
-              ? (message) => {
-                  closeMenu();
-                  actions.addMaterial([message]);
-                }
-              : undefined
-          }
-          onExport={
-            canExport && menu.state.forwardTarget
-              ? () => {
-                  exportRows({ entry: menu.entry, card: menu.state.forwardTarget! });
-                  closeMenu();
-                }
-              : undefined
-          }
-          onViewDetails={(selection) => setDetails({ selection, entry: menu.entry })}
-          onSaveMedia={
-            save
-              ? () => {
-                  closeMenu();
-                  void mediaSave.run(save);
-                }
-              : undefined
-          }
-          onSaveRawVoice={
-            rawVoice
-              ? () => {
-                  closeMenu();
-                  void mediaSave.run(rawVoice);
-                }
-              : undefined
-          }
-          downloadDisabled={mediaSave.disabled}
-          forwardVoice={{
-            carrierId: win.rootMsgId,
-            kind: win.kind,
-            conv: win.conv,
-            resId: win.resId,
-          }}
-          favoriteEmojiAction={
-            menu.state.favoriteEmojiUrl ? (
-              <MessageFavoriteEmojiAction
-                url={menu.state.favoriteEmojiUrl}
-                mediaLabel={media?.label}
-                onClose={closeMenu}
-              />
-            ) : null
-          }
-          revealAction={
-            !IS_WEB && media && actions.binding ? (
-              <MessageMediaRevealAction
-                key={JSON.stringify(media)}
-                target={media}
-                binding={actions.binding}
-                onClose={closeMenu}
-              />
-            ) : null
-          }
-          intentAction={
-            intentEnabled && forwardIntentText(menu.entry) ? (
-              <MessageMenuButton
-                type="button"
-                disabled={!!runningIntent}
-                onClick={() => {
-                  closeMenu();
-                  void analyze([menu.entry]);
-                }}
-              >
-                <BrainCircuit size={17} />
-                <span>意图感知</span>
-              </MessageMenuButton>
-            ) : null
-          }
-        />
-      )}
+      {menu &&
+        (() => {
+          const nodeAnchors = q4?.onLocateNodeAnchor
+            ? (q4.sourceResolution?.nodeAnchors?.[menu.entry.index] ?? [])
+            : [];
+          const singleLocateAnchor = nodeAnchors.length === 1 ? nodeAnchors[0] : undefined;
+          const locateTargets: MessageContextLocateTarget[] | undefined =
+            nodeAnchors.length >= 2 && q4?.onLocateNodeAnchor
+              ? nodeAnchors.map((anchor) => {
+                  const detail =
+                    anchor.kind === 'group' && anchor.msgSeq && anchor.msgSeq !== '0'
+                      ? `#${anchor.msgSeq}`
+                      : anchor.kind === 'group'
+                        ? '群聊'
+                        : '私聊';
+                  const label = anchor.isSameConversation
+                    ? `${anchor.displayName}（当前会话）`
+                    : anchor.displayName;
+                  return {
+                    id: `${anchor.kind}:${anchor.convId}:${anchor.msgId}`,
+                    label,
+                    kind: anchor.kind,
+                    detail,
+                    onLocate: () => q4.onLocateNodeAnchor?.(anchor),
+                  };
+                })
+              : undefined;
+          return (
+            <MessageContextMenu
+              state={menu.state}
+              metadataPrecision={grayTipOf(menu.entry.record) ? undefined : 'second'}
+              metadataSequence={menu.entry.record.msgSeq?.toString()}
+              onClose={closeMenu}
+              onLocate={
+                singleLocateAnchor && q4?.onLocateNodeAnchor
+                  ? () => {
+                      closeMenu();
+                      q4.onLocateNodeAnchor?.(singleLocateAnchor);
+                    }
+                  : undefined
+              }
+              locateTargets={locateTargets}
+              onCopy={() => copyOne(menu)}
+              onMultiSelect={() => {
+                closeMenu();
+                startSelection();
+                menu.state.originElement?.focus({ preventScroll: true });
+                anchor.current = menu.entry.id;
+                setIds(new Set([menu.entry.id]));
+              }}
+              onForward={(message) => {
+                closeMenu();
+                actions.forward([message]);
+              }}
+              forwardBlockedReason={forwardBlockedReason ?? null}
+              onAddToComposition={
+                actions.binding
+                  ? (message) => {
+                      closeMenu();
+                      actions.addMaterial([message]);
+                    }
+                  : undefined
+              }
+              onExport={
+                canExport && menu.state.forwardTarget
+                  ? () => {
+                      exportRows({ entry: menu.entry, card: menu.state.forwardTarget! });
+                      closeMenu();
+                    }
+                  : undefined
+              }
+              onViewDetails={(selection) => setDetails({ selection, entry: menu.entry })}
+              onSaveMedia={
+                save
+                  ? () => {
+                      closeMenu();
+                      void mediaSave.run(save);
+                    }
+                  : undefined
+              }
+              onSaveRawVoice={
+                rawVoice
+                  ? () => {
+                      closeMenu();
+                      void mediaSave.run(rawVoice);
+                    }
+                  : undefined
+              }
+              downloadDisabled={mediaSave.disabled}
+              forwardVoice={{
+                carrierId: win.rootMsgId,
+                kind: win.kind,
+                conv: win.conv,
+                resId: win.resId,
+              }}
+              favoriteEmojiAction={
+                menu.state.favoriteEmojiUrl ? (
+                  <MessageFavoriteEmojiAction
+                    url={menu.state.favoriteEmojiUrl}
+                    mediaLabel={media?.label}
+                    onClose={closeMenu}
+                  />
+                ) : null
+              }
+              revealAction={
+                !IS_WEB && media && actions.binding ? (
+                  <MessageMediaRevealAction
+                    key={JSON.stringify(media)}
+                    target={media}
+                    binding={actions.binding}
+                    onClose={closeMenu}
+                  />
+                ) : null
+              }
+              intentAction={
+                intentEnabled && forwardIntentText(menu.entry) ? (
+                  <MessageMenuButton
+                    type="button"
+                    disabled={!!runningIntent}
+                    onClick={() => {
+                      closeMenu();
+                      void analyze([menu.entry]);
+                    }}
+                  >
+                    <BrainCircuit size={17} />
+                    <span>意图感知</span>
+                  </MessageMenuButton>
+                ) : null
+              }
+            />
+          );
+        })()}
       {details ? (
         <MessageDetails
           key={`${details.entry.id}:${details.initialTab ?? 'body'}`}
@@ -1012,6 +1169,7 @@ export function ForwardRecordList({
           initialTab={details.initialTab}
           snapshot={details.entry.record}
           isSender={details.entry.record.isSender}
+          forwardSource={q4?.sourceResolution}
           forwardRecord={{
             target: forwardRecordTarget(details.entry),
             children: details.entry.record.subMsgs,
