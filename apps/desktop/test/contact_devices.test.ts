@@ -295,3 +295,182 @@ it('单侧补全接受 60 秒和差 4，拒绝超界、倒序、回绕与跨多�
   rows[1]!.sendTime = '161';
   expect(withWindowDevices(rows, 'u_peer')).toBe(rows);
 });
+
+it('屏蔽 3233/3130 系统代发与重加好友验证灰条上下文，同时保留经典 PCQQ 相邻图片推测', () => {
+  const rows: MessageWire[] = [
+    {
+      msgId: '1',
+      msgSeq: '51',
+      clientSeq: '1',
+      sendTime: '1000',
+      senderUid: 'u_peer',
+      senderUin: '12345',
+      sendType: '0',
+      offlineDeviceCluster: 'desktop',
+      elements: [{ type: 'text', data: { textContent: '问题1:请留cn\n回答:小号' } }],
+    },
+    {
+      msgId: '2',
+      msgSeq: '51',
+      clientSeq: '0',
+      sendTime: '1000',
+      senderUid: '',
+      senderUin: '0',
+      sendType: '3',
+      elements: [
+        {
+          type: 'grayTipXml',
+          data: { grayTipXmlContent: '<gtip><nor>以上为验证消息</nor></gtip>' },
+        },
+      ],
+    },
+    {
+      msgId: '3',
+      msgSeq: '52',
+      clientSeq: '10',
+      sendTime: '1000',
+      senderUid: 'u_peer',
+      senderUin: '12345',
+      sendType: '0',
+      deviceSource: { fromAppId: 3233, elemTags: [1, 37, 9], clientSeq: 10 },
+      elements: [
+        { type: 'text', data: { textContent: '我们已成功添加为好友，现在可以开始聊天啦～' } },
+      ],
+    },
+    // 无灰条、仅靠 seq+1 打招呼（textContent）撤回验证消息的离线 desktop
+    {
+      msgId: '11',
+      msgSeq: '81',
+      clientSeq: '1',
+      sendTime: '1500',
+      senderUid: 'u_peer',
+      senderUin: '12345',
+      sendType: '0',
+      offlineDeviceCluster: 'desktop',
+      elements: [{ type: 'text', data: { textContent: '仅靠打招呼撤回的自定义验证' } }],
+    },
+    {
+      msgId: '12',
+      msgSeq: '82',
+      clientSeq: '10',
+      sendTime: '1500',
+      senderUid: 'u_peer',
+      senderUin: '12345',
+      sendType: '0',
+      elements: [
+        { type: 'text', data: { textContent: '我们已成功添加为好友，现在可以开始聊天啦～' } },
+      ],
+    },
+    // JSON 灰条（grayTipPoke）且验证消息本身无 offlineDeviceCluster，仍应阻断相邻 sequenceHint
+    {
+      msgId: '13',
+      msgSeq: '91',
+      clientSeq: '1',
+      sendTime: '1800',
+      senderUid: 'u_peer',
+      senderUin: '12345',
+      sendType: '0',
+      elements: [{ type: 'text', data: { textContent: 'JSON 灰条验证消息' } }],
+    },
+    {
+      msgId: '14',
+      msgSeq: '91',
+      clientSeq: '0',
+      sendTime: '1800',
+      senderUid: '',
+      senderUin: '0',
+      sendType: '3',
+      elements: [
+        { type: 'grayTipPoke', data: { tipJson: '{"items":[{"txt":"以上为验证消息"}]}' } },
+      ],
+    },
+    {
+      msgId: '15',
+      msgSeq: '92',
+      clientSeq: '2',
+      sendTime: '1810',
+      senderUid: 'u_peer',
+      senderUin: '12345',
+      sendType: '0',
+      offlineDeviceCluster: 'android-main',
+      elements: [{ type: 'text', data: { textContent: '正常消息' } }],
+    },
+    // 经典 PCQQ（fromAppId=1, 1,37,9）夹着一张图片（clientSeq=21887）
+    {
+      msgId: '4',
+      msgSeq: '10598',
+      clientSeq: '21886',
+      sendTime: '2000',
+      senderUid: 'u_peer',
+      senderUin: '12345',
+      sendType: '0',
+      deviceSource: {
+        fromAppId: 1,
+        liveCluster: 'desktop',
+        elemTags: [1, 37, 9],
+        clientSeq: 21886,
+      },
+      elements: [{ type: 'text', data: { textContent: 'hi' } }],
+    },
+    {
+      msgId: '5',
+      msgSeq: '10599',
+      clientSeq: '21887',
+      sendTime: '2005',
+      senderUid: 'u_peer',
+      senderUin: '12345',
+      sendType: '0',
+      deviceSource: { fromAppId: 1, elemTags: [4, 37, 9], clientSeq: 21887 },
+      elements: [],
+    },
+    {
+      msgId: '6',
+      msgSeq: '10600',
+      clientSeq: '21888',
+      sendTime: '2010',
+      senderUid: 'u_peer',
+      senderUin: '12345',
+      sendType: '0',
+      deviceSource: {
+        fromAppId: 1,
+        liveCluster: 'desktop',
+        elemTags: [1, 37, 9],
+        clientSeq: 21888,
+      },
+      elements: [{ type: 'text', data: { textContent: 'ok' } }],
+    },
+  ];
+  const projected = withWindowDevices(rows, 'u_peer');
+  expect(projected[0]?.offlineDeviceCluster).toBeUndefined();
+  expect(projected[0]?.deviceSource?.sequenceHint).toBeUndefined();
+  expect(projected[2]?.deviceSource?.sequenceHint).toBeUndefined();
+  expect(projected[3]?.offlineDeviceCluster).toBeUndefined();
+  expect(projected[5]?.deviceSource?.sequenceHint).toBeUndefined();
+  expect(projected[9]?.deviceSource?.sequenceHint).toEqual({ platform: 'desktop', side: 'both' });
+
+  // contactDevices 同样排除 3233 / 3130，不计入桌面端
+  const summary = contactDevices(
+    {
+      privateRows: [
+        { seq: '51', clientSeq: 1, time: 1000, cluster: 'desktop' },
+        { seq: '52', clientSeq: 10, time: 1000, cluster: 'desktop' },
+        { seq: '53', clientSeq: 12775, time: 1010, cluster: 'desktop' },
+      ],
+      groupRows: [],
+    },
+    {
+      recentGroupSources: () => [],
+      lookupBatch: () =>
+        new Map([
+          ['51', { fromAppId: 3233, liveCluster: 'desktop' }],
+          ['52', { fromAppId: 3233, liveCluster: 'desktop' }],
+          ['53', { fromAppId: 3130 }],
+        ]),
+    },
+    'u_peer',
+    undefined,
+    bundledQqClientBuildCatalog,
+    {},
+  );
+  expect(summary.entries).toEqual([]);
+});

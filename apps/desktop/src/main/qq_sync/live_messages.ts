@@ -399,7 +399,7 @@ export function decodeLivePush(body: Uint8Array, selfUid: string, selfUin: strin
     const liveWire = inferLiveClientClusterFromElems(
       group ? 'group' : 'c2c',
       wireElems,
-      group ? undefined : { seq: Number(msgSeqRaw), clientSeq },
+      group ? { fromAppId } : { seq: Number(msgSeqRaw), clientSeq, fromAppId },
     );
     const liveDeviceSource =
       fromAppId || fromInstId || liveWire.cluster || liveWire.elemTags.length

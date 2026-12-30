@@ -6,6 +6,38 @@ export type OfflineClientClusterKind = 'android-main' | 'desktop' | 'ios-ipad' |
 
 export type OfflineClientClusterScope = 'c2c' | 'group';
 
+export type SystemDeviceFromAppIdKind = 'friend-verify' | 'location-share-fallback';
+
+/** 服务端系统代发或兼容提示通道（不对应真实客户端设备）。 */
+export const SYSTEM_DEVICE_FROM_APP_IDS: Readonly<Record<number, SystemDeviceFromAppIdKind>> = {
+  3233: 'friend-verify',
+  3130: 'location-share-fallback',
+};
+
+export function systemDeviceFromAppIdKind(
+  fromAppId: number | null | undefined,
+): SystemDeviceFromAppIdKind | null {
+  if (typeof fromAppId !== 'number' || !Number.isInteger(fromAppId) || fromAppId <= 0) {
+    return null;
+  }
+  return SYSTEM_DEVICE_FROM_APP_IDS[fromAppId] ?? null;
+}
+
+/** 非普通人类客户端来源标识：机器人、公众号及服务端系统代发/兼容通道。 */
+export function isNonClientDeviceFromAppId(fromAppId: number | null | undefined): boolean {
+  return fromAppId === 3091 || fromAppId === 1016 || systemDeviceFromAppIdKind(fromAppId) !== null;
+}
+
+export const FRIEND_ACCEPT_GREETING_TEXT = '我们已成功添加为好友，现在可以开始聊天啦～';
+
+const AMBIGUOUS_PRIVATE_SYSTEM_TEXTS = new Set<string>([
+  '请求添加你为好友',
+  FRIEND_ACCEPT_GREETING_TEXT,
+  '[位置共享]请在新版手机QQ查看。',
+  '发送了一条泡泡消息，请在最新版本手机QQ查看。',
+  '请查看群内的班级作业 (系统发送的提醒，无需回复)',
+]);
+
 export interface OfflineClientClusterHint {
   kind: OfflineClientClusterKind;
   /** 主聊天流与右键菜单使用的简洁端名，不含内部层号或置信度术语。 */
@@ -229,14 +261,18 @@ function firstLenField(bytes: Uint8Array, targetTag: number): Uint8Array | null 
   return null;
 }
 
-interface PrivateTextContext {
+export interface PrivateTextContext {
   seq?: number | null;
   clientSeq?: number | null;
   text?: string;
+  fromAppId?: number | null;
+  /** 会话上下文已确认属于好友验证消息（同 seq 含「以上为验证消息」灰条或紧邻好友通过打招呼）。 */
+  friendVerifyContext?: boolean;
 }
 
-// 好友验证可能带自定义文本。会话和发送方序号同时从 1 开始时，装扮不足以证明用了电脑。
+// 好友验证、好友通过打招呼及系统兼容提示在本地装扮和私聊纯文本里会与桌面端撞脸，不作为桌面端证据。
 function ambiguousPrivateText(context?: PrivateTextContext, body?: Uint8Array | null): boolean {
+  if (context?.friendVerifyContext) return true;
   if (context?.seq === 1 && context.clientSeq === 1) return true;
   let text = context?.text;
   if (text == null && body?.length && body.length <= 512) {
@@ -245,7 +281,7 @@ function ambiguousPrivateText(context?: PrivateTextContext, body?: Uint8Array | 
     const content = firstLenField(entry, 45101);
     if (content) text = new TextDecoder().decode(content);
   }
-  return !!text && (text.trim() === '请求添加你为好友' || !!specialFallbackKind(text));
+  return !!text && (AMBIGUOUS_PRIVATE_SYSTEM_TEXTS.has(text.trim()) || !!specialFallbackKind(text));
 }
 
 function has40800PicMd532Hex(bytes: Uint8Array): boolean {
@@ -661,7 +697,7 @@ export function analyzeOfflineClientClusterFromBlob(
           diagnostic: {
             status: 'ambiguous',
             reason:
-              '虽仅含 41511 且缺 41512 与会员/铭牌字段，但命中了闪照、表情弹射、戳一戳兼容提示、默认好友申请或首条消息（40003=40005=1），已撤回桌面端推断。',
+              '虽仅含 41511 且缺 41512 与会员/铭牌字段，但命中了好友验证/通过、位置共享、泡泡、闪照、表情弹射、戳一戳、班级作业等系统或兼容提示，或首条验证消息（40003=40005=1），已撤回桌面端推断。',
             ...c2cTags,
           },
         };
@@ -881,6 +917,9 @@ export function inferLiveClientClusterFromElems(
     }
   }
   if (!generalFlags) return { cluster: null, elemTags, basis: null };
+  if (systemDeviceFromAppIdKind(context?.fromAppId) !== null) {
+    return { cluster: null, elemTags, basis: null };
+  }
   const font =
     generalFlags.font && typeof generalFlags.font === 'object'
       ? (generalFlags.font as Record<string, unknown>)
@@ -938,7 +977,19 @@ export function inferLiveClientClusterFromElems(
 
   const textIndex = elemTags.indexOf(1);
   const gfIndex = elemTags.indexOf(37);
+  const bubbleIndex = elemTags.indexOf(9);
+  const fromAppId =
+    typeof context?.fromAppId === 'number' &&
+    Number.isInteger(context.fromAppId) &&
+    context.fromAppId > 0
+      ? context.fromAppId
+      : null;
+  const allowsLiveC2cDesktop = fromAppId === null || fromAppId === 1001 || fromAppId === 1;
+  // 经典 PCQQ（from_appid=1）实测私聊会发 1,37,9；普通 NT 桌面端（1001）气泡均在 generalFlags 之前，1,37,9 为服务端代发特征。
+  const bubbleAfterGeneralFlags = fromAppId !== 1 && bubbleIndex >= 0 && bubbleIndex > gfIndex;
   if (
+    allowsLiveC2cDesktop &&
+    !bubbleAfterGeneralFlags &&
     !hasFlag16 &&
     !hasFlag96 &&
     font &&
@@ -977,6 +1028,7 @@ export function inferLiveClientClusterFromElems(
 export function analyzeOfflineClientCluster(
   table: string,
   columns: Readonly<Record<string, unknown>>,
+  extraContext?: Pick<PrivateTextContext, 'friendVerifyContext'>,
 ): OfflineClientClusterAnalysis {
   const scope: OfflineClientClusterScope | null =
     table === 'c2c_msg_table' ? 'c2c' : table === 'group_msg_table' ? 'group' : null;
@@ -1000,7 +1052,11 @@ export function analyzeOfflineClientCluster(
     subType,
     recordIntColumn(columns['40013']),
     body40800,
-    { seq: recordIntColumn(columns['40003']), clientSeq: recordIntColumn(columns['40005']) },
+    {
+      seq: recordIntColumn(columns['40003']),
+      clientSeq: recordIntColumn(columns['40005']),
+      ...(extraContext?.friendVerifyContext ? { friendVerifyContext: true } : {}),
+    },
   );
   analysis.contentKind =
     msgType === 2 && subType === 1

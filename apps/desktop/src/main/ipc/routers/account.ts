@@ -6337,6 +6337,7 @@ export const accountRouter = router({
             offline = analyzeOfflineClientCluster(details.table, details.columns);
             if (
               details.table === 'c2c_msg_table' &&
+              offline.contentKind === 'plain-text' &&
               offline.hint?.kind === 'desktop' &&
               Number(details.columns['40005']) === 1 &&
               Number(details.columns['40003']) > 1 &&
@@ -6358,7 +6359,7 @@ export const accountRouter = router({
                 typeof rawSeq === 'string'
                   ? rawSeq
                   : null;
-              if (part !== null && seqVal !== null) {
+              if (part !== null && part > 0n && seqVal !== null) {
                 const isVerify = await services.msgs
                   .hasC2cFriendVerifyContext?.(part, seqVal)
                   .catch(() => false);

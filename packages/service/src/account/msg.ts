@@ -403,6 +403,10 @@ export class MsgService {
     return { rows: withNames, indexPending, revision };
   }
 
+  async hasC2cFriendVerifyContext(partition: bigint | string, seq: bigint | number | string) {
+    return this.session.c2cMsgs.hasFriendVerifyContext(partition, seq);
+  }
+
   async messageRecordDetails(target: MessageRecordTarget | MessageRecordTarget<'aiAssistant'>) {
     const row =
       target.kind === 'aiAssistant'

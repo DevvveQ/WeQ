@@ -1,5 +1,6 @@
 import type { QqClientBuildCatalog } from '@weq/codec/qq-client-builds';
 import {
+  isNonClientDeviceFromAppId,
   resolveDeviceSourcePresentation,
   type DeviceSourceForm,
   type DeviceSourceIconKind,
@@ -26,8 +27,7 @@ export function privateSequenceSample(
 ) {
   if (
     source?.sentFromWeq ||
-    source?.fromAppId === 3091 ||
-    source?.fromAppId === 1016 ||
+    isNonClientDeviceFromAppId(source?.fromAppId) ||
     source?.liveCluster === 'bot' ||
     row.cluster === 'bot' ||
     (source?.liveCluster && row.cluster && source.liveCluster !== row.cluster)
@@ -110,8 +110,7 @@ export function contactDevices(
       if (current) inGroup.delete(row.seq);
       if (
         source?.sentFromWeq ||
-        source?.fromAppId === 3091 ||
-        source?.fromAppId === 1016 ||
+        isNonClientDeviceFromAppId(source?.fromAppId) ||
         source?.liveCluster === 'bot' ||
         row.cluster === 'bot'
       )

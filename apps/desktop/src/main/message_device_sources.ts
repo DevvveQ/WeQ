@@ -23,6 +23,7 @@ import {
   normalizeSendOrigin,
   resolveDeviceSourcePresentation,
   supportsDeviceForm,
+  systemDeviceFromAppIdKind,
   type DeviceHostPlatform,
   type DeviceSourceForm,
   type MessageDeviceOverride,
@@ -655,7 +656,10 @@ export class MessageDeviceSourceStore {
     const source: MessageDeviceSourceWire = {};
     if (row.from_app_id && row.from_app_id > 0) source.fromAppId = Number(row.from_app_id);
     if (row.from_inst_id && row.from_inst_id > 0) source.fromInstId = Number(row.from_inst_id);
-    const liveCluster = readLiveCluster(row.live_cluster);
+    const liveCluster =
+      systemDeviceFromAppIdKind(source.fromAppId) === null
+        ? readLiveCluster(row.live_cluster)
+        : undefined;
     if (liveCluster) source.liveCluster = liveCluster;
     const elemTags = parseElemTags(row.elem_tags);
     if (elemTags) source.elemTags = elemTags;
@@ -1416,14 +1420,18 @@ export class MessageDeviceSourceStore {
         for (const row of rows) {
           const conv = dicts.conv.getStr(row.conv_id);
           if (!conv) continue;
+          const appId = normalizePositiveInt(row.from_app_id);
           collected.push({
             conv,
             seq: String(row.msg_seq),
             capturedAt: Number(row.captured_at),
             source: {
-              fromAppId: normalizePositiveInt(row.from_app_id),
+              fromAppId: appId,
               fromInstId: normalizePositiveInt(row.from_inst_id),
-              liveCluster: readLiveCluster(dicts.cluster.getStr(row.cluster_id)),
+              liveCluster:
+                systemDeviceFromAppIdKind(appId) === null
+                  ? readLiveCluster(dicts.cluster.getStr(row.cluster_id))
+                  : undefined,
             },
           });
         }
@@ -1442,14 +1450,18 @@ export class MessageDeviceSourceStore {
             if (!conv) continue;
             for (const t of this.getColdChunkRows(Number(chunk.id), chunk.zstd_blob)) {
               if (t[11] !== senderId || t[7] !== 0) continue;
+              const appId = normalizePositiveInt(t[2]);
               collected.push({
                 conv,
                 seq: t[0],
                 capturedAt: t[10],
                 source: {
-                  fromAppId: normalizePositiveInt(t[2]),
+                  fromAppId: appId,
                   fromInstId: normalizePositiveInt(t[3]),
-                  liveCluster: readLiveCluster(dicts.cluster.getStr(t[4])),
+                  liveCluster:
+                    systemDeviceFromAppIdKind(appId) === null
+                      ? readLiveCluster(dicts.cluster.getStr(t[4]))
+                      : undefined,
                 },
               });
             }
@@ -1477,14 +1489,18 @@ export class MessageDeviceSourceStore {
           live_cluster: string | null;
         }>;
         for (const row of legacyRows) {
+          const appId = normalizePositiveInt(row.from_app_id);
           collected.push({
             conv: String(row.conv),
             seq: String(row.msg_seq),
             capturedAt: Number(row.captured_at),
             source: {
-              fromAppId: normalizePositiveInt(row.from_app_id),
+              fromAppId: appId,
               fromInstId: normalizePositiveInt(row.from_inst_id),
-              liveCluster: readLiveCluster(row.live_cluster),
+              liveCluster:
+                systemDeviceFromAppIdKind(appId) === null
+                  ? readLiveCluster(row.live_cluster)
+                  : undefined,
             },
           });
         }
@@ -1513,7 +1529,10 @@ export class MessageDeviceSourceStore {
     const source: MessageDeviceSourceWire = {};
     if (fromAppId && fromAppId > 0) source.fromAppId = fromAppId;
     if (fromInstId && fromInstId > 0) source.fromInstId = fromInstId;
-    const liveCluster = readLiveCluster(dicts.cluster.getStr(clusterId));
+    const liveCluster =
+      systemDeviceFromAppIdKind(source.fromAppId) === null
+        ? readLiveCluster(dicts.cluster.getStr(clusterId))
+        : undefined;
     if (liveCluster) source.liveCluster = liveCluster;
     const elemTags = parseElemTags(dicts.tags.getStr(tagsId));
     if (elemTags) source.elemTags = elemTags;

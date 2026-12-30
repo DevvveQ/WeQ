@@ -1499,3 +1499,84 @@ it('PendingWeqSendTracker 按会话与随机数精确补全在途与刚确认发
   second.finish(undefined, 2300);
   expect(tracker.match('group', '10001', '999', 2400)).toBeNull();
 });
+
+it('3233 与 3130 系统代发在解析、历史回读与年度实时汇总中均短路为无设备，不回退离线桌面或 sequenceHint', async () => {
+  for (const appId of [3233, 3130]) {
+    expect(
+      resolveDeviceSourcePresentation(
+        {
+          fromAppId: appId,
+          liveCluster: 'desktop',
+          elemTags: [1, 37, 9],
+          sequenceHint: { platform: 'desktop', side: 'previous' },
+        },
+        bundledQqClientBuildCatalog,
+        {},
+        'desktop',
+      ),
+    ).toBeNull();
+  }
+
+  const dir = makeTempDir();
+  const store = new MessageDeviceSourceStore(join(dir, 'system-appids.sqlite'));
+  try {
+    store.recordBatch([
+      {
+        kind: 'c2c',
+        conv: 'u_peer',
+        msgSeq: '2',
+        fromAppId: 3233,
+        liveCluster: 'desktop',
+        elemTags: [1, 37, 9],
+        clientSeq: 10,
+        capturedAt: 1766330001_000,
+      },
+      {
+        kind: 'c2c',
+        conv: 'u_peer',
+        msgSeq: '3',
+        fromAppId: 3130,
+        liveCluster: 'desktop',
+        elemTags: [37, 9, 1],
+        clientSeq: 12775,
+        capturedAt: 1766330002_000,
+      },
+      {
+        kind: 'c2c',
+        conv: 'u_peer',
+        msgSeq: '4',
+        fromAppId: 1001,
+        liveCluster: 'desktop',
+        elemTags: [1, 9, 37],
+        clientSeq: 33001,
+        capturedAt: 1766330003_000,
+      },
+    ]);
+    // 历史库即使已写入旧 liveCluster='desktop'，读出时也应剥离 liveCluster，仅留 fromAppId / elemTags 排障
+    expect(store.getForMessage('c2c', 'u_peer', '2')).toEqual({
+      fromAppId: 3233,
+      elemTags: [1, 37, 9],
+      clientSeq: 10,
+      capturedAt: 1766330001_000,
+    });
+    expect(store.lookupBatch('c2c', 'u_peer', ['2', '3', '4']).get('3')).toEqual({
+      fromAppId: 3130,
+      elemTags: [37, 9, 1],
+      clientSeq: 12775,
+    });
+    // 年度实时汇总只统计真正的 1001 桌面端，不计入 3233 / 3130
+    const summary = await summarizeLiveDevicesForReport(
+      store,
+      bundledQqClientBuildCatalog,
+      {},
+      1766329000,
+      1766331000,
+    );
+    expect(summary?.total).toBe(1);
+    expect(summary?.platforms).toEqual([
+      { kind: 'desktop', label: '桌面端特征', count: 1, share: 1 },
+    ]);
+  } finally {
+    store.dispose();
+  }
+});

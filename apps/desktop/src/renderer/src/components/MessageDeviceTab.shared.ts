@@ -3,10 +3,13 @@ import type { client } from '../trpc/client';
 import {
   PLATFORM_LABELS,
   SEND_ORIGIN_LABELS,
+  SYSTEM_DEVICE_FROM_APP_ID_LABELS,
+  systemDeviceFromAppIdKind,
   type DeviceSourcePresentation,
   type OfflineClientClusterKind,
   type OfflineClientClusterDiagnostic,
   type MessageDeviceSourceWire,
+  type SystemDeviceFromAppIdKind,
 } from '../../../shared/message_device_source';
 
 type Details = Awaited<ReturnType<typeof client.account.deviceSourceDetails.query>>;
@@ -24,9 +27,16 @@ export function deviceHeadline(
   cluster: OfflineClientClusterKind | null,
   watchOverlap: boolean,
   sentFromWeq: boolean,
+  systemFromAppId: SystemDeviceFromAppIdKind | null = null,
 ) {
   const unknown = '发送客户端未知';
-  if (!result) return { title: unknown, method: '信息不足' };
+  if (!result) {
+    if (systemFromAppId) {
+      const info = SYSTEM_DEVICE_FROM_APP_ID_LABELS[systemFromAppId];
+      return { title: info.title, method: info.method };
+    }
+    return { title: unknown, method: '信息不足' };
+  }
   const { matchKind, platformLabel, autoBuild, override } = result;
   switch (matchKind) {
     case 'verified':
@@ -86,6 +96,8 @@ export function sourceRecordText(
   localSendTypeHit = false,
 ) {
   if (snapshot) return source?.fromInstId ? '快照保留了构建号' : '转发快照，未查询原会话';
+  const systemKind = systemDeviceFromAppIdKind(source?.fromAppId);
+  if (systemKind) return SYSTEM_DEVICE_FROM_APP_ID_LABELS[systemKind].source;
   if (weq) {
     const entry = source?.sendOrigin ? `${SEND_ORIGIN_LABELS[source.sendOrigin]} 发起` : '本机 WeQ';
     return source?.hostPlatform
@@ -128,7 +140,9 @@ export function deviceFeatureText(
   snapshot: boolean,
   watchOverlap: boolean,
   localSendTypeHit = false,
+  systemFromAppId: SystemDeviceFromAppIdKind | null = null,
 ) {
+  if (systemFromAppId) return '系统代发消息，不用于判断发送端';
   if (cluster) {
     if (cluster === 'bot') return '含机器人标记';
     const label = cluster === 'desktop' ? '符合桌面端特征' : `符合 ${features[cluster]} 特征`;

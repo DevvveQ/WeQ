@@ -28,6 +28,7 @@ import {
   productLabel,
   resolveDeviceSourcePresentation,
   supportsDeviceForm,
+  systemDeviceFromAppIdKind,
   type DeviceSourceForm,
 } from '../../../shared/message_device_source';
 import type { Message } from '../im-template/template/types';
@@ -282,11 +283,18 @@ export function MessageDeviceTab({
   const cluster =
     match === 'sequence' ? hint?.platform : match === 'live-flags' ? live?.liveCluster : localKind;
   const contentKind = data?.offline?.contentKind;
+  const systemFromAppId = systemDeviceFromAppIdKind(live?.fromAppId);
   const watchOverlap =
     scope === 'c2c' &&
     match !== 'sequence' &&
     (contentKind === 'plain-text' || (!contentKind && live?.elemTags?.join(',') === '1,9,37'));
-  const headline = deviceHeadline(resolved, cluster ?? null, watchOverlap, isSentFromWeq);
+  const headline = deviceHeadline(
+    resolved,
+    cluster ?? null,
+    watchOverlap,
+    isSentFromWeq,
+    systemFromAppId,
+  );
   const imageRisk =
     offline?.forwardedImageRisk ||
     (match === 'live-flags' &&
@@ -297,7 +305,8 @@ export function MessageDeviceTab({
   const cannotRead = !resolved && sourceFailed && localFailed && !live;
   const waiting = !resolved && loading;
   const title = waiting ? '正在读取设备来源…' : cannotRead ? '无法读取设备来源' : headline.title;
-  const serviceSource = live?.fromAppId === 3091 || live?.fromAppId === 1016;
+  const serviceSource =
+    live?.fromAppId === 3091 || live?.fromAppId === 1016 || Boolean(systemFromAppId);
   const botClassification = data?.botClassification ?? null;
   const senderUin =
     message.sender?.uin ??
@@ -333,6 +342,7 @@ export function MessageDeviceTab({
     snapshot,
     watchOverlap,
     localSendTypeHit,
+    systemFromAppId,
   );
   const context = snapshot
     ? '转发快照'
@@ -647,9 +657,11 @@ export function MessageDeviceTab({
                     {directoryMissing && match === 'unknown'
                       ? '无法从内置表找到这个构建号。'
                       : (resolved?.originLabel ??
-                        (sourceFailed || localFailed
-                          ? '部分信息未能读取。'
-                          : '现有记录不足以判断发送客户端。'))}
+                        (systemFromAppId
+                          ? '该消息由 QQ 服务端系统通道代发，不对应具体发送端设备。'
+                          : sourceFailed || localFailed
+                            ? '部分信息未能读取。'
+                            : '现有记录不足以判断发送客户端。'))}
                   </EvidenceRow>
                   {effectiveSendType === '1' ? (
                     <EvidenceRow label="本地发送字段">
@@ -689,7 +701,7 @@ export function MessageDeviceTab({
                   ) : null}
                   <EvidenceRow label="来源标识">{live?.fromAppId}</EvidenceRow>
                   <EvidenceRow label="实时特征">
-                    {liveDeviceClusterLabel(live?.liveCluster)}
+                    {systemFromAppId ? null : liveDeviceClusterLabel(live?.liveCluster)}
                   </EvidenceRow>
                   <EvidenceRow label="元素顺序">{live?.elemTags?.join('、')}</EvidenceRow>
                   <EvidenceRow label="发送端序号">

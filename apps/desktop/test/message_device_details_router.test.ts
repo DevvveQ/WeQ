@@ -7,6 +7,7 @@ const rpc = vi.hoisted(() => ({
   source: vi.fn(),
   coverage: vi.fn(),
   local: vi.fn(),
+  hasFriendVerify: vi.fn(),
   record: { configId: 'test-a' } as { configId: string; static?: boolean; mobile?: boolean },
 }));
 vi.mock('../src/main/context/app_context', () => ({
@@ -16,7 +17,10 @@ vi.mock('../src/main/context/app_context', () => ({
     services: {
       accountConfig: { getRecord: () => rpc.record },
       deviceSources: { getForMessage: rpc.source, getCaptureCoverage: rpc.coverage },
-      msgs: { messageRecordDetails: rpc.local },
+      msgs: {
+        messageRecordDetails: rpc.local,
+        hasC2cFriendVerifyContext: rpc.hasFriendVerify,
+      },
     },
   }),
 }));
@@ -128,4 +132,25 @@ it('透传 40013 字段并区分本机库与静态/手机备份的 allowLocalSen
     allowLocalSendType: false,
     sendType: '1',
   });
+});
+
+it('私聊重加好友自定义验证消息（40005=1 且 40003>1）命中同 seq 验证灰条时撤回离线桌面推断', async () => {
+  rpc.local.mockResolvedValueOnce({
+    table: 'c2c_msg_table',
+    columns: {
+      40003: 51n,
+      40005: 1n,
+      40027: 77n,
+      40050: 1798628765n,
+      40011: 2,
+      40012: 1,
+      40013: 0,
+      40801: { data: '8af61308f0a11400b8a21400' },
+    },
+  });
+  rpc.hasFriendVerify.mockResolvedValueOnce(true);
+  const res = await read({ ...input, kind: 'c2c', conv: 'u_peer', msgSeq: '51' });
+  expect(rpc.hasFriendVerify).toHaveBeenCalledWith(77n, 51n);
+  expect(res.offline?.hint).toBeNull();
+  expect(res.offline?.diagnostic.status).toBe('ambiguous');
 });

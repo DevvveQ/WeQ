@@ -346,6 +346,30 @@ describe('设备来源的结果和依据', () => {
       expect(view.buttons).not.toContain('手动标注');
     }
   });
+  it('3233 与 3130 系统代发通道显示直白说明，压制本地桌面特征冲突且禁用手动标注', () => {
+    for (const [appId, title, method, sourceText] of [
+      [3233, '系统代发消息', '系统代发', '好友关系系统代发（3233）'],
+      [3130, '系统兼容提示', '兼容提示', '位置共享兼容提示（3130）'],
+    ] as const) {
+      trpcState.details.data = {
+        sourceStatus: 'found',
+        live: { fromAppId: appId, elemTags: [1, 37, 9], clientSeq: 10 },
+        localStatus: 'found',
+        offline: { hint: offlineHint },
+      };
+      const view = render({
+        deviceSource: { fromAppId: appId, elemTags: [1, 37, 9], clientSeq: 10 },
+        offlineDeviceCluster: 'desktop',
+      });
+      expect(view.summary).toContain(title);
+      expect(view.summary).toContain(method);
+      expect(view.summary).toContain(sourceText);
+      expect(view.summary).toContain('不适用');
+      expect(view.summary).toContain('系统代发消息，不用于判断发送端');
+      expect(view.summary).not.toContain('符合桌面端特征');
+      expect(view.buttons).not.toContain('手动标注');
+    }
+  });
   it('读取中不提前显示未知，读取失败可重试且保留消息带来的已有依据', () => {
     trpcState.details.isInitialLoading = true;
     expect(render().summary).not.toContain('未知');

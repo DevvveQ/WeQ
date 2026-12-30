@@ -37,6 +37,7 @@ import {
   type PersonHistoryRecentRequest,
 } from './person_history';
 import {
+  findFriendVerifyContextSeqs,
   readContactDeviceSamples,
   readRawClientClusterGroups,
   tallyClientClustersFromTable,
@@ -165,6 +166,11 @@ export class C2cMsgDb {
 
   contactDeviceSamples(partition: bigint, uid: string) {
     return readContactDeviceSamples(this.qq, 'c2c', partition, uid);
+  }
+
+  async hasFriendVerifyContext(partition: bigint | string, seq: bigint | number | string) {
+    const matched = await findFriendVerifyContextSeqs(this.qq, partition, [seq], this.table);
+    return matched.size > 0;
   }
 
   private readonly qq: QqDb;
