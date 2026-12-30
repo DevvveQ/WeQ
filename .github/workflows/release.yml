@@ -715,6 +715,8 @@ jobs:
           set -euo pipefail
           app=$(find "apps/desktop/release/${WEQ_PACKAGE_VERSION}" -maxdepth 3 -name 'weQ.app' -type d -print -quit)
           test -n "$app" || { echo '::error::未找到 staged weQ.app'; exit 1; }
+          # 后续 electron-builder 在 apps/desktop 下执行，必须传绝对路径。
+          app="$(cd "$(dirname "$app")" && pwd)/$(basename "$app")"
           echo "path=$app" >> "$GITHUB_OUTPUT"
 
       - name: Sign fixed Bot host in staged app
@@ -908,6 +910,8 @@ jobs:
           set -euo pipefail
           app=$(find "apps/desktop/release/${WEQ_PACKAGE_VERSION}" -maxdepth 3 -name 'weQ.app' -type d -print -quit)
           test -n "$app" || { echo '::error::未找到 staged weQ.app'; exit 1; }
+          # 后续 electron-builder 在 apps/desktop 下执行，必须传绝对路径。
+          app="$(cd "$(dirname "$app")" && pwd)/$(basename "$app")"
           echo "path=$app" >> "$GITHUB_OUTPUT"
 
       - name: Sign fixed Bot host in staged app
