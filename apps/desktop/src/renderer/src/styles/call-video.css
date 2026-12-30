@@ -81,8 +81,8 @@
  */
 .weq-call-stage {
   --weq-call-video-safe-top: var(--weq-safe-top, env(safe-area-inset-top, 0px));
-  --weq-call-video-safe-left: env(safe-area-inset-left, 0px);
-  --weq-call-video-safe-right: env(safe-area-inset-right, 0px);
+  --weq-call-video-safe-left: var(--weq-safe-left, env(safe-area-inset-left, 0px));
+  --weq-call-video-safe-right: var(--weq-safe-right, env(safe-area-inset-right, 0px));
 }
 
 .weq-call-inline .weq-call-stage {

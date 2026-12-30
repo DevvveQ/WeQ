@@ -226,7 +226,7 @@
   max-height: none;
   border: 0;
   border-radius: 0;
-  padding-bottom: env(safe-area-inset-bottom);
+  padding-bottom: var(--weq-safe-bottom, env(safe-area-inset-bottom, 0px));
 }
 
 :where(html[data-weq-layout='single']) .weq-announcements-head {

@@ -18,7 +18,7 @@
     max(var(--weq-window-safe-top), var(--weq-window-header-top, 0px))
   );
   --weq-mobile-header-title-size: 18px;
-  --weq-mobile-tabs-height: calc(60px + env(safe-area-inset-bottom, 0px));
+  --weq-mobile-tabs-height: calc(60px + var(--weq-safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
 :where(html[data-weq-layout='single']) .app-shell-root.weq-web-shell {
@@ -198,7 +198,7 @@ html:where([data-weq-layout='single'])[data-component-style][data-theme]
   height: var(--weq-mobile-tabs-height);
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: var(--weq-safe-bottom, env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--weq-border-subtle);
   background: var(--weq-bg-surface);
 }
@@ -558,7 +558,7 @@ html:where([data-weq-layout='single']) .weq-web-shell .weq-mobile-settings {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: var(--weq-safe-bottom, env(safe-area-inset-bottom, 0px));
 }
 
 :where(html[data-weq-layout='single']) .weq-web-shell .weq-mobile-settings-header {

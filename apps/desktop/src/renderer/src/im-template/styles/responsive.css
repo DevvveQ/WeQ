@@ -290,11 +290,14 @@
   left: 0;
   z-index: 22;
   display: grid;
-  height: calc(var(--mobile-tabbar-height) + env(safe-area-inset-bottom, 0px));
+  height: calc(
+    var(--mobile-tabbar-height) +
+    var(--weq-safe-bottom, env(safe-area-inset-bottom, 0px))
+  );
   min-height: 0;
   grid-template-rows: 1fr;
   gap: 0;
-  padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+  padding: 6px 8px calc(6px + var(--weq-safe-bottom, env(safe-area-inset-bottom, 0px)));
   border-top: 1px solid var(--weq-border-subtle);
   border-right: 0;
   background: rgba(246, 246, 250, 0.97);
@@ -612,7 +615,10 @@
 }
 
 :where(html[data-weq-layout='single']) .sidebar-body {
-  padding-bottom: calc(var(--mobile-tabbar-height) + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(
+    var(--mobile-tabbar-height) +
+    var(--weq-safe-bottom, env(safe-area-inset-bottom, 0px))
+  );
   background: var(--weq-bg-surface);
 }
 
@@ -710,7 +716,10 @@
 
 :where(html[data-weq-layout='single']) .chat-pane {
   --chat-header-height: 42px;
-  --mobile-composer-safe-bottom: var(--weq-mobile-safe-bottom, env(safe-area-inset-bottom, 0px));
+  --mobile-composer-safe-bottom: var(
+    --weq-mobile-safe-bottom,
+    var(--weq-safe-bottom, env(safe-area-inset-bottom, 0px))
+  );
   --mobile-composer-base-height: calc(
     var(--mobile-composer-editor-height, 42px) +
     62px +
@@ -1742,7 +1751,7 @@ html:where([data-weq-layout='single'])[data-theme='dark']
   grid-template-columns: 52px minmax(0, 1fr) 52px;
   align-items: center;
   min-height: 48px;
-  padding: env(safe-area-inset-top, 0px) 8px 8px;
+  padding: var(--weq-safe-top, env(safe-area-inset-top, 0px)) 8px 8px;
   background: #f8f8f9;
 }
 
@@ -1802,7 +1811,7 @@ html:where([data-weq-layout='single'])[data-theme='dark']
 
 :where(html[data-weq-layout='single']) .icon-button.contact-profile-back {
   position: absolute;
-  top: calc(8px + env(safe-area-inset-top, 0px));
+  top: calc(8px + var(--weq-safe-top, env(safe-area-inset-top, 0px)));
   left: 8px;
   z-index: 2;
   display: grid;

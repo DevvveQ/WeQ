@@ -1,6 +1,24 @@
+declare global {
+  interface Window {
+    weqRemotePageZoom?: number;
+  }
+}
+
+/** 区分用户双指缩放与原生 Remote 固定界面缩放（iOS viewport 缩放下 visualViewport.scale 会等于 pageZoom）。 */
+export function isVisualViewportPinchZoomed(view: Window | null = window): boolean {
+  const viewport = view?.visualViewport;
+  if (!viewport) return false;
+  if (Math.abs(viewport.scale - 1) <= 0.01) return false;
+  const pageZoom = view?.weqRemotePageZoom;
+  if (typeof pageZoom === 'number' && Number.isFinite(pageZoom) && pageZoom > 0) {
+    return Math.abs(viewport.scale - pageZoom) > 0.02;
+  }
+  return true;
+}
+
 export function visibleViewport(view: Window | null = window) {
   const viewport = view?.visualViewport;
-  const zoomed = Boolean(viewport && Math.abs(viewport.scale - 1) > 0.01);
+  const zoomed = isVisualViewportPinchZoomed(view);
   const keyboard = view?.weqRemoteKeyboard;
   const style = view?.document ? view.getComputedStyle(view.document.documentElement) : null;
   const inset = (side: string) =>

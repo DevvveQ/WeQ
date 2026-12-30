@@ -3265,11 +3265,11 @@ html[data-theme='dark'] .redpacket-step {
   top: 0;
   left: 0;
   transform: translate3d(
-    calc(100dvw - 60px - max(16px, env(safe-area-inset-right, 0px))),
+    calc(100dvw - 60px - max(16px, var(--weq-safe-right, env(safe-area-inset-right, 0px)))),
     calc(
       var(--weq-mobile-viewport-height, 100dvh) -
       60px -
-      max(18px, env(safe-area-inset-bottom, 0px))
+      max(18px, var(--weq-safe-bottom, env(safe-area-inset-bottom, 0px)))
     ),
     0
   );

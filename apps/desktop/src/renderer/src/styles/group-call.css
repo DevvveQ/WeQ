@@ -959,7 +959,7 @@
 @media (max-width: 480px) {
   .weq-group-call-window {
     padding-top: var(--weq-safe-top, env(safe-area-inset-top, 0px));
-    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-bottom: var(--weq-safe-bottom, env(safe-area-inset-bottom, 0px));
     box-sizing: border-box;
   }
 
