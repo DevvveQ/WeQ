@@ -35,6 +35,17 @@ assert.ok(readdirSync(join(asar, 'out/renderer/assets')).length > 0);
 assert.equal(existsSync(join(asar, 'out/types-node')), false);
 assert.equal(existsSync(join(asar, 'out/types-web')), false);
 assert.equal(existsSync(join(asar, 'node_modules/exceljs/dist')), false);
+assert.equal(
+  existsSync(join(asar, 'node_modules/satori')),
+  false,
+  '基础包 asar 不应携带 satori（已内联到 coverWorker.mjs）',
+);
+assert.equal(
+  existsSync(join(resources, 'app.asar.unpacked/node_modules/satori')),
+  false,
+  '基础包 unpacked 目录不应携带 satori',
+);
+assert.ok(existsSync(join(resources, 'out/main/coverWorker.mjs')), '缺少封面渲染 worker');
 for (const name of [
   'electron-trpc/main',
   '@electron-toolkit/preload',
@@ -79,14 +90,6 @@ assert.ok(
     .asPng().length > 0,
 );
 console.log('PASS sharp 缩图和 resvg 原生渲染');
-
-const satori = require('satori').default;
-const svg = await satori(
-  { type: 'div', props: { style: { width: 8, height: 8, backgroundColor: 'red' } } },
-  { width: 8, height: 8, fonts: [] },
-);
-assert.ok(svg.includes('<svg'));
-console.log('PASS satori 封面渲染依赖');
 
 // 基础包仅携带增强清单（electron-builder.yml 已排除 onnxruntime / sherpa 等专用引擎）；
 // 仍存在内置引擎目录时执行内存推理校验，否则确认两个专用引擎都未残留在 asar / 解包目录中并指向 verify-enhancement-engines.mjs。
@@ -265,7 +268,7 @@ assert.equal(cover.id, 2);
 assert.ok(Buffer.isBuffer(cover.result), JSON.stringify(cover));
 assert.equal((await sharp(cover.result).metadata()).width, 1440);
 assert.equal((await sharp(cover.result).metadata()).height, 720);
-console.log('PASS 封面 worker 实体启动、中文排版与 PNG 编码 IPC 往返');
+console.log('PASS 封面 worker 实体启动、内联 satori 中文排版与 PNG 编码 IPC 往返');
 await probeWorker('storageCleanupWorker.mjs', {}, 'ready');
 if (process.platform === 'darwin') await probeWorker('macUpdateWorker.mjs', {}, 'error');
 console.log('PASS 备份/清理/更新 worker 依赖闭包（未提交任何操作）');

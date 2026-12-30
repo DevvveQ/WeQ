@@ -177,6 +177,7 @@ describe('桌面发行包瘦身', () => {
       'sherpa-onnx-node',
       '@receptron/laya',
       '@huggingface/tokenizers',
+      'satori',
     ]) {
       expect(manifest.dependencies, name).not.toHaveProperty(name);
       expect(manifest.devDependencies, name).toHaveProperty(name);
@@ -280,8 +281,10 @@ describe('桌面发行包瘦身', () => {
           `sherpa-onnx-${platform}-${arch}`,
           '@receptron/laya',
           '@huggingface/tokenizers',
+          'satori',
         ])
           expect(includes(`node_modules/${name}/package.json`), name).toBe(false);
+        expect(includes('node_modules/satori/dist/index.js')).toBe(false);
         expect(includes('node_modules/zod/index.d.cts')).toBe(false);
         expect(includes(`node_modules/@resvg/resvg-js-linux-${arch}-gnu/resvgjs.node`)).toBe(true);
         expect(includes('node_modules/@resvg/resvg-js-win32-x64-msvc/resvgjs.node')).toBe(true);

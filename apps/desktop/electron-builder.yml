@@ -30,6 +30,8 @@ files:
   - "!node_modules/**/*.map"
   - "!node_modules/**/*.d.{ts,cts,mts}"
   - "!node_modules/exceljs/dist/**"
+  # satori 已随 coverWorker.mjs 完整内联（含 layout.wasm），无需打入 app.asar。
+  - "!node_modules/satori/**"
   # 专用引擎单独生成增强资产，基础应用只带固定清单。
   - "!node_modules/onnxruntime-node/**"
   - "!node_modules/onnxruntime-common/**"
