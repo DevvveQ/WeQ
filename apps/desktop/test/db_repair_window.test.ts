@@ -75,7 +75,7 @@ it('原生修复窗有系统边框，严格限制为自有空白页，不获得 
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
-      sandbox: true,
+      sandbox: false,
       preload: undefined,
     },
   });

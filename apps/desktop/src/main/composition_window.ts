@@ -3,10 +3,26 @@ import { floatingWindowTypeOption } from './linux_window_backend';
 import { supportsWindowsStyleControls } from '../shared/window_controls';
 import { windowDecorationOptions } from './window_controls_events';
 
+/**
+ * 空白工具窗由主窗 `window.open('about:blank', ...)` 打开并经 React portal 直接挂载 DOM，
+ * 不加载远程页也不注入 preload。Electron 45 起 `window.open` 子窗的 `sandbox` 必须与
+ * 发起窗一致，否则 Electron 会把子窗隔离到独立进程并让 `window.open` 返回 `null`
+ * （原生白窗照样弹出，主窗同时回退成内嵌浮层）。
+ */
+export function toolPopupWebPreferences(sandbox = false) {
+  return {
+    preload: undefined,
+    nodeIntegration: false,
+    contextIsolation: true,
+    sandbox,
+  } as const;
+}
+
 /** 只给应用自己的空白合成工作窗放行；内容由父渲染进程挂载，不注入 preload。 */
 export function compositionPopupOptions(
   url: string,
   frameName: string,
+  options?: { sandbox?: boolean },
 ): BrowserWindowConstructorOptions | null {
   if (url !== 'about:blank' || frameName !== 'weq-compose') return null;
   return {
@@ -20,12 +36,7 @@ export function compositionPopupOptions(
     autoHideMenuBar: true,
     // 合成工作窗同样需要浮动语义：平铺 WM 下否则会被铺满，与主窗口保持一致。
     ...floatingWindowTypeOption(),
-    webPreferences: {
-      preload: undefined,
-      nodeIntegration: false,
-      contextIsolation: true,
-      sandbox: true,
-    },
+    webPreferences: toolPopupWebPreferences(options?.sandbox),
   };
 }
 

@@ -46,11 +46,20 @@ it.each(['darwin', 'linux', 'win32'] as const)(
         );
         expect(options.webPreferences).toMatchObject({
           preload: undefined,
-          sandbox: true,
+          sandbox: false,
           contextIsolation: true,
           nodeIntegration: false,
         });
       }
+      expect(
+        applicationToolPopupOptions('about:blank', 'weq-image-preview', { sandbox: true })
+          ?.webPreferences,
+      ).toMatchObject({
+        preload: undefined,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+      });
     }
   },
 );

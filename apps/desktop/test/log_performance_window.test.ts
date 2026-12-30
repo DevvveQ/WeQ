@@ -55,7 +55,7 @@ it('两个工具窗使用各自较小尺寸，不接受任意页面', () => {
       preload: undefined,
       nodeIntegration: false,
       contextIsolation: true,
-      sandbox: true,
+      sandbox: false,
     },
   });
   expect(applicationToolPopupOptions('about:blank', 'weq-log-viewer')).toMatchObject({

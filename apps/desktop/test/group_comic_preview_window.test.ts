@@ -92,7 +92,7 @@ it('只放行登记的漫画预览系统窗口，保留主进程现有权限配�
       preload: undefined,
       nodeIntegration: false,
       contextIsolation: true,
-      sandbox: true,
+      sandbox: false,
     },
   });
   expect(applicationToolPopupOptions('https://example.invalid/', 'weq-comic-preview')).toBeNull();

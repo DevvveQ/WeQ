@@ -980,7 +980,7 @@ function createWindow(
     webPreferences: {
       session: entry.session,
       preload: join(moduleDir, '../preload/index.mjs'),
-      sandbox: false,
+      sandbox: MAIN_WINDOW_SANDBOX,
       contextIsolation: true,
       // 允许在渲染层用 <webview> 内嵌 QQ 空间 / 频道（见 QzoneView / ChannelView）。
       // webview 自身不挂本 preload，远程内容拿不到 tRPC 特权桥。
@@ -1105,15 +1105,21 @@ function createWindow(
   return win;
 }
 
+// 主窗（含启动前设置窗）当前因 ESM preload 使用 `sandbox: false`；所有经 `window.open`
+// 挂载 React portal 的空白工具窗必须与发起窗保持一致，见 `toolPopupWebPreferences`。
+const MAIN_WINDOW_SANDBOX = false;
+
 function registerApplicationToolWindows(win: BrowserWindow, runtime: AccountRuntime): void {
   const ownerId = win.webContents.id;
+  const popupOptions = (url: string, frameName: string) =>
+    applicationToolPopupOptions(url, frameName, { sandbox: MAIN_WINDOW_SANDBOX });
   win.once('closed', () => {
     toolWindows.clear(ownerId);
     repairWindowScopes.delete(ownerId);
   });
   win.webContents.setWindowOpenHandler(({ url, frameName }) => {
     if (isMessageImageWindow(url, frameName)) return allowMessageImageWindow(win);
-    const options = applicationToolPopupOptions(url, frameName);
+    const options = popupOptions(url, frameName);
     if (options) return { action: 'allow', overrideBrowserWindowOptions: options };
     shell.openExternal(url);
     return { action: 'deny' };
@@ -1125,7 +1131,7 @@ function registerApplicationToolWindows(win: BrowserWindow, runtime: AccountRunt
         registerMessageImageWindow(win, child);
         return;
       }
-      const options = applicationToolPopupOptions(details.url, details.frameName);
+      const options = popupOptions(details.url, details.frameName);
       if (!options) return;
       labelPerformanceWindow(child, options.title ?? '应用工具窗口');
       const composition = details.frameName === 'weq-compose';

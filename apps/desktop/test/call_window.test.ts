@@ -183,7 +183,7 @@ it('仅为登记的空白通话窗口提供系统边框，不向子窗暴露特�
     minHeight: 540,
     webPreferences: {
       preload: undefined,
-      sandbox: true,
+      sandbox: false,
       nodeIntegration: false,
       contextIsolation: true,
     },
