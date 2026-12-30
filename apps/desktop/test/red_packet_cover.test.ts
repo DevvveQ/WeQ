@@ -141,7 +141,7 @@ function selectCover(host: ParentNode, name: string): void {
 describe('RedPacketPanel 封面选择', () => {
   it('点击「选择封面」打开紧凑列表，显示封面名称；选中后预览切换，恢复默认后回到默认封面', () => {
     const { host, onClose } = mountPanel();
-    expect(previewImg(host).getAttribute('src')).toContain('normal_bag.png');
+    expect(previewImg(host).getAttribute('src')).toContain('redbag-default.svg');
     expect(host.querySelector('.redpacket-cover-current')?.textContent).toBe('默认封面');
     expect(host.querySelector('.redpacket-cover-sheet')).toBeNull();
     expect(
@@ -194,7 +194,7 @@ describe('RedPacketPanel 封面选择', () => {
     );
     click(host.querySelector<HTMLButtonElement>('.redpacket-cover-reset'));
     expect(host.querySelector('.redpacket-cover-sheet')).toBeNull();
-    expect(previewImg(host).getAttribute('src')).toContain('normal_bag.png');
+    expect(previewImg(host).getAttribute('src')).toContain('redbag-default.svg');
     expect(host.querySelector('.redpacket-cover')?.getAttribute('data-cover')).toBe('default');
     expect(host.querySelector('.redpacket-cover-current')?.textContent).toBe('默认封面');
   });
@@ -210,9 +210,9 @@ describe('RedPacketPanel 封面选择', () => {
     expect(previewImg(host).getAttribute('src')).toBe(redPackSkinUrl(2658, 'preview'));
     expect(host.querySelector('.redpacket-cover')?.getAttribute('data-cover')).toBe('custom');
 
-    // 恢复默认后再切类型，默认封面跟着口令类型换成 password_bag。
+    // 恢复默认后再切类型，默认封面跟着口令类型换成 redbag-password.svg。
     selectCover(host, '默认封面');
-    expect(previewImg(host).getAttribute('src')).toContain('password_bag.png');
+    expect(previewImg(host).getAttribute('src')).toContain('redbag-password.svg');
     expect(host.querySelector('.redpacket-cover')?.getAttribute('data-cover')).toBe('default');
   });
 
@@ -288,7 +288,7 @@ describe('RedPacketPanel 封面选择', () => {
     expect(host.querySelector('.redpacket-cover-card[aria-label="默认封面"]')).not.toBeNull();
     click(host.querySelector('.redpacket-cover-card[aria-label="默认封面"]'));
     expect(host.querySelector('.redpacket-cover-sheet')).toBeNull();
-    expect(previewImg(host).getAttribute('src')).toContain('normal_bag.png');
+    expect(previewImg(host).getAttribute('src')).toContain('redbag-default.svg');
   });
 
   it('自定义封面图加载失败时自动回退默认封面并标记失效', () => {
@@ -300,7 +300,7 @@ describe('RedPacketPanel 封面选择', () => {
       previewImg(host).dispatchEvent(new MouseEvent('error'));
     });
     const img = previewImg(host);
-    expect(img.getAttribute('src')).toContain('normal_bag.png');
+    expect(img.getAttribute('src')).toContain('redbag-default.svg');
     expect(host.querySelector('.redpacket-cover')?.getAttribute('data-cover')).toBe('default');
     const current = host.querySelector('.redpacket-cover-current')!;
     expect(current.textContent).toContain('生日快乐祝福');

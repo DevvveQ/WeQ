@@ -6,8 +6,8 @@
  * (tag 48442，粗粒度：1=转账 / 2=口令 / 4=普通)。
  *
  *   - 转账 (TRANSFER=1)：蓝色转账卡片。
- *   - 口令红包 (PASSWORD=6)：password_bag.png 封面。
- *   - 其它红包：normal_bag.png 封面。
+ *   - 口令红包 (PASSWORD=6)：redbag-password.svg 封面。
+ *   - 其它红包：redbag-default.svg 封面。
  *
  * 除转账外，卡片上方居中用小字标注红包类型（普通 / 拼手气 / 口令 / 语音）。
  * 专属红包 (DESIGNATED=8) 额外带 walletDesignatedUin：显示该群友的小头像 +
@@ -159,9 +159,9 @@ export function QqWallet({
     );
   }
 
-  // 口令红包（48412=6，或缺失时嵌套 48442=2）→ password_bag，其余 → normal_bag。
+  // 口令红包（48412=6，或缺失时嵌套 48442=2）→ redbag-password.svg，其余 → redbag-default.svg。
   const isPassword = fine === 6 || (!fineKnown && coarse === 2);
-  const bagImage = isPassword ? 'password_bag.png' : 'normal_bag.png';
+  const bagImage = isPassword ? 'redbag-password.svg' : 'redbag-default.svg';
   const label = fineKnown ? REDBAG_LABEL[fine] : undefined;
   // 用了自定义皮肤封面（skinId 有效且图没挂）时，祝福语落到封面底部的红包红带上 ——
   // 皮肤封面中部花样/配色千差万别，米黄字压在中间常被浅色图案吞掉看不清。
