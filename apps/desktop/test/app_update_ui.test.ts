@@ -172,11 +172,12 @@ describe('重启并安装反馈', () => {
     await render(false);
     expect(fixture.leaveDownloadPage).toHaveBeenCalledOnce();
   });
-  it('自动检查失败后恢复手动检查按钮，不弹出后台失败提示', async () => {
+  it('自动检查失败后恢复手动检查按钮，不弹出后台失败提示，检查阶段不显示测速文案', async () => {
     fixture.state = { ...fixture.state, hasUpdate: false, latest: null };
     await act(async () => root.render(createElement(UpdateCard)));
-    await act(async () => fixture.event?.({ kind: 'checking', mirrors: 3 }));
-    expect(document.body.textContent).toContain('测速中');
+    await act(async () => fixture.event?.({ kind: 'checking' }));
+    expect(document.body.textContent).toContain('检查中');
+    expect(document.body.textContent).not.toContain('测速中');
     await act(async () => fixture.event?.({ kind: 'check-failed' }));
     const button = [...document.querySelectorAll('button')].find(
       (item) => item.textContent === '检查更新',

@@ -58,6 +58,7 @@ export function NativeExpiredDialog({
     latest,
     current,
     progress,
+    downloadTask,
     controllingDownload,
     controlDownload,
     mirrorName,
@@ -70,6 +71,22 @@ export function NativeExpiredDialog({
   } = useAppUpdate();
 
   const pct = progress ? Math.round(progress.percent) : 0;
+  const canRetry =
+    phase === 'error' && downloadTask?.actions.some((action) => action.id === 'retry');
+  const progressStatusText =
+    phase === 'paused'
+      ? (downloadTask?.statusLabel ?? '已暂停')
+      : progress?.phase === 'selecting'
+        ? '正在选择加速站'
+        : progress?.phase === 'planning'
+          ? '正在计算更新差异'
+          : progress?.phase === 'reusing'
+            ? '正在复用本地文件'
+            : progress?.phase === 'verifying'
+              ? '正在校验更新包'
+              : progress?.mode === 'differential'
+                ? `增量下载 ${pct}%`
+                : `${pct}%`;
   const built = fmtDateTime(buildTime);
   const expiredAt = fmtDateTime(expireTime);
 
@@ -136,6 +153,26 @@ export function NativeExpiredDialog({
                     <RotateCw size={14} strokeWidth={1.8} aria-hidden />
                     重启并安装
                   </button>
+                ) : canRetry ? (
+                  <>
+                    <button
+                      type="button"
+                      className="weq-set-btn"
+                      disabled={controllingDownload}
+                      onClick={() => void controlDownload('retry')}
+                    >
+                      <RefreshCw size={14} aria-hidden />
+                      重试下载
+                    </button>
+                    <button
+                      type="button"
+                      className="weq-set-btn"
+                      disabled={controllingDownload}
+                      onClick={() => void check()}
+                    >
+                      检查更新
+                    </button>
+                  </>
                 ) : phase === 'paused' ? (
                   <button
                     type="button"
@@ -193,23 +230,39 @@ export function NativeExpiredDialog({
               </div>
             </div>
 
-            {phase === 'downloading' && progress ? (
+            {(phase === 'downloading' || phase === 'paused') && progress ? (
               <div className="weq-set-progress">
                 <div className="weq-set-progress-track">
-                  <div className="weq-set-progress-fill" style={{ width: `${pct}%` }} />
+                  <div
+                    className="weq-set-progress-fill"
+                    style={{
+                      width: `${progress.total && progress.phase !== 'selecting' && progress.phase !== 'planning' && progress.phase !== 'verifying' ? pct : 0}%`,
+                    }}
+                  />
                 </div>
                 <div className="weq-set-progress-meta weq-number">
-                  <span>{pct}%</span>
-                  <span>
-                    {fmtBytes(progress.transferred)} / {fmtBytes(progress.total)}
-                    {progress.bytesPerSecond > 0 ? `（${fmtSpeed(progress.bytesPerSecond)}）` : ''}
-                  </span>
+                  <span>{progressStatusText}</span>
+                  {progress.total &&
+                  (progress.phase === 'downloading' ||
+                    progress.phase === 'reusing' ||
+                    progress.phase === undefined) ? (
+                    <span>
+                      {fmtBytes(progress.transferred)} / {fmtBytes(progress.total)}
+                      {progress.phase !== 'reusing' &&
+                      progress.mode === 'differential' &&
+                      progress.reusedBytes
+                        ? `（已复用 ${fmtBytes(progress.reusedBytes)}${phase === 'downloading' && progress.bytesPerSecond > 0 ? `，${fmtSpeed(progress.bytesPerSecond)}` : ''}）`
+                        : phase === 'downloading' && progress.bytesPerSecond > 0
+                          ? `（${fmtSpeed(progress.bytesPerSecond)}）`
+                          : ''}
+                    </span>
+                  ) : null}
                 </div>
               </div>
             ) : null}
 
             {mirrorName &&
-            (phase === 'available' || phase === 'downloading' || phase === 'downloaded') ? (
+            (phase === 'downloading' || phase === 'paused' || phase === 'downloaded') ? (
               <div className="weq-set-mirror">
                 {phase === 'downloading' ? (
                   <Loader2 size={12} strokeWidth={2} className="weq-spin" aria-hidden />
@@ -217,8 +270,7 @@ export function NativeExpiredDialog({
                   <Gauge size={12} strokeWidth={1.8} aria-hidden />
                 )}
                 <span>
-                  已自动选择加速站 <b>{mirrorName}</b>
-                  {phase !== 'downloading' ? '（已测速）' : null}
+                  当前加速站 <b>{mirrorName}</b>
                 </span>
               </div>
             ) : null}
