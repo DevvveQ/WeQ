@@ -64,6 +64,8 @@ declare global {
       };
       /** 通话视频上行（二进制 IPC，不经 superjson）。 */
       callVideo: import('../shared/call_video_ipc').CallVideoBridge;
+      /** 通话音频双向（二进制 IPC / MessagePort，不经 superjson）。 */
+      callAudio: import('../shared/call_audio_ipc').CallAudioBridge;
       /**
        * 通话摄像头按 label 指定（`WEQ_CAMERA_LABEL`，排障用）。
        * 空字符串 = 用系统默认设备。

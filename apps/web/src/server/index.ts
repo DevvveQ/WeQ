@@ -45,6 +45,7 @@ import { getIntentSenseLocalEngine } from '@weq/desktop/main/intent_sense/bridge
 import { assistantResourceServer } from '@weq/desktop/main/weq_assistant/server';
 import { markQqSyncClosing, shutdownQqSyncIfIdle } from '@weq/desktop/main/qq_sync/runtime';
 import { appRouter } from '@weq/desktop/main/ipc/router';
+import { findCallManager } from '@weq/desktop/main/call_registry';
 import { currentGroupCall } from '@weq/desktop/main/group_call';
 import { startAnnouncements } from '@weq/desktop/main/announcements';
 import { AuthGate } from './auth';
@@ -213,12 +214,17 @@ async function main(): Promise<void> {
     remote: !isLoopback,
     cookieName: `weq_session_${createHash('sha256').update(DATA_DIR).digest('hex').slice(0, 16)}`,
   });
+  const callMedia = {
+    c2cManager: () => findCallManager(),
+    groupSession: (id: string) => currentGroupCall(id)?.session,
+  };
   const { server, port } = await startServer({
     port: PORT,
     host: HOST,
     publicDir: PUBLIC_DIR,
     auth,
     trpc: createTrpcHandler(appRouter, auth),
+    callMedia,
   });
   const closeSockets = attachWsHandler(
     server,
@@ -227,6 +233,7 @@ async function main(): Promise<void> {
     undefined,
     undefined,
     (id) => currentGroupCall(id)?.session,
+    callMedia,
   );
 
   console.log(`\n  WeQ Web  →  http://${isLoopback ? '127.0.0.1' : HOST}:${port}`);

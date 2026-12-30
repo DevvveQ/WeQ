@@ -1014,7 +1014,14 @@ export interface NtHelperBinding {
    */
   resolveAppidFromMajor(majorPath: string): AppidInfo;
   checkWindowsHelloAvailability(): WindowsHelloAvailabilityInfo;
+  /** 可选异步版：在原生阻塞线程池内运行 MTA WinRT，避免阻塞主进程事件循环。 */
+  checkWindowsHelloAvailabilityAsync?(): Promise<WindowsHelloAvailabilityInfo>;
   verifyWindowsHello(message: string, hwnd?: bigint | number | null): WindowsHelloVerifyInfo;
+  /** 可选异步版：在原生阻塞线程池内弹出验证框，避免阻塞主进程事件循环。 */
+  verifyWindowsHelloAsync?(
+    message: string,
+    hwnd?: bigint | number | null,
+  ): Promise<WindowsHelloVerifyInfo>;
 
   // --- key acquisition ---
   /**
@@ -1570,12 +1577,19 @@ export interface NtHelperBinding {
   /** 当前是否已打开。 */
   isVideoEncoderOpen(): boolean;
   /**
-   * 编一帧视频。输入 I420 三个平面（Y 全尺寸、U/V 各四分之一）。
+   * 编一帧视频（同步兼容入口）。输入 I420 三个平面（Y 全尺寸、U/V 各四分之一）。
    *
    * 返回 Annex B 裸流；编码器还在内部 lookahead 里攒帧时返回 `null`，
    * 调用方下一帧再取。
    */
   encodeVideoFrame(y: Buffer, u: Buffer, v: Buffer): VideoFrameResult | null;
+  /**
+   * 编一帧视频（异步专用工作线程入口）。
+   *
+   * **可选**：旧产物缺少该导出时调用方回退到同步 `encodeVideoFrame`。
+   * 队列满被丢弃或关闭排空时返回 `null`（与 lookahead 攒帧一致）。
+   */
+  encodeVideoFrameAsync?(y: Buffer, u: Buffer, v: Buffer): Promise<VideoFrameResult | null>;
 
   // --- 群通话的 H.264 ---
   /**

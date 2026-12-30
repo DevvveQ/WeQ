@@ -22,6 +22,7 @@ import { logTransportError } from '@weq/service';
 import { WebSocketServer } from 'ws';
 import type { AuthGate } from './auth';
 import { createGroupVideoWebUpgrade, type ResolveGroupVideo } from './group_video';
+import { createCallAudioWebUpgrade, type CallMediaResolvers } from './call_audio';
 import { parseLargeRpcJson } from './rpc_json_worker';
 
 // 单图上传允许 14 MiB base64；附件使用既有分段入口。批量只用于读取。
@@ -198,15 +199,18 @@ export function attachWsHandler(
   host?: HostBridge,
   extraUpgrade?: (req: IncomingMessage, socket: Duplex, head: Buffer) => boolean,
   groupVideoSession?: ResolveGroupVideo,
+  callMedia?: CallMediaResolvers,
 ): () => void {
   const accountRuntime = currentAccountRuntime();
   const wss = new WebSocketServer({ noServer: true });
   const video = groupVideoSession && createGroupVideoWebUpgrade(auth, groupVideoSession);
+  const audio = callMedia && createCallAudioWebUpgrade(auth, callMedia);
 
   const upgrade = accountRuntime.bind((req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const path = (req.url ?? '').split('?')[0];
     if (path !== '/trpc-ws') {
       if (video?.upgrade(req, socket, head)) return;
+      if (audio?.upgrade(req, socket, head)) return;
       if (extraUpgrade?.(req, socket, head)) return;
       socket.destroy();
       return;
@@ -248,5 +252,6 @@ export function attachWsHandler(
     for (const client of wss.clients) client.terminate();
     wss.close();
     video?.close();
+    audio?.close();
   };
 }

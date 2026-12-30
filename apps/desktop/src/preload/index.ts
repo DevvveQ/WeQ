@@ -21,6 +21,8 @@ import {
   CALL_VIDEO_FRAME_CHANNEL,
   type CallVideoBridge,
 } from '../shared/call_video_ipc';
+import type { CallAudioBridge } from '../shared/call_audio_ipc';
+import { callAudioBridge } from './call_audio';
 import { groupVideoBridge } from './group_video';
 import type { LongTermAuthorizationBridge } from '../shared/long_term_authorization';
 import { rendererRecoveryBridge } from './renderer_recovery';
@@ -249,6 +251,7 @@ const weqBridge = {
     },
     ...groupVideoBridge,
   } satisfies CallVideoBridge,
+  callAudio: callAudioBridge satisfies CallAudioBridge,
   /**
    * 通话摄像头按标签指定（排障用）。
    *

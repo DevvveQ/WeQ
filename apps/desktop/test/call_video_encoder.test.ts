@@ -210,3 +210,86 @@ describe('NativeVideoEncoder 尺寸对齐', () => {
     expect(calls.encode).toBe(1);
   });
 });
+
+describe('NativeVideoEncoder 异步编码优先与旧版回退', () => {
+  function sampleFrame(w = CAMERA_PROFILE.width, h = CAMERA_PROFILE.height) {
+    return {
+      y: new Uint8Array(w * h).fill(16),
+      u: new Uint8Array((w / 2) * (h / 2)).fill(128),
+      v: new Uint8Array((w / 2) * (h / 2)).fill(128),
+    };
+  }
+
+  it('新版 nt_helper 提供 encodeVideoFrameAsync 时优先走异步且不调用同步接口', async () => {
+    const { nt, calls } = fakeNative();
+    const encodeAsync = vi.fn(async () => ({
+      data: Buffer.from([0, 0, 0, 1, 0x26, 0x99]),
+      keyframe: true,
+    }));
+    (nt as unknown as { encodeVideoFrameAsync: typeof encodeAsync }).encodeVideoFrameAsync =
+      encodeAsync;
+
+    const encoder = new NativeVideoEncoder(nt, MODULES);
+    await encoder.open();
+    encoder.pushFrame(sampleFrame());
+    const encoded = await encoder.next();
+
+    expect(encodeAsync).toHaveBeenCalledOnce();
+    expect(calls.encode).toBe(0);
+    expect(Array.from(encoded ?? [])).toEqual([0, 0, 0, 1, 0x26, 0x99]);
+  });
+
+  it('异步编码返回 null（lookahead 或队列丢旧）时安全返回 null', async () => {
+    const { nt } = fakeNative();
+    const encodeAsync = vi.fn(async () => null);
+    (nt as unknown as { encodeVideoFrameAsync: typeof encodeAsync }).encodeVideoFrameAsync =
+      encodeAsync;
+
+    const encoder = new NativeVideoEncoder(nt, MODULES);
+    await encoder.open();
+    encoder.pushFrame(sampleFrame());
+    expect(await encoder.next()).toBeNull();
+  });
+
+  it('异步编码在途期间 close() 会丢弃过期帧输出', async () => {
+    const { nt } = fakeNative();
+    let resolveEncode!: (value: { data: Buffer; keyframe: boolean }) => void;
+    const encodeAsync = vi.fn(
+      () =>
+        new Promise<{ data: Buffer; keyframe: boolean }>((resolve) => {
+          resolveEncode = resolve;
+        }),
+    );
+    (nt as unknown as { encodeVideoFrameAsync: typeof encodeAsync }).encodeVideoFrameAsync =
+      encodeAsync;
+
+    const encoder = new NativeVideoEncoder(nt, MODULES);
+    await encoder.open();
+    encoder.pushFrame(sampleFrame());
+    const pending = encoder.next();
+    encoder.close();
+    resolveEncode({ data: Buffer.from([0, 0, 0, 1, 0x26, 0xaa]), keyframe: true });
+    expect(await pending).toBeNull();
+  });
+
+  it('异步编码在途期间 close() 后原生侧 reject 不会向上抛错触发 H.264 降级', async () => {
+    const { nt } = fakeNative();
+    let rejectEncode!: (error: Error) => void;
+    const encodeAsync = vi.fn(
+      () =>
+        new Promise<never>((_resolve, reject) => {
+          rejectEncode = reject;
+        }),
+    );
+    (nt as unknown as { encodeVideoFrameAsync: typeof encodeAsync }).encodeVideoFrameAsync =
+      encodeAsync;
+
+    const encoder = new NativeVideoEncoder(nt, MODULES);
+    await encoder.open();
+    encoder.pushFrame(sampleFrame());
+    const pending = encoder.next();
+    encoder.close();
+    rejectEncode(new Error('编码器未打开'));
+    expect(await pending).toBeNull();
+  });
+});

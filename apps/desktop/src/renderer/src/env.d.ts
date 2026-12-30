@@ -69,6 +69,12 @@ interface Window {
      */
     callVideo?: import('../../shared/call_video_ipc').CallVideoBridge;
     /**
+     * 通话音频双向（二进制 IPC / MessagePort）。
+     *
+     * 只用于 Electron；web 构建下为 undefined，调用方改走 `/call-audio` 二进制 WebSocket。
+     */
+    callAudio?: import('../../shared/call_audio_ipc').CallAudioBridge;
+    /**
      * 通话摄像头按 label 指定（`WEQ_CAMERA_LABEL`，排障用）。
      * 空字符串 = 用系统默认设备。
      */

@@ -166,6 +166,8 @@ import { createSystemTray, refreshSystemTrayMenu, type TrayAccountWindow } from 
 import { installMacApplicationMenu, registerEditUndoIpc } from './edit_undo';
 import { registerEditContextMenu } from './edit_context_menu';
 import { registerCallVideoIpc } from './call_video_ipc';
+import { registerCallAudioIpc } from './call_audio_ipc';
+import { findCallManager } from './call_registry';
 import { currentGroupCall } from './group_call';
 import { registerAttachHintIpc } from './attach_hint_ipc';
 import { backgroundServicesRunning } from './background_services';
@@ -1442,6 +1444,10 @@ async function registerDesktopAccount(entry: AccountWindowState): Promise<void> 
     version: app.getVersion(),
     router: appRouter,
     groupVideoSession: (id) => currentGroupCall(id)?.session,
+    callMedia: {
+      c2cManager: () => findCallManager(),
+      groupSession: (id) => currentGroupCall(id)?.session,
+    },
   });
   if (!core.assetsInstalled) return;
   const stop = await registerAccountWorker({
@@ -1811,6 +1817,7 @@ async function startDesktop(): Promise<void> {
   registerEditUndoIpc();
   registerEditContextMenu();
   registerCallVideoIpc(() => getMainWindow()?.webContents);
+  registerCallAudioIpc(() => getMainWindow()?.webContents);
   const visibleAccountConfigs = () =>
     new Map((userConfig?.listAccountConfigs() ?? []).map((record) => [record.configId, record]));
   const assertAccountMenuSender = (event: Electron.IpcMainInvokeEvent) => {
