@@ -152,6 +152,10 @@ win:
       to: LICENSE
     - from: ../../native/win32/x64
       to: native/win32/x64
+    - from: ../../native/.installed.json
+      to: native/.installed.json
+    - from: ../../native/pinned.json
+      to: native/pinned.json
   extraResources:
     - from: .artifacts/enhancements/win32-${arch}/manifest.json
       to: enhancements/manifest.json
@@ -206,6 +210,10 @@ linux:
       to: LICENSE
     - from: ../../native/linux/${arch}
       to: native/linux/${arch}
+    - from: ../../native/.installed.json
+      to: native/.installed.json
+    - from: ../../native/pinned.json
+      to: native/pinned.json
   target:
     - target: AppImage
     - target: tar.gz
@@ -233,6 +241,12 @@ mac:
     - zh_TW
   icon: ../../resources/brand/logo.png
   sign: ./build/hooks/sign-macos.mjs
+  # 首轮 electron-builder/@electron/osx-sign 只签应用本体与普通嵌套二进制；
+  # 受保护 native 与固定 Bot 宿主必须在受控步骤前后保持构建期定稿字节/来源校验，
+  # 分别由原生发布证明/平台摘要/密封与 weq-bot.sig/最终摘要核验，禁止首轮重签改动字节。
+  signIgnore:
+    - '/Contents/Resources/native/darwin/[^/]+/nt_helper\.node$'
+    - '/Contents/Resources/resources/weqbot/weq-bot$'
   # 仅主进程读取 QQ 调试副本；渲染子进程沿用默认继承权限。
   entitlements: build/entitlements.mac.plist
   extendInfo:
@@ -247,6 +261,10 @@ mac:
       to: LICENSE
     - from: ../../native/darwin/${arch}
       to: native/darwin/${arch}
+    - from: ../../native/.installed.json
+      to: native/.installed.json
+    - from: ../../native/pinned.json
+      to: native/pinned.json
     - from: ../../resources/assistant/fonts
       to: resources/assistant/fonts
     - from: .artifacts/enhancements/darwin-${arch}/manifest.json

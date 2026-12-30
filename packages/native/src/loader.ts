@@ -22,7 +22,7 @@ import { existsSync, statSync, appendFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { NativeBuildInfo, NativeBundle, NtHelperBinding } from './types';
+import type { HostCapabilities, NativeBuildInfo, NativeBundle, NtHelperBinding } from './types';
 import { InitStatus } from './types';
 import { withProcessTransport } from './process_transport';
 import {
@@ -110,6 +110,13 @@ export interface LoadNativeOptions {
   nativeRoot?: string;
 }
 
+function expectedHostRole(): 'desktop' | 'web' {
+  const name = process.execPath
+    .slice(Math.max(process.execPath.lastIndexOf('/'), process.execPath.lastIndexOf('\\')) + 1)
+    .toLowerCase();
+  return name === 'weq-web' || name === 'weq-web.exe' ? 'web' : 'desktop';
+}
+
 export function authenticateNativeHost(
   binding: Pick<NtHelperBinding, 'beginHostAuth' | 'authenticateHost'>,
   required: boolean,
@@ -134,6 +141,35 @@ export function authenticateNativeHost(
     dsaEncoding: 'ieee-p1363',
   });
   if (!binding.authenticateHost(nonce, sig)) throw new Error('Native host authentication failed');
+}
+
+/** 握手完成后重新读取角色/能力；旧产物缺函数时只在非强制路径兼容。 */
+export function verifyHostCapabilities(
+  binding: Pick<NtHelperBinding, 'getHostCapabilities'>,
+  required: boolean,
+): HostCapabilities | undefined {
+  if (typeof binding.getHostCapabilities !== 'function') {
+    if (required) throw new Error('Native host capabilities unavailable (HOST_CONTRACT_MISMATCH)');
+    return undefined;
+  }
+  const caps = binding.getHostCapabilities();
+  if (!caps) {
+    if (required) throw new Error('Native host capabilities unavailable (HOST_CONTRACT_MISMATCH)');
+    return undefined;
+  }
+  const role = expectedHostRole();
+  if (
+    caps.apiVersion !== 1 ||
+    caps.role !== role ||
+    !caps.authenticated ||
+    caps.hostAuthorization !== 'verified' ||
+    !Array.isArray(caps.capabilities) ||
+    !caps.capabilities.includes(`${role}.all`)
+  ) {
+    if (required || caps.authenticated || caps.hostAuthorization === 'verified')
+      throw new Error('Unexpected native host role or capabilities (HOST_CONTRACT_MISMATCH)');
+  }
+  return caps;
 }
 
 export function loadNative(opts: LoadNativeOptions = {}): NativeBundle {
@@ -167,7 +203,14 @@ export function loadNative(opts: LoadNativeOptions = {}): NativeBundle {
     // 打包桌面与固定打包离线 worker 都必须通过来源、密封、初始化与各自角色的
     // 进程握手；原生会核对固定 worker 入口与已签名 app.asar，不信任环境变量。
     const packaged = isPackagedElectronRuntime();
+    // 打包桌面与固定打包离线 worker 都必须通过来源、密封、初始化与各自角色的
+    // 进程握手；原生会核对固定 worker 入口与已签名 app.asar，不信任环境变量。
+    // 脚本型 worker 进程由 native 判为 worker 角色，不按 desktop/web 宿主断言。
+    const scriptProcess = packaged && Boolean(process.env.ELECTRON_RUN_AS_NODE);
     authenticateNativeHost(binding, packaged && sealActive);
+    if (!scriptProcess) {
+      verifyHostCapabilities(binding, packaged && sealActive);
+    }
     ntHelper = withProcessTransport(binding);
     logToFile('[loadNative] nt_helper.node loaded successfully');
   } catch (err) {

@@ -96,7 +96,38 @@ try {
     true,
     43,
   );
-  console.log('桌面主进程已通过密封与宿主授权检查，脚本进程只能使用非受保护接口。');
+  const hostRoot = join(
+    mac ? join(app, 'Resources') : join(app, 'resources'),
+    'resources',
+    'weqbot',
+  );
+  const botHost = join(
+    hostRoot,
+    mac ? 'weq-bot' : process.platform === 'win32' ? 'weq-bot.exe' : 'weq-bot',
+  );
+  const botProof = spawnSync(botHost, ['--self-check', join(work, 'missing-wrapper.node')], {
+    env,
+    cwd: work,
+    timeout: 60000,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  if (botProof.error) throw botProof.error;
+  assert.equal(
+    botProof.status,
+    0,
+    [
+      '固定 Bot daemon 宿主认证/自检失败',
+      botProof.signal,
+      botProof.status,
+      botProof.stderr.slice(-2000),
+    ].join(' '),
+  );
+  const report = JSON.parse(botProof.stdout.trim().split(/\r?\n/).at(-1) ?? '{}');
+  assert.equal(typeof report.succeeded, 'number');
+  assert.equal(report.sampleSign ?? null, null);
+  assert.ok(!String(report.lastError ?? '').includes('HOST_AUTH_REQUIRED'));
+  console.log('桌面主进程已通过密封与宿主授权检查，固定 Bot 宿主完成进程内握手与无账号自检。');
 } finally {
   rmSync(work, { recursive: true, force: true, maxRetries: 5 });
 }

@@ -317,7 +317,11 @@ describe('桌面发行包瘦身', () => {
             join(dress, 'index-manifest.json'),
             readFileSync(join(desktop, '../../resources/dress/index-manifest.json')),
           );
-          const daemon = join(resources, 'resources/weqbot/weqbot-daemon.mjs');
+          const hostRoot = join(resources, 'resources/weqbot');
+          const hostName = platform === 'win' ? 'weq-bot.exe' : 'weq-bot';
+          const botHost = join(hostRoot, hostName);
+          const botProof = join(hostRoot, 'weq-bot.sig');
+          const daemon = join(hostRoot, 'packages/node/src/daemon.mjs');
           const daemonContent = 'export {};\n';
           const trim = () =>
             trimDesktopPackage({
@@ -332,9 +336,11 @@ describe('桌面发行包瘦身', () => {
               },
             });
           if (platform === 'mac' && arch === 'arm64') {
-            expect(trim).toThrow('缺少 OneBot daemon');
+            expect(trim).toThrow('缺少固定 Bot 宿主');
           }
           mkdirSync(dirname(daemon), { recursive: true });
+          writeFileSync(botHost, 'fixed bot host');
+          writeFileSync(botProof, Buffer.alloc(64));
           writeFileSync(daemon, daemonContent);
           trim();
           expect(readFileSync(daemon, 'utf8')).toBe(daemonContent);

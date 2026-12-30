@@ -22,6 +22,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, existsSync, lstatSync, openSync, readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { weqAppDataRoot } from '@weq/platform';
 import { getLogDir, getLogger, OperationError } from '@weq/service';
 import {
   connectControlSocket,
@@ -461,32 +462,51 @@ export class BotRuntime {
   private spawnDaemon(paths: DaemonPaths, uin: string): ChildProcess {
     const logPath = daemonLogPath();
     const output = logPath ? daemonLogFd(logPath) : undefined;
+    const args = paths.fixedHost
+      ? ['--serve', '--account', uin, '--socket', paths.socketPath]
+      : [...paths.nodeArgs, paths.entry, '--serve', '--account', uin, '--socket', paths.socketPath];
+    const cacheDir = paths.cacheDir ?? weqAppDataRoot();
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      WEQBOT_NATIVE_DIR: paths.nativeDir,
+      // 与 WeQ 动态签名策略 runtime 的 appDataRoot 共用 sign-policy-cache.json；
+      // 独立安装直接运行时仍由 WeqBot 使用自己的 ~/.weqbot/cache 默认值。
+      WEQBOT_CACHE_DIR: cacheDir,
+      // Electron 里 `process.execPath` 是 GUI 程序；daemon 要当 Node 跑。
+      // 固定宿主自身校验证明并设置 native 目录，不继承父进程环境覆盖。
+      ELECTRON_RUN_AS_NODE: '1',
+    };
+    if (paths.fixedHost) {
+      for (const key of [
+        'ELECTRON_RUN_AS_NODE',
+        'NODE_OPTIONS',
+        'NODE_PATH',
+        'WEQ_NATIVE_DIR',
+        'WEQBOT_NATIVE_DIR',
+        'NINEBIRD_ROOT_PUBKEY_HEX',
+        'NINEBIRD_DEV_LEASE',
+      ]) {
+        delete env[key];
+      }
+    }
     logger.info('拉起 weqbot daemon', {
       uin,
-      entry: paths.entry,
+      entry: paths.fixedHost ? paths.node : paths.entry,
       socket: paths.socketPath,
       nativeDir: paths.nativeDir,
+      ...(paths.fixedHost ? { fixedHost: true } : {}),
+      ...(cacheDir ? { cacheDir } : {}),
       ...(logPath && output !== undefined ? { logPath } : {}),
     });
     let child: ChildProcess;
     try {
-      child = spawn(
-        paths.node,
-        [...paths.nodeArgs, paths.entry, '--serve', '--account', uin, '--socket', paths.socketPath],
-        {
-          detached: true,
-          windowsHide: true,
-          // 宿主退出后不能留下只连到宿主的 stdout/stderr 管道：daemon 日志写入会触发 EPIPE。
-          stdio: ['ignore', output ?? 'ignore', output ?? 'ignore'],
-          env: {
-            ...process.env,
-            WEQBOT_NATIVE_DIR: paths.nativeDir,
-            // Electron 里 `process.execPath` 是 GUI 程序；daemon 要当 Node 跑。
-            // 打包后入口是 .mjs，这一项只对 dev 的 tsx 路径无效但无害。
-            ELECTRON_RUN_AS_NODE: '1',
-          },
-        },
-      );
+      child = spawn(paths.node, args, {
+        detached: true,
+        windowsHide: true,
+        // 宿主退出后不能留下只连到宿主的 stdout/stderr 管道：daemon 日志写入会触发 EPIPE。
+        stdio: ['ignore', output ?? 'ignore', output ?? 'ignore'],
+        env,
+      });
     } finally {
       if (output !== undefined) closeSync(output);
     }

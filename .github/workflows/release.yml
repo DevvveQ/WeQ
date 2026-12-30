@@ -182,13 +182,41 @@ jobs:
           Write-Host "== electron-builder.yml ==";
           Get-Content apps/desktop/electron-builder.yml -Raw | Write-Host
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26.13.1'
+          architecture: x64
+          package-manager-cache: false
+
+      - name: Build fixed WeqBot host (Node 26 SEA)
+        id: weqbot_host
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./apps/desktop/package.json').version")
+          VERSION="${VERSION#v}"
+          SOURCE_COMMIT=$(git rev-parse HEAD)
+          printf 'SOURCE_COMMIT=%s\n' "$SOURCE_COMMIT" >> "$GITHUB_ENV"
+          node scripts/build-weqbot-host.mjs --platform win32 --arch x64 --version "$VERSION" --source-commit "$SOURCE_COMMIT"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          architecture: x64
+          cache: pnpm
+
       - name: Stage desktop host
         run: pnpm --filter @weq/desktop exec electron-builder --win --dir --publish never
+        env:
+          WEQ_WEQBOT_HOST_PREBUILT: '1'
 
       - name: Sign packaged host and app archive
         id: desktop_host
         env:
           WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
+          WEQ_WEQBOT_BINDING: ${{ steps.weqbot_host.outputs.binding_file }}
+          WEQ_WEQBOT_BINDING_SHA256: ${{ steps.weqbot_host.outputs.binding_sha256 }}
+          WEQ_SOURCE_COMMIT: ${{ env.SOURCE_COMMIT }}
         run: node scripts/sign-host.mjs desktop
 
       - name: Verify packaged database maintenance (signed app, before publish)
@@ -327,13 +355,41 @@ jobs:
           mv apps/desktop/package.json apps/desktop/package.dev.json
           mv apps/desktop/package.release.json apps/desktop/package.json
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26.13.1'
+          architecture: x64
+          package-manager-cache: false
+
+      - name: Build fixed WeqBot host (Node 26 SEA)
+        id: weqbot_host
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./apps/desktop/package.json').version")
+          VERSION="${VERSION#v}"
+          SOURCE_COMMIT=$(git rev-parse HEAD)
+          printf 'SOURCE_COMMIT=%s\n' "$SOURCE_COMMIT" >> "$GITHUB_ENV"
+          node scripts/build-weqbot-host.mjs --platform linux --arch x64 --version "$VERSION" --source-commit "$SOURCE_COMMIT"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          architecture: x64
+          cache: pnpm
+
       - name: Stage desktop host
         run: pnpm --filter @weq/desktop exec electron-builder --linux --x64 --dir --publish never
+        env:
+          WEQ_WEQBOT_HOST_PREBUILT: '1'
 
       - name: Sign packaged host and app archive
         id: desktop_host
         env:
           WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
+          WEQ_WEQBOT_BINDING: ${{ steps.weqbot_host.outputs.binding_file }}
+          WEQ_WEQBOT_BINDING_SHA256: ${{ steps.weqbot_host.outputs.binding_sha256 }}
+          WEQ_SOURCE_COMMIT: ${{ env.SOURCE_COMMIT }}
         run: node scripts/sign-host.mjs desktop
 
       - name: Verify packaged database maintenance (signed app, before publish)
@@ -456,13 +512,41 @@ jobs:
           mv apps/desktop/package.json apps/desktop/package.dev.json
           mv apps/desktop/package.release.json apps/desktop/package.json
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26.13.1'
+          architecture: arm64
+          package-manager-cache: false
+
+      - name: Build fixed WeqBot host (Node 26 SEA)
+        id: weqbot_host
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./apps/desktop/package.json').version")
+          VERSION="${VERSION#v}"
+          SOURCE_COMMIT=$(git rev-parse HEAD)
+          printf 'SOURCE_COMMIT=%s\n' "$SOURCE_COMMIT" >> "$GITHUB_ENV"
+          node scripts/build-weqbot-host.mjs --platform linux --arch arm64 --version "$VERSION" --source-commit "$SOURCE_COMMIT"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          architecture: arm64
+          cache: pnpm
+
       - name: Stage desktop host
         run: pnpm --filter @weq/desktop exec electron-builder --linux --arm64 --dir --publish never
+        env:
+          WEQ_WEQBOT_HOST_PREBUILT: '1'
 
       - name: Sign packaged host and app archive
         id: desktop_host
         env:
           WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
+          WEQ_WEQBOT_BINDING: ${{ steps.weqbot_host.outputs.binding_file }}
+          WEQ_WEQBOT_BINDING_SHA256: ${{ steps.weqbot_host.outputs.binding_sha256 }}
+          WEQ_SOURCE_COMMIT: ${{ env.SOURCE_COMMIT }}
         run: node scripts/sign-host.mjs desktop
 
       - name: Verify packaged database maintenance (signed app, before publish)
@@ -593,12 +677,62 @@ jobs:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26.13.1'
+          architecture: x64
+          package-manager-cache: false
+
+      - name: Build fixed WeqBot host (Node 26 SEA)
+        id: weqbot_host
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./apps/desktop/package.json').version")
+          VERSION="${VERSION#v}"
+          SOURCE_COMMIT=$(git rev-parse HEAD)
+          printf 'SOURCE_COMMIT=%s\n' "$SOURCE_COMMIT" >> "$GITHUB_ENV"
+          node scripts/build-weqbot-host.mjs --platform darwin --arch x64 --version "$VERSION" --source-commit "$SOURCE_COMMIT"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          architecture: x64
+          cache: pnpm
+
+      - name: Stage desktop host
+        run: pnpm --filter @weq/desktop exec electron-builder --mac --x64 --dir --publish never
+        env:
+          WEQ_MAC_SIGNING_MODE: self-signed
+          WEQ_WEQBOT_HOST_PREBUILT: '1'
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          DEBUG: electron-builder
+
+      - name: Locate staged macOS app
+        id: mac_app
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=$(find "apps/desktop/release/${WEQ_PACKAGE_VERSION}" -maxdepth 3 -name 'weQ.app' -type d -print -quit)
+          test -n "$app" || { echo '::error::未找到 staged weQ.app'; exit 1; }
+          echo "path=$app" >> "$GITHUB_OUTPUT"
+
+      - name: Sign fixed Bot host in staged app
+        env:
+          WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
+        run: |
+          node scripts/sign-macos-weqbot-host.mjs \
+            --app "${{ steps.mac_app.outputs.path }}" \
+            --binding "${{ steps.weqbot_host.outputs.binding_file }}" \
+            --expected-binding-sha256 "${{ steps.weqbot_host.outputs.binding_sha256 }}" \
+            --target darwin-x64 \
+            --version "$WEQ_PACKAGE_VERSION" \
+            --source-commit "${{ env.SOURCE_COMMIT }}"
+
       - name: Package desktop (publish draft on tag only) (x64)
-        run: pnpm --filter @weq/desktop exec electron-builder --mac --x64 --publish ${{ github.event_name == 'push' && 'always' || 'never' }}
+        run: pnpm --filter @weq/desktop exec electron-builder --mac --x64 --prepackaged "${{ steps.mac_app.outputs.path }}" --publish ${{ github.event_name == 'push' && 'always' || 'never' }}
         env:
           GH_TOKEN: ${{ github.event_name == 'push' && secrets.GITHUB_TOKEN || '' }}
-          WEQ_MAC_SIGNING_MODE: self-signed
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           DEBUG: electron-builder
 
       - name: Verify packaged database maintenance
@@ -736,12 +870,62 @@ jobs:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26.13.1'
+          architecture: arm64
+          package-manager-cache: false
+
+      - name: Build fixed WeqBot host (Node 26 SEA)
+        id: weqbot_host
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./apps/desktop/package.json').version")
+          VERSION="${VERSION#v}"
+          SOURCE_COMMIT=$(git rev-parse HEAD)
+          printf 'SOURCE_COMMIT=%s\n' "$SOURCE_COMMIT" >> "$GITHUB_ENV"
+          node scripts/build-weqbot-host.mjs --platform darwin --arch arm64 --version "$VERSION" --source-commit "$SOURCE_COMMIT"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          architecture: arm64
+          cache: pnpm
+
+      - name: Stage desktop host
+        run: pnpm --filter @weq/desktop exec electron-builder --mac --arm64 --dir --publish never
+        env:
+          WEQ_MAC_SIGNING_MODE: self-signed
+          WEQ_WEQBOT_HOST_PREBUILT: '1'
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          DEBUG: electron-builder
+
+      - name: Locate staged macOS app
+        id: mac_app
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=$(find "apps/desktop/release/${WEQ_PACKAGE_VERSION}" -maxdepth 3 -name 'weQ.app' -type d -print -quit)
+          test -n "$app" || { echo '::error::未找到 staged weQ.app'; exit 1; }
+          echo "path=$app" >> "$GITHUB_OUTPUT"
+
+      - name: Sign fixed Bot host in staged app
+        env:
+          WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
+        run: |
+          node scripts/sign-macos-weqbot-host.mjs \
+            --app "${{ steps.mac_app.outputs.path }}" \
+            --binding "${{ steps.weqbot_host.outputs.binding_file }}" \
+            --expected-binding-sha256 "${{ steps.weqbot_host.outputs.binding_sha256 }}" \
+            --target darwin-arm64 \
+            --version "$WEQ_PACKAGE_VERSION" \
+            --source-commit "${{ env.SOURCE_COMMIT }}"
+
       - name: Package desktop (publish draft on tag only) (arm64)
-        run: pnpm --filter @weq/desktop exec electron-builder --mac --arm64 --publish ${{ github.event_name == 'push' && 'always' || 'never' }}
+        run: pnpm --filter @weq/desktop exec electron-builder --mac --arm64 --prepackaged "${{ steps.mac_app.outputs.path }}" --publish ${{ github.event_name == 'push' && 'always' || 'never' }}
         env:
           GH_TOKEN: ${{ github.event_name == 'push' && secrets.GITHUB_TOKEN || '' }}
-          WEQ_MAC_SIGNING_MODE: self-signed
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           DEBUG: electron-builder
 
       - name: Verify packaged database maintenance
