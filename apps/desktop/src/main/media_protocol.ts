@@ -1,4 +1,5 @@
 import { bounded, networkFetch } from '@weq/network';
+import { getDefaultClientIdentity } from '@weqbot/protocol';
 import type { ForwardCacheKind } from '@weq/db';
 import { forwardCacheKindInput } from '../shared/forward_cache';
 /**
@@ -83,7 +84,6 @@ import { getAppContext, type AccountServices } from './context/app_context';
 import { onAccountClosing } from './context/account_runtime';
 import { autoOcrController } from './ocr/auto_ocr';
 import { fullModeAllowed } from './context/full_mode';
-import { resolveResource } from './resource';
 import { redPackSkinField, resourceSkinCover } from './redpack_catalog';
 import { CallRecordingStore, recordingsRootFor } from './call_recording_store';
 import { videoPreviewResponse } from './video_preview_response';
@@ -684,8 +684,7 @@ async function albumRemoteResponse(
     // Referer 的协议必须跟目标一致：Chromium 禁止 https→http 的 referrer 降级,
     // 撞上就是 ERR_BLOCKED_BY_CLIENT(资料卡精选图片走的 ugc.qpic.cn 只有 http)。
     Referer: `${target.protocol}//user.qzone.qq.com/`,
-    'User-Agent':
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome Safari/537.36',
+    'User-Agent': getDefaultClientIdentity().userAgent,
   };
   if (range) headers.Range = range;
   const res = await networkFetch(src, { headers, signal: incoming?.signal });
@@ -732,21 +731,15 @@ async function albumRemoteResponse(
  * 磁盘缓存;名片视频(mp4,实测 2.4MB)体积大且要支持 range 播放,单独落到 media/dress 下
  * 再按文件流回 —— 走 avatarCache 会把整段读进内存,不划算。
  */
-async function dressRemoteResponse(
-  src: string,
-  theme: string | null,
-  request: Request,
-): Promise<Response> {
+async function dressRemoteResponse(src: string, request: Request): Promise<Response> {
   if (!/^https:\/\//i.test(src)) return notFound('dress asset needs https url');
   const url = new URL(src);
   const host = url.hostname.toLowerCase();
 
   // QQ 会员「没开装扮」时接口回默认款,素材是官方推广图(实测 card/item/0/new1.png)。
-  // 那是广告不是这个人的装扮,一律不返回。
+  // 那是广告不是这个人的装扮,直接 404 拦截(渲染层 CardBackdrop 会隐藏自身)。
   if (url.pathname === '/card/item/0/new1.png') {
-    // 渲染层把它当名片预览用,不能裂图 —— 回本地占位图:浅色 im_1.png,深色 im_2.jpg。
-    const placeholder = resolveResource('img', theme === 'dark' ? 'im_2.jpg' : 'im_1.png');
-    return placeholder ? streamFile(placeholder) : notFound('dress ad blocked');
+    return notFound('dress ad blocked');
   }
   if (host !== 'tianquan.gtimg.cn') return notFound('dress host not allowed');
 
@@ -939,7 +932,7 @@ async function resolveChatImageFileInner(
       normal.maxMiB,
       behavior,
     );
-    if (limitMiB && limitMiB > 0) autoOriginalMaxBytes = limitMiB * 1024 * 1024;
+    if (limitMiB && limitMiB > 0) autoOriginalMaxBytes = Math.floor(limitMiB * 1024 * 1024);
   }
   if (
     q.get('intent') !== 'interactive' &&
@@ -1216,7 +1209,7 @@ async function routeMediaRequest(
     // 装扮资源只依赖 bootstrap 的缓存,不需要打开的账号 —— 放在 services 断言之前。
     if (kind === 'dress') {
       try {
-        return await dressRemoteResponse(q.get('src') ?? '', q.get('theme'), request);
+        return await dressRemoteResponse(q.get('src') ?? '', request);
       } catch (e) {
         console.error('[media] dress failed:', e);
         return new Response('media error', { status: 500 });
@@ -1709,7 +1702,10 @@ async function routeMediaRequest(
                   behavior,
                 );
                 if (limitMiB && limitMiB > 0)
-                  previewMaxBytes = Math.min(MAX_FILE_IMAGE_PREVIEW_BYTES, limitMiB * 1024 * 1024);
+                  previewMaxBytes = Math.min(
+                    MAX_FILE_IMAGE_PREVIEW_BYTES,
+                    Math.floor(limitMiB * 1024 * 1024),
+                  );
               }
               if (!boot || !cachePath) return notFound('file image cache unavailable');
               if (file.element.fileSize && file.element.fileSize > MAX_FILE_IMAGE_PREVIEW_BYTES)

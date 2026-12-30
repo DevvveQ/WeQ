@@ -86,7 +86,7 @@ function cssDocument(text: string): Document {
   return { refs, render: () => tree.toString(), dynamic: false };
 }
 async function jsDocument(text: string): Promise<Document> {
-  await init;
+  await init();
   const [entries] = imports(text);
   const tree = parseJavaScript(text, { sourceType: 'unambiguous' });
   let runtime = false;
@@ -119,15 +119,21 @@ async function jsDocument(text: string): Promise<Document> {
   inspect(tree);
   const edits: Array<{ start: number; end: number; value: string }> = [];
   const refs = entries
-    .filter((entry) => entry.n && /^(?:[./]|https?:)/.test(entry.n))
+    .filter(
+      (entry): entry is Exclude<typeof entry, { type: 'import-meta' }> & { specifier: string } =>
+        entry.type !== 'import-meta' &&
+        !(entry.type === 'dynamic' && entry.glob) &&
+        typeof entry.specifier === 'string' &&
+        /^(?:[./]|https?:)/.test(entry.specifier),
+    )
     .map(
       (entry): Reference => ({
-        url: entry.n!,
+        url: entry.specifier,
         set: (value) =>
           edits.push({
-            start: entry.s,
-            end: entry.e,
-            value: entry.d < 0 ? value : JSON.stringify(value),
+            start: entry.start,
+            end: entry.end,
+            value: entry.type === 'dynamic' ? JSON.stringify(value) : value,
           }),
       }),
     );
@@ -136,7 +142,10 @@ async function jsDocument(text: string): Promise<Document> {
     dynamic:
       runtime ||
       entries.some(
-        (entry) => (entry.d >= 0 && !entry.n) || (entry.n && !/^(?:[./]|https?:)/.test(entry.n)),
+        (entry) =>
+          entry.type !== 'import-meta' &&
+          ((entry.type === 'dynamic' && (entry.glob || !entry.specifier)) ||
+            (typeof entry.specifier === 'string' && !/^(?:[./]|https?:)/.test(entry.specifier))),
       ),
     render: () => {
       let result = text;

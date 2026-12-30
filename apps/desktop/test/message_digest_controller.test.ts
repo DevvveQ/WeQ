@@ -195,4 +195,70 @@ describe('MessageDigestController', () => {
     await Promise.resolve();
     expect(f.delivered).toHaveLength(0);
   });
+
+  it('在途查询期间切换免打扰或群助手时，同步重检所有按范围控制的重点提醒', async () => {
+    let policy: { key: string; muted: boolean; groupAssistant: boolean; name: string } | undefined =
+      {
+        key: 'group:90001',
+        muted: false,
+        groupAssistant: false,
+        name: '研发群',
+      };
+    const f = createFixture({ getPolicy: () => policy });
+    const deferred = Promise.withResolvers<string>();
+    f.resolveGroupSenderName.mockReturnValueOnce(deferred.promise);
+    f.controller.upsert('banner', 'group:90001', {
+      key: 'banner:group:90001',
+      name: '研发群',
+      additions: [
+        {
+          identity: 'm-30:100',
+          seq: '30',
+          reasons: ['mentionAll', 'replyMe', 'groupMessage'],
+          message: groupMessage('30'),
+          elements: [{ type: 'text', data: { textContent: '@全体成员 回复你' } }],
+        },
+      ],
+    });
+
+    const before = new Map([['group:90001', { ...policy }]]);
+    policy = { ...policy, muted: true, groupAssistant: true };
+    f.controller.reconcileGroupMemberNotices(
+      {
+        mentionAll: { mode: 'nonMuted', targets: [] },
+        replyMe: { mode: 'nonGroupAssistant', targets: [] },
+      },
+      before,
+    );
+    deferred.resolve('成员:u_alice');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(f.delivered).toHaveLength(0);
+    expect(f.controller.getDigest('banner', 'group:90001')).toBeUndefined();
+
+    // 若策略被移除（如群不再存在），也会撤销在途普通提醒。
+    policy = { key: 'group:90001', muted: false, groupAssistant: false, name: '研发群' };
+    const second = Promise.withResolvers<string>();
+    f.resolveGroupSenderName.mockReturnValueOnce(second.promise);
+    f.controller.upsert('banner', 'group:90001', {
+      key: 'banner:group:90001',
+      name: '研发群',
+      additions: [
+        {
+          identity: 'm-31:101',
+          seq: '31',
+          reasons: ['groupMessage'],
+          message: groupMessage('31'),
+          elements: [{ type: 'text', data: { textContent: '普通消息' } }],
+        },
+      ],
+    });
+    const beforeRemove = new Map([['group:90001', { ...policy }]]);
+    policy = undefined;
+    f.controller.reconcileGroupMemberNotices({}, beforeRemove);
+    second.resolve('成员:u_alice');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(f.delivered).toHaveLength(0);
+  });
 });

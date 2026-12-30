@@ -92,6 +92,7 @@ import { readWithRetry } from '../../lib/autoRead';
 import { useMultiSelection } from '../../hooks/useMultiSelection';
 import { useRequestContentExport } from '../../state/contentSelection.shared';
 import { useMobileBack } from '../../hooks/useMobileNavigation';
+import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 import type { MailOpenTarget } from '../../lib/mailNavigation';
 import { scrollToNewest } from '../../lib/scrollToNewest';
 import { APP_NAVIGATION } from '../../lib/appNavigation';
@@ -334,6 +335,7 @@ export function MailPage({
     [reading, setReading] = useState(false);
   const [threadRoot, setThreadRoot] = useState<string | null>(null);
   const reader = useRef<HTMLDivElement>(null);
+  const singleColumn = useMobileWebLayout();
   const backToList = () => {
     setThreadRoot(null);
     setSelectedId(null);
@@ -392,6 +394,7 @@ export function MailPage({
     [showCompose, setShowCompose] = usePageState('compose-open', false, pageValue.boolean),
     [composeBusy, setComposeBusy] = useState(false),
     [composeDirty, setComposeDirty] = useState(false);
+  const detailOpen = Boolean(selectedId || showCompose);
   const [revision, setRevision] = useState(0),
     [error, setError] = useState('');
   const [failedListRequest, setFailedListRequest] = useState<string | null>(null);
@@ -1220,7 +1223,12 @@ export function MailPage({
               )}
             </div>
           </nav>
-          <section className="weq-mail-list" aria-label="邮件列表">
+          <section
+            className="weq-mail-list"
+            aria-label="邮件列表"
+            inert={singleColumn && detailOpen ? true : undefined}
+            aria-hidden={singleColumn && detailOpen ? true : undefined}
+          >
             <form
               className="weq-mail-search"
               onSubmit={(event) => {
@@ -1518,7 +1526,13 @@ export function MailPage({
                 }}
               />
             ) : null}
-            <section className="weq-mail-reader" hidden={showCompose} aria-label="邮件阅读区">
+            <section
+              className="weq-mail-reader"
+              hidden={showCompose && (!singleColumn || !selectedId)}
+              inert={singleColumn && showCompose && selectedId ? true : undefined}
+              aria-hidden={singleColumn && showCompose && selectedId ? true : undefined}
+              aria-label="邮件阅读区"
+            >
               <div ref={observeCompactToolbar} className="weq-mail-reader-tools">
                 <button
                   type="button"

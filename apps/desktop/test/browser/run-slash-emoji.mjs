@@ -77,7 +77,12 @@ try {
         '/:)',
       ]);
       const box = await menu.boundingBox();
+      const composerBox = await page.locator('.composer').boundingBox();
       assert.ok(box && box.width <= 224, '候选菜单过宽');
+      assert.ok(
+        box && composerBox && box.y + box.height <= composerBox.y - 6,
+        `候选菜单压住了输入区/工具栏: menuBottom=${box ? box.y + box.height : 'null'} composerTop=${composerBox?.y}`,
+      );
       const metrics = await menu
         .getByRole('option')
         .first()
@@ -109,8 +114,30 @@ try {
       assert.equal(await editor.textContent(), '/');
       await editor.fill('/bx');
       await menu.getByRole('option', { name: '拜谢 /bx', exact: true }).waitFor();
+      const singleBox = await menu.boundingBox();
+      assert.ok(
+        singleBox && composerBox && singleBox.y + singleBox.height <= composerBox.y - 6,
+        `单条候选菜单压住了输入区/工具栏: menuBottom=${singleBox ? singleBox.y + singleBox.height : 'null'} composerTop=${composerBox?.y}`,
+      );
       if (output)
         await page.screenshot({ path: resolve(output, `shortcode-${theme}-${width}.png`) });
+      if (width === 1280) {
+        await editor.fill('这是一段用来测试桌面端斜杠横坐标定位的较长文字内容 /bx');
+        await menu.getByRole('option', { name: '拜谢 /bx', exact: true }).waitFor();
+        const midLineBox = await menu.boundingBox();
+        assert.ok(
+          midLineBox && singleBox && midLineBox.x > singleBox.x + 120,
+          `行中触发斜杠时浮窗未跟随斜杠水平位置: startX=${singleBox?.x} midX=${midLineBox?.x}`,
+        );
+        assert.ok(
+          midLineBox && composerBox && midLineBox.y + midLineBox.height <= composerBox.y - 6,
+          '行中触发斜杠时浮窗压住了输入区/工具栏',
+        );
+        if (output)
+          await page.screenshot({ path: resolve(output, `midline-${theme}-${width}.png`) });
+        await editor.fill('/bx');
+        await menu.getByRole('option', { name: '拜谢 /bx', exact: true }).waitFor();
+      }
       await editor.press('Enter');
       assert.equal(
         await editor.locator('img[data-chat-token]').getAttribute('data-chat-token'),

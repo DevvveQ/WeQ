@@ -10,8 +10,10 @@
  * 再放开一段 CSP。
  */
 
+import { OperationError } from '@weq/service';
 import { z } from 'zod/v3';
 import { listRedPackSkins, type RedPackSkinVariant } from '../../redpack_catalog';
+import { requireQqOnlineSession, requireServices } from './account_shared';
 import { procedure, router } from '../trpc';
 
 /** 展柜卡片只需要这几个字段；图字段给的是**字段名**，渲染层自己去拼 media URL。 */
@@ -22,6 +24,12 @@ export interface RedPackSkinCard {
   variants: RedPackSkinVariant[];
   jumpText: string;
   jumpUrl: string;
+  /** 我的封面：服务端下发的有效期文案（f20）。 */
+  validity?: string;
+  /** 我的封面：有效期截止 Unix 秒（f22）。 */
+  expiresAt?: number;
+  /** 我的封面：状态标记（f23，样本中 1=可用、0=已失效）。 */
+  active?: number;
 }
 
 const VARIANTS: RedPackSkinVariant[] = ['preview', 'popup', 'background', 'image'];
@@ -51,4 +59,51 @@ export const redpackRouter = router({
         generatedAt: result.generatedAt,
       };
     }),
+
+  /**
+   * 把目录里的红包封面添加到当前账号（`SsoAddSkin`）。
+   *
+   * 需要在线且已注入的 QQ（走 hook 上的 `sendPacket`）。业务拒绝不抛异常，
+   * 原样返回 `{ ok, code, message }`，让前端 toast 展示服务端原因。
+   */
+  add: procedure
+    .input(z.object({ skinId: z.number().int().min(1).max(0xffffffff) }))
+    .mutation(async ({ input }) => {
+      const services = requireServices();
+      requireQqOnlineSession(services);
+      const pid = services.accountConfig.getRecord()?.qqPid;
+      if (!pid) throw new OperationError('需要先登录该账号的 QQ 客户端。', 'expected');
+      return services.redbag.addSkin(input.skinId, pid);
+    }),
+
+  /**
+   * 查询当前账号已拥有的红包封面（`SsoGetUserSkin`）。
+   *
+   * 同样需要在线且已注入的 QQ。返回结构与展柜卡片对齐，名称/图字段/跳转之外
+   * 附带有效期与状态，渲染层无需了解协议字段编号。
+   */
+  owned: procedure.query(async () => {
+    const services = requireServices();
+    requireQqOnlineSession(services);
+    const pid = services.accountConfig.getRecord()?.qqPid;
+    if (!pid) throw new OperationError('需要先登录该账号的 QQ 客户端。', 'expected');
+    const result = await services.redbag.ownedSkins(pid);
+    const skins: RedPackSkinCard[] = [...result.skins]
+      .sort((left, right) => right.id - left.id)
+      .map((skin) => ({
+        id: skin.id,
+        name: skin.name,
+        variants: VARIANTS.filter((variant) => Boolean(skin[variant])),
+        jumpText: skin.jump.label,
+        jumpUrl: skin.jump.url,
+        validity: skin.validity,
+        expiresAt: skin.expiresAt,
+        active: skin.active,
+      }));
+    return {
+      code: result.code,
+      currentSkinId: result.currentSkinId,
+      skins,
+    };
+  }),
 });

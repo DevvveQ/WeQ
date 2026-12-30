@@ -9,6 +9,7 @@
   color: var(--weq-fg-secondary);
 }
 .weq-message-sending .weq-message-send-spinner {
+  flex-shrink: 0;
   animation: weq-message-send-spin 1s linear infinite;
 }
 .weq-message-send-host {

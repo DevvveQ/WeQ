@@ -85,6 +85,28 @@ export function UpdateCard(): ReactElement {
     phase === 'installing';
   useReadUpdateBanner('weq-update', active && hasNew);
   const pct = progress ? Math.round(progress.percent) : 0;
+  const indeterminateProgress =
+    !progress ||
+    progress.phase === 'selecting' ||
+    progress.phase === 'planning' ||
+    progress.phase === 'verifying' ||
+    !progress.total;
+  const progressStatusText =
+    phase === 'paused'
+      ? (downloadTask?.statusLabel ?? '已暂停')
+      : progress?.phase === 'selecting'
+        ? '正在选择加速站'
+        : progress?.phase === 'planning'
+          ? '正在计算更新差异'
+          : progress?.phase === 'reusing'
+            ? '正在复用本地文件'
+            : progress?.phase === 'verifying'
+              ? '正在校验更新包'
+              : progress?.total
+                ? progress.mode === 'differential'
+                  ? `增量下载 ${pct}%`
+                  : `${pct}%`
+                : '正在准备下载';
   const canPause =
     phase === 'downloading' && downloadTask?.actions.some((action) => action.id === 'pause');
   const canContinue =
@@ -272,24 +294,25 @@ export function UpdateCard(): ReactElement {
       {phase === 'downloading' || phase === 'paused' ? (
         <div className="weq-set-progress">
           <TaskProgressBar
-            value={progress?.total ? pct : undefined}
+            value={indeterminateProgress ? undefined : pct}
             status={phase === 'paused' ? 'paused' : 'running'}
             label="更新下载进度"
           />
           <div className="weq-set-progress-meta weq-number">
-            <span role="status">
-              {phase === 'paused'
-                ? (downloadTask?.statusLabel ?? '已暂停')
-                : progress?.total
-                  ? `${pct}%`
-                  : '正在准备下载'}
-            </span>
-            {progress?.total ? (
+            <span role="status">{progressStatusText}</span>
+            {progress?.total &&
+            (progress.phase === 'downloading' ||
+              progress.phase === 'reusing' ||
+              progress.phase === undefined) ? (
               <span>
                 {fmtBytes(progress.transferred)} / {fmtBytes(progress.total)}
-                {phase === 'downloading' && progress.bytesPerSecond > 0
-                  ? `（${fmtSpeed(progress.bytesPerSecond)}）`
-                  : ''}
+                {progress.phase !== 'reusing' &&
+                progress.mode === 'differential' &&
+                progress.reusedBytes
+                  ? `（已复用 ${fmtBytes(progress.reusedBytes)}${phase === 'downloading' && progress.bytesPerSecond > 0 ? `，${fmtSpeed(progress.bytesPerSecond)}` : ''}）`
+                  : phase === 'downloading' && progress.bytesPerSecond > 0
+                    ? `（${fmtSpeed(progress.bytesPerSecond)}）`
+                    : ''}
               </span>
             ) : null}
           </div>
@@ -301,9 +324,8 @@ export function UpdateCard(): ReactElement {
         </p>
       ) : null}
 
-      {/* 自动选择是黑盒 —— 把测速结果和选中的加速站显式展示出来。 */}
-      {mirrorName &&
-      (phase === 'available' || phase === 'downloading' || phase === 'downloaded') ? (
+      {/* 下载阶段才选源测速 —— 选中加速站后显式展示出来。 */}
+      {mirrorName && (phase === 'downloading' || phase === 'paused' || phase === 'downloaded') ? (
         <div className="weq-set-mirror">
           {phase === 'downloading' ? (
             <Loader2 size={12} strokeWidth={2} className="weq-spin" aria-hidden />
@@ -311,8 +333,7 @@ export function UpdateCard(): ReactElement {
             <Gauge size={12} strokeWidth={1.8} aria-hidden />
           )}
           <span>
-            已自动选择加速站 <b>{mirrorName}</b>
-            {phase !== 'downloading' ? '（已测速）' : null}
+            当前加速站 <b>{mirrorName}</b>
           </span>
         </div>
       ) : null}
@@ -324,7 +345,7 @@ export function UpdateCard(): ReactElement {
             ? '当前版本由系统包管理器（AUR）安装：请用 paru -Syu 或 pacman -Syu 更新，应用内不接管安装。'
             : IS_WEB
               ? '可在此检查与下载宿主更新；重启并安装需在电脑端完成，以免远端失联。'
-              : '更新通过 GitHub 加速站自动测速下载，无需手动下载安装包。'}
+              : '支持增量更新与断点续传，下载时通过 GitHub 加速站自动选源。'}
       </p>
     </Card>
   );

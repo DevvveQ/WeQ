@@ -1,10 +1,12 @@
 import type { SendElement } from '@weqbot/protocol';
 import { FaceSubType } from '@weq/codec';
+import { normalizeBotMarkdownElements } from '@weq/service/bot-markdown';
 import { cleanNtPath, codecElementToSeg, segToSendElement } from '../components/mergeForward/model';
 import type { ComposerSendPlan, SuperStickerEntry } from '../im-template/template/composerSend';
 import { grayTipOf } from '../im-template/template/messageRow.shared';
 import { localFileUrl, mediaUrl, videoCoverUrl } from './resourceUrl';
 import { flashPicUrl } from './cdn';
+import { privateReplySequence } from './replyPreview';
 
 /** 本地路径经账号代理验证；路径失效时回退消息图片代理，不直接读取路径字符串。 */
 export async function repeatImageSources(
@@ -240,7 +242,9 @@ function withoutEmptyTextElements(elements: readonly RepeatElement[]): RepeatEle
 
 /** 逐条转发的静态预检；图片下载、表情目录与网络失败仍由真实发送结果处理。 */
 export function forwardUnsupportedReason(elements: readonly RepeatElement[]): string | null {
-  const content = withoutEmptyTextElements(elements).filter((element) => element.type !== 'reply');
+  const content = normalizeBotMarkdownElements(withoutEmptyTextElements(elements)).filter(
+    (element) => element.type !== 'reply',
+  );
   if (!content.length) return '消息没有可重发的内容';
   for (const element of content) {
     if (element.type === 'pic') continue;
@@ -348,9 +352,8 @@ function sendElement(
     // 群聊 srcMsg.origSeqs[0] 是群内 seq (origMsgSeq)；
     // 私聊 srcMsg.origSeqs[0] 是发送方 clientSeq (origClientSeq ?? origMsgSeq)，
     // 绝不能把会话级序号 origMsgIndex (47419) 填进 origMsgSeq。
-    const rawSeq = group ? data.origMsgSeq : (data.origClientSeq ?? data.origMsgSeq);
-    const seq = Number(rawSeq);
-    if (!Number.isSafeInteger(seq) || seq <= 0) throw new Error('引用缺少有效原消息指针。');
+    const seq = group ? Number(data.origMsgSeq) : privateReplySequence(data);
+    if (!seq || !Number.isSafeInteger(seq) || seq <= 0) throw new Error('引用缺少有效原消息指针。');
     const index = Number(data.origMsgIndex);
     const origMsgIndex = !group && Number.isSafeInteger(index) && index > 0 ? index : undefined;
     const origSenderUid =
@@ -398,7 +401,9 @@ function sendElement(
       ...(text(data.templateName) ? { templateName: text(data.templateName) } : {}),
     };
   }
-  return segToSendElement(segment);
+  return segToSendElement(segment, group ? 'group' : 'c2c', undefined, {
+    degradeMarkdownToText: true,
+  });
 }
 
 export function repeatNeedsStickerCatalog(elements: RepeatElement[]): boolean {
@@ -419,7 +424,7 @@ export function repeatSendPlan(
   images = new Map<RepeatElement, Uint8Array>(),
   dataline = false,
 ): ComposerSendPlan {
-  const content = withoutEmptyTextElements(elements);
+  const content = normalizeBotMarkdownElements(withoutEmptyTextElements(elements));
   const reason = forwardUnsupportedReason(content);
   if (reason) throw new Error(reason);
   const flash = content.find(

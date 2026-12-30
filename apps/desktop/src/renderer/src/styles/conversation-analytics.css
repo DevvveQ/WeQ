@@ -281,11 +281,13 @@
   gap: 1px;
 }
 
-.ca-person-meta strong {
+.ca-person-meta strong,
+.ca-person-head > .weq-identity-link > strong {
   overflow: hidden;
   color: var(--weq-fg-primary, #161616);
   font-size: 12px;
   font-weight: 650;
+  line-height: 1.3;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

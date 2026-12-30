@@ -188,9 +188,21 @@ export function trimDesktopPackage(context) {
       : join(context.appOutDir, 'resources');
   verifyPackagedRemoteNetwork(context, resources);
   verifyPackagedDressResources(join(resources, 'resources'));
-  const daemon = join(resources, 'resources', 'weqbot', 'weqbot-daemon.mjs');
-  const artifact = lstatSync(daemon, { throwIfNoEntry: false });
-  if (!artifact?.isFile() || artifact.size === 0) throw new Error(`缺少 OneBot daemon：${daemon}`);
+  const nodePlatform = platform === 'win' ? 'win32' : platform;
+  const hostRoot = join(resources, 'resources', 'weqbot');
+  const host = join(hostRoot, nodePlatform === 'win32' ? 'weq-bot.exe' : 'weq-bot');
+  const proof = join(hostRoot, 'weq-bot.sig');
+  const daemon = join(hostRoot, 'packages', 'node', 'src', 'daemon.mjs');
+  const hostArtifact = lstatSync(host, { throwIfNoEntry: false });
+  if (!hostArtifact?.isFile() || hostArtifact.size === 0)
+    throw new Error(`缺少固定 Bot 宿主：${host}`);
+  const proofArtifact = lstatSync(proof, { throwIfNoEntry: false });
+  // 打包阶段先裁剪，独立签名步骤随后写入 weq-bot.sig；若已存在则必须完整。
+  if (proofArtifact && (!proofArtifact.isFile() || proofArtifact.size !== 64))
+    throw new Error(`Bot 宿主证明损坏：${proof}`);
+  const daemonArtifact = lstatSync(daemon, { throwIfNoEntry: false });
+  if (!daemonArtifact?.isFile() || daemonArtifact.size === 0)
+    throw new Error(`缺少固定 Bot daemon 入口：${daemon}`);
   for (const candidate of ['arm64', 'x64']) {
     if (platform === 'darwin' && (candidate === arch || arch === 'universal')) continue;
     rmSync(

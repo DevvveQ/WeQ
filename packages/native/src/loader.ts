@@ -22,7 +22,7 @@ import { existsSync, statSync, appendFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { NativeBuildInfo, NativeBundle, NtHelperBinding } from './types';
+import type { HostCapabilities, NativeBuildInfo, NativeBundle, NtHelperBinding } from './types';
 import { InitStatus } from './types';
 import { withProcessTransport } from './process_transport';
 import {
@@ -110,6 +110,19 @@ export interface LoadNativeOptions {
   nativeRoot?: string;
 }
 
+declare const __WEQ_FIXED_WEB_HOST__: string | undefined;
+
+function expectedHostRole(): 'desktop' | 'web' {
+  // Web 打包会用固定宿主路径替换 process.execPath，Web SEA 内它可能为空；
+  // 优先使用构建时注入的固定 Web 宿主路径判断角色。
+  const execPath =
+    typeof __WEQ_FIXED_WEB_HOST__ === 'string' ? __WEQ_FIXED_WEB_HOST__ : process.execPath;
+  const name = execPath
+    .slice(Math.max(execPath.lastIndexOf('/'), execPath.lastIndexOf('\\')) + 1)
+    .toLowerCase();
+  return name === 'weq-web' || name === 'weq-web.exe' ? 'web' : 'desktop';
+}
+
 export function authenticateNativeHost(
   binding: Pick<NtHelperBinding, 'beginHostAuth' | 'authenticateHost'>,
   required: boolean,
@@ -134,6 +147,130 @@ export function authenticateNativeHost(
     dsaEncoding: 'ieee-p1363',
   });
   if (!binding.authenticateHost(nonce, sig)) throw new Error('Native host authentication failed');
+}
+
+/** 握手完成后重新读取角色/能力；旧产物缺函数时只在非强制路径兼容。 */
+export function verifyHostCapabilities(
+  binding: Pick<NtHelperBinding, 'getHostCapabilities'>,
+  required: boolean,
+): HostCapabilities | undefined {
+  if (typeof binding.getHostCapabilities !== 'function') {
+    if (required) throw new Error('Native host capabilities unavailable (HOST_CONTRACT_MISMATCH)');
+    return undefined;
+  }
+  const caps = binding.getHostCapabilities();
+  if (!caps) {
+    if (required) throw new Error('Native host capabilities unavailable (HOST_CONTRACT_MISMATCH)');
+    return undefined;
+  }
+  const role = expectedHostRole();
+  if (
+    caps.apiVersion !== 1 ||
+    caps.role !== role ||
+    !caps.authenticated ||
+    caps.hostAuthorization !== 'verified' ||
+    !Array.isArray(caps.capabilities) ||
+    !caps.capabilities.includes(`${role}.all`)
+  ) {
+    if (required || caps.authenticated || caps.hostAuthorization === 'verified')
+      throw new Error('Unexpected native host role or capabilities (HOST_CONTRACT_MISMATCH)');
+  }
+  return caps;
+}
+
+export type NativeLoadErrorKind = 'expired' | 'missing-runtime' | 'damaged';
+
+class NativeRuntimeDependencyError extends Error {
+  readonly weqNativeKind = 'missing-runtime' as const;
+
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'NativeRuntimeDependencyError';
+  }
+}
+
+const CORRUPT_BINARY_LOAD_PATTERNS = [
+  /not a valid Win32 application/i,
+  /不是有效的\s*Win32\s*应用程序/i,
+  /invalid ELF header/i,
+  /wrong ELF class/i,
+  /file too short/i,
+  /incompatible architecture/i,
+  /bad cpu type/i,
+  /not a mach-o file/i,
+  /\b(?:truncated|corrupt(?:ed)?)\b/i,
+];
+
+const MISSING_RUNTIME_PATTERNS: Record<'win32' | 'linux' | 'darwin', RegExp[]> = {
+  win32: [
+    /The specified module could not be found/i,
+    /找不到指定的模块/,
+    /The specified procedure could not be found/i,
+    /找不到指定的程序/,
+    /\b(?:VCRUNTIME140(?:_1)?|MSVCP140|CONCRT140|api-ms-win-crt-[\w-]+)\.dll\b/i,
+    /\bwin32 error (?:126|127)\b/i,
+  ],
+  linux: [/cannot open shared object file/i, /version [`'"]?GLIBC_[^`'"]+[`'"]? not found/i],
+  darwin: [/Library not loaded:/i, /Symbol not found:/i, /image not found/i],
+};
+
+function readErrorCode(error: unknown): string | undefined {
+  if (!error || typeof error !== 'object') return undefined;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' ? code : undefined;
+}
+
+/**
+ * 判断 `require(nt_helper.node)` 的底层错误是否属于系统动态运行库缺失
+ * （例如 Windows 缺少 Microsoft Visual C++ 2015–2022 Redistributable x64）。
+ *
+ * 仅在前置来源/摘要/密封校验全部通过后调用；坏镜像或架构不匹配仍判为损坏。
+ */
+export function isMissingRuntimeDlopenError(
+  error: unknown,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  if (!message) return false;
+  if (CORRUPT_BINARY_LOAD_PATTERNS.some((pattern) => pattern.test(message))) return false;
+
+  const code = readErrorCode(error);
+  const isDlopen =
+    code === 'ERR_DLOPEN_FAILED' ||
+    /\bERR_DLOPEN_FAILED\b/i.test(message) ||
+    /\bdlopen\b/i.test(message);
+
+  const patterns =
+    platform === 'win32' || platform === 'linux' || platform === 'darwin'
+      ? MISSING_RUNTIME_PATTERNS[platform]
+      : [];
+  const matchesMissingDep = patterns.some((pattern) => pattern.test(message));
+  if (matchesMissingDep) return true;
+  if (!isDlopen) return false;
+
+  // 兜底：部分系统本地化文案与常见英文/中文模板不同，若校验已过且明确报 ERR_DLOPEN_FAILED
+  // 且不含镜像损坏特征，在 Windows 上也优先归入运行库/依赖缺失而非误报被篡改。
+  return platform === 'win32';
+}
+
+export function classifyNativeLoadError(
+  error: unknown,
+  platform: NodeJS.Platform = process.platform,
+): { kind: NativeLoadErrorKind; status: InitStatus | null } {
+  if (
+    error &&
+    typeof error === 'object' &&
+    (error as { weqNativeKind?: unknown }).weqNativeKind === 'missing-runtime'
+  ) {
+    return { kind: 'missing-runtime', status: null };
+  }
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  const status = parseInitStatus(message);
+  if (status === InitStatus.Expired) return { kind: 'expired', status };
+  if (status === null && isMissingRuntimeDlopenError(error, platform)) {
+    return { kind: 'missing-runtime', status: null };
+  }
+  return { kind: 'damaged', status };
 }
 
 export function loadNative(opts: LoadNativeOptions = {}): NativeBundle {
@@ -161,18 +298,41 @@ export function loadNative(opts: LoadNativeOptions = {}): NativeBundle {
   const { sealActive } = verifyAddonBeforeRequire(ntHelperPath, nativeRoot);
   logVerbose('[loadNative] nt_helper.node provenance verified, attempting to require...');
 
+  let binding: NtHelperBinding;
+  try {
+    binding = requireFromHere(ntHelperPath) as NtHelperBinding;
+  } catch (err) {
+    logToFile('[loadNative] Failed to require nt_helper.node:', err);
+    const detail = err instanceof Error ? err.message : String(err);
+    if (isMissingRuntimeDlopenError(err)) {
+      const hint =
+        process.platform === 'win32'
+          ? '请安装 Microsoft Visual C++ 2015–2022 Redistributable (x64) 后重试。'
+          : '请检查当前系统是否缺少所需的动态运行库。';
+      throw new NativeRuntimeDependencyError(
+        `Failed to load nt_helper.node from ${ntHelperPath}: missing system runtime dependency (${hint}) (${detail})`,
+        { cause: err },
+      );
+    }
+    throw new Error(`Failed to load nt_helper.node from ${ntHelperPath}: ${detail}`);
+  }
+
   let ntHelper: NtHelperBinding;
   try {
-    const binding = requireFromHere(ntHelperPath) as NtHelperBinding;
-    // Electron 的脚本型后台进程只使用离线接口，仍需完整通过来源、密封和初始化检查。
+    // 打包桌面与固定打包离线 worker 都必须通过来源、密封、初始化与各自角色的
+    // 进程握手；原生会核对固定 worker 入口与已签名 app.asar，不信任环境变量。
     const packaged = isPackagedElectronRuntime();
-    if (!(packaged && process.env.ELECTRON_RUN_AS_NODE)) {
-      authenticateNativeHost(binding, packaged && sealActive);
+    // 脚本型 worker 进程由 native 判为 worker 角色，不按 desktop/web 宿主断言；
+    // 开发/测试夹具中的固定 worker 同样是 ELECTRON_RUN_AS_NODE 脚本进程。
+    const scriptProcess = Boolean(process.env.ELECTRON_RUN_AS_NODE);
+    authenticateNativeHost(binding, packaged && sealActive);
+    if (!scriptProcess) {
+      verifyHostCapabilities(binding, packaged && sealActive);
     }
     ntHelper = withProcessTransport(binding);
     logToFile('[loadNative] nt_helper.node loaded successfully');
   } catch (err) {
-    logToFile('[loadNative] Failed to require nt_helper.node:', err);
+    logToFile('[loadNative] Native host verification failed:', err);
     throw new Error(
       `Failed to load nt_helper.node from ${ntHelperPath}: ${err instanceof Error ? err.message : String(err)}`,
     );
@@ -254,17 +414,18 @@ export function readNativeBuildInfo(opts: LoadNativeOptions = {}): NativeBuildIn
  * bad/expired/tampered native bundle surfaces as a UI dialog instead of
  * crashing `app.whenReady`. On failure it best-effort classifies the cause:
  *
- *   - `expired`  — build older than its self-destruct window (InitStatus.Expired)
- *   - `damaged`  — corrupt / tampered binary, missing assets, unsupported
- *                  platform, or any other load failure (collapsed per spec:
- *                  "其它的安装损坏和恶意篡改都显示安装损坏即可")
+ *   - `expired`         — build older than its self-destruct window (InitStatus.Expired)
+ *   - `missing-runtime` — provenance verified, but OS dlopen failed due to missing
+ *                         system runtime dependencies (e.g. Windows VC++ Redistributable)
+ *   - `damaged`         — corrupt / tampered binary, missing assets, unsupported
+ *                         platform, or any other load failure
  */
 export type NativeLoadResult =
   | { ok: true; bundle: NativeBundle }
   | {
       ok: false;
       status: InitStatus | null;
-      kind: 'expired' | 'damaged';
+      kind: NativeLoadErrorKind;
       message: string;
       error: unknown;
     };
@@ -274,10 +435,9 @@ export function loadNativeSafe(opts: LoadNativeOptions = {}): NativeLoadResult {
     return { ok: true, bundle: loadNative(opts) };
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    const status = parseInitStatus(message);
-    const kind = status === InitStatus.Expired ? 'expired' : 'damaged';
+    const { kind, status } = classifyNativeLoadError(e);
     // 失败会在 UI 里弹窗，但日志里也必须留下分类结论 —— 以前只有底层 throw
-    // 的原始 message，没有 expired/damaged 的判定。
+    // 的原始 message，没有 expired/missing-runtime/damaged 的判定。
     logToFile('[loadNativeSafe] load failed', { kind, status, message });
     return { ok: false, status, kind, message, error: e };
   }

@@ -50,6 +50,15 @@
   flex-wrap: wrap;
 }
 
+.weq-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
 .weq-message-modal .weq-dialog-foot button {
   min-width: 0;
   max-width: 100%;

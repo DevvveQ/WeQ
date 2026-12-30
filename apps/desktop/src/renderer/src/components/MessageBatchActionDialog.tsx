@@ -329,7 +329,7 @@ function BatchPreview({
     getScrollElement: () => ref.current,
     estimateSize: () => 76,
     getItemKey: (index) => messages[index]!.id,
-    overscan: 5,
+    overscan: 12,
   });
   return (
     <div

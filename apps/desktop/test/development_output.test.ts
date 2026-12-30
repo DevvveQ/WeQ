@@ -137,6 +137,36 @@ describe('开发进程输出', () => {
     ])
       expect(lines.slice(-3).join('')).toContain(text);
   });
+  it.each(['info', 'debug'])('%s 模式只收起 Metal GPU Helper 资源目录的沙盒扩展噪声', (level) => {
+    vi.stubEnv('WEQ_LOG_LEVEL', level);
+    onTestFinished(() => vi.unstubAllEnvs());
+    const lines: string[] = [];
+    const output = createDevelopmentOutput((line) => lines.push(line), false);
+    const benign =
+      'sandbox_extension_issue_file failed for /Users/fixture/WeQ/apps/desktop/dist/dev-runtime/Electron.app/Contents/Frameworks/Electron Helper.app/Contents/Resources: 1 (Operation not permitted)';
+    const failures = [
+      'sandbox_extension_issue_file failed for /Users/fixture/Library/Caches/com.github.Electron.helper/com.apple.metalfe: 1 (Operation not permitted)',
+      'sandbox_extension_issue_file failed for /Users/fixture/WeQ/apps/desktop/dist/dev-runtime/Electron.app/Contents/Resources: 1 (Operation not permitted)',
+      'sandbox_extension_issue_file failed for /Users/fixture/WeQ/apps/desktop/dist/dev-runtime/Electron.app/Contents/Frameworks/Electron Helper.app/Contents/Resources: 2 (No such file or directory)',
+    ];
+    output.write(`${benign}\n`);
+    output.write(`2026-12-31 00:34:50.977 Electron Helper[60263:48510540] ${benign}\n`);
+    for (const line of failures) output.write(`${line}\n`);
+    output.end();
+    if (level === 'debug') {
+      expect(lines).toHaveLength(5);
+      expect(lines[0]).toContain('DEBUG dev-process');
+      expect(lines[0]).toContain(benign);
+      expect(lines[1]).toContain('DEBUG electron-system');
+      expect(lines[1]).toContain(`Electron Helper: ${benign}`);
+    } else {
+      expect(lines).toHaveLength(3);
+    }
+    for (const text of failures) {
+      expect(lines.slice(-3).join('')).toContain(text);
+    }
+    expect(lines.slice(-3).every((line) => line.includes('ERROR dev-process'))).toBe(true);
+  });
   it('区分 Chromium 诊断和启动器输出，保留 Chromium 自报的级别和原文', () => {
     const lines: string[] = [];
     const output = createDevelopmentOutput((line) => lines.push(line), false);
@@ -356,7 +386,8 @@ describe('开发构建摘要', () => {
       logging.config.customLogger!.info('(client) hmr update /App.tsx');
       vi.advanceTimersByTime(100);
       expect(sink.mock.calls).toHaveLength(1);
-      expect(sink.mock.calls[0]![0]).toContain(`vite-${target}  已推送热更新 1 个文件`);
+      expect(sink.mock.calls[0]![0]).toContain(`vite-${target}`);
+      expect(sink.mock.calls[0]![0]).toContain('已推送热更新 1 个文件');
     }
   });
   it('真实 Vite 大包告警只显示阈值摘要，不输出通用建议', async () => {
@@ -381,7 +412,8 @@ describe('开发构建摘要', () => {
         },
       });
       const output = sink.mock.calls.flat().join('');
-      expect(output).toContain('WARN  vite-web  部分构建块压缩后超过 1 kB');
+      expect(output).toContain('WARN  vite-web');
+      expect(output).toContain('部分构建块压缩后超过 1 kB');
       expect(output).not.toContain('Consider:');
       expect(output).not.toContain('code-split');
     } finally {

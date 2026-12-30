@@ -299,7 +299,7 @@ npm start        # 或 pnpm start / node index.mjs
   }）。\`llm\`=克隆体带上下文自己判断要不要开口（更自然，每条群消息多一次 LLM 调用）；\`heuristic\`=纯启发式打分（快、省 token）。
 - \`webui.port\`：控制台端口（当前：\`${webui.port}\`）；\`webui.enabled\` 设为 false 可关闭。
 
-## ⚠️ 安全提示
+## 安全提示
 
 \`config.json\` 里含有你的 **LLM / TTS API Key**（明文）以及 **WebUI 访问密钥**。请妥善保管这个文件夹，不要公开分享。
 `;

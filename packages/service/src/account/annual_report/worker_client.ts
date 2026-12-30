@@ -7,15 +7,60 @@ import type {
   RawInteractionRow,
   RawSentSpeechRow,
 } from '@weq/db';
-import { getJiebaDictDirs } from '../text_segment';
+import {
+  buildConversationGraph,
+  type ConversationGraphResult,
+  type ConversationMessage,
+} from '../conversation_graph';
+import { getJiebaDictDirs, segmentWords } from '../text_segment';
 import type { MateOverlapInput } from './pages/mate/aggregate';
 import type { MatePageData } from './pages/mate/types';
 import type { SparkTallyInput, SparkTallySummary } from './pages/spark/aggregate';
 import type { VoiceAggregateSummary } from './pages/voice/aggregate';
+import type { WordTallyResult } from './worker_handler';
 
 const IDLE_TERMINATE_MS = 30_000;
 /** 主线程最多领先 Worker 2 个批次，兼顾 SQLite I/O 与解码流水线并行和内存上限。 */
 const MAX_IN_FLIGHT_BATCHES = 2;
+const WORD_BATCH_SIZE = 512;
+const GRAPH_BATCH_SIZE = 2048;
+
+export interface WordTallySessionOptions {
+  limit: number;
+  splitLimits?: { self: number; peer: number };
+  lookupWords?: readonly string[];
+  signal?: AbortSignal;
+  worker?: AnnualReportWorkerClient;
+}
+
+export interface WordTallySession {
+  add(text: string, side?: 'self' | 'peer'): Promise<void>;
+  finish(): Promise<WordTallyResult>;
+  abort(): void;
+}
+
+export interface ConversationGraphSessionOptions {
+  windowSeconds: number;
+  maxEdges: number;
+  signal?: AbortSignal;
+  worker?: AnnualReportWorkerClient;
+}
+
+export interface ConversationGraphSession {
+  add(senderUid: string, sendTime: number): Promise<void>;
+  finish(): Promise<ConversationGraphResult>;
+  abort(): void;
+}
+
+function rankWordsLocal(
+  counts: Map<string, number>,
+  limit: number,
+): Array<{ word: string; count: number }> {
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit)
+    .map(([word, count]) => ({ word, count }));
+}
 
 export class AnnualReportWorkerClient {
   private worker: Worker | null = null;
@@ -118,6 +163,7 @@ export class AnnualReportWorkerClient {
       for await (const rows of batches) {
         signal?.throwIfAborted();
         const task = this.call({ kind: 'voice:batch', jobId, rows }, signal);
+        task.catch(() => undefined);
         inFlight.push(task);
         if (inFlight.length >= MAX_IN_FLIGHT_BATCHES) {
           await inFlight.shift();
@@ -148,6 +194,7 @@ export class AnnualReportWorkerClient {
       for await (const rows of batches) {
         signal?.throwIfAborted();
         const task = this.call({ kind: 'topics:batch', jobId, rows }, signal);
+        task.catch(() => undefined);
         inFlight.push(task);
         if (inFlight.length >= MAX_IN_FLIGHT_BATCHES) {
           await inFlight.shift();
@@ -189,6 +236,7 @@ export class AnnualReportWorkerClient {
       for await (const { groupCode, rows } of groups) {
         signal?.throwIfAborted();
         const task = this.call({ kind: 'interactions:group', jobId, groupCode, rows }, signal);
+        task.catch(() => undefined);
         inFlight.push(task);
         if (inFlight.length >= MAX_IN_FLIGHT_BATCHES) {
           await inFlight.shift();
@@ -257,6 +305,194 @@ export class AnnualReportWorkerClient {
     return result;
   }
 
+  startWordTally(opts: Omit<WordTallySessionOptions, 'worker'>): WordTallySession {
+    const client = this;
+    const jobId = this.nextJobId++;
+    const { limit, splitLimits, lookupWords, signal } = opts;
+    let started = false;
+    let settled = false;
+    let texts: string[] = [];
+    let selfTexts: string[] = [];
+    let peerTexts: string[] = [];
+    const inFlight: Promise<unknown>[] = [];
+
+    const ensureStarted = async () => {
+      if (started) return;
+      started = true;
+      await this.call(
+        {
+          kind: 'wordTally:start',
+          jobId,
+          limit,
+          jiebaDirs: getJiebaDictDirs(),
+          splitLimits,
+          lookupWords,
+        },
+        signal,
+      );
+    };
+
+    const flush = async () => {
+      if (texts.length === 0 && selfTexts.length === 0 && peerTexts.length === 0) return;
+      signal?.throwIfAborted();
+      const batchTexts = texts;
+      const batchSelf = selfTexts;
+      const batchPeer = peerTexts;
+      texts = [];
+      selfTexts = [];
+      peerTexts = [];
+      await ensureStarted();
+      const task = this.call(
+        {
+          kind: 'wordTally:batch',
+          jobId,
+          ...(batchTexts.length > 0 ? { texts: batchTexts } : {}),
+          ...(batchSelf.length > 0 ? { selfTexts: batchSelf } : {}),
+          ...(batchPeer.length > 0 ? { peerTexts: batchPeer } : {}),
+        },
+        signal,
+      );
+      task.catch(() => undefined);
+      inFlight.push(task);
+      if (inFlight.length >= MAX_IN_FLIGHT_BATCHES) {
+        await inFlight.shift();
+      }
+    };
+
+    const abort = () => {
+      texts = [];
+      selfTexts = [];
+      peerTexts = [];
+      if (!started || settled) return;
+      settled = true;
+      void Promise.allSettled(inFlight);
+      if (!this.disposed && this.worker) {
+        void this.call({ kind: 'abort', jobId }).catch(() => undefined);
+      }
+    };
+
+    return {
+      async add(text: string, side?: 'self' | 'peer'): Promise<void> {
+        if (!text) return;
+        if (side === 'self') selfTexts.push(text);
+        else if (side === 'peer') peerTexts.push(text);
+        else texts.push(text);
+        if (texts.length + selfTexts.length + peerTexts.length >= WORD_BATCH_SIZE) {
+          await flush();
+        }
+      },
+      async finish(): Promise<WordTallyResult> {
+        if (!started && texts.length === 0 && selfTexts.length === 0 && peerTexts.length === 0) {
+          settled = true;
+          const empty: WordTallyResult = { words: [], uniqueCount: 0 };
+          if (splitLimits) {
+            empty.selfWords = [];
+            empty.peerWords = [];
+          }
+          if (lookupWords) {
+            const lookupCounts: Record<string, number> = {};
+            for (const word of lookupWords) lookupCounts[word] = 0;
+            empty.lookupCounts = lookupCounts;
+          }
+          return empty;
+        }
+        try {
+          await flush();
+          await Promise.all(inFlight);
+          signal?.throwIfAborted();
+          settled = true;
+          return await client.call<WordTallyResult>({ kind: 'wordTally:finish', jobId }, signal);
+        } catch (error) {
+          abort();
+          throw error;
+        }
+      },
+      abort,
+    };
+  }
+
+  startConversationGraph(
+    opts: Omit<ConversationGraphSessionOptions, 'worker'>,
+  ): ConversationGraphSession {
+    const client = this;
+    const jobId = this.nextJobId++;
+    const { windowSeconds, maxEdges, signal } = opts;
+    let started = false;
+    let settled = false;
+    let batch: ConversationMessage[] = [];
+    const inFlight: Promise<unknown>[] = [];
+
+    const ensureStarted = async () => {
+      if (started) return;
+      started = true;
+      await this.call({ kind: 'conversationGraph:start', jobId, windowSeconds, maxEdges }, signal);
+    };
+
+    const flush = async () => {
+      if (batch.length === 0) return;
+      signal?.throwIfAborted();
+      const outgoing = batch;
+      batch = [];
+      await ensureStarted();
+      const task = this.call(
+        { kind: 'conversationGraph:batch', jobId, messages: outgoing },
+        signal,
+      );
+      task.catch(() => undefined);
+      inFlight.push(task);
+      if (inFlight.length >= MAX_IN_FLIGHT_BATCHES) {
+        await inFlight.shift();
+      }
+    };
+
+    const abort = () => {
+      batch = [];
+      if (!started || settled) return;
+      settled = true;
+      void Promise.allSettled(inFlight);
+      if (!this.disposed && this.worker) {
+        void this.call({ kind: 'abort', jobId }).catch(() => undefined);
+      }
+    };
+
+    return {
+      async add(senderUid: string, sendTime: number): Promise<void> {
+        if (!senderUid || !(sendTime > 0)) return;
+        batch.push({ senderUid, sendTime });
+        if (batch.length >= GRAPH_BATCH_SIZE) {
+          await flush();
+        }
+      },
+      async finish(): Promise<ConversationGraphResult> {
+        if (!started && batch.length === 0) {
+          settled = true;
+          return {
+            windowSeconds: Math.max(1, windowSeconds),
+            conversationCount: 0,
+            messageCount: 0,
+            nodes: [],
+            edges: [],
+            totalPairs: 0,
+          };
+        }
+        try {
+          await flush();
+          await Promise.all(inFlight);
+          signal?.throwIfAborted();
+          settled = true;
+          return await client.call<ConversationGraphResult>(
+            { kind: 'conversationGraph:finish', jobId },
+            signal,
+          );
+        } catch (error) {
+          abort();
+          throw error;
+        }
+      },
+      abort,
+    };
+  }
+
   dispose(): void {
     this.disposed = true;
     this.clearIdleTimer();
@@ -266,4 +502,117 @@ export class AnnualReportWorkerClient {
     this.pending.clear();
     if (worker) void worker.terminate();
   }
+}
+
+let sharedWorkerPath: string | URL | undefined;
+let sharedWorkerClient: AnnualReportWorkerClient | undefined;
+
+function sameWorkerPath(a: string | URL | undefined, b: string | URL | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return String(a) === String(b);
+}
+
+/** 登记复用的分析 Worker 入口（annualReportWorker.mjs），按需懒启且空闲自动退出。 */
+export function configureAnalyticsWorkerPath(workerPath: string | URL | undefined): void {
+  if (sameWorkerPath(sharedWorkerPath, workerPath)) return;
+  sharedWorkerPath = workerPath;
+  if (sharedWorkerClient) {
+    sharedWorkerClient.dispose();
+    sharedWorkerClient = undefined;
+  }
+}
+
+export function getSharedAnalyticsWorker(): AnnualReportWorkerClient | undefined {
+  if (!sharedWorkerPath) return undefined;
+  if (!sharedWorkerClient) {
+    sharedWorkerClient = new AnnualReportWorkerClient(sharedWorkerPath);
+  }
+  return sharedWorkerClient;
+}
+
+export function getSharedAnalyticsWorkerForPath(
+  workerPath: string | URL,
+): AnnualReportWorkerClient | undefined {
+  return sameWorkerPath(sharedWorkerPath, workerPath) ? getSharedAnalyticsWorker() : undefined;
+}
+
+export function disposeSharedAnalyticsWorker(): void {
+  if (sharedWorkerClient) {
+    sharedWorkerClient.dispose();
+    sharedWorkerClient = undefined;
+  }
+}
+
+/**
+ * 创建流式分词词频统计会话：已配置分析 Worker 时全量移出主线程；
+ * 未配置时（如离线单测直接构造服务）回退本地纯计算，保持口径一致。
+ */
+export function createWordTallySession(opts: WordTallySessionOptions): WordTallySession {
+  const worker = opts.worker ?? getSharedAnalyticsWorker();
+  if (worker) return worker.startWordTally(opts);
+
+  const total = new Map<string, number>();
+  const self = opts.splitLimits ? new Map<string, number>() : undefined;
+  const peer = opts.splitLimits ? new Map<string, number>() : undefined;
+  return {
+    async add(text: string, side?: 'self' | 'peer'): Promise<void> {
+      if (!text) return;
+      for (const word of segmentWords(text)) {
+        total.set(word, (total.get(word) ?? 0) + 1);
+        if (side === 'self' && self) self.set(word, (self.get(word) ?? 0) + 1);
+        else if (side === 'peer' && peer) peer.set(word, (peer.get(word) ?? 0) + 1);
+      }
+    },
+    async finish(): Promise<WordTallyResult> {
+      opts.signal?.throwIfAborted();
+      const result: WordTallyResult = {
+        words: rankWordsLocal(total, opts.limit),
+        uniqueCount: total.size,
+      };
+      if (opts.splitLimits && self && peer) {
+        result.selfWords = rankWordsLocal(self, opts.splitLimits.self);
+        result.peerWords = rankWordsLocal(peer, opts.splitLimits.peer);
+      }
+      if (opts.lookupWords) {
+        const lookupCounts: Record<string, number> = {};
+        for (const word of opts.lookupWords) lookupCounts[word] = total.get(word) ?? 0;
+        result.lookupCounts = lookupCounts;
+      }
+      return result;
+    },
+    abort(): void {
+      total.clear();
+      self?.clear();
+      peer?.clear();
+    },
+  };
+}
+
+/**
+ * 创建流式小团体力图计算会话：已配置分析 Worker 时将排序、会话切分与两两拉力聚合移出主线程。
+ */
+export function createConversationGraphSession(
+  opts: ConversationGraphSessionOptions,
+): ConversationGraphSession {
+  const worker = opts.worker ?? getSharedAnalyticsWorker();
+  if (worker) return worker.startConversationGraph(opts);
+
+  const messages: ConversationMessage[] = [];
+  return {
+    async add(senderUid: string, sendTime: number): Promise<void> {
+      if (!senderUid || !(sendTime > 0)) return;
+      messages.push({ senderUid, sendTime });
+    },
+    async finish(): Promise<ConversationGraphResult> {
+      opts.signal?.throwIfAborted();
+      return buildConversationGraph(messages, {
+        windowSeconds: opts.windowSeconds,
+        maxEdges: opts.maxEdges,
+      });
+    },
+    abort(): void {
+      messages.length = 0;
+    },
+  };
 }

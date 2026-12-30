@@ -27,12 +27,13 @@ pnpm dev                # 自动补依赖、准备 native 与构建，然后启�
 pnpm dev --prepare-only # 只准备开发环境，不启动应用
 ```
 
-更多背景见[开发者入口](./docs/develop/index.md)与[原理文档](./docs/develop/principles/index.md)。
-默认使用锚定的发布版 native；参与 native 开发时在不入库的 `weq.dev.local.json` 中选择 `local` 并设置源码目录。配置、缓存、镜像与失败处理见[一行命令开发启动](./docs/develop/dev-startup.md)。
+更多背景见[开发者入口](./docs/develop/index.md)与[原理文档](./docs/develop/principles/index.md)。使用 AI 编码 Agent 协助排查或贡献时，也可直接参考 [AGENT_GUIDE.md](./AGENT_GUIDE.md)。
+
+`weq.dev.json` 当前默认使用 `local` 模式指向同级 `../nt_helper`（供拥有原生源码的维护者编译）；如需覆盖，可在不入库的 `weq.dev.local.json` 中调整。外部贡献者没有私有 `nt_helper` 源码时无需启动 `pnpm dev`，直接 `pnpm install` 后运行离线单测与 `pnpm ci:fast` 即可覆盖导出、分析、性能及大部分业务与渲染改动。配置、缓存、镜像与失败处理见[一行命令开发启动](./docs/develop/dev-startup.md)。用 `pnpm dev --fresh` 创建临时开发环境时，首次启用 QQ 代理若默认端口已被占用，WeQ 会使用空闲端口并在「连接本机 QQ」显示实际地址，手动指定的端口不会被自动替换。
 
 ## 提交前检查
 
-日常改动按[最小充分验证](./docs/develop/testing.md#日常开发选择最小充分验证)选择检查，推荐在提交/推送前运行 `pnpm ci:fast`（按 Diff 自动路由 Biome、子模块可达性、生成文档、装扮清单、受影响包类型检查与增量单测；可加 `--fix` 自动刷平格式、`--list` 预览计划），并在 PR 中简述实际验证范围与结果。CI 执行全量门禁。Windows 本地失败时先查清是否为路径、换行、大小写或原生模块差异。
+日常改动按[最小充分验证](./docs/develop/testing.md#日常开发选择最小充分验证)选择检查，推荐在提交或推送前运行 `pnpm ci:fast`，按 Diff 自动执行 Biome、子模块与生成文档校验、装扮清单检查，以及受影响包的类型检查与增量单测（支持 `--fix` 自动修复格式、`--list` 预览计划），并在 PR 中简述实际验证范围与结果。CI 执行全量门禁。Windows 本地失败时先查清是否为路径、换行、大小写或原生模块差异。
 
 高频联动防呆速查：
 
@@ -43,7 +44,7 @@ pnpm dev --prepare-only # 只准备开发环境，不启动应用
 | React 组件（`.tsx`） | 避免在组件文件混导非组件工具/常量，防止 HMR 告警触发 `--error-on-warnings` |
 | `native/pinned.json` / 装扮清单 | 确保 `resources/dress/index-manifest.json` 的 `nativeCommit` 与版本锚一致 |
 
-发版前或需要全量复核时运行 `pnpm ci:local`，一次汇总当前工作树的 lint、格式、生成文档、类型和测试结果。开发启动、集成、编排及打包脚本与线上 CI 共用测试入口。线上另有干净检出和跨平台验证。
+发版前或需要全量复核时运行 `pnpm ci:local`，一次汇总当前工作树的 lint、格式与生成文档检查，以及类型检查和测试结果。开发启动、集成、编排及打包脚本与线上 CI 共用测试入口。线上另有干净检出和跨平台验证。
 
 - `--fix` 先做全仓格式化和自动修复，适用于全量整理。日常只格式化本任务文件。
 - `--full` 增加 Web 打包冒烟，`--fail-fast` 首次失败即停，`--list` 只列步骤。
@@ -75,7 +76,7 @@ pnpm --filter @weq/web build
 [测试约定](./docs/develop/testing.md#单测-test)列出了定向与全量测试命令，并说明分片复现和类型检查。
 
 > 桌面端打包（`electron-vite build` + `electron-builder`）不在 PR 门禁里，
-> 由 release 流水线兜底。改动打包链路时本地用
+> 由 release 流水线负责。改动打包链路时本地用
 > `pnpm --filter @weq/desktop build:unpack` 单独验一遍即可。
 
 ## 分支规范
@@ -141,7 +142,7 @@ git checkout -b feat/your-feature
 - 透明底控件在 `:hover` 浮现底色时，不得用 `padding: 0` 或把列表行 `padding-inline` 清零来凑对齐；复用 [悬停底色变量](./apps/desktop/src/renderer/src/styles/hover-surface.css) 的语义 token。全站按「三层形态语义 + 边距对称」约束：（1）**胶囊层**（`--weq-radius-pill`，自动跟随皮肤 `--weq-skin-toggle-radius`）用于人、群、轻量实体与微状态（顶栏我的名片与在线状态、身份链接、头像/贴表情胶囊、返回与折叠轻按钮），其中左端紧贴圆形头像的胶囊遵守 `--weq-pill-{sm,md,lg}-*` 同心几何（`padding-block = padding-inline-start` 并自然撑高，不写死 `height` 裁切上下留白）；（2）**控件层**（`--weq-radius-control`）用于表单、操作按钮与带方形缩略图的附件芯片；（3）**容器层**（`--weq-radius-row` / `--weq-radius-card`）用于列表行、卡片、弹窗与页头。紧贴转角的嵌套容器遵守同心几何 `R_inner = max(0px, R_outer - inset)`（`inset` 为内边距/外边距加外边框厚度，或由内层反推外槽），避免多层错心与内大于外的圆角倒挂；松散内容区只要求内圆角不大于外圆角。除同心胶囊与结构性让位外，一律保持双轴对称 `padding: Y X`；容器末端有透明图标按钮时由按钮自身用 `--weq-icon-btn-optical-inset` 做负外边距光学补偿，不在容器上砍 `padding-right`。嵌入式身份链接与行内动作通过等值负外边距保持静止态对齐（若自身或所组合的基础类带 `100%` 宽限，必须按 `calc(100% + <横向负外边距之和>)` 补偿 `max-width` / `max-inline-size`，防止 `border-box` 反噬内容区引发短文案截断），全宽列表行保留自身内边距与圆角（无裁切风险时由外层列表让出负外边距），且避免在同一元素上混用单边 `border-bottom` 与大圆角。
 - 展开与收起统一使用线形箭头，禁止使用实心三角、三角字符或浏览器默认折叠标记。原生 `details` / `summary` 默认由共用样式绘制箭头，折叠时向右、展开时向下。需要定制位置或布局时，可在 `summary` 下直接放置 Lucide `ChevronRight` / `ChevronDown` 并随状态改变方向；设置页等常规折叠区复用 `.weq-disclosure-summary` 与 `.weq-disclosure-chevron`，展开内容为设置行时加 `.weq-disclosure-rows`（复用卡片纵向间距），为只读键值对时用 `.weq-disclosure-dl`，且样式选择器穿过 `AnimatedDetails` 的 `.weq-disclosure-panel > div` 包装层。独立页面同样使用线形箭头。
 - 全局恢复、永久删除整段历史和清理不可再生媒体等操作用 `data-danger="solid"`。局部恢复、删除单项配置等用 `data-danger="outline"`，只染文字、图标和已有的描边。菜单只染文字和图标。危险与禁用样式沿用控件尺寸、圆角、描边厚度和阴影。危险色独立于主题色，需兼顾悬停和键盘焦点。
-- 危险等级由实际操作提供，确认框使用 `danger`，QQ 操作和菜单传递同一等级。文案、提示 `tone`、清空搜索或选择、取消、关闭、返回和普通重试均不触发危险样式。
+- 危险等级由实际操作提供，确认框使用 `danger`，QQ 操作和菜单传递同一等级。纯文案与提示 `tone`，以及清空搜索或选择、取消、关闭、返回和普通重试等常规操作均不触发危险样式。
 - 深色差异用 `html[data-theme="dark"]` 覆盖。`dark:` 桥接用于 streamdown。检查硬编码白色遮罩、描边和半透明栏是否适配。聊天浮层与卡片沿用聊天画布的背景处理。
 - 功能样式放在 `apps/desktop/src/renderer/src/styles/<功能>.css`，由组件导入。Web 独立页如 `apps/web/src/server/login_page.ts` 用 `prefers-color-scheme` 和页面变量适配浅深色。视觉验证按改动选代表状态，动效变化检查减少动态效果设置。
 - 新增会改变布局的交互时，检查内容是否出现、移除、换位或改尺寸，并明确采用共用过渡或保持即时的原因。固定行高列表可显式启用 `WindowedList` 的布局过渡；聊天的实时入场和行内变化由 `ChatTimeline` 处理，先保持阅读位置。首屏、查询换页、虚拟行重新挂载不播入场；减少动态效果时仍保留最终布局和位置补偿。
@@ -167,7 +168,7 @@ git checkout -b feat/your-feature
 ## 提交 Issue
 
 - 代码问题、bug、功能建议优先在 [Issue](https://github.com/DevvveQ/WeQ/issues) 提出。
-- 提 bug 时请尽量提供：复现步骤、期望行为、实际行为、系统/QQ 版本等信息。
+- 提 bug 时请尽量提供复现步骤、期望与实际行为，以及系统/QQ 版本等信息。
 - 通过应用内「反馈」提交 GitHub issue 时，正文会自动附上运行环境。单独提供日志时，请附上问题发生时的 WeQ 日志分段。分段开头的「WeQ 运行环境」包含版本、构建、系统和当时已检测到的 QQ 环境，方便直接排查。
 - 「反馈 → 在 QQ 群提出」会打开已加入的 WeQ 交流群，否则显示二维码、群号和加群链接。这个入口不打包或发送日志。
 - 提新功能建议时请说明使用场景，方便讨论是否纳入。

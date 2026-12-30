@@ -17,7 +17,7 @@ import type { ForwardCacheKind } from '@weq/db';
 
 import { withMessageRegex } from './regex_search';
 import { displayGroupName } from '../common/display_name';
-import { matchesMediaElement, matchesMediaElementKind } from '../common/media_match';
+import { findMatchingMediaElement } from '../common/media_match';
 import { createHash } from 'node:crypto';
 import type { AccountSession } from '@weq/account';
 import {
@@ -58,12 +58,16 @@ import {
   type MsgCacheRecord,
   decodeMsgDressColumn,
   decodeMsgCacheColumn,
+  isPlaceholderForwardSender,
+  isPokeRecallCompatTip,
+  recordDisplayName,
   withFlashPhotoFlag,
   type MsgDecoration,
 } from '@weq/codec';
 import { MsgBody } from '@weq/codec/proto/msg/40800';
 import { hasAuthoredReplyPreview, toRenderElements, type RenderElement } from './msg_view';
 import { DeletedMsgStore } from './deleted_msgs';
+import type { RecalledPokeStore } from './recalled_pokes';
 import type { AntiRecallService } from './anti_recall';
 import type { ExportSkippedRanges } from './export/message_source';
 import {
@@ -83,6 +87,12 @@ import { elementsToText } from './export/element_text';
 import { sourceStamp } from './export/resume';
 import { mergeRoamingTimeline } from '../common/roaming_timeline';
 import { RecordSearchIndex } from './record_search_index';
+import {
+  mergeC2cPageWithSupplements,
+  mergeGroupPageWithSupplements,
+  type ForwardSupplementMeta,
+  type ForwardSupplementStore,
+} from './forward_supplement';
 
 const bodyCodec = new ProtoMsg(MsgBody);
 type MessageRecordKind = 'group' | 'c2c' | 'official' | 'service';
@@ -126,6 +136,12 @@ export interface MessagePageOptions {
   skipUnindexed?: boolean;
   /** 包含群聊 `total_seq` 同步水位占位空壳（仅「显示无正文消息」开启时需要）。 */
   includeSyncPlaceholders?: boolean;
+  /** 是否在主聊天流中只读合并 WeQ 独立补全层记录（默认开启；导出专用 MsgService 不挂载补全层）。 */
+  includeForwardSupplements?: boolean;
+  /** `getC2cBefore` 翻页锚点发送时间（unix 秒），用于对齐无 `msgSeq` 私聊补全消息上界。 */
+  beforeSendTime?: number;
+  /** `getC2cAfter` / `getC2cFrom` 翻页锚点发送时间（unix 秒），用于对齐无 `msgSeq` 私聊补全消息下界。 */
+  afterSendTime?: number;
 }
 
 /**
@@ -183,6 +199,8 @@ export interface RenderC2cMsg extends Omit<C2cMsg, 'elements'> {
   elements: RenderElement[];
   deletedKind?: DeletedKind;
   recall?: RecallInfo;
+  /** 来自 WeQ 自有辅助库合并转发手动补全层的只读投影标记。 */
+  forwardSupplement?: ForwardSupplementMeta;
 }
 /**
  * 导出链路的损坏读取策略。不配置时不启用分块续读。
@@ -205,6 +223,8 @@ export interface RenderGroupMsg extends Omit<GroupMsg, 'elements'> {
   elements: RenderElement[];
   deletedKind?: DeletedKind;
   recall?: RecallInfo;
+  /** 来自 WeQ 自有辅助库合并转发手动补全层的只读投影标记。 */
+  forwardSupplement?: ForwardSupplementMeta;
 }
 
 export class MsgService {
@@ -263,6 +283,8 @@ export class MsgService {
     readonly exportFilter?: MessageFilter,
     readonly exportSignal?: AbortSignal,
     private readonly datalineSent?: (conv: string) => Promise<GapFetchedMessage[]>,
+    private readonly forwardSupplements?: ForwardSupplementStore,
+    private readonly recalledPokes?: RecalledPokeStore,
   ) {}
 
   withExportFilter(
@@ -278,6 +300,8 @@ export class MsgService {
       filter,
       signal,
       this.datalineSent,
+      undefined,
+      this.recalledPokes,
     );
     next.setBotFilterContextProvider(this.botFilterContextProvider);
     return next;
@@ -382,6 +406,10 @@ export class MsgService {
       last: { ...row.last, groupName: row.last.groupCode && names.get(row.last.groupCode) },
     }));
     return { rows: withNames, indexPending, revision };
+  }
+
+  async hasC2cFriendVerifyContext(partition: bigint | string, seq: bigint | number | string) {
+    return this.session.c2cMsgs.hasFriendVerifyContext(partition, seq);
   }
 
   async messageRecordDetails(target: MessageRecordTarget | MessageRecordTarget<'aiAssistant'>) {
@@ -1039,6 +1067,47 @@ export class MsgService {
     );
   }
 
+  /** 遇到 WeQ 已确认撤回的戳一戳或 QQNT 原地覆写的兼容提示灰条时，叠加本地原文快照与撤回标记。 */
+  private applyRecalledPokeOverlay(
+    kind: 'c2c' | 'group',
+    conv: string,
+    msgId: bigint | string,
+    elements: RenderElement[],
+  ): RenderElement[] {
+    if (!this.recalledPokes || elements.length === 0) return elements;
+    const saved = this.recalledPokes.get(String(msgId));
+    if (!saved || saved.kind !== kind || saved.conv !== conv) return elements;
+    let changed = false;
+    const mapped = elements.map((el) => {
+      if (el.type !== 'grayTipPoke') return el;
+      changed = true;
+      if (isPokeRecallCompatTip(el.data)) {
+        return {
+          ...el,
+          data: {
+            ...el.data,
+            grayTipXmlContent: '',
+            tipJson: '',
+            grayTipPlainText: '',
+            ...saved.original,
+            compatTipJson: el.data.tipJson,
+            recalledPoke: true,
+            recalledPokeHasOriginal: true,
+          },
+        };
+      }
+      return {
+        ...el,
+        data: {
+          ...el.data,
+          recalledPoke: true,
+          recalledPokeHasOriginal: true,
+        },
+      };
+    });
+    return changed ? mapped : elements;
+  }
+
   /** {@link renderC2c} plus the computed deleted/recall state. */
   private renderC2cWithState(m: C2cMsg, recallMap?: RecallMap): RenderC2cMsg {
     const rendered = renderC2c(m);
@@ -1046,9 +1115,15 @@ export class MsgService {
     const retained = recall
       ? retainedRecallElements(rendered.elements, recallMap?.get(String(m.msgId))?.origBody)
       : undefined;
+    const elements = this.applyRecalledPokeOverlay(
+      'c2c',
+      m.targetUid,
+      m.msgId,
+      retained ?? rendered.elements,
+    );
     return {
       ...rendered,
-      ...(retained ? { elements: retained } : {}),
+      elements,
       deletedKind: this.classifyDeleted(m),
       recall,
     };
@@ -1061,9 +1136,15 @@ export class MsgService {
     const retained = recall
       ? retainedRecallElements(rendered.elements, recallMap?.get(String(m.msgId))?.origBody)
       : undefined;
+    const elements = this.applyRecalledPokeOverlay(
+      'group',
+      m.targetGroupCode,
+      m.msgId,
+      retained ?? rendered.elements,
+    );
     return {
       ...rendered,
-      ...(retained ? { elements: retained } : {}),
+      elements,
       deletedKind: this.classifyDeleted(m),
       recall,
     };
@@ -1582,6 +1663,215 @@ export class MsgService {
     return rows.map((row) => this.renderC2cWithState(row));
   }
 
+  private async resolveC2cAnchorSendTime(
+    targetUid: string,
+    boundSeq: bigint | undefined,
+    direction: 'atOrAfter' | 'atOrBefore',
+  ): Promise<number | undefined> {
+    if (boundSeq === undefined || boundSeq <= 0n) return undefined;
+    try {
+      const db = this.c2cDbFor(targetUid);
+      const part = await this.c2cPagePartition(targetUid);
+      const exactRows =
+        typeof db.listBySeqsInPartition === 'function'
+          ? await db.listBySeqsInPartition(part, [boundSeq]).catch(() => [])
+          : [];
+      const exactTimes = exactRows
+        .map((row) => Number(row.sendTime))
+        .filter((t) => Number.isFinite(t) && t > 0);
+      if (exactTimes.length > 0) {
+        return direction === 'atOrAfter' ? Math.max(...exactTimes) : Math.min(...exactTimes);
+      }
+
+      if (this.forwardSupplements) {
+        const supAnchor = await this.forwardSupplements
+          .listForConversationRange('c2c', targetUid, {
+            minSeq: boundSeq,
+            maxSeq: boundSeq,
+            limit: 1,
+          })
+          .catch(() => []);
+        if (supAnchor[0] && Number.isFinite(supAnchor[0].sendTime) && supAnchor[0].sendTime > 0) {
+          return supAnchor[0].sendTime;
+        }
+      }
+
+      if (direction === 'atOrAfter' && typeof db.listAfter === 'function') {
+        const [nextRow] = await db.listAfter(part, boundSeq - 1n, 1).catch(() => []);
+        const t = nextRow ? Number(nextRow.sendTime) : NaN;
+        if (Number.isFinite(t) && t > 0) return t;
+      } else if (direction === 'atOrBefore' && typeof db.listBefore === 'function') {
+        const [prevRow] = await db.listBefore(part, boundSeq + 1n, 1).catch(() => []);
+        const t = prevRow ? Number(prevRow.sendTime) : NaN;
+        if (Number.isFinite(t) && t > 0) return t;
+      }
+    } catch {
+      /* 锚点时间回查失败时降级使用页内时间边界 */
+    }
+    return undefined;
+  }
+
+  private async projectC2cSupplements(
+    targetUid: string,
+    local: RenderC2cMsg[],
+    limit: number,
+    options: MessagePageOptions,
+    window: {
+      mode: 'latest' | 'before' | 'after' | 'from';
+      boundSeq?: bigint;
+      descending: boolean;
+    },
+  ): Promise<RenderC2cMsg[]> {
+    if (
+      options.includeForwardSupplements === false ||
+      !this.forwardSupplements?.hasSupplementsFor('c2c', targetUid)
+    ) {
+      return local;
+    }
+    const seqs = local.map((row) => row.msgSeq).filter((seq) => seq > 0n);
+    const times = local
+      .map((row) => Number(row.sendTime))
+      .filter((t) => Number.isFinite(t) && t > 0);
+    const minLocalSeq = seqs.length ? seqs.reduce((a, b) => (a < b ? a : b)) : undefined;
+    const maxLocalSeq = seqs.length ? seqs.reduce((a, b) => (a > b ? a : b)) : undefined;
+    const minLocalTime = times.length ? Math.min(...times) : undefined;
+    const maxLocalTime = times.length ? Math.max(...times) : undefined;
+    const reachedEnd = local.length < limit;
+    const validPositiveTime = (value: number | undefined): number | undefined =>
+      typeof value === 'number' && Number.isFinite(value) && value > 0
+        ? Math.trunc(value)
+        : undefined;
+
+    let minSeq: bigint | undefined;
+    let maxSeq: bigint | undefined;
+    let minSendTime: number | undefined;
+    let maxSendTime: number | undefined;
+
+    if (window.mode === 'latest') {
+      minSeq = reachedEnd ? 1n : (minLocalSeq ?? 1n);
+      minSendTime = reachedEnd ? 1 : (minLocalTime ?? 1);
+    } else if (window.mode === 'before') {
+      const upper = (window.boundSeq ?? 1n) - 1n;
+      const anchorUpperTime =
+        validPositiveTime(options.beforeSendTime) ??
+        (await this.resolveC2cAnchorSendTime(targetUid, window.boundSeq, 'atOrAfter'));
+      const resolvedUpperTime =
+        anchorUpperTime !== undefined && maxLocalTime !== undefined
+          ? Math.max(anchorUpperTime, maxLocalTime)
+          : (anchorUpperTime ?? maxLocalTime);
+      if (upper < 1n) {
+        if (resolvedUpperTime === undefined) return local;
+        maxSeq = 0n;
+        minSendTime = 1;
+        maxSendTime = resolvedUpperTime;
+      } else {
+        maxSeq = upper;
+        minSeq = reachedEnd ? 1n : (minLocalSeq ?? 1n);
+        minSendTime = reachedEnd ? 1 : (minLocalTime ?? 1);
+        if (resolvedUpperTime !== undefined) {
+          maxSendTime = resolvedUpperTime;
+        }
+      }
+    } else if (window.mode === 'after') {
+      minSeq = (window.boundSeq ?? 0n) + 1n;
+      maxSeq = reachedEnd ? undefined : maxLocalSeq;
+      const anchorLowerTime =
+        validPositiveTime(options.afterSendTime) ??
+        (await this.resolveC2cAnchorSendTime(targetUid, window.boundSeq, 'atOrBefore'));
+      const resolvedLowerTime =
+        anchorLowerTime !== undefined && minLocalTime !== undefined
+          ? Math.min(anchorLowerTime, minLocalTime)
+          : (anchorLowerTime ?? minLocalTime);
+      if (resolvedLowerTime !== undefined) minSendTime = resolvedLowerTime;
+      maxSendTime = reachedEnd ? undefined : maxLocalTime;
+    } else {
+      minSeq = window.boundSeq ?? 1n;
+      const explicitLowerTime = validPositiveTime(options.afterSendTime);
+      const localHasBound =
+        window.boundSeq !== undefined && local.some((row) => row.msgSeq === window.boundSeq);
+      const anchorLowerTime =
+        explicitLowerTime ??
+        (localHasBound
+          ? minLocalTime
+          : await this.resolveC2cAnchorSendTime(targetUid, window.boundSeq, 'atOrBefore'));
+      const resolvedLowerTime =
+        anchorLowerTime !== undefined && minLocalTime !== undefined
+          ? Math.min(anchorLowerTime, minLocalTime)
+          : (anchorLowerTime ?? minLocalTime);
+      if (resolvedLowerTime !== undefined) minSendTime = resolvedLowerTime;
+    }
+
+    const supplements = await this.forwardSupplements
+      .listForConversationRange('c2c', targetUid, {
+        ...(minSeq !== undefined ? { minSeq } : {}),
+        ...(maxSeq !== undefined ? { maxSeq } : {}),
+        ...(minSendTime !== undefined ? { minSendTime } : {}),
+        ...(maxSendTime !== undefined ? { maxSendTime } : {}),
+        descending: window.descending,
+        limit,
+      })
+      .catch(() => []);
+    if (!supplements.length) return local;
+    return mergeC2cPageWithSupplements(local, supplements, {
+      descending: window.descending,
+      limit,
+    }) as RenderC2cMsg[];
+  }
+
+  private async projectGroupSupplements(
+    targetGroupCode: string,
+    local: RenderGroupMsg[],
+    limit: number,
+    options: MessagePageOptions,
+    window: {
+      mode: 'latest' | 'before' | 'after' | 'from';
+      boundSeq?: bigint;
+      descending: boolean;
+    },
+  ): Promise<RenderGroupMsg[]> {
+    if (
+      options.includeForwardSupplements === false ||
+      !this.forwardSupplements?.hasSupplementsFor('group', targetGroupCode)
+    ) {
+      return local;
+    }
+    const seqs = local.map((row) => row.msgSeq).filter((seq) => seq > 0n);
+    const minLocalSeq = seqs.length ? seqs.reduce((a, b) => (a < b ? a : b)) : undefined;
+    const maxLocalSeq = seqs.length ? seqs.reduce((a, b) => (a > b ? a : b)) : undefined;
+    const reachedEnd = local.length < limit;
+
+    let minSeq: bigint | undefined;
+    let maxSeq: bigint | undefined;
+
+    if (window.mode === 'latest') {
+      minSeq = reachedEnd ? 1n : (minLocalSeq ?? 1n);
+    } else if (window.mode === 'before') {
+      const upper = (window.boundSeq ?? 1n) - 1n;
+      if (upper < 1n) return local;
+      maxSeq = upper;
+      minSeq = reachedEnd ? 1n : (minLocalSeq ?? 1n);
+    } else if (window.mode === 'after') {
+      minSeq = (window.boundSeq ?? 0n) + 1n;
+      maxSeq = reachedEnd ? undefined : maxLocalSeq;
+    } else {
+      minSeq = window.boundSeq ?? 1n;
+    }
+
+    const supplements = await this.forwardSupplements
+      .listForConversationRange('group', targetGroupCode, {
+        ...(minSeq !== undefined ? { minSeq } : {}),
+        ...(maxSeq !== undefined ? { maxSeq } : {}),
+        descending: window.descending,
+        limit,
+      })
+      .catch(() => []);
+    if (!supplements.length) return local;
+    return mergeGroupPageWithSupplements(local, supplements, {
+      descending: window.descending,
+      limit,
+    }) as RenderGroupMsg[];
+  }
+
   async getC2cLatest(
     targetUid: string,
     limit = 50,
@@ -1594,7 +1884,11 @@ export class MsgService {
       );
       if (!options.deferReplyMedia) await this.enrichReplyMedia(msgs, 'c2c');
       const recallMap = await this.recallMapFor('c2c', targetUid, msgs);
-      return msgs.map((m) => this.renderC2cWithState(m, recallMap));
+      const rendered = msgs.map((m) => this.renderC2cWithState(m, recallMap));
+      return this.projectC2cSupplements(targetUid, rendered, limit, options, {
+        mode: 'latest',
+        descending: true,
+      });
     });
   }
 
@@ -1743,7 +2037,12 @@ export class MsgService {
     );
     if (!options.deferReplyMedia) await this.enrichReplyMedia(msgs, 'c2c');
     const recallMap = await this.recallMapFor('c2c', targetUid, msgs);
-    return msgs.map((m) => this.renderC2cWithState(m, recallMap));
+    const rendered = msgs.map((m) => this.renderC2cWithState(m, recallMap));
+    return this.projectC2cSupplements(targetUid, rendered, limit, options, {
+      mode: 'before',
+      boundSeq: beforeSeq,
+      descending: true,
+    });
   }
 
   /** Private-chat page just newer than `afterSeq` (scroll-down / jump context). */
@@ -1760,7 +2059,12 @@ export class MsgService {
     );
     if (!options.deferReplyMedia) await this.enrichReplyMedia(msgs, 'c2c');
     const recallMap = await this.recallMapFor('c2c', targetUid, msgs);
-    return msgs.map((m) => this.renderC2cWithState(m, recallMap));
+    const rendered = msgs.map((m) => this.renderC2cWithState(m, recallMap));
+    return this.projectC2cSupplements(targetUid, rendered, limit, options, {
+      mode: 'after',
+      boundSeq: afterSeq,
+      descending: false,
+    });
   }
 
   /** Re-read private-chat messages with seq >= `sinceSeq` (live refresh). */
@@ -1777,7 +2081,12 @@ export class MsgService {
     );
     if (!options.deferReplyMedia) await this.enrichReplyMedia(msgs, 'c2c');
     const recallMap = await this.recallMapFor('c2c', targetUid, msgs);
-    return msgs.map((m) => this.renderC2cWithState(m, recallMap));
+    const rendered = msgs.map((m) => this.renderC2cWithState(m, recallMap));
+    return this.projectC2cSupplements(targetUid, rendered, limit, options, {
+      mode: 'from',
+      boundSeq: sinceSeq,
+      descending: true,
+    });
   }
 
   /**
@@ -2104,7 +2413,11 @@ export class MsgService {
       );
       if (!options.deferReplyMedia) await this.enrichReplyMedia(msgs, 'group');
       const recallMap = await this.recallMapFor('group', targetGroupCode, msgs);
-      return msgs.map((m) => this.renderGroupWithState(m, recallMap));
+      const rendered = msgs.map((m) => this.renderGroupWithState(m, recallMap));
+      return this.projectGroupSupplements(targetGroupCode, rendered, limit, options, {
+        mode: 'latest',
+        descending: true,
+      });
     });
   }
 
@@ -2123,7 +2436,12 @@ export class MsgService {
     );
     if (!options.deferReplyMedia) await this.enrichReplyMedia(msgs, 'group');
     const recallMap = await this.recallMapFor('group', targetGroupCode, msgs);
-    return msgs.map((m) => this.renderGroupWithState(m, recallMap));
+    const rendered = msgs.map((m) => this.renderGroupWithState(m, recallMap));
+    return this.projectGroupSupplements(targetGroupCode, rendered, limit, options, {
+      mode: 'before',
+      boundSeq: beforeSeq,
+      descending: true,
+    });
   }
 
   /** Group page just newer than `afterSeq` (scroll-down / jump context). */
@@ -2141,7 +2459,12 @@ export class MsgService {
     );
     if (!options.deferReplyMedia) await this.enrichReplyMedia(msgs, 'group');
     const recallMap = await this.recallMapFor('group', targetGroupCode, msgs);
-    return msgs.map((m) => this.renderGroupWithState(m, recallMap));
+    const rendered = msgs.map((m) => this.renderGroupWithState(m, recallMap));
+    return this.projectGroupSupplements(targetGroupCode, rendered, limit, options, {
+      mode: 'after',
+      boundSeq: afterSeq,
+      descending: false,
+    });
   }
 
   /** Re-read group messages with seq >= `sinceSeq` (live refresh). */
@@ -2159,7 +2482,12 @@ export class MsgService {
     );
     if (!options.deferReplyMedia) await this.enrichReplyMedia(msgs, 'group');
     const recallMap = await this.recallMapFor('group', targetGroupCode, msgs);
-    return msgs.map((m) => this.renderGroupWithState(m, recallMap));
+    const rendered = msgs.map((m) => this.renderGroupWithState(m, recallMap));
+    return this.projectGroupSupplements(targetGroupCode, rendered, limit, options, {
+      mode: 'from',
+      boundSeq: sinceSeq,
+      descending: true,
+    });
   }
 
   /**
@@ -2384,9 +2712,11 @@ export class MsgService {
     token: string,
     videoPart?: 'original' | 'cover',
   ): Promise<Element | null> {
+    // 旧链接缺少子消息 ID 时传入 0n，只有此时才允许按标识搜索整棵转发树。
+    if (!subMsgId && !token) return null;
     const records = await this.listForward(kind, msgId);
-    if (records.length === 0) return null;
-    return findMediaInCache(records, subMsgId, mediaKind, token, videoPart);
+    const elements = walkForwardElements(records, subMsgId);
+    return findMatchingMediaElement(elements, mediaKind, token, videoPart) ?? null;
   }
 
   // ---- reply media enrichment ----------------------------------------------
@@ -2442,11 +2772,15 @@ export class MsgService {
     return [...caches].flatMap(([id, records]) => {
       if (records.length !== 1) return [];
       const record = records[0]!;
-      const name = kind === 'group' && includeHistoricalNames ? record.sendNick?.trim() : undefined;
+      const name =
+        kind === 'group' && includeHistoricalNames
+          ? recordDisplayName(record) || undefined
+          : undefined;
+      const placeholderSender = isPlaceholderForwardSender(record.senderUid, record.senderUin);
       const quotedSender = name
         ? {
             name,
-            uid: record.senderUid || '',
+            uid: placeholderSender ? '' : record.senderUid || '',
             seq: String(record.msgSeq || ''),
             msgId: String(record.msgId || ''),
           }
@@ -2577,72 +2911,22 @@ function cachedQuotedMedia(cache: MsgCacheRecord[]): unknown[] {
   return withFlashPhotoFlag(els, record.msgType, record.msgSubType);
 }
 
-/** A 40900 record as far as the media walk cares. */
-interface CacheRecordLike {
-  msgId?: number | bigint;
-  elements?: unknown[];
-  subMsgs?: MsgCacheRecord[];
-}
-
-/**
- * Depth-first search of a 40900 cache tree for a sub-message's media element.
- * Matches the record by msgId, then picks the element by kind + fileToken (the
- * token only disambiguates — a sub-message with one video/file matches without).
- *
- * A record whose msgId doesn't match is still searched for an exact `token` hit:
- * fileToken uniquely identifies the media regardless of which record carries it,
- * so this rescues the case where the renderer's sub-msgId went missing. Only
- * runs after the whole tree failed the id match, so it never shadows it.
- */
-function findMediaInCache(
+function* walkForwardElements(
   records: MsgCacheRecord[],
   subMsgId: bigint,
-  mediaKind: 'video' | 'file' | 'ptt',
-  token: string,
-  videoPart?: 'original' | 'cover',
   depth = 0,
-): Element | null {
-  const matchesToken = (e: Element): boolean => matchesMediaElement(e, mediaKind, token, videoPart);
-  const byId = walkCache(
-    records,
-    mediaKind,
-    depth,
-    (rec) => rec.msgId != null && BigInt(rec.msgId) === subMsgId,
-  );
-  if (byId) {
-    const hit = token ? byId.find(matchesToken) : byId[0];
-    if (hit) return hit;
-  }
-  if (!token) return null;
-  const anywhere = walkCache(records, mediaKind, depth, () => true);
-  return anywhere?.find(matchesToken) ?? null;
-}
-
-/** Collect every media element of `mediaKind` from records passing `accept`. */
-function walkCache(
-  records: MsgCacheRecord[],
-  mediaKind: 'video' | 'file' | 'ptt',
-  depth: number,
-  accept: (rec: CacheRecordLike) => boolean,
-): Element[] | null {
-  if (depth > 16) return null;
-  const out: Element[] = [];
-  for (const raw of records) {
-    const rec = raw as CacheRecordLike;
-    if (accept(rec) && Array.isArray(rec.elements)) {
-      for (const wire of rec.elements) {
+): Generator<Element> {
+  if (depth > 16) return;
+  for (const rec of records) {
+    if (!subMsgId || (rec.msgId != null && BigInt(rec.msgId) === subMsgId)) {
+      for (const wire of rec.elements ?? []) {
         try {
-          const el = decodeElement(wire as never);
-          if (matchesMediaElementKind(el, mediaKind)) out.push(el);
+          yield decodeElement(wire);
         } catch {
           /* skip an element the codec can't parse — others may still match */
         }
       }
     }
-    if (Array.isArray(rec.subMsgs) && rec.subMsgs.length > 0) {
-      const nested = walkCache(rec.subMsgs, mediaKind, depth + 1, accept);
-      if (nested) out.push(...nested);
-    }
+    if (rec.subMsgs?.length) yield* walkForwardElements(rec.subMsgs, subMsgId, depth + 1);
   }
-  return out.length > 0 ? out : null;
 }

@@ -17,7 +17,8 @@ import type {
   IntentProfileDiagnostics,
 } from './intent_sense';
 import type { SuggestionMessage } from './intent_suggestion_prompt';
-import { segmentWords } from './text_segment';
+import { createWordTallySession } from './annual_report/worker_client';
+import type { WordTallyResult } from './annual_report/worker_handler';
 import { extractJsonBlock } from './intent_json';
 import { automaticAiRestricted } from '../common/transfer_policy';
 import { resolveIntentFeatureEnabled } from '../common/intent_context';
@@ -661,7 +662,12 @@ export class InteractionProfileService {
       let selfMsgs = 0;
       let peerChars = 0;
       let emojiCount = 0;
-      const topicCounts = new Map<string, number>();
+      const hintTopicSlice = hints?.topics?.slice(0, this.config.profileTopicLimit);
+      const wordTally = createWordTallySession({
+        limit: this.config.profileTopicLimit,
+        lookupWords: hintTopicSlice,
+        signal,
+      });
       const dayActivity = new Map<string, number>();
       const daySentiment = new Map<string, { sum: number; n: number }>();
       let analyzedPeer = 0;
@@ -674,46 +680,51 @@ export class InteractionProfileService {
       let lastTime = 0;
       const GAP = this.config.profileGapMinutes * 60;
 
-      for (const row of rows) {
-        if (row.sendTime - lastTime > GAP) {
-          conversations++;
-          if (!row.mine) initiatedByPeer++;
-        }
-        lastTime = row.sendTime;
-
-        const date = new Date(row.sendTime * 1000);
-        const dateKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-        if (!row.mine) {
-          dayActivity.set(dateKey, (dayActivity.get(dateKey) ?? 0) + 1);
-          peerMsgs++;
-          if (row.text) {
-            peerChars += row.text.length;
-            peerMsgLens.push(row.text.length);
-            for (const word of segmentWords(row.text)) {
-              topicCounts.set(word, (topicCounts.get(word) ?? 0) + 1);
-            }
-            for (const el of row.elementsRaw) {
-              if (el.kind === 'face' || el.kind === 'mface') emojiCount++;
-            }
+      let topicResult: WordTallyResult;
+      try {
+        for (const row of rows) {
+          if (row.sendTime - lastTime > GAP) {
+            conversations++;
+            if (!row.mine) initiatedByPeer++;
           }
-        } else {
-          selfMsgs++;
+          lastTime = row.sendTime;
+
+          const date = new Date(row.sendTime * 1000);
+          const dateKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+          if (!row.mine) {
+            dayActivity.set(dateKey, (dayActivity.get(dateKey) ?? 0) + 1);
+            peerMsgs++;
+            if (row.text) {
+              peerChars += row.text.length;
+              peerMsgLens.push(row.text.length);
+              await wordTally.add(row.text);
+              for (const el of row.elementsRaw) {
+                if (el.kind === 'face' || el.kind === 'mface') emojiCount++;
+              }
+            }
+          } else {
+            selfMsgs++;
+          }
+          const r = byMsgId.get(row.msgId);
+          if (r) {
+            analyzedPeer++;
+            // 两周半衰期量级的时间衰减：老消息对「当前好感度」影响小。
+            const w = Math.exp(
+              -((Date.now() / 1000 - row.sendTime) / (this.config.profileDecayDays * 86400)),
+            );
+            sentimentWeighted += r.sentiment * w;
+            sentimentWeightSum += w;
+            intensitySum += r.intensity;
+            const bucket = daySentiment.get(dateKey) ?? { sum: 0, n: 0 };
+            bucket.sum += r.sentiment;
+            bucket.n++;
+            daySentiment.set(dateKey, bucket);
+          }
         }
-        const r = byMsgId.get(row.msgId);
-        if (r) {
-          analyzedPeer++;
-          // 两周半衰期量级的时间衰减：老消息对「当前好感度」影响小。
-          const w = Math.exp(
-            -((Date.now() / 1000 - row.sendTime) / (this.config.profileDecayDays * 86400)),
-          );
-          sentimentWeighted += r.sentiment * w;
-          sentimentWeightSum += w;
-          intensitySum += r.intensity;
-          const bucket = daySentiment.get(dateKey) ?? { sum: 0, n: 0 };
-          bucket.sum += r.sentiment;
-          bucket.n++;
-          daySentiment.set(dateKey, bucket);
-        }
+        topicResult = await wordTally.finish();
+      } catch (error) {
+        wordTally.abort();
+        throw error;
       }
 
       // 回复延迟：对方接自己话的间隔（6h 内才算「在回话」）。
@@ -794,7 +805,7 @@ export class InteractionProfileService {
       const lenVar = peerMsgLens.length > 1 ? variance(peerMsgLens) : 0;
       const lagVar = peerReplyLags.length > 1 ? variance(peerReplyLags) : 0;
       const emojiRatio = peerMsgs > 0 ? emojiCount / peerMsgs : 0;
-      const uniqueWords = topicCounts.size;
+      const uniqueWords = topicResult.uniqueCount;
       const heuristicMbti: MbtiDim[] = [
         {
           key: 'EI',
@@ -847,11 +858,8 @@ export class InteractionProfileService {
         hintTopics
           ? hintTopics
               .slice(0, this.config.profileTopicLimit)
-              .map((t) => ({ topic: t, count: topicCounts.get(t) ?? 0 }))
-          : [...topicCounts.entries()]
-              .sort((a, b) => b[1] - a[1])
-              .slice(0, this.config.profileTopicLimit)
-              .map(([topic, count]) => ({ topic, count }))
+              .map((t) => ({ topic: t, count: topicResult.lookupCounts?.[t] ?? 0 }))
+          : topicResult.words.map(({ word: topic, count }) => ({ topic, count }))
       ).filter((t) => t.count > 0 || hintTopics !== null);
 
       const letters = [...mbtiDims]

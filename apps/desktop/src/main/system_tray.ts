@@ -1,6 +1,18 @@
-import { Menu, nativeImage, Tray } from 'electron';
+import { Menu, nativeImage, Tray, type MenuItemConstructorOptions } from 'electron';
 import { nativeMenuLabels } from './application_menu';
 import { resolveResource } from './resource';
+
+export interface TrayAccountWindow {
+  label: string;
+  click: () => void;
+}
+
+const trayRefreshers = new WeakMap<Tray, () => void>();
+
+export function refreshSystemTrayMenu(tray: Tray | null): void {
+  if (!tray) return;
+  trayRefreshers.get(tray)?.();
+}
 
 export function createSystemTray({
   locale,
@@ -8,6 +20,7 @@ export function createSystemTray({
   newWindow,
   restart,
   quit,
+  listAccountWindows,
   title = 'WeQ',
   platform = process.platform,
 }: {
@@ -16,6 +29,7 @@ export function createSystemTray({
   newWindow: () => void;
   restart: () => void;
   quit: () => void;
+  listAccountWindows?: () => TrayAccountWindow[];
   title?: string;
   platform?: NodeJS.Platform;
 }): Tray {
@@ -36,18 +50,43 @@ export function createSystemTray({
       });
     }
   }
-  const menu = Menu.buildFromTemplate([
-    { label: labels.showWindow, click: openMainWindow },
-    { label: labels.newWindow, click: newWindow },
-    { type: 'separator' },
-    { label: labels.restart, click: restart },
-    { label: labels.quit, click: quit },
-  ]);
+  const buildMenu = () => {
+    const windows = listAccountWindows?.() ?? [];
+    const items: MenuItemConstructorOptions[] = [
+      { label: labels.showWindow, click: openMainWindow },
+      { label: labels.newWindow, click: newWindow },
+      { type: 'separator' },
+      ...(windows.length
+        ? [
+            ...windows.map(({ label, click }) => ({
+              label: label.replace(/&/g, '&&'),
+              click,
+            })),
+            { type: 'separator' as const },
+          ]
+        : []),
+      { label: labels.restart, click: restart },
+      { label: labels.quit, click: quit },
+    ];
+    return Menu.buildFromTemplate(items);
+  };
+  let menu = buildMenu();
   const tray = new Tray(image);
   tray.setToolTip(title);
   // macOS 的 setContextMenu 会接管左键点击；仅在右键事件中手动弹出。
-  if (platform === 'darwin') tray.on('right-click', () => tray.popUpContextMenu(menu));
-  else tray.setContextMenu(menu);
+  if (platform === 'darwin') {
+    tray.on('right-click', () => {
+      if (listAccountWindows) menu = buildMenu();
+      tray.popUpContextMenu(menu);
+    });
+  } else {
+    tray.setContextMenu(menu);
+    trayRefreshers.set(tray, () => {
+      if (tray.isDestroyed?.()) return;
+      menu = buildMenu();
+      tray.setContextMenu(menu);
+    });
+  }
   tray.on('click', openMainWindow);
   tray.on('double-click', openMainWindow);
   return tray;

@@ -19,6 +19,7 @@ import type { RenderElement } from '../msg_view';
 import {
   iterateConv,
   fallbackSender,
+  isSyntheticForwardSenderKey,
   withRecordedSenderName,
   resolveGroupSenders,
   resolveC2cSenders,
@@ -40,9 +41,14 @@ import { recordRevision } from './archive';
 import type { JsonMetaExportOptions } from './json_meta_exporter';
 import type { ExportResult } from './types';
 import { nativeValue, sourceValue, unixTime } from './archive_value';
-import { attachNativeMessageSource } from './archive_native';
+import {
+  attachNativeMessageBatchAsync,
+  attachNativeMessageSource,
+  type NativeMessageBatchItem,
+} from './archive_native';
+import { getComputeWorkerClient } from '../../common/compute_worker';
 import { withDatabasePriority } from '@weq/db';
-import { decodeMsgCacheColumn } from '@weq/codec';
+import { decodeMsgCacheColumn, isPlaceholderForwardSender } from '@weq/codec';
 import type { ContactsExportDeps } from './contacts_export';
 import type { ResourceDirectoryEntry } from './archive_directory';
 import { normalizeExportContent } from '../../common/export_content';
@@ -193,11 +199,14 @@ export async function archiveContent(
             ? await orderedMap(nested, async (value, nodeIndex) => {
                 const row = value as Record<string, unknown>;
                 const id = nodeIds[nodeIndex]!;
+                const rawUin = String(row.senderUin ?? '');
+                const rawUid = String(row.senderUid ?? '');
+                const placeholder = isPlaceholderForwardSender(rawUid, rawUin);
                 return {
                   id,
                   sender: actor(
-                    String(row.senderUin ?? ''),
-                    String(row.senderUid ?? ''),
+                    placeholder ? undefined : rawUin,
+                    placeholder || isSyntheticForwardSenderKey(rawUid) ? undefined : rawUid,
                     typeof row.senderName === 'string' ? row.senderName : undefined,
                   ),
                   sentAt: unixTime(String(row.sendTime ?? '')),
@@ -521,6 +530,183 @@ export async function exportArchiveConversation(
     if (pending.length) yield* flush();
   }
   async function* entries(): AsyncGenerator<ArchiveEntry> {
+    const workerOffload = getComputeWorkerClient().isAvailable();
+    const NATIVE_BATCH_SIZE = 64;
+    type PendingArchiveItem = {
+      entry: ArchiveEntry;
+      nativeTask?: NativeMessageBatchItem;
+      hasExpanded: boolean;
+      expansionSourceId: string;
+      legacy: boolean;
+      sourceId: string;
+      exportedMsgId: string;
+      resources: JsonObject[];
+    };
+    const pendingItems: PendingArchiveItem[] = [];
+
+    async function* finalizePending(): AsyncGenerator<ArchiveEntry> {
+      if (!pendingItems.length) return;
+      const items = pendingItems.splice(0);
+      const nativeJobs: NativeMessageBatchItem[] = [];
+      const nativeIndices: number[] = [];
+      for (let i = 0; i < items.length; i += 1) {
+        const task = items[i]!.nativeTask;
+        if (task) {
+          nativeJobs.push(task);
+          nativeIndices.push(i);
+        }
+      }
+      if (nativeJobs.length) {
+        const processed = await attachNativeMessageBatchAsync(nativeJobs, msgs.exportSignal);
+        for (let i = 0; i < nativeIndices.length; i += 1) {
+          items[nativeIndices[i]!]!.entry = processed[i]!;
+        }
+      }
+      for (const item of items) {
+        const {
+          entry,
+          hasExpanded,
+          expansionSourceId,
+          legacy,
+          sourceId,
+          exportedMsgId,
+          resources,
+        } = item;
+        if (hasExpanded)
+          entry.additionalObservations = [
+            {
+              id: stableId('observation', [
+                options.scanId ?? String(header.archiveId),
+                expansionSourceId,
+                entry.record.revision,
+              ]),
+              recordId: entry.record.id,
+              revision: entry.record.revision,
+              observedAt,
+              profile,
+              source: { id: expansionSourceId, kind: 'cache', locator: 'export-forward-expansion' },
+            },
+          ];
+        if (legacy) {
+          entry.record.identity = { status: 'source-local', nativeNamespace: 'qq-nt' };
+          entry.record.revision = recordRevision(entry.record);
+          entry.observation = {
+            ...entry.observation,
+            id: stableId('observation', [
+              options.scanId ?? String(header.archiveId),
+              entry.record.id,
+              'legacy',
+              entry.record.revision,
+            ]),
+            revision: entry.record.revision,
+            observedAt: null,
+            importedAt: observedAt,
+            source: {
+              id: stableId('source', [entry.record.id, 'legacy-journal']),
+              kind: 'legacy-import',
+              locator: 'legacy-message-journal',
+              provenance: { file: 'messages.jsonl', row: exportedMsgId },
+            },
+          };
+          if (entry.record.native)
+            for (const residual of object(entry.record.native).residuals as JsonObject[])
+              if (residual.source === sourceId)
+                residual.source = object(entry.observation.source).id!;
+          entry.record.revision = recordRevision(entry.record);
+          entry.observation.revision = entry.record.revision;
+          for (const observation of entry.additionalObservations ?? []) {
+            observation.revision = entry.record.revision;
+            observation.id = stableId('observation', [
+              options.scanId ?? String(header.archiveId),
+              expansionSourceId,
+              entry.record.revision,
+            ]);
+          }
+        }
+        if (policy) {
+          if (!includeBody) {
+            entry.record.data.content = [];
+            entry.record.coverage = {
+              ...entry.record.coverage,
+              parsing: 'partial',
+              issues: ['正文未选择导出'],
+            };
+          }
+          const native = object(entry.record.native);
+          const old = (native.attributes ?? []) as JsonObject[],
+            kept: JsonObject[] = [],
+            indices = new Map<number, number>();
+          for (const [index, attribute] of old.entries()) {
+            const target = String(attribute.target),
+              match = /^\/data\/content\/(\d+)/.exec(target);
+            let keep = detail('messageProperties');
+            if (String(attribute.name).startsWith('source.cache.')) keep = detail('protocol');
+            if (match) {
+              const element = object((entry.record.data.content as JsonObject[])[Number(match[1])]);
+              if (!includeBody) keep = false;
+              else if (element.type === 'media') {
+                const key =
+                  element.mediaType === 'image'
+                    ? 'imageProperties'
+                    : element.mediaType === 'audio'
+                      ? 'voiceProperties'
+                      : element.mediaType === 'video'
+                        ? 'videoProperties'
+                        : element.mediaType === 'sticker'
+                          ? 'qqFaceProperties'
+                          : 'fileProperties';
+                keep = detail(key);
+              }
+            }
+            if (keep) {
+              indices.set(index, kept.length);
+              kept.push(attribute);
+            }
+          }
+          if (entry.record.native)
+            entry.record.native = {
+              ...native,
+              attributes: kept,
+              residuals: detail('protocol') ? (native.residuals ?? []) : [],
+            };
+          for (const observation of [entry.observation, ...(entry.additionalObservations ?? [])]) {
+            if (!detail('protocol')) {
+              delete observation.mappings;
+              continue;
+            }
+            observation.mappings = ((observation.mappings ?? []) as JsonObject[]).flatMap(
+              (mapping) => {
+                const to = String(mapping.to),
+                  match = /^\/native\/attributes\/(\d+)(.*)$/.exec(to);
+                if (match)
+                  return indices.has(Number(match[1]))
+                    ? [
+                        {
+                          ...mapping,
+                          to: `/native/attributes/${indices.get(Number(match[1]))}${match[2]}`,
+                        },
+                      ]
+                    : [];
+                return !includeBody && to.startsWith('/data/content') ? [] : [mapping];
+              },
+            );
+          }
+          entry.record.revision = recordRevision(entry.record);
+          for (const observation of [entry.observation, ...(entry.additionalObservations ?? [])])
+            observation.revision = entry.record.revision;
+        }
+        entry.resources = includeBody ? resources : [];
+        await opts.onEntry?.(entry);
+        yield entry;
+        if (!counted.has(entry.record.id)) {
+          counted.add(entry.record.id);
+          count++;
+        }
+        if (count % (opts.progressEvery ?? 1000) === 0)
+          opts.onProgress?.({ current: count, message: `已导出 ${count} 条` });
+      }
+    }
+
     for await (const { raw, legacy, native } of sources()) {
       const exported = toExportedMessage(raw, opts.useRecordedSenderName);
       await expandForwards(
@@ -532,7 +718,13 @@ export async function exportArchiveConversation(
           : undefined,
       );
       audit.observe(exported.elements);
-      opts.collectSenders?.add(exported.senderUin);
+      if (
+        exported.senderUin &&
+        exported.senderUin !== '0' &&
+        !isPlaceholderForwardSender(exported.senderUid, exported.senderUin)
+      ) {
+        opts.collectSenders?.add(exported.senderUin);
+      }
       if (opts.collectFaces) collectFaceIds(exported.elements, opts.collectFaces);
       if (exported.senderUid) participants.set(exported.senderUid, exported.senderUin);
       if (policy && opts.onResource) {
@@ -725,7 +917,16 @@ export async function exportArchiveConversation(
                   : [],
                 ...(sender.sourceName === undefined ? {} : { name: sender.sourceName }),
               }
-            : actor(exported.senderUin, exported.senderUid, sender.sourceName),
+            : actor(
+                isPlaceholderForwardSender(exported.senderUid, exported.senderUin)
+                  ? undefined
+                  : exported.senderUin,
+                isSyntheticForwardSenderKey(exported.senderUid) ||
+                  isPlaceholderForwardSender(exported.senderUid, exported.senderUin)
+                  ? undefined
+                  : exported.senderUid,
+                sender.sourceName,
+              ),
           content,
         },
         {
@@ -741,6 +942,42 @@ export async function exportArchiveConversation(
           ]),
         },
       );
+      if (workerOffload) {
+        pendingItems.push({
+          entry,
+          ...(native
+            ? {
+                nativeTask: {
+                  entry,
+                  source: {
+                    table: native.table,
+                    rowId: native.rowId,
+                    columns: native.columns,
+                    quoteCacheOffsets: native.quoteCacheOffsets,
+                  },
+                  full: profile === 'full',
+                  sourceId,
+                  targets: [...targets.entries()],
+                  fieldTargets: [...fieldTargets.entries()],
+                  extraAttributes: attributes,
+                  extraResiduals: residuals,
+                  scanId: options.scanId ?? String(header.archiveId),
+                },
+              }
+            : {}),
+          hasExpanded: hasExpanded.value,
+          expansionSourceId,
+          legacy,
+          sourceId,
+          exportedMsgId: exported.msgId,
+          resources,
+        });
+        if (pendingItems.length >= NATIVE_BATCH_SIZE) {
+          yield* finalizePending();
+        }
+        continue;
+      }
+
       if (native) {
         attachNativeMessageSource(
           entry,
@@ -896,6 +1133,7 @@ export async function exportArchiveConversation(
       if (count % (opts.progressEvery ?? 1000) === 0)
         opts.onProgress?.({ current: count, message: `已导出 ${count} 条` });
     }
+    yield* finalizePending();
     if (policy && policy.profiles !== 'none' && opts.profiles) {
       if (opts.kind === 'group' && opts.profiles.groupByCode) {
         const group = await opts.profiles.groupByCode(opts.conv);

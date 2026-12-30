@@ -287,7 +287,11 @@ export function BackupStartupGate({ children }: { children: ReactNode }) {
     );
   if (busy)
     return (
-      <main className="weq-home-shell weq-initial-startup" data-weq-startup-pending>
+      <main
+        className="weq-home-shell weq-initial-startup"
+        data-weq-startup-pending
+        data-weq-startup-page
+      >
         <WarmupSplash hint="正在检查恢复状态" />
       </main>
     );

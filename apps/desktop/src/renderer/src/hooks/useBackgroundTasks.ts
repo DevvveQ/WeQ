@@ -22,10 +22,24 @@ export function useBackgroundTasks(enabled: boolean, archive?: TaskArchive) {
   });
   const configId = config.data?.uin === uin ? config.data.configId : undefined;
   const scope = useMemo(() => (uin ? { uin, configId } : null), [uin, configId]);
+  const hostEnabled = enabled && (!uin || Boolean(configId));
+  const utils = trpc.useUtils();
+  trpc.backgroundTasks.changes.useSubscription(scope, {
+    enabled: hostEnabled,
+    onData: () => {
+      void utils?.backgroundTasks?.list?.invalidate?.(scope);
+    },
+    onStarted: () => {
+      // 首次订阅晚于首份列表返回、切回已缓存账号或断线重连时立即对账，避免漏掉新任务。
+      if (utils?.backgroundTasks?.list?.getData?.(scope) !== undefined) {
+        void utils.backgroundTasks.list.invalidate(scope);
+      }
+    },
+  });
   const host = trpc.backgroundTasks.list.useQuery(scope, {
-    enabled: enabled && (!uin || Boolean(configId)),
+    enabled: hostEnabled,
     // 自适应轮询：有进行中/已暂停的任务时 1s 跟进进度；全部到达终态后降为 30s 兜底对账，
-    // 避免空闲窗口常驻 1Hz 请求。任务操作（act）后调用方会显式 refetch，不受间隔影响。
+    // 新建/切后台/终态变更由 backgroundTasks.changes 实时触发刷新，避免空闲窗口出现最长 30s 空窗。
     refetchInterval: (tasks) => {
       if (!enabled) return false;
       if (!tasks) return 1000;
@@ -86,7 +100,6 @@ export function useBackgroundTasks(enabled: boolean, archive?: TaskArchive) {
         config.isFetching ||
         (config.data === undefined && config.isLoading)),
   );
-  const hostEnabled = enabled && (!uin || Boolean(configId));
   const hostPending = Boolean(
     hostEnabled && (host.isInitialLoading ?? (host.data === undefined && host.isLoading)),
   );

@@ -8,7 +8,6 @@
  */
 
 import {
-  createWSClient,
   httpLink,
   splitLink,
   wsLink,
@@ -31,7 +30,7 @@ import {
   remoteWorkspaceCheckPending,
 } from '../lib/remoteWorkspaceCheck';
 import { isRemoteClient } from '../lib/remoteClient';
-import { watchRemoteForeground } from '../lib/remoteForegroundRecovery';
+import { bindWebForegroundRecovery } from '../lib/remoteForegroundRecovery';
 import { remoteCacheLink } from './remoteCacheLink';
 import { createRemoteSubscriptionClient } from './remoteSubscriptionClient';
 import {
@@ -73,16 +72,13 @@ const wsOptions = {
   onOpen: () => useWebConnection.getState().connected(),
   onClose: () => useWebConnection.getState().disconnected(),
 };
-const remoteWs = isRemoteClient() ? createRemoteSubscriptionClient(wsOptions) : undefined;
-const wsClient = remoteWs ?? createWSClient(wsOptions);
-if (remoteWs) {
-  const canCheck = () => !remoteWorkspaceCheckPending() && document.visibilityState !== 'hidden';
-  watchRemoteForeground((verified) => {
-    if (!canCheck()) return;
-    if (verified) useWebConnection.getState().foregroundVerified();
-    void remoteWs.check(canCheck).then((replied) => {
-      if (!verified && replied && canCheck()) useWebConnection.getState().foregroundVerified();
-    });
+const wsClient = createRemoteSubscriptionClient(wsOptions);
+if (typeof document !== 'undefined') {
+  bindWebForegroundRecovery({
+    remote: isRemoteClient(),
+    canCheck: () => !remoteWorkspaceCheckPending() && document.visibilityState !== 'hidden',
+    checkConnection: (canReplace) => wsClient.check(canReplace),
+    onForegroundVerified: () => useWebConnection.getState().foregroundVerified(),
   });
 }
 

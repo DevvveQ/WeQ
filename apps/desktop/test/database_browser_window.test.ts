@@ -35,7 +35,7 @@ it('数据库浏览只放行登记的系统窗口，保留主进程现有权限�
       preload: undefined,
       nodeIntegration: false,
       contextIsolation: true,
-      sandbox: true,
+      sandbox: false,
     },
   });
   expect(

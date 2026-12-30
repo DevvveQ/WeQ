@@ -95,6 +95,25 @@ for (const ready of [true, false]) {
   });
 }
 
+it('启动水位查询失败后即使没有文件事件也会恢复，首条新消息不会被吞', async () => {
+  vi.useFakeTimers();
+  try {
+    const f = fixture(async () => true);
+    f.setWatermark(100n);
+    f.readWatermarks.mockRejectedValueOnce(new Error('busy'));
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(f.readWatermarks).toHaveBeenCalledTimes(2);
+    f.setWatermark(101n);
+    f.listAfter.mockResolvedValue([{ msgId: 101n, msgSeq: 101n, sendTime: 2n } as GroupMsg]);
+    const changed = f.hook.onDbFileChangeHook(change);
+    await vi.advanceTimersByTimeAsync(1);
+    await changed;
+    expect(f.notify).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('首次连接被占用，手动打开聊天先恢复时不吞掉下一轮之前到的第一条新消息', async () => {
   const f = fixture(() => false);
   f.setWatermark(100n);

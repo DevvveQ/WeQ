@@ -1,4 +1,4 @@
-import type { Element } from '@weq/codec';
+import { TipGroupElementType, type Element } from '@weq/codec';
 import type { GroupMember } from '@weq/db';
 import { decodeGrayTipXmlEntities } from '../common/gray_tip_text';
 
@@ -269,6 +269,18 @@ function evidence(tip: Element, self?: SelfIdentity): InvitationEvent | null | u
     invitees.push(pair);
   }
   return { inviter, invitees, ...(a.approver ? { approver: a.approver } : {}) };
+}
+
+// 仅判断是否需要刷新已打开的入群资料，具体身份仍在查询时按本群名册核验。
+export function isGroupJoinTip(tip: Element, self?: SelfIdentity): boolean {
+  if (tip.kind === 'grayTipGroup') return tip.groupTipType === TipGroupElementType.KMEMBERADD;
+  if (tip.kind !== 'grayTipXml' && tip.kind !== 'grayTipPoke') return false;
+  const json = tip.tipJson?.trim();
+  if (json && json !== '{}') {
+    const inv = evidence(tip, self);
+    if (inv !== undefined) return Boolean(inv);
+  }
+  return Boolean(tip.grayTipXmlContent && xmlJoinEvidence(tip.grayTipXmlContent, self));
 }
 
 /** 先筛掉无关消息。保留同一消息的全部双方，待批量核对本群身份后再分方向。 */

@@ -34,6 +34,8 @@ const EXCLUDE_FROM_EXTERNAL = [
   '@weq/account',
   '@weq/codec',
   '@weq/db',
+  '@weq/db/aux-sqlite',
+  '@weq/db/aux-sqlite-worker',
   '@weq/native',
   '@weq/native/authorization.mjs',
   '@weq/platform',
@@ -51,6 +53,9 @@ const EXCLUDE_FROM_EXTERNAL = [
   '@weq/service/bad-pages',
   '@weq/service/owned-child',
   '@weq/service/search-index-retirement',
+  '@weq/service/compute-worker',
+  '@weq/service/compute-worker-runtime',
+  '@weq/service/compute-worker-handlers',
   '@weq/types',
   '@weq/time',
   'satori',
@@ -118,6 +123,7 @@ export default defineConfig({
       },
     },
     build: {
+      minify: !development,
       watch: development ? { buildDelay: 200 } : null,
       rollupOptions: {
         // The voice-transcription recognizer runs in a forked child process,
@@ -127,6 +133,7 @@ export default defineConfig({
         // package.json (and its `"type":"module"`) is no longer in scope.
         input: {
           index: resolve(import.meta.dirname, 'src/main/index.ts'),
+          computeWorker: resolve(import.meta.dirname, 'src/main/compute_worker.ts'),
           imageWorker: resolve(import.meta.dirname, 'src/main/image_worker.ts'),
           coverWorker: resolve(import.meta.dirname, 'src/main/cover_worker.ts'),
           analysisReportsWorker: resolve(
@@ -141,6 +148,7 @@ export default defineConfig({
             import.meta.dirname,
             '../../packages/service/src/account/contact_history_worker.ts',
           ),
+          auxSqliteWorker: resolve(import.meta.dirname, 'src/main/aux_sqlite_worker.ts'),
           transcribeWorker: resolve(import.meta.dirname, 'src/main/transcribe/worker.ts'),
           // 本地 OCR 推理同样在子进程里跑（onnxruntime 是原生库，见 main/ocr/worker.ts）。
           ocrWorker: resolve(import.meta.dirname, 'src/main/ocr/worker.ts'),
@@ -153,6 +161,12 @@ export default defineConfig({
           keyScanWorker: resolve(import.meta.dirname, 'src/main/key_scan_worker.ts'),
           storageCleanupWorker: resolve(import.meta.dirname, 'src/main/storage_cleanup_worker.ts'),
           backupProbeWorker: resolve(import.meta.dirname, 'src/main/backup_probe_worker.ts'),
+          clientMetadataWorker: resolve(import.meta.dirname, 'src/main/client_metadata_worker.ts'),
+          dbDecryptWorker: resolve(import.meta.dirname, 'src/main/db_decrypt_worker.ts'),
+          maintenancePrecheckWorker: resolve(
+            import.meta.dirname,
+            'src/main/maintenance_precheck_worker.ts',
+          ),
           dbCheckupWorker: resolve(import.meta.dirname, 'src/main/db_checkup_worker.ts'),
           dbMaintenanceWorker: resolve(import.meta.dirname, 'src/main/db_maintenance_worker.ts'),
           dbMaintenanceLockWorker: resolve(
@@ -174,14 +188,16 @@ export default defineConfig({
             name === 'index'
               ? `const __WEQ_BUILD_REVISION__ = ${JSON.stringify(buildRevision(resolve(import.meta.dirname, '../..')))};\nglobalThis.__WEQ_QQ_SYNC_BUILD_ID__ = "${QQ_SYNC_BUILD_ID_PLACEHOLDER}";`
               : name === 'qqSyncWorker'
-                ? `const __WEQ_QQ_SYNC_BUILD_ID__ = "${QQ_SYNC_BUILD_ID_PLACEHOLDER}";`
+                ? `globalThis.__WEQ_QQ_SYNC_BUILD_ID__ = "${QQ_SYNC_BUILD_ID_PLACEHOLDER}";`
                 : '',
           entryFileNames: (chunk) =>
+            chunk.name === 'computeWorker' ||
             chunk.name === 'imageWorker' ||
             chunk.name === 'coverWorker' ||
             chunk.name === 'analysisReportsWorker' ||
             chunk.name === 'annualReportWorker' ||
             chunk.name === 'contactHistoryWorker' ||
+            chunk.name === 'auxSqliteWorker' ||
             chunk.name === 'transcribeWorker' ||
             chunk.name === 'ocrWorker' ||
             chunk.name === 'attachWorker' ||
@@ -190,6 +206,9 @@ export default defineConfig({
             chunk.name === 'keyScanWorker' ||
             chunk.name === 'storageCleanupWorker' ||
             chunk.name === 'backupProbeWorker' ||
+            chunk.name === 'clientMetadataWorker' ||
+            chunk.name === 'dbDecryptWorker' ||
+            chunk.name === 'maintenancePrecheckWorker' ||
             chunk.name === 'dbCheckupWorker' ||
             chunk.name === 'dbMaintenanceWorker' ||
             chunk.name === 'dbMaintenanceLockWorker' ||

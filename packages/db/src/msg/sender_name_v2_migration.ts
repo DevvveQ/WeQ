@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { getAuxSqliteWorkerClient } from '../aux_sqlite/client';
 import {
   fsyncDirSync,
   fsyncFileSync,
@@ -790,4 +791,16 @@ export function migrateLegacySenderNameFileToV2(
     }
     throw error;
   }
+}
+
+/** 在共享辅助 SQLite Worker 线程中异步执行旧版群称呼索引 V1→V2 迁移。 */
+export function migrateLegacySenderNameFileToV2Async(
+  v2Path: string,
+  onStorageOptimization?: StorageOptimizationListener,
+): Promise<boolean> {
+  return getAuxSqliteWorkerClient().call<boolean>(
+    'senderName:migrateV2',
+    { v2Path },
+    { onEvent: onStorageOptimization },
+  );
 }

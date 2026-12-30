@@ -12,7 +12,12 @@
  *    独立留在「收起」外面，避免旧展开决定吞入新提示或过滤切换后错串分组。
  */
 
-import { POKE_DETAILED_ID, parsePokeParties, TipGroupElementType } from '@weq/codec';
+import {
+  isRecalledPokeTip,
+  POKE_DETAILED_ID,
+  parsePokeParties,
+  TipGroupElementType,
+} from '@weq/codec';
 import { bundledSystemFaceText, systemFaceLabel } from '@weq/service/system-face-text';
 import { resolveUnicodeFaceGlyph } from '@weq/service/unicode-face-map';
 import { DOMParser } from '@xmldom/xmldom';
@@ -40,6 +45,7 @@ export type GrayTipFoldTier = 'hard-break' | 'foldable';
 export type GrayTipFoldCategory =
   | 'reaction'
   | 'poke'
+  | 'recalledPoke'
   | 'memberAdd'
   | 'revoke'
   | 'adminRevoke'
@@ -652,6 +658,13 @@ function classifyPoke(
   eventTimeMs?: number,
 ): ClassifiedGrayTip | null {
   const data = gt.el.data ?? {};
+  if (isRecalledPokeTip(data)) {
+    return {
+      tier: 'foldable',
+      category: 'recalledPoke',
+      eventTimeMs,
+    };
+  }
   const xml = typeof data.grayTipXmlContent === 'string' ? data.grayTipXmlContent : '';
   const tipJsonRaw = typeof data.tipJson === 'string' ? data.tipJson : '';
   let plainText = '';
@@ -676,10 +689,14 @@ function classifyPoke(
     return classifyXmlReaction(parsedXml, message, ctx, eventTimeMs);
   }
 
+  const detailId = Number(data.detailedId ?? data.detailId);
+  const knownNonPokeDetail =
+    Number.isFinite(detailId) && detailId > 0 && detailId !== POKE_DETAILED_ID;
   const isPoke =
-    Number(data.detailedId) === POKE_DETAILED_ID ||
-    POKE_VERB_RE.test(plainText) ||
-    Boolean(data.actionInitiator && data.actionTarget);
+    !knownNonPokeDetail &&
+    (detailId === POKE_DETAILED_ID ||
+      POKE_VERB_RE.test(plainText) ||
+      (plainText === '' && Boolean(data.actionInitiator && data.actionTarget)));
 
   if (isPoke) {
     if (parsedXml && parsedXml.pokeVerbCount > 1) return { tier: 'hard-break' };
@@ -737,7 +754,10 @@ function classifyXml(
     return classifyXmlReaction(parsed, message, ctx, eventTimeMs);
   }
 
-  if (POKE_VERB_RE.test(parsed.text)) {
+  if (
+    Number(gt.el.data?.detailId ?? gt.el.data?.detailedId) === POKE_DETAILED_ID ||
+    POKE_VERB_RE.test(parsed.text)
+  ) {
     return classifyPoke(gt, message, ctx, eventTimeMs);
   }
 
@@ -1710,6 +1730,11 @@ function buildRevokeSegment(
   return { priority: false, count: items.length, visualParts: parts, fullParts: parts };
 }
 
+function buildRecalledPokeSegment(items: readonly ClassifiedGrayTip[]): SummarySegment {
+  const parts: FoldSummaryPart[] = [{ kind: 'text', text: `撤回了 ${items.length} 条戳一戳` }];
+  return { priority: false, count: items.length, visualParts: parts, fullParts: parts };
+}
+
 function buildInputStatusSegment(items: readonly ClassifiedGrayTip[]): SummarySegment {
   let totalMs = 0;
   let hasDuration = false;
@@ -1808,6 +1833,9 @@ export function summarizeGrayTipGroup(items: readonly ClassifiedGrayTip[]): Gray
       case 'poke':
         allSegments.push(...buildPokeSegments(groupItems));
         break;
+      case 'recalledPoke':
+        allSegments.push(buildRecalledPokeSegment(groupItems));
+        break;
       case 'memberAdd':
         allSegments.push(buildMemberAddSegment(groupItems));
         break;
@@ -1902,7 +1930,7 @@ function isShieldedMemberMessage(
   ctx: ClassifyContext,
   shieldedUids: ReadonlySet<string>,
 ): boolean {
-  if (!shieldedUids.size || classified === null) return false;
+  if (message.conversationId !== ctx.conversation?.id || classified === null) return false;
   if (classified === 'not-gray-tip') {
     if (isSelfIdentity(ctx.selfIds, message.senderId)) return false;
     return Boolean(message.senderUid && shieldedUids.has(message.senderUid));

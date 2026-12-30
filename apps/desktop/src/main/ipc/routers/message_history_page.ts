@@ -107,7 +107,7 @@ export async function readMessageHistoryPage(
     return (record === 'recalled' ? row?.recall : row?.deletedKind) && row ? [row] : [];
   });
   return {
-    rows: finalizeMessageWires({ dressInstall, deviceSources }, kind, conv, resultRows),
+    rows: await finalizeMessageWires({ dressInstall, deviceSources }, kind, conv, resultRows),
     nextBefore: ordered.length > limit ? page.at(-1)!.key : null,
   };
 }

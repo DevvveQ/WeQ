@@ -416,7 +416,8 @@ html[data-theme='dark'] .weq-contact-card {
 
 /* 把分区之间的 10px 留白放到上一分区底部：当上一分区以折叠区收尾时归零，
    折叠区上下两条分割线保持对称（即使中间夹着空字段分区被隐藏也不失效）。 */
-.weq-contact-card .weq-contact-sections
+.weq-contact-card
+  .weq-contact-sections
   > .weq-profile-section-block:not(:last-child):not(
     .weq-profile-section-block--fields:not(
       :has(.weq-profile-row-slot > *, > .weq-profile-disclosure, .weq-profile-entry-row)

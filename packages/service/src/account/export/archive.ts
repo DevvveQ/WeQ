@@ -13,6 +13,7 @@ import {
   compressArchiveBlock,
   type ArchiveFormat,
 } from './archive_compression';
+import { getComputeWorkerClient } from '../../common/compute_worker';
 import addFormats from 'ajv-formats';
 import archiveSchema from '../../../../../schemas/export/v1/archive.schema.json';
 import commonSchema from '../../../../../schemas/export/v1/common.schema.json';
@@ -626,14 +627,19 @@ export class ArchiveGraph {
   }
 }
 
-/** 大会话流式写入：JSON 的观察暂存于同目录，结束后拼接并移除；JSONL 分批提交。 */
-export async function writeArchiveEntries(
+export interface ArchiveWriteSession {
+  append(entries: readonly ArchiveEntry[]): Promise<void>;
+  finish(interrupted?: boolean): Promise<void>;
+  abort(): Promise<void>;
+}
+
+/** 正式归档流式写盘会话：承载 schema 校验、规范 JSON 序列化、SHA-256 摘要、分块压缩与原子落盘。 */
+export async function createArchiveWriteSession(
   path: string,
   format: ArchiveFormat,
   header: ArchiveHeader,
-  entries: AsyncIterable<ArchiveEntry> | Iterable<ArchiveEntry>,
   options: { retainInterrupted?: boolean } = {},
-): Promise<void> {
+): Promise<ArchiveWriteSession> {
   const temporary = `${path}.${randomUUID()}.tmp`;
   const observationPath = `${temporary}.observations`;
   const resourcePath = `${temporary}.resources`;
@@ -656,6 +662,19 @@ export async function writeArchiveEntries(
     batchEntries = 0;
   let batchBytes = 0;
   let digest = createHash('sha256');
+  let cleaned = false;
+
+  const cleanup = async () => {
+    if (cleaned) return;
+    cleaned = true;
+    await Promise.all(
+      [file, observations, resources].map((handle) => handle.close().catch(() => {})),
+    );
+    await Promise.all(
+      [temporary, observationPath, resourcePath].map((target) => unlink(target).catch(() => {})),
+    );
+  };
+
   const emit = async (type: string, value: JsonObject) => {
     const line = { type, batchId, [type === 'revision' ? 'record' : type]: value };
     checkArchiveShape('stream.schema.json', line);
@@ -667,6 +686,7 @@ export async function writeArchiveEntries(
     batchEntries++;
     await output.write(text);
   };
+
   const commit = async () => {
     graph.finish();
     if (format !== 'jsonl.gz') await output.flush();
@@ -689,6 +709,7 @@ export async function writeArchiveEntries(
     batchBytes = 0;
     digest = createHash('sha256');
   };
+
   try {
     checkArchiveShape('archive.schema.json', {
       ...header,
@@ -701,8 +722,14 @@ export async function writeArchiveEntries(
         ? `${canonical({ type: 'header', header })}\n`
         : `${canonical(header).slice(0, -1)},"records":[`,
     );
-    try {
-      for await (const entry of entries) {
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
+
+  return {
+    async append(entries: readonly ArchiveEntry[]): Promise<void> {
+      for (const entry of entries) {
         assert(entry.record.revision === recordRevision(entry.record), '正文摘要不符');
         const sourceObservations = [entry.observation, ...(entry.additionalObservations ?? [])];
         for (const observation of sourceObservations)
@@ -744,46 +771,137 @@ export async function writeArchiveEntries(
         }
         if (format !== 'json' && batchEntries >= 384 && graph.canCommit()) await commit();
       }
+    },
+    async finish(interrupted = false): Promise<void> {
+      try {
+        if (interrupted && !(options.retainInterrupted && recordCount > 0 && graph.canCommit())) {
+          const abortError = new Error('导出已中断');
+          abortError.name = 'AbortError';
+          throw abortError;
+        }
+        graph.finish();
+        if (format !== 'json') {
+          if (batchEntries || sequence === 1n) await commit();
+        } else {
+          await observationOutput.flush();
+          await resourceOutput.flush();
+          await observations.close();
+          await resources.close();
+          await output.write('],"observations":[');
+          await output.flush();
+          for await (const chunk of createReadStream(observationPath)) await file.writeFile(chunk);
+          await output.write('],"resources":[');
+          await output.flush();
+          for await (const chunk of createReadStream(resourcePath)) await file.writeFile(chunk);
+          await output.write(']}\n');
+        }
+        await output.flush();
+        await file.sync();
+        await file.close();
+        await rename(temporary, path);
+        await syncArchiveDirectory(dirname(path));
+      } finally {
+        await cleanup();
+      }
+    },
+    async abort(): Promise<void> {
+      await cleanup();
+    },
+  };
+}
+
+const ARCHIVE_WORKER_BATCH_SIZE = 128;
+const ARCHIVE_MAX_IN_FLIGHT_BATCHES = 2;
+
+/** 大会话流式写入：优先卸载至主计算线程分批校验、哈希与压缩落盘；测试无打包产物时进程内执行。 */
+export async function writeArchiveEntries(
+  path: string,
+  format: ArchiveFormat,
+  header: ArchiveHeader,
+  entries: AsyncIterable<ArchiveEntry> | Iterable<ArchiveEntry>,
+  options: { retainInterrupted?: boolean } = {},
+): Promise<void> {
+  const client = getComputeWorkerClient();
+  if (client.isAvailable()) {
+    const sessionId = client.acquireSession();
+    const inFlight: Promise<unknown>[] = [];
+    let started = false;
+    try {
+      await client.call('export:archive:start', {
+        sessionId,
+        path,
+        format,
+        header,
+        retainInterrupted: Boolean(options.retainInterrupted),
+      });
+      started = true;
+      let batch: ArchiveEntry[] = [];
+      let interrupted = false;
+      const flushBatch = async (): Promise<void> => {
+        if (!batch.length) return;
+        const chunk = batch;
+        batch = [];
+        const task = client.call('export:archive:batch', { sessionId, entries: chunk });
+        void task.catch(() => undefined);
+        inFlight.push(task);
+        if (inFlight.length >= ARCHIVE_MAX_IN_FLIGHT_BATCHES) {
+          await inFlight.shift();
+        }
+      };
+
+      try {
+        for await (const entry of entries) {
+          batch.push(entry);
+          if (batch.length >= ARCHIVE_WORKER_BATCH_SIZE) {
+            await flushBatch();
+          }
+        }
+      } catch (error) {
+        if (options.retainInterrupted && error instanceof Error && error.name === 'AbortError') {
+          interrupted = true;
+        } else {
+          throw error;
+        }
+      }
+      await flushBatch();
+      await Promise.all(inFlight);
+      await client.call('export:archive:finish', { sessionId, interrupted });
+      return;
     } catch (error) {
-      if (
-        !(
-          options.retainInterrupted &&
-          error instanceof Error &&
-          error.name === 'AbortError' &&
-          recordCount > 0 &&
-          graph.canCommit()
-        )
-      )
+      await Promise.allSettled(inFlight);
+      if (started && client.isRunning()) {
+        await client.call('export:archive:abort', { sessionId }).catch(() => undefined);
+      }
+      throw error;
+    } finally {
+      client.releaseSession(sessionId);
+    }
+  }
+
+  const session = await createArchiveWriteSession(path, format, header, options);
+  let interrupted = false;
+  try {
+    try {
+      let batch: ArchiveEntry[] = [];
+      for await (const entry of entries) {
+        batch.push(entry);
+        if (batch.length >= ARCHIVE_WORKER_BATCH_SIZE) {
+          await session.append(batch);
+          batch = [];
+        }
+      }
+      if (batch.length) await session.append(batch);
+    } catch (error) {
+      if (options.retainInterrupted && error instanceof Error && error.name === 'AbortError') {
+        interrupted = true;
+      } else {
         throw error;
+      }
     }
-    graph.finish();
-    if (format !== 'json') {
-      if (batchEntries || sequence === 1n) await commit();
-    } else {
-      await observationOutput.flush();
-      await resourceOutput.flush();
-      await observations.close();
-      await resources.close();
-      await output.write('],"observations":[');
-      await output.flush();
-      for await (const chunk of createReadStream(observationPath)) await file.writeFile(chunk);
-      await output.write('],"resources":[');
-      await output.flush();
-      for await (const chunk of createReadStream(resourcePath)) await file.writeFile(chunk);
-      await output.write(']}\n');
-    }
-    await output.flush();
-    await file.sync();
-    await file.close();
-    await rename(temporary, path);
-    await syncArchiveDirectory(dirname(path));
-  } finally {
-    await Promise.all(
-      [file, observations, resources].map((handle) => handle.close().catch(() => {})),
-    );
-    await Promise.all(
-      [temporary, observationPath, resourcePath].map((file) => unlink(file).catch(() => {})),
-    );
+    await session.finish(interrupted);
+  } catch (error) {
+    await session.abort();
+    throw error;
   }
 }
 

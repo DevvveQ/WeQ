@@ -211,7 +211,7 @@ export function albumAccessState(services: AccountServices): GroupAlbumAccessSta
 export function requireQqOnlineSession(services: AccountServices): void {
   const state = albumAccessState(services);
   if (!state.qqOnline) {
-    throw new Error('需要先登录该账号的 QQ 客户端。');
+    throw new OperationError('需要先登录该账号的 QQ 客户端。', 'expected');
   }
   if (!state.attachEnabled) {
     throw new OperationError(
@@ -224,7 +224,7 @@ export function requireQqOnlineSession(services: AccountServices): void {
 export function requireFreshClientKeyForAlbum(services: AccountServices): void {
   const state = albumAccessState(services);
   if (!state.qqOnline) {
-    throw new Error('需要先登录该账号的 QQ 客户端。');
+    throw new OperationError('需要先登录该账号的 QQ 客户端。', 'expected');
   }
   if (!state.attachEnabled) {
     throw new OperationError(
@@ -241,7 +241,7 @@ export function requireFreshClientKeyForAlbum(services: AccountServices): void {
 export function requireOnlineQqForWeb(services: AccountServices): void {
   const state = albumAccessState(services);
   if (!state.qqOnline) {
-    throw new Error('需要先登录该账号的 QQ 客户端。');
+    throw new OperationError('需要先登录该账号的 QQ 客户端。', 'expected');
   }
 }
 

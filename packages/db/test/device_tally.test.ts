@@ -376,3 +376,183 @@ it('私聊图片在缺 41512 时结合 40800.45424 补出 iOS/iPad 特征（兼�
     ['11', 'ios-ipad'],
   ]);
 });
+
+it('私聊统计与联系人设备样本排除好友通过/位置共享等系统文案与重加好友验证上下文，不误伤普通 clientSeq=10', async () => {
+  root = mkdtempSync(join(tmpdir(), 'weq-device-tally-system-'));
+  const dbPath = join(root, 'msg.db');
+  const sql = fixtureDb(dbPath);
+  sql.exec(`CREATE TABLE c2c_msg_table (
+    "40001" INTEGER,"40003" INTEGER,"40005" INTEGER,"40020" TEXT,"40021" TEXT,"40027" INTEGER,
+    "40011" INTEGER,"40012" INTEGER,"40013" INTEGER,"40050" INTEGER,"40800" BLOB,"40801" BLOB
+  )`);
+  const textBody = (text: string) =>
+    Uint8Array.from(
+      fieldLen(40800, [...fieldVarint(45002, 1), ...fieldLen(45101, [...Buffer.from(text)])]),
+    );
+  const grayTipBody = (xml: string) =>
+    Uint8Array.from(fieldLen(40800, [...fieldLen(45201, [...Buffer.from(xml)])]));
+  const desktop40801 = wrap40801([
+    ...fieldVarint(41502, 0),
+    ...fieldVarint(41511, 0),
+    ...fieldVarint(41531, 65536),
+  ]);
+  const insert = sql.prepare('INSERT INTO c2c_msg_table VALUES (?,?,?,?,?,?,?,?,?,?,?,?)');
+  // 重加好友验证消息（seq=51, clientSeq=1）+ 同 seq 验证灰条 + seq=52 自动打招呼
+  insert.run(
+    1,
+    51,
+    1,
+    'u_peer',
+    'u_peer',
+    77,
+    2,
+    1,
+    0,
+    1000,
+    textBody('问题1:请留cn\n回答:小号'),
+    desktop40801,
+  );
+  insert.run(
+    2,
+    51,
+    0,
+    '',
+    'u_peer',
+    77,
+    5,
+    12,
+    3,
+    1000,
+    grayTipBody('<gtip><nor>以上为验证消息</nor></gtip>'),
+    null,
+  );
+  insert.run(
+    3,
+    52,
+    10,
+    'u_peer',
+    'u_peer',
+    77,
+    2,
+    1,
+    0,
+    1000,
+    textBody('我们已成功添加为好友，现在可以开始聊天啦～'),
+    desktop40801,
+  );
+  // 位置共享、泡泡消息、班级作业系统提醒
+  insert.run(
+    4,
+    53,
+    12775,
+    'u_peer',
+    'u_peer',
+    77,
+    2,
+    1,
+    0,
+    1010,
+    textBody('[位置共享]请在新版手机QQ查看。'),
+    desktop40801,
+  );
+  insert.run(
+    5,
+    54,
+    2250,
+    'u_peer',
+    'u_peer',
+    77,
+    2,
+    1,
+    0,
+    1020,
+    textBody('发送了一条泡泡消息，请在最新版本手机QQ查看。'),
+    desktop40801,
+  );
+  insert.run(
+    6,
+    55,
+    3300,
+    'u_peer',
+    'u_peer',
+    77,
+    2,
+    1,
+    0,
+    1030,
+    textBody('请查看群内的班级作业 (系统发送的提醒，无需回复)'),
+    desktop40801,
+  );
+  // 普通聊天碰巧 clientSeq=10，以及普通 clientSeq=1 无验证上下文：仍应保留 desktop
+  insert.run(
+    7,
+    56,
+    10,
+    'u_peer',
+    'u_peer',
+    77,
+    2,
+    1,
+    0,
+    1040,
+    textBody('这个可以无限用'),
+    desktop40801,
+  );
+  insert.run(
+    8,
+    60,
+    1,
+    'u_peer',
+    'u_peer',
+    77,
+    2,
+    1,
+    0,
+    1050,
+    textBody('普通测试消息'),
+    desktop40801,
+  );
+
+  // 无灰条、仅靠 seq+1 好友通过打招呼（clientSeq=10）识别的重加好友验证消息（seq=81）
+  insert.run(
+    9,
+    81,
+    1,
+    'u_peer',
+    'u_peer',
+    77,
+    2,
+    1,
+    0,
+    1060,
+    textBody('无灰条重加验证'),
+    desktop40801,
+  );
+  insert.run(
+    10,
+    82,
+    10,
+    'u_peer',
+    'u_peer',
+    77,
+    2,
+    1,
+    0,
+    1060,
+    textBody('我们已成功添加为好友，现在可以开始聊天啦～'),
+    desktop40801,
+  );
+
+  const c2c = new C2cMsgDb(createSqliteStub(), { dbPath });
+  const tally = await c2c.tallyClientClusters();
+  // 全表统计按单行规则：52/53/54/55/82 全部过滤，51/56/60/81 为普通文本行（聚合不做灰条自连接）
+  expect(tally.totals).toEqual({ android: 0, ios: 0, desktop: 4, bot: 0 });
+  // 联系人设备样本带同 seq 灰条 / seq+1 核验：51（灰条）与 81（仅 seq+1 打招呼）均被撤回，仅保留真正聊天 56 与 60
+  const samples = await c2c.contactDeviceSamples(77n, 'u_peer');
+  expect(samples.filter((s) => s.cluster === 'desktop').map((s) => s.seq)).toEqual(['56', '60']);
+  expect(await c2c.hasFriendVerifyContext(77n, 51n)).toBe(true);
+  expect(await c2c.hasFriendVerifyContext(77n, 81n)).toBe(true);
+  expect(await c2c.hasFriendVerifyContext(77n, 60n)).toBe(false);
+  // 40027=0 未分配分区不跨好友误查
+  expect(await c2c.hasFriendVerifyContext(0n, 51n)).toBe(false);
+});

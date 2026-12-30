@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { detectImageFormat } from '@weqbot/protocol';
-import { buildZip, readZipEntries } from '../common/zip';
+import { buildZipAsync, readZipEntries, readZipEntriesAsync, type ZipEntry } from '../common/zip';
 import { sniffImageExt } from './export/emoji_export';
 import type { ExportCheckpoint } from './export/checkpoint';
 
@@ -187,12 +187,12 @@ export async function createFavoriteEmojiBundle(
     ),
   );
   if (manifest.length > FAVORITE_EMOJI_MAX_MANIFEST_BYTES) throw new Error('收藏包清单体积超限');
-  const archive = buildZip(
+  const archive = await buildZipAsync(
     [
       { name: FAVORITE_EMOJI_MANIFEST, data: manifest },
       ...[...images].map(([name, data]) => ({ name, data })),
     ],
-    { compress: false },
+    { compress: false, signal: options.signal },
   );
   if (archive.length > FAVORITE_EMOJI_MAX_ARCHIVE_BYTES) throw new Error('收藏包体积超限');
   return {
@@ -204,16 +204,8 @@ export async function createFavoriteEmojiBundle(
   };
 }
 
-/** 只在内存按受限 ZIP 读取，不把包内路径用于文件系统寻址。坏图片逐项反馈。 */
-export function readFavoriteEmojiBundle(archive: Buffer): FavoriteEmojiBundleItem[] {
-  if (archive.length > FAVORITE_EMOJI_MAX_ARCHIVE_BYTES) throw new Error('收藏包体积超限');
-  const files = new Map(
-    readZipEntries(archive, {
-      maxEntries: FAVORITE_EMOJI_MAX_ITEMS + 1,
-      maxEntryBytes: FAVORITE_EMOJI_MAX_IMAGE_BYTES,
-      maxTotalBytes: FAVORITE_EMOJI_MAX_DATA_BYTES + FAVORITE_EMOJI_MAX_MANIFEST_BYTES,
-    }).map((entry) => [entry.name, entry.data]),
-  );
+function parseFavoriteEmojiBundleEntries(entries: readonly ZipEntry[]): FavoriteEmojiBundleItem[] {
+  const files = new Map(entries.map((entry) => [entry.name, entry.data]));
   for (const name of files.keys())
     if (
       name !== FAVORITE_EMOJI_MANIFEST &&
@@ -283,16 +275,7 @@ export function readFavoriteEmojiBundle(archive: Buffer): FavoriteEmojiBundleIte
   });
 }
 
-/** 普通图片 ZIP 复用相同预览与去重；存在收藏清单时不允许降级绕过清单校验。 */
-export function readEmojiImportArchive(archive: Buffer): FavoriteEmojiBundleItem[] {
-  if (archive.length > FAVORITE_EMOJI_MAX_ARCHIVE_BYTES) throw new Error('表情包体积超限');
-  const entries = readZipEntries(archive, {
-    maxEntries: FAVORITE_EMOJI_MAX_ITEMS * 2 + 1,
-    maxEntryBytes: FAVORITE_EMOJI_MAX_IMAGE_BYTES,
-    maxTotalBytes: FAVORITE_EMOJI_MAX_DATA_BYTES + FAVORITE_EMOJI_MAX_MANIFEST_BYTES,
-  });
-  if (entries.some((entry) => entry.name === FAVORITE_EMOJI_MANIFEST))
-    return readFavoriteEmojiBundle(archive);
+function parsePlainEmojiImportEntries(entries: readonly ZipEntry[]): FavoriteEmojiBundleItem[] {
   const images = entries.filter((entry) => /\.(png|jpe?g|gif|webp|bmp|apng)$/i.test(entry.name));
   if (!images.length) throw new Error('ZIP 中没有可导入的图片');
   if (images.length > FAVORITE_EMOJI_MAX_ITEMS) throw new Error('图片条目数超限，请分批导入');
@@ -312,6 +295,70 @@ export function readEmojiImportArchive(archive: Buffer): FavoriteEmojiBundleItem
     }
     return item;
   });
+}
+
+/** 只在内存按受限 ZIP 读取，不把包内路径用于文件系统寻址。坏图片逐项反馈。 */
+export function readFavoriteEmojiBundle(archive: Buffer): FavoriteEmojiBundleItem[] {
+  if (archive.length > FAVORITE_EMOJI_MAX_ARCHIVE_BYTES) throw new Error('收藏包体积超限');
+  const entries = readZipEntries(archive, {
+    maxEntries: FAVORITE_EMOJI_MAX_ITEMS + 1,
+    maxEntryBytes: FAVORITE_EMOJI_MAX_IMAGE_BYTES,
+    maxTotalBytes: FAVORITE_EMOJI_MAX_DATA_BYTES + FAVORITE_EMOJI_MAX_MANIFEST_BYTES,
+  });
+  return parseFavoriteEmojiBundleEntries(entries);
+}
+
+/** 异步解包收藏包：ZIP 解压卸载至主计算线程。 */
+export async function readFavoriteEmojiBundleAsync(
+  archive: Buffer,
+  signal?: AbortSignal,
+): Promise<FavoriteEmojiBundleItem[]> {
+  if (archive.length > FAVORITE_EMOJI_MAX_ARCHIVE_BYTES) throw new Error('收藏包体积超限');
+  const entries = await readZipEntriesAsync(
+    archive,
+    {
+      maxEntries: FAVORITE_EMOJI_MAX_ITEMS + 1,
+      maxEntryBytes: FAVORITE_EMOJI_MAX_IMAGE_BYTES,
+      maxTotalBytes: FAVORITE_EMOJI_MAX_DATA_BYTES + FAVORITE_EMOJI_MAX_MANIFEST_BYTES,
+    },
+    { signal },
+  );
+  return parseFavoriteEmojiBundleEntries(entries);
+}
+
+/** 普通图片 ZIP 复用相同预览与去重；存在收藏清单时不允许降级绕过清单校验。 */
+export function readEmojiImportArchive(archive: Buffer): FavoriteEmojiBundleItem[] {
+  if (archive.length > FAVORITE_EMOJI_MAX_ARCHIVE_BYTES) throw new Error('表情包体积超限');
+  const entries = readZipEntries(archive, {
+    maxEntries: FAVORITE_EMOJI_MAX_ITEMS * 2 + 1,
+    maxEntryBytes: FAVORITE_EMOJI_MAX_IMAGE_BYTES,
+    maxTotalBytes: FAVORITE_EMOJI_MAX_DATA_BYTES + FAVORITE_EMOJI_MAX_MANIFEST_BYTES,
+  });
+  if (entries.some((entry) => entry.name === FAVORITE_EMOJI_MANIFEST))
+    return readFavoriteEmojiBundle(archive);
+  return parsePlainEmojiImportEntries(entries);
+}
+
+/** 异步解包导入表情包：ZIP 解压卸载至主计算线程。 */
+export async function readEmojiImportArchiveAsync(
+  archive: Buffer,
+  signal?: AbortSignal,
+): Promise<FavoriteEmojiBundleItem[]> {
+  if (archive.length > FAVORITE_EMOJI_MAX_ARCHIVE_BYTES) throw new Error('表情包体积超限');
+  const entries = await readZipEntriesAsync(
+    archive,
+    {
+      maxEntries: FAVORITE_EMOJI_MAX_ITEMS * 2 + 1,
+      maxEntryBytes: FAVORITE_EMOJI_MAX_IMAGE_BYTES,
+      maxTotalBytes: FAVORITE_EMOJI_MAX_DATA_BYTES + FAVORITE_EMOJI_MAX_MANIFEST_BYTES,
+    },
+    { signal },
+  );
+  if (entries.some((entry) => entry.name === FAVORITE_EMOJI_MANIFEST)) {
+    if (entries.length > FAVORITE_EMOJI_MAX_ITEMS + 1) throw new Error('ZIP 条目数超限');
+    return parseFavoriteEmojiBundleEntries(entries);
+  }
+  return parsePlainEmojiImportEntries(entries);
 }
 
 /** 服务端以 MD5 标识收藏；包内额外以 SHA-256 核对内容，重复项不覆盖现有备注。 */

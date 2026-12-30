@@ -25,7 +25,7 @@ import {
   closeSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { writeFileAtomicSync } from '../common/atomic_write';
+import { writeFileAtomic, writeFileAtomicSync } from '../common/atomic_write';
 import {
   accountOrderDefaults,
   MESSAGE_META_DISPLAY_KEYS,
@@ -40,7 +40,9 @@ import {
 } from '../common/draft_media';
 import {
   buildWeqBackup,
+  buildWeqBackupAsync,
   readWeqBackup,
+  readWeqBackupAsync,
   parseWeqBackupJson,
   summarizeWeqBackup,
   weqBackupPart,
@@ -1752,14 +1754,13 @@ function prepare(
   return { plans, result };
 }
 
-export function previewWeqBackupRestore(
+function previewWeqBackupRestoreFromSource(
   appRoot: string,
   cacheBase: string,
   archive: Buffer,
+  source: WeqBackupBundle,
   choice: WeqRestoreChoice,
 ) {
-  validateChoice(choice);
-  const source = readWeqBackup(archive);
   const files = selectFiles(source, choice);
   const bundle = { manifest: source.manifest, files };
   validateWeqBackupData(bundle);
@@ -1779,6 +1780,28 @@ export function previewWeqBackupRestore(
     warnings: prepared.result.warnings,
     ...(bundle.manifest.sections ? { services: selectiveServiceNames(bundle) } : {}),
   };
+}
+
+export function previewWeqBackupRestore(
+  appRoot: string,
+  cacheBase: string,
+  archive: Buffer,
+  choice: WeqRestoreChoice,
+) {
+  validateChoice(choice);
+  const source = readWeqBackup(archive);
+  return previewWeqBackupRestoreFromSource(appRoot, cacheBase, archive, source, choice);
+}
+
+export async function previewWeqBackupRestoreAsync(
+  appRoot: string,
+  cacheBase: string,
+  archive: Buffer,
+  choice: WeqRestoreChoice,
+) {
+  validateChoice(choice);
+  const source = await readWeqBackupAsync(archive);
+  return previewWeqBackupRestoreFromSource(appRoot, cacheBase, archive, source, choice);
 }
 
 function selectFiles(source: WeqBackupBundle, choice: WeqRestoreChoice): WeqBackupFile[] {
@@ -1823,6 +1846,42 @@ export function stageWeqBackupRestore(
   ensureDirectory(stateRoot(root));
   save(pendingPath(root), pending);
   writeFileAtomicSync(archivePath(root, id), selected);
+  pending.phase = 'ready';
+  save(pendingPath(root), pending);
+  return { id, summary: pending.summary };
+}
+
+export async function stageWeqBackupRestoreAsync(
+  appRoot: string,
+  archive: Buffer,
+  choice: WeqRestoreChoice,
+): Promise<{ id: string; summary: WeqBackupSummary }> {
+  const root = resolve(appRoot);
+  if (present(pendingPath(root)) || present(journalPath(root)) || present(clientPath(root)))
+    throw new Error('已有待应用或待确认的恢复，请先完成或取消');
+  validateChoice(choice);
+  const source = await readWeqBackupAsync(archive);
+  const files = selectFiles(source, choice);
+  const bundle = { manifest: source.manifest, files };
+  validateWeqBackupData(bundle);
+  mappingRecords(root, bundle, choice);
+  const selected = await buildWeqBackupAsync(
+    files,
+    source.manifest.createdAt,
+    source.manifest.sections,
+  );
+  const id = randomUUID();
+  const pending: Pending = {
+    id,
+    phase: 'writing',
+    createdAt: new Date().toISOString(),
+    sha256: digest(selected),
+    choice,
+    summary: summarizeWeqBackup(bundle),
+  };
+  ensureDirectory(stateRoot(root));
+  save(pendingPath(root), pending);
+  await writeFileAtomic(archivePath(root, id), selected);
   pending.phase = 'ready';
   save(pendingPath(root), pending);
   return { id, summary: pending.summary };

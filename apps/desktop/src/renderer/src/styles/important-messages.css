@@ -296,7 +296,7 @@ button.weq-history-summary:hover {
   margin-top: auto;
   border: 1px solid var(--weq-border-subtle);
   border-radius: 8px 8px 0 0;
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: var(--weq-safe-bottom, env(safe-area-inset-bottom, 0px));
 }
 html[data-theme='dark'] .weq-important-row:hover,
 html[data-theme='dark'] button.weq-history-summary:hover {

@@ -201,12 +201,12 @@ function GroupWorkspace({
                           avatar: avatarFromGroupCode(code) ?? '',
                         });
                   const anchor = event.currentTarget;
-                  const openChat = chatShortcut?.({ kind: 'group', conversation })?.landscape;
+                  const openChat = chatShortcut?.({ kind: 'group', conversation })?.openChat;
                   activateProfile(
                     event,
                     () => setGroupCard({ conversation, anchor, known: known?.type === 'group' }),
                     {
-                      landscape:
+                      openChat:
                         openChat &&
                         (() => {
                           setGroupCard(null);

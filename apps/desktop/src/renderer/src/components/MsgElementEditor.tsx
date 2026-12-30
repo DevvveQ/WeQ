@@ -1,15 +1,30 @@
 /**
- * MsgElementEditor — A sophisticated editor for raw message elements.
- * Supports nesting, hex editing for bytes, and numeric inputs.
+ * MsgElementEditor — Raw message element inspector / editor.
+ * Supports nested objects/arrays, hex editing for bytes, precision-safe numeric
+ * inputs, optional empty-field disclosure, and standalone or embedded chrome.
  */
 
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Binary, Box, ChevronLeft, ChevronRight, Copy, Hash, Info, Save, Type } from 'lucide-react';
 import { ToolbarLabel } from './CompactToolbar';
 import { observeCompactToolbar } from './CompactToolbar.shared';
-import { useId, useState } from 'react';
-import { Save, ChevronLeft, ChevronRight, Hash, Type, Binary, Box, Copy } from 'lucide-react';
 import { cn } from '../im-template/template/classNames';
+import { copyTextToClipboard } from '../im-template/template/clipboard';
+import { useRenderDocument } from '../lib/renderDocument';
 import { Modal } from './Dialog';
 import { useToastApi } from './Toast.shared';
+import {
+  cloneEditableElements,
+  collectNumericPaths,
+  countEmptyFields,
+  formatHexBytes,
+  isBufferObject,
+  isEmptyFieldValue,
+  isNestedEditorValue,
+  parseHexBytes,
+  parseNumericDraft,
+  serializeElementsSnapshot,
+} from './MsgElementEditor.shared';
 import '../styles/msg-element-editor.css';
 
 export interface Props {
@@ -19,6 +34,7 @@ export interface Props {
   elements: any[];
   onClose: () => void;
   onSave: (elements: any[]) => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 export function MsgElementEditor({
@@ -28,29 +44,75 @@ export function MsgElementEditor({
   elements: initialElements,
   onClose,
   onSave,
+  onDirtyChange,
 }: Props) {
   const notificationToast = useToastApi();
+  const renderDocument = useRenderDocument();
   const titleId = useId();
-  const [elements, setElements] = useState<any[]>(
-    JSON.parse(
-      JSON.stringify(initialElements, (_k, v: unknown) =>
-        typeof v === 'bigint' ? v.toString() : v,
-      ),
-    ),
+  const [elements, setElements] = useState<unknown[]>(() => cloneEditableElements(initialElements));
+  const initialSnapshot = useMemo(
+    () => serializeElementsSnapshot(cloneEditableElements(initialElements)),
+    [initialElements],
+  );
+  const numericPaths = useMemo(
+    () => collectNumericPaths(cloneEditableElements(initialElements)),
+    [initialElements],
   );
   const [activeIndex, setActiveIndex] = useState(0);
-  const [saving, setSending] = useState(false);
+  const [showEmpty, setShowEmpty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [invalidPaths, setInvalidPaths] = useState<Set<string>>(() => new Set());
+
+  const dirty = useMemo(
+    () => serializeElementsSnapshot(elements) !== initialSnapshot,
+    [elements, initialSnapshot],
+  );
+
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  useEffect(() => {
+    onDirtyChangeRef.current?.(dirty);
+  }, [dirty]);
+  useEffect(
+    () => () => {
+      onDirtyChangeRef.current?.(false);
+    },
+    [],
+  );
+
+  const setPathValidity = useCallback((pathKey: string, valid: boolean) => {
+    setInvalidPaths((prev) => {
+      const has = prev.has(pathKey);
+      if (valid && !has) return prev;
+      if (!valid && has) return prev;
+      const next = new Set(prev);
+      if (valid) next.delete(pathKey);
+      else next.add(pathKey);
+      return next;
+    });
+  }, []);
 
   const activeElement = elements[activeIndex];
+  const emptyCount = useMemo(() => countEmptyFields(activeElement), [activeElement]);
 
-  const updateActiveElement = (newEl: any) => {
-    const next = [...elements];
-    next[activeIndex] = newEl;
-    setElements(next);
+  const updateActiveElement = (newEl: unknown) => {
+    setElements((prev) => {
+      const next = [...prev];
+      next[activeIndex] = newEl;
+      return next;
+    });
   };
 
   const handleSave = async () => {
-    setSending(true);
+    if (invalidPaths.size > 0) {
+      notificationToast.push({
+        tone: 'error',
+        title: '存在无效字段',
+        detail: '请先修正格式有误的数字字段后再保存。',
+      });
+      return;
+    }
+    setSaving(true);
     try {
       await onSave(elements);
       onClose();
@@ -61,27 +123,21 @@ export function MsgElementEditor({
         detail: e instanceof Error ? e.message : String(e),
       });
     } finally {
-      setSending(false);
+      setSaving(false);
     }
   };
 
   const copyJson = async () => {
     const replacer = (_k: string, v: unknown) => {
       if (typeof v === 'bigint') return v.toString();
-      if (
-        v &&
-        typeof v === 'object' &&
-        (v as any).type === 'Buffer' &&
-        Array.isArray((v as any).data)
-      ) {
-        return (v as any).data
-          .map((b: number) => (b as number).toString(16).padStart(2, '0'))
-          .join('');
+      if (isBufferObject(v)) {
+        return v.data.map((b: number) => (b & 0xff).toString(16).padStart(2, '0')).join('');
       }
       return v;
     };
     try {
-      await navigator.clipboard.writeText(JSON.stringify(elements, replacer, 2));
+      const ok = await copyTextToClipboard(JSON.stringify(elements, replacer, 2), renderDocument);
+      if (!ok) throw new Error('无法写入剪贴板');
       notificationToast.push({ tone: 'success', title: '已复制' });
     } catch (error) {
       notificationToast.push({
@@ -94,41 +150,71 @@ export function MsgElementEditor({
 
   const content = (
     <>
-      <header className="weq-editor-header">
-        <div className="weq-editor-title">
-          <h3 id={titleId}>{embedded ? '修改本地记录' : '修改本地消息元件（不同步服务器）'}</h3>
-          <code>
-            msgId: <span className="weq-number weq-number-inherit">{msgId}</span>
-            {msgSeq !== undefined && (
-              <>
-                {' '}
-                • seq: <span className="weq-number weq-number-inherit">{msgSeq}</span>
-              </>
-            )}
-          </code>
+      {embedded ? (
+        <div className="weq-editor-notice" role="note">
+          <Info size={14} aria-hidden="true" />
+          <span>仅修改本机 QQ 数据库，不会同步到服务器。</span>
         </div>
-      </header>
+      ) : (
+        <header className="weq-editor-header">
+          <div className="weq-editor-title">
+            <h3 id={titleId}>修改本地消息元件（不同步服务器）</h3>
+            <code>
+              msgId: <span className="weq-number weq-number-inherit">{msgId}</span>
+              {msgSeq !== undefined && (
+                <>
+                  {' '}
+                  • seq: <span className="weq-number weq-number-inherit">{msgSeq}</span>
+                </>
+              )}
+            </code>
+          </div>
+        </header>
+      )}
 
-      <div className="weq-editor-tabs">
-        {elements.map((_, i) => (
+      <div className="weq-editor-tabs-bar">
+        <div className="weq-editor-tabs">
+          {elements.map((el, i) => (
+            <button
+              // biome-ignore lint/suspicious/noArrayIndexKey: tab 按位置选中,索引即语义键
+              key={i}
+              type="button"
+              className={cn('weq-editor-tab', i === activeIndex && 'active')}
+              onClick={() => setActiveIndex(i)}
+            >
+              <span className="weq-editor-tab-index">
+                #<span className="weq-number weq-number-inherit">{i + 1}</span>
+              </span>
+              <span className="weq-editor-tab-kind">
+                {(el as { kind?: string } | null)?.kind || 'unknown'}
+              </span>
+            </button>
+          ))}
+        </div>
+        {emptyCount > 0 || showEmpty ? (
           <button
-            // biome-ignore lint/suspicious/noArrayIndexKey: tab 按位置选中,索引即语义键
-            key={i}
-            className={cn('weq-editor-tab', i === activeIndex && 'active')}
-            onClick={() => setActiveIndex(i)}
+            type="button"
+            className={cn('weq-editor-empty-toggle', showEmpty && 'is-on')}
+            aria-pressed={showEmpty}
+            onClick={() => setShowEmpty((v) => !v)}
           >
-            <span className="weq-editor-tab-index">
-              #<span className="weq-number weq-number-inherit">{i + 1}</span>
-            </span>
-            <span className="weq-editor-tab-kind">{elements[i]?.kind || 'unknown'}</span>
+            {showEmpty ? '隐藏空字段' : `显示空字段 (${emptyCount})`}
           </button>
-        ))}
+        ) : null}
       </div>
 
       <main className="weq-editor-body">
         {activeElement ? (
           <div className="weq-editor-content">
-            <ObjectEditor value={activeElement} onChange={updateActiveElement} path={[]} />
+            <ObjectEditor
+              key={activeIndex}
+              value={activeElement}
+              onChange={updateActiveElement}
+              path={[String(activeIndex)]}
+              showEmpty={showEmpty}
+              numericPaths={numericPaths}
+              onValidityChange={setPathValidity}
+            />
           </div>
         ) : (
           <div className="weq-editor-empty">无效的元件数据</div>
@@ -138,11 +224,13 @@ export function MsgElementEditor({
       <footer ref={observeCompactToolbar} className="weq-editor-footer">
         <div className="weq-editor-pager" data-toolbar-group="">
           <button
+            type="button"
+            className="weq-set-btn"
             title="上一个"
             disabled={activeIndex <= 0}
             onClick={() => setActiveIndex(activeIndex - 1)}
           >
-            <ChevronLeft size={16} />
+            <ChevronLeft size={15} />
             <ToolbarLabel>上一个</ToolbarLabel>
           </button>
           <span className="weq-editor-pager-count">
@@ -150,31 +238,46 @@ export function MsgElementEditor({
             <span className="weq-number weq-number-inherit">{elements.length}</span>
           </span>
           <button
+            type="button"
+            className="weq-set-btn"
             title="下一个"
             disabled={activeIndex >= elements.length - 1}
             onClick={() => setActiveIndex(activeIndex + 1)}
           >
             <ToolbarLabel>下一个</ToolbarLabel>
-            <ChevronRight size={16} />
+            <ChevronRight size={15} />
           </button>
         </div>
         <div className="weq-editor-actions" data-toolbar-group="">
-          <button title="复制 JSON" className="weq-btn-cancel" onClick={() => void copyJson()}>
-            <Copy size={16} />
-            <ToolbarLabel>复制 JSON</ToolbarLabel>
-          </button>
-          <button className="weq-btn-cancel" onClick={onClose} disabled={saving}>
+          {!embedded ? (
+            <button
+              type="button"
+              title="复制 JSON"
+              className="weq-set-btn"
+              onClick={() => void copyJson()}
+            >
+              <Copy size={15} />
+              <ToolbarLabel>复制 JSON</ToolbarLabel>
+            </button>
+          ) : null}
+          <button type="button" className="weq-set-btn" onClick={onClose} disabled={saving}>
             取消
           </button>
-          <button className="weq-btn-save" onClick={handleSave} disabled={saving}>
-            <Save size={16} /> {saving ? '保存中...' : '确认修改'}
+          <button
+            type="button"
+            className="weq-set-btn weq-set-btn-primary"
+            onClick={() => void handleSave()}
+            disabled={saving}
+          >
+            <Save size={15} /> {saving ? '保存中…' : '确认修改'}
           </button>
         </div>
       </footer>
     </>
   );
+
   return embedded ? (
-    <section className="weq-msg-editor weq-msg-editor-embedded" aria-labelledby={titleId}>
+    <section className="weq-msg-editor weq-msg-editor-embedded" aria-label="底层字段编辑">
       {content}
     </section>
   ) : (
@@ -189,59 +292,73 @@ export function MsgElementEditor({
   );
 }
 
-function isEmpty(val: any): boolean {
-  if (val === null || val === undefined) return true;
-  if (Array.isArray(val)) return val.length === 0;
-  if (typeof val === 'object' && val.type !== 'Buffer') return Object.keys(val).length === 0;
-  return false;
-}
-
-/** True when a value renders as a nested ObjectEditor rather than a single input. */
-function isNestedValue(val: any): boolean {
-  if (!val || typeof val !== 'object') return false;
-  if (val.type === 'Buffer' || (Array.isArray(val.data) && !val.type)) return false;
-  return Array.isArray(val) ? val.length > 0 : Object.keys(val).length > 0;
-}
-
 function ObjectEditor({
   value,
   onChange,
   path,
+  showEmpty,
+  numericPaths,
+  onValidityChange,
 }: {
-  value: any;
-  onChange: (val: any) => void;
+  value: unknown;
+  onChange: (val: unknown) => void;
   path: string[];
+  showEmpty: boolean;
+  numericPaths: ReadonlySet<string>;
+  onValidityChange: (pathKey: string, valid: boolean) => void;
 }) {
   if (value === null || value === undefined) return <div className="weq-val-null">null</div>;
 
-  // Render entries for objects
   if (typeof value === 'object' && !Array.isArray(value)) {
-    const keys = Object.keys(value)
-      .sort((a, b) => {
-        if (a === 'kind') return -1;
-        if (b === 'kind') return 1;
-        return a.localeCompare(b);
-      })
-      .filter((key) => !isEmpty(value[key]));
+    const record = value as Record<string, unknown>;
+    const allKeys = Object.keys(record).sort((a, b) => {
+      if (a === 'kind') return -1;
+      if (b === 'kind') return 1;
+      return a.localeCompare(b);
+    });
+    const keys = showEmpty ? allKeys : allKeys.filter((key) => !isEmptyFieldValue(record[key]));
+
+    if (keys.length === 0) {
+      return (
+        <div className="weq-editor-empty-hint">
+          当前节点无非空字段，可点击上方「显示空字段」查看与填写。
+        </div>
+      );
+    }
 
     return (
       <div className="weq-obj-fields">
-        {keys.map((key) => (
-          <div className={cn('weq-field-row', isNestedValue(value[key]) && 'nested')} key={key}>
-            <div className="weq-field-label">
-              <FieldIcon val={value[key]} k={key} />
-              <span title={key}>{key}</span>
+        {keys.map((key) => {
+          const childPath = [...path, key];
+          const pathKey = childPath.join('.');
+          const fieldVal = record[key];
+          return (
+            <div
+              className={cn(
+                'weq-field-row',
+                isNestedEditorValue(fieldVal) && 'nested',
+                isEmptyFieldValue(fieldVal) && 'is-empty-field',
+              )}
+              key={pathKey}
+            >
+              <div className="weq-field-label">
+                <FieldIcon val={fieldVal} k={key} />
+                <span title={key}>{key}</span>
+              </div>
+              <div className="weq-field-value">
+                <ValueEditor
+                  key={pathKey}
+                  val={fieldVal}
+                  onChange={(newVal) => onChange({ ...record, [key]: newVal })}
+                  path={childPath}
+                  showEmpty={showEmpty}
+                  numericPaths={numericPaths}
+                  onValidityChange={onValidityChange}
+                />
+              </div>
             </div>
-            <div className="weq-field-value">
-              <ValueEditor
-                k={key}
-                val={value[key]}
-                onChange={(newVal) => onChange({ ...value, [key]: newVal })}
-                path={[...path, key]}
-              />
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     );
   }
@@ -249,24 +366,30 @@ function ObjectEditor({
   if (Array.isArray(value)) {
     return (
       <div className="weq-array-editor">
-        {value.map((v, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: 数组项按位置展示,无稳定 id
-          <div key={i} className="weq-array-item">
-            <div className="weq-array-index">
-              [<span className="weq-number weq-number-inherit">{i}</span>]
+        {value.map((v, i) => {
+          const childPath = [...path, String(i)];
+          const pathKey = childPath.join('.');
+          return (
+            <div key={pathKey} className="weq-array-item">
+              <div className="weq-array-index">
+                [<span className="weq-number weq-number-inherit">{i}</span>]
+              </div>
+              <ValueEditor
+                key={pathKey}
+                val={v}
+                onChange={(newVal) => {
+                  const next = [...value];
+                  next[i] = newVal;
+                  onChange(next);
+                }}
+                path={childPath}
+                showEmpty={showEmpty}
+                numericPaths={numericPaths}
+                onValidityChange={onValidityChange}
+              />
             </div>
-            <ValueEditor
-              k={String(i)}
-              val={v}
-              onChange={(newVal) => {
-                const next = [...value];
-                next[i] = newVal;
-                onChange(next);
-              }}
-              path={[...path, String(i)]}
-            />
-          </div>
-        ))}
+          );
+        })}
       </div>
     );
   }
@@ -274,73 +397,168 @@ function ObjectEditor({
   return <div className="weq-unsupported">Unsupported type: {typeof value}</div>;
 }
 
-function FieldIcon({ val, k }: { val: any; k: string }) {
-  if (k === 'kind') return <Box size={14} className="text-blue-500" />;
-  if (typeof val === 'string') return <Type size={14} className="opacity-50" />;
+function FieldIcon({ val, k }: { val: unknown; k: string }) {
+  if (k === 'kind') return <Box size={14} className="weq-field-icon-kind" />;
+  if (typeof val === 'string') return <Type size={14} className="weq-field-icon-muted" />;
   if (typeof val === 'number' || typeof val === 'bigint')
-    return <Hash size={14} className="opacity-50" />;
-  if (val && typeof val === 'object' && (val.type === 'Buffer' || Array.isArray(val.data)))
-    return <Binary size={14} className="text-orange-500" />;
-  return <Box size={14} className="opacity-30" />;
+    return <Hash size={14} className="weq-field-icon-muted" />;
+  if (isBufferObject(val)) return <Binary size={14} className="weq-field-icon-binary" />;
+  return <Box size={14} className="weq-field-icon-faint" />;
+}
+
+function HexFieldEditor({
+  val,
+  onChange,
+}: {
+  val: { type?: string; data: number[] };
+  onChange: (next: { type?: string; data: number[] }) => void;
+}) {
+  const formatted = formatHexBytes(val.data);
+  const [draft, setDraft] = useState(formatted);
+  const lastEmittedRef = useRef(formatted);
+
+  useEffect(() => {
+    if (formatted !== lastEmittedRef.current) {
+      setDraft(formatted);
+      lastEmittedRef.current = formatted;
+    }
+  }, [formatted]);
+
+  const parsed = useMemo(() => parseHexBytes(draft), [draft]);
+
+  const handleChange = (nextText: string) => {
+    setDraft(nextText);
+    const res = parseHexBytes(nextText);
+    lastEmittedRef.current = formatHexBytes(res.bytes);
+    onChange({ ...val, data: res.bytes });
+  };
+
+  const handleBlur = () => {
+    if (!parsed.oddNibble && !parsed.hasInvalidChars) {
+      const normalized = formatHexBytes(parsed.bytes);
+      setDraft(normalized);
+      lastEmittedRef.current = normalized;
+    }
+  };
+
+  return (
+    <div className="weq-field-stack">
+      <textarea
+        className={cn('weq-input-hex', parsed.oddNibble && 'is-warn')}
+        spellCheck={false}
+        value={draft}
+        onChange={(e) => handleChange(e.target.value)}
+        onBlur={handleBlur}
+      />
+      {parsed.oddNibble ? (
+        <span className="weq-editor-field-hint is-warn">
+          十六进制字符数为奇数，保存时将忽略末尾半字节。
+        </span>
+      ) : parsed.hasInvalidChars ? (
+        <span className="weq-editor-field-hint">包含非十六进制字符，解析时已自动忽略。</span>
+      ) : null}
+    </div>
+  );
+}
+
+function NumericFieldEditor({
+  val,
+  pathKey,
+  onChange,
+  onValidityChange,
+}: {
+  val: number | string;
+  pathKey: string;
+  onChange: (next: number | string) => void;
+  onValidityChange: (pathKey: string, valid: boolean) => void;
+}) {
+  const [draft, setDraft] = useState(() => String(val));
+  const [error, setError] = useState<string | null>(null);
+  const [largeIntHint, setLargeIntHint] = useState(false);
+
+  const onValidityChangeRef = useRef(onValidityChange);
+  onValidityChangeRef.current = onValidityChange;
+  useEffect(
+    () => () => {
+      onValidityChangeRef.current(pathKey, true);
+    },
+    [pathKey],
+  );
+
+  const handleChange = (nextText: string) => {
+    setDraft(nextText);
+    const parsed = parseNumericDraft(nextText);
+    if (!parsed.ok) {
+      setLargeIntHint(false);
+      setError(parsed.reason === 'empty' ? '请输入数字' : '请输入有效数字');
+      onValidityChangeRef.current(pathKey, false);
+      return;
+    }
+    setError(null);
+    setLargeIntHint(parsed.largeInt);
+    onValidityChangeRef.current(pathKey, true);
+    onChange(parsed.value);
+  };
+
+  return (
+    <div className="weq-field-stack">
+      <input
+        className={cn('weq-input-num', error && 'is-invalid')}
+        type="text"
+        inputMode="decimal"
+        spellCheck={false}
+        aria-invalid={Boolean(error)}
+        value={draft}
+        onChange={(e) => handleChange(e.target.value)}
+      />
+      {error ? (
+        <span className="weq-editor-field-hint is-error" role="alert">
+          {error}
+        </span>
+      ) : largeIntHint ? (
+        <span className="weq-editor-field-hint">超出安全整数范围，将按精确字符串保留。</span>
+      ) : null}
+    </div>
+  );
 }
 
 function ValueEditor({
-  k: _k,
   val,
   onChange,
   path,
+  showEmpty,
+  numericPaths,
+  onValidityChange,
 }: {
-  k: string;
-  val: any;
-  onChange: (v: any) => void;
+  val: unknown;
+  onChange: (v: unknown) => void;
   path: string[];
+  showEmpty: boolean;
+  numericPaths: ReadonlySet<string>;
+  onValidityChange: (pathKey: string, valid: boolean) => void;
 }) {
-  // Empty (null/undefined) fields still get an editable text box so a value
-  // can be filled in. Treated as a string; the schema-driven encoder coerces
-  // it to the field's real type on save.
+  const pathKey = path.join('.');
+
   if (val === null || val === undefined) {
     return (
       <input
-        className="weq-input-text"
+        className="weq-input-text weq-input-empty-editable"
         type="text"
         value=""
-        placeholder="(空)"
+        placeholder="(空，输入后写入)"
         onChange={(e) => onChange(e.target.value)}
       />
     );
   }
 
-  // Handle bytes (represented as { type: 'Buffer', data: number[] } or similar after IPC)
-  const isBytes =
-    val && typeof val === 'object' && val.type === 'Buffer' && Array.isArray(val.data);
-  const isHexLike = val && typeof val === 'object' && Array.isArray(val.data) && !val.type; // fallback
-
-  if (isBytes || isHexLike) {
-    const bytes = val.data as number[];
-    const hex = bytes.map((b) => b.toString(16).padStart(2, '0')).join(' ');
-
-    return (
-      <textarea
-        className="weq-input-hex"
-        defaultValue={hex}
-        onBlur={(e) => {
-          const raw = e.target.value.replace(/[^0-9a-fA-F]/g, '');
-          const out = [];
-          for (let i = 0; i < raw.length; i += 2) {
-            out.push(parseInt(raw.substring(i, i + 2), 16));
-          }
-          onChange({ ...val, data: out });
-        }}
-      />
-    );
+  if (isBufferObject(val)) {
+    return <HexFieldEditor key={pathKey} val={val} onChange={onChange} />;
   }
 
-  // Empty container (repeated/message field that decoded to [] or {}). There's
-  // no scalar to type into and a single box can't build a typed list, so show a
-  // muted placeholder box for visual consistency. Left as-is → encodes empty.
   if (typeof val === 'object') {
     const emptyArr = Array.isArray(val) && val.length === 0;
-    const emptyObj = !Array.isArray(val) && Object.keys(val).length === 0;
+    const emptyObj =
+      !Array.isArray(val) && Object.keys(val as Record<string, unknown>).length === 0;
     if (emptyArr || emptyObj) {
       return (
         <input
@@ -354,6 +572,18 @@ function ValueEditor({
     }
   }
 
+  if (typeof val === 'number' || (typeof val === 'string' && numericPaths.has(pathKey))) {
+    return (
+      <NumericFieldEditor
+        key={pathKey}
+        val={val}
+        pathKey={pathKey}
+        onChange={onChange}
+        onValidityChange={onValidityChange}
+      />
+    );
+  }
+
   if (typeof val === 'string') {
     return (
       <input
@@ -365,24 +595,26 @@ function ValueEditor({
     );
   }
 
-  if (typeof val === 'number') {
+  if (typeof val === 'boolean') {
     return (
-      <input
-        className="weq-input-num"
-        type="number"
-        value={val}
-        onChange={(e) => onChange(Number(e.target.value))}
-      />
+      <label className="weq-editor-bool">
+        <input type="checkbox" checked={val} onChange={(e) => onChange(e.target.checked)} />
+        <span>{String(val)}</span>
+      </label>
     );
   }
 
-  if (typeof val === 'boolean') {
-    return <input type="checkbox" checked={val} onChange={(e) => onChange(e.target.checked)} />;
-  }
-
-  // Nested object or array
   if (typeof val === 'object' && val !== null) {
-    return <ObjectEditor value={val} onChange={onChange} path={path} />;
+    return (
+      <ObjectEditor
+        value={val}
+        onChange={onChange}
+        path={path}
+        showEmpty={showEmpty}
+        numericPaths={numericPaths}
+        onValidityChange={onValidityChange}
+      />
+    );
   }
 
   return <span>{String(val)}</span>;

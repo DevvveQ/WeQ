@@ -10,6 +10,7 @@ import { createWebHost } from './host';
 import { attachWsHandler, createTrpcHandler } from './trpc_adapter';
 import { DevelopmentWebProxy } from './development';
 import type { ResolveGroupVideo } from './group_video';
+import type { CallMediaResolvers } from './call_audio';
 import { preparedStartupDocument } from './startup_assets';
 import type {
   RemoteAccountAccessResult,
@@ -37,6 +38,7 @@ export interface WebCoreConfig {
   version: string;
   router: AnyRouter;
   groupVideoSession?: ResolveGroupVideo;
+  callMedia?: CallMediaResolvers;
   developmentUrl?: string;
   renderer?: Pick<HostBridge, 'renderHtmlToPdf' | 'renderHtmlToSlidesPng' | 'renderHtmlToLongPng'>;
 }
@@ -85,6 +87,7 @@ export class WebApplication {
       trpc: createTrpcHandler(config.router, auth, host),
       hostBridge: host,
       development: this.development?.handle,
+      callMedia: config.callMedia,
     };
   }
 
@@ -128,6 +131,7 @@ export class WebApplication {
       this.host,
       this.development?.upgrade,
       this.config.groupVideoSession,
+      this.config.callMedia,
     );
   }
 

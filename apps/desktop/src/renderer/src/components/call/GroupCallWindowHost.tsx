@@ -7,10 +7,15 @@ import type { GroupCallWindowProps, GroupCallWindow } from './GroupCallWindow';
 
 const Content = lazyPanel<Parameters<typeof GroupCallWindow>[0]>(
   () => import('./GroupCallWindow').then((module) => ({ default: module.GroupCallWindow })),
-  ({ tool }) => (
+  ({ id, onClose, tool }) => (
     <CallWindowLoading
       popup={tool.popup}
       inline={tool.fallback}
+      onClose={() => {
+        void client.groupCall.leave.mutate({ id }).catch(() => {});
+        tool.close();
+        onClose();
+      }}
       title="群通话"
       width={1120}
       className="weq-group-call-inline"

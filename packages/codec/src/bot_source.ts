@@ -1,4 +1,4 @@
-import type { MessageBotType } from './client_cluster';
+import { systemDeviceFromAppIdKind, type MessageBotType } from './client_cluster';
 
 /**
  * 统一的、可解释的 QQ 机器人来源分类器。
@@ -740,7 +740,12 @@ function collectMessageEvidence(
   }
 
   if (!live3091 && !offlineExt && obs.offlineCluster !== 'bot' && obs.liveCluster !== 'bot') {
-    if (obs.fromAppId === 1016 || obs.sentFromWeq) return;
+    if (
+      obs.fromAppId === 1016 ||
+      obs.sentFromWeq ||
+      systemDeviceFromAppIdKind(obs.fromAppId) !== null
+    )
+      return;
     if (
       (obs.fromAppId === 1001 || obs.fromAppId === 1) &&
       (obs.hasVerifiedHumanBuild || isPositiveInt(obs.fromInstId))
@@ -1098,17 +1103,19 @@ export function groupBotDecision(input: GroupBotSignals): GroupBotDecision {
   if (messageType !== undefined) evidence.push('message');
   if (officialBotTitle) evidence.push('group');
   if (input.fromAppId === 3091) evidence.push('app');
-  if (isKnownBotUin(input.uin)) evidence.push('range');
+  const numberRule = matchBotUinRange(input.uin);
+  if (numberRule) evidence.push('range');
   if (input.identityConflict || messageType === 'conflict') return { conflict: true, evidence };
   if (!profile && !messageType && !officialBotTitle) return { conflict: false, evidence };
 
-  const isXiaoqUin = parseUinBigInt(input.uin) === 66600000n;
+  // 固定号只细分或否决已有强证据。宽号段不能推翻明确的消息或资料标记。
+  const fixedUin = numberRule?.kind === 'exact' ? numberRule.min : undefined;
   const { source, conflicts } = classifyBotAccount({
     profile:
-      profile || isXiaoqUin
+      profile || fixedUin
         ? {
             ...(profile ? { botMarkPresent: true, rawBotType: profileType } : {}),
-            ...(isXiaoqUin ? { uin: 66600000n } : {}),
+            uin: fixedUin,
           }
         : undefined,
     groupMembers: officialBotTitle
@@ -1175,9 +1182,10 @@ export function resolveGroupBotPresentation(
       : decision.source === 'ai-agent'
         ? BOT_SOURCE_META['ai-agent'].shortLabel
         : undefined;
+  // 同为类型 2 的小Q和 AI 智能体不能共用同一个消息组首。
   const cacheKey =
     isOfficialBotTitle || isBot
-      ? `${isOfficialBotTitle ? String(OFFICIAL_BOT_TITLE_DISPLAY) : 'bot'}:${input.profileType ?? ''}`
+      ? `${isOfficialBotTitle ? OFFICIAL_BOT_TITLE_DISPLAY : 'bot'}:${input.profileType ?? ''}:${decision.source ?? 'unknown-bot'}`
       : '';
   return {
     isOfficialBotTitle,

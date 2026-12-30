@@ -33,7 +33,9 @@ export function installTouchContextMenu(document: Document, selector?: string): 
       !event.isPrimary ||
       event.button !== 0 ||
       editable(event.target) ||
-      event.target.closest('[data-hover-delay="0"] button')
+      event.target.closest(
+        '[data-hover-delay="0"] button, [role="slider"], [data-no-touch-context-menu]',
+      )
     )
       return;
     const current = {

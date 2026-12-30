@@ -10,6 +10,7 @@
  */
 
 import { statSync } from 'node:fs';
+import { isPlaceholderForwardSender } from '@weq/codec';
 import { MessageAudit } from './message_audit';
 import { createExportWriter } from './stream_utils';
 import type { MsgService } from '../msg';
@@ -53,7 +54,13 @@ export async function runGroupExport(
       'group',
     )) {
       const exported = toExportedMessage(m, opts.useRecordedSenderName);
-      opts.collectSenders?.add(exported.senderUin);
+      if (
+        exported.senderUin &&
+        exported.senderUin !== '0' &&
+        !isPlaceholderForwardSender(exported.senderUid, exported.senderUin)
+      ) {
+        opts.collectSenders?.add(exported.senderUin);
+      }
       if (opts.collectFaces) collectFaceIds(exported.elements, opts.collectFaces);
       await expandForwards(msgs, 'group', exported);
       audit.observe(exported.elements);

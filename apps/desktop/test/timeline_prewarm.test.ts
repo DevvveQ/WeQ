@@ -1,5 +1,9 @@
 import { expect, it } from 'vitest';
-import { advanceTimelinePrewarm } from '../src/renderer/src/lib/timelinePrewarm';
+import {
+  advanceTimelinePrewarm,
+  estimateTimelinePrewarmBytes,
+} from '../src/renderer/src/lib/timelinePrewarm';
+import type { Message } from '../src/renderer/src/im-template/template/types';
 
 const keys = Array.from({ length: 28 }, (_, index) => String(index));
 const index = new Map(keys.map((key, position) => [key, position]));
@@ -68,4 +72,52 @@ it('反向时保留仍装得下的旧行，预算满后让位给新方向', () =
   expect(first).toEqual(['8', '7', '14']);
   const second = advanceTimelinePrewarm({ ...nearby, current: first })!;
   expect(second).toEqual(['8', '14', '15']);
+});
+
+it('短纯文本行的预热估算远低于卡片和图片行，预算可覆盖更多短消息', () => {
+  const base: Omit<Message, 'body' | 'qqElements'> = {
+    id: 'm1',
+    conversationId: 'c1',
+    senderId: 'u1',
+    createdAt: '2026-12-30T00:00:00.000Z',
+  };
+  const shortText = estimateTimelinePrewarmBytes({ ...base, body: '好的' }, 2);
+  const cardMsg = estimateTimelinePrewarmBytes(
+    { ...base, body: '[卡片]', qqElements: [{ type: 'ark', data: {} }] },
+    2,
+  );
+  const picMsg = estimateTimelinePrewarmBytes(
+    { ...base, body: '', qqElements: [{ type: 'pic', data: { imgWidth: 400, imgHeight: 300 } }] },
+    2,
+  );
+  expect(shortText).toBeLessThan(200 * 1024);
+  expect(cardMsg).toBeGreaterThan(shortText * 2);
+  expect(picMsg).toBeGreaterThan(cardMsg);
+});
+
+it('超大字节预算下预热总行数仍受上限约束，避免离屏挂载上千条 React 行', () => {
+  const bigKeys = Array.from({ length: 400 }, (_, i) => String(i));
+  const bigIndex = new Map(bigKeys.map((k, i) => [k, i]));
+  const bigGeometry = bigKeys.map((_, i) => ({ start: i * 50, end: (i + 1) * 50 }));
+  let current: string[] = [];
+  for (let step = 0; step < 80; step++) {
+    const next = advanceTimelinePrewarm({
+      keys: bigKeys,
+      index: bigIndex,
+      geometry: bigGeometry,
+      bytesAt: () => 64 * 1024,
+      visibleStart: 200,
+      visibleEnd: 208,
+      nearStart: 190,
+      nearEnd: 218,
+      direction: -1,
+      velocity: 1,
+      current,
+      budget: 512 * 1024 * 1024,
+    });
+    if (!next) break;
+    current = next;
+  }
+  expect(current.length).toBeGreaterThan(0);
+  expect(current.length).toBeLessThanOrEqual(160);
 });

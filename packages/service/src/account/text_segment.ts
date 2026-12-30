@@ -36,6 +36,13 @@ export function getJiebaDictDirs(): readonly (string | null)[] {
 }
 
 /**
+ * 登记结巴词典目录（仅记录路径，不在当前线程读盘或构建词典，供分析 Worker 按需加载）。
+ */
+export function setJiebaDictDirs(dirs: readonly (string | null)[]): void {
+  jiebaDirs = [...dirs];
+}
+
+/**
  * 异步加载结巴词典并安装到进程级分词器上。幂等：只认首次调用。
  *
  * `dirs` 按优先级排列（宿主传 `[QQ 词典目录, resources/jieba]`），逐个尝试；

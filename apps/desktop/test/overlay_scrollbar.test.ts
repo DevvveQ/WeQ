@@ -2,6 +2,7 @@ import { act, createElement as h, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OverlayScrollbar } from '../src/renderer/src/components/OverlayScrollbar';
+import { registerWindowedListSync } from '../src/renderer/src/components/WindowedList.shared';
 import { RenderDocumentContext } from '../src/renderer/src/lib/renderDocument';
 
 let nextFrameId = 1;
@@ -455,6 +456,185 @@ describe('OverlayScrollbar', () => {
       });
       flushPopupFrames();
       expect(host.querySelector('.weq-custom-scrollbar.is-dragging')).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('高回报率拖拽单帧多次 pointermove 合并为一次写入并同帧同步虚拟列表，同帧松手不丢终值', () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const syncCalls: number[] = [];
+
+    function Harness() {
+      const ref = useRef<HTMLDivElement | null>(null);
+      return h(
+        'div',
+        { className: 'pane', style: { position: 'relative' } },
+        h('div', { ref, className: 'scroll-target' }, h('div', { style: { height: 20000 } })),
+        h(OverlayScrollbar, {
+          scrollRef: ref,
+          className: 'weq-message-scrollbar',
+          refreshKey: 'coalesce',
+        }),
+      );
+    }
+
+    try {
+      act(() => root.render(h(Harness)));
+      const target = host.querySelector<HTMLElement>('.scroll-target')!;
+      let scrollTop = 0;
+      const writes: number[] = [];
+      Object.defineProperties(target, {
+        clientWidth: { configurable: true, value: 300 },
+        clientHeight: { configurable: true, value: 400 },
+        scrollHeight: { configurable: true, value: 20000 },
+        scrollTop: {
+          configurable: true,
+          get: () => scrollTop,
+          set: (value: number) => {
+            scrollTop = value;
+            writes.push(value);
+          },
+        },
+      });
+      vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 400));
+      const releaseSync = registerWindowedListSync(target, () => syncCalls.push(scrollTop));
+      try {
+        flushFrames();
+        const thumb = host.querySelector<HTMLElement>('.weq-custom-scrollbar-thumb')!;
+        act(() => {
+          thumb.dispatchEvent(
+            new PointerEvent('pointerdown', {
+              bubbles: true,
+              cancelable: true,
+              button: 0,
+              pointerId: 5,
+              clientY: 20,
+            }),
+          );
+        });
+        flushFrames();
+        writes.length = 0;
+        syncCalls.length = 0;
+
+        // 单帧内连续 3 次 pointermove，尚未到 rAF 前不应反复写 scrollTop。
+        act(() => {
+          window.dispatchEvent(
+            new PointerEvent('pointermove', { bubbles: true, pointerId: 5, clientY: 60 }),
+          );
+          window.dispatchEvent(
+            new PointerEvent('pointermove', { bubbles: true, pointerId: 5, clientY: 100 }),
+          );
+          window.dispatchEvent(
+            new PointerEvent('pointermove', { bubbles: true, pointerId: 5, clientY: 160 }),
+          );
+        });
+        expect(writes).toHaveLength(0);
+        expect(syncCalls).toHaveLength(0);
+
+        flushFrames();
+        expect(writes).toHaveLength(1);
+        expect(syncCalls).toEqual(writes);
+        const midTop = writes[0]!;
+        expect(midTop).toBeGreaterThan(0);
+
+        // 在下一帧 rAF 到达前先移动再松手，pointerup 必须立即提交最终位置。
+        act(() => {
+          window.dispatchEvent(
+            new PointerEvent('pointermove', { bubbles: true, pointerId: 5, clientY: 240 }),
+          );
+          window.dispatchEvent(
+            new PointerEvent('pointerup', { bubbles: true, pointerId: 5, clientY: 240 }),
+          );
+        });
+        expect(scrollTop).toBeGreaterThan(midTop);
+        expect(syncCalls.at(-1)).toBe(scrollTop);
+      } finally {
+        releaseSync();
+      }
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('1x DPR 亚像素取整导致 scrollTop 写入后未变化时，不误触 syncScrollOffset 锁死滚动状态', () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const syncCalls: number[] = [];
+
+    function Harness() {
+      const ref = useRef<HTMLDivElement | null>(null);
+      return h(
+        'div',
+        { className: 'pane', style: { position: 'relative' } },
+        h('div', { ref, className: 'scroll-target' }, h('div', { style: { height: 500 } })),
+        h(OverlayScrollbar, {
+          scrollRef: ref,
+          className: 'weq-message-scrollbar',
+          refreshKey: 'subpixel-round',
+        }),
+      );
+    }
+
+    try {
+      act(() => root.render(h(Harness)));
+      const target = host.querySelector<HTMLElement>('.scroll-target')!;
+      let scrollTop = 0;
+      Object.defineProperties(target, {
+        clientWidth: { configurable: true, value: 300 },
+        clientHeight: { configurable: true, value: 400 },
+        scrollHeight: { configurable: true, value: 500 },
+        scrollTop: {
+          configurable: true,
+          get: () => scrollTop,
+          set: (value: number) => {
+            // 模拟 1x 屏幕浏览器把亚像素滚动取整回原值（且不派发原生 scroll 事件）。
+            scrollTop = Math.floor(value);
+          },
+        },
+      });
+      vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 400));
+      const releaseSync = registerWindowedListSync(target, () => syncCalls.push(scrollTop));
+      try {
+        flushFrames();
+        const thumb = host.querySelector<HTMLElement>('.weq-custom-scrollbar-thumb')!;
+        act(() => {
+          thumb.dispatchEvent(
+            new PointerEvent('pointerdown', {
+              bubbles: true,
+              cancelable: true,
+              button: 0,
+              pointerId: 9,
+              clientY: 20,
+            }),
+          );
+        });
+        flushFrames();
+        syncCalls.length = 0;
+
+        // 极小拖拽产生亚像素目标值，被浏览器 floor 回 0，不应触发同帧 syncScrollOffset。
+        act(() => {
+          window.dispatchEvent(
+            new PointerEvent('pointermove', { bubbles: true, pointerId: 9, clientY: 20.1 }),
+          );
+        });
+        flushFrames();
+        expect(scrollTop).toBe(0);
+        expect(syncCalls).toHaveLength(0);
+
+        act(() => {
+          window.dispatchEvent(
+            new PointerEvent('pointerup', { bubbles: true, pointerId: 9, clientY: 20.1 }),
+          );
+        });
+      } finally {
+        releaseSync();
+      }
     } finally {
       act(() => root.unmount());
       host.remove();

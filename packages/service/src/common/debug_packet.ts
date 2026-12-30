@@ -15,6 +15,7 @@ export type DebugPacketBodyEncoding = 'auto' | 'hex' | 'base64';
 export type DebugPacketSignMode = 'auto' | 'sign' | 'unsigned';
 export type DebugPacketVmMode = 2 | 3;
 export type DebugPacketRuleSource = 'sign-rules' | 'unconfirmed' | 'unregistered';
+export type DebugPacketPolicySource = 'scan' | 'builtin';
 
 export interface ParsedOidbCommand {
   kind: 'oidb';
@@ -46,6 +47,16 @@ export interface DebugPacketSignInfo {
   overridden: boolean;
   ruleSource: DebugPacketRuleSource;
   ruleNote?: string;
+  /** 自动判定实际读取的策略来源；显式覆盖时仍报告来源供核对。 */
+  policySource?: DebugPacketPolicySource;
+  /** 命令是否已登记在旧兼容目录（`SIGN_RULES` / `SIGN_REGISTRATIONS`）。 */
+  registered?: boolean;
+  /** 命令是否命中当前完整快照（mode2/mode3 任一）。 */
+  matched?: boolean;
+  snapshotTarget?: string;
+  wrapperSha256?: string;
+  mode2Count?: number;
+  mode3Count?: number;
 }
 
 export interface DebugPacketSendResult {

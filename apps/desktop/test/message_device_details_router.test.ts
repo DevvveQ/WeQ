@@ -7,6 +7,7 @@ const rpc = vi.hoisted(() => ({
   source: vi.fn(),
   coverage: vi.fn(),
   local: vi.fn(),
+  hasFriendVerify: vi.fn(),
   record: { configId: 'test-a' } as { configId: string; static?: boolean; mobile?: boolean },
 }));
 vi.mock('../src/main/context/app_context', () => ({
@@ -16,7 +17,10 @@ vi.mock('../src/main/context/app_context', () => ({
     services: {
       accountConfig: { getRecord: () => rpc.record },
       deviceSources: { getForMessage: rpc.source, getCaptureCoverage: rpc.coverage },
-      msgs: { messageRecordDetails: rpc.local },
+      msgs: {
+        messageRecordDetails: rpc.local,
+        hasC2cFriendVerifyContext: rpc.hasFriendVerify,
+      },
     },
   }),
 }));
@@ -128,4 +132,88 @@ it('透传 40013 字段并区分本机库与静态/手机备份的 allowLocalSen
     allowLocalSendType: false,
     sendType: '1',
   });
+});
+
+it('私聊重加好友自定义验证消息（40005=1 且 40003>1）命中同 seq 验证灰条时撤回离线桌面推断', async () => {
+  rpc.local.mockResolvedValueOnce({
+    table: 'c2c_msg_table',
+    columns: {
+      40003: 51n,
+      40005: 1n,
+      40027: 77n,
+      40050: 1798628765n,
+      40011: 2,
+      40012: 1,
+      40013: 0,
+      40801: { data: '8af61308f0a11400b8a21400' },
+    },
+  });
+  rpc.hasFriendVerify.mockResolvedValueOnce(true);
+  const res = await read({ ...input, kind: 'c2c', conv: 'u_peer', msgSeq: '51' });
+  expect(rpc.hasFriendVerify).toHaveBeenCalledWith(77n, 51n);
+  expect(res.offline?.hint).toBeNull();
+  expect(res.offline?.diagnostic.status).toBe('ambiguous');
+});
+
+it('私聊借号通话记录与本地灰条不会串用同 seq 正文的实时设备来源', async () => {
+  rpc.local.mockResolvedValueOnce({
+    table: 'c2c_msg_table',
+    columns: {
+      40002: 333054844n,
+      40003: 1496n,
+      40005: 0n,
+      40011: 19,
+      40012: 8,
+      40013: 0,
+      40050: 1798634290n,
+    },
+  });
+  rpc.source.mockReturnValueOnce({
+    fromAppId: 1001,
+    liveCluster: 'desktop',
+    clientSeq: 32354,
+    sentFromWeq: true,
+    hostPlatform: 'macos',
+    capturedAt: 1798634283000,
+  });
+  const callRes = await read({
+    ...input,
+    kind: 'c2c',
+    conv: 'u_peer',
+    msgSeq: '1496',
+    msgId: '7725075454640194411',
+  });
+  expect(rpc.source).toHaveBeenCalledWith('c2c', 'u_peer', '1496', {
+    msgRandom: 333054844n,
+    clientSeq: 0n,
+    sendType: '0',
+    msgType: 19,
+  });
+  expect(callRes.live).toBeNull();
+  expect(callRes.sourceStatus).toBe('missing');
+
+  rpc.local.mockResolvedValueOnce({
+    table: 'group_msg_table',
+    columns: {
+      40002: 3312400296890903426n,
+      40003: 4984n,
+      40011: 5,
+      40012: 12,
+      40013: 3,
+      40050: 1798635000n,
+    },
+  });
+  rpc.source.mockReturnValueOnce({
+    fromAppId: 1001,
+    fromInstId: 537397776,
+    capturedAt: 1798634990000,
+  });
+  const tipRes = await read({
+    ...input,
+    kind: 'group',
+    conv: '975790306',
+    msgSeq: '4984',
+  });
+  expect(tipRes.live).toBeNull();
+  expect(tipRes.sourceStatus).toBe('missing');
 });

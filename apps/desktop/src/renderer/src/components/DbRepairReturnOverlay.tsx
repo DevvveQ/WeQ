@@ -57,8 +57,8 @@ export function DbRepairReturnOverlay({
         durationKind: warn ? 'failure' : 'success',
         title: '已回到启动页',
         detail: warn
-          ? '回到主页重新打开这个账号再试一次 —— 这次没能替换成功。'
-          : '回到主页重新打开这个账号，修复后的数据库就会生效（头像、消息都恢复正常）。',
+          ? '本次替换未成功，请重新打开该账号后重试。'
+          : '重新打开该账号后，修复后的数据库即会生效。',
       });
     } catch (e) {
       pushToast({

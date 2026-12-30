@@ -144,12 +144,12 @@ function backupGenerationOwner(client: string) {
 async function snapshotBackup(input: z.infer<typeof backupExportInput>, native: boolean) {
   const { backups } = ready();
   return 'selection' in input
-    ? backups.snapshotSelected(
+    ? backups.snapshotSelectedAsync(
         input.selection,
         input.client,
         await readBackupHostPreferences(input.selection.sections, native),
       )
-    : backups.snapshot(input, input.client);
+    : backups.snapshotAsync(input, input.client);
 }
 
 async function checkBackupPath(path: string, root: string | undefined) {
@@ -336,7 +336,7 @@ export const backupProcedures = {
     const ctx = ready();
     const path = await getHost().pickFile({ title: '选择 WeQ 备份', extensions: ['zip'] });
     return path
-      ? ctx.backups.inspect(
+      ? ctx.backups.inspectAsync(
           readWeqBackupFile(path, WEQ_BACKUP_LIMITS.maxArchiveBytes),
           basename(path),
         )
@@ -409,7 +409,7 @@ export const backupProcedures = {
         const bytes = await readFile(path);
         if (owner.key !== backupDownloadOwner(input.uploadClient))
           throw new Error('账号或数据源已切换。');
-        return backups.inspect(bytes, input.name ?? 'backup.zip');
+        return backups.inspectAsync(bytes, input.name ?? 'backup.zip');
       } finally {
         await staging.discard(owner, input.id, true);
       }
@@ -417,7 +417,7 @@ export const backupProcedures = {
   backupPrepare: procedure
     .input(choice.extend({ sourceId: z.string() }))
     .mutation(({ input: { sourceId, ...choice }, ctx }) =>
-      ready().backups.prepare(sourceId, {
+      ready().backups.prepareAsync(sourceId, {
         ...choice,
         ...(ctx.authorize ? { activateServices: false } : {}),
       }),

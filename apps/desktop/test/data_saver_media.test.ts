@@ -228,14 +228,37 @@ it('省流量下有小图地址但取图失败时返回失败，也不回退原�
 });
 it('预览自动获取原图仍受宿主的省流量状态与阈值约束', async () => {
   const url = 'weq-media://pic?token=token&v=original&intent=interactive&ds=1';
+  const mib = 1024 * 1024;
+  const halfMiB = 512 * 1024;
+  // 默认开启且上限 0.5 MiB：未知大小与超限均拦截，≤ 0.5 MiB 放行并透传 maxBytes
   expect((await handleMediaRequest(new Request(`${url}&autoOriginal=1`))).status).toBe(409);
+  expect(
+    (await handleMediaRequest(new Request(`${url}&autoOriginal=1&size=${halfMiB + 1}`))).status,
+  ).toBe(409);
+  expect(state.download).not.toHaveBeenCalled();
+
+  await handleMediaRequest(new Request(`${url}&autoOriginal=1&size=${halfMiB}`));
+  expect(state.download).toHaveBeenNthCalledWith(
+    1,
+    'token',
+    expect.objectContaining({ maxBytes: halfMiB, reportActivity: false }),
+  );
+  state.download.mockClear();
+
+  // 关闭省流量预览原图时一律拦截
+  updateTransferPolicy('always', UNKNOWN_NETWORK, {
+    dataSaverPreviewOriginal: false,
+    dataSaverPreviewOriginalMaxMiB: 1,
+  });
+  expect(
+    (await handleMediaRequest(new Request(`${url}&autoOriginal=1&size=${halfMiB}`))).status,
+  ).toBe(409);
   expect(state.download).not.toHaveBeenCalled();
 
   updateTransferPolicy('always', UNKNOWN_NETWORK, {
     dataSaverPreviewOriginal: true,
     dataSaverPreviewOriginalMaxMiB: 1,
   });
-  const mib = 1024 * 1024;
   // 未知大小或超限时在正上限下仍拦截
   expect((await handleMediaRequest(new Request(`${url}&autoOriginal=1`))).status).toBe(409);
   expect(

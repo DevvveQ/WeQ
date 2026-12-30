@@ -110,7 +110,10 @@ class SharedAnnouncementReceipts implements AnnouncementReceipts {
     const db = new DatabaseSync(join(directory, 'receipts.sqlite'));
     try {
       db.exec(`
-        PRAGMA busy_timeout = 500;
+        PRAGMA busy_timeout = 250;
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = NORMAL;
+        PRAGMA journal_size_limit = 1048576;
         CREATE TABLE IF NOT EXISTS receipt (
           id TEXT PRIMARY KEY, read INTEGER NOT NULL DEFAULT 0, reminded INTEGER NOT NULL DEFAULT 0
         );

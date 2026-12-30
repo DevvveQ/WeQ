@@ -4,8 +4,14 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { MessageMetaDisplayMode } from '@weq/service/client-preferences';
-import { MessageProvenance } from '../src/renderer/src/components/MessageProvenance';
 import {
+  MessageProvenance,
+  MessageSideSlot,
+} from '../src/renderer/src/components/MessageProvenance';
+import {
+  defaultMessageDeviceDirectory,
+  MessageDeviceDirectoryContext,
+  resolveMessageDeviceView,
   ShowMessageDateContext,
   ShowMessageDeviceContext,
   ShowMessageRoamingContext,
@@ -250,6 +256,64 @@ describe('消息元信息', () => {
       host.remove();
       reactEnv.IS_REACT_ACT_ENVIRONMENT = previousActEnv;
     }
+  });
+
+  it('当前会话发送成功占位提前衔接宿主设备图标，且不影响历史记录与失败占位', () => {
+    const directory = { ...defaultMessageDeviceDirectory, hostPlatform: 'macos' as const };
+    expect(
+      resolveMessageDeviceView({ optimistic: 'sent' }, directory, true).presentation,
+    ).toMatchObject({ iconKind: 'macos', matchKind: 'host-platform' });
+    expect(
+      resolveMessageDeviceView({ optimistic: 'sending' }, directory, true).presentation,
+    ).toBeNull();
+    expect(
+      resolveMessageDeviceView({ optimistic: 'failed' }, directory, true).presentation,
+    ).toBeNull();
+    expect(
+      resolveMessageDeviceView({ optimistic: 'sent', optimisticRejected: true }, directory, true)
+        .presentation,
+    ).toBeNull();
+    // 历史本地记录未记录宿主系统时仍回落本机 QQ，不借用当前运行电脑平台。
+    expect(
+      resolveMessageDeviceView({ localSent: true }, directory, true).presentation,
+    ).toMatchObject({ iconKind: 'desktop', matchKind: 'local-client' });
+    // 仅当前会话刚回读的 outgoingId 在缺少宿主字段时保持宿主图标一致。
+    expect(
+      resolveMessageDeviceView({ localSent: true, outgoingId: 'optimistic-msg-1' }, directory, true)
+        .presentation,
+    ).toMatchObject({ iconKind: 'macos', matchKind: 'host-platform' });
+
+    const renderSide = (device: MessageMetaDisplayMode, time: MessageMetaDisplayMode) =>
+      renderToStaticMarkup(
+        createElement(
+          MessageDeviceDirectoryContext.Provider,
+          { value: directory },
+          createElement(
+            ShowMessageDeviceContext.Provider,
+            { value: device },
+            createElement(
+              ShowMessageTimeContext.Provider,
+              { value: time },
+              createElement(MessageSideSlot, {
+                sendingState: { outgoingToHost: false },
+                animate: true,
+                message: { optimistic: 'sending', createdAt: '2026-10-16T17:02:03Z' },
+              }),
+            ),
+          ),
+        ),
+      );
+
+    // 仅开启设备来源常驻时，发送圈也直接落位在设备槽位内。
+    const deviceOnlyDoc = new DOMParser().parseFromString(renderSide('always', 'off'), 'text/html');
+    expect(
+      deviceOnlyDoc.querySelector(
+        '.weq-meta-always-group > .weq-message-device-slot .weq-message-sending',
+      ),
+    ).not.toBeNull();
+    // 元数据全关时退回侧边独立槽位，保持垂直居中。
+    const bareDoc = new DOMParser().parseFromString(renderSide('off', 'off'), 'text/html');
+    expect(bareDoc.querySelector('.weq-message-side > .weq-message-sending')).not.toBeNull();
   });
 
   it('seq 点击复制单行定位串，界面文案保持 seq <序号>', async () => {

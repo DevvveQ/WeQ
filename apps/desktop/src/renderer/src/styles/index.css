@@ -45,6 +45,12 @@ html {
   text-size-adjust: 100%;
 }
 
+/* 触控板重按入口内的非显式可拖拽图片与链接禁用原生拖拽，避免加力微移提前触发 pointercancel 打断重按。 */
+:is(img, a)[data-weq-force-click]:not([draggable='true']),
+[data-weq-force-click] :is(img, a):not([draggable='true']) {
+  -webkit-user-drag: none;
+}
+
 /* ──────────────────────────────────────────────────────────────────────
  * Design tokens. shadcn/ui-compatible variable names mapped to Tailwind v4's
  * theme via `@theme inline` so utilities like `bg-background` work directly.
@@ -2974,10 +2980,28 @@ html[data-theme='dark'] .weq-mface-detail-nav {
     );
   }
   .weq-stats-logo {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     width: 56px;
     height: 56px;
     flex-shrink: 0;
-    filter: drop-shadow(0 8px 16px rgba(0, 122, 204, 0.22));
+    border-radius: 15px;
+    border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 24%, transparent);
+    background: linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--weq-accent-effective) 16%, var(--weq-bg-surface)),
+      color-mix(in srgb, var(--weq-accent-effective) 6%, var(--weq-bg-surface))
+    );
+    color: var(--weq-accent-ink, var(--weq-accent-effective));
+    box-shadow:
+      0 8px 20px -14px color-mix(in srgb, var(--weq-accent-effective) 50%, transparent),
+      inset 0 1px 0 color-mix(in srgb, #ffffff 72%, transparent);
+  }
+  .weq-stats-logo > svg {
+    width: 76%;
+    height: 76%;
+    display: block;
   }
   .weq-stats-head-info {
     display: flex;
@@ -3260,6 +3284,9 @@ html[data-theme='dark'] .weq-mface-detail-nav {
 }
 
 .weq-message-calendar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   padding: 16px;
   color: var(--weq-fg-primary);
 }
@@ -3267,11 +3294,14 @@ html[data-theme='dark'] .weq-mface-detail-nav {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
+  gap: 8px;
 }
 .weq-message-calendar header > .weq-dialog-x {
   width: 32px;
   height: 32px;
+}
+.weq-message-calendar > .weq-set-btn {
+  align-self: flex-start;
 }
 
 .weq-calendar-grid button.has-messages {
@@ -3340,7 +3370,7 @@ html[data-theme='dark'] .weq-bignum-v.is-accent {
 .weq-toast-host {
   position: fixed;
   right: 0;
-  top: max(44px, env(safe-area-inset-top, 0px));
+  top: max(44px, var(--weq-safe-top, env(safe-area-inset-top, 0px)));
   display: flex;
   flex-direction: column;
   pointer-events: none;
@@ -3874,20 +3904,33 @@ html[data-theme='dark']:where(:not([data-component-style='yunli'])) .app-title-b
 }
 
 .app-title-bar-signature {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
   font-size: 12.5px;
   font-weight: 400;
   font-style: normal;
   font-family: var(--font-sans, inherit);
   color: var(--weq-fg-secondary, #5c7c99);
-  max-width: 280px;
-  padding-block: 11px;
   line-height: 18px;
+  text-align: start;
+  overflow: hidden;
+  white-space: nowrap;
+  letter-spacing: 0;
+  -webkit-app-region: no-drag;
+}
+
+.app-title-bar-signature-text {
+  display: block;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  letter-spacing: 0;
   opacity: 0.85;
-  -webkit-app-region: drag;
 }
 
 html[data-theme='dark'] .app-title-bar-nick {
@@ -7508,11 +7551,7 @@ html[data-theme='dark'] .weq-rail-account-signout:hover {
   height: 100%;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(
-    circle at center,
-    color-mix(in srgb, var(--weq-accent-effective) 3%, transparent) 0%,
-    transparent 70%
-  );
+  background: var(--chat-surface);
 }
 
 html[data-theme='dark'] .chat-empty {
@@ -7520,14 +7559,17 @@ html[data-theme='dark'] .chat-empty {
 }
 
 .chat-empty-logo {
-  width: 180px;
-  height: 180px;
-  font-size: 180px;
-  color: rgba(0, 0, 0, 0.055);
+  display: block;
+  flex-shrink: 0;
+  width: clamp(108px, 22vmin, 160px);
+  height: clamp(108px, 22vmin, 160px);
+  color: rgba(15, 23, 42, 0.09);
+  pointer-events: none;
+  user-select: none;
 }
 
 html[data-theme='dark'] .chat-empty-logo {
-  color: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.105);
 }
 
 .member-avatar-wrap {
@@ -8557,6 +8599,33 @@ html[data-theme='dark'] .weq-ark-map-name {
   color: #d8dde3;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
 }
+.weq-share-location-card {
+  cursor: default;
+}
+.weq-share-location-card.is-interactive {
+  cursor: pointer;
+}
+.weq-share-location-card.is-interactive:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--weq-accent-effective, #0099ff) 60%, transparent);
+  outline-offset: 2px;
+}
+.weq-share-location-desc {
+  color: var(--weq-fg-muted, #8c8c8c);
+  margin-bottom: 8px;
+}
+.weq-share-location-card.is-interactive .weq-ark-map-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--weq-accent-effective, #0099ff);
+  font-weight: 500;
+}
+.weq-share-location-card.is-live .weq-ark-map-name {
+  color: #1f9d5a;
+}
+html[data-theme='dark'] .weq-share-location-card.is-live .weq-ark-map-name {
+  color: #4cd98b;
+}
 
 /* ================= QQ 动态提示卡 (elementType=26, 独立视觉语言，不再套 weq-ark-*) ================= */
 
@@ -8828,7 +8897,44 @@ html[data-theme='dark'] .weq-flash-footer {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
   line-height: 1.4;
+}
+.weq-call-msg-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: inherit;
+  cursor: pointer;
+  border-radius: 6px;
+  transition: opacity 140ms ease;
+}
+.weq-call-msg-trigger:hover {
+  opacity: 0.82;
+}
+.weq-call-msg-trigger:hover .weq-call-msg-text {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.weq-call-msg-trigger:active {
+  opacity: 0.68;
+}
+.weq-call-msg-trigger:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.weq-call-msg-trigger:disabled {
+  cursor: progress;
+  opacity: 0.72;
 }
 .weq-call-msg-icon {
   flex-shrink: 0;
@@ -9162,7 +9268,7 @@ html[data-theme='dark'] .weq-call-msg-recording-play {
 
 /* 用了自定义皮肤封面时：祝福语不再压在封面正中，改落在封面底部的红包红带上
    （「開」金盘下沿之下）。皮肤封面中部的花样与配色千差万别，米黄字压上去常被
-   浅色背景吞掉看不清；通用封面（normal_bag / password_bag）仍保持原居中位。 */
+   浅色背景吞掉看不清；通用封面（redbag-default / redbag-password）仍保持原居中位。 */
 .weq-redbag-card--skin .weq-redbag-title {
   top: auto;
   bottom: 6%;
@@ -11612,7 +11718,7 @@ html[data-theme='dark'] .weq-persona-modal {
 }
 .weq-provider-modal-body {
   overflow-y: auto;
-  padding: 14px 18px 4px;
+  padding: 14px 18px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -14140,6 +14246,39 @@ html[data-theme='dark'] .weq-graytip-band {
   color: var(--weq-fg-muted, var(--weq-fg-secondary));
 }
 
+/* 已撤回戳一戳：原内容淡化保留上下文，后缀轻量提示；撤回中原地淡化零位移。 */
+.weq-graytip-poke-recalled-body {
+  opacity: 0.56;
+}
+.weq-graytip-poke-recalled-body img {
+  opacity: 0.78;
+  filter: saturate(0.55);
+}
+.weq-graytip-poke-recalled-tag {
+  margin-left: 2px;
+  color: var(--weq-fg-muted, var(--weq-fg-secondary));
+  opacity: 0.72;
+}
+.weq-system-message-row.is-recalling-poke .weq-graytip {
+  opacity: 0.56;
+  transition: opacity 150ms ease;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .weq-system-message-row.is-recalling-poke .weq-graytip {
+    animation: weq-poke-recalling-pulse 1.2s ease-in-out 400ms infinite;
+  }
+}
+@keyframes weq-poke-recalling-pulse {
+  0%,
+  100% {
+    opacity: 0.56;
+  }
+  50% {
+    opacity: 0.36;
+  }
+}
+
 /* 群通话灰条：图标与文字同行居中（发起人名字用 .weq-graytip-accent 着色）。 */
 .weq-group-call {
   display: flex;
@@ -14825,7 +14964,7 @@ html[data-theme='dark'] .essence-unknown {
 }
 
 .weq-search-more-total {
-  padding: 2px 18px 8px;
+  padding: 8px 18px 6px;
   font-size: 12px;
   color: var(--weq-fg-muted);
 }
@@ -14960,7 +15099,7 @@ html[data-theme='dark'] .essence-unknown {
   gap: 10px;
   width: 100%;
   content-visibility: auto;
-  contain-intrinsic-size: auto 72px;
+  contain-intrinsic-block-size: auto 72px;
   text-align: left;
   padding: 10px 12px;
   border: 0;

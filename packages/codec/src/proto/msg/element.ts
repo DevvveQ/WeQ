@@ -690,11 +690,14 @@ export const ElementWire = {
   // ---- GRAY_TIP (elementType=8) ----
   // subType=17: action interactions (poke, red packet, etc.)
 
-  /** Action target user info (subType=17). Nested: {1005: uid, 1006: nickname}. */
+  /** Action target user info (legacy tag 43210). Nested: {1005: uid, 1006: nickname}. */
   actionTarget: ProtoField(43210, () => ActionUserWire, { optional: true }),
 
-  /** Action initiator user info (subType=17). Nested: {1005: uid, 1006: nickname}. */
-  actionInitiator: ProtoField(48210, () => ActionUserWire, { optional: true }),
+  /**
+   * Action participants (subType=17 / 12, repeated). Nested: {1005: uid, 1006: nickname}.
+   * 实机双人戳一戳会连续写入两条 48210（[0]=发起者，[1]=被戳者）；单人动作（自戳/回应）仅写一条。
+   */
+  actionUsers: ProtoField(48210, () => ActionUserWire, { optional: true, repeat: true }),
 
   /** Action type ID (subType=17). Observed: 12 (poke), 16 (red packet). */
   actionId: ProtoField(48211, ScalarType.UINT32, { optional: true }),
@@ -711,8 +714,8 @@ export const ElementWire = {
   /** Business logic ID (subType=17). Observed: 1132. */
   businessId: ProtoField(48215, ScalarType.UINT32, { optional: true }),
 
-  /** This action's unique ID (subType=17). */
-  actionUniqueId: ProtoField(48216, ScalarType.UINT32, { optional: true }),
+  /** This action's unique ID (subType=17, uint64 tips_seq_id). */
+  actionUniqueId: ProtoField(48216, ScalarType.UINT64, { optional: true }),
 
   /** Additional attributes (subType=17). Repeated nested: {1005: key, 1006: value}. */
   actionAttributes: ProtoField(48217, () => ActionAttrWire, { repeat: true }),

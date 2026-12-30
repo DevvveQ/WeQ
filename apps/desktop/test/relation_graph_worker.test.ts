@@ -9,11 +9,14 @@ import {
 import { createGraphSimulation } from '../src/renderer/src/components/relationGraph/graphLayout';
 import {
   buildPeopleGraphInWorker,
+  createConversationGraphSimulationClient,
   createGraphSimulationClient,
   type GraphSimulationWorker,
 } from '../src/renderer/src/components/relationGraph/graphSimulationClient';
 import {
   GRAPH_POSITION_STRIDE,
+  type ConversationSimulationEdge,
+  type ConversationSimulationNode,
   type GraphSimulationCommand,
   type GraphSimulationEvent,
 } from '../src/renderer/src/components/relationGraph/graphSimulationProtocol';
@@ -540,4 +543,180 @@ describe('群交集 Worker 渲染桥接', () => {
       if (failure !== 'startup') expect(worker.terminate).toHaveBeenCalledOnce();
     },
   );
+});
+
+describe('小团体力图复用群交集物理 Worker', () => {
+  function conversationFixture(): {
+    nodes: ConversationSimulationNode[];
+    edges: ConversationSimulationEdge[];
+  } {
+    return {
+      nodes: ['u1', 'u2', 'u3'].map((id, i) => ({
+        id,
+        radius: 12 + i * 2,
+        x: 0,
+        y: 0,
+        vx: 0,
+        vy: 0,
+        fx: null,
+        fy: null,
+      })),
+      edges: [
+        { source: 'u1', target: 'u2', dist: 120, strength: 0.4 },
+        { source: 'u2', target: 'u3', dist: 180, strength: 0.2 },
+      ],
+    };
+  }
+
+  it('instantTicks 模式在 Worker 内一次性完成 300 步并返回 ended 帧，支持 set-center 重定位', () => {
+    const events: GraphSimulationEvent[] = [];
+    const runtime = createGraphSimulationRuntime((event, transfer) => {
+      events.push(structuredClone(event, { transfer }));
+    });
+    try {
+      const { nodes, edges } = conversationFixture();
+      runtime.receive({
+        type: 'init-conversation',
+        nodes,
+        edges,
+        previous: [],
+        centerX: 300,
+        centerY: 200,
+        instantTicks: 300,
+      });
+      expect(events).toHaveLength(1);
+      const settled = events.shift()!;
+      expect(settled).toMatchObject({ type: 'frame', ended: true });
+      if (settled.type !== 'frame') throw new Error('缺少坐标帧');
+      const coords = [...new Float64Array(settled.buffer)];
+      expect(coords).toHaveLength(nodes.length * GRAPH_POSITION_STRIDE);
+      const avgX = (coords[0]! + coords[4]! + coords[8]!) / 3;
+      const avgY = (coords[1]! + coords[5]! + coords[9]!) / 3;
+      expect(avgX).toBeCloseTo(300, 0);
+      expect(avgY).toBeCloseTo(200, 0);
+
+      runtime.receive({ type: 'recycle', buffer: settled.buffer });
+      runtime.receive({
+        type: 'set-center',
+        x: 500,
+        y: 350,
+        instantTicks: 300,
+        revision: 1,
+      });
+      const recentered = events.shift()!;
+      expect(recentered).toMatchObject({ type: 'frame', ended: true, revision: 1 });
+      if (recentered.type !== 'frame') throw new Error('缺少重定位帧');
+      const moved = [...new Float64Array(recentered.buffer)];
+      expect((moved[0]! + moved[4]! + moved[8]!) / 3).toBeCloseTo(500, 0);
+      expect((moved[1]! + moved[5]! + moved[9]!) / 3).toBeCloseTo(350, 0);
+    } finally {
+      runtime.stop();
+    }
+  });
+
+  it('客户端接收并回收缓冲、保护拖动节点不被旧帧覆盖且卸载时终止 Worker', () => {
+    const worker = new WorkerStub();
+    const graph = conversationFixture();
+    const onFrame = vi.fn();
+    const onError = vi.fn();
+    const client = createConversationGraphSimulationClient(graph, [], {
+      centerX: 400,
+      centerY: 260,
+      instantTicks: 300,
+      onFrame,
+      onError,
+      factory: () => worker,
+    });
+    expect(worker.commands[0]).toMatchObject({
+      type: 'init-conversation',
+      centerX: 400,
+      centerY: 260,
+      instantTicks: 300,
+    });
+
+    const first = Float64Array.from(
+      { length: graph.nodes.length * GRAPH_POSITION_STRIDE },
+      (_, i) => i + 10,
+    );
+    worker.emit({ type: 'frame', buffer: first.buffer, revision: 0, ended: true });
+    expect(first.byteLength).toBe(0);
+    expect(onFrame).toHaveBeenCalledWith(true);
+    expect(graph.nodes[0]).toMatchObject({ x: 10, y: 11, vx: 12, vy: 13 });
+    expect(worker.commands.at(-1)?.type).toBe('recycle');
+
+    client.pin('u1', 222, 333);
+    expect(graph.nodes[0]).toMatchObject({ x: 222, y: 333, fx: 222, fy: 333 });
+    worker.emit({
+      type: 'frame',
+      buffer: new Float64Array(graph.nodes.length * GRAPH_POSITION_STRIDE).fill(99).buffer,
+      revision: 0,
+      ended: false,
+    });
+    expect(graph.nodes[0]!.x).toBe(222);
+    expect(graph.nodes[1]!.x).toBe(99);
+
+    client.release('u1');
+    client.setCenter(600, 400, { alpha: 0.3 });
+    expect(worker.commands.at(-1)).toMatchObject({
+      type: 'set-center',
+      x: 600,
+      y: 400,
+      alpha: 0.3,
+    });
+
+    client.stop();
+    expect(worker.terminate).toHaveBeenCalledOnce();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('instant 模式下回收前触发 setCenter 时，旧版本帧回传 ended=false，重定位帧才回传 ended=true', () => {
+    const events: GraphSimulationEvent[] = [];
+    const runtime = createGraphSimulationRuntime((event, transfer) => {
+      events.push(structuredClone(event, { transfer }));
+    });
+    const worker = new WorkerStub();
+    const graph = conversationFixture();
+    const onFrame = vi.fn();
+    const onError = vi.fn();
+    const client = createConversationGraphSimulationClient(graph, [], {
+      centerX: 400,
+      centerY: 260,
+      instantTicks: 300,
+      onFrame,
+      onError,
+      factory: () => worker,
+    });
+    try {
+      // 1. Worker 完成初始布局（revision=0），此时尚未 recycle
+      runtime.receive(worker.commands[0]!);
+      const staleFrame = events.shift()!;
+      expect(staleFrame).toMatchObject({ type: 'frame', revision: 0, ended: true });
+
+      // 2. 渲染端在收到旧帧前测量到真实尺寸并下发 setCenter（revision=1）
+      client.setCenter(520, 340, { instantTicks: 300 });
+      runtime.receive(worker.commands[1]!);
+      expect(events).toHaveLength(0); // 缓冲尚未回收，Worker 保留最新状态
+
+      // 3. 客户端收到 revision=0 旧帧：ended 必须为 false（不提前解除导出门禁），并回收缓冲
+      worker.emit(staleFrame);
+      expect(onFrame).toHaveBeenLastCalledWith(false);
+      const recycleCmd = worker.commands.at(-1)!;
+      expect(recycleCmd.type).toBe('recycle');
+
+      // 4. Worker 收到回收缓冲后立即发出 revision=1 的重定位帧：此时 ended 才为 true
+      runtime.receive(recycleCmd);
+      const recenteredFrame = events.shift()!;
+      expect(recenteredFrame).toMatchObject({ type: 'frame', revision: 1, ended: true });
+      worker.emit(recenteredFrame);
+      expect(onFrame).toHaveBeenLastCalledWith(true);
+      const avgX = (graph.nodes[0]!.x + graph.nodes[1]!.x + graph.nodes[2]!.x) / 3;
+      const avgY = (graph.nodes[0]!.y + graph.nodes[1]!.y + graph.nodes[2]!.y) / 3;
+      expect(avgX).toBeCloseTo(520, 0);
+      expect(avgY).toBeCloseTo(340, 0);
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      client.stop();
+      runtime.stop();
+    }
+  });
 });

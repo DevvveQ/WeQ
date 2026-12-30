@@ -6,7 +6,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import {
   candidateTencentFilesRoots,
   findJiebaDictDir,
@@ -14,6 +14,13 @@ import {
   readUserDataInfo,
   tencentFilesRootFromUserDataInfo,
 } from '../src/win32/paths';
+import {
+  findQqExeAsync,
+  findQqInstallRootAsync,
+  parseUninstallString,
+  readUninstallStringAsync,
+  resetQqRegistryCache,
+} from '../src/win32/registry';
 
 const tmpRoots: string[] = [];
 
@@ -169,5 +176,54 @@ describe('normalizeQqDataRoot (picked data directory)', () => {
     const account = join(root, 'nt_qq_0123456789abcdef');
     mkdirSync(join(account, 'nt_db'), { recursive: true });
     expect(normalizeQqDataRoot(account)).toBe(root);
+  });
+});
+
+describe('win32 registry async probe & memoized cache', () => {
+  it('parses quoted and unquoted UninstallString values', () => {
+    expect(
+      parseUninstallString(
+        '\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\QQ\r\n' +
+          '    UninstallString    REG_SZ    "C:\\Program Files\\Tencent\\QQNT\\Uninstall.exe"\r\n',
+      ),
+    ).toBe('C:\\Program Files\\Tencent\\QQNT\\Uninstall.exe');
+    expect(
+      parseUninstallString('    UninstallString    REG_EXPAND_SZ    D:\\QQ\\Uninstall.exe'),
+    ).toBe('D:\\QQ\\Uninstall.exe');
+    expect(
+      parseUninstallString('ERROR: The system was unable to find the specified registry key'),
+    ).toBeNull();
+  });
+
+  it('runs async reg probe and memoizes within TTL', async () => {
+    resetQqRegistryCache();
+    let clock = 2_000_000;
+    const fakeRoot = tmpRoot();
+    const fakeUninstall = join(fakeRoot, 'Uninstall.exe');
+    const fakeExe = join(fakeRoot, 'QQ.exe');
+    writeFileSync(fakeExe, '');
+
+    const execFile = vi.fn(async () => ({
+      stdout: `    UninstallString    REG_SZ    "${fakeUninstall}"\r\n`,
+    }));
+
+    expect(await readUninstallStringAsync({ execFile, now: () => clock })).toBe(fakeUninstall);
+    expect(execFile).toHaveBeenCalledTimes(1);
+
+    clock += 60_000;
+    expect(await findQqInstallRootAsync({ execFile, now: () => clock })).toBe(fakeRoot);
+    expect(await findQqExeAsync({ execFile, now: () => clock })).toBe(fakeExe);
+    // Still only 1 subprocess call thanks to TTL cache.
+    expect(execFile).toHaveBeenCalledTimes(1);
+
+    // Failures cache null for short TTL without throwing.
+    resetQqRegistryCache();
+    const failExec = vi.fn(async () => {
+      throw new Error('reg missing');
+    });
+    expect(await findQqExeAsync({ execFile: failExec, now: () => clock })).toBeNull();
+    expect(await findQqExeAsync({ execFile: failExec, now: () => clock + 5_000 })).toBeNull();
+    expect(failExec).toHaveBeenCalledTimes(1);
+    resetQqRegistryCache();
   });
 });

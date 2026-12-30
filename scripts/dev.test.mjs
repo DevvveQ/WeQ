@@ -723,7 +723,15 @@ test('启动日志与应用共用行头，分块中文、CR 进度和长行均�
   const now = Date.parse('2026-11-12T16:05:06Z');
   assert.equal(
     formatConsoleHeader('info', 'test', 'startup', { now, color: false }),
-    '00:05:06 INFO  startup  test',
+    '00:05:06 INFO  startup          test',
+  );
+  assert.equal(
+    formatConsoleHeader('info', '运行环境就绪', 'startup', {
+      now,
+      color: false,
+      fields: [['耗时', '120ms']],
+    }),
+    '00:05:06 INFO  startup          运行环境就绪  耗时 120ms',
   );
   const lines = [];
   const output = commandOutput((...row) => lines.push(row), 'native');
@@ -847,6 +855,40 @@ test('默认收起 Cargo 过程和命令回显，保留诊断续行；debug 保�
   unknown.write(Buffer.from('Running network check\nDownloading helper\n'));
   unknown.end();
   assert.equal(other.length, 2);
+
+  const depLines = [];
+  const depOut = commandOutput((...row) => depLines.push(row), 'dependencies', { env: {} });
+  depOut.write(
+    Buffer.from(
+      'Scope: all 8 workspace projects\n✓ Lockfile passes supply-chain policies\n· Lockfile is up to date, resolution step is skipped\nDone in 121ms using pnpm v12.31.0\nDone in 1m 2.3s using pnpm v12.31.0\n',
+    ),
+  );
+  depOut.end();
+  assert.equal(depLines.length, 0);
+
+  const depDebug = [];
+  const depDebugOut = commandOutput((...row) => depDebug.push(row), 'dependencies', {
+    env: { WEQ_LOG_LEVEL: 'debug' },
+  });
+  depDebugOut.write(Buffer.from('Done in 121ms using pnpm v12.31.0\n'));
+  depDebugOut.end();
+  assert.equal(depDebug.length, 1);
+
+  const buildLines = [];
+  const buildOut = commandOutput((...row) => buildLines.push(row), 'build', { env: {} });
+  buildOut.write(
+    Buffer.from(
+      '$ node scripts/build-weqbot-daemon.mjs\n[weqbot-daemon] 3.1 MB → resources/weqbot/weqbot-daemon.mjs\n[weqbot-daemon] 3.1 MB → C:\\work dir\\resources\\weqbot\\weqbot-daemon.mjs\n',
+    ),
+  );
+  buildOut.end();
+  assert.equal(buildLines.length, 0);
+
+  const buildFailed = [];
+  const buildFailedOut = commandOutput((...row) => buildFailed.push(row), 'build', { env: {} });
+  buildFailedOut.write(Buffer.from('$ node scripts/build-weqbot-daemon.mjs\n'));
+  buildFailedOut.end({ failed: true });
+  assert(buildFailed.some(([text]) => text.includes('build-weqbot-daemon.mjs')));
 });
 
 test('失败时只展开有界的工具尾部，成功不展开，未知输出仍直接保留', () => {

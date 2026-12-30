@@ -26,7 +26,7 @@ if (process.type === 'renderer') {
       owner = new BrowserWindow({
         width: 400,
         height: 300,
-        webPreferences: { preload: __filename, contextIsolation: true, sandbox: true },
+        webPreferences: { preload: __filename, contextIsolation: true, sandbox: false },
       });
       ipcMain.on('tool-window:focus', (event, name) => registry.focus(event.sender.id, name));
       owner.webContents.setWindowOpenHandler(({ url, frameName }) => {
@@ -40,7 +40,7 @@ if (process.type === 'renderer') {
         children.set(details.frameName, child);
       });
       await owner.loadURL('data:text/html,<body>Tool window focus test</body>');
-      for (const name of ['weq-compose', 'weq-db-repair']) {
+      for (const name of ['weq-image-preview', 'weq-compose', 'weq-db-repair']) {
         await owner.webContents.executeJavaScript(`
           window[${JSON.stringify(name)}] = window.open('about:blank', ${JSON.stringify(name)});
           window[${JSON.stringify(name)}].document.body.textContent = 'preserved';
@@ -70,7 +70,7 @@ if (process.type === 'renderer') {
         );
         console.log(`PASS: ${name}: restored, revealed, focused; document preserved`);
       }
-      assert.equal(children.size, 2);
+      assert.equal(children.size, 3);
     } catch (error) {
       console.error(error);
       process.exitCode = 1;

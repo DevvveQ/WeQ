@@ -53,7 +53,7 @@ import { usePageDataCache, usePageState } from '../components/PageSnapshots.shar
 import { isRecentPageRead } from '../lib/pageDataCache';
 import { PageScrollSnapshot } from '../components/PageScrollSnapshot';
 import { TabActivity } from '../components/RetainedTabs';
-import { useTabActive } from '../components/RetainedTabs.shared';
+import { useTabActive, useTabKeepMounted } from '../components/RetainedTabs.shared';
 import { pageValue } from '../lib/pageSnapshots';
 import {
   QzoneName,
@@ -75,6 +75,7 @@ import { QzoneTime } from '../components/QzoneTime';
 import { QzoneWriteActions, type QzoneLikeChange } from '../components/qq-actions/MediaActions';
 import { withQQAccountScope } from '../components/qq-actions/shared.shared';
 import { pushMobileBack, useMobileBack } from '../hooks/useMobileNavigation';
+import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import { useTabPanelMotion } from '../hooks/useTabPanelMotion';
 import { QzoneEmoji, QzoneInlineText } from '../components/QzoneEmoji';
 import { APP_NAVIGATION } from '../lib/appNavigation';
@@ -217,6 +218,10 @@ const TIMELINE_REENTRY_REFRESH_MS = 5 * 60_000;
 /** 长列表切换栏目时保留已读卡片和图片；其它子页仍按需挂载。 */
 function QzonePage({
   active,
+  underlay = false,
+  overlay = false,
+  overlayRef,
+  layeredContent = false,
   refreshKey,
   resetScrollKey,
   pauseReadsDuringNavigation = true,
@@ -225,6 +230,10 @@ function QzonePage({
   children,
 }: {
   active: boolean;
+  underlay?: boolean;
+  overlay?: boolean;
+  overlayRef?: RefObject<HTMLDivElement | null>;
+  layeredContent?: boolean;
   refreshKey: number;
   resetScrollKey?: string;
   pauseReadsDuringNavigation?: boolean;
@@ -300,12 +309,21 @@ function QzonePage({
     () => ({ active: activity.enabled, refresh }),
     [activity.enabled, refresh],
   );
+  const setScrollNode = useCallback(
+    (node: HTMLDivElement | null) => {
+      scroll.current = node;
+      if (overlayRef) overlayRef.current = node;
+    },
+    [overlayRef],
+  );
   return (
     <div
-      className="weq-qzn-scroll"
+      className={`weq-qzn-scroll${overlay ? ' is-mobile-overlay' : ''}${layeredContent ? ' is-layered-content' : ''}`}
       data-weq-windowed-list={retainTimeline ? '' : undefined}
-      hidden={!active}
-      ref={scroll}
+      hidden={!active && !underlay}
+      inert={underlay ? true : undefined}
+      aria-hidden={underlay ? true : undefined}
+      ref={setScrollNode}
       onScroll={(event) => {
         if (active) position.current = event.currentTarget.scrollTop;
       }}
@@ -315,7 +333,7 @@ function QzonePage({
       >
         <QzoneRefreshScrollContext.Provider value={scrollVirtualRows}>
           <QzonePageContext.Provider value={context}>
-            {active || (retainTimeline && entry.visited) ? children : null}
+            {active || underlay || (retainTimeline && entry.visited) ? children : null}
           </QzonePageContext.Provider>
         </QzoneRefreshScrollContext.Provider>
       </QzoneRefreshContext.Provider>
@@ -342,6 +360,8 @@ export const QzoneWorkspace = memo(function QzoneWorkspace({
   onSpaceChange?: (uin: string) => void;
 }) {
   const parentActive = useTabActive();
+  const parentKeepMounted = useTabKeepMounted();
+  const visible = active && (parentActive || parentKeepMounted);
   const [loaded, setLoaded] = useState(readEnabled);
   if (readEnabled && !loaded) setLoaded(true);
   const settings = trpc.bootstrap.getSettings.useQuery(undefined, {
@@ -356,12 +376,13 @@ export const QzoneWorkspace = memo(function QzoneWorkspace({
       </TabActivity>
     );
   // 暂停数据读取不能撤销返回手势，否则退栈动画会再次暂停读取。
-  return active && parentActive && (loaded || readEnabled) ? (
+  return visible && (loaded || readEnabled) ? (
     <QzoneReadsEnabled.Provider value={readEnabled}>
       <PageSnapshotScope name="qzone">
         <PageScrollSnapshot style={{ height: '100%', minHeight: 0 }}>
           <QzoneView
-            active={active}
+            active={active && parentActive}
+            underlay={active && !parentActive && parentKeepMounted}
             selfUin={selfUin}
             nickname={nickname}
             localProfiles={localProfiles}
@@ -475,6 +496,7 @@ export function QzoneView({
   nickname,
   localProfiles,
   active = true,
+  underlay = false,
   loadingPreview = false,
   spaceRequest,
   onSpaceChange,
@@ -485,6 +507,7 @@ export function QzoneView({
   nickname: string;
   localProfiles?: ReadonlyMap<string, QzoneLocalProfile>;
   active?: boolean;
+  underlay?: boolean;
   loadingPreview?: boolean;
   spaceRequest?: QzoneSpaceRequest | null;
   /** 当前正在看谁的空间（自己或好友的 QQ 号），供浮动工具按当前位置导出。 */
@@ -979,6 +1002,7 @@ export function QzoneView({
         {visited.includes('feeds') || tab === 'feeds' ? (
           <QzonePage
             active={active && tab === 'feeds'}
+            underlay={underlay && tab === 'feeds'}
             refreshKey={refreshes.feeds ?? 0}
             retainTimeline
           >
@@ -986,18 +1010,27 @@ export function QzoneView({
           </QzonePage>
         ) : null}
         {visited.includes('related') || tab === 'related' ? (
-          <QzonePage active={active && tab === 'related'} refreshKey={refreshes.related ?? 0}>
+          <QzonePage
+            active={active && tab === 'related'}
+            underlay={underlay && tab === 'related'}
+            refreshKey={refreshes.related ?? 0}
+          >
             <FeedTimeline selfUin={selfUin} kind="related" onSpace={openSpace} />
           </QzonePage>
         ) : null}
         {visited.includes('public') || tab === 'public' ? (
-          <QzonePage active={active && tab === 'public'} refreshKey={refreshes.public ?? 0}>
+          <QzonePage
+            active={active && tab === 'public'}
+            underlay={underlay && tab === 'public'}
+            refreshKey={refreshes.public ?? 0}
+          >
             <QzonePublicPane selfUin={selfUin} onSpace={openSpace} />
           </QzonePage>
         ) : null}
         {visited.includes('posts') || tab === 'posts' ? (
           <SpaceContent
             active={active && tab === 'posts'}
+            underlay={underlay && tab === 'posts'}
             refreshKey={refreshes.posts ?? 0}
             selfUin={selfUin}
             hostUin={selfUin}
@@ -1013,6 +1046,7 @@ export function QzoneView({
           <SpaceContent
             key={uin}
             active={active && tab === 'space' && hostUin === uin}
+            underlay={underlay && tab === 'space' && hostUin === uin}
             refreshKey={refreshes[`space:${uin}`] ?? 0}
             selfUin={selfUin}
             hostUin={uin}
@@ -1034,6 +1068,7 @@ export function QzoneView({
             <QzonePage
               key={uin}
               active={active && tab === 'person-posts' && hostUin === uin}
+              underlay={underlay && tab === 'person-posts' && hostUin === uin}
               refreshKey={0}
             >
               <div className="weq-qzn-timeline">
@@ -1151,6 +1186,7 @@ type SpacePane = z.infer<typeof spacePaneSchema>;
 /** Each owner uses the same panes; retain data and scroll independently. */
 function SpaceContent({
   active,
+  underlay = false,
   refreshKey,
   selfUin,
   hostUin,
@@ -1162,6 +1198,7 @@ function SpaceContent({
   onOwnerNickname,
 }: {
   active: boolean;
+  underlay?: boolean;
   refreshKey: number;
   selfUin: string;
   hostUin: string;
@@ -1217,9 +1254,16 @@ function SpaceContent({
       setRefreshes((current) => ({ ...current, posts: (current.posts ?? 0) + 1 }));
     }
   }, [publication, setPane]);
+  const singleColumn = useMobileWebLayout();
+  const albumsLayerRef = useRef<HTMLDivElement>(null);
   const closeAlbums = () => setPane(isSingleColumnLayout() ? albumOrigin : 'posts');
-  useMobileBack(active && pane === 'albums', closeAlbums, 40, () =>
-    document.querySelector<HTMLElement>('.weq-qzn-owner-space:not([hidden])'),
+  useMobileBack(
+    active && pane === 'albums',
+    closeAlbums,
+    40,
+    () =>
+      (singleColumn ? albumsLayerRef.current : null) ??
+      document.querySelector<HTMLElement>('.weq-qzn-owner-space:not([hidden])'),
   );
   const [visitedAlbums, setVisitedAlbums] = useState(pane === 'albums');
   const navigationRef = useRef<HTMLElement>(null);
@@ -1331,7 +1375,7 @@ function SpaceContent({
     }));
   }, [refreshKey, pane]);
   const content = (
-    <div className="weq-qzn-owner-space" hidden={!active}>
+    <div className="weq-qzn-owner-space" hidden={!active && !underlay}>
       <nav className="weq-qzn-owner-navigation" aria-label="空间内容" ref={navigationRef}>
         <button
           type="button"
@@ -1385,71 +1429,103 @@ function SpaceContent({
           </div>
         ) : null}
       </nav>
-      <QzonePage active={active && pane === 'home'} refreshKey={refreshes.home ?? 0}>
-        <QzoneSpaceHome
-          key={`${selfUin}:${hostUin}:${refreshes.home}`}
-          selfUin={selfUin}
-          hostUin={hostUin}
-          onSpace={onSpace}
-          PostCard={HomePost}
-          blogIndex={blogIndex}
-          shareIndex={shareIndex}
-          nickname={nickname}
-          onOwnerNickname={onOwnerNickname}
-          onOpenPane={openHomeDestination}
-          deletedPosts={deletedPosts}
-          onPostAlbums={setPostAlbums}
-          onDeleted={onDeleted}
-        />
-      </QzonePage>
-      <QzonePage
-        active={active && pane === 'posts'}
-        refreshKey={refreshes.posts ?? 0}
-        resetScrollKey={publication?.tid}
-        retainTimeline
-      >
-        <div className="weq-qzn-timeline">
-          <Posts
+      <div className="weq-qzn-space-stage">
+        <QzonePage
+          active={active && pane === 'home'}
+          underlay={
+            (underlay && pane === 'home') ||
+            (singleColumn && (active || underlay) && pane === 'albums' && albumOrigin === 'home')
+          }
+          refreshKey={refreshes.home ?? 0}
+        >
+          <QzoneSpaceHome
+            key={`${selfUin}:${hostUin}:${refreshes.home}`}
             selfUin={selfUin}
             hostUin={hostUin}
-            nickname={nickname}
             onSpace={onSpace}
+            PostCard={HomePost}
+            blogIndex={blogIndex}
+            shareIndex={shareIndex}
+            nickname={nickname}
             onOwnerNickname={onOwnerNickname}
-            publishedPost={publication?.post}
+            onOpenPane={openHomeDestination}
             deletedPosts={deletedPosts}
+            onPostAlbums={setPostAlbums}
             onDeleted={onDeleted}
           />
-        </div>
-      </QzonePage>
-      <QzonePage active={active && pane === 'blogs'} refreshKey={refreshes.blogs ?? 0}>
-        <QzoneBlogs key={hostUin} index={blogIndex} nickname={nickname} onSpace={onSpace} />
-      </QzonePage>
-      {(Object.keys(moreSpacePanes) as QzoneMorePane[]).map((key) => (
-        <QzonePage key={key} active={active && pane === key} refreshKey={refreshes[key] ?? 0}>
-          <QzoneMore
-            pane={key}
-            shareIndex={shareIndex}
-            selfUin={selfUin}
-            hostUin={hostUin}
-            nickname={nickname}
-            onSpace={onSpace}
-          />
         </QzonePage>
-      ))}
-      {visitedAlbums ? (
         <QzonePage
-          active={active && pane === 'albums'}
-          refreshKey={refreshes.albums ?? 0}
-          pauseReadsDuringNavigation={false}
+          active={active && pane === 'posts'}
+          underlay={
+            (underlay && pane === 'posts') ||
+            (singleColumn && (active || underlay) && pane === 'albums' && albumOrigin === 'posts')
+          }
+          refreshKey={refreshes.posts ?? 0}
+          resetScrollKey={publication?.tid}
+          retainTimeline
         >
-          <QzoneAlbums
-            selfUin={selfUin}
-            hostUin={hostUin}
-            albumRequest={albumRequest}
-            onClose={closeAlbums}
-          />
+          <div className="weq-qzn-timeline">
+            <Posts
+              selfUin={selfUin}
+              hostUin={hostUin}
+              nickname={nickname}
+              onSpace={onSpace}
+              onOwnerNickname={onOwnerNickname}
+              publishedPost={publication?.post}
+              deletedPosts={deletedPosts}
+              onDeleted={onDeleted}
+            />
+          </div>
         </QzonePage>
-      ) : null}
+        <QzonePage
+          active={active && pane === 'blogs'}
+          underlay={
+            (underlay && pane === 'blogs') ||
+            (singleColumn && (active || underlay) && pane === 'albums' && albumOrigin === 'blogs')
+          }
+          refreshKey={refreshes.blogs ?? 0}
+        >
+          <QzoneBlogs key={hostUin} index={blogIndex} nickname={nickname} onSpace={onSpace} />
+        </QzonePage>
+        {(Object.keys(moreSpacePanes) as QzoneMorePane[]).map((key) => (
+          <QzonePage
+            key={key}
+            active={active && pane === key}
+            underlay={
+              (underlay && pane === key) ||
+              (singleColumn && (active || underlay) && pane === 'albums' && albumOrigin === key)
+            }
+            refreshKey={refreshes[key] ?? 0}
+          >
+            <QzoneMore
+              pane={key}
+              shareIndex={shareIndex}
+              selfUin={selfUin}
+              hostUin={hostUin}
+              nickname={nickname}
+              onSpace={onSpace}
+            />
+          </QzonePage>
+        ))}
+        {visitedAlbums ? (
+          <QzonePage
+            active={active && pane === 'albums'}
+            underlay={underlay && pane === 'albums'}
+            overlay={singleColumn && pane === 'albums'}
+            overlayRef={albumsLayerRef}
+            layeredContent={singleColumn}
+            refreshKey={refreshes.albums ?? 0}
+            pauseReadsDuringNavigation={false}
+          >
+            <QzoneAlbums
+              selfUin={selfUin}
+              hostUin={hostUin}
+              albumRequest={albumRequest}
+              onClose={closeAlbums}
+            />
+          </QzonePage>
+        ) : null}
+      </div>
       {destination ? (
         <QzoneMediaNavigationContext.Provider value={null}>
           {destination.kind === 'album' ? (

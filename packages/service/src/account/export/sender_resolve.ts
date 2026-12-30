@@ -12,6 +12,7 @@
  * writes as its members block and then reads per message.
  */
 
+import { isPlaceholderForwardSender } from '@weq/codec';
 import type { MsgService, RenderGroupMsg, RenderC2cMsg } from '../msg';
 import {
   iterateGroupMessages,
@@ -73,6 +74,11 @@ export interface ResolvedSender {
   role?: 'owner' | 'admin';
   /** 公开头像 URL 覆盖（默认按 platformId 拼 uin CDN；频道私聊无 uin 时用 avatar_meta）。 */
   avatar?: string;
+}
+
+/** 导出合并转发时为区分已剥离多作者生成的内部合成键（绝不写入外部 `platformId`）。 */
+export function isSyntheticForwardSenderKey(uid: string | undefined): boolean {
+  return Boolean(uid?.startsWith('forward:'));
 }
 
 /** Public avatar CDN url for a uin (project convention — never a signed url). */
@@ -515,14 +521,25 @@ export function exportTableSenderName(
   senders: ReadonlyMap<string, ResolvedSender>,
 ): string {
   const sender = senders.get(message.senderUid);
+  const safeUin =
+    message.senderUin &&
+    message.senderUin !== '0' &&
+    !isPlaceholderForwardSender(message.senderUid, message.senderUin)
+      ? message.senderUin
+      : '';
+  const safeUid =
+    !isSyntheticForwardSenderKey(message.senderUid) &&
+    !isPlaceholderForwardSender(message.senderUid, message.senderUin)
+      ? message.senderUid
+      : '';
   return (
     message.senderAtTime?.name ||
     message.senderName ||
     sender?.displayName ||
     sender?.groupNickname ||
     sender?.accountName ||
-    message.senderUin ||
-    message.senderUid
+    safeUin ||
+    safeUid
   );
 }
 
@@ -543,11 +560,20 @@ export function withRecordedSenderName(
 
 /** Best-effort sender for a uid not in the resolved member set (rare). */
 export function fallbackSender(m: ExportedMessage): ResolvedSender {
-  const uin = m.senderUin;
-  const platformId = uin && uin !== '0' ? uin : m.senderUid;
+  const uin =
+    m.senderUin && m.senderUin !== '0' && !isPlaceholderForwardSender(m.senderUid, m.senderUin)
+      ? m.senderUin
+      : '';
+  const uid =
+    !isSyntheticForwardSenderKey(m.senderUid) &&
+    !isPlaceholderForwardSender(m.senderUid, m.senderUin)
+      ? m.senderUid
+      : '';
+  const platformId = uin || uid;
   return {
+    ...(uin ? { uin } : {}),
     platformId,
-    accountName: m.senderName || platformId,
+    accountName: m.senderName || platformId || '匿名',
     ...(m.senderName ? { sourceName: m.senderName } : {}),
   };
 }
@@ -562,13 +588,20 @@ async function resolveForwardSenders(
   const senders = new Map<string, ResolvedSender>();
   for await (const row of iterateConv(msgs, kind, conv, range, roam)) {
     if (senders.has(row.senderUid)) continue;
-    const uin = String(row.senderUin);
+    const rawUin = String(row.senderUin);
+    const uin = rawUin !== '0' && !isPlaceholderForwardSender(row.senderUid, rawUin) ? rawUin : '';
+    const uid =
+      !isSyntheticForwardSenderKey(row.senderUid) &&
+      !isPlaceholderForwardSender(row.senderUid, rawUin)
+        ? row.senderUid
+        : '';
+    const platformId = uin || uid;
     senders.set(row.senderUid, {
-      platformId: uin !== '0' ? uin : row.senderUid,
-      uin: uin !== '0' ? uin : undefined,
+      platformId,
+      ...(uin ? { uin } : {}),
       sourceName: row.senderName,
       displayName: row.senderName,
-      accountName: row.senderName || uin,
+      accountName: row.senderName || platformId || '匿名',
     });
   }
   return senders;

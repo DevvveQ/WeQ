@@ -302,7 +302,8 @@ html[data-theme='dark'] .weq-group-sections {
 html[data-theme][data-component-style='yunli']:not(
     [data-weq-layout='single'],
     [data-weq-mobile-client='true']
-  ) .chat-pane
+  )
+  .chat-pane
   > .group-info-panel.weq-group-sections {
   --weq-group-panel-radius: max(0px, calc(var(--weq-pane-radius) - var(--weq-pane-gap, 6px)));
   --weq-group-panel-inner-radius: max(0px, calc(var(--weq-group-panel-radius) - 6px));

@@ -5,11 +5,23 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { getNativeLogRoot, loadedNtHelperPath } from './loader';
 import { InitStatus, type AppidInfo, type NtHelperBinding } from './types';
+import { fixedWorkerInvocation } from './fixed_worker';
 
 const execute = promisify(execFile);
 const program = `const nt=require(process.argv[1]);
 if(typeof nt.setLogPath==='function')nt.setLogPath(process.argv[3]);
 if(nt.getInitStatus()!==${InitStatus.Success})throw new Error('native initialization failed');
+if(typeof nt.beginHostAuth==='function'&&typeof nt.authenticateHost==='function'){
+  const crypto=require('node:crypto');
+  const pair=crypto.generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+  const raw=pair.publicKey.export({format:'der',type:'spki'}).subarray(-65);
+  const key=crypto.ECDH.convertKey(raw,'prime256v1',undefined,undefined,'compressed');
+  const nonce=nt.beginHostAuth(key);
+  if(nonce!=null){
+    const sig=crypto.sign('sha256',Buffer.concat([Buffer.from('NBP-HOST-SESSION-V1:'),nonce,key]),{key:pair.privateKey,dsaEncoding:'ieee-p1363'});
+    if(!nt.authenticateHost(nonce,sig))throw new Error('native host authentication failed');
+  }
+}
 process.stdout.write(JSON.stringify(nt.resolveAppidFromMajor(process.argv[2])));`;
 
 function parseInfo(text: string): AppidInfo {
@@ -54,7 +66,10 @@ export function createClientMetadataReader(
       const root = logRoot();
       await mkdir(root, { recursive: true });
       const log = join(root, `metadata_probe_${new Date().toISOString().slice(0, 10)}.log`);
-      const { stdout } = await execute(process.execPath, ['-e', program, addon, majorPath, log], {
+      const fixed = fixedWorkerInvocation('clientMetadataWorker.mjs', [addon, majorPath, log]);
+      const command = fixed?.command ?? process.execPath;
+      const args = fixed?.args ?? ['-e', program, addon, majorPath, log];
+      const { stdout } = await execute(command, args, {
         env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
         cwd: root,
         encoding: 'utf8',

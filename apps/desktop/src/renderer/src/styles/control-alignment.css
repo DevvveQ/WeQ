@@ -22,7 +22,8 @@ html:is([data-component-style='retro'], [data-component-style='s4u']) .weq-set-b
 
 /* 包装控件也参与拉伸，避免保存组件、分段选择器成为独立的高度来源。
    保留固定比例图标键、checkbox / radio / switch 的固有尺寸，以及多行编辑器的独立高度。 */
-html :is(
+html
+  :is(
     .weq-set-actions,
     .weq-set-btn-group,
     .weq-set-card-action,

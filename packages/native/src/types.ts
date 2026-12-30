@@ -169,6 +169,26 @@ export interface SignerRvas {
   describe?: string;
 }
 
+/** 统一签名目标；与 A/B 五端表及 `@weqbot/protocol` 的 `SignTarget` 对齐。 */
+export type SignScanTarget =
+  | 'win32-x64'
+  | 'darwin-x64'
+  | 'darwin-arm64'
+  | 'linux-x64'
+  | 'linux-arm64';
+
+/** `scanSignList` 的返回：只含签名命令元数据与摘要，不执行 wrapper。 */
+export interface SignListScanResult {
+  schemaVersion: number;
+  target: string;
+  wrapperSha256: string;
+  mode2: string[];
+  mode3: string[];
+  scannerVersion: string;
+  selfCheck: boolean;
+  elapsedMs: number;
+}
+
 /** 签名器自检结果，镜像 `nt_helper` 的 `SignCheckReport`。 */
 export interface SignCheckReport {
   /** 命中的切片描述，例如 `Mach-O 64 (x86-64)`。 */
@@ -187,6 +207,8 @@ export interface SignCheckReport {
   pathUsed?: string;
   /** 每次签名的长度。 */
   signLengths: number[];
+  /** 成功签名次数；compat 固定自检为 3（旧产物可能缺省）。 */
+  succeeded?: number;
   /** 第一次成功签名的十六进制（便于肉眼核对）。 */
   sampleSign?: string;
   failures: number;
@@ -861,6 +883,17 @@ export interface MsgBackupTempDecryptResult {
   quickCheck: string;
 }
 
+export type NativeHostRole = 'none' | 'desktop' | 'web' | 'bot' | 'compat' | 'worker';
+
+/** 原生可信宿主能力报告（新产物提供；旧产物返回 undefined）。 */
+export interface HostCapabilities {
+  apiVersion: number;
+  role: NativeHostRole;
+  authenticated: boolean;
+  hostAuthorization: 'local' | 'lease' | 'verified' | 'denied';
+  capabilities: string[];
+}
+
 export interface NtHelperBinding {
   getNetworkCost?(): Promise<{
     known: boolean;
@@ -875,6 +908,7 @@ export interface NtHelperBinding {
   // --- init / health ---
   beginHostAuth?(publicKey: Buffer): Buffer | null;
   authenticateHost?(nonce: Buffer, signature: Buffer): boolean;
+  getHostCapabilities?(): HostCapabilities | undefined;
   getInitStatus(): InitStatus;
   /**
    * Build time / validity window reported by the binary. Absent on older
@@ -980,7 +1014,14 @@ export interface NtHelperBinding {
    */
   resolveAppidFromMajor(majorPath: string): AppidInfo;
   checkWindowsHelloAvailability(): WindowsHelloAvailabilityInfo;
+  /** 可选异步版：在原生阻塞线程池内运行 MTA WinRT，避免阻塞主进程事件循环。 */
+  checkWindowsHelloAvailabilityAsync?(): Promise<WindowsHelloAvailabilityInfo>;
   verifyWindowsHello(message: string, hwnd?: bigint | number | null): WindowsHelloVerifyInfo;
+  /** 可选异步版：在原生阻塞线程池内弹出验证框，避免阻塞主进程事件循环。 */
+  verifyWindowsHelloAsync?(
+    message: string,
+    hwnd?: bigint | number | null,
+  ): Promise<WindowsHelloVerifyInfo>;
 
   // --- key acquisition ---
   /**
@@ -1088,6 +1129,21 @@ export interface NtHelperBinding {
    * **可选**：老产物没有这个能力。
    */
   checkSigner?(wrapperPath: string, repeat?: number | null): SignCheckReport;
+  /**
+   * 异步只读扫描 `wrapper.node` 内的签名命令元数据（五端静态切片）。
+   *
+   * 不加载/执行目标文件，也不计算实际签名；失败时 reject，错误消息以
+   * `[UNSUPPORTED_TARGET]` / `[FILE_CHANGED]` / `[PARSE_FAILED]` /
+   * `[SELF_CHECK_FAILED]` 开头。**可选**：旧版 nt_helper 没有该导出，调用方
+   * 必须回退到同端内置完整表。
+   */
+  scanSignList?(wrapperPath: string, target: SignScanTarget | string): Promise<SignListScanResult>;
+  /**
+   * 同步读取扫描器语义版本（不触发磁盘扫描，也不传路径）；与 `scanSignList`
+   * 结果里的 `scannerVersion` 同源同值。**可选**：缺失说明 native 还是旧接口，
+   * 调用方不得通过真实扫描探测版本，应回退同端内置表。
+   */
+  signListScannerVersion?(): string;
   /**
    * 预热签名器：在后台 dlopen `wrapper.node` 并把 sign core / VM 定位做完。
    *
@@ -1521,12 +1577,19 @@ export interface NtHelperBinding {
   /** 当前是否已打开。 */
   isVideoEncoderOpen(): boolean;
   /**
-   * 编一帧视频。输入 I420 三个平面（Y 全尺寸、U/V 各四分之一）。
+   * 编一帧视频（同步兼容入口）。输入 I420 三个平面（Y 全尺寸、U/V 各四分之一）。
    *
    * 返回 Annex B 裸流；编码器还在内部 lookahead 里攒帧时返回 `null`，
    * 调用方下一帧再取。
    */
   encodeVideoFrame(y: Buffer, u: Buffer, v: Buffer): VideoFrameResult | null;
+  /**
+   * 编一帧视频（异步专用工作线程入口）。
+   *
+   * **可选**：旧产物缺少该导出时调用方回退到同步 `encodeVideoFrame`。
+   * 队列满被丢弃或关闭排空时返回 `null`（与 lookahead 攒帧一致）。
+   */
+  encodeVideoFrameAsync?(y: Buffer, u: Buffer, v: Buffer): Promise<VideoFrameResult | null>;
 
   // --- 群通话的 H.264 ---
   /**

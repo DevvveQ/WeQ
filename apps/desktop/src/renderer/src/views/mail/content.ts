@@ -187,7 +187,7 @@ export function plainMailText(html: string): string {
     FORBID_TAGS: ['style', 'script', 'img', 'template'],
     FORBID_ATTR: ['src', 'srcset'],
   });
-  return fragment.textContent ?? '';
+  return fragment?.textContent ?? '';
 }
 
 export function textMailHtml(text: string): string {
@@ -257,6 +257,7 @@ export function mailBodyFragment(
         ? ['src', 'srcset', 'ping', 'target', 'download', 'autofocus', 'contenteditable']
         : ['srcset', 'ping', 'target', 'download', 'autofocus', 'contenteditable'],
   });
+  if (!fragment) return document.createDocumentFragment();
   for (const link of fragment.querySelectorAll('a')) {
     const value = link.getAttribute('href') ?? '';
     if (!value.startsWith('#') && !mailExternalLink(value)) link.removeAttribute('href');

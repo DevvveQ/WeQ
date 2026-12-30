@@ -328,19 +328,11 @@ test('evaluatePhase3Skip 在前置检查或类型检查失败时默认跳过单�
 test('buildVitestArgs 在非 TTY 下默认追加 --reporter=dot，TTY 下保持默认输出', () => {
   assert.deepEqual(
     buildVitestArgs('/path/vitest.mjs', { files: ['test/a.test.ts'], workers: 6, isTTY: false }),
-    [
-      '/path/vitest.mjs',
-      'run',
-      'test/a.test.ts',
-      '--maxWorkers=6',
-      '--minWorkers=1',
-      '--bail=1',
-      '--reporter=dot',
-    ],
+    ['/path/vitest.mjs', 'run', 'test/a.test.ts', '--maxWorkers=6', '--bail=1', '--reporter=dot'],
   );
   assert.deepEqual(
     buildVitestArgs('/path/vitest.mjs', { files: ['test/a.test.ts'], workers: 6, isTTY: true }),
-    ['/path/vitest.mjs', 'run', 'test/a.test.ts', '--maxWorkers=6', '--minWorkers=1', '--bail=1'],
+    ['/path/vitest.mjs', 'run', 'test/a.test.ts', '--maxWorkers=6', '--bail=1'],
   );
 });
 

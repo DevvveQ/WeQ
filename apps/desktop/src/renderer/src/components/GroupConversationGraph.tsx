@@ -17,13 +17,9 @@ import { useTabActive } from './RetainedTabs.shared';
 import { useThemeStore } from '../state/theme';
 import { usePrefersReducedMotion } from '../views/annual-report/Odometer.shared';
 import {
-  forceCenter,
-  forceCollide,
-  forceLink,
-  forceManyBody,
-  forceSimulation,
-  type Simulation,
-} from 'd3-force';
+  createConversationGraphSimulationClient,
+  type ConversationGraphSimulationClient,
+} from './relationGraph/graphSimulationClient';
 import { cachedAvatarUrl } from '../lib/avatarCache';
 import { drawPersonGlyph } from '../lib/canvasAvatar';
 import { formatNumber } from './analyticsCharts.shared';
@@ -256,20 +252,30 @@ export function GroupConversationGraph({
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const tooltipRef = useRef<HTMLDivElement | null>(null);
-  const simulationRef = useRef<Simulation<GNode, undefined> | null>(null);
+  const simulationRef = useRef<ConversationGraphSimulationClient<GNode> | null>(null);
+  const nodesRef = useRef<GNode[]>([]);
+  const centerSentRef = useRef<{ x: number; y: number } | null>(null);
   const viewRef = useRef({ scale: 0.9, x: 0, y: 0 });
   const sizeRef = useRef({ w: 0, h: 0, dpr: 1 });
   const imgCache = useRef(new Map<string, HTMLImageElement>());
   const didInitViewRef = useRef(false);
   const drawRafRef = useRef(0);
   const hoverRef = useRef<GNode | null>(null);
-  const dragNodeRef = useRef<GNode | null>(null);
-  const panRef = useRef<{ x: number; y: number } | null>(null);
+  const dragNodeRef = useRef<{ pointerId: number; node: GNode } | null>(null);
+  const panRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+  const pointersRef = useRef(new Map<number, { x: number; y: number }>());
+  const pinchRef = useRef<{
+    x: number;
+    y: number;
+    distance: number;
+    view: { scale: number; x: number; y: number };
+  } | null>(null);
   const movedRef = useRef(0);
   const drawRef = useRef(() => {});
   const centerViewRef = useRef(() => {});
 
   const [hoverNode, setHoverNode] = useState<GNode | null>(null);
+  const [layoutReady, setLayoutReady] = useState(!instant);
 
   const model = useMemo(() => buildModel(report), [report]);
 
@@ -308,10 +314,9 @@ export function GroupConversationGraph({
   }
 
   function nodeAt(sx: number, sy: number): GNode | null {
-    const simulation = simulationRef.current;
-    if (!simulation) return null;
+    const nodes = nodesRef.current;
+    if (nodes.length === 0) return null;
     const { x, y } = screenToWorld(sx, sy);
-    const nodes = simulation.nodes();
     for (let i = nodes.length - 1; i >= 0; i--) {
       const n = nodes[i]!;
       const dx = n.x - x;
@@ -321,52 +326,71 @@ export function GroupConversationGraph({
     return null;
   }
 
-  // 图变化时重建模拟：复用上一次的坐标，避免节点满屏乱飞。
+  // 图变化时在共享物理 Worker 中重建模拟：复用上一次的坐标，避免节点满屏乱飞。
   useEffect(() => {
     if (!tabActive) return;
-    const { w, h } = sizeRef.current;
-    const prevSim = simulationRef.current;
-    if (prevSim) {
-      const prev = new Map(prevSim.nodes().map((n) => [n.id, n]));
-      for (const n of model.nodes) {
-        const p = prev.get(n.id);
-        if (p && p.x != null && p.y != null) {
-          n.x = p.x;
-          n.y = p.y;
-          n.vx = p.vx;
-          n.vy = p.vy;
-        }
+    const prevNodes = nodesRef.current;
+    const previous = prevNodes
+      .filter((n) => Number.isFinite(n.x) && Number.isFinite(n.y))
+      .map((n) => ({ id: n.id, x: n.x, y: n.y, vx: n.vx, vy: n.vy }));
+    const prevById = new Map(previous.map((n) => [n.id, n]));
+    for (const n of model.nodes) {
+      const p = prevById.get(n.id);
+      if (p) {
+        n.x = p.x;
+        n.y = p.y;
+        n.vx = p.vx;
+        n.vy = p.vy;
       }
-      prevSim.stop();
+    }
+    nodesRef.current = model.nodes;
+    simulationRef.current?.stop();
+    simulationRef.current = null;
+
+    if (model.nodes.length === 0) {
+      setLayoutReady(true);
+      return undefined;
     }
 
-    const sim = forceSimulation(model.nodes)
-      .force(
-        'link',
-        forceLink(model.edges)
-          .id((d: GNode) => d.id)
-          .distance((d: GEdge) => d.dist)
-          .strength((d: GEdge) => d.strength),
-      )
-      .force('charge', forceManyBody().strength(-190))
-      .force(
-        'collide',
-        forceCollide()
-          .radius((d: GNode) => d.radius + 3)
-          .iterations(2),
-      )
-      .force('center', forceCenter(w / 2 || 400, h / 2 || 260)); // 离屏导出：一步到位把布局算完，别让抓帧撞上还在飘的半成品。
-    if (instant) {
-      sim.stop();
-      for (let i = 0; i < INSTANT_TICKS; i++) sim.tick();
-    } else {
-      sim.on('tick', () => drawRef.current());
-    }
+    const rect = wrapRef.current?.getBoundingClientRect();
+    const w = sizeRef.current.w || rect?.width || 0;
+    const h = sizeRef.current.h || rect?.height || 0;
+    const centerX = w > 0 ? w / 2 : 400;
+    const centerY = h > 0 ? h / 2 : 260;
+    centerSentRef.current = { x: centerX, y: centerY };
+    setLayoutReady(!instant);
 
-    simulationRef.current = sim;
+    const client = createConversationGraphSimulationClient(
+      {
+        nodes: model.nodes,
+        edges: model.edges.map((e) => ({
+          source: typeof e.source === 'object' ? e.source.id : e.source,
+          target: typeof e.target === 'object' ? e.target.id : e.target,
+          dist: e.dist,
+          strength: e.strength,
+        })),
+      },
+      previous,
+      {
+        centerX,
+        centerY,
+        instantTicks: instant ? INSTANT_TICKS : undefined,
+        onFrame(ended) {
+          drawRef.current();
+          if (ended) setLayoutReady(true);
+        },
+        onError() {
+          setLayoutReady(true);
+          drawRef.current();
+        },
+      },
+    );
+
+    simulationRef.current = client;
 
     return () => {
-      sim.stop();
+      client.stop();
+      if (simulationRef.current === client) simulationRef.current = null;
       if (drawRafRef.current) {
         cancelAnimationFrame(drawRafRef.current);
         drawRafRef.current = 0;
@@ -388,20 +412,27 @@ export function GroupConversationGraph({
       canvas.height = Math.max(1, Math.round(rect.height * dpr));
       canvas.style.width = `${rect.width}px`;
       canvas.style.height = `${rect.height}px`;
-      const sim = simulationRef.current;
-      sim?.force('center', forceCenter(rect.width / 2, rect.height / 2));
-      if (instant) {
-        // 尺寸定下来之后再定一次局：这样物理中心才是真正的画布中心。
-        sim?.stop();
-        for (let i = 0; i < INSTANT_TICKS; i++) sim?.tick();
-        drawRef.current();
-      } else {
-        sim?.alpha(0.3).restart();
+      if (rect.width > 0 && rect.height > 0) {
+        const nextCenterX = rect.width / 2;
+        const nextCenterY = rect.height / 2;
+        const sent = centerSentRef.current;
+        if (!sent || Math.abs(sent.x - nextCenterX) > 0.5 || Math.abs(sent.y - nextCenterY) > 0.5) {
+          centerSentRef.current = { x: nextCenterX, y: nextCenterY };
+          if (instant) {
+            setLayoutReady(false);
+            simulationRef.current?.setCenter(nextCenterX, nextCenterY, {
+              instantTicks: INSTANT_TICKS,
+            });
+          } else {
+            simulationRef.current?.setCenter(nextCenterX, nextCenterY, { alpha: 0.3 });
+          }
+        }
       }
       if (!didInitViewRef.current && rect.width > 0) {
         didInitViewRef.current = true;
         centerViewRef.current();
       }
+      drawRef.current();
     }
 
     applySize();
@@ -417,8 +448,8 @@ export function GroupConversationGraph({
 
   function draw() {
     const canvas = canvasRef.current;
-    const simulation = simulationRef.current;
-    if (!canvas || !simulation) return;
+    const nodes = nodesRef.current;
+    if (!canvas || nodes.length === 0) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
@@ -435,7 +466,6 @@ export function GroupConversationGraph({
     ctx.translate(v.x, v.y);
     ctx.scale(v.scale, v.scale);
 
-    const nodes = simulation.nodes();
     const index = new Map(nodes.map((n) => [n.id, n]));
     const focus = hoverRef.current?.id ?? null;
     const focusNeighbours = new Set<string>();
@@ -521,21 +551,55 @@ export function GroupConversationGraph({
     drawRef.current();
   }, [privacy]);
 
+  function pointerPair() {
+    const [a, b] = [...pointersRef.current.values()];
+    if (!a || !b) return null;
+    return {
+      x: (a.x + b.x) / 2,
+      y: (a.y + b.y) / 2,
+      distance: Math.hypot(a.x - b.x, a.y - b.y),
+    };
+  }
+
+  function releaseDragNode() {
+    const active = dragNodeRef.current;
+    if (active) {
+      active.node.fx = null;
+      active.node.fy = null;
+      simulationRef.current?.release(active.node.id);
+    }
+    dragNodeRef.current = null;
+  }
+
   function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (!pointersRef.current.has(e.pointerId) && pointersRef.current.size >= 2) return;
     const rect = wrapRef.current!.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
-    (e.target as Element).setPointerCapture?.(e.pointerId);
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    pointersRef.current.set(e.pointerId, { x: sx, y: sy });
+
+    if (pointersRef.current.size === 2) {
+      releaseDragNode();
+      panRef.current = null;
+      movedRef.current = 999;
+      const pair = pointerPair();
+      if (pair) pinchRef.current = { ...pair, view: { ...viewRef.current } };
+      return;
+    }
+
     movedRef.current = 0;
     const hit = nodeAt(sx, sy);
     if (hit) {
-      dragNodeRef.current = hit;
+      dragNodeRef.current = { pointerId: e.pointerId, node: hit };
       const world = screenToWorld(sx, sy);
       hit.fx = world.x;
       hit.fy = world.y;
-      simulationRef.current?.alphaTarget(0.3).restart();
+      simulationRef.current?.pin(hit.id, world.x, world.y);
+      draw();
     } else {
-      panRef.current = { x: e.clientX, y: e.clientY };
+      panRef.current = { pointerId: e.pointerId, x: sx, y: sy };
     }
   }
 
@@ -544,22 +608,45 @@ export function GroupConversationGraph({
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
 
-    if (dragNodeRef.current) {
-      movedRef.current += Math.abs(e.movementX) + Math.abs(e.movementY);
-      const world = screenToWorld(sx, sy);
-      dragNodeRef.current.fx = world.x;
-      dragNodeRef.current.fy = world.y;
-      return;
-    }
-    if (panRef.current) {
-      movedRef.current += Math.abs(e.movementX) + Math.abs(e.movementY);
-      viewRef.current.x += e.clientX - panRef.current.x;
-      viewRef.current.y += e.clientY - panRef.current.y;
-      panRef.current = { x: e.clientX, y: e.clientY };
+    const tracked = pointersRef.current.has(e.pointerId);
+    if (tracked) pointersRef.current.set(e.pointerId, { x: sx, y: sy });
+
+    const pinch = pinchRef.current;
+    if (tracked && pinch && pointersRef.current.size >= 2) {
+      const pair = pointerPair();
+      if (!pair) return;
+      if (pinch.distance < 1) {
+        pinchRef.current = { ...pair, view: { ...viewRef.current } };
+        return;
+      }
+      const next = Math.min(Math.max((pinch.view.scale * pair.distance) / pinch.distance, 0.25), 4);
+      const ratio = next / pinch.view.scale;
+      viewRef.current.scale = next;
+      viewRef.current.x = pair.x - (pinch.x - pinch.view.x) * ratio;
+      viewRef.current.y = pair.y - (pinch.y - pinch.view.y) * ratio;
       draw();
       return;
     }
 
+    if (tracked && dragNodeRef.current && dragNodeRef.current.pointerId === e.pointerId) {
+      movedRef.current += Math.abs(e.movementX) + Math.abs(e.movementY);
+      const world = screenToWorld(sx, sy);
+      dragNodeRef.current.node.fx = world.x;
+      dragNodeRef.current.node.fy = world.y;
+      simulationRef.current?.pin(dragNodeRef.current.node.id, world.x, world.y);
+      draw();
+      return;
+    }
+    if (tracked && panRef.current && panRef.current.pointerId === e.pointerId) {
+      movedRef.current += Math.hypot(sx - panRef.current.x, sy - panRef.current.y);
+      viewRef.current.x += sx - panRef.current.x;
+      viewRef.current.y += sy - panRef.current.y;
+      panRef.current = { pointerId: e.pointerId, x: sx, y: sy };
+      draw();
+      return;
+    }
+
+    if (e.pointerType === 'touch' || pointersRef.current.size > 0) return;
     const hit = nodeAt(sx, sy);
     if (hit !== hoverRef.current) {
       hoverRef.current = hit;
@@ -573,15 +660,28 @@ export function GroupConversationGraph({
     if (wrapRef.current) wrapRef.current.style.cursor = hit ? 'pointer' : 'grab';
   }
 
-  function endPointer() {
-    const node = dragNodeRef.current;
-    if (node) {
-      node.fx = null;
-      node.fy = null;
-      simulationRef.current?.alphaTarget(0);
+  function endPointer(e?: React.PointerEvent<HTMLDivElement>) {
+    if (e) {
+      if (!pointersRef.current.has(e.pointerId)) return;
+      pointersRef.current.delete(e.pointerId);
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      if (pinchRef.current && pointersRef.current.size === 1) {
+        pinchRef.current = null;
+        const remaining = pointersRef.current.entries().next().value;
+        panRef.current = remaining
+          ? { pointerId: remaining[0], x: remaining[1].x, y: remaining[1].y }
+          : null;
+        return;
+      }
+      if (pointersRef.current.size > 0) return;
+    } else {
+      pointersRef.current.clear();
     }
-    dragNodeRef.current = null;
+    releaseDragNode();
     panRef.current = null;
+    pinchRef.current = null;
   }
 
   function onWheel(e: React.WheelEvent<HTMLDivElement>) {
@@ -603,9 +703,7 @@ export function GroupConversationGraph({
 
   if (report.nodes.length === 0) {
     return (
-      <p className="ga-placeholder">
-        这个群还没聊出成对的对话 —— 要么消息太少，要么基本都是各说各的。
-      </p>
+      <p className="ga-placeholder">这个群暂无成对互动记录，可能消息较少或成员多为各自发言。</p>
     );
   }
 
@@ -617,14 +715,18 @@ export function GroupConversationGraph({
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={endPointer}
-        onPointerLeave={() => {
-          endPointer();
+        onPointerCancel={endPointer}
+        onPointerLeave={(e) => {
+          if (!e.currentTarget.hasPointerCapture?.(e.pointerId)) endPointer(e);
           hoverRef.current = null;
           setHoverNode(null);
         }}
         onWheel={onWheel}
       >
         <canvas ref={canvasRef} className="cg-canvas" />
+        {instant && !layoutReady ? (
+          <span className="ga-skeleton" hidden aria-hidden="true" style={{ display: 'none' }} />
+        ) : null}
         <div
           ref={tooltipRef}
           className="cg-tooltip"

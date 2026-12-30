@@ -1,6 +1,6 @@
 {
   "name": "@weq/service",
-  "version": "2.8.14",
+  "version": "2.8.15",
   "private": true,
   "type": "module",
   "exports": {
@@ -97,7 +97,10 @@
     "./settings-catalog/navigation": "./src/common/settings_catalog/navigation.ts",
     "./settings-catalog/ai": "./src/common/settings_catalog/ai.ts",
     "./settings-catalog/reset": "./src/common/settings_catalog/reset.ts",
-    "./debug-packet": "./src/common/debug_packet.ts"
+    "./debug-packet": "./src/common/debug_packet.ts",
+    "./compute-worker": "./src/common/compute_worker.ts",
+    "./compute-worker-runtime": "./src/common/compute_worker_runtime.ts",
+    "./compute-worker-handlers": "./src/common/compute_worker_service_handlers.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -105,7 +108,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@babel/parser": "7.29.7",
+    "@babel/parser": "8.1.9",
     "@streamparser/json": "^0.0.26",
     "@weq/account": "workspace:*",
     "@weq/agentlab": "workspace:*",
@@ -115,32 +118,33 @@
     "@weq/network": "workspace:*",
     "@weq/platform": "workspace:*",
     "@weqbot/protocol": "workspace:*",
+    "@weqbot/common": "workspace:*",
     "@weqbot/control": "workspace:*",
     "@weq/time": "workspace:*",
-    "ajv": "^8.20.0",
+    "ajv": "^8.21.0",
     "ajv-formats": "^3.0.1",
-    "es-module-lexer": "1.7.0",
+    "es-module-lexer": "3.0.6",
     "exceljs": "^4.4.0",
-    "linkify-it": "^6.1.0",
-    "marked": "^16.4.2",
-    "parse5": "8.0.1",
-    "pngjs": "5.0.0",
-    "postcss": "8.5.30",
+    "linkify-it": "^6.1.3",
+    "marked": "18.4.5",
+    "parse5": "8.1.1",
+    "pngjs": "7.0.0",
+    "postcss": "8.5.35",
     "postcss-value-parser": "4.2.0",
     "remark-parse": "11.0.0",
     "remark-stringify": "11.0.0",
     "srcset": "5.0.3",
-    "tough-cookie": "6.0.2",
+    "tough-cookie": "6.1.1",
     "unified": "11.0.5",
-    "ws": "8.21.0"
+    "ws": "8.23.4"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/pngjs": "6.0.5",
     "@types/qrcode": "^1.5.5",
-    "@types/ws": "8.18.1",
+    "@types/ws": "^8.18.2",
     "@weq/testkit": "workspace:*",
     "qrcode": "^1.5.4",
-    "vitest": "^2.1.8"
+    "vitest": "^5.1.2"
   }
 }

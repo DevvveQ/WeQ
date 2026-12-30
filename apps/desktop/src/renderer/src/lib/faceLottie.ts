@@ -8,11 +8,32 @@ const FRAME_BUDGET_MS = 8;
 const MAX_CACHED_JSON_ENTRIES = 48;
 const MAX_CACHED_JSON_BYTES = 12 * 1024 * 1024;
 
-type CachedJsonEntry = { text: string; width: number; height: number; bytes: number };
-const jsonCache = new Map<string, CachedJsonEntry>();
+type CachedLottieEntry = {
+  data: Record<string, unknown>;
+  width: number;
+  height: number;
+  bytes: number;
+};
+const jsonCache = new Map<string, CachedLottieEntry>();
 let jsonCacheBytes = 0;
 
-function readCachedJson(src: string): CachedJsonEntry | undefined {
+/** 仅复制纯 JSON 树，避免 2 秒槽位轮转时反复同步 JSON.parse，同时隔离 lottie-web 就地改写。 */
+function cloneJsonValue<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    const out = new Array(value.length);
+    for (let i = 0; i < value.length; i++) out[i] = cloneJsonValue(value[i]);
+    return out as unknown as T;
+  }
+  const src = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key in src) {
+    if (Object.hasOwn(src, key)) out[key] = cloneJsonValue(src[key]);
+  }
+  return out as T;
+}
+
+function readCachedJson(src: string): CachedLottieEntry | undefined {
   const entry = jsonCache.get(src);
   if (!entry) return undefined;
   jsonCache.delete(src);
@@ -20,8 +41,13 @@ function readCachedJson(src: string): CachedJsonEntry | undefined {
   return entry;
 }
 
-function rememberCachedJson(src: string, text: string, width: number, height: number): void {
-  const bytes = text.length * 2;
+function rememberCachedJson(
+  src: string,
+  data: Record<string, unknown>,
+  bytes: number,
+  width: number,
+  height: number,
+): void {
   if (bytes <= 0 || bytes > MAX_CACHED_JSON_BYTES) return;
   const previous = jsonCache.get(src);
   if (previous) {
@@ -37,7 +63,7 @@ function rememberCachedJson(src: string, text: string, width: number, height: nu
     jsonCacheBytes -= jsonCache.get(oldest)?.bytes ?? 0;
     jsonCache.delete(oldest);
   }
-  jsonCache.set(src, { text, width, height, bytes });
+  jsonCache.set(src, { data, width, height, bytes });
   jsonCacheBytes += bytes;
 }
 
@@ -232,10 +258,15 @@ function createPool(document: Document) {
       player ??= import('lottie-web/build/player/lottie_light_canvas');
       const cached = readCachedJson(clip.src);
       let lottie: typeof import('lottie-web/build/player/lottie_light_canvas')['default'];
-      let text: string;
+      let data: Record<string, unknown>;
+      let width: number;
+      let height: number;
       if (cached) {
         ({ default: lottie } = await player);
-        text = cached.text;
+        if (signal.aborted) return;
+        data = cloneJsonValue(cached.data);
+        width = cached.width;
+        height = cached.height;
       } else {
         const [{ default: loadedPlayer }, response] = await Promise.all([
           player,
@@ -243,15 +274,16 @@ function createPool(document: Document) {
         ]);
         if (!response.ok) throw new Error(`lottie fetch ${response.status}`);
         lottie = loadedPlayer;
-        text = await response.text();
+        const text = await response.text();
+        if (signal.aborted) return;
+        const parsed = JSON.parse(text) as Record<string, unknown>;
+        width = Number(parsed.w);
+        height = Number(parsed.h);
+        if (!(width > 0 && height > 0 && Number.isFinite(width + height)))
+          throw new Error('Invalid Lottie dimensions');
+        rememberCachedJson(clip.src, parsed, text.length * 2, width, height);
+        data = cloneJsonValue(parsed);
       }
-      if (signal.aborted) return;
-      const data = JSON.parse(text);
-      const width = Number(data.w);
-      const height = Number(data.h);
-      if (!(width > 0 && height > 0 && Number.isFinite(width + height)))
-        throw new Error('Invalid Lottie dimensions');
-      if (!cached) rememberCachedJson(clip.src, text, width, height);
       clip.width = width;
       clip.height = height;
       for (const viewer of clip.viewers) viewer.onLoad(width, height);

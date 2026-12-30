@@ -10,11 +10,13 @@ import { useToast } from '../src/renderer/src/components/Toast.shared';
 
 const f = vi.hoisted(() => ({
   enabled: vi.fn(),
+  lanPort: vi.fn(),
   webEnabled: vi.fn(),
   autoStart: vi.fn(),
   remembered: false,
   webRunning: false,
   remoteRunning: false,
+  currentLanPort: 7691,
   webToken: vi.fn(),
   refreshWeb: vi.fn(),
   refreshRemote: vi.fn(),
@@ -35,6 +37,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
               available: true,
               helperInstalled: true,
               enabled: f.remoteRunning,
+              lanPort: f.currentLanPort,
               network: { state: 'offline' },
               pending: [],
               devices: [],
@@ -59,7 +62,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
         setWebAutoStart: mutation(f.autoStart),
         openLogin: mutation(),
         setMode: mutation(),
-        setLanPort: mutation(),
+        setLanPort: mutation(f.lanPort),
         setTailscaleEnabled: mutation(),
         setTailscaleOptions: mutation(),
         changeNetwork: mutation(),
@@ -81,8 +84,10 @@ beforeEach(async () => {
   f.remembered = false;
   f.webRunning = false;
   f.remoteRunning = false;
+  f.currentLanPort = 7691;
   vi.clearAllMocks();
   f.enabled.mockReset();
+  f.lanPort.mockReset();
   f.webEnabled.mockReset();
   f.autoStart.mockReset();
   f.webToken.mockResolvedValue('synthetic-web-access-token');
@@ -399,4 +404,63 @@ it('读取令牌失败不写剪贴板，重试成功后清除旧错误', async (
   expect(write).toHaveBeenCalledWith('synthetic-web-access-token');
   expect(container.querySelector('.weq-remote-web [role="alert"]')).toBeNull();
   expect(button.textContent).toContain('已复制令牌');
+});
+
+it('局域网端口更新成功且已生效时提示生效，绑定失败或回退时不弹成功提示', async () => {
+  f.remoteRunning = true;
+  f.currentLanPort = 7691;
+  const toast = vi.spyOn(useToast.getState(), 'push');
+  await act(async () => root.render(createElement(RemoteSection)));
+
+  const input = container.querySelector<HTMLInputElement>('[aria-label="局域网端口"]')!;
+  const saveButton = () =>
+    [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === '保存')!;
+  expect(saveButton().disabled).toBe(true);
+
+  const setPort = (value: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+  f.lanPort.mockResolvedValueOnce({
+    enabled: true,
+    lanPort: 8691,
+    network: { state: 'online' },
+  });
+  await setPort('8691');
+  expect(saveButton().disabled).toBe(false);
+  await act(async () => saveButton().click());
+  expect(f.lanPort).toHaveBeenCalledWith({ port: 8691 });
+  expect(toast).toHaveBeenLastCalledWith(
+    expect.objectContaining({ tone: 'success', title: '局域网端口已更新为 8691 并生效' }),
+  );
+
+  toast.mockClear();
+  f.lanPort.mockRejectedValueOnce(new Error('端口 80 已被占用'));
+  await setPort('80');
+  await act(async () => saveButton().click());
+  expect(toast).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      tone: 'error',
+      title: 'WeQ Remote操作失败',
+      message: '端口 80 已被占用',
+    }),
+  );
+
+  toast.mockClear();
+  f.lanPort.mockResolvedValueOnce({
+    enabled: true,
+    lanPort: 7691,
+    network: { state: 'online', error: '端口 81 监听失败' },
+  });
+  await setPort('81');
+  await act(async () => saveButton().click());
+  expect(toast).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      tone: 'error',
+      title: '局域网端口更新失败',
+      message: '端口 81 监听失败',
+    }),
+  );
 });

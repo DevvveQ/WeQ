@@ -14,10 +14,18 @@ import { createHash } from 'node:crypto';
 import type { AccountSession } from '@weq/account';
 import type { NtHelperBinding } from '@weq/native';
 import {
+  extractRecallablePokeTarget,
+  isRecalledPokeTip,
+  parsePokeParties,
+  type PokeRecallInspectInput,
+} from '@weq/codec';
+import {
   ClickInlineKeyboardButton,
   detectImageFormat,
   GetEmojiLikes,
   GetMiniAppArk,
+  isPokeRecallExpiredError,
+  RecallPoke,
   TranslateEnToZh,
   SendGroupJoinRequest,
   SendGroupSignup,
@@ -28,6 +36,8 @@ import {
   type ClickInlineButtonResult,
   type SendGroupSignupImage,
 } from '@weqbot/protocol';
+import { extractRecalledPokeOriginal, type RecalledPokeStore } from './recalled_pokes';
+import type { MsgService } from './msg';
 
 /** 报名图片下载超时（毫秒）。 */
 const SIGNUP_IMAGE_TIMEOUT_MS = 15_000;
@@ -50,6 +60,39 @@ export interface SendPokeParams {
   targetId: string;
   /** 群聊里要被戳的成员 uin；缺省戳群本身。 */
   targetUin?: string;
+}
+
+export interface RecallPokeServiceParams {
+  /** c2c = 私聊，group = 群聊。 */
+  peerType: 'c2c' | 'group';
+  /** 群号（群聊）或对方 QQ 号 / uid（私聊）。 */
+  targetId: string;
+  /** 灰条所在消息的 msgSeq（40003）。 */
+  msgSeq: bigint | number | string;
+  /** 灰条发送时间戳（40050，unix 秒）。 */
+  msgTime: bigint | number | string;
+  /** 消息 UID（40002）。 */
+  msgUid?: bigint | number | string;
+  /** 群聊消息 ID（40001）。 */
+  msgId?: bigint | number | string;
+  /** 消息类型（40011），缺省 5。 */
+  msgType?: number;
+  /** 业务号（48212 `detailedId`），普通拍一拍为 1061。 */
+  busiId: number;
+  /** 灰条唯一序号（48216 `actionUniqueId`）。 */
+  tipsSeqId: bigint | number | string;
+}
+
+export interface RecallPokeMessageParams {
+  kind: 'c2c' | 'group';
+  /** 群号（群聊）或对方 uid（私聊）。 */
+  conv: string;
+  /** 目标戳一戳灰条的 msgId（40001，数字字符串）。 */
+  msgId: string;
+  msgs: Pick<MsgService, 'getGroupMessageById' | 'getC2cMessageById'>;
+  recalledPokes?: RecalledPokeStore;
+  /** 真正发包前的最终守卫（例如核对账号/数据源未切换）。 */
+  beforeSend?: () => void;
 }
 
 /** 入群申请（OIDB 0x11ec_1）的入参。 */
@@ -293,6 +336,119 @@ export class InteractionService {
       peerUin,
       ...(targetUin !== undefined ? { targetUin } : {}),
     });
+  }
+
+  /** 撤回戳一戳（OIDB 0xF51_1）。群聊 + 私聊都支持，超 2 分钟窗口返回 1008。 */
+  async recallPoke(params: RecallPokeServiceParams): Promise<void> {
+    const peerUin = this.resolveUin(
+      params.targetId,
+      params.peerType === 'group' ? '群号' : 'QQ 号',
+    );
+    try {
+      await RecallPoke.invoke(this.nt, this.resolvePid(), {
+        isGroup: params.peerType === 'group',
+        peerUin,
+        msgSeq: params.msgSeq,
+        msgTime: params.msgTime,
+        ...(params.msgUid !== undefined ? { msgUid: params.msgUid } : {}),
+        ...(params.msgId !== undefined ? { msgId: params.msgId } : {}),
+        ...(params.msgType !== undefined ? { msgType: params.msgType } : {}),
+        busiId: params.busiId,
+        tipsSeqId: params.tipsSeqId,
+      });
+    } catch (error) {
+      if (isPokeRecallExpiredError(error)) {
+        throw new Error('已超过可撤回时间（2 分钟）');
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * 按本地消息 ID 撤回本人发出的戳一戳，并在服务端确认成功后写入原文快照供界面淡化还原。
+   * 供桌面 tRPC 与 MCP 共用，保证校验口径、协议发包与快照保存完全一致。
+   */
+  async recallPokeMessage(
+    params: RecallPokeMessageParams,
+  ): Promise<{ busiId: number; tipsSeqId: string; sequence: number }> {
+    const trimmedId = params.msgId.trim();
+    if (!/^-?\d+$/.test(trimmedId)) {
+      throw new Error(`msgId 不合法：${params.msgId}`);
+    }
+    const id = BigInt(trimmedId);
+    const local =
+      params.kind === 'group'
+        ? await params.msgs.getGroupMessageById(params.conv, id)
+        : await params.msgs.getC2cMessageById(params.conv, id);
+    const localConv =
+      local && ('targetGroupCode' in local ? local.targetGroupCode : local.targetUid);
+    if (!local || localConv !== params.conv) {
+      throw new Error('未在当前会话的本地消息中找到该戳一戳，无法撤回');
+    }
+
+    const pokeEl = local.elements.find(
+      (el) => el.type === 'grayTipPoke' || el.type === 'grayTipXml',
+    );
+    const pokeData = pokeEl?.data as PokeRecallInspectInput | undefined;
+    if (!pokeData) {
+      throw new Error('该消息不是可撤回的戳一戳');
+    }
+    if (isRecalledPokeTip(pokeData)) {
+      throw new Error('这条戳一戳已经撤回');
+    }
+    const target = extractRecallablePokeTarget(pokeData);
+    if (!target) {
+      throw new Error('该戳一戳缺少撤回定位信息（48212/48216），无法撤回');
+    }
+
+    const parties = parsePokeParties(pokeData);
+    const selfUid = this.session.selfUid;
+    const selfUin = String(this.session.context.uin ?? '');
+    const isSelfInitiator =
+      (Boolean(selfUid) && parties.initiatorUid === selfUid) ||
+      (Boolean(selfUin) && parties.initiatorUin === selfUin);
+    if (!isSelfInitiator) {
+      throw new Error('只能撤回自己发出的戳一戳');
+    }
+
+    const original = extractRecalledPokeOriginal(pokeData);
+    const msgType = Number(local.msgType);
+    const msgSeq = local.msgSeq;
+    const msgTime = local.sendTime;
+    const msgUid = local.msgRandom !== undefined ? BigInt.asUintN(64, local.msgRandom) : 0n;
+    const groupMsgId = BigInt.asUintN(64, local.msgId);
+
+    params.beforeSend?.();
+    await this.recallPoke({
+      peerType: params.kind,
+      targetId: params.conv,
+      msgSeq,
+      msgTime,
+      msgUid,
+      ...(params.kind === 'group' ? { msgId: groupMsgId } : {}),
+      ...(Number.isSafeInteger(msgType) && msgType > 0 ? { msgType } : {}),
+      busiId: target.busiId,
+      tipsSeqId: target.tipsSeqId,
+    });
+
+    if (original && params.recalledPokes) {
+      try {
+        params.recalledPokes.add(String(local.msgId), {
+          kind: params.kind,
+          conv: params.conv,
+          recalledAt: Math.floor(Date.now() / 1000),
+          original,
+        });
+      } catch {
+        // 服务端已确认撤回成功，快照落盘异常不掩盖撤回结果。
+      }
+    }
+
+    return {
+      busiId: target.busiId,
+      tipsSeqId: target.tipsSeqId,
+      sequence: Number(msgSeq),
+    };
   }
 
   /**

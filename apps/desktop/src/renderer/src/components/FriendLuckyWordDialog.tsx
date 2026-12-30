@@ -39,7 +39,7 @@ export default function FriendLuckyWordDialog(props: Props) {
         ) : (
           <div className="weq-lucky-word-status" role="status">
             {availabilityPending ? '正在读取账号状态…' : 'QQ 在线能力未就绪，请检查登录状态。'}
-            <button type="button" onClick={props.onClose}>
+            <button type="button" className="weq-set-btn" onClick={props.onClose}>
               关闭
             </button>
           </div>
@@ -119,7 +119,7 @@ function Library({
       {!catalog && (
         <button
           type="button"
-          className="weq-lucky-word-draw"
+          className="weq-set-btn weq-set-btn-primary weq-lucky-word-draw"
           title={exhausted ? '今日抽取次数已用完，请明天再试' : undefined}
           disabled={busy || !data || list.isError || exhausted}
           onClick={() => void change()}
@@ -168,7 +168,7 @@ function Library({
         {query.isError ? (
           <div role="alert" className="weq-lucky-word-status">
             {query.error.message}
-            <button type="button" onClick={() => void query.refetch()}>
+            <button type="button" className="weq-set-btn" onClick={() => void query.refetch()}>
               重试
             </button>
           </div>
@@ -234,7 +234,7 @@ function Library({
                 <div className="weq-lucky-word-equip">
                   <button
                     type="button"
-                    className="weq-lucky-word-primary"
+                    className="weq-set-btn weq-set-btn-primary"
                     disabled={busy}
                     onClick={() => void change(card.id)}
                   >
@@ -278,7 +278,11 @@ function Library({
               )}
               <strong>{`抽中了 ${draw.data.card.name}`}</strong>
               <p>{draw.data.description}</p>
-              <button type="button" className="weq-lucky-word-primary" onClick={() => draw.reset()}>
+              <button
+                type="button"
+                className="weq-set-btn weq-set-btn-primary"
+                onClick={() => draw.reset()}
+              >
                 知道了
               </button>
             </div>
@@ -287,7 +291,11 @@ function Library({
               <CalendarClock size={30} aria-hidden />
               <strong>今日抽取次数已用完</strong>
               <p>明天再来试试吧。</p>
-              <button type="button" className="weq-lucky-word-primary" onClick={() => draw.reset()}>
+              <button
+                type="button"
+                className="weq-set-btn weq-set-btn-primary"
+                onClick={() => draw.reset()}
+              >
                 知道了
               </button>
             </div>
@@ -299,7 +307,7 @@ function Library({
               <div className="weq-lucky-word-draw-actions">
                 <button
                   type="button"
-                  className="weq-lucky-word-primary"
+                  className="weq-set-btn weq-set-btn-primary"
                   disabled={busy || exhausted}
                   onClick={() => {
                     draw.reset();
@@ -308,11 +316,7 @@ function Library({
                 >
                   {draw.isLoading ? '抽取中…' : '再抽一次'}
                 </button>
-                <button
-                  type="button"
-                  className="weq-lucky-word-secondary"
-                  onClick={() => draw.reset()}
-                >
+                <button type="button" className="weq-set-btn" onClick={() => draw.reset()}>
                   关闭
                 </button>
               </div>

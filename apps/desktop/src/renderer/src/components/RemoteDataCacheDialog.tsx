@@ -179,7 +179,11 @@ function CacheDialog({ onClose }: { onClose: () => void }) {
           ) : busy ? (
             <p>正在读取本机缓存…</p>
           ) : null}
-          {notice ? <p role="status">{notice}</p> : null}
+          {notice ? (
+            <p role="status" style={{ margin: '10px 0 0' }}>
+              {notice}
+            </p>
+          ) : null}
         </div>
       </div>
     </Modal>

@@ -2,6 +2,8 @@ import { networkFetch } from '@weq/network';
 import { REPOS } from '@weq/network/repositories';
 import semver from 'semver';
 import { z } from 'zod/v3';
+import { resolvePlatformAssetName } from './baseline';
+import { parseYamlBlockMapSize } from './blockmap';
 import {
   formatGithubReleaseHttpError,
   formatGithubReleaseNetworkError,
@@ -9,17 +11,49 @@ import {
 } from './github_api_error';
 import { getReleaseFeed } from './release_feed';
 
+const assetSchema = z.object({
+  name: z.string(),
+  size: z.number().int().positive().optional(),
+  sha256: z.string().optional(),
+  digest: z.string().nullable().optional(),
+});
+
 const releasesSchema = z.array(
   z.object({
     tag_name: z.string(),
     draft: z.boolean(),
     prerelease: z.boolean(),
     published_at: z.string().nullable(),
-    assets: z.array(z.object({ name: z.string() })),
+    assets: z.array(assetSchema),
+    catalogs: z.record(z.string()).optional(),
   }),
 );
 
-export function selectUpdateRelease(data: unknown, includePrerelease: boolean, manifest: string) {
+export interface ResolvedUpdateRelease {
+  tag: string;
+  version: string;
+  manifest: string;
+  channel: string;
+  prerelease: boolean;
+  fileName?: string;
+  archive?: { sha256: string; size: number };
+  blockMapAsset?: { name: string; sha256?: string; size?: number };
+  blockMapSizeHint?: number;
+}
+
+function extractSha256(asset: z.infer<typeof assetSchema>): string | undefined {
+  if (asset.sha256 && /^[a-f0-9]{64}$/.test(asset.sha256)) return asset.sha256;
+  const match = /^sha256:([a-f0-9]{64})$/.exec(asset.digest ?? '');
+  return match?.[1];
+}
+
+export function selectUpdateRelease(
+  data: unknown,
+  includePrerelease: boolean,
+  manifest: string,
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): ResolvedUpdateRelease {
   const releases = releasesSchema.parse(data).flatMap((release) => {
     const version = semver.valid(release.tag_name);
     if (!version || release.draft || !release.published_at) return [];
@@ -29,9 +63,53 @@ export function selectUpdateRelease(data: unknown, includePrerelease: boolean, m
       name: manifest.replace(/^latest/, channel),
     }));
     const file = names.find(({ name }) => release.assets.some((asset) => asset.name === name));
-    return file
-      ? [{ tag: release.tag_name, version, manifest: file.name, channel: file.channel }]
-      : [];
+    if (!file) return [];
+
+    let expectedAssetName: string | undefined;
+    try {
+      expectedAssetName = resolvePlatformAssetName(version, platform, arch);
+    } catch {
+      expectedAssetName = undefined;
+    }
+    const primaryAsset = expectedAssetName
+      ? release.assets.find((asset) => asset.name === expectedAssetName)
+      : undefined;
+    const primarySha256 = primaryAsset ? extractSha256(primaryAsset) : undefined;
+    const archive =
+      primaryAsset && primarySha256 && primaryAsset.size
+        ? { sha256: primarySha256, size: primaryAsset.size }
+        : undefined;
+
+    const blockMapName = expectedAssetName ? `${expectedAssetName}.blockmap` : undefined;
+    const bmAsset = blockMapName
+      ? release.assets.find((asset) => asset.name === blockMapName)
+      : undefined;
+    const blockMapAsset = bmAsset
+      ? {
+          name: bmAsset.name,
+          ...(extractSha256(bmAsset) ? { sha256: extractSha256(bmAsset) } : {}),
+          ...(bmAsset.size ? { size: bmAsset.size } : {}),
+        }
+      : undefined;
+
+    const manifestText = release.catalogs?.[file.name];
+    const blockMapSizeHint = manifestText
+      ? (parseYamlBlockMapSize(manifestText) ?? undefined)
+      : undefined;
+
+    return [
+      {
+        tag: release.tag_name,
+        version,
+        manifest: file.name,
+        channel: file.channel,
+        prerelease: release.prerelease,
+        ...(primaryAsset ? { fileName: primaryAsset.name } : {}),
+        ...(archive ? { archive } : {}),
+        ...(blockMapAsset ? { blockMapAsset } : {}),
+        ...(blockMapSizeHint ? { blockMapSizeHint } : {}),
+      } satisfies ResolvedUpdateRelease,
+    ];
   });
   const selected = releases.sort((a, b) => semver.rcompare(a.version, b.version))[0];
   if (!selected) throw new Error('未找到当前平台可用的发布版本');
@@ -42,7 +120,7 @@ export async function resolveUpdateRelease(
   includePrerelease: boolean,
   manifest: string,
   force = false,
-) {
+): Promise<ResolvedUpdateRelease> {
   const feed = getReleaseFeed(REPOS.weq);
   const index = await feed.read(force);
   const release = index && feed.latest(includePrerelease, index);
@@ -55,6 +133,7 @@ export async function resolveUpdateRelease(
           prerelease: release.prerelease,
           published_at: release.publishedAt,
           assets: release.assets,
+          catalogs: release.catalogs,
         },
       ],
       includePrerelease,

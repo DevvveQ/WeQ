@@ -1,5 +1,34 @@
 import type { Plugin } from 'vite';
 
+/**
+ * `@tailwindcss/vite` 在未开启 CSS sourcemap 时返回 `map: undefined`，在 Vite 8
+ * `bundledDev`（Rolldown）下会触发 `SOURCEMAP_BROKEN`。对齐 Vite 内置 CSS 插件约定，
+ * 未生成映射时显式返回空 `{ mappings: '' }`，上游生成实际映射时原样透传。
+ */
+export function developmentTailwindSourceMaps(plugins: Plugin[]): Plugin[] {
+  const wrapTransform = <T extends (...args: never[]) => unknown>(handler: T): T =>
+    async function (this: unknown, ...args: Parameters<T>) {
+      const result = await handler.apply(this, args);
+      if (
+        result &&
+        typeof result === 'object' &&
+        'code' in result &&
+        (!('map' in result) || result.map === undefined)
+      )
+        return { ...result, map: { mappings: '' } };
+      return result;
+    } as unknown as T;
+  return plugins.map((plugin) => {
+    if (plugin.name !== '@tailwindcss/vite:generate:serve' || !plugin.transform) return plugin;
+    if (typeof plugin.transform === 'function')
+      return { ...plugin, transform: wrapTransform(plugin.transform) };
+    return {
+      ...plugin,
+      transform: { ...plugin.transform, handler: wrapTransform(plugin.transform.handler) },
+    };
+  });
+}
+
 /** 完整源码映射留在 Vite 模块图中，调试器按需获取，不随运行模块内联传给手机。 */
 export function developmentSourceMaps(): Plugin {
   return {

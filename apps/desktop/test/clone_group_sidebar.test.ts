@@ -178,13 +178,11 @@ it('克隆群成员右键复用普通菜单，支持提及与确认移除，不�
   try {
     await act(async () => root.render(h(GroupChatPanel, props)));
     act(() => host.querySelector<HTMLButtonElement>('[aria-label="更多会话操作"]')!.click());
-    for (const label of ['工具', '群聊侧栏']) {
-      act(() =>
-        [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
-          .find((button) => button.textContent === label)!
-          .click(),
-      );
-    }
+    act(() =>
+      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+        .find((button) => button.textContent === '群聊侧栏')!
+        .click(),
+    );
     let buttons = await openMenu('合成好友');
     act(() =>
       host
@@ -223,6 +221,13 @@ it('克隆群成员右键复用普通菜单，支持提及与确认移除，不�
     expect(cloneRequests).toEqual([
       { name: 'removeAgentLabGroupMember', input: { groupId: 'g', memberId: 'p' } },
     ]);
+    // 竖屏下点顶栏返回键应优先关闭群聊侧栏，而不是直接退出会话。
+    const backButton = host.querySelector<HTMLButtonElement>('.chat-header .back-button')!;
+    act(() => backButton.click());
+    expect(host.querySelector('.chat-pane.is-mobile-group-info-open')).toBeNull();
+    expect(props.onBack).not.toHaveBeenCalled();
+    act(() => backButton.click());
+    expect(props.onBack).toHaveBeenCalledOnce();
   } finally {
     act(() => root.unmount());
     host.remove();

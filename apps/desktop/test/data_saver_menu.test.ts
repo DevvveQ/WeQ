@@ -308,6 +308,30 @@ it('省流量预览原图开关控制上限输入框显隐，并提示常规设�
   });
   expect(limitInput.value).toBe('4');
   expect(fixture.revision).toBe(revisionBefore);
+  // 支持输入小数上限并保存（如 0.5 MiB）
+  await act(async () => {
+    limitInput.focus();
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    setter.call(limitInput, '0.5');
+    limitInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    limitInput.blur();
+  });
+  expect(limitInput.value).toBe('0.5');
+  expect(fixture.revision).toBeGreaterThan(revisionBefore);
+  const revisionAfterDecimal = fixture.revision;
+  await act(async () => {
+    limitInput.focus();
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    setter.call(limitInput, '-0.5');
+    limitInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    limitInput.blur();
+  });
+  expect(limitInput.value).toBe('0.5');
+  expect(fixture.revision).toBe(revisionAfterDecimal);
   await act(async () => {
     push({
       autoDownloadPreviewOriginal: false,

@@ -3,6 +3,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -15,6 +16,7 @@ import { AlertTriangle, ArrowLeft, ChevronRight, RotateCcw, Search, X } from 'lu
 import { z } from 'zod/v3';
 import { settingFeatureAllowed } from '../../../shared/feature_access';
 import { useMobileBack, mobileBack } from '../hooks/useMobileNavigation';
+import type { MobileBackOptions } from '../lib/mobileNavigation';
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import type { SettingsNavigation } from '../hooks/useSettingsNavigation';
 import { DraftCloseContext, useDraftClose } from '../lib/draftClose';
@@ -228,6 +230,8 @@ function SettingsContent({
   const locked = useAppLock((state) => state.locked);
   const singleColumn = useMobileWebLayout();
   const [nav, setNav] = useState<HTMLElement | null>(null);
+  const detailLayerRef = useRef<HTMLDivElement>(null);
+  const searchResultsRef = useRef<HTMLDivElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const tabActive = useTabActive();
   const [query, setQuery] = useState<string | null>(null);
@@ -308,29 +312,47 @@ function SettingsContent({
       alive.current = false;
     };
   }, [open]);
-  const [pendingNavigation, setPendingNavigation] = useState<{ navigate: () => void } | null>(null);
+  const [pendingNavigation, setPendingNavigation] = useState<{
+    navigate: () => void;
+    resolve?: (allow: boolean) => void;
+  } | null>(null);
+  useEffect(() => {
+    if (open) return;
+    setPendingNavigation((current) => {
+      current?.resolve?.(false);
+      return null;
+    });
+  }, [open]);
   const snapshotDraft = useCallback(
     () => ({ dirty: snapshots.hasDrafts(), busy: false }),
     [snapshots],
   );
-  const requestNavigation = useCallback<SettingsNavigation>(
-    (navigate) => {
+  const inspectDraftState = useCallback((): 'clean' | 'dirty' | 'busy' => {
+    const drafts = [...guard.drafts].filter((read) => read !== snapshotDraft).map((read) => read());
+    if (drafts.some((draft) => draft.busy)) return 'busy';
+    if (activeSnapshots.hasDrafts() || drafts.some((draft) => draft.dirty)) return 'dirty';
+    return 'clean';
+  }, [activeSnapshots, guard.drafts, snapshotDraft]);
+  const requestNavigation = useCallback(
+    (navigate: () => void, options?: MobileBackOptions): void | Promise<void> => {
       const check = () => {
         if (!alive.current) return;
-        const drafts = [...guard.drafts]
-          .filter((read) => read !== snapshotDraft)
-          .map((read) => read());
-        if (drafts.some((draft) => draft.busy)) return;
-        if (!activeSnapshots.hasDrafts() && !drafts.some((draft) => draft.dirty)) {
+        if (options?.swipeApproved) {
+          navigate();
+          return;
+        }
+        const state = inspectDraftState();
+        if (state === 'busy') return;
+        if (state === 'clean') {
           navigate();
           return;
         }
         setPendingNavigation((current) => current ?? { navigate });
       };
-      if (hasPendingSettingsSaves()) void flushSettingsSaves().then(check);
-      else check();
+      if (hasPendingSettingsSaves()) return flushSettingsSaves().then(check);
+      check();
     },
-    [activeSnapshots, guard.drafts, snapshotDraft],
+    [inspectDraftState],
   );
   const switchSection = useCallback(
     (section: SettingsPageId, showMobileDetail: boolean, fromDirectory: boolean) => {
@@ -413,20 +435,28 @@ function SettingsContent({
     if (open && !closing && !singleColumn && !mobileDetailOpen) setMobileDetailOpen(true);
   }, [open, closing, singleColumn, mobileDetailOpen]);
 
-  useEffect(() => {
-    if (open && (!singleColumn || !mobileDetailOpen)) {
+  useLayoutEffect(() => {
+    // 多栏或外部直达具体设置页时在首帧前对齐目录高亮；单栏从子页返回目录保留原滚位，不重新 scrollIntoView。
+    if (open && (!singleColumn || hasExplicitTarget)) {
       nav
         ?.querySelector<HTMLElement>('.weq-settings-nav-item.is-active')
         ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     }
-  }, [nav, open, activePage, mobileDetailOpen, singleColumn]);
+  }, [nav, open, activePage, singleColumn, hasExplicitTarget]);
 
-  const requestClose = () => {
-    if (hasPendingSettingsSaves())
-      void flushSettingsSaves().then(() => {
-        if (alive.current) guard.requestClose();
-      });
-    else guard.requestClose();
+  const requestClose = (options?: MobileBackOptions): void | Promise<void> => {
+    const finish = () => {
+      if (!alive.current) return;
+      if (options?.swipeApproved) {
+        setClosing(true);
+        return;
+      }
+      guard.requestClose();
+    };
+    if (hasPendingSettingsSaves()) {
+      return flushSettingsSaves().then(finish);
+    }
+    finish();
   };
   const previousDetail = singleColumn ? detailReturns.at(-1) : undefined;
   const returnToDirectory =
@@ -438,34 +468,65 @@ function SettingsContent({
       : beforeLogin
         ? '关闭设置'
         : '返回';
-  const back = () => {
+  const beforeSwipeBack = (): boolean | Promise<boolean> => {
+    if (searching) return true;
+    const state = inspectDraftState();
+    if (state === 'busy') return false;
+    if (state === 'dirty') {
+      return new Promise<boolean>((resolve) => {
+        setPendingNavigation((current) => {
+          if (current) {
+            resolve(false);
+            return current;
+          }
+          return {
+            navigate: () => {},
+            resolve,
+          };
+        });
+      });
+    }
+    return true;
+  };
+  const back = (options?: MobileBackOptions): void | Promise<void> => {
     if (searching) {
       closeSearch();
     } else if (previousDetail) {
-      requestNavigation(() => {
+      return requestNavigation(() => {
         setDetailReturns((current) => current.slice(0, -1));
         setActiveId(previousDetail.page);
         setLinkedTarget(previousDetail.target);
-      });
+      }, options);
     } else if (returnToDirectory) {
-      requestNavigation(() => {
+      return requestNavigation(() => {
         setLinkedTarget(null);
         setMobileDetailOpen(false);
-      });
-    } else if (beforeLogin) requestClose();
-    else requestNavigation(onClose);
+      }, options);
+    } else if (beforeLogin) return requestClose(options);
+    else return requestNavigation(onClose, options);
   };
   useMobileBack(
-    Boolean(nav) && open && !closing && singleColumn && (mobileDetailOpen || searching),
+    Boolean(nav) &&
+      open &&
+      !closing &&
+      singleColumn &&
+      (searching || (mobileDetailOpen && (returnToDirectory || Boolean(previousDetail)))),
     back,
     30,
-    () => nav?.parentElement ?? null,
+    () =>
+      searching ? (searchResultsRef.current ?? nav?.parentElement ?? null) : detailLayerRef.current,
+    'page',
+    beforeSwipeBack,
   );
   useMobileBack(
     embedded && tabActive && open && !closing && Boolean(onClose),
     back,
     20,
-    () => pageRef.current,
+    () =>
+      pageRef.current?.closest<HTMLElement>('.weq-web-shell .app-shell > .chat-main') ??
+      pageRef.current,
+    'page',
+    beforeSwipeBack,
   );
   const closeOnEscape = searching ? closeSearch : requestClose;
   useSurfaceEscape(
@@ -575,6 +636,8 @@ function SettingsContent({
     </>
   );
 
+  const directoryBackLabel = beforeLogin ? '关闭设置' : '返回';
+  const directoryInert = singleColumn && mobileDetailOpen;
   const settingsSection = (
     <section
       className="weq-settings-dialog weq-mobile-settings"
@@ -584,20 +647,30 @@ function SettingsContent({
       aria-label="设置"
       onMouseDown={(e) => e.stopPropagation()}
     >
-      <header className="weq-mobile-settings-header">
-        {(!nativeWindow || mobileDetailOpen) && (
+      <header
+        className="weq-mobile-settings-header weq-mobile-settings-directory-header"
+        inert={directoryInert || undefined}
+        aria-hidden={directoryInert || undefined}
+      >
+        {!nativeWindow && (
           <button
             type="button"
-            aria-label={backLabel}
-            title={backLabel}
+            aria-label={directoryBackLabel}
+            title={directoryBackLabel}
             onClick={() => mobileBack() || back()}
           >
             <ArrowLeft size={22} />
           </button>
         )}
-        {singleColumn && !mobileDetailOpen ? directoryHeader : <strong>设置</strong>}
+        {directoryHeader}
       </header>
-      <nav ref={setNav} className="weq-settings-nav" aria-label="设置页面">
+      <nav
+        ref={setNav}
+        className="weq-settings-nav"
+        aria-label="设置页面"
+        inert={directoryInert || undefined}
+        aria-hidden={directoryInert || undefined}
+      >
         {!singleColumn && (
           <div className={`weq-settings-nav-heading${searching ? ' is-searching' : ''}`}>
             {directoryHeader}
@@ -605,6 +678,7 @@ function SettingsContent({
         )}
         {keyword && (
           <div
+            ref={searchResultsRef}
             className="weq-settings-nav-groups weq-settings-results"
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
@@ -684,7 +758,20 @@ function SettingsContent({
           })}
         </div>
       </nav>
-      <div className="weq-settings-pages">
+      <div ref={detailLayerRef} className="weq-settings-pages">
+        {singleColumn && mobileDetailOpen ? (
+          <header className="weq-mobile-settings-header weq-mobile-settings-detail-header">
+            <button
+              type="button"
+              aria-label={backLabel}
+              title={backLabel}
+              onClick={() => mobileBack() || back()}
+            >
+              <ArrowLeft size={22} />
+            </button>
+            <strong>设置</strong>
+          </header>
+        ) : null}
         {!singleColumn || mobileDetailOpen ? (
           <TabActivity active={!locked}>
             <PageContent
@@ -738,6 +825,7 @@ function SettingsContent({
           onClose={closeOnEscape}
           onNavigate={onClose}
           onBack={back}
+          beforeSwipeBack={beforeSwipeBack}
           standalone
         >
           {settingsSection}
@@ -745,7 +833,11 @@ function SettingsContent({
       )}
       {pendingNavigation && (
         <Modal
-          onClose={() => setPendingNavigation(null)}
+          onClose={() => {
+            const resolve = pendingNavigation.resolve;
+            setPendingNavigation(null);
+            resolve?.(false);
+          }}
           className="weq-message-modal"
           labelledBy="weq-settings-leave-title"
         >
@@ -761,7 +853,11 @@ function SettingsContent({
                 type="button"
                 className="weq-dialog-x"
                 aria-label="继续编辑"
-                onClick={() => setPendingNavigation(null)}
+                onClick={() => {
+                  const resolve = pendingNavigation.resolve;
+                  setPendingNavigation(null);
+                  resolve?.(false);
+                }}
               >
                 <X size={16} />
               </button>
@@ -774,9 +870,10 @@ function SettingsContent({
                 type="button"
                 className="weq-action-soft"
                 onClick={() => {
-                  const navigate = pendingNavigation.navigate;
+                  const { navigate, resolve } = pendingNavigation;
                   setPendingNavigation(null);
                   navigate();
+                  resolve?.(true);
                 }}
               >
                 暂时离开
@@ -785,7 +882,9 @@ function SettingsContent({
                 type="button"
                 className="weq-action-primary"
                 onClick={() => {
+                  const resolve = pendingNavigation.resolve;
                   setPendingNavigation(null);
+                  resolve?.(false);
                   const body = nav?.parentElement?.querySelector('.weq-settings-body');
                   const save = [
                     ...(body?.querySelectorAll<HTMLButtonElement>('button') ?? []),

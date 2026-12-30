@@ -60,6 +60,7 @@ export function ProfileAvatar({
             kind: 'direct',
             user,
             pokeGroupCode: target?.group?.code,
+            pokePeerId: target?.pokePeerId,
             tempSourceGroupCode: target?.group?.code,
             tempSourceGroupName: target?.group?.name,
           }),

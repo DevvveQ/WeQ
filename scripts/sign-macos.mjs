@@ -7,6 +7,40 @@ const require = createRequire(new URL('../apps/desktop/package.json', import.met
 const { signAsync } = require('@electron/osx-sign');
 const run = promisify(execFile);
 
+/**
+ * 首轮 electron-builder/@electron/osx-sign 必须跳过的受保护内部二进制：
+ * - 受保护 native 的字节被发布清单签名、平台摘要与 .nbp_sec 密封绑定，重签会失效；
+ * - 固定 Bot 宿主由 build-weqbot-host 生成构建期字节，独立受控步骤先核对构建来源绑定，
+ *   再完成宿主代码签名/weq-bot.sig/最终摘要与外层封存。
+ */
+export const PROTECTED_MAC_SIGN_IGNORE = [
+  /\/Contents\/Resources\/native\/darwin\/[^/]+\/nt_helper\.node$/,
+  /\/Contents\/Resources\/resources\/weqbot\/weq-bot$/,
+];
+
+export function isProtectedMacSignPath(file) {
+  return PROTECTED_MAC_SIGN_IGNORE.some((pattern) => pattern.test(String(file)));
+}
+
+function matchesCurrentIgnore(current, file) {
+  if (!current) return false;
+  if (typeof current === 'function') return Boolean(current(file));
+  if (Array.isArray(current))
+    return current.some((item) => {
+      if (typeof item === 'function') return Boolean(item(file));
+      if (item instanceof RegExp) return item.test(file);
+      if (typeof item === 'string') return new RegExp(item).test(file);
+      return false;
+    });
+  if (current instanceof RegExp) return current.test(file);
+  if (typeof current === 'string') return new RegExp(current).test(file);
+  return false;
+}
+
+function combineProtectedIgnore(current) {
+  return (file) => isProtectedMacSignPath(file) || matchesCurrentIgnore(current, file);
+}
+
 /** 为无证书构建补齐 ad-hoc 资源签名。 */
 export function macSigningOptions(options, env = process.env) {
   if (options.platform !== 'darwin' || options.identity === null)
@@ -17,6 +51,7 @@ export function macSigningOptions(options, env = process.env) {
   if (!mode && options.identity && options.identity !== '-') return { ...options };
   return {
     ...options,
+    ignore: combineProtectedIgnore(options.ignore),
     identity: mode === 'self-signed' ? macSigningIdentity.certificateSha1 : '-',
     identityValidation: false,
     preAutoEntitlements: false,
@@ -28,7 +63,7 @@ export function macSigningOptions(options, env = process.env) {
   };
 }
 
-/** 只签构建产物；验证失败直接中止打包，不修改隔离属性或系统安全策略。 */
+/** 只签构建产物；固定 Bot 宿主证明由独立受控步骤在打包后写入。 */
 export async function sign(options) {
   await signAsync(macSigningOptions(options));
   await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--verbose=2', options.app]);

@@ -99,7 +99,8 @@ button.weq-set-status-badge:focus-visible {
         [data-setting-id='read-first-unread'],
         [data-setting-id='merge-chat-jump-buttons']
       )
-  ) > .weq-set-row
+  )
+  > .weq-set-row
   + .weq-set-row.is-indent {
   margin-block-start: -4px;
 }

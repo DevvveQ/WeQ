@@ -130,7 +130,10 @@ it('私聊未抽中不再展示服务端“明天再来”，可直接再抽一�
     });
     await flush();
 
-    await act(async () => host.querySelector<HTMLButtonElement>('.weq-lucky-word-draw')!.click());
+    const drawButton = host.querySelector<HTMLButtonElement>('.weq-lucky-word-draw');
+    expect(drawButton?.classList.contains('weq-set-btn')).toBe(true);
+    expect(drawButton?.classList.contains('weq-set-btn-primary')).toBe(true);
+    await act(async () => drawButton!.click());
     await flush();
     expect(fixture.draw).toHaveBeenCalledTimes(1);
     const miss = host.querySelector('[role="dialog"]')?.textContent ?? '';
@@ -140,6 +143,8 @@ it('私聊未抽中不再展示服务端“明天再来”，可直接再抽一�
 
     const retry = button('再抽一次');
     expect(retry).toBeDefined();
+    expect(retry?.classList.contains('weq-set-btn')).toBe(true);
+    expect(retry?.classList.contains('weq-set-btn-primary')).toBe(true);
     await act(async () => retry!.click());
     await flush();
     expect(fixture.draw).toHaveBeenCalledTimes(2);

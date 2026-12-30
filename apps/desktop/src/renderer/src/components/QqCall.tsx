@@ -16,11 +16,20 @@ import * as timeFormat from '@weq/time';
  * 查不到就只渲染原来那行摘要。
  */
 
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import {
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactElement,
+} from 'react';
 import { trpc } from '../trpc/client';
 import { QqIcon, type QqIconName } from '../lib/qqIcons';
 import { recordingUrl } from '../lib/resourceUrl';
+import { CallActionContext, ForwardCarrierContext } from '../state/messageContext';
 import type { CallConv } from './QqMessageContent';
+import { resolveCallActionMedia } from './QqCall.shared';
 
 // CallSubType values that mean "the call actually connected". Every other
 // value (rejected by either side, handled on another device, plain failure)
@@ -77,6 +86,19 @@ export function QqCall({
   /** 会话身份；为 null 时不查录音。 */
   conv?: CallConv | null;
 }): ReactElement {
+  const startCall = useContext(CallActionContext);
+  const forwardCarrier = useContext(ForwardCarrierContext);
+  const [starting, setStarting] = useState(false);
+  const startingRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const method = Number(callMethod);
   const sub = Number(subType);
   const kind: { label: string; icon: QqIconName } = CALL_KIND[method] ?? {
@@ -94,11 +116,53 @@ export function QqCall({
 
   const connected = CONNECTED_SUBTYPES.has(sub);
   const recording = useCallRecording(conv, sendTimeMs, msgId, connected);
+  const actionMedia =
+    !forwardCarrier && startCall ? resolveCallActionMedia(callMethod, subType) : null;
+  const actionLabel =
+    actionMedia === 'video'
+      ? conv?.kind === 'group'
+        ? '发起群视频通话'
+        : '点击发起视频通话'
+      : actionMedia === 'audio'
+        ? conv?.kind === 'group'
+          ? '发起群语音通话'
+          : '点击发起语音通话'
+        : '';
+
+  const handleStartCall = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    if (!actionMedia || !startCall || startingRef.current) return;
+    // 拖拽划词复制摘要文案时不误触拨打。
+    const selected = typeof window !== 'undefined' ? window.getSelection()?.toString() : '';
+    if (selected && selected.length > 0) return;
+    event.stopPropagation();
+    startingRef.current = true;
+    setStarting(true);
+    void Promise.resolve(startCall(actionMedia)).finally(() => {
+      startingRef.current = false;
+      if (mountedRef.current) setStarting(false);
+    });
+  };
 
   return (
     <span className={`weq-call-msg${connected ? '' : ' weq-call-msg-failed'}`}>
-      <QqIcon className="weq-call-msg-icon" name={icon} size={16} />
-      <span className="weq-call-msg-text">{text}</span>
+      {actionMedia ? (
+        <button
+          type="button"
+          className="weq-call-msg-trigger"
+          onClick={handleStartCall}
+          disabled={starting}
+          title={actionLabel}
+          aria-label={`${text}，${actionLabel}`}
+        >
+          <QqIcon className="weq-call-msg-icon" name={icon} size={16} />
+          <span className="weq-call-msg-text">{text}</span>
+        </button>
+      ) : (
+        <>
+          <QqIcon className="weq-call-msg-icon" name={icon} size={16} />
+          <span className="weq-call-msg-text">{text}</span>
+        </>
+      )}
       {recording ? (
         <CallRecordingButton id={recording.id} durationSec={recording.durationSec} />
       ) : null}
@@ -145,7 +209,8 @@ function CallRecordingButton({ id, durationSec }: { id: string; durationSec: num
     }
   }, [id]);
 
-  const toggle = () => {
+  const toggle = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
     let audio = audioRef.current;
     if (!audio) {
       audio = new Audio(recordingUrl(id));

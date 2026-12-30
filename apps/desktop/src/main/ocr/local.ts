@@ -250,8 +250,11 @@ export async function runLocalOcr(
   const { det, rec, cls, dict } = model.paths;
   return localRequests.run(
     JSON.stringify([imageHash(bytes), model.modelId, det, rec, cls, dict]),
-    (requestSignal) => {
-      const image = src.startsWith('data:') ? decodeImageDataUrl(src) : decodeImageBytes(bytes);
+    async (requestSignal) => {
+      const image = src.startsWith('data:')
+        ? await decodeImageDataUrl(src)
+        : await decodeImageBytes(bytes);
+      requestSignal.throwIfAborted();
       if (!image) throw new Error('这张图的格式解不开，本地模型识别不了。');
       return recognizeImage(image, model, requestSignal);
     },
@@ -306,7 +309,8 @@ export async function runLocalOcrFilterFile(imagePath: string): Promise<OcrFilte
     return await filterRequests.run(
       JSON.stringify([imageHash(bytes), model.modelId, model.det]),
       async (signal) => {
-        const image = decodeImageBytes(bytes);
+        const image = await decodeImageBytes(bytes);
+        if (signal.aborted) return { ok: false, error: '筛图已取消' };
         if (!image) return { ok: false, error: '这张图的格式解不开' };
         const r = await runOcrEngine({
           image,

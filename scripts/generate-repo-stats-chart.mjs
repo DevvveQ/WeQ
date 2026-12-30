@@ -5,6 +5,7 @@
  *   - Exact timestamped GitHub Star history
  *   - All GitHub Releases marked as hollow dots, with x.x.0 milestones labeled
  *     via deterministic collision-free placement
+ *   - Code additions & deletions since the latest GitHub Release (same code-file filter)
  *
  * Zero external dependencies (Node.js >= 24 built-ins only).
  */
@@ -277,6 +278,60 @@ export function buildDevLineage(order, meta, totals) {
   return series;
 }
 
+export function findLatestRelease(releases) {
+  if (!Array.isArray(releases) || releases.length === 0) return null;
+  let latest = releases[0];
+  for (let i = 1; i < releases.length; i++) {
+    const r = releases[i];
+    const rPub = r.publishedTs ?? r.commitTs ?? 0;
+    const lPub = latest.publishedTs ?? latest.commitTs ?? 0;
+    if (rPub > lPub || (rPub === lPub && (r.commitTs ?? 0) > (latest.commitTs ?? 0))) {
+      latest = r;
+    }
+  }
+  return latest;
+}
+
+export function parseDiffNumstat(output) {
+  let additions = 0;
+  let deletions = 0;
+  for (const rawLine of output.split('\n')) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (!line) continue;
+    const firstTab = line.indexOf('\t');
+    if (firstTab === -1) continue;
+    const secondTab = line.indexOf('\t', firstTab + 1);
+    if (secondTab === -1) continue;
+    const addStr = line.slice(0, firstTab);
+    const delStr = line.slice(firstTab + 1, secondTab);
+    if (addStr === '-' || delStr === '-') continue;
+    const filePath = line.slice(secondTab + 1);
+    if (!isCodePath(filePath)) continue;
+    additions += Number.parseInt(addStr, 10) || 0;
+    deletions += Number.parseInt(delStr, 10) || 0;
+  }
+  return { additions, deletions };
+}
+
+function computeSinceLatestRelease(repoDir, headSha, releases) {
+  const latest = findLatestRelease(releases);
+  if (!latest?.sha || !headSha) return null;
+  if (latest.sha === headSha) {
+    return { tag: latest.tag, sha: latest.sha, additions: 0, deletions: 0 };
+  }
+  const output = runGit(repoDir, [
+    '-c',
+    'core.quotepath=false',
+    'diff',
+    '--numstat',
+    '--no-renames',
+    latest.sha,
+    headSha,
+  ]);
+  const { additions, deletions } = parseDiffNumstat(output);
+  return { tag: latest.tag, sha: latest.sha, additions, deletions };
+}
+
 export async function collectGitHistory(repoDir, ref, ghReleases) {
   let targetRef = ref;
   try {
@@ -402,7 +457,9 @@ export async function collectGitHistory(repoDir, ref, ghReleases) {
   releases.sort((a, b) => a.commitTs - b.commitTs);
 
   const devChain = buildDevLineage(order, meta, totals);
-  return { devChain, releases, totalCommitsScanned: order.length };
+  const headSha = devChain[devChain.length - 1]?.sha ?? null;
+  const sinceLatestRelease = computeSinceLatestRelease(repoDir, headSha, releases);
+  return { devChain, releases, sinceLatestRelease, totalCommitsScanned: order.length };
 }
 
 function resolveGithubToken() {
@@ -533,17 +590,48 @@ export async function fetchGitHubMetadata(repoSlug, token) {
 const NICE_MULTIPLIERS = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
 const PREFERRED_MULTIPLIERS = new Set([1, 2, 2.5, 5, 10]);
 
-function snapNiceStep(rawStep, minUnit = 1) {
+function snapNiceStep(rawStep, minUnit = 1, { integerOnly = false } = {}) {
   const safe = Math.max(rawStep, minUnit);
   const exp = Math.floor(Math.log10(safe));
   const base = 10 ** exp;
   for (const m of NICE_MULTIPLIERS) {
-    const cand = m * base;
+    const cand = Math.round(m * base * 1e6) / 1e6;
+    if (integerOnly && !Number.isInteger(cand)) continue;
     if (cand >= safe - 1e-9) {
-      return { step: Math.round(cand * 1e6) / 1e6, mult: m };
+      return { step: cand, mult: m };
     }
   }
   return { step: 10 * base, mult: 10 };
+}
+
+function decimalsForScaledValue(val, unit) {
+  if (!(val > 0)) return 0;
+  const ratio = val / unit;
+  for (let d = 0; d <= 6; d++) {
+    const scaled = ratio * 10 ** d;
+    if (Math.abs(scaled - Math.round(scaled)) < 1e-6) return d;
+  }
+  return 6;
+}
+
+function formatCompactUnit(val, step, unit, suffix) {
+  const decimals = Math.max(
+    step > 0 ? decimalsForScaledValue(step, unit) : 0,
+    decimalsForScaledValue(val, unit),
+  );
+  return `${(val / unit).toFixed(decimals)}${suffix}`;
+}
+
+function maxAxisTickDecimals(step, intervals, kThreshold) {
+  let maxDec = 0;
+  for (let i = 1; i <= intervals; i++) {
+    const v = i * step;
+    let d = 0;
+    if (v >= 1_000_000) d = decimalsForScaledValue(step, 1_000_000);
+    else if (v >= kThreshold) d = decimalsForScaledValue(step, 1_000);
+    if (d > maxDec) maxDec = d;
+  }
+  return maxDec;
 }
 
 /**
@@ -556,7 +644,9 @@ export function computeDualScales(maxLoc, maxStars) {
   for (const intervals of [5, 6, 7, 8]) {
     const locMinUnit = maxLoc >= 100_000 ? 10_000 : 1_000;
     const locCand = snapNiceStep((Math.max(maxLoc, 10_000) * 1.05) / intervals, locMinUnit);
-    const starCand = snapNiceStep((Math.max(maxStars, 10) * 1.08) / intervals, 1);
+    const starCand = snapNiceStep((Math.max(maxStars, 10) * 1.08) / intervals, 1, {
+      integerOnly: true,
+    });
 
     const locMax = locCand.step * intervals;
     const starMax = starCand.step * intervals;
@@ -567,13 +657,17 @@ export function computeDualScales(maxLoc, maxStars) {
 
     const locFill = maxLoc / locMax;
     const starFill = maxStars / starMax;
+    const locDecimals = maxAxisTickDecimals(locCand.step, intervals, 1_000);
+    const starDecimals = maxAxisTickDecimals(starCand.step, intervals, 10_000);
 
-    // Score: prefer fills around 0.85, clean multipliers, and 6-8 intervals
+    // Score: prefer fills around 0.85, clean multipliers, <= 1 decimal in display units, and 6-8 intervals
     let score = 0;
     score += Math.abs(locFill - 0.88) * 12;
     score += Math.abs(starFill - 0.85) * 10;
     if (!PREFERRED_MULTIPLIERS.has(locCand.mult)) score += 1.6;
     if (!PREFERRED_MULTIPLIERS.has(starCand.mult)) score += 1.2;
+    if (locDecimals > 1) score += (locDecimals - 1) * 20;
+    if (starDecimals > 1) score += (starDecimals - 1) * 20;
     if (intervals === 8) score -= 0.4;
     if (intervals === 6) score -= 0.3;
     if (locFill > 0.96) score += 6;
@@ -596,30 +690,15 @@ export function computeDualScales(maxLoc, maxStars) {
 
 export function formatLocTick(val, step = 0) {
   if (val === 0) return '0';
-  if (val >= 1_000_000) {
-    const m = val / 1_000_000;
-    const forceDecimal = step > 0 && step < 1_000_000;
-    return forceDecimal
-      ? `${m.toFixed(1)}M`
-      : `${Number.isInteger(m) ? m : m.toFixed(1).replace(/\.0$/, '')}M`;
-  }
-  if (val >= 1_000) {
-    const k = val / 1_000;
-    return `${Number.isInteger(k) ? k : k.toFixed(1).replace(/\.0$/, '')}K`;
-  }
+  if (val >= 1_000_000) return formatCompactUnit(val, step, 1_000_000, 'M');
+  if (val >= 1_000) return formatCompactUnit(val, step, 1_000, 'K');
   return String(val);
 }
 
-export function formatStarTick(val) {
+export function formatStarTick(val, step = 0) {
   if (val === 0) return '0';
-  if (val >= 1_000_000) {
-    const m = val / 1_000_000;
-    return `${Number.isInteger(m) ? m : m.toFixed(1).replace(/\.0$/, '')}M`;
-  }
-  if (val >= 10_000) {
-    const k = val / 1_000;
-    return `${Number.isInteger(k) ? k : k.toFixed(1).replace(/\.0$/, '')}K`;
-  }
+  if (val >= 1_000_000) return formatCompactUnit(val, step, 1_000_000, 'M');
+  if (val >= 10_000) return formatCompactUnit(val, step, 1_000, 'K');
   return val.toLocaleString('en-US');
 }
 
@@ -1016,6 +1095,9 @@ const THEMES = {
     locHatchOpacity: 0.11,
     star: '#D9480F',
     starAxis: '#C2410C',
+    add: '#157F4A',
+    del: '#C92A2A',
+    specTag: '#3F3F46',
     logoStart: '#1D5EFF',
     logoMid: '#1A84FF',
     logoEnd: '#18B4FF',
@@ -1048,6 +1130,9 @@ const THEMES = {
     locHatchOpacity: 0.14,
     star: '#F97316',
     starAxis: '#FB923C',
+    add: '#3FB950',
+    del: '#F85149',
+    specTag: '#C9D1D9',
     logoStart: '#2F81F7',
     logoMid: '#3B9EFF',
     logoEnd: '#38BDF8',
@@ -1105,7 +1190,7 @@ export function renderStatsSvg(dataset, themeName = 'light') {
   const t = THEMES[themeName];
   if (!t) throw new Error(`Unknown theme: ${themeName}`);
 
-  const { commits, releases, stars, createdTs } = dataset;
+  const { commits, releases, stars, createdTs, sinceLatestRelease } = dataset;
   if (!commits?.length) throw new Error('Dataset has no commits');
 
   const W = 1160;
@@ -1169,7 +1254,7 @@ export function renderStatsSvg(dataset, themeName = 'light') {
       `<text x="${ML - 10}" y="${fmt(y + 3.5)}" text-anchor="end" class="ax-l">${escapeXml(formatLocTick(lv, scales.locStep))}</text>`,
     );
     yGridParts.push(
-      `<text x="${ML + PW + 10}" y="${fmt(y + 3.5)}" text-anchor="start" class="ax-r">${escapeXml(formatStarTick(sv))}</text>`,
+      `<text x="${ML + PW + 10}" y="${fmt(y + 3.5)}" text-anchor="start" class="ax-r">${escapeXml(formatStarTick(sv, scales.starStep))}</text>`,
     );
   }
 
@@ -1275,6 +1360,88 @@ export function renderStatsSvg(dataset, themeName = 'light') {
     ? `<text x="70" y="52"><tspan class="brand-owner">${escapeXml(repoOwner)}</tspan><tspan class="brand-slash" dx="6">/</tspan><tspan class="brand" dx="6">${escapeXml(repoName)}</tspan></text>`
     : `<text x="70" y="52" class="brand">${escapeXml(repoOwner || 'WeQ')}</text>`;
 
+  // Dynamic right-aligned header spec cells so large numbers or tags never overflow
+  const locStr = lastCommit.total.toLocaleString('en-US');
+  const starStr = lastStar.stars.toLocaleString('en-US');
+  const relStr = releases.length.toLocaleString('en-US');
+  const specPadL = 18;
+  const specPadR = 22;
+  const charW18 = 10.9;
+  const charWLabel = 6.7;
+  const deltaGap = 11;
+
+  const specCells = [
+    {
+      w: Math.max(
+        164,
+        Math.ceil(Math.max(locStr.length * charW18, 18 + 'LINES OF CODE'.length * charWLabel)) +
+          specPadL +
+          specPadR,
+      ),
+      render: (x) =>
+        `  <rect x="${x + specPadL}" y="27" width="12" height="3" fill="${t.loc}"/>\n` +
+        `  <text x="${x + specPadL + 18}" y="32" class="spec-k">LINES OF CODE</text>\n` +
+        `  <text x="${x + specPadL}" y="58" class="spec-loc">${locStr}</text>`,
+    },
+    {
+      w: Math.max(
+        114,
+        Math.ceil(Math.max(starStr.length * charW18, 18 + 'STARS'.length * charWLabel)) +
+          specPadL +
+          specPadR,
+      ),
+      render: (x) =>
+        `  <rect x="${x + specPadL}" y="27" width="12" height="3" fill="${t.star}"/>\n` +
+        `  <text x="${x + specPadL + 18}" y="32" class="spec-k">STARS</text>\n` +
+        `  <text x="${x + specPadL}" y="58" class="spec-star">${starStr}</text>`,
+    },
+    {
+      w: Math.max(
+        122,
+        Math.ceil(Math.max(relStr.length * charW18, 18 + 'RELEASES'.length * charWLabel)) +
+          specPadL +
+          specPadR,
+      ),
+      render: (x) =>
+        `  <rect x="${x + specPadL + 2}" y="25" width="6" height="6" transform="rotate(45 ${x + specPadL + 5} 28)" fill="${t.ink}"/>\n` +
+        `  <text x="${x + specPadL + 16}" y="32" class="spec-k">RELEASES</text>\n` +
+        `  <text x="${x + specPadL}" y="58" class="spec-rel">${relStr}</text>`,
+    },
+  ];
+
+  if (sinceLatestRelease?.tag) {
+    const addStr = `+${Math.max(0, sinceLatestRelease.additions || 0).toLocaleString('en-US')}`;
+    const delStr = `-${Math.max(0, sinceLatestRelease.deletions || 0).toLocaleString('en-US')}`;
+    const relTag = sinceLatestRelease.tag;
+    const deltaValW = (addStr.length + delStr.length) * charW18 + deltaGap;
+    const deltaLabelW = 18 + `SINCE ${relTag}`.length * charWLabel;
+    specCells.push({
+      w: Math.max(200, Math.ceil(Math.max(deltaValW, deltaLabelW)) + specPadL + specPadR),
+      render: (x) => {
+        const bx = x + specPadL;
+        return (
+          `  <rect x="${bx}" y="27" width="5.5" height="3" fill="${t.add}"/>\n` +
+          `  <rect x="${bx + 6.5}" y="27" width="5.5" height="3" fill="${t.del}"/>\n` +
+          `  <text x="${bx + 18}" y="32" class="spec-k">SINCE <tspan class="spec-k-tag">${escapeXml(relTag)}</tspan></text>\n` +
+          `  <text x="${bx}" y="58" class="spec-delta"><tspan class="spec-add">${addStr}</tspan><tspan dx="${deltaGap}" class="spec-del">${delStr}</tspan></text>`
+        );
+      },
+    });
+  }
+
+  const specRightEdge = W - 14;
+  const specTotalW = specCells.reduce((sum, cell) => sum + cell.w, 0);
+  let specCurX = specRightEdge - specTotalW;
+  const specDividersSvg = [];
+  const specContentsSvg = [];
+  for (const cell of specCells) {
+    specDividersSvg.push(
+      `  <line x1="${specCurX}" y1="14" x2="${specCurX}" y2="74" stroke="${t.frameOuter}" stroke-width="0.9"/>`,
+    );
+    specContentsSvg.push(cell.render(specCurX));
+    specCurX += cell.w;
+  }
+
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escapeXml(dataset.repo || 'DevvveQ/WeQ')} Lines of Code and GitHub Stars">
   <defs>
     <pattern id="${hatchId}" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
@@ -1294,9 +1461,13 @@ export function renderStatsSvg(dataset, themeName = 'light') {
       .brand-owner { font-family: ${sansFont}; font-size: 22px; font-weight: 500; fill: ${t.inkSub}; letter-spacing: -0.015em; }
       .brand-slash { font-family: ${monoFont}; font-size: 20px; font-weight: 400; fill: ${t.inkMuted}; }
       .spec-k { font-family: ${monoFont}; font-size: 9.5px; font-weight: 600; fill: ${t.inkMuted}; letter-spacing: 0.1em; }
+      .spec-k-tag { fill: ${t.specTag}; letter-spacing: 0.04em; }
       .spec-loc { font-family: ${monoFont}; font-size: 18px; font-weight: 700; fill: ${t.loc}; }
       .spec-star { font-family: ${monoFont}; font-size: 18px; font-weight: 700; fill: ${t.star}; }
       .spec-rel { font-family: ${monoFont}; font-size: 18px; font-weight: 700; fill: ${t.ink}; }
+      .spec-delta { font-family: ${monoFont}; font-size: 18px; font-weight: 700; }
+      .spec-add { fill: ${t.add}; }
+      .spec-del { fill: ${t.del}; }
       .ax-l { font-family: ${monoFont}; font-size: 11px; font-weight: 500; fill: ${t.loc}; }
       .ax-r { font-family: ${monoFont}; font-size: 11px; font-weight: 500; fill: ${t.starAxis}; }
       .ax-x { font-family: ${monoFont}; font-size: 11px; font-weight: 500; fill: ${t.inkSub}; }
@@ -1316,21 +1487,9 @@ export function renderStatsSvg(dataset, themeName = 'light') {
   </g>
   ${titleSvg}
 
-  <line x1="726" y1="14" x2="726" y2="74" stroke="${t.frameOuter}" stroke-width="0.9"/>
-  <line x1="896" y1="14" x2="896" y2="74" stroke="${t.frameOuter}" stroke-width="0.9"/>
-  <line x1="1020" y1="14" x2="1020" y2="74" stroke="${t.frameOuter}" stroke-width="0.9"/>
+${specDividersSvg.join('\n')}
 
-  <rect x="740" y="27" width="12" height="3" fill="${t.loc}"/>
-  <text x="758" y="32" class="spec-k">LINES OF CODE</text>
-  <text x="740" y="58" class="spec-loc">${lastCommit.total.toLocaleString('en-US')}</text>
-
-  <rect x="910" y="27" width="12" height="3" fill="${t.star}"/>
-  <text x="928" y="32" class="spec-k">STARS</text>
-  <text x="910" y="58" class="spec-star">${lastStar.stars.toLocaleString('en-US')}</text>
-
-  <rect x="1036" y="25" width="6" height="6" transform="rotate(45 1039 28)" fill="${t.ink}"/>
-  <text x="1050" y="32" class="spec-k">RELEASES</text>
-  <text x="1034" y="58" class="spec-rel">${releases.length.toLocaleString('en-US')}</text>
+${specContentsSvg.join('\n\n')}
 
   <rect x="${ML}" y="${MT}" width="${PW}" height="${PH}" fill="url(#${dotsId})"/>
   <rect x="${ML}" y="${MT}" width="${PW}" height="${PH}" fill="none" stroke="${t.plotFrame}" stroke-width="0.9" stroke-opacity="${t.plotFrameOpacity}"/>
@@ -1345,7 +1504,10 @@ export function renderStatsSvg(dataset, themeName = 'light') {
   </g>
 
   <path d="${locAreaD}" fill="url(#${hatchId})"/>
-  <path d="${starLineD}" fill="none" stroke="${t.star}" stroke-width="2.1" stroke-linejoin="round"/>
+  <g>
+    <path d="${starLineD}" fill="none" stroke="${t.star}" stroke-width="2.1" stroke-linejoin="round"/>
+    <circle cx="${fmt(exStar)}" cy="${fmt(eyStar)}" r="3.6" fill="${t.star}" stroke="${t.bg}" stroke-width="1.5"/>
+  </g>
   <path d="${locLineD}" fill="none" stroke="${t.loc}" stroke-width="2.15" stroke-linejoin="round"/>
 
   <g>
@@ -1357,7 +1519,6 @@ export function renderStatsSvg(dataset, themeName = 'light') {
   <g>
     ${majorMarksSvg.join('\n    ')}
     <rect x="${fmt(exLoc - 3.5)}" y="${fmt(eyLoc - 3.5)}" width="7" height="7" fill="${t.loc}" stroke="${t.bg}" stroke-width="1.5"/>
-    <circle cx="${fmt(exStar)}" cy="${fmt(eyStar)}" r="3.6" fill="${t.star}" stroke="${t.bg}" stroke-width="1.5"/>
   </g>
   <g>
     ${tagsSvg.join('\n    ')}
@@ -1412,6 +1573,7 @@ async function main() {
       createdTs: gh.createdTs,
       commits: gitData.devChain,
       releases: gitData.releases,
+      sinceLatestRelease: gitData.sinceLatestRelease,
       stars: gh.stars,
     };
     if (opts.writeJson) {
@@ -1432,8 +1594,11 @@ async function main() {
   const elapsed = ((Date.now() - t0) / 1000).toFixed(2);
   const lastCommit = dataset.commits[dataset.commits.length - 1];
   const lastStar = dataset.stars[dataset.stars.length - 1];
+  const deltaSummary = dataset.sinceLatestRelease
+    ? `, since ${dataset.sinceLatestRelease.tag}=+${dataset.sinceLatestRelease.additions}/-${dataset.sinceLatestRelease.deletions}`
+    : '';
   console.log(
-    `Generated light (${Buffer.byteLength(light.svg)} B) & dark (${Buffer.byteLength(dark.svg)} B) SVGs in ${elapsed}s | commits=${dataset.commits.length}, releases=${dataset.releases.length}, loc=${lastCommit.total}, stars=${lastStar?.stars ?? 0}`,
+    `Generated light (${Buffer.byteLength(light.svg)} B) & dark (${Buffer.byteLength(dark.svg)} B) SVGs in ${elapsed}s | commits=${dataset.commits.length}, releases=${dataset.releases.length}, loc=${lastCommit.total}, stars=${lastStar?.stars ?? 0}${deltaSummary}`,
   );
 }
 

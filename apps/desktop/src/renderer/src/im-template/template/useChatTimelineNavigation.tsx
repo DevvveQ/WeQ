@@ -210,6 +210,7 @@ export function useChatTimelineNavigation({
   const readingPositionApplied = useRef(false);
 
   const readGestureUntil = useRef(0);
+  const pendingBottomReadRef = useRef(false);
   const messagesForDock = useRef(messages);
   messagesForDock.current = messages;
   const currentDock = useRef(unreadDock);
@@ -355,6 +356,7 @@ export function useChatTimelineNavigation({
     setLocatedSeq(null);
     dockTask.current = null;
     setDockJumping(false);
+    pendingBottomReadRef.current = false;
   }, [navigationKey]);
 
   const timelineEnabled = visibleMessages.length > TIMELINE_VIRTUAL_THRESHOLD;
@@ -371,25 +373,38 @@ export function useChatTimelineNavigation({
     const layout = bottomLayoutRef.current;
     if (!scroll || !atBottomRef.current || !current.tabActive || !current.atLatest || !layout)
       return;
-    const revision = timelineViewport(scroll)?.scrollRevision?.();
-    const layoutShiftedFromBottom =
-      layout.height > 0 &&
-      layout.viewportHeight > 0 &&
-      (layout.height !== scroll.scrollHeight || layout.viewportHeight !== scroll.clientHeight) &&
-      Math.abs(Math.max(0, layout.height - layout.viewportHeight) - scroll.scrollTop) <= 2;
-    if (layout.revision !== revision && !layoutShiftedFromBottom) return;
-    if (scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop > 1) {
-      scrollMessagesToBottomRef.current();
-    } else if (
-      layout.height !== scroll.scrollHeight ||
-      layout.viewportHeight !== scroll.clientHeight
-    ) {
-      bottomLayoutRef.current = {
-        height: scroll.scrollHeight,
-        viewportHeight: scroll.clientHeight,
-        revision,
-      };
+    const viewport = timelineViewport(scroll);
+    // 已有贴底/定位命令在途（如 iOS 惯性杀停或底端补测收敛）时不重复重启，避免取消正在排队的杀惯性。
+    if (viewport?.isProgrammaticScroll?.()) return;
+    const revision = viewport?.scrollRevision?.();
+    if (scroll.clientHeight <= 0) {
+      bottomLayoutRef.current = { height: 0, viewportHeight: 0, revision };
+      return;
     }
+    const sizeChanged =
+      layout.height !== scroll.scrollHeight || layout.viewportHeight !== scroll.clientHeight;
+    const atNewBottom = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 1;
+    if (atNewBottom) {
+      if (sizeChanged) {
+        bottomLayoutRef.current = {
+          height: scroll.scrollHeight,
+          viewportHeight: scroll.clientHeight,
+          revision,
+        };
+      }
+      return;
+    }
+    // 零尺寸初次挂载或隐藏容器恢复可见时，只要用户未介入滚动即重新贴底。
+    if (layout.height <= 0 || layout.viewportHeight <= 0) {
+      if (layout.revision === revision) scrollMessagesToBottomRef.current();
+      return;
+    }
+    // scrollTop 已明显离开旧底部（如用户或外部刚改了 scrollTop 但 onScroll 尚未到达）时不再强拉回底。
+    const oldBottom = Math.max(0, layout.height - layout.viewportHeight);
+    const atOrPastOldBottom = scroll.scrollTop >= oldBottom - 2;
+    if (!sizeChanged || !atOrPastOldBottom) return;
+    if (layout.revision !== revision && Math.abs(oldBottom - scroll.scrollTop) > 2) return;
+    scrollMessagesToBottomRef.current();
   }, []);
 
   useLayoutEffect(() => {
@@ -584,8 +599,12 @@ export function useChatTimelineNavigation({
     }
     readGestureUntil.current = 0;
     const viewport = timelineViewport(scroll);
-    if (viewport) viewport.bottom();
-    else scroll.scrollTop = scroll.scrollHeight;
+    if (viewport) {
+      viewport.bottom(() => {
+        atBottomRef.current = false;
+        pendingBottomReadRef.current = false;
+      });
+    } else scroll.scrollTop = scroll.scrollHeight;
     atBottomRef.current = true;
     holdingHistoryPosition.current = false;
     bottomLayoutRef.current = {
@@ -613,6 +632,16 @@ export function useChatTimelineNavigation({
   async function jumpToBottomAndRead() {
     if (jumpingToLatest) return;
     readGestureUntil.current = 0;
+    const settleBottomRead = () => {
+      scrollMessagesToBottomRef.current();
+      // 显式跳转后再按最新窗口/账号/可见性守卫发已读；若 iOS 正在杀惯性等待贴底，落地后补发。
+      if (isScrolledToBottom(2)) {
+        pendingBottomReadRef.current = false;
+        requestReadAtBottom();
+      } else {
+        pendingBottomReadRef.current = true;
+      }
+    };
     if (!atLatest) {
       if (!onJumpToLatest) return;
       const previousLocate = locateTask.current;
@@ -629,17 +658,14 @@ export function useChatTimelineNavigation({
             !current.tabActive
           )
             return;
-          scrollMessagesToBottomRef.current();
-          requestReadAtBottom();
+          settleBottomRead();
         });
       } finally {
         setJumpingToLatest(false);
       }
       return;
     }
-    scrollMessagesToBottom();
-    // 显式跳转后再按最新窗口/账号/可见性守卫发已读，不依赖后续滚动事件。
-    requestReadAtBottom();
+    settleBottomRead();
   }
 
   jumpToBottomAndReadRef.current = jumpToBottomAndRead;
@@ -691,7 +717,10 @@ export function useChatTimelineNavigation({
     const distanceFromBottom = height - viewportHeight - top;
     const bottom = distanceFromBottom <= 2;
     const layout = bottomLayoutRef.current;
-    const revision = timelineViewport(scroll)?.scrollRevision?.();
+    const viewport = timelineViewport(scroll);
+    const revision = viewport?.scrollRevision?.();
+    const programmaticScroll = viewport?.isProgrammaticScroll?.() ?? false;
+    const scrollingToBottom = viewport?.isScrollingToBottom?.() ?? false;
     // 原生布局锚定也会派发 scroll；高度已变且仍在旧底部位置时，不当作用户离开底部。
     const bottomResized =
       atBottomRef.current &&
@@ -710,11 +739,17 @@ export function useChatTimelineNavigation({
     const userReachedLatest = bottom && atLatest && delta > 0 && readGestureActive;
     if (userReachedLatest) holdingHistoryPosition.current = false;
     if (distanceFromBottom <= 48 && atLatest) setShowBottomJump(false);
-    else if (Math.abs(delta) > 1) setShowBottomJump(delta > 0);
+    else if (!programmaticScroll && Math.abs(delta) > 1) setShowBottomJump(delta > 0);
     if (!atLatest || holdingHistoryPosition.current) {
       atBottomRef.current = false;
-    } else if (!bottomResized && (!bottom || !initialReadingPosition || readGestureActive)) {
+      pendingBottomReadRef.current = false;
+    } else if (
+      !bottomResized &&
+      (!scrollingToBottom || bottom) &&
+      (!bottom || !initialReadingPosition || readGestureActive || pendingBottomReadRef.current)
+    ) {
       atBottomRef.current = bottom;
+      if (!bottom) pendingBottomReadRef.current = false;
     }
     if (bottom && atBottomRef.current)
       bottomLayoutRef.current = {
@@ -722,7 +757,10 @@ export function useChatTimelineNavigation({
         viewportHeight,
         revision,
       };
-    if (bottom && readGestureActive) requestReadAtBottom();
+    if (bottom && (readGestureActive || pendingBottomReadRef.current)) {
+      pendingBottomReadRef.current = false;
+      requestReadAtBottom();
+    }
     if (bottom && atLatest && newMessagePill > 0) {
       setNewMessagePill(0);
     }

@@ -40,7 +40,69 @@ function deep(node: Record<string, unknown>): Record<string, unknown> {
 }
 
 const util = deep({});
-const trpc = deep({ ...homeStub, useUtils: () => util });
+const trpc = deep({
+  ...homeStub,
+  account: {
+    getOnlineStatus: {
+      useQuery: () => ({
+        ...queryStub(),
+        data: { uid: 'u_self', type: 10, typeName: '在线', subType: 0, displayStatus: '在线' },
+      }),
+    },
+    getAccountConfig: {
+      useQuery: () => ({
+        ...queryStub(),
+        data: { uin: '10001', configId: 'fixture' },
+      }),
+    },
+    getGroupAlbumAccessState: {
+      useQuery: () => ({
+        ...queryStub(),
+        data: {
+          qqOnline: true,
+          attachEnabled: true,
+          hasA2: true,
+          hasD2: true,
+          hasD2Key: true,
+          hasGuid: true,
+          ssoReady: true,
+          source: { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' },
+        },
+      }),
+    },
+    profileExtras: {
+      signatureHistory: {
+        useInfiniteQuery: () => ({
+          ...queryStub(),
+          data: {
+            pages: [
+              {
+                items: [
+                  {
+                    id: 'sig-1',
+                    createdAt: 1_767_000_000,
+                    action: '',
+                    data: '',
+                    text: '一条历史个性签名',
+                    location: '',
+                    likes: 0,
+                    liked: false,
+                    likeUsers: [],
+                    comments: [],
+                  },
+                ],
+                nextCursor: null,
+              },
+            ],
+          },
+          hasNextPage: false,
+          fetchNextPage: noop,
+        }),
+      },
+    },
+  },
+  useUtils: () => util,
+});
 (trpc as unknown as { useUtils: () => typeof util }).useUtils = () => util;
 
 export { trpc };

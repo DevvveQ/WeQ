@@ -1,14 +1,8 @@
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
-import {
-  dismissProfileCard,
-  ownsProfileCard,
-  previewProfileCardDismissal,
-} from './profileCardMotion';
-import { POKE_PRESS_MS, pressProfileAvatar, profileAvatarAtClick } from './profilePokeMotion';
+import { dismissProfileCard, ownsProfileCard } from './profileCardMotion';
+import { pressProfileAvatar, profileAvatarAtClick } from './profilePokeMotion';
 import { topSurface } from './surfaceEscape';
 import { runForceClick } from './forceClick';
-import { deviceLandscape } from './responsiveLayout';
-import { isRemoteClient } from './remoteClient';
 
 const MOUSE_DOUBLE_CLICK_MS = 300;
 const TOUCH_DOUBLE_CLICK_MS = 380;
@@ -19,36 +13,44 @@ const MOUSE_RADIUS = 4;
 const TOUCH_RADIUS = 24;
 const TOUCH_BOUNDS_SLOP = 6;
 
+type ClickPointer = 'mouse' | 'pen' | 'touch';
+
 export type ProfileShortcut = {
-  landscape?: () => void;
-  portrait?: () => void;
+  openChat?: () => void;
+  poke?: () => void;
 };
 
 const pendingClicks = new WeakMap<Document, () => void>();
-const touchReleases = new WeakMap<
+const pointerReleases = new WeakMap<
   Document,
-  Pick<PointerEvent, 'clientX' | 'clientY' | 'timeStamp'>
+  Pick<PointerEvent, 'clientX' | 'clientY' | 'timeStamp'> & { pointerType: 'touch' | 'pen' }
 >();
 
 export function trackProfileTouch(document: Document) {
   const rememberDown = (event: PointerEvent) => {
-    if (event.isTrusted && event.pointerType !== 'touch') touchReleases.delete(document);
+    if (!event.isTrusted || !event.isPrimary) return;
+    const previous = pointerReleases.get(document);
+    if (previous && event.pointerType !== previous.pointerType) pointerReleases.delete(document);
   };
   const rememberUp = (event: PointerEvent) => {
-    if (event.isTrusted && event.isPrimary && event.pointerType === 'touch')
-      touchReleases.set(document, {
+    if (!event.isTrusted || !event.isPrimary) return;
+    if (event.pointerType === 'touch' || event.pointerType === 'pen') {
+      pointerReleases.set(document, {
+        pointerType: event.pointerType,
         clientX: event.clientX,
         clientY: event.clientY,
         timeStamp: event.timeStamp,
       });
-    else if (event.isTrusted && event.pointerType !== 'touch') touchReleases.delete(document);
+    } else {
+      pointerReleases.delete(document);
+    }
   };
   document.addEventListener('pointerdown', rememberDown, { capture: true, passive: true });
   document.addEventListener('pointerup', rememberUp, { capture: true, passive: true });
   return () => {
     document.removeEventListener('pointerdown', rememberDown, true);
     document.removeEventListener('pointerup', rememberUp, true);
-    touchReleases.delete(document);
+    pointerReleases.delete(document);
     pendingClicks.get(document)?.();
   };
 }
@@ -64,22 +66,30 @@ function plainPrimaryClick(event: MouseEvent) {
   );
 }
 
-function isLandscape(view: Window) {
-  // Remote 竖屏弹起软键盘时视口会变矮，用设备方向判断避免误切到横屏会话跳转。
-  return isRemoteClient() ? deviceLandscape() : view.matchMedia('(orientation: landscape)').matches;
-}
-
-function clickPointer(event: MouseEvent, document: Document, view: Window) {
-  // WebKit/旧版 WebView 会把触屏合成的 click 标为 mouse 或空串；用触控半径容忍轻触位移与渲染卡顿。
-  const touch = touchReleases.get(document);
-  if (
-    touch &&
-    event.timeStamp >= touch.timeStamp - TOUCH_CLICK_SKEW_MS &&
-    event.timeStamp - touch.timeStamp <= TOUCH_CLICK_MAX_LAG_MS &&
-    Math.hypot(event.clientX - touch.clientX, event.clientY - touch.clientY) <= TOUCH_RADIUS
-  )
-    return 'touch';
-  if ('pointerType' in event && event.pointerType) return event.pointerType;
+function clickPointer(
+  event: MouseEvent,
+  document: Document,
+  view: Window,
+): ClickPointer | undefined {
+  // WebKit/旧版 WebView 会把触屏或触控笔合成的 click 标为 mouse 或空串；用对应容差匹配最近一次松手。
+  const release = pointerReleases.get(document);
+  if (release) {
+    const radius = release.pointerType === 'touch' ? TOUCH_RADIUS : MOUSE_RADIUS;
+    if (
+      event.timeStamp >= release.timeStamp - TOUCH_CLICK_SKEW_MS &&
+      event.timeStamp - release.timeStamp <= TOUCH_CLICK_MAX_LAG_MS &&
+      Math.hypot(event.clientX - release.clientX, event.clientY - release.clientY) <= radius
+    )
+      return release.pointerType;
+  }
+  if ('pointerType' in event && event.pointerType) {
+    if (
+      event.pointerType === 'touch' ||
+      event.pointerType === 'mouse' ||
+      event.pointerType === 'pen'
+    )
+      return event.pointerType;
+  }
   return view.matchMedia('(any-hover: hover)').matches ? 'mouse' : undefined;
 }
 
@@ -92,13 +102,12 @@ export function activateProfile(
   const click = 'key' in event ? undefined : event;
   if (
     runForceClick(event.nativeEvent, 'profile', () => {
-      const view = document.defaultView;
-      if (!shortcut?.landscape || !view || !isLandscape(view)) return false;
+      if (!shortcut?.openChat) return false;
       pendingClicks.get(document)?.();
       const current = topSurface(document, false);
       if (current && ownsProfileCard(current, event.currentTarget, click?.nativeEvent))
         dismissProfileCard(current);
-      shortcut.landscape();
+      shortcut.openChat();
       return true;
     })
   ) {
@@ -112,46 +121,43 @@ export function activateProfile(
   let deferOpen = false;
   if (view && click && click.detail > 0 && plainPrimaryClick(click.nativeEvent)) {
     const pointer = clickPointer(click.nativeEvent, document, view);
-    const landscape = isLandscape(view);
-    const action = landscape ? shortcut?.landscape : shortcut?.portrait;
-    // 次数由 WeQ 自己的时间窗决定，鼠标 click.detail 仍可能包含更早的点击。
-    if ((action || closesCard) && (pointer === 'touch' || pointer === 'mouse')) {
-      const windowMs = pointer === 'touch' ? TOUCH_DOUBLE_CLICK_MS : MOUSE_DOUBLE_CLICK_MS;
-      deferOpen = pointer === 'touch' && !landscape && Boolean(action) && !closesCard;
-      const newCard = () => {
-        const current = topSurface(document, false);
-        return current !== previous ? current : undefined;
-      };
-      const avatar =
-        !landscape && action ? profileAvatarAtClick(event.currentTarget, event.target) : undefined;
-      captureSecondClick(
-        view,
-        document,
-        click,
-        pointer,
-        windowMs,
-        () => {
-          const current = action && !closesCard && !deferOpen ? newCard() : undefined;
-          if (current) dismissProfileCard(current);
-          action?.();
-        },
-        deferOpen ? openProfile : undefined,
-        avatar
-          ? () => {
-              if (!avatar.isConnected) return;
-              const reducedMotion = view.matchMedia('(prefers-reduced-motion: reduce)').matches;
-              const finishAvatar = pressProfileAvatar(avatar, reducedMotion);
-              const current = !reducedMotion && !closesCard && !deferOpen ? newCard() : undefined;
-              const fade = current
-                ? previewProfileCardDismissal(current, POKE_PRESS_MS, windowMs)
-                : undefined;
-              return (confirmed) => {
-                if (!confirmed) fade?.cancel();
-                finishAvatar(confirmed);
-              };
-            }
-          : undefined,
-      );
+    if (pointer) {
+      const isTouch = pointer === 'touch';
+      const action = isTouch ? shortcut?.poke : shortcut?.openChat;
+      // 次数由 WeQ 自己的时间窗决定，鼠标 click.detail 仍可能包含更早的点击。
+      if (action || closesCard) {
+        const windowMs = isTouch ? TOUCH_DOUBLE_CLICK_MS : MOUSE_DOUBLE_CLICK_MS;
+        deferOpen = isTouch && Boolean(action) && !closesCard;
+        const newCard = () => {
+          const current = topSurface(document, false);
+          return current !== previous ? current : undefined;
+        };
+        const avatar =
+          isTouch && action ? profileAvatarAtClick(event.currentTarget, event.target) : undefined;
+        captureSecondClick(
+          view,
+          document,
+          click,
+          pointer,
+          windowMs,
+          () => {
+            const current = action && !closesCard && !deferOpen ? newCard() : undefined;
+            if (current) dismissProfileCard(current);
+            action?.();
+          },
+          deferOpen ? openProfile : undefined,
+          avatar
+            ? () => {
+                if (!avatar.isConnected) return;
+                const reducedMotion = view.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                const finishAvatar = pressProfileAvatar(avatar, reducedMotion);
+                return (confirmed) => {
+                  finishAvatar(confirmed);
+                };
+              }
+            : undefined,
+        );
+      }
     }
   }
   if (closesCard) dismissProfileCard(previous);
@@ -163,7 +169,7 @@ function captureSecondClick(
   view: Window,
   document: Document,
   first: ReactMouseEvent,
-  pointer: 'mouse' | 'touch',
+  pointer: ClickPointer,
   windowMs: number,
   action: () => void,
   onSingleClick?: () => void,
@@ -171,8 +177,9 @@ function captureSecondClick(
 ) {
   const x = first.clientX;
   const y = first.clientY;
-  const radius = pointer === 'touch' ? TOUCH_RADIUS : MOUSE_RADIUS;
-  const bounds = pointer === 'touch' ? first.currentTarget.getBoundingClientRect() : undefined;
+  const isTouch = pointer === 'touch';
+  const radius = isTouch ? TOUCH_RADIUS : MOUSE_RADIUS;
+  const bounds = isTouch ? first.currentTarget.getBoundingClientRect() : undefined;
   const nearFirst = ({ clientX, clientY }: MouseEvent) =>
     Math.hypot(clientX - x, clientY - y) <= radius &&
     (!bounds ||

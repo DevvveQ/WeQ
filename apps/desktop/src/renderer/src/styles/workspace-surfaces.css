@@ -172,8 +172,36 @@ html[data-theme='dark'] .weq-nonmodal-layer > :first-child {
 }
 :where(html[data-weq-layout='single']) .chat-main[data-workspace-surface] {
   top: 40px;
-  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(64px + var(--weq-safe-bottom, env(safe-area-inset-bottom, 0px)));
   height: auto;
+}
+:where(html[data-weq-layout='single']) .weq-workspace-primary > .weq-workspace-page-host {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  background: transparent;
+  pointer-events: none;
+}
+:where(html[data-weq-layout='single'])
+  .weq-workspace-primary
+  > .weq-workspace-page-host
+  > .weq-workspace-page {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  background: var(--weq-bg-surface);
+}
+:where(html[data-weq-layout='single'])
+  .weq-workspace-primary
+  > .weq-workspace-page-host
+  > .weq-workspace-page[data-mobile-underlay] {
+  z-index: 1;
+}
+:where(html[data-weq-layout='single'])
+  .weq-workspace-primary
+  > .weq-workspace-page-host
+  > .weq-workspace-page:not([data-mobile-underlay]):not([hidden]) {
+  z-index: 2;
 }
 :where(html[data-weq-layout='single']) .weq-workspace-sidecar {
   position: absolute;
@@ -181,6 +209,9 @@ html[data-theme='dark'] .weq-nonmodal-layer > :first-child {
   z-index: 20;
   width: calc(100% - 56px);
   max-width: 480px;
+}
+:where(html[data-weq-layout='single']) .weq-workspace-sidecar[data-mobile-underlay] {
+  z-index: 1;
 }
 :where(html[data-weq-layout='single']) .weq-overlay-layer.weq-nonmodal-layer,
 :where(html[data-weq-layout='single']) .weq-dialog-layer.weq-nonmodal-layer {

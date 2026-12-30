@@ -113,11 +113,14 @@ import {
 import {
   DEFAULT_CONVERSATION_MAX_EDGES,
   DEFAULT_CONVERSATION_WINDOW_SECONDS,
-  buildConversationGraph,
-  type ConversationMessage,
   type ConversationGraphEdge,
+  type ConversationGraphResult,
 } from './conversation_graph';
-import { segmentWords } from './text_segment';
+import {
+  createConversationGraphSession,
+  createWordTallySession,
+  type AnnualReportWorkerClient,
+} from './annual_report/worker_client';
 import { groupBotFilter, type GroupBotSummary } from './group_bot_filter';
 import {
   AnalyticsMessageSource,
@@ -414,6 +417,12 @@ const OWN_ADMIN_PERMISSION_TTL_MS = 5 * 60_000;
 export class GroupInfoService {
   private joins?: JsonStore<MemberJoin[]>;
   private botFilterContextProvider?: () => Promise<MessageFilterContext>;
+  private analyticsWorker?: AnnualReportWorkerClient;
+
+  /** 可选注入共享分析 Worker（默认自动复用全局配置的 annualReportWorker）。 */
+  setAnalyticsWorker(worker?: AnnualReportWorkerClient): void {
+    this.analyticsWorker = worker;
+  }
 
   /** 注入共享的机器人融合过滤上下文提供者（如主进程已挂接实时消息证据的 ProfileService）。 */
   setBotFilterContextProvider(provider?: () => Promise<MessageFilterContext>): void {
@@ -759,14 +768,17 @@ export class GroupInfoService {
       });
       grayTipTableAvailable = progress.grayTipTableAvailable;
       grayTipsPartial = progress.grayTipsPartial;
-      const targetMember = targetUid
-        ? invitationIdentityIndex(members, groupCode).get(targetUid)
-        : undefined;
+      const byId = targetUid ? invitationIdentityIndex(members, groupCode) : undefined;
+      const targetMember = targetUid ? byId?.get(targetUid) : undefined;
       events = targetUid
-        ? this.invitationScanner.store.queryMemberEvents(codeStr, {
-            uid: targetUid,
-            uin: targetMember && targetMember.uin > 0n ? targetMember.uin.toString() : undefined,
-          })
+        ? this.invitationScanner.store.queryMemberEvents(
+            codeStr,
+            {
+              uid: targetUid,
+              uin: targetMember && targetMember.uin > 0n ? targetMember.uin.toString() : undefined,
+            },
+            byId,
+          )
         : this.invitationScanner.store.queryGroupEvents(codeStr);
       events.push(...this.liveJoinEventsForGroup(codeStr));
     } else {
@@ -824,7 +836,8 @@ export class GroupInfoService {
         if (error instanceof Error && /no such table/i.test(error.message)) return [];
         throw error;
       });
-    const targetMember = invitationIdentityIndex(members, groupCode).get(targetUid);
+    const byId = invitationIdentityIndex(members, groupCode);
+    const targetMember = byId.get(targetUid);
     const targetUin =
       targetMember && targetMember.uin > 0n ? targetMember.uin.toString() : undefined;
     const progress = await this.invitationScanner.quickScanMember(
@@ -840,10 +853,14 @@ export class GroupInfoService {
       { members, signal: options?.signal, batchSize: options?.batchSize },
     );
     const events = [
-      ...this.invitationScanner.store.queryMemberEvents(codeStr, {
-        uid: targetUid,
-        uin: targetUin,
-      }),
+      ...this.invitationScanner.store.queryMemberEvents(
+        codeStr,
+        {
+          uid: targetUid,
+          uin: targetUin,
+        },
+        byId,
+      ),
       ...this.liveJoinEventsForGroup(codeStr),
     ];
     const profiles = await this.resolveInvitationProfiles(groupCode, members, events, targetUid);
@@ -2823,115 +2840,120 @@ export class GroupInfoService {
     const hourly: Record<number, number> = {};
     for (let i = 0; i < 24; i++) hourly[i] = 0;
     const dailySet = new Set<string>();
-    const phraseCounts = new Map<string, number>();
     const emojiCounts = new Map<string, { faceId: number; faceText: string; count: number }>();
+    const wordTally = createWordTallySession({
+      limit: 10,
+      signal: databaseRequestSignal(),
+      worker: this.analyticsWorker,
+    });
 
-    for await (const msg of this.analysis.messages('group', String(groupCode), {
-      startTime,
-      endTime,
-      messageIds,
-      sender: memberUid,
-      senderUin: memberUin,
-    })) {
-      if (
-        !(memberUid && msg.senderUid === memberUid) &&
-        !(memberUin && String(msg.senderUin) === memberUin)
-      )
-        continue;
+    try {
+      for await (const msg of this.analysis.messages('group', String(groupCode), {
+        startTime,
+        endTime,
+        messageIds,
+        sender: memberUid,
+        senderUin: memberUin,
+      })) {
+        if (
+          !(memberUid && msg.senderUid === memberUid) &&
+          !(memberUin && String(msg.senderUin) === memberUin)
+        )
+          continue;
 
-      const sendTime = Number(msg.sendTime);
-      stats.totalMessages++;
+        const sendTime = Number(msg.sendTime);
+        stats.totalMessages++;
 
-      // Classify by element kind
-      let hasText = false;
-      let hasImage = false;
-      let hasVoice = false;
-      let hasVideo = false;
-      let hasEmoji = false;
+        // Classify by element kind
+        let hasText = false;
+        let hasImage = false;
+        let hasVoice = false;
+        let hasVideo = false;
+        let hasEmoji = false;
 
-      for (const el of msg.elements) {
-        switch (el.kind) {
-          case 'text':
-            hasText = true;
-            // 分词统计高频词（常用语），跳过 @ 提及（见 'at' 分支）。
-            if (el.textContent) {
-              for (const word of segmentWords(String(el.textContent))) {
-                phraseCounts.set(word, (phraseCounts.get(word) ?? 0) + 1);
+        for (const el of msg.elements) {
+          switch (el.kind) {
+            case 'text':
+              hasText = true;
+              // 分词统计高频词（常用语），跳过 @ 提及（见 'at' 分支）。
+              if (el.textContent) {
+                await wordTally.add(String(el.textContent));
               }
+              break;
+            case 'at':
+              // @某人 仍算一条文本消息，但其文本不计入常用语。
+              hasText = true;
+              break;
+            case 'pic':
+              hasImage = true;
+              break;
+            case 'ptt':
+              hasVoice = true;
+              break;
+            case 'video':
+              hasVideo = true;
+              break;
+            case 'face': {
+              hasEmoji = true;
+              const faceId = Number(el.faceId);
+              if (Number.isFinite(faceId)) {
+                const key = String(faceId);
+                const prev = emojiCounts.get(key);
+                emojiCounts.set(key, {
+                  faceId,
+                  faceText: el.faceText ? String(el.faceText) : (prev?.faceText ?? ''),
+                  count: (prev?.count ?? 0) + 1,
+                });
+              }
+              break;
             }
-            break;
-          case 'at':
-            // @某人 仍算一条文本消息，但其文本不计入常用语。
-            hasText = true;
-            break;
-          case 'pic':
-            hasImage = true;
-            break;
-          case 'ptt':
-            hasVoice = true;
-            break;
-          case 'video':
-            hasVideo = true;
-            break;
-          case 'face': {
-            hasEmoji = true;
-            const faceId = Number(el.faceId);
-            if (Number.isFinite(faceId)) {
-              const key = String(faceId);
-              const prev = emojiCounts.get(key);
-              emojiCounts.set(key, {
-                faceId,
-                faceText: el.faceText ? String(el.faceText) : (prev?.faceText ?? ''),
-                count: (prev?.count ?? 0) + 1,
-              });
-            }
-            break;
+            case 'mface':
+            case 'emojiBounce':
+              hasEmoji = true;
+              break;
           }
-          case 'mface':
-          case 'emojiBounce':
-            hasEmoji = true;
-            break;
+        }
+
+        if (hasText) stats.textMessages++;
+        if (hasImage) stats.imageMessages++;
+        if (hasVoice) stats.voiceMessages++;
+        if (hasVideo) stats.videoMessages++;
+        if (hasEmoji) stats.emojiMessages++;
+        if (!hasText && !hasImage && !hasVoice && !hasVideo && !hasEmoji) {
+          stats.otherMessages++;
+        }
+
+        const date = analyticsDayParts(sendTime);
+        if (date) {
+          if (stats.firstMessageTime === null || sendTime < stats.firstMessageTime) {
+            stats.firstMessageTime = sendTime;
+          }
+          if (stats.lastMessageTime === null || sendTime > stats.lastMessageTime) {
+            stats.lastMessageTime = sendTime;
+          }
+          const hour = date.hour;
+          hourly[hour] = (hourly[hour] ?? 0) + 1;
+          dailySet.add(date.day);
         }
       }
 
-      if (hasText) stats.textMessages++;
-      if (hasImage) stats.imageMessages++;
-      if (hasVoice) stats.voiceMessages++;
-      if (hasVideo) stats.videoMessages++;
-      if (hasEmoji) stats.emojiMessages++;
-      if (!hasText && !hasImage && !hasVoice && !hasVideo && !hasEmoji) {
-        stats.otherMessages++;
-      }
+      stats.activeDays = dailySet.size;
 
-      const date = analyticsDayParts(sendTime);
-      if (date) {
-        if (stats.firstMessageTime === null || sendTime < stats.firstMessageTime) {
-          stats.firstMessageTime = sendTime;
-        }
-        if (stats.lastMessageTime === null || sendTime > stats.lastMessageTime) {
-          stats.lastMessageTime = sendTime;
-        }
-        const hour = date.hour;
-        hourly[hour] = (hourly[hour] ?? 0) + 1;
-        dailySet.add(date.day);
-      }
+      const { words } = await wordTally.finish();
+      const commonPhrases = words.map(({ word, count }) => ({ phrase: word, count }));
+
+      const commonEmojis = [...emojiCounts.values()].sort((a, b) => b.count - a.count).slice(0, 12);
+
+      return {
+        statistics: stats,
+        timeDistribution: hourly,
+        commonPhrases,
+        commonEmojis,
+      };
+    } catch (error) {
+      wordTally.abort();
+      throw error;
     }
-
-    stats.activeDays = dailySet.size;
-
-    const commonPhrases = [...phraseCounts.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 10)
-      .map(([phrase, count]) => ({ phrase, count }));
-
-    const commonEmojis = [...emojiCounts.values()].sort((a, b) => b.count - a.count).slice(0, 12);
-
-    return {
-      statistics: stats,
-      timeDistribution: hourly,
-      commonPhrases,
-      commonEmojis,
-    };
   }
 
   /**
@@ -2971,25 +2993,28 @@ export class GroupInfoService {
     startTime?: number,
     endTime?: number,
   ): Promise<GroupWordCloudItem[]> {
-    const counts = new Map<string, number>();
+    const wordTally = createWordTallySession({
+      limit,
+      signal: databaseRequestSignal(),
+      worker: this.analyticsWorker,
+    });
 
-    for await (const msg of this.analysis.messages('group', String(groupCode), {
-      startTime,
-      endTime,
-    })) {
-      for (const el of msg.elements) {
-        if (el.kind === 'text' && el.textContent) {
-          for (const word of segmentWords(String(el.textContent))) {
-            counts.set(word, (counts.get(word) ?? 0) + 1);
+    try {
+      for await (const msg of this.analysis.messages('group', String(groupCode), {
+        startTime,
+        endTime,
+      })) {
+        for (const el of msg.elements) {
+          if (el.kind === 'text' && el.textContent) {
+            await wordTally.add(String(el.textContent));
           }
         }
       }
+      return (await wordTally.finish()).words;
+    } catch (error) {
+      wordTally.abort();
+      throw error;
     }
-
-    return [...counts.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, limit)
-      .map(([word, count]) => ({ word, count }));
   }
 
   private async analysisBotFilter(groupCode: bigint, range: AnalyticsQueryRange) {
@@ -3094,54 +3119,65 @@ export class GroupInfoService {
     opts?: { windowSeconds?: number; maxEdges?: number } & AnalyticsQueryRange,
   ): Promise<GroupConversationGraphReport> {
     const PAGE = 2000;
-    const timeline: ConversationMessage[] = [];
     const filter = analyticsBrowseFilter(opts ?? {});
     let cursor: BrowseCursor | undefined;
     const bots = await this.analysisBotFilter(groupCode, opts ?? {});
     let ledger: AnalyticsMessageLedger | undefined;
-    if (bots || (await this.analysis.cachedMessages('group', String(groupCode))).length > 0) {
-      for await (const row of this.analysis.messages(
-        'group',
-        String(groupCode),
-        {
-          ...(opts ?? {}),
-          ...(bots
-            ? {
-                botStrategy: bots,
-                onLedger: (snap) => {
-                  ledger = snap;
-                },
-              }
-            : {}),
-        },
-        true,
-      )) {
-        const sendTime = Number(row.sendTime);
-        if (analyticsDayParts(sendTime) && (!bots || isSenderUid(row.senderUid)))
-          timeline.push({ senderUid: row.senderUid, sendTime });
-      }
-    } else
-      while (true) {
-        const batch = await this.session.groupMsgs.browseSenderTimeline(
-          String(groupCode),
-          filter,
-          cursor,
-          PAGE,
-        );
-        if (batch.length === 0) break;
-        for (const row of batch) {
-          if (analyticsDayParts(row.sendTime))
-            timeline.push({ senderUid: row.uid, sendTime: row.sendTime });
-        }
-        const last = batch.at(-1)!;
-        cursor = { time: last.cursorTime, rowId: last.rowId };
-        if (batch.length < PAGE) break;
-      }
-
-    const graph = buildConversationGraph(timeline, {
+    const graphSession = createConversationGraphSession({
       windowSeconds: opts?.windowSeconds ?? DEFAULT_CONVERSATION_WINDOW_SECONDS,
       maxEdges: opts?.maxEdges ?? DEFAULT_CONVERSATION_MAX_EDGES,
+      signal: databaseRequestSignal(),
+      worker: this.analyticsWorker,
     });
+    let graph: ConversationGraphResult;
+    try {
+      if (bots || (await this.analysis.cachedMessages('group', String(groupCode))).length > 0) {
+        for await (const row of this.analysis.messages(
+          'group',
+          String(groupCode),
+          {
+            ...(opts ?? {}),
+            ...(bots
+              ? {
+                  botStrategy: bots,
+                  onLedger: (snap) => {
+                    ledger = snap;
+                  },
+                }
+              : {}),
+          },
+          true,
+        )) {
+          const sendTime = Number(row.sendTime);
+          if (analyticsDayParts(sendTime) && (!bots || isSenderUid(row.senderUid))) {
+            await graphSession.add(row.senderUid, sendTime);
+          }
+        }
+      } else {
+        while (true) {
+          const batch = await this.session.groupMsgs.browseSenderTimeline(
+            String(groupCode),
+            filter,
+            cursor,
+            PAGE,
+          );
+          if (batch.length === 0) break;
+          for (const row of batch) {
+            if (analyticsDayParts(row.sendTime)) {
+              await graphSession.add(row.uid, row.sendTime);
+            }
+          }
+          const last = batch.at(-1)!;
+          cursor = { time: last.cursorTime, rowId: last.rowId };
+          if (batch.length < PAGE) break;
+        }
+      }
+
+      graph = await graphSession.finish();
+    } catch (error) {
+      graphSession.abort();
+      throw error;
+    }
 
     const uids = graph.nodes.map((n) => n.uid);
     const { names: nameByUid, uins: uinByUid } = await this.resolveGroupDisplayNamesByUids(
@@ -3267,7 +3303,11 @@ export class GroupInfoService {
     const daily = new Map<string, number>(); // range daily
     const globalDaily = new Map<string, number>(); // all-time daily
     const senderWeekly = new Map<string, Map<string, number>>();
-    const wordCounts = new Map<string, number>();
+    const wordTally = createWordTallySession({
+      limit: opts?.wordLimit ?? 120,
+      signal: databaseRequestSignal(),
+      worker: this.analyticsWorker,
+    });
     let firstMessageTime: number | null = null;
     let lastMessageTime: number | null = null;
 
@@ -3292,102 +3332,108 @@ export class GroupInfoService {
       startTime,
       endTime,
     });
-    for await (const msg of this.analysis.messages(
-      'group',
-      code,
-      {
-        ...scanRange,
-        ...(bots ? { botStrategy: bots } : {}),
-        onLedger: (snap) => {
-          ledger = snap;
+    let words: GroupWordCloudItem[];
+    try {
+      for await (const msg of this.analysis.messages(
+        'group',
+        code,
+        {
+          ...scanRange,
+          ...(bots ? { botStrategy: bots } : {}),
+          onLedger: (snap) => {
+            ledger = snap;
+          },
         },
-      },
-      false,
-    )) {
-      const sendTime = Number(msg.sendTime);
-      const date = analyticsDayParts(sendTime);
-      if (trackTimeline && date) {
-        globalDaily.set(date.day, (globalDaily.get(date.day) ?? 0) + 1);
-        if (firstMessageTime === null || sendTime < firstMessageTime) firstMessageTime = sendTime;
-        if (lastMessageTime === null || sendTime > lastMessageTime) lastMessageTime = sendTime;
-      }
-      if (
-        hasRange &&
-        (sendTime <= 0 ||
-          (startTime !== undefined && sendTime < startTime) ||
-          (endTime !== undefined && sendTime > endTime))
-      )
-        continue;
-      totals.totalMessages++;
+        false,
+      )) {
+        const sendTime = Number(msg.sendTime);
+        const date = analyticsDayParts(sendTime);
+        if (trackTimeline && date) {
+          globalDaily.set(date.day, (globalDaily.get(date.day) ?? 0) + 1);
+          if (firstMessageTime === null || sendTime < firstMessageTime) firstMessageTime = sendTime;
+          if (lastMessageTime === null || sendTime > lastMessageTime) lastMessageTime = sendTime;
+        }
+        if (
+          hasRange &&
+          (sendTime <= 0 ||
+            (startTime !== undefined && sendTime < startTime) ||
+            (endTime !== undefined && sendTime > endTime))
+        )
+          continue;
+        totals.totalMessages++;
 
-      const uid = msg.senderUid || '';
-      // 删除/撤回占位行会把 40020 写成群号，不能进「发言人」计数（speakerCount）。
-      if (isSenderUid(uid)) {
-        counts.set(uid, (counts.get(uid) ?? 0) + 1);
-        if (!uins.has(uid) && msg.senderUin > 0n) uins.set(uid, String(msg.senderUin));
-      }
+        const uid = msg.senderUid || '';
+        // 删除/撤回占位行会把 40020 写成群号，不能进「发言人」计数（speakerCount）。
+        if (isSenderUid(uid)) {
+          counts.set(uid, (counts.get(uid) ?? 0) + 1);
+          if (!uins.has(uid) && msg.senderUin > 0n) uins.set(uid, String(msg.senderUin));
+        }
 
-      let hasText = false;
-      let hasImage = false;
-      let hasVoice = false;
-      let hasVideo = false;
-      let hasEmoji = false;
-      for (const el of msg.elements) {
-        switch (el.kind) {
-          case 'text':
-            hasText = true;
-            if (el.textContent) {
-              for (const word of segmentWords(String(el.textContent))) {
-                wordCounts.set(word, (wordCounts.get(word) ?? 0) + 1);
+        let hasText = false;
+        let hasImage = false;
+        let hasVoice = false;
+        let hasVideo = false;
+        let hasEmoji = false;
+        for (const el of msg.elements) {
+          switch (el.kind) {
+            case 'text':
+              hasText = true;
+              if (el.textContent) {
+                await wordTally.add(String(el.textContent));
               }
-            }
-            break;
-          case 'at':
-            hasText = true;
-            break;
-          case 'pic':
-            hasImage = true;
-            break;
-          case 'ptt':
-            hasVoice = true;
-            break;
-          case 'video':
-            hasVideo = true;
-            break;
-          case 'face':
-          case 'mface':
-          case 'emojiBounce':
-            hasEmoji = true;
-            break;
-        }
-      }
-      if (hasText) totals.textMessages++;
-      if (hasImage) totals.imageMessages++;
-      if (hasVoice) totals.voiceMessages++;
-      if (hasVideo) totals.videoMessages++;
-      if (hasEmoji) totals.emojiMessages++;
-      if (!hasText && !hasImage && !hasVoice && !hasVideo && !hasEmoji) totals.otherMessages++;
-
-      if (date) {
-        hourly[date.hour] = (hourly[date.hour] ?? 0) + 1;
-        const key = date.day;
-        daily.set(key, (daily.get(key) ?? 0) + 1);
-        if (uid) {
-          const week = weekStartKey(new Date(sendTime * 1000));
-          let byWeek = senderWeekly.get(uid);
-          if (!byWeek) {
-            byWeek = new Map();
-            senderWeekly.set(uid, byWeek);
+              break;
+            case 'at':
+              hasText = true;
+              break;
+            case 'pic':
+              hasImage = true;
+              break;
+            case 'ptt':
+              hasVoice = true;
+              break;
+            case 'video':
+              hasVideo = true;
+              break;
+            case 'face':
+            case 'mface':
+            case 'emojiBounce':
+              hasEmoji = true;
+              break;
           }
-          byWeek.set(week, (byWeek.get(week) ?? 0) + 1);
         }
-        if (totals.firstMessageTime === null || sendTime < totals.firstMessageTime) {
-          totals.firstMessageTime = sendTime;
-        }
-        if (totals.lastMessageTime === null || sendTime > totals.lastMessageTime) {
-          totals.lastMessageTime = sendTime;
+        if (hasText) totals.textMessages++;
+        if (hasImage) totals.imageMessages++;
+        if (hasVoice) totals.voiceMessages++;
+        if (hasVideo) totals.videoMessages++;
+        if (hasEmoji) totals.emojiMessages++;
+        if (!hasText && !hasImage && !hasVoice && !hasVideo && !hasEmoji) totals.otherMessages++;
+
+        if (date) {
+          hourly[date.hour] = (hourly[date.hour] ?? 0) + 1;
+          const key = date.day;
+          daily.set(key, (daily.get(key) ?? 0) + 1);
+          if (uid) {
+            const week = weekStartKey(new Date(sendTime * 1000));
+            let byWeek = senderWeekly.get(uid);
+            if (!byWeek) {
+              byWeek = new Map();
+              senderWeekly.set(uid, byWeek);
+            }
+            byWeek.set(week, (byWeek.get(week) ?? 0) + 1);
+          }
+          if (totals.firstMessageTime === null || sendTime < totals.firstMessageTime) {
+            totals.firstMessageTime = sendTime;
+          }
+          if (totals.lastMessageTime === null || sendTime > totals.lastMessageTime) {
+            totals.lastMessageTime = sendTime;
+          }
         }
       }
+
+      words = (await wordTally.finish()).words;
+    } catch (error) {
+      wordTally.abort();
+      throw error;
     }
 
     totals.activeDays = daily.size;
@@ -3421,11 +3467,6 @@ export class GroupInfoService {
       messageCount,
       weekly: seriesForWeeks(weeks, senderWeekly.get(uid) ?? new Map()),
     }));
-
-    const words = [...wordCounts.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, opts?.wordLimit ?? 120)
-      .map(([word, count]) => ({ word, count }));
 
     const dailyArr = [...daily.entries()]
       .map(([date, count]) => ({ date, count }))

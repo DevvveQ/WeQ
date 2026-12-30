@@ -44,12 +44,12 @@ html[data-theme][data-component-style='yunli']:not(
 }
 
 .app-title-bar-user {
-  flex: 0 1 auto;
+  flex: 0 100 auto;
   min-width: 0;
 }
 
 .app-title-bar-signature {
-  flex: 0 3 auto;
+  flex: 0 1000 auto;
   min-width: 0;
   letter-spacing: 0;
 }
@@ -59,7 +59,7 @@ html[data-theme][data-component-style='yunli']:not(
 }
 
 .app-title-bar .weq-titlebar-search.is-persistent {
-  flex: 0 1 var(--weq-titlebar-search-width, 240px);
+  flex: 0 0 var(--weq-titlebar-search-width, 240px);
   width: var(--weq-titlebar-search-width, 240px);
   min-width: 140px;
   max-width: 280px;
@@ -219,7 +219,7 @@ html[data-theme='dark']
 
 @media (max-width: 600px) {
   .app-title-bar .weq-titlebar-search.is-persistent {
-    flex-basis: 160px;
+    flex: 0 1 160px;
     width: 160px;
     min-width: 120px;
   }
@@ -230,7 +230,7 @@ html[data-theme='dark']
   }
 
   .app-title-bar:has(.weq-titlebar-search.is-persistent) .app-title-bar-signature {
-    display: block;
+    display: inline-flex;
   }
 
   .app-title-bar:has(.weq-titlebar-search.is-persistent) .weq-title-online-status {
@@ -252,10 +252,233 @@ html[data-theme='dark']
   }
 }
 
+/* 竖屏单栏顶栏微状态与搜索、连接菜单共享 44px 触控热区，空壳不占位，搜索展开时收起。 */
+:where(html[data-weq-layout='single']) .weq-mobile-header-status-group {
+  display: none;
+  align-items: center;
+  flex: none;
+  gap: 0;
+  min-width: 0;
+}
+
+:where(html[data-weq-layout='single'])
+  .weq-mobile-header-status-group:has(
+    .weq-data-saver-indicator:not([hidden]),
+    .weq-title-status-indicator,
+    .weq-restricted-indicator:not([aria-hidden='true'])
+  ) {
+  display: flex;
+}
+
+:where(html[data-weq-layout='single'])
+  .weq-mobile-header:has(.weq-titlebar-search.is-expanded)
+  .weq-mobile-header-status-group {
+  display: none;
+}
+
+:where(html[data-weq-layout='single'])
+  .weq-mobile-header-status-group
+  > .weq-data-saver-entry:not(:has(.weq-data-saver-indicator:not([hidden]))) {
+  display: none;
+}
+
+html[data-weq-layout='single']
+  .weq-mobile-header-status-group
+  > .weq-data-saver-entry:has(.weq-data-saver-indicator:not([hidden])) {
+  margin-left: 0;
+}
+
+html[data-weq-layout='single']
+  .weq-mobile-header-status-group
+  :is(
+    .weq-data-saver-indicator:not([hidden]),
+    .weq-title-status-indicator,
+    .weq-restricted-indicator
+  ) {
+  position: relative;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  gap: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  line-height: 1;
+  touch-action: manipulation;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+html[data-weq-layout='single']
+  .weq-mobile-header-status-group
+  :is(.weq-title-status-indicator, .weq-restricted-indicator)
+  span {
+  display: none;
+}
+
+html[data-weq-layout='single'] .weq-mobile-header-status-group .weq-data-saver-indicator {
+  color: var(--weq-fg-secondary);
+}
+
+html[data-weq-layout='single'] .weq-mobile-header-status-group .weq-data-saver-indicator.is-active {
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+}
+
+html[data-weq-layout='single'] .weq-mobile-header-status-group .weq-data-saver-indicator > svg {
+  width: 22px;
+  height: 22px;
+}
+
+html[data-weq-layout='single']
+  .weq-mobile-header-status-group
+  :is(.weq-data-saver-indicator, .weq-restricted-indicator.is-entering):is(:hover, :active) {
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+}
+
+html[data-weq-layout='single'][data-theme='dark']
+  .weq-mobile-header-status-group
+  :is(.weq-data-saver-indicator, .weq-restricted-indicator.is-entering):is(:hover, :active) {
+  background: color-mix(in srgb, var(--weq-accent-effective) 20%, transparent);
+}
+
+html[data-weq-layout='single']
+  .weq-mobile-header-status-group
+  .weq-restricted-indicator.is-entering
+  > svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* 警告与受限状态保持 44px 触控盒，视觉落成居中的 32px 柔和圆芯片，不与纯图标键失衡。 */
+html[data-weq-layout='single']
+  .weq-mobile-header-status-group
+  :is(.weq-title-status-indicator, .weq-restricted-indicator:not(.is-entering))::before {
+  content: '';
+  position: absolute;
+  inset: 6px;
+  border: 1px solid transparent;
+  border-radius: var(--weq-radius-pill, 999px);
+  pointer-events: none;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+html[data-weq-layout='single']
+  .weq-mobile-header-status-group
+  :is(.weq-title-status-indicator, .weq-restricted-indicator:not(.is-entering))
+  > svg {
+  position: relative;
+  z-index: 1;
+  width: 18px;
+  height: 18px;
+}
+
+html[data-weq-layout='single'] .weq-mobile-header-status-group .weq-title-status-indicator {
+  color: var(--weq-fg-secondary);
+}
+
+html[data-weq-layout='single'] .weq-mobile-header-status-group .weq-title-status-indicator::before {
+  background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+  border-color: var(--weq-border-strong);
+}
+
+html[data-weq-layout='single']
+  .weq-mobile-header-status-group
+  .weq-title-status-indicator:is(:hover, :active) {
+  background: transparent;
+}
+
+html[data-weq-layout='single']
+  .weq-mobile-header-status-group
+  .weq-title-status-indicator:is(:hover, :active)::before {
+  background: color-mix(in srgb, var(--weq-fg-primary) 12%, transparent);
+}
+
+html[data-weq-layout='single']
+  .weq-mobile-header-status-group
+  .weq-title-status-indicator[data-tone='warning'] {
+  color: var(--weq-warn-fg);
+}
+
+html[data-weq-layout='single']
+  .weq-mobile-header-status-group
+  .weq-title-status-indicator[data-tone='warning']::before {
+  background: color-mix(in srgb, var(--weq-warn-fg) 10%, transparent);
+  border-color: var(--weq-warn-border);
+}
+
+html[data-weq-layout='single']
+  .weq-mobile-header-status-group
+  .weq-title-status-indicator[data-tone='warning']:is(:hover, :active) {
+  background: transparent;
+}
+
+html[data-weq-layout='single']
+  .weq-mobile-header-status-group
+  .weq-title-status-indicator[data-tone='warning']:is(:hover, :active)::before {
+  background: color-mix(in srgb, var(--weq-warn-fg) 18%, transparent);
+}
+
+html[data-weq-layout='single']
+  .weq-mobile-header-status-group
+  .weq-restricted-indicator:not(.is-entering) {
+  color: var(--destructive);
+}
+
+html[data-weq-layout='single']
+  .weq-mobile-header-status-group
+  .weq-restricted-indicator:not(.is-entering)::before {
+  background: color-mix(in srgb, var(--destructive) 10%, transparent);
+  border-color: color-mix(in srgb, var(--destructive) 36%, transparent);
+}
+
+html[data-weq-layout='single']
+  .weq-mobile-header-status-group
+  .weq-restricted-indicator:not(.is-entering):is(:hover, :active) {
+  background: transparent;
+}
+
+html[data-weq-layout='single']
+  .weq-mobile-header-status-group
+  .weq-restricted-indicator:not(.is-entering):is(:hover, :active)::before {
+  background: color-mix(in srgb, var(--destructive) 18%, transparent);
+}
+
+html[data-weq-layout='single']
+  .weq-mobile-header-status-group
+  :is(
+    .weq-data-saver-indicator,
+    .weq-title-status-indicator,
+    .weq-restricted-indicator
+  ):focus-visible {
+  outline: 2px solid var(--weq-accent-ink, var(--weq-accent-effective));
+  outline-offset: -3px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .app-title-bar-status-group,
   .app-title-bar-status-group
     :is(.weq-data-saver-indicator, .weq-title-status-indicator, .weq-restricted-indicator),
+  html[data-weq-layout='single']
+    .weq-mobile-header-status-group
+    :is(
+      .weq-data-saver-indicator:not([hidden]),
+      .weq-title-status-indicator,
+      .weq-restricted-indicator
+    ),
+  html[data-weq-layout='single']
+    .weq-mobile-header-status-group
+    :is(.weq-title-status-indicator, .weq-restricted-indicator:not(.is-entering))::before,
   .weq-titlebar-restriction {
     transition: none;
   }

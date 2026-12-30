@@ -19,6 +19,7 @@ const CONTROL = [
   'video',
 ].join(',');
 const MESSAGE = '.weq-message-selectable[data-message-id]';
+const MAX_POINTER_DRIFT_PX = 12;
 
 type Gesture = {
   kind: 'profile' | 'conversation' | 'message';
@@ -99,7 +100,7 @@ export function installForceClick(view: Window, subscribe: ForceClickBridge) {
       !pressed ||
       handled ||
       Date.now() >= request.deadline ||
-      Math.hypot(pressed.clientX - request.x, pressed.clientY - request.y) > 8
+      Math.hypot(pressed.clientX - request.x, pressed.clientY - request.y) > MAX_POINTER_DRIFT_PX
     )
       return false;
     const target = document.elementFromPoint(request.x, request.y);

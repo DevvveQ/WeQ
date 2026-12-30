@@ -7,9 +7,11 @@ import {
 } from '@weq/codec/qq-client-builds';
 import {
   resolveDeviceSourcePresentation,
+  type DeviceHostPlatform,
   type DeviceSourcePresentation,
   type MessageDeviceOverride,
 } from '../../../shared/message_device_source';
+import { IS_WEB } from '../lib/target.shared';
 import { readonlyConversationKind } from '../lib/conversationActions';
 import type { Conversation, Message, User } from '../im-template/template/types';
 import '../styles/message-metadata.css';
@@ -30,18 +32,41 @@ export const ShowMessageDeviceContext = createContext<MessageMetaDisplayMode>(
   preferenceDefaults.showMessageDevice,
 );
 
+export interface MessageSideVoiceAction {
+  mode: 'hover' | 'always';
+  label: string;
+  title: string;
+  onActivate: () => void;
+}
+
+export const MessageSideVoiceActionContext = createContext<
+  ((action: MessageSideVoiceAction | null) => void) | null
+>(null);
+
 export interface MessageDeviceDirectoryValue {
   catalog: QqClientBuildCatalog;
   overrides: Readonly<Record<string, MessageDeviceOverride>>;
   /** 静态备份与手机备份下置为 false，禁止裸 40013 = 1 误判为本机桌面 QQ。 */
   allowLocalSendType?: boolean;
+  /** 运行 WeQ 宿主的桌面系统，仅用于当前会话刚发出消息在回读前的设备标衔接。 */
+  hostPlatform?: DeviceHostPlatform;
   ensureLoaded?: () => void;
+}
+
+function electronHostPlatform(): DeviceHostPlatform | undefined {
+  if (IS_WEB || typeof window === 'undefined') return undefined;
+  const platform = window.electron?.process.platform;
+  if (platform === 'darwin') return 'macos';
+  if (platform === 'win32') return 'windows';
+  if (platform === 'linux') return 'linux';
+  return undefined;
 }
 
 export const defaultMessageDeviceDirectory: MessageDeviceDirectoryValue = {
   catalog: bundledQqClientBuildCatalog,
   overrides: {},
   allowLocalSendType: true,
+  hostPlatform: electronHostPlatform(),
 };
 
 export const MessageDeviceDirectoryContext = createContext<MessageDeviceDirectoryValue>(
@@ -353,15 +378,24 @@ export function resolveMessageDeviceView(
   message: Pick<
     Message,
     'sentFromWeq' | 'localSent' | 'deviceSource' | 'offlineDeviceCluster' | 'sendType'
+  > &
+    Partial<Pick<Message, 'optimistic' | 'optimisticRejected' | 'outgoingId'>>,
+  directory: Pick<
+    MessageDeviceDirectoryValue,
+    'catalog' | 'overrides' | 'allowLocalSendType' | 'hostPlatform'
   >,
-  directory: Pick<MessageDeviceDirectoryValue, 'catalog' | 'overrides' | 'allowLocalSendType'>,
   enabled = true,
 ): {
   isSentFromWeq: boolean;
   presentation: DeviceSourcePresentation | null;
 } {
+  const optimisticConfirmedSent = message.optimistic === 'sent' && !message.optimisticRejected;
+  const isCurrentSessionOutgoing = Boolean(optimisticConfirmedSent || message.outgoingId);
   const isSentFromWeq = Boolean(
-    message.sentFromWeq || message.localSent || message.deviceSource?.sentFromWeq,
+    message.sentFromWeq ||
+      message.localSent ||
+      message.deviceSource?.sentFromWeq ||
+      optimisticConfirmedSent,
   );
   const allowLocalSendType = directory.allowLocalSendType !== false;
   if (
@@ -375,10 +409,21 @@ export function resolveMessageDeviceView(
   ) {
     return { isSentFromWeq, presentation: null };
   }
+  const effectiveDeviceSource =
+    isCurrentSessionOutgoing &&
+    directory.hostPlatform &&
+    !message.deviceSource?.hostPlatform &&
+    !message.deviceSource?.fromInstId
+      ? {
+          ...message.deviceSource,
+          sentFromWeq: true as const,
+          hostPlatform: directory.hostPlatform,
+        }
+      : message.deviceSource;
   return {
     isSentFromWeq,
     presentation: resolveDeviceSourcePresentation(
-      message.deviceSource,
+      effectiveDeviceSource,
       directory.catalog,
       directory.overrides,
       message.offlineDeviceCluster ?? null,

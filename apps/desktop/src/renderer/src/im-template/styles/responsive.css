@@ -290,11 +290,14 @@
   left: 0;
   z-index: 22;
   display: grid;
-  height: calc(var(--mobile-tabbar-height) + env(safe-area-inset-bottom, 0px));
+  height: calc(
+    var(--mobile-tabbar-height) +
+    var(--weq-safe-bottom, env(safe-area-inset-bottom, 0px))
+  );
   min-height: 0;
   grid-template-rows: 1fr;
   gap: 0;
-  padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+  padding: 6px 8px calc(6px + var(--weq-safe-bottom, env(safe-area-inset-bottom, 0px)));
   border-top: 1px solid var(--weq-border-subtle);
   border-right: 0;
   background: rgba(246, 246, 250, 0.97);
@@ -612,7 +615,10 @@
 }
 
 :where(html[data-weq-layout='single']) .sidebar-body {
-  padding-bottom: calc(var(--mobile-tabbar-height) + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(
+    var(--mobile-tabbar-height) +
+    var(--weq-safe-bottom, env(safe-area-inset-bottom, 0px))
+  );
   background: var(--weq-bg-surface);
 }
 
@@ -710,7 +716,10 @@
 
 :where(html[data-weq-layout='single']) .chat-pane {
   --chat-header-height: 42px;
-  --mobile-composer-safe-bottom: var(--weq-mobile-safe-bottom, env(safe-area-inset-bottom, 0px));
+  --mobile-composer-safe-bottom: var(
+    --weq-mobile-safe-bottom,
+    var(--weq-safe-bottom, env(safe-area-inset-bottom, 0px))
+  );
   --mobile-composer-base-height: calc(
     var(--mobile-composer-editor-height, 42px) +
     62px +
@@ -1046,7 +1055,7 @@
   bottom: calc(var(--composer-height, 104px) + var(--mobile-composer-panel-extra, 0px));
   left: 0;
   width: 100%;
-  max-height: min(42dvh, 320px);
+  max-height: min(calc(var(--weq-mobile-viewport-height, 100dvh) * 0.42), 320px);
   padding: 12px 12px 16px;
   border: 0;
   border-radius: 18px 18px 0 0;
@@ -1185,7 +1194,7 @@
 :where(html[data-weq-layout='single']) .mobile-composer-expanded-sheet .mention-menu {
   position: absolute;
   bottom: calc(64px + var(--mobile-composer-safe-bottom));
-  max-height: min(38dvh, 280px);
+  max-height: min(calc(var(--weq-mobile-viewport-height, 100dvh) * 0.38), 280px);
 }
 
 :where(html[data-weq-layout='single']) .mobile-composer-expanded-tools {
@@ -1194,13 +1203,35 @@
   bottom: var(--mobile-composer-safe-bottom);
   left: 0;
   z-index: 2;
-  /* 扩展键从左排列，发送控件贴着工具栏右侧。 */
+  /* 扩展键从左排列并可横向滚动，右侧预留发送控件空间（含禁言 160px 态）。 */
   display: flex;
   align-items: center;
-  gap: 9px;
   min-height: 64px;
   padding: 0 22px 8px;
   background: #ffffff;
+}
+
+:where(html[data-weq-layout='single']) .mobile-composer-expanded-tool-list {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 9px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-right: 54px;
+}
+
+:where(html[data-weq-layout='single']) .mobile-composer-expanded-tool-list::-webkit-scrollbar {
+  display: none;
+}
+
+:where(html[data-weq-layout='single'])
+  .mobile-composer-expanded-tools:has(
+    > .composer-send-controls > .composer-send-expanded[data-muted]
+  )
+  .mobile-composer-expanded-tool-list {
+  padding-right: 170px;
 }
 
 :where(html[data-weq-layout='single']) .mobile-composer-expanded-tools > .composer-send-controls {
@@ -1257,7 +1288,8 @@
 /* 深色下另有一条 `html[data-theme="dark"] … button:hover/:active/:focus`
 	   把底色设成 transparent（权重 0,3,2），比上面那条高，这里再抬一级盖回来。 */
 
-html:where([data-weq-layout='single'])[data-theme='dark'] .mobile-composer-expanded-tools
+html:where([data-weq-layout='single'])[data-theme='dark']
+  .mobile-composer-expanded-tools
   .composer-send-expanded:not(:disabled) {
   background: var(--weq-accent-solid, #0099ff);
   color: var(--weq-accent-solid-foreground, var(--primary-foreground));
@@ -1285,17 +1317,20 @@ html:where([data-weq-layout='single'])[data-theme='dark']
   box-shadow: none;
 }
 
-/* 弹射面板在移动端展开态里同样贴底铺满（跟表情面板一个处理）。 */
+/* 弹射面板与红包面板在移动端展开态里同样贴底铺满（跟表情面板一个处理），
+   避免被 .mobile-composer-expanded-sheet 的 overflow: hidden 裁切在顶边之外。 */
 
-:where(html[data-weq-layout='single']) .mobile-composer-expanded .bounce-panel {
+:where(html[data-weq-layout='single']) .mobile-composer-expanded .bounce-panel,
+:where(html[data-weq-layout='single']) .mobile-composer-expanded .redpacket-panel {
   position: absolute;
   right: 0;
   bottom: calc(64px + var(--mobile-composer-safe-bottom));
   left: 0;
   width: 100%;
-  max-height: min(560px, calc(100dvh - 96px));
+  max-height: min(560px, calc(var(--weq-mobile-viewport-height, 100dvh) - 148px));
   margin: 0;
   border: 0;
+  border-top: 1px solid var(--weq-border-subtle);
   border-radius: 0;
   background: #f8f8f9;
   box-shadow: none;
@@ -1716,7 +1751,7 @@ html:where([data-weq-layout='single'])[data-theme='dark']
   grid-template-columns: 52px minmax(0, 1fr) 52px;
   align-items: center;
   min-height: 48px;
-  padding: env(safe-area-inset-top, 0px) 8px 8px;
+  padding: var(--weq-safe-top, env(safe-area-inset-top, 0px)) 8px 8px;
   background: #f8f8f9;
 }
 
@@ -1776,7 +1811,7 @@ html:where([data-weq-layout='single'])[data-theme='dark']
 
 :where(html[data-weq-layout='single']) .icon-button.contact-profile-back {
   position: absolute;
-  top: calc(8px + env(safe-area-inset-top, 0px));
+  top: calc(8px + var(--weq-safe-top, env(safe-area-inset-top, 0px)));
   left: 8px;
   z-index: 2;
   display: grid;
@@ -1906,9 +1941,20 @@ html:where([data-weq-layout='single'])[data-theme='dark'] .composer-plus-panel,
 html:where([data-weq-layout='single'])[data-theme='dark'] .mobile-composer-expanded-sheet,
 html:where([data-weq-layout='single'])[data-theme='dark'] .mobile-composer-expanded-tools,
 html:where([data-weq-layout='single'])[data-theme='dark'] .mobile-composer-expanded .emoji-panel,
+html:where([data-weq-layout='single'])[data-theme='dark'] .mobile-composer-expanded .bounce-panel,
+html:where([data-weq-layout='single'])[data-theme='dark']
+  .mobile-composer-expanded
+  .redpacket-panel,
 html:where([data-weq-layout='single'])[data-theme='dark'] .mobile-detail-header,
 html:where([data-weq-layout='single'])[data-theme='dark'] .mobile-settings-header {
   background: #17191b;
+}
+
+html:where([data-weq-layout='single'])[data-theme='dark'] .mobile-composer-expanded .bounce-panel,
+html:where([data-weq-layout='single'])[data-theme='dark']
+  .mobile-composer-expanded
+  .redpacket-panel {
+  box-shadow: none;
 }
 
 html:where([data-weq-layout='single'])[data-theme='dark'] .composer-editor,

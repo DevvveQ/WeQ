@@ -233,17 +233,20 @@ import { roamingMsgToWire } from '../roaming_message_wire';
 import { proxyNoticeIdentity } from '../../../shared/message_notifications';
 import { withMessageBubbles } from '../message_bubbles';
 import { finalizeMessageWires } from '../message_wire_enrichment';
-import { canAttachDeviceSource } from '../message_device_sources';
+import { canAttachDeviceSource, deviceSourceIdentityOfRow } from '../message_device_sources';
 import {
   getClientBuildOverrideStore,
+  matchesDeviceSourceIdentity,
   toDeviceSourceWire,
   canQueryDeviceSource,
   type DeviceCaptureCoverage,
+  type MessageDeviceSourceIdentity,
 } from '../../message_device_sources';
 import { contactDevices } from '../../contact_devices';
 import { getQqClientBuildCatalogCached } from '../../qq_client_builds';
 import {
   analyzeOfflineClientCluster,
+  nodeHostPlatform,
   type OfflineClientClusterAnalysis,
   type MessageDeviceSourceRecord,
 } from '../../../shared/message_device_source';
@@ -801,22 +804,36 @@ async function withRoamingHistory(
         )
         .catch(() => []),
     ]);
+    const roamingWires = [...cached, ...(services.qqClientSync?.liveRows(kind, conv) ?? [])].map(
+      roamingMsgToWire,
+    );
+    const localRows =
+      roamingWires.length && local.some((row) => Boolean(row.forwardSupplement))
+        ? (() => {
+            const roamingSeqs = new Set(
+              roamingWires
+                .filter((row) => row.msgSeq !== '0' && row.elements.length > 0)
+                .map((row) => row.msgSeq),
+            );
+            return local.filter(
+              (row) =>
+                !row.forwardSupplement ||
+                row.forwardSupplement.seqless === true ||
+                !roamingSeqs.has(row.msgSeq),
+            );
+          })()
+        : local;
     return finalizeMessageWires(
       services,
       kind,
       conv,
-      mergeRoamingTimeline<ChatMsgWire>(
-        kind,
-        local,
-        [...cached, ...(services.qqClientSync?.liveRows(kind, conv) ?? [])].map(roamingMsgToWire),
-        {
-          min: minSeq,
-          max,
-          limit,
-          descending,
-          allowZeroSeq,
-        },
-      ),
+      mergeRoamingTimeline<ChatMsgWire>(kind, localRows, roamingWires, {
+        min: minSeq,
+        max,
+        limit,
+        descending,
+        allowZeroSeq,
+      }),
     );
   } catch {
     // A projection error must never prevent reading the original QQ history.
@@ -3840,7 +3857,7 @@ export const accountRouter = router({
         throw new Error('账号或数据源已切换');
       return {
         ...result,
-        items: finalizeMessageWires(
+        items: await finalizeMessageWires(
           services,
           input.kind,
           input.conv,
@@ -3951,7 +3968,7 @@ export const accountRouter = router({
         throw new Error('账号或数据源已切换');
       return {
         ...result,
-        items: finalizeMessageWires(
+        items: await finalizeMessageWires(
           services,
           input.kind,
           input.conv,
@@ -4015,7 +4032,7 @@ export const accountRouter = router({
                 true,
               )
               .catch(() => []);
-            const rows = finalizeMessageWires(services, input.kind, input.conv, await local);
+            const rows = await finalizeMessageWires(services, input.kind, input.conv, await local);
             localRows = rows;
             if (
               requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !==
@@ -4251,6 +4268,7 @@ export const accountRouter = router({
     .input(
       messagePageInput.extend({
         beforeSeq: z.string().min(1),
+        beforeSendTime: z.number().int().nonnegative().optional(),
         limit: z.number().int().min(1).max(200).default(50),
       }),
     )
@@ -4265,6 +4283,7 @@ export const accountRouter = router({
     .input(
       messagePageInput.extend({
         afterSeq: z.string().min(1),
+        afterSendTime: z.number().int().nonnegative().optional(),
         limit: z.number().int().min(1).max(200).default(50),
       }),
     )
@@ -6060,7 +6079,7 @@ export const accountRouter = router({
   getForwardMessages: procedure
     .input(
       z.object({
-        kind: forwardCacheKindInput,
+        kind: forwardCacheKindInput.optional(),
         msgId: z.string().min(1),
         /**
          * Optional server resource id of the merged forward. When the local
@@ -6078,8 +6097,19 @@ export const accountRouter = router({
       // 不是正整数就当缓存未命中，交给下面的 resId 远程拉取（真发出去的卡片
       // 带服务端签发的 resId，点开就能拉到内容）。
       const msgId = /^\d+$/.test(input.msgId) ? BigInt(input.msgId) : null;
-      const records =
-        msgId === null || msgId <= 0n ? [] : await service.getLocal(input.kind, msgId);
+      let resolvedKind = input.kind;
+      let records: Awaited<ReturnType<typeof service.getLocal>> = [];
+      if (msgId !== null && msgId > 0n) {
+        if (resolvedKind) {
+          records = await service.getLocal(resolvedKind, msgId);
+        } else {
+          const hit = await service.getLocalByMsgId(msgId);
+          if (hit) {
+            resolvedKind = hit.kind;
+            records = hit.records;
+          }
+        }
+      }
       if (records.length === 0 && input.resId) {
         // 40900 缓存为空 -> 走协议在线拉取。要求 QQ 在线且已启用在线能力。
         const state = albumAccessState(requireServices());
@@ -6093,7 +6123,7 @@ export const accountRouter = router({
           (await service.fetchRemote(input.resId)).map(fetchedForwardRecordToWire),
         );
       }
-      const forwardScope = input.kind === 'group' ? 'group' : 'c2c';
+      const forwardScope = resolvedKind === 'group' ? 'group' : 'c2c';
       return finalizeMessageWires(
         requireServices(),
         null,
@@ -6197,6 +6227,7 @@ export const accountRouter = router({
     return {
       catalog,
       overrides: getClientBuildOverrideStore(appDataRoot).listOverrides(),
+      hostPlatform: nodeHostPlatform(),
     };
   }),
 
@@ -6245,22 +6276,13 @@ export const accountRouter = router({
         input.expectedAccountUin,
         input.expectedAccountConfigId,
       );
-      let live: MessageDeviceSourceRecord | null = null;
-      let sourceStatus: 'unavailable' | 'found' | 'missing' | 'error' = 'unavailable';
-      if (canQueryDeviceSource(input.msgSeq)) {
-        try {
-          live = services.deviceSources.getForMessage(input.kind, input.conv, input.msgSeq);
-          sourceStatus = live ? 'found' : 'missing';
-        } catch {
-          sourceStatus = 'error';
-        }
-      }
       let offline: OfflineClientClusterAnalysis | null = null;
       let localStatus: 'unavailable' | 'found' | 'missing' | 'error' = 'unavailable';
       let msgTimeMs: number | null = null;
       let sendType: string | null = null;
       let senderUid = '';
       let senderUin = '';
+      let localIdentity: MessageDeviceSourceIdentity | undefined;
       if (input.msgId && input.msgId !== '0' && /^-?\d{1,20}$/.test(input.msgId)) {
         try {
           const details = await services.msgs.messageRecordDetails({
@@ -6289,6 +6311,27 @@ export const accountRouter = router({
             } else if (typeof rawSendType === 'string' && /^\d{1,3}$/.test(rawSendType)) {
               sendType = rawSendType;
             }
+            const rawMsgRandom = details.columns['40002'];
+            const rawClientSeq = details.columns['40005'];
+            const rawMsgType = details.columns['40011'];
+            localIdentity = {
+              ...(typeof rawMsgRandom === 'bigint' ||
+              typeof rawMsgRandom === 'number' ||
+              typeof rawMsgRandom === 'string'
+                ? { msgRandom: rawMsgRandom }
+                : {}),
+              ...(typeof rawClientSeq === 'bigint' ||
+              typeof rawClientSeq === 'number' ||
+              typeof rawClientSeq === 'string'
+                ? { clientSeq: rawClientSeq }
+                : {}),
+              ...(sendType !== null ? { sendType } : {}),
+              ...(typeof rawMsgType === 'bigint' ||
+              typeof rawMsgType === 'number' ||
+              typeof rawMsgType === 'string'
+                ? { msgType: rawMsgType }
+                : {}),
+            };
             const rawSendTime = details.columns['40050'];
             const sendTimeSec =
               typeof rawSendTime === 'number'
@@ -6306,6 +6349,41 @@ export const accountRouter = router({
               msgTimeMs = sendTimeSec * 1000;
             }
             offline = analyzeOfflineClientCluster(details.table, details.columns);
+            if (
+              details.table === 'c2c_msg_table' &&
+              offline.contentKind === 'plain-text' &&
+              offline.hint?.kind === 'desktop' &&
+              Number(details.columns['40005']) === 1 &&
+              Number(details.columns['40003']) > 1 &&
+              details.columns['40027'] != null
+            ) {
+              const rawPart = details.columns['40027'];
+              const part =
+                typeof rawPart === 'bigint'
+                  ? rawPart
+                  : typeof rawPart === 'number' && Number.isSafeInteger(rawPart)
+                    ? BigInt(rawPart)
+                    : typeof rawPart === 'string' && /^\d+$/.test(rawPart)
+                      ? BigInt(rawPart)
+                      : null;
+              const rawSeq = details.columns['40003'];
+              const seqVal =
+                typeof rawSeq === 'bigint' ||
+                typeof rawSeq === 'number' ||
+                typeof rawSeq === 'string'
+                  ? rawSeq
+                  : null;
+              if (part !== null && part > 0n && seqVal !== null) {
+                const isVerify = await services.msgs
+                  .hasC2cFriendVerifyContext?.(part, seqVal)
+                  .catch(() => false);
+                if (isVerify) {
+                  offline = analyzeOfflineClientCluster(details.table, details.columns, {
+                    friendVerifyContext: true,
+                  });
+                }
+              }
+            }
             localStatus = 'found';
           } else {
             localStatus = 'missing';
@@ -6314,10 +6392,37 @@ export const accountRouter = router({
           localStatus = 'error';
         }
       }
+      let live: MessageDeviceSourceRecord | null = null;
+      let sourceStatus: 'unavailable' | 'found' | 'missing' | 'error' = 'unavailable';
+      if (canQueryDeviceSource(input.msgSeq)) {
+        try {
+          const candidate = await services.deviceSources.getForMessage(
+            input.kind,
+            input.conv,
+            input.msgSeq,
+            localIdentity,
+          );
+          if (
+            candidate &&
+            matchesDeviceSourceIdentity(
+              input.kind,
+              { source: candidate, ...(candidate.sentFromWeq ? { isSelf: true } : {}) },
+              localIdentity,
+            )
+          ) {
+            live = candidate;
+            sourceStatus = 'found';
+          } else {
+            sourceStatus = 'missing';
+          }
+        } catch {
+          sourceStatus = 'error';
+        }
+      }
       let coverage: DeviceCaptureCoverage | null = null;
       if (sourceStatus === 'missing' && msgTimeMs) {
         try {
-          coverage = services.deviceSources.getCaptureCoverage(msgTimeMs);
+          coverage = await services.deviceSources.getCaptureCoverage(msgTimeMs);
         } catch {
           // 辅助时间范围不可用时仍返回本条消息的查询结果。
         }
@@ -6832,7 +6937,7 @@ export const accountRouter = router({
       return result.ok
         ? {
             ...result,
-            messages: finalizeMessageWires(
+            messages: await finalizeMessageWires(
               services,
               input.kind,
               input.conv,
@@ -6939,6 +7044,49 @@ export const accountRouter = router({
     }),
 
   /**
+   * 撤回本人发出的戳一戳（OIDB 0xF51_1，2 分钟窗口内有效）。
+   * 服务端确认成功后把原灰条快照存进 WeQ 本地存储（不改 QQ 原库），并加快本地库刷新。
+   */
+  recallPoke: procedure
+    .input(
+      z.object({
+        expectedAccountUin: z.string().min(1).optional(),
+        expectedAccountConfigId: z.string().min(1).optional(),
+        kind: z.enum(['c2c', 'group']),
+        conv: z.string().min(1),
+        msgId: z.string().min(1),
+      }),
+    )
+    .mutation(async ({ input }) => {
+      const services = requireExpectedAccount(
+        input.expectedAccountUin,
+        input.expectedAccountConfigId,
+      );
+      requireQqOnlineSession(services);
+      const session = getAppContext().account;
+      await services.interaction.recallPokeMessage({
+        kind: input.kind,
+        conv: input.conv,
+        msgId: input.msgId,
+        msgs: services.msgs,
+        recalledPokes: services.recalledPokes,
+        beforeSend: () => {
+          if (getAppContext().services !== services || getAppContext().account !== session) {
+            throw new Error('账号或数据源已切换，已停止撤回');
+          }
+        },
+      });
+      if (getAppContext().services === services) {
+        dbEventBus.emit('changed', {
+          at: Date.now(),
+          targets: [{ kind: input.kind, conv: input.conv }],
+        });
+      }
+      boostLiveDbWatch(3000);
+      return { ok: true };
+    }),
+
+  /**
    * 给某条**群消息**贴 / 撤表情回应（OIDB 0x9082_1/2）。同样需要在线的已读取 QQ 内存。
    * `code` 1–3 位 = QQ 小黄脸 id，更长 = Unicode 码点（协议层按长度自动分 type）。
    */
@@ -6989,7 +7137,7 @@ export const accountRouter = router({
         count: input.count,
         ...(input.cursor ? { cookie: input.cursor } : {}),
       });
-      const times = services.reactionEvents.latestAddedTimes(
+      const times = await services.reactionEvents.latestAddedTimes(
         String(input.groupId),
         String(input.sequence),
         input.emojiId,
@@ -7234,29 +7382,45 @@ export const accountRouter = router({
         livePeer?: QqLivePeer;
         recallPatch?: true;
       }>((emit) => {
+        let closed = false;
+        let chain = Promise.resolve();
         const handler = (change: RoamingCacheChange) => {
-          if (
-            change.session !== session ||
-            getAppContext().account !== session ||
-            getAppContext().services !== services
-          )
-            return;
-          emit.next({
-            kind: change.kind,
-            conv: change.conv,
-            live: change.live,
-            livePeer: change.livePeer,
-            recallPatch: change.recallPatch,
-            messages: finalizeMessageWires(
-              services,
-              change.kind,
-              change.conv,
-              change.messages.map(roamingMsgToWire),
-            ),
-          });
+          chain = chain
+            .then(async () => {
+              if (
+                closed ||
+                change.session !== session ||
+                getAppContext().account !== session ||
+                getAppContext().services !== services
+              )
+                return;
+              const messages = await finalizeMessageWires(
+                services,
+                change.kind,
+                change.conv,
+                change.messages.map(roamingMsgToWire),
+              );
+              if (
+                closed ||
+                change.session !== session ||
+                getAppContext().account !== session ||
+                getAppContext().services !== services
+              )
+                return;
+              emit.next({
+                kind: change.kind,
+                conv: change.conv,
+                live: change.live,
+                livePeer: change.livePeer,
+                recallPatch: change.recallPatch,
+                messages,
+              });
+            })
+            .catch(() => undefined);
         };
         dbEventBus.on('roaming', handler);
         return () => {
+          closed = true;
           dbEventBus.off('roaming', handler);
         };
       });
@@ -7437,47 +7601,74 @@ export const accountRouter = router({
           configId: context.services?.accountConfig.getRecord()?.configId,
         });
       };
+      let closed = false;
+      let newMsgChain = Promise.resolve();
       const handler = (change: NewMessages, confirmed?: ReadonlySet<object>): void => {
-        const deviceStore = getAppContext().services?.deviceSources;
-        const messages: NewMessagesWire['messages'] = [
-          ...change.c2c.map((m) => {
-            const row = c2cMsgToWire({ ...m, elements: toObservedRenderElements(m.elements) });
-            const deviceSource =
-              deviceStore && canAttachDeviceSource(row, 'c2c', row.conv)
-                ? deviceStore.getForMessage('c2c', row.conv, row.msgSeq)
-                : null;
-            const enriched = deviceSource
-              ? {
-                  ...row,
-                  deviceSource: toDeviceSourceWire(deviceSource),
-                  ...(deviceSource.sentFromWeq ? { sentFromWeq: true as const } : {}),
-                }
-              : row;
-            return confirmed?.has(m)
-              ? { ...enriched, noticeIdentity: proxyNoticeIdentity(enriched) }
-              : enriched;
-          }),
-          ...change.group.map((m) => {
-            const row = groupMsgToWire({ ...m, elements: toObservedRenderElements(m.elements) });
-            const deviceSource =
-              deviceStore && canAttachDeviceSource(row, 'group', row.conv)
-                ? deviceStore.getForMessage('group', row.conv, row.msgSeq)
-                : null;
-            const enriched = deviceSource
-              ? {
-                  ...row,
-                  deviceSource: toDeviceSourceWire(deviceSource),
-                  ...(deviceSource.sentFromWeq ? { sentFromWeq: true as const } : {}),
-                }
-              : row;
-            return {
-              ...enriched,
-              noticeIdentity: confirmed?.has(m) ? proxyNoticeIdentity(enriched) : undefined,
-              groupKeyword: matchLiveGroupKeyword(m) ? (true as const) : undefined,
-            };
-          }),
-        ];
-        publish(messages, change.file.at);
+        newMsgChain = newMsgChain
+          .then(async () => {
+            if (closed) return;
+            const deviceStore = getAppContext().services?.deviceSources;
+            const c2cMessages = await Promise.all(
+              change.c2c.map(async (m) => {
+                const row = c2cMsgToWire({
+                  ...m,
+                  elements: toObservedRenderElements(m.elements),
+                });
+                const deviceSource =
+                  deviceStore && canAttachDeviceSource(row, 'c2c', row.conv)
+                    ? await deviceStore
+                        .getForMessage('c2c', row.conv, row.msgSeq, {
+                          ...deviceSourceIdentityOfRow(row),
+                          ...(m.clientSeq !== undefined ? { clientSeq: m.clientSeq } : {}),
+                          msgType: m.msgType,
+                        })
+                        .catch(() => null)
+                    : null;
+                const enriched = deviceSource
+                  ? {
+                      ...row,
+                      deviceSource: toDeviceSourceWire(deviceSource),
+                      ...(deviceSource.sentFromWeq ? { sentFromWeq: true as const } : {}),
+                    }
+                  : row;
+                return confirmed?.has(m)
+                  ? { ...enriched, noticeIdentity: proxyNoticeIdentity(enriched) }
+                  : enriched;
+              }),
+            );
+            const groupMessages = await Promise.all(
+              change.group.map(async (m) => {
+                const row = groupMsgToWire({
+                  ...m,
+                  elements: toObservedRenderElements(m.elements),
+                });
+                const deviceSource =
+                  deviceStore && canAttachDeviceSource(row, 'group', row.conv)
+                    ? await deviceStore
+                        .getForMessage('group', row.conv, row.msgSeq, {
+                          ...deviceSourceIdentityOfRow(row),
+                          msgType: m.msgType,
+                        })
+                        .catch(() => null)
+                    : null;
+                const enriched = deviceSource
+                  ? {
+                      ...row,
+                      deviceSource: toDeviceSourceWire(deviceSource),
+                      ...(deviceSource.sentFromWeq ? { sentFromWeq: true as const } : {}),
+                    }
+                  : row;
+                return {
+                  ...enriched,
+                  noticeIdentity: confirmed?.has(m) ? proxyNoticeIdentity(enriched) : undefined,
+                  groupKeyword: matchLiveGroupKeyword(m) ? (true as const) : undefined,
+                };
+              }),
+            );
+            if (closed) return;
+            publish([...c2cMessages, ...groupMessages], change.file.at);
+          })
+          .catch(() => undefined);
       };
       const live = (batch: LiveMessageNoticeBatch) => {
         const context = getAppContext();
@@ -7505,6 +7696,7 @@ export const accountRouter = router({
       dbEventBus.on('new', handler);
       dbEventBus.on('live-message-notice', live);
       return () => {
+        closed = true;
         dbEventBus.off('new', handler);
         dbEventBus.off('live-message-notice', live);
       };
@@ -7874,18 +8066,19 @@ export const accountRouter = router({
     .mutation(async ({ input }) => {
       const services = requireServices();
       const state = albumAccessState(services);
-      if (!state.qqOnline) throw new Error('需要先登录该账号的 QQ 客户端。');
+      if (!state.qqOnline) throw new OperationError('需要先登录该账号的 QQ 客户端。', 'expected');
       if (!state.attachEnabled) {
-        throw new Error(
+        throw new OperationError(
           '当前未启用 QQ 在线能力，无法开启在线转写，请在「QQ 能力档位」选择在线模式或完整模式后重试。',
+          'expected',
         );
       }
       const uin = services.accountConfig.getRecord()?.uin;
       if (!uin || (input?.uin && input.uin !== uin))
-        throw new Error('账号已切换，请重新开启在线转写。');
+        throw new OperationError('账号已切换，请重新开启在线转写。', 'expected');
       const checkAccount = () => {
         if (getAppContext().services !== services)
-          throw new Error('账号已切换，请重新开启在线转写。');
+          throw new OperationError('账号已切换，请重新开启在线转写。', 'expected');
       };
       return { ok: true, ...(await onlineTranscriber.arm(uin, checkAccount)) };
     }),
@@ -8100,15 +8293,17 @@ export const accountRouter = router({
       const record = services.accountConfig.getRecord();
       const offlineMode = !fullModeAllowed(ctx);
       if (offlineMode) {
-        throw new Error(
+        throw new OperationError(
           '当前未启用 QQ 在线能力，无法读取闪传变更记录，请在「QQ 能力档位」选择在线模式或完整模式后重试。',
+          'expected',
         );
       }
       if (!uin || !record?.qqOnline || !record.qqPid) {
-        throw new Error('QQ 未在线，无法读取闪传变更记录。');
+        throw new OperationError('QQ 未在线，无法读取闪传变更记录。', 'expected');
       }
       await ctx.bootstrap?.attachHook.ensure(record.qqPid, { uin, uid: record.uid ?? null });
-      if (requireServices() !== services) throw new Error('账号已切换，请重试。');
+      if (requireServices() !== services)
+        throw new OperationError('账号已切换，请重试。', 'expected');
       return services.flashTransfer.getChangeRecords(input.filesetId);
     }),
 
@@ -8370,7 +8565,7 @@ export const accountRouter = router({
     const services = requireServices();
     requireQqOnlineSession(services);
     const pid = services.accountConfig.getRecord()?.qqPid;
-    if (!pid) throw new Error('需要先登录该账号的 QQ 客户端。');
+    if (!pid) throw new OperationError('需要先登录该账号的 QQ 客户端。', 'expected');
     const target = await resolveRedBagTarget(services, input);
     return services.redbag.detail({ ...target, peerType: input.kind }, pid);
   }),
@@ -8388,7 +8583,7 @@ export const accountRouter = router({
     const services = requireServices();
     requireQqOnlineSession(services);
     const pid = services.accountConfig.getRecord()?.qqPid;
-    if (!pid) throw new Error('需要先登录该账号的 QQ 客户端。');
+    if (!pid) throw new OperationError('需要先登录该账号的 QQ 客户端。', 'expected');
     const target = await resolveRedBagTarget(services, input);
     return services.redbag.grab({ ...target, peerType: input.kind }, pid);
   }),
@@ -8450,7 +8645,7 @@ export const accountRouter = router({
     const services = requireServices();
     requireQqOnlineSession(services);
     const pid = services.accountConfig.getRecord()?.qqPid;
-    if (!pid) throw new Error('需要先登录该账号的 QQ 客户端。');
+    if (!pid) throw new OperationError('需要先登录该账号的 QQ 客户端。', 'expected');
     return services.redbag.passwords(pid);
   }),
 

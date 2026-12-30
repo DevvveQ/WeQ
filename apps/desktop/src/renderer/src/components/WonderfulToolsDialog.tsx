@@ -26,7 +26,15 @@ import { eventTimeFormatter } from '@weq/time';
  *     内存，直接调 nt_helper requestDecryptKey）返回密钥或失败原因。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+} from 'react';
 import {
   Binary,
   Braces,
@@ -317,7 +325,7 @@ export function WonderfulToolsDialog({
   readEnabled.current = activity.enabled;
   const accountsController = useRef<AbortController | null>(null);
   const toolNavRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (open)
       toolNavRef.current
         ?.querySelector('[aria-selected="true"]')

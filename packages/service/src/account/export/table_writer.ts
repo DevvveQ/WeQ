@@ -12,10 +12,16 @@
  */
 
 import ExcelJS from 'exceljs';
-import { writeFileAtomicSync } from '../../common/atomic_write';
+import { writeFileAtomic } from '../../common/atomic_write';
+import { getComputeWorkerClient } from '../../common/compute_worker';
+import {
+  escapeCsv,
+  writeTableMatrixLocal,
+  type Cell,
+  type TableMatrixPayload,
+} from './table_matrix';
 
-/** 单元格取值只可能是字符串或数字。 */
-export type Cell = string | number;
+export { escapeCsv, writeTableMatrixLocal, type Cell, type TableMatrixPayload };
 
 /** 一列的定义：json 键 + 中文表头 + 取值函数。 */
 export interface Col<T> {
@@ -27,14 +33,30 @@ export interface Col<T> {
 /** 表格格式（vcard 等特殊格式由调用方单独处理）。 */
 export type TableFormat = 'json' | 'jsonl' | 'jsonl.gz' | 'csv' | 'xlsx' | 'txt';
 
-/** CSV 字段转义：含逗号/引号/换行时加引号，内部引号翻倍。 */
-export function escapeCsv(value: string): string {
-  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+/** 一次性把内容异步原子写盘（避免阻塞主线程事件循环）。 */
+export async function writeFileStream(outputPath: string, body: string): Promise<void> {
+  await writeFileAtomic(outputPath, body);
 }
 
-/** 一次性把内容写到文件（联系人 / 收藏量级不大）。 */
-export async function writeFileStream(outputPath: string, body: string): Promise<void> {
-  writeFileAtomicSync(outputPath, body);
+async function writeTableOffloaded<T>(
+  format: 'json' | 'jsonl' | 'csv' | 'txt',
+  cols: Array<Col<T>>,
+  rows: T[],
+  outputPath: string,
+): Promise<void> {
+  const payload: TableMatrixPayload = {
+    format,
+    outputPath,
+    keys: cols.map((c) => c.key),
+    headers: cols.map((c) => c.header),
+    matrix: rows.map((r) => cols.map((c) => c.get(r))),
+  };
+  const client = getComputeWorkerClient();
+  if (client.isAvailable()) {
+    await client.call<boolean>('export:table:write', payload);
+    return;
+  }
+  await writeTableMatrixLocal(payload);
 }
 
 /** json：对象数组（英文键，便于程序消费）。 */
@@ -43,8 +65,7 @@ export async function writeJson<T>(
   rows: T[],
   outputPath: string,
 ): Promise<void> {
-  const objects = rows.map((r) => Object.fromEntries(cols.map((c) => [c.key, c.get(r)])));
-  await writeFileStream(outputPath, JSON.stringify(objects, null, 2));
+  await writeTableOffloaded('json', cols, rows, outputPath);
 }
 
 /** jsonl：与 json 同构，但每行一条记录（流式友好）。 */
@@ -53,10 +74,7 @@ export async function writeJsonl<T>(
   rows: T[],
   outputPath: string,
 ): Promise<void> {
-  const body = rows
-    .map((r) => JSON.stringify(Object.fromEntries(cols.map((c) => [c.key, c.get(r)]))))
-    .join('\n');
-  await writeFileStream(outputPath, body ? `${body}\n` : '');
+  await writeTableOffloaded('jsonl', cols, rows, outputPath);
 }
 
 /** csv：UTF-8 BOM + 表头 + 数据行（CRLF，Excel 直开不乱码）。 */
@@ -65,11 +83,7 @@ export async function writeCsv<T>(
   rows: T[],
   outputPath: string,
 ): Promise<void> {
-  const lines = [`﻿${cols.map((c) => escapeCsv(c.header)).join(',')}`];
-  for (const r of rows) {
-    lines.push(cols.map((c) => escapeCsv(String(c.get(r)))).join(','));
-  }
-  await writeFileStream(outputPath, `${lines.join('\r\n')}\r\n`);
+  await writeTableOffloaded('csv', cols, rows, outputPath);
 }
 
 /** txt：每条记录一段「表头: 值」+ 分隔线。 */
@@ -78,11 +92,7 @@ export async function writeTxt<T>(
   rows: T[],
   outputPath: string,
 ): Promise<void> {
-  const blocks = rows.map((r) => {
-    const body = cols.map((c) => `${c.header}: ${String(c.get(r))}`).join('\n');
-    return `${body}\n${'—'.repeat(24)}`;
-  });
-  await writeFileStream(outputPath, `${blocks.join('\n')}\n`);
+  await writeTableOffloaded('txt', cols, rows, outputPath);
 }
 
 /** xlsx：ExcelJS 流式写一张表（表头 + 每条一行）。 */

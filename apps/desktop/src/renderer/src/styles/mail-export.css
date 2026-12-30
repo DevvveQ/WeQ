@@ -6,7 +6,14 @@
 }
 
 .weq-mail-export > [role='radiogroup'] {
-  padding: 16px 16px 0;
+  margin: 16px 16px 0;
+}
+
+.weq-mail-export > [role='alert'] {
+  margin: 0 16px 12px;
+  color: var(--destructive);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .weq-mail-export input[type='radio'] {

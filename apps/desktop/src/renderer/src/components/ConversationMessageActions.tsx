@@ -52,6 +52,7 @@ export function ConversationMessageActions({
   onImportant,
   dismissJumpActions,
   onGroupInfo,
+  groupInfoOpen,
   onSettings,
   settingsLabel = '会话设置',
   onBug,
@@ -70,6 +71,7 @@ export function ConversationMessageActions({
   onImportant?: () => void;
   dismissJumpActions?: { label: string; action: () => void }[];
   onGroupInfo?: (anchor: HTMLButtonElement) => void;
+  groupInfoOpen?: boolean;
   onSettings?: (anchor: HTMLButtonElement) => void;
   settingsLabel?: string;
   onBug?: () => void;
@@ -243,18 +245,6 @@ export function ConversationMessageActions({
           },
         ]
       : []),
-    ...(onGroupInfo
-      ? [
-          {
-            label: '群聊侧栏',
-            icon: <UsersRound size={16} />,
-            action: () => {
-              if (trigger.current) onGroupInfo(trigger.current);
-            },
-            separatorBefore: true,
-          },
-        ]
-      : []),
   ];
   if (tools[0]) tools[0].separatorBefore = false;
   const conversationActions: ConversationMenuAction[] = [
@@ -287,6 +277,17 @@ export function ConversationMessageActions({
       ? [{ label: '消息', icon: <MessageSquareText size={18} />, children: messages }]
       : []),
     { label: '工具', icon: <Wrench size={18} />, children: tools, disabled: !tools.length },
+    ...(onGroupInfo
+      ? [
+          {
+            label: '群聊侧栏',
+            icon: <UsersRound size={18} />,
+            pressed: groupInfoOpen,
+            action: (anchor: HTMLButtonElement) =>
+              onGroupInfo(compact ? (trigger.current ?? anchor) : anchor),
+          },
+        ]
+      : []),
     ...(onSettings
       ? [{ label: settingsLabel, icon: <Settings2 size={18} />, action: onSettings }]
       : []),
@@ -361,6 +362,7 @@ export function ConversationMessageActions({
             title={item.reason ?? item.label}
             aria-label={item.label}
             disabled={item.disabled}
+            aria-pressed={item.pressed}
             aria-haspopup={item.children ? 'menu' : undefined}
             aria-expanded={item.children ? menu?.label === item.label : undefined}
             onClick={(event) => {

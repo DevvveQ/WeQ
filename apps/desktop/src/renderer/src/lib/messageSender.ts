@@ -1,6 +1,18 @@
-import { isOfficialBotTitleDisplay, resolveGroupBotPresentation } from '@weq/codec';
+import {
+  PLACEHOLDER_FORWARD_NICK,
+  isOfficialBotTitleDisplay,
+  isPlaceholderForwardSender,
+  resolveGroupBotPresentation,
+} from '@weq/codec';
+import type { ForwardSupplementMeta } from '@weq/service';
 import type { Conversation, GroupMember, User } from '../im-template/template/types';
 import { avatarFromUin } from './avatarResolver';
+import {
+  forwardSupplementProtectedAvatarUrl,
+  forwardSupplementProtectedSenderId,
+  forwardSupplementSenderDisplayName,
+  isForwardSupplementSenderProtected,
+} from './forwardSupplementUi';
 import { isMineMessage } from './messageDirection';
 import { displayGroupMemberName } from '../im-template/template/user';
 import { isMemberUin } from './groupMemberRefresh';
@@ -12,6 +24,8 @@ type SenderMessage = {
   senderUin: string;
   sendTime?: string | number;
   elements: readonly unknown[];
+  forwardSupplement?: ForwardSupplementMeta;
+  senderName?: string;
 };
 export interface SenderProfile {
   uid?: string;
@@ -24,11 +38,18 @@ export type MemberUinLookup = (uin: string) => GroupMember | undefined;
 
 /** 导入历史的发送者可能只有 QQ 号。 */
 export function senderUinsWithoutUid(
-  messages: readonly Pick<SenderMessage, 'senderUid' | 'senderUin'>[],
+  messages: readonly Pick<SenderMessage, 'senderUid' | 'senderUin' | 'forwardSupplement'>[],
 ) {
-  return messages.flatMap(({ senderUid, senderUin }) =>
-    !senderUid && isMemberUin(senderUin) ? [senderUin] : [],
-  );
+  return messages.flatMap((message) => {
+    const { senderUid, senderUin } = message;
+    if (
+      isForwardSupplementSenderProtected(message) ||
+      isPlaceholderForwardSender(senderUid, senderUin)
+    ) {
+      return [];
+    }
+    return !senderUid && isMemberUin(senderUin) ? [senderUin] : [];
+  });
 }
 
 function memberNumber(member: GroupMember) {
@@ -159,18 +180,25 @@ function groupBotIdentity(
   ) {
     return { titleDisplay: officialBotTitle ? undefined : titleDisplay, bot: false };
   }
-  const resolvedUin =
-    message.senderUin && message.senderUin !== '0' ? message.senderUin : member?.uin;
+  // 消息与名册可能都没有号码。只在身份和入群时间核对后才采用同 UID 的资料号。
+  const botUin = isMemberUin(message.senderUin)
+    ? message.senderUin
+    : member?.uin && isMemberUin(member.uin)
+      ? member.uin
+      : profile?.uin && isMemberUin(profile.uin)
+        ? profile.uin
+        : undefined;
   const presentation = resolveGroupBotPresentation({
     profileType,
     titleDisplay,
-    ...(resolvedUin ? { uin: resolvedUin } : {}),
+    uin: botUin,
   });
   // 全局名录包含其他群的身份和弱线索，不能据此给本群历史消息挂角标。
   const marked = presentation.evidence.includes('profile');
   if (!marked && !officialBotTitle) return { titleDisplay, bot: false };
   return {
     titleDisplay,
+    botUin,
     botProfileType: profileType,
     bot: Boolean(marked && !presentation.conflict),
   };
@@ -197,6 +225,21 @@ export function messageSender(
   profiles?: ReadonlyMap<string, SenderProfile>,
   lookupByUin?: MemberUinLookup,
 ): User {
+  const supplementName = message.forwardSupplement
+    ? forwardSupplementSenderDisplayName(message)
+    : '';
+  if (message.forwardSupplement && isForwardSupplementSenderProtected(message)) {
+    const displayName = supplementName || PLACEHOLDER_FORWARD_NICK;
+    return {
+      id: forwardSupplementProtectedSenderId(message.forwardSupplement, displayName),
+      identityLabel: 'ID',
+      identityValue: '',
+      username: '',
+      displayName,
+      avatarUrl: forwardSupplementProtectedAvatarUrl(message.forwardSupplement),
+      kind: 'human',
+    };
+  }
   if (conversation.type === 'group') {
     const identity = groupSenderIdentity(
       message.senderUid,
@@ -207,7 +250,7 @@ export function messageSender(
       lookupByUin,
     );
     const { member, remark, nick, name, isMine } = identity;
-    const { titleDisplay, botProfileType, bot } = groupBotIdentity(message, identity);
+    const { titleDisplay, botProfileType, botUin, bot } = groupBotIdentity(message, identity);
     const badges =
       isOfficialBotTitleDisplay(member?.titleDisplay) && titleDisplay === undefined
         ? undefined
@@ -216,9 +259,9 @@ export function messageSender(
       id: isMine ? user.id : message.senderUid || `sender:${message.senderUin}`,
       uin: isMine
         ? (user.uin ?? (user.identityLabel === 'QQ' ? user.identityValue : undefined))
-        : message.senderUin && message.senderUin !== '0'
+        : isMemberUin(message.senderUin)
           ? message.senderUin
-          : member?.uin,
+          : (botUin ?? (member?.uin && isMemberUin(member.uin) ? member.uin : undefined)),
       identityLabel: isMine
         ? user.identityLabel
         : message.senderUin && message.senderUin !== '0'
@@ -237,9 +280,8 @@ export function messageSender(
         name ||
         (isMine
           ? user.displayName
-          : isMemberUin(message.senderUin)
-            ? message.senderUin
-            : message.senderUid || 'Member'),
+          : supplementName ||
+            (isMemberUin(message.senderUin) ? message.senderUin : message.senderUid || 'Member')),
       avatarUrl: isMine ? user.avatarUrl : member?.avatarUrl || avatarFromUin(message.senderUin),
       kind: bot ? 'bot' : 'human',
       botProfileType,

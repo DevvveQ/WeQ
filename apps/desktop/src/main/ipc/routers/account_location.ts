@@ -5,9 +5,22 @@
  * 账号绑定、在线会话断言与 `outgoingProcedure`（补齐 `sendLocationShareCard` 的发送取消守卫）。
  */
 
+import { observable } from '@trpc/server/observable';
+import type { LocationShareEvent } from '@weqbot/protocol';
 import { z } from 'zod/v3';
 import { procedure } from '../trpc';
 import { locationProcedure, locationSendProcedure, requireServices } from './account_shared';
+
+const target = z.object({
+  scene: z.enum(['c2c', 'group']),
+  peer: z.number().int().safe().positive(),
+  selfUin: z.number().int().safe().positive(),
+});
+const operation = target.extend({
+  longitude: z.number(),
+  latitude: z.number(),
+  interval: z.number().int().min(1).max(60).optional(),
+});
 
 export const accountLocationProcedures = {
   /** 发一张位置卡片（trpc `LocationArk.SsoSendMessage`）。 */
@@ -64,30 +77,31 @@ export const accountLocationProcedures = {
 
   // ---- 位置共享（QQLBSShareSvc） ----
 
-  /** 发起一次位置共享（私聊 / 群聊同一套命令）。 */
-  locationShareStart: locationProcedure
-    .input(
-      z.object({
-        scene: z.enum(['c2c', 'group']),
-        /** 私聊：对端 QQ 号。群聊：群号。 */
-        peer: z.number().int().safe().positive(),
-        /** 自己的 QQ 号（私聊会话键要用；上报也需要）。 */
-        selfUin: z.number().int().safe().positive(),
-        longitude: z.number(),
-        latitude: z.number(),
-        interval: z.number().int().min(1).max(60).optional(),
-      }),
-    )
-    .mutation(async ({ input, ctx }) =>
-      ctx.accountLocation.services.locationShare.start({
-        scene: input.scene,
-        peer: input.peer,
-        selfUin: input.selfUin,
-        longitude: input.longitude,
-        latitude: input.latitude,
-        ...(input.interval !== undefined ? { interval: input.interval } : {}),
-      }),
+  locationShareEvents: locationProcedure
+    .input(target)
+    .subscription(({ ctx, input }) =>
+      observable<LocationShareEvent>((emit) =>
+        ctx.accountLocation.services.qqClientSync?.subscribeLocation(
+          input.scene,
+          input.peer,
+          (event) => emit.next(event),
+        ),
+      ),
     ),
+
+  locationShareStart: locationProcedure
+    .input(operation.extend({ join: z.boolean().optional() }))
+    .mutation(async ({ input, ctx }) => {
+      const { locationShare } = ctx.accountLocation.services;
+      const result = await locationShare.start(input);
+      // WeQ 经 nt_helper 借用桌面端凭据走未注册旁路连接建房，服务端不会自动投递通知卡
+      // （本机 QQ 代理实时推送仅监听下行，不改变建房链路），因此发起时始终需补发卡片。
+      return { ...result, sendCard: !input.join };
+    }),
+
+  locationShareStop: locationProcedure
+    .input(operation)
+    .mutation(({ input, ctx }) => ctx.accountLocation.services.locationShare.stop(input)),
 
   /** 上报一次自己的坐标；响应里的 `interval` 是服务端要求的下次间隔（秒）。 */
   locationShareReport: locationProcedure

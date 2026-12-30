@@ -9,23 +9,21 @@
  */
 
 import { z } from 'zod/v3';
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import {
   accessSync,
   closeSync,
   constants as fsConstants,
-  copyFileSync,
   existsSync,
-  mkdirSync,
   openSync,
   readFileSync,
   readSync,
-  rmSync,
   statSync,
-  writeFileSync,
 } from 'node:fs';
+import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, posix, resolve, win32 } from 'node:path';
+import { promisify } from 'node:util';
 import {
   flushFileLogger,
   getActiveLogPath,
@@ -315,12 +313,17 @@ export const helpRouter = router({
 
   /** 探测 gh 是否可用、是否已登录。 */
   ghStatus: procedure.query(
-    (): { available: boolean; authenticated: boolean; version: string | null; error?: string } => {
-      const ver = runGh(['--version']);
+    async (): Promise<{
+      available: boolean;
+      authenticated: boolean;
+      version: string | null;
+      error?: string;
+    }> => {
+      const ver = await runGh(['--version']);
       if (!ver.ok)
         return { available: false, authenticated: false, version: null, error: ver.error };
       const version = (ver.stdout ?? '').split(/\r?\n/)[0]?.trim() ?? null;
-      const auth = runGh(['auth', 'status']);
+      const auth = await runGh(['auth', 'status']);
       return {
         available: true,
         authenticated: auth.ok,
@@ -369,7 +372,7 @@ export const helpRouter = router({
 
       const tmpFile = join(tmpdir(), `weq-issue-${Date.now()}.md`);
       try {
-        writeFileSync(tmpFile, body, 'utf8');
+        await writeFile(tmpFile, body, 'utf8');
       } catch (e) {
         return {
           ok: false,
@@ -377,7 +380,7 @@ export const helpRouter = router({
         };
       }
       try {
-        const res = runGh([
+        const res = await runGh([
           'issue',
           'create',
           '-R',
@@ -397,7 +400,7 @@ export const helpRouter = router({
         return { ok: true, url };
       } finally {
         try {
-          rmSync(tmpFile, { force: true });
+          await rm(tmpFile, { force: true });
         } catch {
           // ignore
         }
@@ -433,7 +436,7 @@ export async function bundleFeedbackFiles(input: { title: string; body: string }
   const errors: string[] = [];
   const files: string[] = [];
   try {
-    mkdirSync(folder, { recursive: true });
+    await mkdir(folder, { recursive: true });
   } catch (e) {
     throw new Error(`无法创建反馈目录：${e instanceof Error ? e.message : String(e)}`);
   }
@@ -441,27 +444,27 @@ export async function bundleFeedbackFiles(input: { title: string; body: string }
   const sections = [`# ${input.title}`, input.body.trim(), environment].filter(Boolean);
   try {
     const mdPath = join(folder, 'issue.md');
-    writeFileSync(mdPath, `${sections.join('\n\n')}\n`, 'utf8');
+    await writeFile(mdPath, `${sections.join('\n\n')}\n`, 'utf8');
     files.push(mdPath);
   } catch (e) {
     errors.push(`写入 issue.md 失败：${e instanceof Error ? e.message : String(e)}`);
   }
 
   const logs = latestLogs();
-  const copyLogs = (entries: LogFileEntry[], label: string): void => {
+  const copyLogs = async (entries: LogFileEntry[], label: string): Promise<void> => {
     if (entries.length === 0) errors.push(`${label}：未找到日志文件`);
     for (const entry of entries) {
       try {
         const dest = join(folder, entry.name);
-        copyFileSync(logFileSource(entry), dest);
+        await copyFile(logFileSource(entry), dest);
         files.push(dest);
       } catch (e) {
         errors.push(`${label}：${e instanceof Error ? e.message : String(e)}`);
       }
     }
   };
-  copyLogs(logs.weq, 'WeQ 日志');
-  copyLogs(logs.ntHelper, 'nt_helper 日志');
+  await copyLogs(logs.weq, 'WeQ 日志');
+  await copyLogs(logs.ntHelper, 'nt_helper 日志');
 
   logger.info('feedback bundle created', { event: 'feedback-bundled', folder });
   return { ok: true, folder, files, errors };
@@ -551,38 +554,55 @@ export function resolveGhCommand(options?: {
   return { command: 'gh', env };
 }
 
-/** 同步跑 gh，返回 stdout/stderr 与是否成功。 */
-export function runGh(
+const execFileAsync = promisify(execFile);
+
+export type RunGhExecFile = (
+  command: string,
+  args: readonly string[],
+  options: {
+    encoding: 'utf8';
+    timeout: number;
+    env: NodeJS.ProcessEnv;
+    windowsHide: boolean;
+    maxBuffer: number;
+  },
+) => Promise<{ stdout: string; stderr: string }>;
+
+/** 异步跑 gh，返回 stdout/stderr 与是否成功（避免阻塞主线程事件循环）。 */
+export async function runGh(
   args: string[],
   deps?: {
     env?: NodeJS.ProcessEnv;
     platform?: NodeJS.Platform;
     home?: string;
     isExecutable?: (filePath: string) => boolean;
-    spawn?: typeof spawnSync;
+    execFile?: RunGhExecFile;
   },
-): { ok: boolean; stdout?: string; error?: string } {
+): Promise<{ ok: boolean; stdout?: string; error?: string }> {
   try {
     const { command, env } = resolveGhCommand(deps);
-    const run = deps?.spawn ?? spawnSync;
-    const res = run(command, args, {
+    const run = deps?.execFile ?? execFileAsync;
+    const { stdout } = await run(command, args, {
       encoding: 'utf8',
       timeout: 30_000,
       env,
       windowsHide: true,
+      maxBuffer: 10 * 1024 * 1024,
     });
-    if (res.error) {
-      const code = (res.error as NodeJS.ErrnoException).code;
-      if (code === 'ENOENT')
-        return { ok: false, error: '未找到 gh 命令行工具，请先安装 GitHub CLI' };
-      return { ok: false, error: res.error.message };
-    }
-    if (res.status !== 0) {
-      const detail = (res.stderr ?? '').trim() || (res.stdout ?? '').trim();
-      return { ok: false, error: detail || `gh 退出码 ${res.status}` };
-    }
-    return { ok: true, stdout: (res.stdout ?? '').toString() };
+    return { ok: true, stdout: String(stdout ?? '') };
   } catch (e) {
+    const err = e as NodeJS.ErrnoException & {
+      stdout?: string | Buffer;
+      stderr?: string | Buffer;
+      status?: number | null;
+    };
+    if (err?.code === 'ENOENT') {
+      return { ok: false, error: '未找到 gh 命令行工具，请先安装 GitHub CLI' };
+    }
+    const detail = String(err?.stderr ?? '').trim() || String(err?.stdout ?? '').trim();
+    if (detail) return { ok: false, error: detail };
+    if (typeof err?.code === 'number') return { ok: false, error: `gh 退出码 ${err.code}` };
+    if (typeof err?.status === 'number') return { ok: false, error: `gh 退出码 ${err.status}` };
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
 }

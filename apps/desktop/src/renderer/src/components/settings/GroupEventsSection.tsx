@@ -321,7 +321,7 @@ export function GroupEventsSection() {
             allowDefault
             description={
               s && !s.textConfigured
-                ? '尚未选择可用的文本模型。缺少文本模型时无法整理事件，选择后即可整理群聊事件。'
+                ? '尚未选择可用的文本模型，选择后即可整理群聊事件。'
                 : '整理群聊事件与生成漫画分镜。只发送必要的消息片段与角色设定。'
             }
             onChange={(textProviderRef) => void patch({ textProviderRef })}
@@ -347,7 +347,7 @@ export function GroupEventsSection() {
               s && !s.imageConfigured
                 ? !isDefaultModelSelection(s.imageProviderRef)
                   ? '当前所选生图模型配置不完整或不可用，请在「API 服务」页检查并确认已勾选「生图」能力；仅限制生成漫画，事件整理仍可使用。'
-                  : '尚未选择可用的生图模型。请先在「API 服务」页添加模型并勾选「生图」能力，并设为默认生图模型或在此处单独选择；缺少生图模型时只限制生成漫画，事件整理仍可使用。'
+                  : '尚未选择生图模型。请在「API 服务」页添加并勾选「生图」能力后设为默认或在此单独选择；不影响事件整理。'
                 : '仅支持 OpenAI 兼容的图片生成接口（/images/generations）。只发送角色设定、画风和分镜。'
             }
             onChange={(imageProviderRef) => void patch({ imageProviderRef })}

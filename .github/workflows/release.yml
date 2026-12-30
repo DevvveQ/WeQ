@@ -182,14 +182,49 @@ jobs:
           Write-Host "== electron-builder.yml ==";
           Get-Content apps/desktop/electron-builder.yml -Raw | Write-Host
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26.13.1'
+          architecture: x64
+          package-manager-cache: false
+
+      - name: Build fixed WeqBot host (Node 26 SEA)
+        id: weqbot_host
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./apps/desktop/package.json').version")
+          VERSION="${VERSION#v}"
+          SOURCE_COMMIT=$(git rev-parse HEAD)
+          printf 'SOURCE_COMMIT=%s\n' "$SOURCE_COMMIT" >> "$GITHUB_ENV"
+          node scripts/build-weqbot-host.mjs --platform win32 --arch x64 --version "$VERSION" --source-commit "$SOURCE_COMMIT"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          architecture: x64
+          cache: pnpm
+
       - name: Stage desktop host
         run: pnpm --filter @weq/desktop exec electron-builder --win --dir --publish never
+        env:
+          WEQ_WEQBOT_HOST_PREBUILT: '1'
 
       - name: Sign packaged host and app archive
         id: desktop_host
         env:
           WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
+          WEQ_WEQBOT_BINDING: ${{ steps.weqbot_host.outputs.binding_file }}
+          WEQ_WEQBOT_BINDING_SHA256: ${{ steps.weqbot_host.outputs.binding_sha256 }}
+          WEQ_SOURCE_COMMIT: ${{ env.SOURCE_COMMIT }}
         run: node scripts/sign-host.mjs desktop
+
+      - name: Verify packaged database maintenance (signed app, before publish)
+        shell: pwsh
+        run: |
+          $app = "${{ steps.desktop_host.outputs.directory }}"
+          if (-not (Test-Path $app)) { throw "missing signed app directory: $app" }
+          node scripts/verify-native-maintenance.mjs "$app/resources/out/main" "$app/native"
 
       - name: Package + publish release
         if: github.event_name == 'push'
@@ -206,13 +241,6 @@ jobs:
 
       - name: Verify packaged native host
         run: node scripts/verify-desktop-host.mjs
-
-      - name: Verify packaged database maintenance
-        shell: pwsh
-        run: |
-          $version = (Get-Content apps/desktop/package.json -Raw | ConvertFrom-Json).version
-          $app = "apps/desktop/release/$version/win-unpacked"
-          node scripts/verify-native-maintenance.mjs "$app/resources/out/main" "$app/native"
 
       - name: Verify enhancement engines
         run: node scripts/verify-enhancement-engines.mjs
@@ -327,14 +355,48 @@ jobs:
           mv apps/desktop/package.json apps/desktop/package.dev.json
           mv apps/desktop/package.release.json apps/desktop/package.json
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26.13.1'
+          architecture: x64
+          package-manager-cache: false
+
+      - name: Build fixed WeqBot host (Node 26 SEA)
+        id: weqbot_host
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./apps/desktop/package.json').version")
+          VERSION="${VERSION#v}"
+          SOURCE_COMMIT=$(git rev-parse HEAD)
+          printf 'SOURCE_COMMIT=%s\n' "$SOURCE_COMMIT" >> "$GITHUB_ENV"
+          node scripts/build-weqbot-host.mjs --platform linux --arch x64 --version "$VERSION" --source-commit "$SOURCE_COMMIT"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          architecture: x64
+          cache: pnpm
+
       - name: Stage desktop host
         run: pnpm --filter @weq/desktop exec electron-builder --linux --x64 --dir --publish never
+        env:
+          WEQ_WEQBOT_HOST_PREBUILT: '1'
 
       - name: Sign packaged host and app archive
         id: desktop_host
         env:
           WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
+          WEQ_WEQBOT_BINDING: ${{ steps.weqbot_host.outputs.binding_file }}
+          WEQ_WEQBOT_BINDING_SHA256: ${{ steps.weqbot_host.outputs.binding_sha256 }}
+          WEQ_SOURCE_COMMIT: ${{ env.SOURCE_COMMIT }}
         run: node scripts/sign-host.mjs desktop
+
+      - name: Verify packaged database maintenance (signed app, before publish)
+        run: |
+          APP_DIR="${{ steps.desktop_host.outputs.directory }}"
+          test -d "$APP_DIR"
+          node scripts/verify-native-maintenance.mjs "$APP_DIR/resources/out/main" "$APP_DIR/native"
 
       - name: Package desktop (publish draft on tag only)
         run: pnpm --filter @weq/desktop exec electron-builder --linux --x64 --prepackaged "${{ steps.desktop_host.outputs.directory }}" --publish ${{ github.event_name == 'push' && 'always' || 'never' }}
@@ -356,7 +418,6 @@ jobs:
           test ! -e "$APP_DIR/resources/app.asar.unpacked/node_modules/sherpa-onnx-linux-x64"
           test -f "$APP_DIR/resources/enhancements/manifest.json"
           test ! -e "$APP_DIR/resources/resources/daemon"
-          node scripts/verify-native-maintenance.mjs "$APP_DIR/resources/out/main" "$APP_DIR/native"
 
       - name: Verify enhancement engines
         run: node scripts/verify-enhancement-engines.mjs
@@ -451,14 +512,48 @@ jobs:
           mv apps/desktop/package.json apps/desktop/package.dev.json
           mv apps/desktop/package.release.json apps/desktop/package.json
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26.13.1'
+          architecture: arm64
+          package-manager-cache: false
+
+      - name: Build fixed WeqBot host (Node 26 SEA)
+        id: weqbot_host
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./apps/desktop/package.json').version")
+          VERSION="${VERSION#v}"
+          SOURCE_COMMIT=$(git rev-parse HEAD)
+          printf 'SOURCE_COMMIT=%s\n' "$SOURCE_COMMIT" >> "$GITHUB_ENV"
+          node scripts/build-weqbot-host.mjs --platform linux --arch arm64 --version "$VERSION" --source-commit "$SOURCE_COMMIT"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          architecture: arm64
+          cache: pnpm
+
       - name: Stage desktop host
         run: pnpm --filter @weq/desktop exec electron-builder --linux --arm64 --dir --publish never
+        env:
+          WEQ_WEQBOT_HOST_PREBUILT: '1'
 
       - name: Sign packaged host and app archive
         id: desktop_host
         env:
           WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
+          WEQ_WEQBOT_BINDING: ${{ steps.weqbot_host.outputs.binding_file }}
+          WEQ_WEQBOT_BINDING_SHA256: ${{ steps.weqbot_host.outputs.binding_sha256 }}
+          WEQ_SOURCE_COMMIT: ${{ env.SOURCE_COMMIT }}
         run: node scripts/sign-host.mjs desktop
+
+      - name: Verify packaged database maintenance (signed app, before publish)
+        run: |
+          APP_DIR="${{ steps.desktop_host.outputs.directory }}"
+          test -d "$APP_DIR"
+          node scripts/verify-native-maintenance.mjs "$APP_DIR/resources/out/main" "$APP_DIR/native"
 
       - name: Package desktop (publish draft on tag only)
         run: pnpm --filter @weq/desktop exec electron-builder --linux --arm64 --prepackaged "${{ steps.desktop_host.outputs.directory }}" --publish ${{ github.event_name == 'push' && 'always' || 'never' }}
@@ -478,7 +573,6 @@ jobs:
           test ! -e "$APP_DIR/resources/app.asar.unpacked/node_modules/sherpa-onnx-linux-arm64"
           test -f "$APP_DIR/resources/enhancements/manifest.json"
           test ! -e "$APP_DIR/resources/resources/daemon"
-          node scripts/verify-native-maintenance.mjs "$APP_DIR/resources/out/main" "$APP_DIR/native"
 
       - name: Verify enhancement engines
         run: node scripts/verify-enhancement-engines.mjs
@@ -583,12 +677,70 @@ jobs:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26.13.1'
+          architecture: x64
+          package-manager-cache: false
+
+      - name: Build fixed WeqBot host (Node 26 SEA)
+        id: weqbot_host
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./apps/desktop/package.json').version")
+          VERSION="${VERSION#v}"
+          SOURCE_COMMIT=$(git rev-parse HEAD)
+          printf 'SOURCE_COMMIT=%s\n' "$SOURCE_COMMIT" >> "$GITHUB_ENV"
+          node scripts/build-weqbot-host.mjs --platform darwin --arch x64 --version "$VERSION" --source-commit "$SOURCE_COMMIT"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          architecture: x64
+          cache: pnpm
+
+      - name: Stage desktop host
+        run: pnpm --filter @weq/desktop exec electron-builder --mac --x64 --dir --publish never
+        env:
+          WEQ_MAC_SIGNING_MODE: self-signed
+          WEQ_WEQBOT_HOST_PREBUILT: '1'
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          DEBUG: electron-builder
+
+      - name: Locate staged macOS app
+        id: mac_app
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=$(find "apps/desktop/release/${WEQ_PACKAGE_VERSION}" -maxdepth 3 -name 'weQ.app' -type d -print -quit)
+          test -n "$app" || { echo '::error::未找到 staged weQ.app'; exit 1; }
+          # 后续 electron-builder 在 apps/desktop 下执行，必须传绝对路径。
+          app="$(cd "$(dirname "$app")" && pwd)/$(basename "$app")"
+          echo "path=$app" >> "$GITHUB_OUTPUT"
+
+      - name: Sign fixed Bot host in staged app
+        env:
+          WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
+        run: |
+          node scripts/sign-macos-weqbot-host.mjs \
+            --app "${{ steps.mac_app.outputs.path }}" \
+            --binding "${{ steps.weqbot_host.outputs.binding_file }}" \
+            --expected-binding-sha256 "${{ steps.weqbot_host.outputs.binding_sha256 }}" \
+            --target darwin-x64 \
+            --version "$WEQ_PACKAGE_VERSION" \
+            --source-commit "${{ env.SOURCE_COMMIT }}"
+
+      - name: Verify packaged database maintenance (signed app, before publish)
+        run: |
+          resources="${{ steps.mac_app.outputs.path }}/Contents/Resources"
+          test -d "$resources"
+          node scripts/verify-native-maintenance.mjs "$resources/out/main" "$resources/native"
+
       - name: Package desktop (publish draft on tag only) (x64)
-        run: pnpm --filter @weq/desktop exec electron-builder --mac --x64 --publish ${{ github.event_name == 'push' && 'always' || 'never' }}
+        run: pnpm --filter @weq/desktop exec electron-builder --mac --x64 --prepackaged "${{ steps.mac_app.outputs.path }}" --publish ${{ github.event_name == 'push' && 'always' || 'never' }}
         env:
           GH_TOKEN: ${{ github.event_name == 'push' && secrets.GITHUB_TOKEN || '' }}
-          WEQ_MAC_SIGNING_MODE: self-signed
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           DEBUG: electron-builder
 
       - name: Verify signed ZIP (x64)
@@ -596,12 +748,6 @@ jobs:
 
       - name: Verify packaged native host
         run: node scripts/verify-desktop-host.mjs
-
-      - name: Verify packaged database maintenance
-        run: |
-          resources=$(find "apps/desktop/release/${WEQ_PACKAGE_VERSION}" -path '*/weQ.app/Contents/Resources' -type d -print -quit)
-          test -n "$resources"
-          node scripts/verify-native-maintenance.mjs "$resources/out/main" "$resources/native"
 
       - name: Cleanup signing keychain
         if: always()
@@ -639,15 +785,66 @@ jobs:
           fi
           rm -f apps/desktop/package.release.json
 
+      # 复用同架构 macOS runner 顺带打包并验收独立 Web 版，减少额外 macOS 机位排队。
+      - name: Build Web + guards (x64)
+        run: pnpm --filter @weq/web build
+
+      - name: Install Web runtime deps into dist/ (x64)
+        run: pnpm --filter @weq/web deps
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26.13.1'
+          architecture: x64
+          package-manager-cache: false
+
+      - name: Build standalone Web host (x64)
+        run: node apps/web/scripts/build-host.mjs
+
+      - name: Sign standalone Web host (x64)
+        env:
+          WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
+        run: node scripts/sign-host.mjs web
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          architecture: x64
+          cache: pnpm
+
+      - name: Pack Web tarball (x64)
+        run: pnpm --filter @weq/web pack:release
+
+      - name: Smoke-test extracted Web release (x64)
+        shell: bash
+        env:
+          WEQ_WEB_DIST: ${{ runner.temp }}/weq-web-smoke
+        run: |
+          dest="$WEQ_WEB_DIST"
+          rm -rf "$dest"
+          mkdir -p "$dest"
+          tar -xzf apps/web/release/*.tar.gz -C "$dest"
+          test -s "$dest/weq-web.sig"
+          pnpm --filter @weq/web test:dist
+
+      - name: Upload Web tarball to release (x64)
+        if: github.event_name == 'push'
+        shell: bash
+        run: gh release upload "${{ github.ref_name }}" apps/web/release/*.tar.gz --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Dump release artifacts on failure
         if: failure()
         run: |
           echo "== release/ tree =="
           ls -laR apps/desktop/release 2>/dev/null || echo "(no release/ dir)"
+          echo "== apps/web/dist =="
+          ls -laR apps/web/dist 2>/dev/null | head -50 || echo "(no dist/)"
 
   # ========================= macOS arm64 (Apple Silicon) =========================
-  # 原生 arm64 runner（首轮 macos-26，重跑与 macos-15 奇偶轮换；与 web macOS
-  # Apple Silicon 错峰分池）构建，让 sherpa-onnx / resvg 装到正确的 arm64 版本；
+  # 原生 arm64 runner（首轮 macos-26，重跑与 macos-15 奇偶轮换）构建，
+  # 让 sherpa-onnx / resvg 装到正确的 arm64 版本，同时顺带产出同架构独立 Web 包；
   # native/darwin/arm64 预编译二进制随 extraFiles 进包。
   macos-arm64:
     if: github.event_name == 'push'
@@ -726,12 +923,70 @@ jobs:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26.13.1'
+          architecture: arm64
+          package-manager-cache: false
+
+      - name: Build fixed WeqBot host (Node 26 SEA)
+        id: weqbot_host
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./apps/desktop/package.json').version")
+          VERSION="${VERSION#v}"
+          SOURCE_COMMIT=$(git rev-parse HEAD)
+          printf 'SOURCE_COMMIT=%s\n' "$SOURCE_COMMIT" >> "$GITHUB_ENV"
+          node scripts/build-weqbot-host.mjs --platform darwin --arch arm64 --version "$VERSION" --source-commit "$SOURCE_COMMIT"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          architecture: arm64
+          cache: pnpm
+
+      - name: Stage desktop host
+        run: pnpm --filter @weq/desktop exec electron-builder --mac --arm64 --dir --publish never
+        env:
+          WEQ_MAC_SIGNING_MODE: self-signed
+          WEQ_WEQBOT_HOST_PREBUILT: '1'
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          DEBUG: electron-builder
+
+      - name: Locate staged macOS app
+        id: mac_app
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=$(find "apps/desktop/release/${WEQ_PACKAGE_VERSION}" -maxdepth 3 -name 'weQ.app' -type d -print -quit)
+          test -n "$app" || { echo '::error::未找到 staged weQ.app'; exit 1; }
+          # 后续 electron-builder 在 apps/desktop 下执行，必须传绝对路径。
+          app="$(cd "$(dirname "$app")" && pwd)/$(basename "$app")"
+          echo "path=$app" >> "$GITHUB_OUTPUT"
+
+      - name: Sign fixed Bot host in staged app
+        env:
+          WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
+        run: |
+          node scripts/sign-macos-weqbot-host.mjs \
+            --app "${{ steps.mac_app.outputs.path }}" \
+            --binding "${{ steps.weqbot_host.outputs.binding_file }}" \
+            --expected-binding-sha256 "${{ steps.weqbot_host.outputs.binding_sha256 }}" \
+            --target darwin-arm64 \
+            --version "$WEQ_PACKAGE_VERSION" \
+            --source-commit "${{ env.SOURCE_COMMIT }}"
+
+      - name: Verify packaged database maintenance (signed app, before publish)
+        run: |
+          resources="${{ steps.mac_app.outputs.path }}/Contents/Resources"
+          test -d "$resources"
+          node scripts/verify-native-maintenance.mjs "$resources/out/main" "$resources/native"
+
       - name: Package desktop (publish draft on tag only) (arm64)
-        run: pnpm --filter @weq/desktop exec electron-builder --mac --arm64 --publish ${{ github.event_name == 'push' && 'always' || 'never' }}
+        run: pnpm --filter @weq/desktop exec electron-builder --mac --arm64 --prepackaged "${{ steps.mac_app.outputs.path }}" --publish ${{ github.event_name == 'push' && 'always' || 'never' }}
         env:
           GH_TOKEN: ${{ github.event_name == 'push' && secrets.GITHUB_TOKEN || '' }}
-          WEQ_MAC_SIGNING_MODE: self-signed
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           DEBUG: electron-builder
 
       - name: Verify signed ZIP (arm64)
@@ -739,12 +994,6 @@ jobs:
 
       - name: Verify packaged native host
         run: node scripts/verify-desktop-host.mjs
-
-      - name: Verify packaged database maintenance
-        run: |
-          resources=$(find "apps/desktop/release/${WEQ_PACKAGE_VERSION}" -path '*/weQ.app/Contents/Resources' -type d -print -quit)
-          test -n "$resources"
-          node scripts/verify-native-maintenance.mjs "$resources/out/main" "$resources/native"
 
       - name: Cleanup signing keychain
         if: always()
@@ -779,11 +1028,62 @@ jobs:
           fi
           rm -f apps/desktop/package.release.json
 
+      # 复用同架构 macOS runner 顺带打包并验收独立 Web 版，减少额外 macOS 机位排队。
+      - name: Build Web + guards (arm64)
+        run: pnpm --filter @weq/web build
+
+      - name: Install Web runtime deps into dist/ (arm64)
+        run: pnpm --filter @weq/web deps
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26.13.1'
+          architecture: arm64
+          package-manager-cache: false
+
+      - name: Build standalone Web host (arm64)
+        run: node apps/web/scripts/build-host.mjs
+
+      - name: Sign standalone Web host (arm64)
+        env:
+          WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
+        run: node scripts/sign-host.mjs web
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          architecture: arm64
+          cache: pnpm
+
+      - name: Pack Web tarball (arm64)
+        run: pnpm --filter @weq/web pack:release
+
+      - name: Smoke-test extracted Web release (arm64)
+        shell: bash
+        env:
+          WEQ_WEB_DIST: ${{ runner.temp }}/weq-web-smoke
+        run: |
+          dest="$WEQ_WEB_DIST"
+          rm -rf "$dest"
+          mkdir -p "$dest"
+          tar -xzf apps/web/release/*.tar.gz -C "$dest"
+          test -s "$dest/weq-web.sig"
+          pnpm --filter @weq/web test:dist
+
+      - name: Upload Web tarball to release (arm64)
+        if: github.event_name == 'push'
+        shell: bash
+        run: gh release upload "${{ github.ref_name }}" apps/web/release/*.tar.gz --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Dump release artifacts on failure
         if: failure()
         run: |
           echo "== release/ tree =="
           ls -laR apps/desktop/release 2>/dev/null || echo "(no release/ dir)"
+          echo "== apps/web/dist =="
+          ls -laR apps/web/dist 2>/dev/null | head -50 || echo "(no dist/)"
 
   # ==================== macOS 更新清单合并 ====================
   # macOS 的 electron-builder 更新清单固定叫 latest-mac.yml（不分架构，与
@@ -837,8 +1137,8 @@ jobs:
   # 都是平台绑定的，所以不再做「一包通吃」的通用包，改到各自 runner 上构建，
   # 发行包带签名宿主，原入口仍可使用项目支持的 Node 版本。
   #
-  # prepare 建好草稿后与五平台桌面并行打包并各自上传到草稿；
-  # macOS 矩阵项与桌面 macOS 任务错峰分池，重跑时奇偶互换。
+  # macOS x64 / arm64 独立 Web 包已合并进同架构桌面 macOS 任务复用机位，
+  # 本矩阵仅保留 Windows 与 Linux 目标，避免发版重复争抢 macOS runner。
   web:
     if: github.event_name == 'push'
     permissions:
@@ -857,15 +1157,7 @@ jobs:
           - name: Linux arm64
             runs-on: ubuntu-24.04-arm
             architecture: arm64
-          - name: macOS Intel (x64)
-            runs-on: macos-15-intel
-            architecture: x64
-          - name: macOS Apple Silicon (arm64)
-            runs-on: macos-15
-            architecture: arm64
-    runs-on: >-
-      ${{ contains(fromJson('["2","4","6","8","10","12"]'), github.run_attempt) && matrix.runs-on == 'macos-15-intel' && 'macos-26-intel' ||
-        contains(fromJson('["2","4","6","8","10","12"]'), github.run_attempt) && matrix.runs-on == 'macos-15' && 'macos-26' || matrix.runs-on }}
+    runs-on: ${{ matrix.runs-on }}
     env: &web-environment
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps: &web-steps
@@ -995,9 +1287,7 @@ jobs:
     if: *all-platforms
     strategy: *web-targets
     env: *web-environment
-    runs-on: >-
-      ${{ contains(fromJson('["2","4","6","8","10","12"]'), github.run_attempt) && matrix.runs-on == 'macos-15-intel' && 'macos-26-intel' ||
-        contains(fromJson('["2","4","6","8","10","12"]'), github.run_attempt) && matrix.runs-on == 'macos-15' && 'macos-26' || matrix.runs-on }}
+    runs-on: ${{ matrix.runs-on }}
     steps: *web-steps
 
   # ======================= Release 说明（中文）=======================

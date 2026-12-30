@@ -15,7 +15,6 @@ import {
   Bug,
   CircleAlert,
   Eye,
-  Github,
   GitPullRequest,
   Loader2,
   MessageCircle,
@@ -30,6 +29,7 @@ import { client } from '../trpc/client';
 import { Modal } from './Dialog';
 import { useDialog } from './Dialog.shared';
 import { useToast } from './Toast.shared';
+import { Github } from '../lib/reactIcons';
 import { IconPicker } from './ui/iconPicker';
 import { shikiCodeHighlighter } from '../views/agentlab/shikiHighlighter';
 import { useThemeStore } from '../state/theme';
@@ -44,7 +44,7 @@ import '../styles/group-bug.css';
 const REMARK_PLUGINS = [remarkGfm];
 const PLUGINS = { code: shikiCodeHighlighter };
 const DEFAULT_TEMPLATE = [
-  '- [x] 我反馈的是一个 bug（feature 意见请删除本模板）',
+  '- [x] 我反馈的是一个 bug（功能建议也可以直接说明场景与想法）',
   '- [ ] 我知道错误的原因',
   '- [ ] 我愿意 PR 修复',
   '',

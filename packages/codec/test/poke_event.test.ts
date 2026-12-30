@@ -5,8 +5,19 @@
  * 有正文时按语义确定方向；缺少正文时保留旧年报的回退口径。
  */
 import { describe, expect, it } from 'vitest';
-import { parsePokeDirection, parsePokeParties } from '../src/index';
-import type { GrayTipPokeElement } from '../src/element';
+import {
+  extractRecallablePokeTarget,
+  isPokeRecallCompatTip,
+  isRecalledPokeTip,
+  parsePokeDirection,
+  parsePokeParties,
+  POKE_DETAILED_ID,
+  POKE_RECALL_COMPAT_TEXT,
+  POKE_RECALL_EXTRA_BUSI_ID,
+} from '../src/index';
+import { ProtoMsg } from '../src/core';
+import { ElementWire } from '../src/proto/msg/element';
+import { decodeElement, encodeElement, type GrayTipPokeElement } from '../src/element';
 
 type Poke = Partial<
   Pick<
@@ -124,6 +135,147 @@ describe('parsePokeParties — WeQ codec 统一入口', () => {
       targetUid: 'u_target',
       targetUin: '456',
       targetName: '被戳者',
+    });
+  });
+
+  it('装扮自定义动词（如喷了喷/捏了捏）即使 actionInitiator 被污染也能识别真实发起者与目标', () => {
+    const poke = {
+      actionInitiator: { uid: 'u_target', nickname: '被戳者' },
+      grayTipXmlContent:
+        '<gtip align="center"> <qq uin="u_actor" col="1" nm="" /> <img src="http://tianquan.gtimg.cn/nudgeaction/item/7/expression.jpg" jp="https://zb.vip.qq.com/v2/pages/nudgeMall?_wv=2&amp;actionId=7" /> <nor txt="喷了喷"/> <qq uin="u_target" col="1" nm="" tp="0"/> <nor txt=""/> </gtip>',
+      tipJson: JSON.stringify({
+        align: 'center',
+        items: [
+          { col: '1', nm: '', type: 'qq', uid: 'u_actor' },
+          {
+            jp: 'https://zb.vip.qq.com/v2/pages/nudgeMall?_wv=2&actionId=7',
+            src: 'http://tianquan.gtimg.cn/nudgeaction/item/7/expression.jpg',
+            type: 'img',
+          },
+          { txt: '喷了喷', type: 'nor' },
+          { col: '1', nm: '', tp: '0', type: 'qq', uid: 'u_target' },
+          { txt: '', type: 'nor' },
+        ],
+      }),
+      actionAttributes: [
+        { key: 'uin_str1', value: '10001' },
+        { key: 'uin_str2', value: '20002' },
+        { key: 'action_str', value: '喷了喷' },
+      ],
+    };
+    expect(parsePokeDirection(poke)).toEqual(['u_actor', 'u_target']);
+    expect(parse(poke)).toEqual({
+      initiatorUid: 'u_actor',
+      initiatorUin: '10001',
+      initiatorName: '',
+      targetUid: 'u_target',
+      targetUin: '20002',
+      targetName: '被戳者',
+    });
+  });
+
+  it('特效动图戳一戳与非叠词自定义动作凭 action_str / alt_str1 / nudge 图片 / tp 标记识别方向', () => {
+    const effectPoke = {
+      actionInitiator: { uid: 'u_target', nickname: '目标' },
+      grayTipXmlContent:
+        '<gtip align="center"><qq uin="u_actor" col="1" nm="" /><img src="http://tianquan.gtimg.cn/nudgeeffect/item/5/client.gif" jp="https://zb.vip.qq.com/v2/pages/nudgeMall?_wv=2&amp;actionId=0&amp;effectId=5" alt="比心"/><qq uin="u_target" col="1" nm="" tp="0"/><nor txt="的肩膀"/></gtip>',
+      actionAttributes: [
+        { key: 'uin_str1', value: '10001' },
+        { key: 'uin_str2', value: '20002' },
+        { key: 'alt_str1', value: '比心' },
+      ],
+    };
+    expect(parsePokeDirection(effectPoke)).toEqual(['u_actor', 'u_target']);
+    expect(parse(effectPoke)).toMatchObject({
+      initiatorUid: 'u_actor',
+      initiatorUin: '10001',
+      targetUid: 'u_target',
+      targetUin: '20002',
+    });
+
+    const customActionJson = {
+      tipJson: JSON.stringify({
+        items: [
+          { type: 'qq', uid: 'u_actor' },
+          { type: 'nor', txt: '打了个招呼' },
+          { type: 'qq', uid: 'u_target', tp: '0' },
+        ],
+      }),
+      actionAttributes: [{ key: 'action_str', value: '打了个招呼' }],
+    };
+    expect(parsePokeDirection(customActionJson)).toEqual(['u_actor', 'u_target']);
+    expect(parse(customActionJson)).toMatchObject({
+      initiatorUid: 'u_actor',
+      targetUid: 'u_target',
+    });
+
+    const tpOnlyXml = {
+      grayTipXmlContent:
+        '<gtip><qq uin="u_actor"/><nor txt="问候"/><qq uin="u_target" tp="0"/></gtip>',
+    };
+    expect(parsePokeDirection(tpOnlyXml)).toEqual(['u_actor', 'u_target']);
+
+    const leadingImgJson = {
+      tipJson: JSON.stringify({
+        items: [
+          { type: 'img', src: 'http://tianquan.gtimg.cn/nudgeaction/item/7/expression.jpg' },
+          { type: 'qq', uid: 'u_actor' },
+          { type: 'nor', txt: '喷了喷' },
+          { type: 'qq', uid: 'u_target', tp: 0 },
+        ],
+      }),
+    };
+    expect(parsePokeDirection(leadingImgJson)).toEqual(['u_actor', 'u_target']);
+  });
+
+  it('ElementWire 重复 48210 按序解码为 actionInitiator 与 actionTarget，并支持 round-trip', () => {
+    const wireMsg = new ProtoMsg(ElementWire);
+    const encoded = wireMsg.encode({
+      elementType: 8,
+      subType: 17,
+      detailedId: POKE_DETAILED_ID,
+      actionUsers: [
+        { uid: 'u_actor', nickname: '发起者' },
+        { uid: 'u_target', nickname: '被戳者' },
+      ],
+      grayTipXmlContent:
+        '<gtip><qq uin="u_actor"/><nor txt="喷了喷"/><qq uin="u_target" tp="0"/></gtip>',
+    });
+    const decoded = decodeElement(wireMsg.decode(encoded));
+    expect(decoded.kind).toBe('grayTipPoke');
+    if (decoded.kind !== 'grayTipPoke') throw new Error('expected grayTipPoke');
+    expect(decoded.actionInitiator).toEqual({ uid: 'u_actor', nickname: '发起者' });
+    expect(decoded.actionTarget).toEqual({ uid: 'u_target', nickname: '被戳者' });
+    expect(parse(decoded)).toMatchObject({
+      initiatorUid: 'u_actor',
+      initiatorName: '发起者',
+      targetUid: 'u_target',
+      targetName: '被戳者',
+    });
+
+    const reEncoded = wireMsg.encode(encodeElement(decoded));
+    const roundTripped = decodeElement(wireMsg.decode(reEncoded));
+    expect(roundTripped).toMatchObject({
+      kind: 'grayTipPoke',
+      actionInitiator: { uid: 'u_actor', nickname: '发起者' },
+      actionTarget: { uid: 'u_target', nickname: '被戳者' },
+    });
+
+    const xmlEncoded = wireMsg.encode({
+      elementType: 8,
+      subType: 12,
+      detailedId: POKE_DETAILED_ID,
+      actionUsers: [
+        { uid: 'u_actor', nickname: '发起者' },
+        { uid: 'u_target', nickname: '被戳者' },
+      ],
+    });
+    const xmlDecoded = decodeElement(wireMsg.decode(xmlEncoded));
+    expect(xmlDecoded).toMatchObject({
+      kind: 'grayTipXml',
+      detailId: POKE_DETAILED_ID,
+      actionInitiator: { uid: 'u_actor', nickname: '发起者' },
+      actionTarget: { uid: 'u_target', nickname: '被戳者' },
     });
   });
 
@@ -323,5 +475,96 @@ describe('parsePokeParties — WeQ codec 统一入口', () => {
     ]) {
       expect(() => parsePokeParties(broken as Poke)).not.toThrow();
     }
+  });
+});
+
+describe('poke recall helpers', () => {
+  const compatTipJson = JSON.stringify({
+    align: 'center',
+    items: [{ txt: POKE_RECALL_COMPAT_TEXT, type: 'nor' }],
+  });
+
+  it('extractRecallablePokeTarget accepts valid 1061 and 19439 pokes with positive uint64 tipsSeqId', () => {
+    expect(
+      extractRecallablePokeTarget({
+        detailedId: POKE_DETAILED_ID,
+        actionUniqueId: 1798000000123456n,
+        grayTipFlag48272: true,
+      }),
+    ).toEqual({ busiId: POKE_DETAILED_ID, tipsSeqId: '1798000000123456' });
+
+    expect(
+      extractRecallablePokeTarget({
+        detailedId: POKE_RECALL_EXTRA_BUSI_ID,
+        actionUniqueId: '18446744073709551615',
+      }),
+    ).toEqual({ busiId: POKE_RECALL_EXTRA_BUSI_ID, tipsSeqId: '18446744073709551615' });
+
+    const wireMsg = new ProtoMsg(ElementWire);
+    const encoded = wireMsg.encode({
+      elementType: 8,
+      subType: 17,
+      detailedId: POKE_DETAILED_ID,
+      actionUniqueId: 1798000000123456n,
+    });
+    const decoded = wireMsg.decode(encoded);
+    expect(decoded.actionUniqueId).toBe(1798000000123456n);
+    expect(extractRecallablePokeTarget(decoded)).toEqual({
+      busiId: POKE_DETAILED_ID,
+      tipsSeqId: '1798000000123456',
+    });
+  });
+
+  it('extractRecallablePokeTarget rejects missing ids, flag48272=false, compat tips, and non-poke tips', () => {
+    expect(extractRecallablePokeTarget({ detailedId: POKE_DETAILED_ID })).toBeNull();
+    expect(
+      extractRecallablePokeTarget({ detailedId: POKE_DETAILED_ID, actionUniqueId: 0 }),
+    ).toBeNull();
+    expect(
+      extractRecallablePokeTarget({
+        detailedId: POKE_DETAILED_ID,
+        actionUniqueId: 99,
+        grayTipFlag48272: false,
+      }),
+    ).toBeNull();
+    expect(
+      extractRecallablePokeTarget({
+        detailedId: 9999,
+        actionUniqueId: 99,
+      }),
+    ).toBeNull();
+    expect(
+      extractRecallablePokeTarget({
+        detailedId: POKE_DETAILED_ID,
+        actionUniqueId: 99,
+        recalledPoke: true,
+      }),
+    ).toBeNull();
+  });
+
+  it('isPokeRecallCompatTip and isRecalledPokeTip recognize QQNT 142-byte compat rewrite', () => {
+    const compat = {
+      tipJson: compatTipJson,
+      tipType: POKE_DETAILED_ID,
+      grayTipFlag48272: false,
+    };
+    expect(isPokeRecallCompatTip(compat)).toBe(true);
+    expect(isRecalledPokeTip(compat)).toBe(true);
+    expect(extractRecallablePokeTarget(compat)).toBeNull();
+
+    expect(
+      isPokeRecallCompatTip({
+        tipJson: JSON.stringify({ align: 'center', items: [{ txt: '普通灰条', type: 'nor' }] }),
+        tipType: POKE_DETAILED_ID,
+        grayTipFlag48272: false,
+      }),
+    ).toBe(false);
+
+    expect(
+      isRecalledPokeTip({
+        recalledPoke: true,
+        grayTipXmlContent: '<gtip><qq uin="u_a"/><nor txt="拍了拍"/><qq uin="u_b"/></gtip>',
+      }),
+    ).toBe(true);
   });
 });

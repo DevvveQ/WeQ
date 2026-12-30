@@ -1178,6 +1178,13 @@ html[data-theme='dark'] .weq-grouppick-btn.is-primary {
   min-width: 0;
 }
 
+.weq-relhome-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
 .weq-relhome-badge {
   display: inline-flex;
   align-items: center;

@@ -38,6 +38,9 @@
 .weq-preview-system-row .weq-system-message-content {
   justify-content: center;
 }
+.weq-private-preview-scroll {
+  overflow-anchor: none;
+}
 .weq-gap-history-top {
   min-height: 28px;
   color: var(--weq-fg-muted);
@@ -46,6 +49,23 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+.weq-gap-history-trigger {
+  border: 0;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.weq-gap-history-trigger:hover {
+  color: var(--weq-fg-secondary);
+  background: color-mix(in srgb, var(--weq-fg-primary) 5%, transparent);
+}
+.weq-gap-history-trigger:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
 }
 html[data-theme='dark'] .weq-gap-history-top {
   color: var(--weq-fg-muted);

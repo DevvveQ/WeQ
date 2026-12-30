@@ -128,7 +128,7 @@ export function normalizeMarkdownTextForDedup(value: string): string {
   return value
     .replace(/\r\n?/g, '\n')
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/(^|\n)#{1,6}[ \t]+/g, '$1')
     .replace(/(\*\*|__|~~|`)/g, '')
     .replace(/\s+/g, ' ')

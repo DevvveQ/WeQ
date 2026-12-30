@@ -3,16 +3,23 @@ import type { Message } from '../im-template/template/types';
 import { messageMediaSize } from './chatMediaSize';
 
 export const TIMELINE_PREWARM_BUDGET = DEFAULT_CHAT_MESSAGE_PREWARM_MIB * 1024 * 1024;
-const ROW_BYTES = 512 * 1024;
+const TEXT_ROW_BYTES = 128 * 1024;
+const CARD_ELEMENT_BYTES = 256 * 1024;
 const ROWS_PER_BATCH = 4;
 const NEARBY_ROWS_PER_BATCH = 2;
-const MAX_NEARBY_ROWS = 48;
+const MAX_NEARBY_ROWS = 72;
+/** 纯文本消息极短时防止大 MiB 预算挂载上千条离屏 React 行导致切页或发送卸装卡顿。 */
+const MAX_PREWARM_ROWS = 160;
 const BYTES_PER_BATCH = 2 * 1024 * 1024;
 
 export function estimateTimelinePrewarmBytes(message: Message, pixelRatio: number): number {
-  // 为组件、DOM 和相关缓存预留空间，媒体再按显示尺寸计入像素预算。
-  let bytes = ROW_BYTES + message.body.length * 2;
+  // 纯文本行按更贴近实际 DOM 与 Fiber 开销估算，复杂卡片和媒体按结构及显示像素另行计入预算。
+  let bytes = TEXT_ROW_BYTES + message.body.length * 2;
   for (const { type, data } of message.qqElements ?? []) {
+    if (type === 'ark' || type === 'multiMsg' || type === 'file') {
+      bytes += CARD_ELEMENT_BYTES;
+      continue;
+    }
     if (type !== 'pic' && type !== 'mface' && type !== 'video') continue;
     const { width, height } = messageMediaSize(type, data ?? {});
     bytes += Math.ceil(width * pixelRatio) * Math.ceil(height * pixelRatio) * 4;
@@ -87,7 +94,7 @@ export function advanceTimelinePrewarm({
     }
   }
   let remaining = budget;
-  while (before >= first || after <= last) {
+  while ((before >= first || after <= last) && desired.size < MAX_PREWARM_ROWS) {
     const position =
       after > last || (before >= first && priority(before) <= priority(after)) ? before-- : after++;
     const bytes = bytesAt(position);

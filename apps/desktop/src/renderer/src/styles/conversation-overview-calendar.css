@@ -215,6 +215,9 @@
 .weq-calendar-statistics-progress > .weq-overview-calendar-scan-label:empty {
   display: none;
 }
+.weq-calendar-statistics-progress > p[role='alert'] {
+  margin: 6px 0 0;
+}
 .weq-overview-calendar-errors {
   flex-shrink: 0;
   max-height: 120px;
@@ -232,6 +235,9 @@
 .weq-overview-calendar-conversations > .weq-segmented {
   align-self: flex-start;
   margin-bottom: 12px;
+}
+.weq-overview-calendar-conversations > p[role='status'] {
+  margin: 0 0 8px;
 }
 .weq-overview-calendar-body > .weq-overview-calendar-conversations > .weq-overview-calendar-rows {
   flex: 1;

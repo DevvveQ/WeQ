@@ -15,14 +15,13 @@ export type SystemAuthVerifyResult = {
   error?: string;
 };
 
-class SystemAuthService {
+export class SystemAuthService {
   /**
-   * win32 的可用性探测结果。native 的 checkWindowsHelloAvailability() 是同步
-   * 调用（会阻塞主进程 ~百毫秒级），而结果在一次运行内不会变，所以只探一次
-   * 并缓存 —— 否则每次进设置页都要卡一下。
+   * win32 的可用性探测结果。结果在一次运行内不会变，所以只探一次并缓存 ——
+   * 否则每次进设置页都要重复查 WinRT。
    *
-   * 关键改进：启动时就开始探测（warmup()），而不是等到第一次 getStatus() 调用。
-   * 这样 UI 挂载时大概率已经有缓存结果，不会卡顿。
+   * 新版 nt_helper 提供 `checkWindowsHelloAvailabilityAsync`（原生线程池异步
+   * 执行，不阻塞事件循环）；旧产物回退到 `setImmediate` + 同步调用。
    */
   private win32Availability: SystemAuthStatus | null = null;
   private win32Probe: Promise<SystemAuthStatus> | null = null;
@@ -70,16 +69,13 @@ class SystemAuthService {
   }
 
   /**
-   * 可用性探测。win32 上把同步 native 调用挪到 setImmediate 之后执行，让
-   * ipcMain.handle 先把控制权交回事件循环 —— 渲染层的 await 照常等，但主
-   * 进程不会在 IPC 处理函数里被同步卡住。结果缓存，只探一次。
+   * 可用性探测。win32 上优先走异步 native `checkWindowsHelloAvailabilityAsync`；
+   * 兼容旧产物时把同步 native 调用挪到 `setImmediate` 后执行。结果缓存，只探一次。
    */
   async resolveStatus(): Promise<SystemAuthStatus> {
     if (process.platform !== 'win32') return this.getStatus();
     if (this.win32Availability) return this.win32Availability;
-    this.win32Probe ??= new Promise<SystemAuthStatus>((resolve) => {
-      setImmediate(() => resolve(this.probeWindowsHello()));
-    }).then((status) => {
+    this.win32Probe ??= this.probeWindowsHello().then((status) => {
       this.win32Availability = status;
       this.win32Probe = null;
       return status;
@@ -87,9 +83,23 @@ class SystemAuthService {
     return this.win32Probe;
   }
 
-  private probeWindowsHello(): SystemAuthStatus {
+  private async probeWindowsHello(): Promise<SystemAuthStatus> {
     try {
-      const result = requirePlatform().native.ntHelper.checkWindowsHelloAvailability();
+      const nt = requirePlatform().native.ntHelper;
+      const result =
+        typeof nt.checkWindowsHelloAvailabilityAsync === 'function'
+          ? await nt.checkWindowsHelloAvailabilityAsync()
+          : await new Promise<ReturnType<typeof nt.checkWindowsHelloAvailability>>(
+              (resolve, reject) => {
+                setImmediate(() => {
+                  try {
+                    resolve(nt.checkWindowsHelloAvailability());
+                  } catch (error) {
+                    reject(error);
+                  }
+                });
+              },
+            );
       return {
         platform: process.platform,
         available: result.available,
@@ -111,10 +121,12 @@ class SystemAuthService {
   async verify(reason?: string, _targetWindow?: BrowserWindow): Promise<SystemAuthVerifyResult> {
     if (process.platform === 'win32') {
       try {
-        const result = requirePlatform().native.ntHelper.verifyWindowsHello(
-          reason || '请验证您的身份以解锁 WeQ',
-          null,
-        );
+        const nt = requirePlatform().native.ntHelper;
+        const prompt = reason || '请验证身份以解锁 WeQ';
+        const result =
+          typeof nt.verifyWindowsHelloAsync === 'function'
+            ? await nt.verifyWindowsHelloAsync(prompt, null)
+            : nt.verifyWindowsHello(prompt, null);
         if (result.success) {
           return { success: true, method: 'windows-hello' };
         }
@@ -142,7 +154,7 @@ class SystemAuthService {
     }
 
     try {
-      await systemPreferences.promptTouchID(reason || '请验证您的身份');
+      await systemPreferences.promptTouchID(reason || '请验证身份');
       return { success: true, method: 'touch-id' };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

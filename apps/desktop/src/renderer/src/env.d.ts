@@ -5,7 +5,7 @@ interface Window {
   weq: {
     accountInstances?: import('../../shared/account_instances').AccountInstanceBridge;
     windowChrome?: import('../../shared/window_chrome').WindowChromeBridge;
-    setWindowTheme?: (mode: 'light' | 'dark') => void;
+    setWindowTheme?: (mode: 'light' | 'dark', componentStyle?: string) => void;
     onForceClick?: import('../../shared/force_click').ForceClickBridge;
     rendererRecovery?: import('../../shared/renderer_recovery').RendererRecoveryBridge;
     authorization?: import('../../shared/long_term_authorization').LongTermAuthorizationBridge;
@@ -68,6 +68,14 @@ interface Window {
      * `pushVideoFrame`。
      */
     callVideo?: import('../../shared/call_video_ipc').CallVideoBridge;
+    /** 附件分段二进制暂存（原生 IPC 结构化克隆；web 构建下为 undefined）。 */
+    binaryUpload?: import('../../shared/binary_upload_ipc').BinaryUploadBridge;
+    /**
+     * 通话音频双向（二进制 IPC / MessagePort）。
+     *
+     * 只用于 Electron；web 构建下为 undefined，调用方改走 `/call-audio` 二进制 WebSocket。
+     */
+    callAudio?: import('../../shared/call_audio_ipc').CallAudioBridge;
     /**
      * 通话摄像头按 label 指定（`WEQ_CAMERA_LABEL`，排障用）。
      * 空字符串 = 用系统默认设备。

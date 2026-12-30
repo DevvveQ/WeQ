@@ -27,7 +27,7 @@ import {
   lstatSync,
   realpathSync,
 } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { fileExtension, sanitizeSegment, uniqueName } from '../../common/path_sanitize';
 import type { MsgService } from '../msg';
@@ -5525,7 +5525,7 @@ export class ExportTaskManager extends EventEmitter {
         outputCheckpoint: checkpoint,
       });
       task.generatedResourceReport = resources.manifest;
-      writeFileAtomicSync(
+      await writeFileAtomic(
         join(bundle.stageDir, 'generated-resources.json'),
         JSON.stringify(resources.manifest, null, 2),
       );
@@ -5735,7 +5735,7 @@ export class ExportTaskManager extends EventEmitter {
           deps.writeHistorySnapshot(join(bundle.stageDir, 'collection-history.json'));
         deps.writeDetailSnapshot?.(join(bundle.stageDir, 'collection-details.json'));
       }
-      writeFileAtomicSync(
+      await writeFileAtomic(
         join(bundle.stageDir, 'coverage.json'),
         JSON.stringify(
           {
@@ -6995,7 +6995,6 @@ export class ExportTaskManager extends EventEmitter {
             : (m) => JSON.stringify(m, bigintReplacer);
 
     const start = Date.now();
-    const { statSync } = await import('node:fs');
     const writer = createExportWriter(outPath);
 
     let count = 0;
@@ -7027,7 +7026,7 @@ export class ExportTaskManager extends EventEmitter {
       filePath: outPath,
       format,
       messageCount: count,
-      fileSize: statSync(outPath).size,
+      fileSize: (await stat(outPath)).size,
       durationMs: Date.now() - start,
     };
   }

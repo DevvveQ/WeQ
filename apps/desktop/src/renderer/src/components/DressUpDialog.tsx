@@ -336,7 +336,14 @@ export function DressUpDialog({
   const tabActive = useTabActive();
   const pageRef = useRef<HTMLDivElement>(null);
   const developmentDressTools = useDevelopmentDressTools();
-  useMobileBack(embedded && tabActive && Boolean(onClose), onClose, 20, () => pageRef.current);
+  useMobileBack(
+    embedded && tabActive && Boolean(onClose),
+    onClose,
+    20,
+    () =>
+      pageRef.current?.closest<HTMLElement>('.weq-web-shell .app-shell > .chat-main') ??
+      pageRef.current,
+  );
   useSurfaceEscape(pageRef, embedded ? onClose : undefined, embedded && tabActive, false, false);
   const dialog = useAppDialog();
   const download = useDressDownload();
@@ -1319,7 +1326,7 @@ export function DressUpDialog({
                 // 再点一次当前这款 = 取消。没有单独的「无」格,这是取消挂件的唯一入口,
                 // 所以选中态的 title 必须把它说出来(标题栏那句也提了一遍)。
                 onClick={() => void chooseWidget(manifest?.widgetId === w.id ? '' : w.id)}
-                title={manifest?.widgetId === w.id ? '正在使用 —— 再点一次取消' : `挂件 ${w.id}`}
+                title={manifest?.widgetId === w.id ? '正在使用，再点一次取消' : `挂件 ${w.id}`}
               >
                 {/* 预览跑真 lottie,与聊天背景是同一个组件 —— 拿包里第一张图当封面
                     往往只是某一帧的碎片,选之前和选之后看到的会对不上。 */}

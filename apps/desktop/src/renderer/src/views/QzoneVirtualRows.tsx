@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useContext,
   useLayoutEffect,
@@ -88,7 +89,7 @@ export function QzoneVirtualRows<Row extends VirtualFeedRow>({
     getScrollElement,
     getItemKey: useCallback((index: number) => rows[index]!.key, [rows]),
     estimateSize: () => 180,
-    overscan: 4,
+    overscan: 8,
     initialRect: { width: 0, height: 900 },
     observeElementRect: observeFeedRect,
     observeElementOffset: observeReadingOffset,
@@ -196,7 +197,7 @@ export function QzoneVirtualRows<Row extends VirtualFeedRow>({
   );
 }
 
-function QzoneFeedRow({
+const QzoneFeedRow = memo(function QzoneFeedRow({
   keyId,
   retain,
   children,
@@ -211,4 +212,4 @@ function QzoneFeedRow({
       <PinFeedCard.Provider value={pin}>{children}</PinFeedCard.Provider>
     </FeedRowKey.Provider>
   );
-}
+});

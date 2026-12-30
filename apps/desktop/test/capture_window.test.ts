@@ -72,7 +72,7 @@ it('只放行自有空白抓包窗口，保留系统边框且不获得 Node 或 
       preload: undefined,
       nodeIntegration: false,
       contextIsolation: true,
-      sandbox: true,
+      sandbox: false,
     },
   });
   for (const url of ['https://example.invalid', 'about:blank#capture', 'file:///capture.html'])

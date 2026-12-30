@@ -20,10 +20,10 @@
  * 桥接到 data-theme）。本组件只补场景定制（字号/间距/配色），见 `.weq-asst-md` 那一段。
  */
 
-import { memo, useMemo, useRef, type ReactElement } from 'react';
+import { memo, useEffect, useMemo, useRef, type ReactElement } from 'react';
 import { Streamdown, type Components, type AnimateOptions } from 'streamdown';
 import remarkGfm from 'remark-gfm';
-import { shikiCodeHighlighter } from './shikiHighlighter';
+import { shikiCodeHighlighter, type StreamingShikiHighlighter } from './shikiHighlighter';
 import { featureIdFromLink, OPEN_FEATURE_EVENT } from '../../../../shared/feature_links';
 
 const COMPONENTS: Components = {
@@ -66,18 +66,38 @@ export const AssistantMessage = memo(function AssistantMessage({
 }): ReactElement {
   const latest = useRef(text);
   latest.current = text;
-  const plugins = useMemo(
-    () => ({
+  const streamingHighlighterRef = useRef<StreamingShikiHighlighter | null>(null);
+  useEffect(
+    () => () => {
+      streamingHighlighterRef.current?.dispose();
+      streamingHighlighterRef.current = null;
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!streaming) {
+      streamingHighlighterRef.current?.dispose();
+      streamingHighlighterRef.current = null;
+    }
+  }, [streaming]);
+  const plugins = useMemo(() => {
+    let active: typeof shikiCodeHighlighter = shikiCodeHighlighter;
+    if (streaming) {
+      if (!streamingHighlighterRef.current) {
+        streamingHighlighterRef.current = shikiCodeHighlighter.createStreaming?.() ?? null;
+      }
+      active = streamingHighlighterRef.current ?? shikiCodeHighlighter;
+    }
+    return {
       code: {
-        ...shikiCodeHighlighter,
+        ...active,
         highlight: ((options, callback) =>
-          shikiCodeHighlighter.highlight(options, (result) => {
+          active.highlight(options, (result) => {
             if (latest.current === text) callback?.(result);
           })) as typeof shikiCodeHighlighter.highlight,
       },
-    }),
-    [text],
-  );
+    };
+  }, [streaming, text]);
   return (
     <div className="weq-asst-md">
       <Streamdown

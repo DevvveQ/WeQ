@@ -246,4 +246,35 @@ describe('普通消息通知与应用角标', () => {
       latestEntry: { identity: 'm1' },
     });
   });
+
+  it('已撤回戳一戳与兼容提示灰条不触发戳一戳重点提醒', () => {
+    expect([
+      ...incomingImportantEvents(
+        [
+          {
+            type: 'grayTipPoke',
+            data: {
+              tipType: 1061,
+              grayTipFlag48272: false,
+              tipJson: JSON.stringify({
+                align: 'center',
+                items: [{ type: 'nor', txt: '若对方QQ版本过低，可能无法撤回。' }],
+              }),
+            },
+          },
+          {
+            type: 'grayTipPoke',
+            data: {
+              recalledPoke: true,
+              recalledPokeHasOriginal: true,
+              actionInitiator: { uid: 'u_peer', nickname: '朋友' },
+              actionTarget: { uid: options.selfUid, nickname: '我' },
+            },
+          },
+        ],
+        options.selfUin,
+        options.selfUid,
+      ),
+    ]).toEqual([]);
+  });
 });

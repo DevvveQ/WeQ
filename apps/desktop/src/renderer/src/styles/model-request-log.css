@@ -64,6 +64,10 @@
   font: inherit;
 }
 .weq-model-log-token {
+  color: var(--shiki-light, inherit);
+}
+html[data-theme='dark'] .weq-model-log-token,
+.dark .weq-model-log-token {
   color: var(--shiki-dark, inherit);
 }
 .weq-model-log-tools {

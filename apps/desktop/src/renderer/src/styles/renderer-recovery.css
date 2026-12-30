@@ -28,6 +28,13 @@
   overflow-wrap: anywhere;
 }
 
+.weq-renderer-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 20px;
+}
+
 .weq-renderer-recovery button {
   display: inline-flex;
   align-items: center;
@@ -35,7 +42,7 @@
   gap: 8px;
   min-height: 40px;
   max-width: 100%;
-  margin-top: 20px;
+  margin-top: 0;
   padding: 8px 14px;
   border: 1px solid var(--weq-accent-effective);
   border-radius: 6px;
@@ -44,8 +51,16 @@
   cursor: pointer;
 }
 
+.weq-renderer-recovery button.weq-renderer-recovery-secondary {
+  border-color: var(--weq-border-strong, color-mix(in srgb, var(--foreground) 22%, transparent));
+}
+
 .weq-renderer-recovery button:hover {
   background: color-mix(in srgb, var(--weq-accent-effective) 12%, var(--background));
+}
+
+.weq-renderer-recovery button.weq-renderer-recovery-secondary:hover {
+  background: color-mix(in srgb, var(--foreground) 7%, var(--background));
 }
 
 .weq-renderer-recovery button:focus-visible {

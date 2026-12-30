@@ -320,6 +320,16 @@
   opacity: 0.72;
 }
 
+.weq-collection-list-layer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
 .weq-collection-body {
   flex: 1;
   min-height: 0;

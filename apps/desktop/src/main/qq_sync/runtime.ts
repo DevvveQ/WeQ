@@ -1,3 +1,4 @@
+import type { LocationShareEvent } from '@weqbot/protocol';
 import { connect } from 'node:net';
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -570,6 +571,7 @@ export async function subscribeQqLive(
   signal: AbortSignal,
   onPush: (body: Buffer) => void,
   onConnected?: () => void,
+  onLocation?: (event: LocationShareEvent) => void,
 ): Promise<void> {
   if (signal.aborted) return;
   const config = await ensureQqSyncProxy(root);
@@ -592,9 +594,10 @@ export async function subscribeQqLive(
         const line = pending.slice(0, end);
         pending = pending.slice(end + 1);
         try {
-          const message = JSON.parse(line) as { body?: string };
-          if (typeof message.body !== 'string') return socket.destroy();
-          onPush(Buffer.from(message.body, 'base64'));
+          const message = JSON.parse(line) as { body?: string; location?: LocationShareEvent };
+          if (message.location) onLocation?.(message.location);
+          else if (typeof message.body === 'string') onPush(Buffer.from(message.body, 'base64'));
+          else return socket.destroy();
         } catch {
           return socket.destroy();
         }

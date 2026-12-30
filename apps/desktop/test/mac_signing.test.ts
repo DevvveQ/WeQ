@@ -27,6 +27,19 @@ describe('macOS 无证书构建签名', () => {
       entitlements: '/build/main.plist',
       timestamp: 'none',
     });
+    expect(signed.ignore('/build/weQ.app/Contents/Resources/resources/weqbot/weq-bot')).toBe(true);
+    expect(
+      signed.ignore('/build/weQ.app/Contents/Resources/native/darwin/arm64/nt_helper.node'),
+    ).toBe(true);
+    expect(signed.ignore('/build/weQ.app/Contents/Frameworks/Electron Framework.framework')).toBe(
+      false,
+    );
+    const withExisting = macSigningOptions(
+      { ...options, ignore: (file: string) => file.endsWith('/custom.bin') },
+      { WEQ_MAC_SIGNING_MODE: 'self-signed' },
+    );
+    expect(withExisting.ignore('/build/weQ.app/Contents/Resources/custom.bin')).toBe(true);
+    expect(withExisting.ignore('/build/weQ.app/Contents/Resources/other.bin')).toBe(false);
   });
   it('正式模式缺钥匙串或模式拼错时拒绝，不能静默降级', () => {
     const options = { app: '/build/weQ.app', platform: 'darwin' };
@@ -114,5 +127,34 @@ describe('macOS 无证书构建签名', () => {
     expect(() =>
       macSigningOptions({ app: '/build/weQ.app', platform: 'darwin', identity: null }),
     ).toThrow();
+  });
+
+  it('macOS 两种架构都在签好的 staged app 打包上传前执行维护预检', async () => {
+    const workflow = await readFile(
+      new URL('../../../.github/workflows/release.yml', import.meta.url),
+      'utf8',
+    );
+    const jobSource = (name: string) => {
+      const marker = `\n  ${name}:\n`;
+      const start = workflow.indexOf(marker);
+      if (start < 0) throw new Error(`missing job ${name}`);
+      const after = workflow.slice(start + marker.length);
+      const nextJob = after.search(/\n {2}[A-Za-z0-9_-]+:\n/);
+      return nextJob < 0 ? after : after.slice(0, nextJob);
+    };
+    for (const arch of ['x64', 'arm64']) {
+      const source = jobSource(`macos-${arch}`);
+      const sign = source.indexOf('Sign fixed Bot host in staged app');
+      const verify = source.indexOf(
+        'Verify packaged database maintenance (signed app, before publish)',
+      );
+      const pack = source.indexOf('Package desktop (publish draft on tag only)');
+      expect(sign).toBeGreaterThan(-1);
+      expect(verify).toBeGreaterThan(sign);
+      expect(pack).toBeGreaterThan(verify);
+      const verifyStep = source.slice(verify, pack);
+      expect(verifyStep).toContain('steps.mac_app.outputs.path');
+      expect(verifyStep).toContain('verify-native-maintenance.mjs');
+    }
   });
 });

@@ -141,11 +141,11 @@ html[data-theme='dark'] .weq-help-log-debug-warn {
 
 .weq-help-log-view::-webkit-scrollbar-thumb {
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.18);
+  background: var(--weq-log-scrollbar);
 }
 
 .weq-help-log-view::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.3);
+  background: var(--weq-log-scrollbar-hover);
 }
 
 .weq-log-line {
@@ -158,11 +158,11 @@ html[data-theme='dark'] .weq-help-log-debug-warn {
 }
 
 .weq-log-line:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--weq-log-hover);
 }
 
 .weq-log-line.is-error {
-  background: rgba(255, 90, 90, 0.09);
+  background: color-mix(in srgb, var(--weq-log-error) 9%, transparent);
 }
 
 .weq-log-ts {
@@ -188,7 +188,7 @@ html[data-theme='dark'] .weq-help-log-debug-warn {
 }
 
 .weq-log-line.is-info .weq-log-lv {
-  color: #7cc0ff;
+  color: var(--weq-log-info);
 }
 
 .weq-log-line.is-debug .weq-log-lv {
@@ -240,8 +240,8 @@ html[data-theme='dark'] .weq-help-log-debug-warn {
 }
 
 .weq-help-log-more:hover {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.045);
+  color: var(--weq-log-fg);
+  background: var(--weq-log-hover);
 }
 
 .weq-help-log-scrollhint {
@@ -249,7 +249,7 @@ html[data-theme='dark'] .weq-help-log-debug-warn {
   text-align: center;
   color: var(--weq-log-muted);
   font-size: 11px;
-  border-top: 1px dashed rgba(255, 255, 255, 0.12);
+  border-top: 1px dashed var(--weq-log-border);
   background: var(--weq-log-bg);
 }
 

@@ -20,6 +20,7 @@ export function messageDetailsTarget(
     conversation.id.startsWith('virtual:') ||
     source === 'guild' ||
     message.forwardSnapshot ||
+    message.forwardSupplement ||
     isLocalOutgoingMessage(message) ||
     !/^-?\d{1,20}$/.test(msgId)
   )

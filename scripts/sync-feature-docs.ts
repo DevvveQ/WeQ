@@ -261,8 +261,6 @@ function describeNavigation(
   ].filter(Boolean);
   const place = placements;
   if (search) place.push(search.target.kind === 'setting' ? search.path : '全局搜索');
-  if (search?.target.kind === 'dressup' || navigation?.target.kind === 'dressup')
-    place.push('需启用开发装扮入口');
   if (feature.navigation === 'context') place.push('从对应工作区打开');
   if (feature.context?.length)
     place.push(`需要${feature.context.map((key) => contextLabels[key]).join('、')}`);

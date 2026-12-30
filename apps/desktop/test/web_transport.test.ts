@@ -11,7 +11,13 @@ import { isWebTransportError } from '../src/renderer/src/lib/webTransportError';
 import { useWebConnection } from '../src/renderer/src/state/webConnection';
 import { createTrpcHandler } from '../src/main/web/trpc_adapter';
 
-const socket = vi.hoisted(() => vi.fn(() => ({})));
+const socketCalls = vi.hoisted(() => [] as unknown[]);
+const socket = vi.hoisted(() =>
+  vi.fn((options: unknown) => {
+    socketCalls.push(options);
+    return { getConnection: () => new EventTarget() };
+  }),
+);
 vi.mock('@trpc/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@trpc/client')>()),
   createWSClient: socket,
@@ -233,7 +239,11 @@ it.each(['headers', 'body'] as const)(
 it('传输层通过实际连接回调报告恢复，并限制 HTTP 批次 URL 长度', async () => {
   useWebConnection.setState({ status: 'connecting', connectedBefore: false, recovery: 0 });
   const { createLinks } = await import('../src/renderer/src/trpc/transport.web');
-  const options = (socket as ReturnType<typeof vi.fn>).mock.calls[0]![0];
+  const options = socketCalls[0] as {
+    url: string;
+    onOpen: () => void;
+    onClose: (e: { code: number }) => void;
+  };
   expect(options.url).toMatch(/\/trpc-ws$/);
   options.onOpen();
   expect(useWebConnection.getState().status).toBe('connected');

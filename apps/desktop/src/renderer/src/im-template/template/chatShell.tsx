@@ -1,5 +1,5 @@
 ﻿// @ts-nocheck
-import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Plug, ShieldAlert } from 'lucide-react';
 import { useMobileWebLayout, useMobileWebViewport } from '../../hooks/useMobileWebViewport';
 import type { ShellNavigation } from './shellController';
@@ -17,7 +17,7 @@ import { TitleBar } from './TitleBar';
 import { IS_MAC, IS_WEB } from '../../lib/target.shared';
 import { MobileWebNavigation } from '../../components/MobileWebNavigation';
 import { MobileNavigationRuntime } from '../../components/MobileNavigationRuntime';
-import { mobileRootTab } from '../../lib/mobileRootTransition';
+import { mobileRootTab, type MobileRootTab } from '../../lib/mobileRootTransition';
 import { MobileSidebarPages } from '../../components/MobileSidebarPages';
 import { RemoteShellMenuButton } from '../../components/RemoteShellMenus';
 import type { ContactNoticeView, ContactTab, MainView, SettingsTab, User } from './types';
@@ -144,7 +144,11 @@ export function ChatShell({
   useMobileWebViewport(root, sharedShell);
   const mainPageOpen = useWorkspaceMainPageOpen();
   const sidecarOpen = useWorkspaceSidecarOpen();
-  const sidebarHidden = sidebarWidth <= 0 || mainPageOpen || (view === 'messages' && sidecarOpen);
+  const currentRootTab = mobileRootTab(view);
+  const [lastRootTab, setLastRootTab] = useState<MobileRootTab>(currentRootTab ?? 'more');
+  if (currentRootTab && currentRootTab !== lastRootTab) setLastRootTab(currentRootTab);
+  const sidebarHidden =
+    !singleColumn && (sidebarWidth <= 0 || mainPageOpen || (view === 'messages' && sidecarOpen));
   const shellStyle = {
     '--sidebar-width': `${sidebarHidden ? 0 : sidebarWidth}px`,
   } as CSSProperties;
@@ -155,6 +159,19 @@ export function ChatShell({
     Boolean(mobilePage) ||
     (view !== 'messages' && view !== 'contacts' && view !== 'tools' && view !== 'more');
   const chatMainOffscreen = singleColumn && !mobileDetail && !mobileWorkspace;
+  const rootTab = singleColumn ? currentRootTab : undefined;
+  const effectiveRootTab: MobileRootTab | undefined = singleColumn
+    ? (currentRootTab ?? lastRootTab)
+    : undefined;
+  const sidebarUnderlayKey =
+    effectiveRootTab === 'messages' || effectiveRootTab === 'contacts'
+      ? effectiveRootTab
+      : undefined;
+  const moreUnderlay = Boolean(
+    singleColumn && effectiveRootTab === 'more' && (mobileDetail || mobileWorkspace),
+  );
+  const mobileBaseHasContent =
+    view === 'messages' || view === 'contacts' ? mainOpen : view !== 'more' && view !== 'tools';
   const focusVisibleShellTarget = () => {
     const target =
       root.current?.querySelector<HTMLElement>(
@@ -227,35 +244,45 @@ export function ChatShell({
     />
   );
 
-  const rootTab = singleColumn && mobileRootTab(view);
-  const renderSidebar = (page: MainView, active: boolean, body: ReactNode) => (
-    <aside
-      hidden={sidebarHidden || (!active && !rootTab)}
-      data-mobile-root-page={
-        rootTab && (page === 'messages' || page === 'contacts') ? page : undefined
-      }
-      inert={!active}
-      aria-hidden={mobileDetail || undefined}
-      className={cn(
-        'sidebar',
-        page === 'contacts' && 'is-contacts-view',
-        view === 'home' && 'is-home-view',
-        view === 'agentlab' && 'is-agentlab-view',
-        view === 'cache' && 'is-cache-view',
-        view === 'qzone' && 'is-qzone-view',
-        view === 'mail' && 'is-mail-view',
-        view === 'channel' && 'is-channel-view',
-      )}
-    >
-      {renderSidebarHeader(page, !active)}
-      <div
-        ref={active ? sidebarBodyRef : undefined}
-        className={cn('sidebar-body', view === 'agentlab' && 'is-agentlab-sidebar')}
+  const renderSidebar = (page: MainView, active: boolean, body: ReactNode) => {
+    const isRootSidebar = page === 'messages' || page === 'contacts';
+    const isUnderlay = Boolean(
+      singleColumn &&
+        isRootSidebar &&
+        page === sidebarUnderlayKey &&
+        (mobileDetail || mobileWorkspace),
+    );
+    return (
+      <aside
+        hidden={
+          sidebarHidden ||
+          (singleColumn ? !isRootSidebar || (!active && !rootTab && !isUnderlay) : !active)
+        }
+        data-mobile-root-page={singleColumn && isRootSidebar ? page : undefined}
+        data-mobile-underlay={isUnderlay ? 'true' : undefined}
+        inert={!active || isUnderlay}
+        aria-hidden={mobileDetail || (singleColumn && !active) || undefined}
+        className={cn(
+          'sidebar',
+          page === 'contacts' && 'is-contacts-view',
+          view === 'home' && 'is-home-view',
+          view === 'agentlab' && 'is-agentlab-view',
+          view === 'cache' && 'is-cache-view',
+          view === 'qzone' && 'is-qzone-view',
+          view === 'mail' && 'is-mail-view',
+          view === 'channel' && 'is-channel-view',
+        )}
       >
-        {body}
-      </div>
-    </aside>
-  );
+        {renderSidebarHeader(page, !active)}
+        <div
+          ref={active ? sidebarBodyRef : undefined}
+          className={cn('sidebar-body', view === 'agentlab' && 'is-agentlab-sidebar')}
+        >
+          {body}
+        </div>
+      </aside>
+    );
+  };
 
   return (
     <div
@@ -268,6 +295,7 @@ export function ChatShell({
       )}
       data-mobile-detail={mobileDetail || undefined}
       data-mobile-workspace={mobileWorkspace || undefined}
+      data-mobile-base-empty={singleColumn && !mobileBaseHasContent ? 'true' : undefined}
       data-mobile-root-view={view}
       data-weq-diagnostic-view={import.meta.env.DEV ? view : undefined}
     >
@@ -304,6 +332,7 @@ export function ChatShell({
           view={view}
           showHome={showHome}
           hidden={mobileDetail}
+          moreUnderlay={moreUnderlay}
           query={query}
           onQueryChange={onQueryChange}
           onSearchFocus={onSearchFocus}
@@ -324,7 +353,7 @@ export function ChatShell({
       <div
         ref={shellRef}
         className={cn('app-shell', view === 'tools' && 'app-shell-tools')}
-        data-mobile-root-stack={Boolean(rootTab) || undefined}
+        data-mobile-root-stack={Boolean(rootTab || sidebarUnderlayKey) || undefined}
         data-sidebar-hidden={sidebarHidden || undefined}
         style={shellStyle}
       >
@@ -356,6 +385,7 @@ export function ChatShell({
           <MobileSidebarPages
             key={user.identityValue}
             activeKey={view}
+            underlayKey={sidebarUnderlayKey}
             renderPage={sidebarContent}
             renderFrame={renderSidebar}
           />

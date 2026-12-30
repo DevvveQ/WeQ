@@ -493,7 +493,7 @@ describe('透明悬停面与全站同心胶囊边距一致性', () => {
     expectConcentricPill(titleSelf!.decls, '顶栏我的名片', '--weq-pill-lg-pad');
     expect(titleSelf!.decls.get('height')).toBe('auto');
 
-    // 顶栏可点击在线状态具备对称胶囊悬停态。
+    // 顶栏可点击在线状态与个性签名胶囊具备一致的对称悬停态与圆角。
     const selfProfileRules = parseCssRules('src/renderer/src/styles/self-profile.css');
     const titleStatus = selfProfileRules.find(
       (rule) =>
@@ -503,6 +503,18 @@ describe('透明悬停面与全站同心胶囊边距一致性', () => {
     expect(titleStatus).toBeDefined();
     expectSymmetricPadding(titleStatus!.decls, '顶栏在线状态胶囊');
     expect(titleStatus!.decls.get('border-radius')).toContain('--weq-radius-pill');
+
+    const titleSignature = selfProfileRules.find(
+      (rule) =>
+        rule.selector === '.app-title-bar-user > .app-title-bar-signature:not(.is-readonly)',
+    );
+    expect(titleSignature).toBeDefined();
+    expectSymmetricPadding(titleSignature!.decls, '顶栏个性签名胶囊');
+    expect(titleSignature!.decls.get('min-height')).toBe(titleStatus!.decls.get('min-height'));
+    expect(titleSignature!.decls.get('padding')).toBe(titleStatus!.decls.get('padding'));
+    expect(titleSignature!.decls.get('border-radius')).toBe(
+      titleStatus!.decls.get('border-radius'),
+    );
 
     // 窄屏持久搜索与非持久展开搜索在隐藏昵称时均同步恢复 36×36 同心纯头像。
     for (const [file, marker] of [
@@ -876,6 +888,7 @@ describe('透明悬停面与全站同心胶囊边距一致性', () => {
       'styles/export.css::.weq-exp-kinds-wrap',
       'styles/external-rkey-servers.css::.weq-set-about-list',
       'styles/favorite-emoji-import.css::.weq-favorite-import-body ul',
+      'styles/forward-records.css::.weq-forward-row-diff',
       'styles/frozen-lists.css::.weq-cap-hexdump-body .weq-cap-hx-off',
       'styles/group-call.css::.weq-group-call-stage-column',
       'styles/index.css::.app-shell .notice-card-request',
@@ -887,11 +900,12 @@ describe('透明悬停面与全站同心胶囊边距一致性', () => {
       "styles/liuli-appearance.css::html[data-theme][data-component-style='liuli']:not([data-weq-layout='single']) .app-shell-root > .app-shell",
       'styles/market-face-popover.css::.weq-mface-popover .weq-mface-lb-head',
       'styles/message-batch-action.css::.weq-message-batch-reply-excerpt',
-      "styles/message-metadata.css::html:not([data-weq-layout='single']) .message-line.mine .weq-message-side:has(> :is(.weq-message-repeat, .weq-message-sending)):not( :has(> .weq-message-provenance.is-side:not(.is-hover-only)) )",
+      "styles/message-metadata.css::html:not([data-weq-layout='single']) .message-line.mine .weq-message-side:has( > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always) ):not(:has(> .weq-message-provenance.is-side:not(.is-hover-only)))",
+      'styles/message-structure.css::.weq-structure-search-input',
       'styles/page-chrome.css::html[data-theme] .weq-workspace-page .weq-wtools-brand',
       'styles/person-history.css::.weq-history-scroll',
       'styles/qzone.css::.weq-qzn-related-detail',
-      "styles/responsive-layout.css::html[data-weq-mobile-client='true'][data-weq-layout='wide'] :where( .app-shell-root[data-weq-compact-viewport] ) .chat-pane:not( .composer-collapsed, .selection-mode, .without-composer, .has-composer-media, .has-composer-extensions, .has-composer-panel-replaces-editor ) >> & > .composer:has(> .composer-send-controls) > .composer-editor",
+      "styles/responsive-layout.css::html[data-weq-mobile-client='true'][data-weq-layout='wide'] :where(.app-shell-root[data-weq-compact-viewport]) .chat-pane:not( .composer-collapsed, .selection-mode, .without-composer, .has-composer-media, .has-composer-extensions, .has-composer-panel-replaces-editor ) >> & > .composer:has(> .composer-send-controls) > .composer-editor",
       'styles/search-scope.css::.weq-search-contact-groups',
       'styles/settings-navigation.css::.weq-settings-nav-heading',
       'styles/settings-services.css::.weq-rkey-settings .weq-set-about-list',

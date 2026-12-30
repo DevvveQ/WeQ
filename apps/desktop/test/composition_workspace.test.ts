@@ -1215,7 +1215,7 @@ describe('合成工作窗口', () => {
     expect(compositionPopupOptions('about:blank', 'weq-compose')?.webPreferences).toMatchObject({
       nodeIntegration: false,
       contextIsolation: true,
-      sandbox: true,
+      sandbox: false,
     });
     expect(
       compositionPopupOptions('about:blank', 'weq-compose')?.webPreferences?.preload,

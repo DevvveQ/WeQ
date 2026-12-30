@@ -14,9 +14,10 @@ export function readQqSyncBuildId(entry: string): string | undefined {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
   }
-  const match = /const __WEQ_QQ_SYNC_BUILD_ID__ = "([a-f0-9]{64}|[a-f0-9-]{36})";/.exec(
-    content.subarray(0, 256).toString('utf8'),
-  );
+  const match =
+    /(?:const\s+|globalThis\.)__WEQ_QQ_SYNC_BUILD_ID__\s*=\s*["'`]([a-f0-9]{64}|[a-f0-9-]{36})["'`]/.exec(
+      content.subarray(0, 256).toString('utf8'),
+    );
   return match ? match[1] : createHash('sha256').update(content).digest('hex');
 }
 

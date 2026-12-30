@@ -17,7 +17,8 @@ html[data-theme='dark'] [data-component-preview='retro'] {
 }
 
 /* 页面保持无外框；标题与工具栏用同一条立体分隔线，画布仍透出用户背景。 */
-html[data-component-style='retro'][data-theme] body
+html[data-component-style='retro'][data-theme]
+  body
   :is(
     .app-title-bar,
     .app-rail,
@@ -53,7 +54,8 @@ html[data-component-style='retro'][data-theme] body
 }
 
 /* 页签按语义接入；旧控件只接入用于切换或筛选的按钮，不改媒体网格。 */
-html[data-component-style='retro'][data-theme] body
+html[data-component-style='retro'][data-theme]
+  body
   :is(
     button[role='tab'],
     .emoji-tabs > button,
@@ -158,7 +160,8 @@ html[data-component-style='retro'][data-theme]
 }
 
 /* 让已有选中色的图标和计数随页签文字切换，避免在实心选中底色上失去对比。 */
-html[data-component-style='retro'][data-theme] body
+html[data-component-style='retro'][data-theme]
+  body
   :is(
     .weq-mail-folders > button[aria-current='page'] > :is(svg, small),
     .weq-cache-avatar-tab.is-on .weq-cache-avatar-tabcount,
@@ -196,7 +199,8 @@ html[data-component-style='retro'][data-theme]
 }
 
 /* 功能页自有的工具按钮与表单也复用同一套凸起 / 凹陷形态。 */
-html[data-component-style='retro'][data-theme] body
+html[data-component-style='retro'][data-theme]
+  body
   :is(
     .weq-rail-control,
     .weq-page-back,
@@ -363,7 +367,8 @@ html[data-component-style='retro'][data-theme]
 }
 
 /* 文本消息使用方形薄框；纯图片、表情、语音和卡片仍由各自渲染器负责。 */
-html[data-component-style='retro'][data-theme] body
+html[data-component-style='retro'][data-theme]
+  body
   .message-line:not([data-bubble])
   .message-content:not(
     .qq-card-only,

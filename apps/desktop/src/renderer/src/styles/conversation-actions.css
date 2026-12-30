@@ -142,6 +142,10 @@
   flex-shrink: 0;
   padding: 0;
 }
+.chat-actions .weq-conversation-message-actions[aria-pressed='true']:not(:disabled) {
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+  color: var(--weq-accent-effective);
+}
 .weq-conversation-actions-menu button.has-separator {
   margin-top: 4px;
   border-top: 1px solid var(--weq-border-subtle);
@@ -317,14 +321,14 @@ html[data-theme='dark'] .weq-group-content-actions button {
   display: flex;
   position: absolute;
   grid-area: auto;
-  inset: var(--chat-header-height) 0 0 auto;
+  inset: var(--chat-header-height) 0 0 0;
   z-index: var(--weq-chat-side-panel-layer);
-  width: min(320px, 100%);
+  width: 100%;
   height: auto;
   overflow-y: auto;
   background: var(--weq-bg-surface);
-  border-color: var(--weq-border-subtle);
-  box-shadow: var(--weq-shadow-card);
+  border-left: 0;
+  box-shadow: none;
 }
 html:where([data-weq-layout='single'])[data-theme='dark']
   .chat-pane.is-mobile-group-info-present

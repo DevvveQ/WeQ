@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
+  <!-- Outer champagne metallic lip matching 13px 2px 13px 13px bubble contour -->
+  <path
+    d="M13 1.25 H61.25 Q62.75 1.25 62.75 2.75 V51 A11.75 11.75 0 0 1 51 62.75 H13 A11.75 11.75 0 0 1 1.25 51 V13 A11.75 11.75 0 0 1 13 1.25 Z"
+    stroke="#f7ebd2"
+    stroke-opacity="0.76"
+    stroke-width="1"
+  />
+  <!-- Primary dark-bronze HUD double-bezel frame with sharp top-right 45-deg chamfer -->
+  <path
+    d="M13 3.5 H57.25 L60.5 6.75 V51 A9.5 9.5 0 0 1 51 60.5 H13 A9.5 9.5 0 0 1 3.5 51 V13 A9.5 9.5 0 0 1 13 3.5 Z"
+    stroke="#3e301b"
+    stroke-opacity="0.86"
+    stroke-width="1.35"
+  />
+  <!-- Secondary fine inner telemetry hairline -->
+  <path
+    d="M13 5.25 H56.4 L58.75 7.6 V51 A7.75 7.75 0 0 1 51 58.75 H13 A7.75 7.75 0 0 1 5.25 51 V13 A7.75 7.75 0 0 1 13 5.25 Z"
+    stroke="#6b5431"
+    stroke-opacity="0.4"
+    stroke-width="0.75"
+  />
+  <!-- Top-right architectural corner bracket & diamond pip (strictly inside 14x14 slice) -->
+  <path d="M53.5 1.25 H62.75 V10.5" stroke="#3e301b" stroke-opacity="0.58" stroke-width="1" />
+  <polygon points="58.75,3.4 60.6,5.25 58.75,7.1 56.9,5.25" fill="#fff4d8" stroke="#3e301b" stroke-width="0.7" />
+  <!-- Bottom-left subtle inner orbital accent (strictly inside 14x14 slice) -->
+  <path
+    d="M5.5 51.5 A7 7 0 0 0 12.5 58.5"
+    stroke="#f7ebd2"
+    stroke-opacity="0.58"
+    stroke-width="0.9"
+  />
+</svg>

@@ -1,4 +1,10 @@
-import { useContext, useMemo } from 'react';
+import { useContext, useMemo, type ReactNode } from 'react';
+import {
+  isPokeRecallCompatTip,
+  isRecalledPokeTip,
+  POKE_RECALL_COMPAT_TOOLTIP,
+  POKE_RECALL_FALLBACK_TEXT,
+} from '@weq/codec';
 import type { Conversation, Message, User } from '../im-template/template/types';
 import { DOMParser, type Node } from '@xmldom/xmldom';
 import { SELF_LABEL, isSelfIdentity, selfIdentityValues } from '../lib/selfIdentity';
@@ -11,7 +17,7 @@ import {
   grayTipJsonPersonParam,
   GrayTipNamesContext,
 } from '../lib/grayTipProfile';
-import littleIconUrl from '@resources/img/little_icon.png';
+import redbagTipIconUrl from '@resources/img/redbag-tip-icon.svg';
 import { resolveTipImgRef } from './grayTipImg.shared';
 
 interface GrayTipPokeMessageProps {
@@ -20,12 +26,20 @@ interface GrayTipPokeMessageProps {
     data?: {
       grayTipXmlContent?: string;
       tipJson?: string;
+      grayTipPlainText?: string;
       /** 动作目标（被戳的人）—— 自带 uid + 昵称快照，见 48210/43210。 */
       actionTarget?: { uid?: string; nickname?: string };
       /** 动作发起者（戳的人）。 */
       actionInitiator?: { uid?: string; nickname?: string };
       /** 附加属性：按出场序平铺的 `nick_str{N}` / `uin_str{N}`。 */
       actionAttributes?: Array<{ key?: string; value?: string }>;
+      detailedId?: number;
+      actionUniqueId?: string | number;
+      tipType?: number;
+      grayTipFlag48272?: boolean;
+      recalledPoke?: boolean;
+      recalledPokeHasOriginal?: boolean;
+      compatTipJson?: string;
     };
   };
   conversation?: Conversation;
@@ -123,7 +137,7 @@ interface TipJsonItem {
  * upgrade legacy QQ nudge icons to their HTTPS URL for Remote.
  */
 const LOCAL_TIP_ICONS: Record<string, string> = {
-  'qqwallet_custom_tips_icon.png': littleIconUrl,
+  'qqwallet_custom_tips_icon.png': redbagTipIconUrl,
 };
 
 function resolveTipImgSrc(src: string): string | null {
@@ -136,10 +150,36 @@ export function GrayTipPokeMessage({
   message,
   user,
 }: GrayTipPokeMessageProps) {
-  const { grayTipXmlContent, tipJson } = element.data || {};
+  const { grayTipXmlContent, tipJson, grayTipPlainText } = element.data || {};
   const fallbackNames = useContext(GrayTipNamesContext);
 
   const content = useMemo(() => {
+    const recalled = isRecalledPokeTip(element.data);
+    const compatOnly =
+      isPokeRecallCompatTip(element.data) ||
+      (recalled && element.data?.recalledPokeHasOriginal === false);
+    if (compatOnly) {
+      return (
+        <div className="weq-graytip weq-graytip-poke-recalled text-center text-xs py-2">
+          <span className="weq-graytip-poke-recalled-body" title={POKE_RECALL_COMPAT_TOOLTIP}>
+            {POKE_RECALL_FALLBACK_TEXT}
+          </span>
+        </div>
+      );
+    }
+
+    const wrapGrayTip = (inner: ReactNode) =>
+      recalled ? (
+        <div className="weq-graytip weq-graytip-poke-recalled text-center text-xs py-2">
+          <span className="weq-graytip-poke-recalled-body">{inner}</span>
+          <span className="weq-graytip-poke-recalled-tag" title={POKE_RECALL_COMPAT_TOOLTIP}>
+            （已撤回）
+          </span>
+        </div>
+      ) : (
+        <div className="weq-graytip text-center text-xs py-2">{inner}</div>
+      );
+
     // 「自己」的身份串集合：灰条里我这半可能只带 uid（uin 属性里塞的也是 uid），
     // 只认 uin 会漏判，统一收进集合再比对。
     const self = new Set(selfIdentityValues(user));
@@ -212,7 +252,7 @@ export function GrayTipPokeMessage({
         return null;
       });
 
-      return <div className="weq-graytip text-center text-xs py-2">{nodes}</div>;
+      return wrapGrayTip(nodes);
     }
 
     if (tipJson) {
@@ -286,15 +326,36 @@ export function GrayTipPokeMessage({
             return <span key={itemKey}>{txt}</span>;
           }) || [];
 
-        return <div className="weq-graytip text-center text-xs py-2">{items}</div>;
+        return wrapGrayTip(items);
       } catch (e) {
         console.error('Failed to parse tipJson', e);
-        return null;
       }
     }
 
+    if (recalled) {
+      const plain = typeof grayTipPlainText === 'string' ? grayTipPlainText.trim() : '';
+      return plain ? (
+        wrapGrayTip(plain)
+      ) : (
+        <div className="weq-graytip weq-graytip-poke-recalled text-center text-xs py-2">
+          <span className="weq-graytip-poke-recalled-body" title={POKE_RECALL_COMPAT_TOOLTIP}>
+            {POKE_RECALL_FALLBACK_TEXT}
+          </span>
+        </div>
+      );
+    }
+
     return null;
-  }, [grayTipXmlContent, tipJson, conversation, message, user, element.data, fallbackNames]);
+  }, [
+    grayTipXmlContent,
+    tipJson,
+    grayTipPlainText,
+    conversation,
+    message,
+    user,
+    element.data,
+    fallbackNames,
+  ]);
 
   return content;
 }

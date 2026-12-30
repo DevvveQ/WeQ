@@ -149,6 +149,18 @@ it('定向通知只刷新同数据源且群号一致的活动查询，未知事�
       queryKey: [['account', 'listAllGroups'], { input: {} }],
       queryFn: vi.fn(async () => ['directory']),
     },
+    {
+      queryKey: ['group-member-invitations', '10001:live', '456', 'u_1', 1000],
+      queryFn: vi.fn(async () => ['member invitations']),
+    },
+    {
+      queryKey: ['group-invitation-overview', '10001:live', '789'],
+      queryFn: vi.fn(async () => ['overview']),
+    },
+    {
+      queryKey: ['group-invitation-overview', '10001:backup', '456'],
+      queryFn: vi.fn(async () => ['backup invitations']),
+    },
   ];
   const observers = options.map((entry) => new InfiniteQueryObserver(client, entry));
   const readCounts = () => options.map(({ queryFn }) => queryFn.mock.calls.length);
@@ -156,12 +168,15 @@ it('定向通知只刷新同数据源且群号一致的活动查询，未知事�
   try {
     await Promise.all(observers.map((observer) => observer.refetch()));
     const before = observers.map((observer) => observer.getCurrentResult().data);
-    expect(refreshQueries.activeGroups()).toEqual(new Set(['123', '456']));
+    expect(refreshQueries.activeGroups()).toEqual(new Set(['123', '456', '789']));
     await refreshQueries.refresh(new Set(['456']));
-    expect(readCounts()).toEqual([1, 2, 2, 1, 1]);
+    expect(readCounts()).toEqual([1, 2, 2, 1, 1, 2, 1, 1]);
     expect(observers[0]!.getCurrentResult().data).toBe(before[0]);
     await refreshQueries.refresh(refreshQueries.activeGroups());
-    expect(readCounts()).toEqual([2, 3, 3, 1, 1]);
+    expect(readCounts()).toEqual([2, 3, 3, 1, 1, 3, 2, 1]);
+    // 只补收到入群灰条时，不重取群名册、成员资料或其他账号的邀请。
+    await refreshQueries.refresh(new Set(), new Set(['456', '789']));
+    expect(readCounts()).toEqual([2, 3, 3, 1, 1, 4, 3, 1]);
   } finally {
     for (const unsubscribe of subscriptions) unsubscribe();
     client.clear();

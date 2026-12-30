@@ -3,11 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { GroupMsgDb, withDatabasePriority, type GroupMember } from '@weq/db';
-import { ProtoMsg } from '@weq/codec';
+import { ProtoMsg, TipGroupElementType, type Element } from '@weq/codec';
 import { MsgBody } from '@weq/codec/proto/msg/40800';
 import { closeAllFixtureDbs, createSqliteStub, fixtureDb } from '@weq/testkit';
 import { GroupInfoService } from '../src/account/group_info';
-import { invitationFromXml } from '../src/account/group_invitation_evidence';
+import { invitationFromXml, isGroupJoinTip } from '../src/account/group_invitation_evidence';
 
 const member = {
   uid: 'u_member',
@@ -241,6 +241,35 @@ function jsonInvite(
     ],
   });
 }
+
+it('补收入群灰条时刷新邀请，不将改名或双向冲突的载荷当成入群', () => {
+  const grayTipXmlContent = invite('u_source', 'u_member');
+  const tipJson = jsonInvite({ uid: 'u_member' }, { uid: 'u_source' });
+  const approveXml =
+    '<gtip><qq uid="u_admin" nm="管理员"/><nor txt="同意"/><qq uid="u_member" nm="成员"/><nor txt="加入群聊。"/></gtip>';
+  const approveJson = JSON.stringify({
+    items: [
+      { type: 'qq', uid: 'u_admin' },
+      { type: 'nor', txt: '同意' },
+      { type: 'qq', uid: 'u_member' },
+      { type: 'nor', txt: '加入群聊。' },
+    ],
+  });
+  expect(isGroupJoinTip({ kind: 'grayTipXml', grayTipXmlContent } as Element)).toBe(true);
+  expect(isGroupJoinTip({ kind: 'grayTipPoke', tipJson } as Element)).toBe(true);
+  expect(isGroupJoinTip({ kind: 'grayTipXml', grayTipXmlContent, tipJson } as Element)).toBe(false);
+  expect(
+    isGroupJoinTip({
+      kind: 'grayTipXml',
+      grayTipXmlContent: approveXml,
+      tipJson: approveJson,
+    } as Element),
+  ).toBe(true);
+  const group = (groupTipType: TipGroupElementType) =>
+    isGroupJoinTip({ kind: 'grayTipGroup', groupTipType } as Element);
+  expect(group(TipGroupElementType.KMEMBERADD)).toBe(true);
+  expect(group(TipGroupElementType.KGROUPNAMEMODIFIED)).toBe(false);
+});
 
 it('只将 JSON 人物字段 uin 的正安全整数当作号码，拒绝小数舍入、异常类型及其他字段的数字', async () => {
   const { group, add } = fixture();

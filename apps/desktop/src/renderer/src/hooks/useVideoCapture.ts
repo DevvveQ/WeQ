@@ -1,35 +1,31 @@
 /**
- * 通话视频采集管线（渲染层）：`MediaStream → canvas → H.264 或 I420 → 主进程`。
+ * 通话视频采集管线（渲染层）：`MediaStream → Worker OffscreenCanvas / WebCodecs → 主进程`。
  *
  * 摄像头（`useCallCamera`）与屏幕共享（`useCallScreen`）只有「怎么拿到 `MediaStream`」
- * 不一样，拿到之后的一切完全相同 —— 所以这一段抽在这里，两个 hook 共用，避免
- * 出现「摄像头修好了、共享那条路径还是老逻辑」这种分叉。
+ * 不一样，拿到之后的一切完全相同 —— 所以这一段抽在这里，两个 hook 共用。
  *
- * ```text
- * MediaStream → <video> → 按目标尺寸 drawImage 到 canvas
- *   → WebCodecs 编码 H.264 后推给主进程，或发送 I420 供 T265 编码
- * ```
- *
- * ## 为什么用递归 setTimeout 而不是 requestVideoFrameCallback
- *
- * `requestVideoFrameCallback` 在窗口不可见时会停，而通话窗口最小化时对端仍应看到
- * 画面。固定节拍 + 递归 setTimeout 能在慢机器上自动降频，不会堆积。
- *
- * ## 采集分辨率
- *
- * `getUserMedia` / `getDisplayMedia` 都要**直接要目标尺寸**（`profile.capture*`），
- * 不要让采集端给全分辨率再在这里缩 —— 本机实测这一步在 1920×1080 → 1280×720
- * 上要 20 ms/帧，让采集端直出 1280×720 后整条链路 45 ms → 22 ms。
- * 源宽高比与目标不一致时（超宽屏、竖屏窗口）仍会缩放一次，此时用
- * {@link fitWithin} 保住宽高比，不拉伸。
+ * - H.264：直接由渲染层 `VideoEncoder` 编码后推给主进程；
+ * - HEVC（T265）：优先把零拷贝 `VideoFrame` / `ImageBitmap` 转移给专用 Web Worker
+ *   （`videoCapture.worker.ts`），在 Worker 的 `OffscreenCanvas` 内完成缩放、`getImageData`
+ *   与 `rgbaToI420`，避免阻塞渲染层主线程；非 Chromium 环境自动回退主线程转换。
+ *   Web 端 I420 上行改走原始二进制 HTTP POST（`/call-video-frame`），避开 superjson。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { client, trpc } from '../trpc/client';
+import { trpc } from '../trpc/client';
 import type { VideoProfile } from '../../../shared/call_video_profile';
 import { fitWithin } from '../../../shared/call_video_profile';
 import { h264EncoderConfig } from '../lib/callVideo';
+import { rgbaToI420 } from '../lib/i420';
+import { pushWebCallVideoFrame } from '../lib/callVideoTransport';
 import { startRemoteMedia, needsNativeRemoteMedia } from '../lib/remoteMedia';
+import type {
+  CropRect,
+  VideoCaptureWorkerRequest,
+  VideoCaptureWorkerResponse,
+} from '../lib/videoCapture.worker';
+
+export { rgbaToI420 };
 
 /** 单帧失败后最多连续报几次日志，避免刷屏。 */
 const MAX_ERROR_LOGS = 5;
@@ -53,7 +49,7 @@ export interface CaptureOptions {
   /** 编码档位。 */
   profile: VideoProfile;
   /**
-   * 拿流的函数。**必须自己把约束带给采集端**（见文件头的说明），
+   * 拿流的函数。**必须自己把约束带给采集端**，
    * 这里的 `width` / `height` / `fps` 是已经算好的目标尺寸与帧率。
    */
   openStream: (target: { width: number; height: number; fps: number }) => Promise<MediaStream>;
@@ -68,12 +64,17 @@ export interface CaptureOptions {
   hevc?: boolean;
 }
 
-/**
- * 采集管线。返回值里的 `video` 同时供界面预览与这里的取帧使用。
- *
- * `enabled` 变化、或 `profile` 的尺寸变化时重启采集 —— 后者意味着切换了采集源
- * （摄像头 ↔ 屏幕共享），编码器那边也已经按新尺寸重开。
- */
+function createVideoCaptureWorker(): Worker | null {
+  if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return null;
+  try {
+    return new Worker(new URL('../lib/videoCapture.worker.ts', import.meta.url), {
+      type: 'module',
+    });
+  } catch {
+    return null;
+  }
+}
+
 export function useVideoCapture(options: CaptureOptions): CaptureState {
   const {
     enabled,
@@ -102,26 +103,29 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
   const sizeRef = useRef({ width: 0, height: 0 });
 
   const push = trpc.call.pushEncodedVideoFrame.useMutation();
-  // mutation 对象每次渲染都是新的引用，放进 effect 依赖会让采集反复重启。
-  // 用 ref 固定住，effect 只依赖 enabled / 尺寸 / 帧率。
   const pushRef = useRef(push);
   pushRef.current = push;
   const openStreamRef = useRef(openStream);
   openStreamRef.current = openStream;
   const onEndedRef = useRef(onEnded);
   onEndedRef.current = onEnded;
-  /** 已推帧数（只用于前几帧的排查日志）。 */
   const pushCount = useRef(0);
-  /** 每次重启递增，用来判定「这次回调还属于当前这一轮」。 */
   const generation = useRef(0);
   const nativeController = useRef<AbortController | null>(null);
   const encoderRef = useRef<VideoEncoder | null>(null);
+  const workerRef = useRef<Worker | null>(null);
 
-  /** 停掉采集与定时器。 */
+  /** 停掉采集、Worker 与定时器。 */
   const stop = useCallback(() => {
     generation.current++;
     if (encoderRef.current?.state !== 'closed') encoderRef.current?.close();
     encoderRef.current = null;
+    if (workerRef.current) {
+      workerRef.current.onmessage = null;
+      workerRef.current.onerror = null;
+      workerRef.current.terminate();
+      workerRef.current = null;
+    }
     nativeController.current?.abort();
     nativeController.current = null;
     if (timerRef.current !== null) {
@@ -138,8 +142,6 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
     setState({ active: false, error: null, video: null, width: 0, height: 0 });
   }, []);
 
-  // 重启条件：开关，以及档位里的尺寸 / 帧率。码率变化不需要重启采集，但一起
-  // 列进来也无害（它变了就说明换了采集源）。
   useEffect(() => {
     if (!enabled) {
       stop();
@@ -149,6 +151,8 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
     const current = ++generation.current;
     const cancelled = () => generation.current !== current;
     let encoder: VideoEncoder | null = null;
+    let worker: Worker | null = null;
+    let workerBusy = false;
     let sending = false;
     let encoding = false;
     let frameIndex = 0;
@@ -164,6 +168,60 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
         height: 0,
       });
     };
+
+    const deliverI420 = (frame: {
+      captureId: string;
+      y: Uint8Array<ArrayBuffer>;
+      u: Uint8Array<ArrayBuffer>;
+      v: Uint8Array<ArrayBuffer>;
+    }) => {
+      if (cancelled()) return;
+      const bridge = window.weq?.callVideo;
+      if (bridge) {
+        bridge.pushFrame(frame);
+        return;
+      }
+      if (sending) return;
+      sending = true;
+      void pushWebCallVideoFrame(frame)
+        .catch(fail)
+        .finally(() => {
+          sending = false;
+        });
+    };
+
+    const disableWorker = () => {
+      if (worker) {
+        worker.onmessage = null;
+        worker.onerror = null;
+        worker.terminate();
+        if (workerRef.current === worker) workerRef.current = null;
+        worker = null;
+      }
+      workerBusy = false;
+    };
+
+    if (hevc) {
+      worker = createVideoCaptureWorker();
+      if (worker) {
+        workerRef.current = worker;
+        worker.onmessage = (event: MessageEvent<VideoCaptureWorkerResponse>) => {
+          workerBusy = false;
+          if (cancelled()) return;
+          const msg = event.data;
+          if (!msg) return;
+          if (msg.type === 'i420') {
+            deliverI420({ captureId: msg.captureId, y: msg.y, u: msg.u, v: msg.v });
+          } else if (msg.type === 'error') {
+            // Worker 环境下 OffscreenCanvas 不可用时平滑退回主线程转换。
+            disableWorker();
+          }
+        };
+        worker.onerror = () => {
+          disableWorker();
+        };
+      }
+    }
 
     const startEncoder = async (width: number, height: number) => {
       if (hevc) return;
@@ -206,23 +264,24 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
 
     const encodeCanvas = (canvas: HTMLCanvasElement) => {
       if (hevc) {
-        if (sending) return;
+        if (sending || workerBusy) return;
         const { width, height } = canvas;
         const pixels = canvas.getContext('2d')?.getImageData(0, 0, width, height);
         if (!pixels) return;
-        const frame = { ...rgbaToI420(pixels.data, width, height), captureId };
-        const bridge = window.weq?.callVideo;
-        if (bridge) bridge.pushFrame(frame);
-        else {
-          // 远程界面连接到桌面会话时没有 preload。限制为一帧在途。
-          sending = true;
-          void client.call.pushVideoFrame
-            .mutate(frame)
-            .catch(fail)
-            .finally(() => {
-              sending = false;
-            });
+        if (worker) {
+          workerBusy = true;
+          const rgba = new Uint8ClampedArray(pixels.data);
+          const req: VideoCaptureWorkerRequest = {
+            type: 'i420-rgba',
+            captureId,
+            width,
+            height,
+            rgba,
+          };
+          worker.postMessage(req, [rgba.buffer]);
+          return;
         }
+        deliverI420({ ...rgbaToI420(pixels.data, width, height), captureId });
         return;
       }
       if (encoder?.state !== 'configured' || sending || encoding || encoder.encodeQueueSize) return;
@@ -238,6 +297,23 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
       }
     };
 
+    const computeCrop = (
+      video: HTMLVideoElement,
+      width: number,
+      height: number,
+    ): CropRect | undefined => {
+      if (!nativeCamera || !video.videoWidth || !video.videoHeight) return undefined;
+      const scale = Math.min(video.videoWidth / width, video.videoHeight / height);
+      const sw = width * scale;
+      const sh = height * scale;
+      return {
+        sx: (video.videoWidth - sw) / 2,
+        sy: (video.videoHeight - sh) / 2,
+        sw,
+        sh,
+      };
+    };
+
     void (async () => {
       try {
         if (nativeCamera && needsNativeRemoteMedia()) {
@@ -246,7 +322,7 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
           const preview = document.createElement('canvas');
           preview.width = profile.width;
           preview.height = profile.height;
-          const context = preview.getContext('2d');
+          const context = preview.getContext('2d', { willReadFrequently: hevc });
           if (!context) throw new Error('无法创建摄像头预览');
           await startEncoder(preview.width, preview.height);
           if (cancelled()) return;
@@ -303,8 +379,6 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
         }
         streamRef.current = stream;
 
-        // 用户在系统共享栏点「停止共享」时轨道会静默结束 —— 不接这个事件的话
-        // 界面会一直停在「正在共享」，而且再也不会有新帧。
         for (const track of stream.getTracks()) {
           track.addEventListener('ended', () => {
             if (cancelled()) return;
@@ -324,8 +398,6 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
         }
         videoRef.current = video;
 
-        // 编码尺寸按**源**宽高比推导，而不是直接用 profile 的宽高：
-        // 共享一块 21:9 的屏幕时硬塞进 16:9 会把人拉扁。
         const size =
           !nativeCamera && video.videoWidth
             ? fitWithin(video.videoWidth, video.videoHeight, profile.width, profile.height)
@@ -336,8 +408,6 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
         canvas.width = size.width;
         canvas.height = size.height;
         canvasRef.current = canvas;
-        // `willReadFrequently` 让浏览器用 CPU 后端，避免每次 getImageData 都从
-        // GPU 回读 —— 我们要的就是像素数据。实测 720p 下快 3~4 ms/帧。
         ctxRef.current = canvas.getContext('2d', { willReadFrequently: true });
         await startEncoder(size.width, size.height);
         if (cancelled()) return;
@@ -349,32 +419,11 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
       }
     })();
 
-    /**
-     * 按**固定时间轴**取帧，而不是「上一帧做完再等一个周期」。
-     *
-     * ⚠️ 这是 2026-10-28 真机掉帧的根因。旧写法是
-     * `setTimeout(..., 1000/fps)` 排在 `captureOnce()` **之后**，于是每帧的实际
-     * 周期 = 1000/fps + 采集耗时 + 定时器抖动，误差逐帧累积：
-     *
-     * | 项 | 实测 |
-     * | --- | --- |
-     * | 目标周期（12 fps） | 83 ms |
-     * | 实际 p50 间隔 | **99 ms**（10.1 fps） |
-     * | 实际平均 | 104 ms（9.6 fps） |
-     * | >120 ms 的断档 | 33 次，累计 7.0 秒 |
-     *
-     * 对端因此只有 7.5~10 fps 可看，表现为「画面特别卡」。现在改成按绝对时刻
-     * 排程：`nextAt += 周期`，耗掉的时间自动补回来，长期平均帧率稳定在目标值。
-     *
-     * 落后超过一整个周期时（主线程被长任务占了）**直接跳到下一个时刻**，不补发
-     * —— 补发只会让积压越滚越大，实时画面宁可丢帧也不要延迟。
-     */
     const period = 1000 / profile.fps;
     let nextAt = performance.now() + period;
 
     function scheduleNext(): void {
       const now = performance.now();
-      // 落后超过一个周期：直接对齐到「当前时刻的下一个周期」，不补发积压的帧。
       if (now - nextAt > period) nextAt = now;
       const delay = Math.max(0, nextAt - now);
       timerRef.current = window.setTimeout(() => {
@@ -383,45 +432,91 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
         try {
           captureOnce();
         } catch (error) {
-          // 单帧失败不该停掉整个采集。
           if (pushCount.current <= MAX_ERROR_LOGS) {
             console.warn('[call] 采集一帧失败', error);
           }
         }
-        // 按时间轴推进，而不是从现在起再等一个周期。
         nextAt += period;
         if (!cancelled() && streamRef.current) scheduleNext();
       }, delay);
     }
 
-    /** 抓一帧交给当前编码器。 */
+    /** 抓一帧交给 Worker（HEVC）或当前编码器（H.264 / 降级）。 */
     function captureOnce(): void {
       const video = videoRef.current;
-      const canvas = canvasRef.current;
-      const ctx = ctxRef.current;
-      if (!video || !canvas || !ctx) return;
-      if (video.readyState < 2) return;
+      if (!video || video.readyState < 2) return;
 
       const { width, height } = sizeRef.current;
       if (width <= 0 || height <= 0) return;
 
-      if (nativeCamera && video.videoWidth && video.videoHeight) {
-        // 摄像头按协商尺寸居中裁剪，避免把宽屏输入压扁成 4:3。
-        const scale = Math.min(video.videoWidth / width, video.videoHeight / height);
-        const w = width * scale;
-        const h = height * scale;
-        ctx.drawImage(
-          video,
-          (video.videoWidth - w) / 2,
-          (video.videoHeight - h) / 2,
-          w,
-          h,
-          0,
-          0,
-          width,
-          height,
-        );
-      } else ctx.drawImage(video, 0, 0, width, height);
+      const crop = computeCrop(video, width, height);
+
+      // HEVC 热路径：直接转移零拷贝 VideoFrame / ImageBitmap 到 Worker + OffscreenCanvas，
+      // 不在主线程执行 drawImage / getImageData / rgbaToI420。
+      if (hevc && worker) {
+        if (workerBusy || sending) return;
+        if (typeof VideoFrame !== 'undefined') {
+          const vf = new VideoFrame(video);
+          workerBusy = true;
+          try {
+            const req: VideoCaptureWorkerRequest = {
+              type: 'i420',
+              captureId,
+              width,
+              height,
+              crop,
+              frame: vf,
+            };
+            worker.postMessage(req, [vf]);
+            pushCount.current++;
+            return;
+          } catch {
+            vf.close();
+            disableWorker();
+          }
+        } else if (typeof createImageBitmap === 'function') {
+          workerBusy = true;
+          void createImageBitmap(video).then(
+            (bitmap) => {
+              if (cancelled() || !worker) {
+                bitmap.close();
+                workerBusy = false;
+                return;
+              }
+              try {
+                const req: VideoCaptureWorkerRequest = {
+                  type: 'i420',
+                  captureId,
+                  width,
+                  height,
+                  crop,
+                  frame: bitmap,
+                };
+                worker.postMessage(req, [bitmap]);
+                pushCount.current++;
+              } catch {
+                bitmap.close();
+                disableWorker();
+              }
+            },
+            () => {
+              workerBusy = false;
+              disableWorker();
+            },
+          );
+          return;
+        }
+      }
+
+      const canvas = canvasRef.current;
+      const ctx = ctxRef.current;
+      if (!canvas || !ctx) return;
+
+      if (crop) {
+        ctx.drawImage(video, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, width, height);
+      } else {
+        ctx.drawImage(video, 0, 0, width, height);
+      }
       encodeCanvas(canvas);
       pushCount.current++;
     }
@@ -432,6 +527,7 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
       generation.current++;
       if (encoder && encoder.state !== 'closed') encoder.close();
       if (encoderRef.current === encoder) encoderRef.current = null;
+      disableWorker();
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
         timerRef.current = null;
@@ -443,7 +539,6 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
       canvasRef.current = null;
       ctxRef.current = null;
     };
-    // profile 是对象，逐字段列依赖，避免上游每次渲染新建对象导致反复重启。
   }, [
     enabled,
     captureId,
@@ -461,59 +556,4 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
   ]);
 
   return state;
-}
-
-/**
- * RGBA → I420。
- *
- * 用 BT.601 的整数近似（与 x265 默认的 `colorprim=bt709` 略有差异，但通话
- * 场景下肉眼看不出；换成浮点会让每帧多几毫秒）。
- *
- * 实测本机（1080p 源）：640×360 约 2 ms/帧、1280×720 约 9 ms、1920×1080 约 16 ms。
- */
-export function rgbaToI420(
-  rgba: Uint8ClampedArray,
-  width: number,
-  height: number,
-): { y: Uint8Array<ArrayBuffer>; u: Uint8Array<ArrayBuffer>; v: Uint8Array<ArrayBuffer> } {
-  const ySize = width * height;
-  const cSize = (width / 2) * (height / 2);
-  const yPlane = new Uint8Array(ySize);
-  const uPlane = new Uint8Array(cSize);
-  const vPlane = new Uint8Array(cSize);
-
-  for (let i = 0, p = 0; i < ySize; i++, p += 4) {
-    const r = rgba[p]!;
-    const g = rgba[p + 1]!;
-    const b = rgba[p + 2]!;
-    // Y = 0.299R + 0.587G + 0.114B
-    yPlane[i] = (77 * r + 150 * g + 29 * b + 128) >> 8;
-  }
-
-  // 色度平面按 2×2 块取平均。
-  for (let by = 0; by < height / 2; by++) {
-    for (let bx = 0; bx < width / 2; bx++) {
-      let rSum = 0;
-      let gSum = 0;
-      let bSum = 0;
-      for (let dy = 0; dy < 2; dy++) {
-        for (let dx = 0; dx < 2; dx++) {
-          const p = ((by * 2 + dy) * width + (bx * 2 + dx)) * 4;
-          rSum += rgba[p]!;
-          gSum += rgba[p + 1]!;
-          bSum += rgba[p + 2]!;
-        }
-      }
-      const r = rSum / 4;
-      const g = gSum / 4;
-      const b = bSum / 4;
-      const idx = by * (width / 2) + bx;
-      // U = -0.169R - 0.331G + 0.5B + 128
-      uPlane[idx] = (-43 * r - 85 * g + 128 * b + 32768) >> 8;
-      // V = 0.5R - 0.419G - 0.081B + 128
-      vPlane[idx] = (128 * r - 107 * g - 21 * b + 32768) >> 8;
-    }
-  }
-
-  return { y: yPlane, u: uPlane, v: vPlane };
 }

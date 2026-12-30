@@ -1255,18 +1255,27 @@ it('发送者解析失败仍显示消息，长名称和正文不超过原生通�
     await act(async () => root.unmount());
   }
 });
-it.each(['unmount', 'reading', 'disabled'])(
+it.each(['unmount', 'reading', 'disabled', 'muted', 'groupAssistant'])(
   '发送者查询未完成时 %s，不再弹出旧通知',
   async (state) => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.spyOn(Document.prototype, 'hasFocus').mockReturnValue(true);
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
     setMessageNotifications(true);
+    if (state === 'muted' || state === 'groupAssistant') {
+      Object.assign(f.scopes, { 'member:10003:u_member': 'focus' });
+      f.scopes.groupMemberFocus = {
+        mode: state === 'muted' ? 'nonMuted' : 'nonGroupAssistant',
+        targets: [],
+      };
+    }
     let finish!: (name: string) => void;
     const resolveGroupSenderName = () => new Promise<string>((resolve) => (finish = resolve));
     const root = createRoot(document.createElement('div'));
     await act(async () => root.render(createElement(Probe, { resolveGroupSenderName })));
-    await act(async () => f.receive?.(batch('28', { kind: 'group', conv: '10003' })));
+    await act(async () =>
+      f.receive?.(batch('28', { kind: 'group', conv: '10003', senderUid: 'u_member' })),
+    );
     try {
       if (state === 'unmount') await act(async () => root.unmount());
       else {
@@ -1276,6 +1285,8 @@ it.each(['unmount', 'reading', 'disabled'])(
             createElement(Probe, {
               resolveGroupSenderName,
               foregroundConversation: state === 'reading' ? '10003' : undefined,
+              preferences: { '10003': { pinned: false, muted: state === 'muted', blocked: false } },
+              groupAssistantIds: state === 'groupAssistant' ? new Set(['10003']) : undefined,
             }),
           ),
         );
@@ -1876,7 +1887,11 @@ it('屏蔽只静默本群普通提醒，未知标记保留消息，@我与恢复
   const member = { kind: 'group', conv: '10003', senderUid: 'u_member' };
   Object.assign(f.scopes, { 'member:10003:u_member': 'shield', 'member:10003:u_other': 2 });
   try {
-    await act(async () => root.render(createElement(Probe)));
+    const group = {
+      ...conversations[1]!,
+      highlights: [{ kind: 'atMe' as const, rawKind: 0, senderUid: 'u_member', msgSeq: '53' }],
+    };
+    await act(async () => root.render(createElement(Probe, { conversations: [group] })));
     await act(async () => f.receive?.(batch('51', member)));
     expect(f.notify).not.toHaveBeenCalled();
     await act(async () => f.receive?.(batch('52', { ...member, senderUid: 'u_other' })));
@@ -1885,15 +1900,41 @@ it('屏蔽只静默本群普通提醒，未知标记保留消息，@我与恢复
       title: '测试群',
       reasons: ['groupMessage'],
     });
+    // 实时正文尚无 @ 元素，但同一条的会话高亮已确认。落库后不重复通知。
+    const mention = { ...member, msgSeq: '53', noticeIdentity: 'proxy:53:7:u_member' };
     await act(async () =>
-      f.receive?.(
-        batch('53', { ...member, elements: [{ type: 'at', data: { atTargetUid: 'self' } }] }),
-      ),
+      f.receive?.(batch('7', { ...mention, live: true, keywordChecked: true })),
     );
     expect(f.notify.mock.calls[1]?.[0]).toMatchObject({ title: '@你：测试群（共 2 条新消息）' });
+    await act(async () =>
+      f.receive?.(
+        batch('53', { ...mention, elements: [{ type: 'at', data: { atTargetUid: 'self' } }] }),
+      ),
+    );
+    expect(f.notify).toHaveBeenCalledTimes(2);
+    // 空正文实时推送即使命中高亮也不提前写 seen，待落库带正文时补发提醒。
+    const emptyLive = {
+      ...member,
+      msgSeq: '53',
+      noticeIdentity: 'proxy:53:8:u_member',
+    };
+    await act(async () =>
+      f.receive?.(batch('8', { ...emptyLive, live: true, keywordChecked: true, elements: [] })),
+    );
+    expect(f.notify).toHaveBeenCalledTimes(2);
+    await act(async () =>
+      f.receive?.(
+        batch('55', {
+          ...emptyLive,
+          elements: [{ type: 'at', data: { atTargetUid: 'self' } }],
+        }),
+      ),
+    );
+    expect(f.notify).toHaveBeenCalledTimes(3);
+    expect(f.notify.mock.calls[2]?.[0]).toMatchObject({ title: '@你：测试群（共 3 条新消息）' });
     f.scopes = {};
     await act(async () => f.receive?.(batch('54', member)));
-    expect(f.notify.mock.calls[2]?.[0]).toMatchObject({ title: '@你：测试群（共 3 条新消息）' });
+    expect(f.notify.mock.calls[3]?.[0]).toMatchObject({ title: '@你：测试群（共 4 条新消息）' });
   } finally {
     await act(async () => root.unmount());
   }

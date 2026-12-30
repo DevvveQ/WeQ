@@ -82,7 +82,7 @@ test('管道中的 Web 缓存命中日志继承外层终端颜色', async (t) =>
     { encoding: 'utf8', env },
   );
   assert(output.includes('\x1b[32mINFO '));
-  assert(output.includes('\x1b[36mvite-web'));
+  assert(output.includes('\x1b[35mvite-web'));
   assert.match(output, /内置 Web 资源未变化，复用已有构建/);
 });
 

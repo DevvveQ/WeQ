@@ -1,4 +1,5 @@
 import { BrowserWindow, screen } from 'electron';
+import { MAIN_WINDOW_SANDBOX } from './composition_window';
 import { WINDOW_LAYOUTS } from './window_layout';
 import { floatingWindowTypeOption } from './linux_window_backend';
 
@@ -37,7 +38,7 @@ export async function openBootstrapSettingsWindow(
     webPreferences: {
       session: owner.webContents.session,
       preload: options.preload,
-      sandbox: false,
+      sandbox: MAIN_WINDOW_SANDBOX,
       contextIsolation: true,
     },
   });

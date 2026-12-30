@@ -1,8 +1,11 @@
 import { expect, it } from 'vitest';
 import {
+  estimateTimelineCharsPerLine,
+  estimateTimelineRowHeight,
   retainTimelineBuffer,
   timelineViewportRange,
 } from '../src/renderer/src/lib/timelinePreload';
+import type { Message } from '../src/renderer/src/im-template/template/types';
 
 it('未测短气泡按当前实测行高预挂载，不把两屏误算成半屏', () => {
   const rows = timelineViewportRange(
@@ -80,4 +83,32 @@ it('离屏复用受两侧合计行数与剩余预热预算限制，大图放不�
     () => 1,
   );
   expect(full.size).toBe(near.length + 32);
+});
+
+it('估算行高区分移动端窄屏宽度与显式换行，避免未测旧消息系统性偏矮', () => {
+  const sample = (body: string): Message => ({
+    id: 'm1',
+    conversationId: 'c1',
+    senderId: 'u1',
+    body,
+    createdAt: '2026-12-30T00:00:00.000Z',
+  });
+  expect(estimateTimelineCharsPerLine(390)).toBeLessThan(20);
+  expect(estimateTimelineCharsPerLine(1200)).toBe(36);
+  const longChinese = '这是一段在手机窄屏气泡中必然折成多行的中文消息内容。'.repeat(3);
+  const narrowHeight = estimateTimelineRowHeight(sample(longChinese), { viewportWidth: 390 });
+  const desktopHeight = estimateTimelineRowHeight(sample(longChinese), { viewportWidth: 1200 });
+  expect(narrowHeight).toBeGreaterThan(desktopHeight);
+  const multiline = sample('第一行\n第二行\n第三行\n第四行\n第五行');
+  expect(estimateTimelineRowHeight(multiline, { viewportWidth: 1200 })).toBeGreaterThanOrEqual(
+    28 + 20 * 5,
+  );
+});
+
+it('快滚扩大前瞻屏数时同步放宽短气泡前进侧的预挂载行上限', () => {
+  const range = { startIndex: 150, endIndex: 155, count: 400, overscan: 6 };
+  // 40px 短气泡在 900px 视口下 4 屏需要 90 行，不应被普通模式 48 行上限截断。
+  const fastForward = timelineViewportRange(range, 900, () => 40, 'forward', undefined, 4);
+  expect(fastForward[0]).toBe(150 - 23); // 后方 1 屏 ≈ 23 行
+  expect(fastForward.at(-1)).toBe(155 + 90);
 });

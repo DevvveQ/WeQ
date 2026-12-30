@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseCustomFaceId } from '@weqbot/protocol';
 import {
-  readEmojiImportArchive,
+  readEmojiImportArchiveAsync,
   planFavoriteEmojiImport,
   type FavoriteEmojiBundleItem,
   type FavoriteEmojiImportDisposition,
@@ -76,7 +76,7 @@ export class FavoriteEmojiImportSession {
       const bytes = typeof archive === 'function' ? await archive() : archive;
       this.check();
       current();
-      const items = readEmojiImportArchive(bytes);
+      const items = await readEmojiImportArchiveAsync(bytes);
       const ids = await this.emoji.fetchOnlineFavoriteIds();
       this.check();
       current();

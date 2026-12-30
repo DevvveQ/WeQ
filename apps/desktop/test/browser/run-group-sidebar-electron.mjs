@@ -131,7 +131,7 @@ try {
     assert.equal(window.minimizable, true);
     assert.equal(window.preload, null);
     assert.equal(window.nodeIntegration, false);
-    assert.equal(window.sandbox, true);
+    assert.equal(window.sandbox, false);
   }
   await page.evaluate(() => window.groupSidebarQa.theme.getState().setPreference('dark'));
   await files.waitForFunction(() => document.documentElement.dataset.theme === 'dark');

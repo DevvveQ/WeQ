@@ -12,6 +12,7 @@ import {
   summarizeLiveDevicesForReport,
   toDeviceSourceWire,
 } from '../src/main/message_device_sources';
+import { withMessageDeviceSources } from '../src/main/ipc/message_device_sources';
 import {
   deviceBuildEvidence,
   inferOfflineClientCluster,
@@ -64,9 +65,9 @@ describe('MessageDeviceSourceStore 与共享 ClientBuildOverrideStore', () => {
 
     expect(existsSync(sourcePath)).toBe(false);
     expect(existsSync(overridePath)).toBe(false);
-    expect(store.lookupBatch('group', '10001', ['1', '2']).size).toBe(0);
-    expect(store.getForMessage('group', '10001', '1')).toBeNull();
-    expect(store.summarizeByWindow(0, 0)).toEqual([]);
+    expect((await store.lookupBatch('group', '10001', ['1', '2'])).size).toBe(0);
+    expect(await store.getForMessage('group', '10001', '1')).toBeNull();
+    expect(await store.summarizeByWindow(0, 0)).toEqual([]);
     expect(await store.summarizeByWindowAsync(0, 0)).toEqual([]);
     expect(overrides.listOverrides()).toEqual({});
     expect(existsSync(sourcePath)).toBe(false);
@@ -78,7 +79,7 @@ describe('MessageDeviceSourceStore 与共享 ClientBuildOverrideStore', () => {
     const sourceStore = new MessageDeviceSourceStore(join(dir, 'account-a.sqlite'));
     const overrideStore = new ClientBuildOverrideStore(join(dir, 'shared-overrides.sqlite'));
     try {
-      const written = sourceStore.recordBatch([
+      const written = await sourceStore.recordBatch([
         {
           kind: 'group',
           conv: '10001',
@@ -121,7 +122,9 @@ describe('MessageDeviceSourceStore 与共享 ClientBuildOverrideStore', () => {
       ]);
       expect(written).toBe(4);
 
-      expect(sourceStore.lookupBatch('group', '10001', ['42', '43', '44']).get('42')).toEqual({
+      expect(
+        (await sourceStore.lookupBatch('group', '10001', ['42', '43', '44'])).get('42'),
+      ).toEqual({
         fromAppId: 1001,
         fromInstId: 537391628,
       });
@@ -260,7 +263,7 @@ describe('MessageDeviceSourceStore 与共享 ClientBuildOverrideStore', () => {
         )?.iconForm,
       ).toBeUndefined();
     } finally {
-      sourceStore.dispose();
+      await sourceStore.dispose();
       overrideStore.dispose();
     }
   });
@@ -584,8 +587,14 @@ describe('resolveDeviceSourcePresentation', () => {
       versionLabel: '3.2.35–3.2.36',
       matchKind: 'inferred',
     });
+    const tailCatalog = {
+      ...bundledQqClientBuildCatalog,
+      entries: Object.fromEntries(
+        Object.entries(bundledQqClientBuildCatalog.entries).filter(([k]) => Number(k) <= 537414142),
+      ),
+    };
     expect(
-      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537414142 }),
+      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537414142 }, tailCatalog),
     ).toMatchObject({
       iconKind: 'linux',
       menuLabel: 'Linux',
@@ -861,11 +870,11 @@ describe('resolveDeviceSourcePresentation', () => {
 
     const store = new MessageDeviceSourceStore(dbPath);
     try {
-      expect(store.getForMessage('c2c', 'u_peer', '10')).toEqual({
+      expect(await store.getForMessage('c2c', 'u_peer', '10')).toEqual({
         fromAppId: 1001,
         capturedAt: 1766330000_000,
       });
-      store.recordBatch([
+      await store.recordBatch([
         {
           kind: 'c2c',
           conv: 'u_peer',
@@ -907,13 +916,13 @@ describe('resolveDeviceSourcePresentation', () => {
           capturedAt: 1766330004_000,
         },
       ]);
-      expect(store.getForMessage('c2c', 'u_peer', '13')).toEqual({
+      expect(await store.getForMessage('c2c', 'u_peer', '13')).toEqual({
         sentFromWeq: true,
         hostPlatform: 'macos',
         capturedAt: 1766330003_000,
       });
       // 回推构建号与本地发送宿主标记双向合并时互不覆盖
-      store.recordBatch([
+      await store.recordBatch([
         {
           kind: 'group',
           conv: '100',
@@ -931,7 +940,7 @@ describe('resolveDeviceSourcePresentation', () => {
           capturedAt: 1766330004_600,
         },
       ]);
-      expect(store.getForMessage('group', '100', '15')).toEqual({
+      expect(await store.getForMessage('group', '100', '15')).toEqual({
         fromAppId: 1001,
         fromInstId: 537410832,
         sentFromWeq: true,
@@ -939,7 +948,7 @@ describe('resolveDeviceSourcePresentation', () => {
         capturedAt: 1766330004_500,
       });
       // 延时重复写入不应把 captured_at 往前挪到新时间窗
-      store.recordBatch([
+      await store.recordBatch([
         {
           kind: 'c2c',
           conv: 'u_peer',
@@ -949,7 +958,7 @@ describe('resolveDeviceSourcePresentation', () => {
           capturedAt: 1766339999_000,
         },
       ]);
-      expect(store.getForMessage('c2c', 'u_peer', '11')).toEqual({
+      expect(await store.getForMessage('c2c', 'u_peer', '11')).toEqual({
         fromAppId: 1001,
         liveCluster: 'desktop',
         elemTags: [1, 9, 37],
@@ -974,7 +983,7 @@ describe('resolveDeviceSourcePresentation', () => {
       ]);
 
       // 年度报告实时汇总将 iPad、Android 平板与 TIM 平板分开统计，不再按单一 pad 串桶
-      store.recordBatch([
+      await store.recordBatch([
         {
           kind: 'group',
           conv: '100',
@@ -1015,7 +1024,7 @@ describe('resolveDeviceSourcePresentation', () => {
         ]),
       );
     } finally {
-      store.dispose();
+      await store.dispose();
     }
   });
 
@@ -1133,7 +1142,7 @@ describe('inferOfflineClientCluster（共享 @weq/codec 解析器）', () => {
   });
 });
 
-it('群来源按发送者隔离，补推保留归属，不把本人和无归属旧消息算给好友', () => {
+it('群来源按发送者隔离，补推保留归属，不把本人和无归属旧消息算给好友', async () => {
   const store = new MessageDeviceSourceStore(join(makeTempDir(), 'device.sqlite'));
   const row = {
     kind: 'group' as const,
@@ -1143,21 +1152,21 @@ it('群来源按发送者隔离，补推保留归属，不把本人和无归属�
     fromInstId: 537391628,
     capturedAt: 100000,
   };
-  expect(store.recentGroupSources('u_peer')).toEqual([]);
-  store.recordBatch([
+  expect(await store.recentGroupSources('u_peer')).toEqual([]);
+  await store.recordBatch([
     row,
     { ...row, senderUid: 'u_peer', msgSeq: '12' },
     { ...row, senderUid: 'u_other', msgSeq: '13' },
     { ...row, senderUid: 'u_peer', isSelf: true, msgSeq: '14' },
   ]);
-  store.recordBatch([{ ...row, msgSeq: '12' }]);
-  expect(store.recentGroupSources('u_peer')).toMatchObject([
+  await store.recordBatch([{ ...row, msgSeq: '12' }]);
+  expect(await store.recentGroupSources('u_peer')).toMatchObject([
     { conv: '70001', seq: '12', time: 100, source: { fromInstId: 537391628 } },
   ]);
-  store.dispose();
+  await store.dispose();
 });
 
-it('忽略旧 Android 推断但保留构建号，新双字段判断可跨重启读取', () => {
+it('忽略旧 Android 推断但保留构建号，新双字段判断可跨重启读取', async () => {
   const path = join(makeTempDir(), 'old-hints.sqlite');
   const first = new MessageDeviceSourceStore(path);
   const base = {
@@ -1167,11 +1176,11 @@ it('忽略旧 Android 推断但保留构建号，新双字段判断可跨重启�
     liveCluster: 'android-main' as const,
     capturedAt: 1766330001000,
   };
-  first.recordBatch([
+  await first.recordBatch([
     { ...base, msgSeq: '1', fromInstId: 537408668 },
     { ...base, msgSeq: '2' },
   ]);
-  first.dispose();
+  await first.dispose();
   const { DatabaseSync } = createRequire(import.meta.url)(
     'node:sqlite',
   ) as typeof import('node:sqlite');
@@ -1182,12 +1191,12 @@ it('忽略旧 Android 推断但保留构建号，新双字段判断可跨重启�
   db.close();
   const store = new MessageDeviceSourceStore(path);
   try {
-    const old = store.getForMessage('group', 'g', '1');
+    const old = await store.getForMessage('group', 'g', '1');
     expect(old?.fromInstId).toBe(537408668);
     expect(old?.liveCluster).toBeUndefined();
-    expect(store.getForMessage('group', 'g', '2')?.liveCluster).toBe('android-main');
+    expect((await store.getForMessage('group', 'g', '2'))?.liveCluster).toBe('android-main');
   } finally {
-    store.dispose();
+    await store.dispose();
   }
 });
 
@@ -1218,7 +1227,7 @@ it('sendOrigin 支持旧库补列、双向合并与 wire 透传，且不拆年�
 
   const store = new MessageDeviceSourceStore(dbPath);
   try {
-    expect(store.getForMessage('c2c', 'u_peer', '1')).toEqual({
+    expect(await store.getForMessage('c2c', 'u_peer', '1')).toEqual({
       sentFromWeq: true,
       hostPlatform: 'macos',
       capturedAt: 1766330000_000,
@@ -1248,7 +1257,7 @@ it('sendOrigin 支持旧库补列、双向合并与 wire 透传，且不拆年�
     badSeed.close();
     const badStore = new MessageDeviceSourceStore(badPath);
     try {
-      expect(() => badStore.getForMessage('c2c', 'u_peer', '1')).toThrow(/无法无损迁移/);
+      await expect(badStore.getForMessage('c2c', 'u_peer', '1')).rejects.toThrow(/无法无损迁移/);
       const verifyBad = new DatabaseSync(badPath);
       try {
         expect(
@@ -1260,9 +1269,9 @@ it('sendOrigin 支持旧库补列、双向合并与 wire 透传，且不拆年�
         verifyBad.close();
       }
     } finally {
-      badStore.dispose();
+      await badStore.dispose();
     }
-    store.recordBatch([
+    await store.recordBatch([
       {
         kind: 'c2c',
         conv: 'u_peer',
@@ -1291,7 +1300,7 @@ it('sendOrigin 支持旧库补列、双向合并与 wire 透传，且不拆年�
       },
     ]);
     // 回推再次写入无 sendOrigin 的记录不应覆盖既有 sendOrigin
-    store.recordBatch([
+    await store.recordBatch([
       {
         kind: 'c2c',
         conv: 'u_peer',
@@ -1302,7 +1311,7 @@ it('sendOrigin 支持旧库补列、双向合并与 wire 透传，且不拆年�
       },
     ]);
 
-    const mcpRecord = store.getForMessage('c2c', 'u_peer', '3');
+    const mcpRecord = await store.getForMessage('c2c', 'u_peer', '3');
     expect(mcpRecord).toEqual({
       fromAppId: 1001,
       fromInstId: 537410832,
@@ -1318,7 +1327,7 @@ it('sendOrigin 支持旧库补列、双向合并与 wire 透传，且不拆年�
       hostPlatform: 'macos',
       sendOrigin: 'mcp',
     });
-    expect(store.lookupBatch('c2c', 'u_peer', ['2']).get('2')).toMatchObject({
+    expect((await store.lookupBatch('c2c', 'u_peer', ['2'])).get('2')).toMatchObject({
       fromAppId: 1001,
       liveCluster: 'desktop',
       sentFromWeq: true,
@@ -1335,22 +1344,22 @@ it('sendOrigin 支持旧库补列、双向合并与 wire 透传，且不拆年�
     );
     expect(summary?.platforms).toEqual([{ kind: 'macos', label: 'macOS QQ', count: 3, share: 1 }]);
   } finally {
-    store.dispose();
+    await store.dispose();
   }
 });
 
-it('getCaptureCoverage 按捕获时间索引准确返回前后边界与空库状态', () => {
+it('getCaptureCoverage 按捕获时间索引准确返回前后边界与空库状态', async () => {
   const dir = makeTempDir();
   const store = new MessageDeviceSourceStore(join(dir, 'coverage.sqlite'));
   try {
-    expect(store.getCaptureCoverage(1798039002_000)).toEqual({
+    expect(await store.getCaptureCoverage(1798039002_000)).toEqual({
       hasRecords: false,
       earliestAt: null,
       latestAt: null,
       prevAt: null,
       nextAt: null,
     });
-    store.recordBatch([
+    await store.recordBatch([
       {
         kind: 'group',
         conv: '839351743',
@@ -1368,21 +1377,21 @@ it('getCaptureCoverage 按捕获时间索引准确返回前后边界与空库状
         capturedAt: 1798039080_000,
       },
     ]);
-    expect(store.getCaptureCoverage(1798039002_000)).toEqual({
+    expect(await store.getCaptureCoverage(1798039002_000)).toEqual({
       hasRecords: true,
       earliestAt: 1798038959_000,
       latestAt: 1798039080_000,
       prevAt: 1798038959_000,
       nextAt: 1798039080_000,
     });
-    expect(store.getCaptureCoverage(1798038000_000)).toEqual({
+    expect(await store.getCaptureCoverage(1798038000_000)).toEqual({
       hasRecords: true,
       earliestAt: 1798038959_000,
       latestAt: 1798039080_000,
       prevAt: null,
       nextAt: 1798038959_000,
     });
-    expect(store.getCaptureCoverage(1798039500_000)).toEqual({
+    expect(await store.getCaptureCoverage(1798039500_000)).toEqual({
       hasRecords: true,
       earliestAt: 1798038959_000,
       latestAt: 1798039080_000,
@@ -1390,7 +1399,7 @@ it('getCaptureCoverage 按捕获时间索引准确返回前后边界与空库状
       nextAt: null,
     });
   } finally {
-    store.dispose();
+    await store.dispose();
   }
 });
 
@@ -1498,4 +1507,366 @@ it('PendingWeqSendTracker 按会话与随机数精确补全在途与刚确认发
   });
   second.finish(undefined, 2300);
   expect(tracker.match('group', '10001', '999', 2400)).toBeNull();
+});
+
+it('3233 与 3130 系统代发在解析、历史回读与年度实时汇总中均短路为无设备，不回退离线桌面或 sequenceHint', async () => {
+  for (const appId of [3233, 3130]) {
+    expect(
+      resolveDeviceSourcePresentation(
+        {
+          fromAppId: appId,
+          liveCluster: 'desktop',
+          elemTags: [1, 37, 9],
+          sequenceHint: { platform: 'desktop', side: 'previous' },
+        },
+        bundledQqClientBuildCatalog,
+        {},
+        'desktop',
+      ),
+    ).toBeNull();
+  }
+
+  const dir = makeTempDir();
+  const store = new MessageDeviceSourceStore(join(dir, 'system-appids.sqlite'));
+  try {
+    await store.recordBatch([
+      {
+        kind: 'c2c',
+        conv: 'u_peer',
+        msgSeq: '2',
+        fromAppId: 3233,
+        liveCluster: 'desktop',
+        elemTags: [1, 37, 9],
+        clientSeq: 10,
+        capturedAt: 1766330001_000,
+      },
+      {
+        kind: 'c2c',
+        conv: 'u_peer',
+        msgSeq: '3',
+        fromAppId: 3130,
+        liveCluster: 'desktop',
+        elemTags: [37, 9, 1],
+        clientSeq: 12775,
+        capturedAt: 1766330002_000,
+      },
+      {
+        kind: 'c2c',
+        conv: 'u_peer',
+        msgSeq: '4',
+        fromAppId: 1001,
+        liveCluster: 'desktop',
+        elemTags: [1, 9, 37],
+        clientSeq: 33001,
+        capturedAt: 1766330003_000,
+      },
+    ]);
+    // 历史库即使已写入旧 liveCluster='desktop'，读出时也应剥离 liveCluster，仅留 fromAppId / elemTags 排障
+    expect(await store.getForMessage('c2c', 'u_peer', '2')).toEqual({
+      fromAppId: 3233,
+      elemTags: [1, 37, 9],
+      clientSeq: 10,
+      capturedAt: 1766330001_000,
+    });
+    expect((await store.lookupBatch('c2c', 'u_peer', ['2', '3', '4'])).get('3')).toEqual({
+      fromAppId: 3130,
+      elemTags: [37, 9, 1],
+      clientSeq: 12775,
+    });
+    // 年度实时汇总只统计真正的 1001 桌面端，不计入 3233 / 3130
+    const summary = await summarizeLiveDevicesForReport(
+      store,
+      bundledQqClientBuildCatalog,
+      {},
+      1766329000,
+      1766331000,
+    );
+    expect(summary?.total).toBe(1);
+    expect(summary?.platforms).toEqual([
+      { kind: 'desktop', label: '桌面端特征', count: 1, share: 1 },
+    ]);
+  } finally {
+    await store.dispose();
+  }
+});
+
+it('实时推断规则 liveRule 经热表与冷块无损回读，且窗口汇总按端簇合并不同规则', async () => {
+  const dir = makeTempDir();
+  const oldAt = 1700000000_000;
+  const store = new MessageDeviceSourceStore(join(dir, 'live-rules.sqlite'), {
+    coldArchiveAfterMs: 1_000,
+    minArchiveChunkRows: 2,
+  });
+  try {
+    await store.recordBatch([
+      {
+        kind: 'group',
+        conv: '10086',
+        msgSeq: '101',
+        fromAppId: 1001,
+        liveCluster: 'android-main',
+        liveRule: 'group-text-android',
+        elemTags: [1, 9, 37],
+        capturedAt: oldAt,
+      },
+      {
+        kind: 'group',
+        conv: '10086',
+        msgSeq: '102',
+        fromAppId: 1001,
+        liveCluster: 'android-main',
+        liveRule: 'gf-41-55',
+        elemTags: [37, 9, 53],
+        capturedAt: oldAt + 1_000,
+      },
+      {
+        kind: 'c2c',
+        conv: 'u_ios',
+        msgSeq: '201',
+        fromAppId: 1001,
+        liveCluster: 'ios-ipad',
+        liveRule: 'c2c-gf-16-96',
+        elemTags: [37, 9, 1],
+        capturedAt: Date.now(),
+      },
+      {
+        kind: 'c2c',
+        conv: 'u_ios',
+        msgSeq: '202',
+        fromAppId: 1001,
+        liveCluster: 'ios-ipad',
+        elemTags: [53, 9, 37],
+        capturedAt: Date.now(),
+      },
+    ]);
+
+    // 归档旧群聊记录进冷块，验证冷块与热表均能回读 liveRule
+    await store.archiveCold(Date.now());
+    expect(await store.getForMessage('group', '10086', '101')).toMatchObject({
+      fromAppId: 1001,
+      liveCluster: 'android-main',
+      liveRule: 'group-text-android',
+      elemTags: [1, 9, 37],
+    });
+    expect((await store.lookupBatch('group', '10086', ['101', '102'])).get('102')).toEqual({
+      fromAppId: 1001,
+      liveCluster: 'android-main',
+      liveRule: 'gf-41-55',
+      elemTags: [37, 9, 53],
+    });
+    expect(await store.getForMessage('c2c', 'u_ios', '201')).toMatchObject({
+      liveCluster: 'ios-ipad',
+      liveRule: 'c2c-gf-16-96',
+    });
+    // 无 liveRule 的记录仍按旧语义读出，不虚造规则
+    const bare = await store.getForMessage('c2c', 'u_ios', '202');
+    expect(bare?.liveCluster).toBe('ios-ipad');
+    expect(bare?.liveRule).toBeUndefined();
+
+    // 同一消息再次写入同端簇但无 liveRule 时，不覆盖热表或冷块里已保存的 liveRule
+    await store.recordBatch([
+      {
+        kind: 'group',
+        conv: '10086',
+        msgSeq: '101',
+        fromAppId: 1001,
+        liveCluster: 'android-main',
+        capturedAt: oldAt,
+      },
+      {
+        kind: 'c2c',
+        conv: 'u_ios',
+        msgSeq: '201',
+        fromAppId: 1001,
+        liveCluster: 'ios-ipad',
+        capturedAt: Date.now(),
+      },
+    ]);
+    expect((await store.getForMessage('group', '10086', '101'))?.liveRule).toBe(
+      'group-text-android',
+    );
+    expect((await store.getForMessage('c2c', 'u_ios', '201'))?.liveRule).toBe('c2c-gf-16-96');
+
+    // 同步与异步窗口汇总都将同一端簇下的不同规则归并到同一统计项
+    const syncRows = await store.summarizeByWindow(0, 0);
+    const asyncRows = await store.summarizeByWindowAsync(0, 0);
+    for (const rows of [syncRows, asyncRows]) {
+      const androidRows = rows.filter((r) => r.liveCluster === 'android-main');
+      const iosRows = rows.filter((r) => r.liveCluster === 'ios-ipad');
+      expect(androidRows).toHaveLength(1);
+      expect(androidRows[0]?.count).toBe(2);
+      expect(iosRows).toHaveLength(1);
+      expect(iosRows[0]?.count).toBe(2);
+    }
+  } finally {
+    await store.dispose();
+  }
+});
+
+it('共享 msgSeq 时按 msgRandom、clientSeq 与发送方向核验身份，热表与冷块均不串号给借号通话或灰条', async () => {
+  const dir = makeTempDir();
+  const store = new MessageDeviceSourceStore(join(dir, 'shared-seq.sqlite'), {
+    coldArchiveAfterMs: 1_000,
+    minArchiveChunkRows: 1,
+  });
+  const oldAt = Date.now() - 10_000;
+  try {
+    await store.recordBatch([
+      {
+        kind: 'c2c',
+        conv: 'u_peer',
+        msgSeq: '1496',
+        msgRandom: '337555608',
+        fromAppId: 1001,
+        liveCluster: 'desktop',
+        elemTags: [1, 9, 37],
+        clientSeq: 32354,
+        isSelf: true,
+        sentFromWeq: true,
+        hostPlatform: 'macos',
+        sendOrigin: 'desktop',
+        capturedAt: oldAt,
+      },
+      {
+        kind: 'c2c',
+        conv: 'u_peer',
+        msgSeq: '1504',
+        msgRandom: '1166567825',
+        fromAppId: 1001,
+        liveCluster: 'android-main',
+        elemTags: [37, 9, 1],
+        clientSeq: 18289,
+        capturedAt: Date.now(),
+      },
+      {
+        kind: 'group',
+        conv: '975790306',
+        msgSeq: '4984',
+        msgRandom: '253529193',
+        fromAppId: 1001,
+        fromInstId: 537397776,
+        capturedAt: oldAt,
+      },
+    ]);
+
+    const assertMatches = async () => {
+      // 真正拥有 seq=1496 的我方文本消息与本人转发消息（sendType=4/5）均正常命中
+      for (const sendType of ['2', '4', '5']) {
+        expect(
+          await store.getForMessage('c2c', 'u_peer', '1496', {
+            msgRandom: '337555608',
+            clientSeq: '32354',
+            sendType,
+            msgType: 2,
+          }),
+        ).toMatchObject({
+          hostPlatform: 'macos',
+          sentFromWeq: true,
+          clientSeq: 32354,
+        });
+      }
+
+      // 同 seq=1496 的本地借号通话记录被拦截（msgRandom、clientSeq=0 与方向均不匹配）
+      expect(
+        await store.getForMessage('c2c', 'u_peer', '1496', {
+          msgRandom: '333054844',
+          clientSeq: 0,
+          sendType: '0',
+          msgType: 19,
+        }),
+      ).toBeNull();
+
+      // 同 seq=1504 的双方同为收到（sendType=0）的借号通话记录也被拦截
+      expect(
+        await store.getForMessage('c2c', 'u_peer', '1504', {
+          msgRandom: '13528500',
+          clientSeq: 0,
+          sendType: '0',
+          msgType: 19,
+        }),
+      ).toBeNull();
+      expect(
+        await store.getForMessage('c2c', 'u_peer', '1504', {
+          msgRandom: '1166567825',
+          clientSeq: 18289,
+          sendType: '0',
+          msgType: 2,
+        }),
+      ).toMatchObject({ liveCluster: 'android-main', clientSeq: 18289 });
+
+      // 群聊同 seq=4984 的本地灰条（sendType=3）不串用，但同 seq 同 random 的撤回原消息（msgType=5, sendType=0）仍保留
+      expect(
+        await store.getForMessage('group', '975790306', '4984', {
+          msgRandom: '3312400296890903426',
+          sendType: '3',
+          msgType: 5,
+        }),
+      ).toBeNull();
+      expect(
+        await store.getForMessage('group', '975790306', '4984', {
+          msgRandom: '253529193',
+          sendType: '0',
+          msgType: 5,
+        }),
+      ).toMatchObject({ fromInstId: 537397776 });
+
+      // withMessageDeviceSources 在同页同时存在正文与借号通话/灰条时，只给正文贴标
+      const c2cRows = [
+        {
+          msgSeq: '1496',
+          msgRandom: '337555608',
+          clientSeq: '32354',
+          sendType: '2',
+          elements: [{ type: 'text', data: { textContent: '什么）' } }],
+        },
+        {
+          msgSeq: '1496',
+          msgRandom: '333054844',
+          sendType: '0',
+          elements: [{ type: 'call', data: { callSummary: ['未接听，点击回拨'] } }],
+        },
+        {
+          msgSeq: '1504',
+          msgRandom: '1166567825',
+          clientSeq: '18289',
+          sendType: '0',
+          elements: [{ type: 'text', data: { textContent: '我的脸可能按到了' } }],
+        },
+        {
+          msgSeq: '1504',
+          msgRandom: '13528500',
+          sendType: '0',
+          elements: [{ type: 'call', data: { callSummary: ['已在其他设备处理'] } }],
+        },
+      ];
+      const enrichedC2c = await withMessageDeviceSources('c2c', 'u_peer', c2cRows, store);
+      expect(enrichedC2c[0]?.deviceSource?.hostPlatform).toBe('macos');
+      expect(enrichedC2c[0]?.sentFromWeq).toBe(true);
+      expect(enrichedC2c[1]?.deviceSource).toBeUndefined();
+      expect(enrichedC2c[1]?.sentFromWeq).toBeUndefined();
+      expect(enrichedC2c[2]?.deviceSource?.liveCluster).toBe('android-main');
+      expect(enrichedC2c[3]?.deviceSource).toBeUndefined();
+
+      const groupRows = [
+        { msgSeq: '4984', msgRandom: '253529193', sendType: '0', elements: [{ type: 'pic' }] },
+        {
+          msgSeq: '4984',
+          msgRandom: '3312400296890903426',
+          sendType: '3',
+          elements: [{ type: 'grayTipXml' }],
+        },
+      ];
+      const enrichedGroup = await withMessageDeviceSources('group', '975790306', groupRows, store);
+      expect(enrichedGroup[0]?.deviceSource?.fromInstId).toBe(537397776);
+      expect(enrichedGroup[1]?.deviceSource).toBeUndefined();
+    };
+
+    // 热表路径校验
+    await assertMatches();
+    // 归档进冷块后仍保持完全一致的身份核验
+    expect(await store.archiveCold(Date.now())).toBeGreaterThanOrEqual(2);
+    await assertMatches();
+  } finally {
+    await store.dispose();
+  }
 });

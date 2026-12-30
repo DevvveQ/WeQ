@@ -1,7 +1,7 @@
 /**
  * 临时字段迁移规则：当某协议未具名字段调查确认后，在此登记 `<scope>.<tempKey> -> 正式字段名`
  * 并递增 `contact_history_worker.ts` 中的 `FIELD_INDEX_FORMAT`，历史库打开时会自动全量重算
- * `field_versions` 并将旧版本里的临时字段无缝并入新正式字段时间线。
+ * `field_versions`，把旧版本里的临时字段并入新正式字段时间线。
  */
 export interface UnmappedFieldMigration {
   field: string;

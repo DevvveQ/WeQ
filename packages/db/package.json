@@ -1,10 +1,12 @@
 {
   "name": "@weq/db",
-  "version": "2.8.14",
+  "version": "2.8.15",
   "private": true,
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./aux-sqlite": "./src/aux_sqlite/index.ts",
+    "./aux-sqlite-worker": "./src/aux_sqlite/worker_runtime.ts",
     "./qq-files": "./src/qq_files.ts",
     "./startup-diagnostics": "./src/startup_diagnostics.ts"
   },
@@ -20,6 +22,6 @@
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@weq/testkit": "workspace:*",
-    "vitest": "^2.1.8"
+    "vitest": "^5.1.2"
   }
 }

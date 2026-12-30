@@ -2,6 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GroupVideoDelivery } from '../../../shared/call_video_ipc';
 import type { GroupVideoTransport } from '../lib/groupVideoTransport';
 import { h264EncoderConfig } from '../lib/callVideo';
+import type {
+  VideoCaptureWorkerRequest,
+  VideoCaptureWorkerResponse,
+} from '../lib/videoCapture.worker';
 
 const PRIMARY = { width: 640, height: 360, bitrate: 500_000 };
 const SECONDARY = { width: 192, height: 144, bitrate: 120_000 };
@@ -27,14 +31,25 @@ export function useGroupCamera(
     let timer: number | undefined;
     let primary: VideoEncoder | undefined;
     let secondary: VideoEncoder | undefined;
+    let worker: Worker | undefined;
+    let workerBusy = false;
     let busy = false;
     const pairs = new Map<
       number,
       { data?: Uint8Array<ArrayBuffer>; secondary?: Uint8Array<ArrayBuffer>; keyframe: boolean }
     >();
+    const stopWorker = () => {
+      if (!worker) return;
+      worker.onmessage = null;
+      worker.onerror = null;
+      worker.terminate();
+      worker = undefined;
+      workerBusy = false;
+    };
     const stop = () => {
       if (stopped) return;
       stopped = true;
+      stopWorker();
       if (timer !== undefined) window.clearInterval(timer);
       for (const track of stream?.getTracks() ?? []) track.stop();
       if (source) source.srcObject = null;
@@ -123,14 +138,77 @@ export function useGroupCamera(
         { canvas: new OffscreenCanvas(PRIMARY.width, PRIMARY.height), encoder: primary },
         { canvas: new OffscreenCanvas(SECONDARY.width, SECONDARY.height), encoder: secondary },
       ];
+      // 优先把双分辨率 2D 缩放卸载到独立 Web Worker 的 OffscreenCanvas，避免每 83 ms 占用主线程。
+      if (typeof Worker !== 'undefined' && typeof VideoFrame !== 'undefined') {
+        try {
+          worker = new Worker(new URL('../lib/videoCapture.worker.ts', import.meta.url), {
+            type: 'module',
+          });
+          worker.onmessage = (event: MessageEvent<VideoCaptureWorkerResponse>) => {
+            workerBusy = false;
+            const msg = event.data;
+            if (msg?.type !== 'scale-dual') {
+              if (msg?.type === 'error') stopWorker();
+              return;
+            }
+            try {
+              if (
+                stopped ||
+                !primary ||
+                !secondary ||
+                primary.state !== 'configured' ||
+                secondary.state !== 'configured'
+              ) {
+                return;
+              }
+              pairs.set(msg.timestamp, { keyframe: false });
+              primary.encode(msg.primary, { keyFrame: msg.keyFrame });
+              secondary.encode(msg.secondary, { keyFrame: msg.keyFrame });
+            } catch (error) {
+              failed(error);
+            } finally {
+              msg.primary.close();
+              msg.secondary.close();
+            }
+          };
+          worker.onerror = () => stopWorker();
+        } catch {
+          stopWorker();
+        }
+      }
       let index = 0;
       timer = window.setInterval(() => {
         if (!source || !primary || !secondary || source.readyState < 2) return;
         // 跳过尚未编码的输入帧，保留码流的预测链。
-        if (busy || pairs.size > 0 || primary.encodeQueueSize > 0 || secondary.encodeQueueSize > 0)
+        if (
+          busy ||
+          workerBusy ||
+          pairs.size > 0 ||
+          primary.encodeQueueSize > 0 ||
+          secondary.encodeQueueSize > 0
+        )
           return;
         const timestamp = Math.round(performance.now() * 1000);
         const keyFrame = index++ % FPS === 0;
+        if (worker) {
+          const inputFrame = new VideoFrame(source, { timestamp });
+          workerBusy = true;
+          try {
+            const req: VideoCaptureWorkerRequest = {
+              type: 'scale-dual',
+              timestamp,
+              keyFrame,
+              primary: { width: PRIMARY.width, height: PRIMARY.height },
+              secondary: { width: SECONDARY.width, height: SECONDARY.height },
+              frame: inputFrame,
+            };
+            worker.postMessage(req, [inputFrame]);
+            return;
+          } catch {
+            inputFrame.close();
+            stopWorker();
+          }
+        }
         pairs.set(timestamp, { keyframe: false });
         for (const { canvas, encoder } of tracks) {
           const context = canvas.getContext('2d');

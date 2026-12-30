@@ -2,6 +2,7 @@ import { act, createElement as h, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ContentErrorBoundary } from '../src/renderer/src/components/ContentErrorBoundary';
+import { ConversationRenderBoundary } from '../src/renderer/src/components/ConversationRenderBoundary';
 import { RendererErrorBoundary } from '../src/renderer/src/components/RendererErrorBoundary';
 
 vi.mock('../src/renderer/src/lib/target', () => ({ IS_WEB: true }));
@@ -136,6 +137,37 @@ it.each(['render', 'effect'])('%s 异常保留恢复界面，不自动重载或�
   }
 });
 
+it('渲染异常兜底页支持复制脱敏诊断摘要与 Agent 指南链接', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const writeText = vi.fn(async (_text: string) => {});
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host, { onCaughtError: () => {} });
+  function BrokenView(): null {
+    throw new TypeError('boom token=secret-abc');
+  }
+  try {
+    act(() => root.render(h(RendererErrorBoundary, null, h(BrokenView))));
+    const copyButton = [...host.querySelectorAll<HTMLButtonElement>('button')].find((btn) =>
+      btn.textContent?.includes('复制诊断信息'),
+    )!;
+    expect(copyButton).toBeTruthy();
+    await act(async () => copyButton.click());
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const copied = writeText.mock.calls[0]?.[0] ?? '';
+    expect(copied).toContain('https://raw.githubusercontent.com/DevvveQ/WeQ/dev/AGENT_GUIDE.md');
+    expect(copied).toContain('TypeError: boom');
+    expect(copied).toContain('组件：BrokenView');
+    expect(copied).not.toContain('secret-abc');
+    expect(copyButton.textContent).toContain('已复制诊断信息');
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
 it('正常界面和事件处理不受影响', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
@@ -193,6 +225,46 @@ it('单个会话抛错时保留导航，重试或切换会话可以恢复会话�
     render('second');
     expect(host.querySelector('p')?.textContent).toBe('消息正文');
   } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('Remote 会话渲染异常展示脱敏诊断摘要并在重试或切换会话后清空', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  window.weqRemoteShell = { openMenu: () => {} };
+  const host = document.createElement('div');
+  const root = createRoot(host, { onCaughtError: () => {} });
+  let fails = true;
+  function BrokenConversation(): null {
+    if (fails) {
+      throw new TypeError("Cannot read properties of undefined (reading 'foo') token=secret123");
+    }
+    return null;
+  }
+  const render = (resetKey: string) =>
+    act(() =>
+      root.render(
+        h(ConversationRenderBoundary, { resetKey, onBack: () => {} }, h(BrokenConversation)),
+      ),
+    );
+  try {
+    render('conv-1');
+    expect(host.textContent).toContain('暂时无法显示这段会话');
+    expect(host.textContent).toContain(
+      "诊断摘要：TypeError: Cannot read properties of undefined (reading 'foo')",
+    );
+    expect(host.textContent).toContain('组件：BrokenConversation');
+    expect(host.textContent).not.toContain('secret123');
+    fails = false;
+    act(() => {
+      const retryBtn = Array.from(host.querySelectorAll('button')).find(
+        (btn) => btn.textContent === '重试',
+      );
+      retryBtn?.click();
+    });
+    expect(host.textContent).not.toContain('暂时无法显示这段会话');
+  } finally {
+    delete window.weqRemoteShell;
     act(() => root.unmount());
   }
 });

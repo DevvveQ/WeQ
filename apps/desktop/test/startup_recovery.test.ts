@@ -96,13 +96,21 @@ it('安全模式下首屏和后续重载都不会重新打开默认账号，设�
     listAccountConfigs: vi.fn(() => []),
   };
   const resolveWrapper = vi.fn();
+  const getAppContext = vi.fn(() => {
+    throw new Error('安全模式诊断不应读取或打开账号上下文');
+  });
+  const scanSignList = vi.fn(async () => {
+    throw new Error('安全模式诊断不应触发扫描');
+  });
+  const signListScannerVersion = vi.fn(() => '1');
   vi.doMock('../src/main/context/app_context', () => ({
     requireBootstrap: () => ({ userConfig: config }),
+    getAppContext,
     requirePlatform: () => ({
       kind: 'win32',
       qqWrapperNodePath: resolveWrapper,
       appDataRoot: () => root,
-      native: { ntHelper: {} },
+      native: { ntHelper: { scanSignList, signListScannerVersion } },
     }),
     awaitSignerWarmup: async () => null,
   }));
@@ -118,8 +126,14 @@ it('安全模式下首屏和后续重载都不会重新打开默认账号，设�
   expect(await caller.desktopStartup()).toEqual({ opened: false, error: null, page: null });
   expect(config.getStartupAutoEnter).not.toHaveBeenCalled();
   expect(config.listAccountConfigs).not.toHaveBeenCalled();
-  expect(await caller.signerStatus()).toMatchObject({ safeMode: true, warmup: null });
+  expect(await caller.signerStatus()).toMatchObject({
+    safeMode: true,
+    warmup: null,
+    signListScanSupported: true,
+  });
   expect(resolveWrapper).not.toHaveBeenCalled();
+  expect(getAppContext).not.toHaveBeenCalled();
+  expect(scanSignList).not.toHaveBeenCalled();
 }, 30000);
 
 it('运行中 QQ 热更新删旧模块时 signerStatus 返回结构化状态，不抛 INTERNAL_SERVER_ERROR', async () => {

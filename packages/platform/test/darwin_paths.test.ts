@@ -9,19 +9,22 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import {
   accountDirName,
   candidateQqRoots,
   compareQqVersionStrings,
   defaultQqDataRoot,
   discoverQqInstalls,
+  discoverQqInstallsAsync,
   findLoginDbs,
   findNtMsgDb,
+  findQqBundlesViaSpotlightAsync,
   findQqMajorNode,
   findQqWrapperNode,
   isOfficialQqEntryMain,
   rankQqInstalls,
+  resetSpotlightQqCache,
 } from '../src/darwin/paths';
 
 const tmpRoots: string[] = [];
@@ -210,5 +213,52 @@ describe('QQ install (app bundle layout)', () => {
     expect(isOfficialQqEntryMain('./application.asar/app_launcher/index.js')).toBe(true);
     expect(isOfficialQqEntryMain('loadNineBird.js')).toBe(false);
     expect(compareQqVersionStrings('7.0.6-55723', '7.0.1-52892')).toBeGreaterThan(0);
+  });
+
+  it('async Spotlight probe memoizes results and filters implausible bundles', async () => {
+    resetSpotlightQqCache();
+    let clock = 1_000_000;
+    const execFile = vi.fn(async () => ({
+      stdout: [
+        '/Volumes/Backup/QQ.app',
+        '/Users/tester/.Trash/QQ.app',
+        '/Users/tester/.hidden/QQ.app',
+        '/opt/apps/QQ.app',
+      ].join('\n'),
+    }));
+    const first = await findQqBundlesViaSpotlightAsync({ execFile, now: () => clock });
+    expect(first).toEqual(['/opt/apps/QQ.app']);
+    expect(execFile).toHaveBeenCalledTimes(1);
+
+    // Within TTL: hits cache without spawning mdfind again.
+    clock += 60_000;
+    const second = await findQqBundlesViaSpotlightAsync({ execFile, now: () => clock });
+    expect(second).toEqual(['/opt/apps/QQ.app']);
+    expect(execFile).toHaveBeenCalledTimes(1);
+
+    // discoverQqInstallsAsync falls back to async Spotlight when standard appDirs are empty.
+    const emptyDir = tmpRoot();
+    const customApp = join(tmpRoot(), 'QQ.app');
+    mkdirSync(join(customApp, 'Contents', 'MacOS'), { recursive: true });
+    mkdirSync(join(customApp, 'Contents', 'Resources', 'app'), { recursive: true });
+    writeFileSync(join(customApp, 'Contents', 'MacOS', 'QQ'), '');
+    writeFileSync(
+      join(customApp, 'Contents', 'Resources', 'app', 'package.json'),
+      JSON.stringify({
+        name: 'qq-chat',
+        productName: 'QQ',
+        version: '7.0.6-55723',
+        main: './application.asar/app_launcher/index.js',
+      }),
+    );
+    resetSpotlightQqCache();
+    const asyncExec = vi.fn(async () => ({ stdout: `${customApp}\n` }));
+    const discovered = await discoverQqInstallsAsync(tmpRoot(), {
+      appDirs: [emptyDir],
+      execFile: asyncExec,
+    });
+    expect(discovered.map((i) => i.bundlePath)).toEqual([customApp]);
+    expect(asyncExec).toHaveBeenCalledTimes(1);
+    resetSpotlightQqCache();
   });
 });

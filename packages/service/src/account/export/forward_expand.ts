@@ -18,7 +18,16 @@
  * trips per depth.
  */
 
-import { decodeElement, type MsgCacheRecord, withFlashPhotoFlag } from '@weq/codec';
+import {
+  decodeElement,
+  isPlaceholderForwardSender,
+  PLACEHOLDER_FORWARD_NICK,
+  recordDisplayName,
+  sanitizeForwardRecords,
+  type ForwardSenderSanitization,
+  type MsgCacheRecord,
+  withFlashPhotoFlag,
+} from '@weq/codec';
 import { forwardCacheIdentity } from '../forward';
 import type { MsgService, RenderC2cMsg, RenderGroupMsg } from '../msg';
 import { toExportedMessage } from './message_source';
@@ -40,7 +49,10 @@ interface CacheRecordLike {
   senderUid?: string;
   sendTime?: number | bigint;
   sendNick?: string;
-  senderInfo?: { avatar?: { encryptedUin?: string } };
+  sendMemberName?: string;
+  senderInfo?: { avatar?: { encryptedUin?: string; avatarUrl?: string } };
+  senderSanitization?: ForwardSenderSanitization;
+  senderAvatarKey?: string;
   subMsgs?: MsgCacheRecord[];
 }
 
@@ -48,13 +60,15 @@ function num(v: number | bigint | undefined): number {
   return v == null ? 0 : Number(v);
 }
 
-/** A record's display name: nickname first, then uin, then uid, else '匿名'. */
+/** A record's display name: nickname/memberName first, then trusted uin/uid, else '匿名'. */
 function recordSenderName(rec: CacheRecordLike): string {
-  const nick = (rec.sendNick ?? '').trim();
-  if (nick) return nick;
-  const uin = num(rec.senderUin);
-  if (uin > 0) return String(uin);
-  if (rec.senderUid) return rec.senderUid;
+  const display = recordDisplayName(rec);
+  if (display) return display;
+  if (!rec.senderSanitization && !isPlaceholderForwardSender(rec.senderUid, rec.senderUin)) {
+    const uin = num(rec.senderUin);
+    if (uin > 0) return String(uin);
+    if (rec.senderUid) return rec.senderUid;
+  }
   return '匿名';
 }
 
@@ -79,8 +93,9 @@ function recordElements(rec: MsgCacheRecord): RenderElement[] {
  */
 export function liftForwardRecords(records: MsgCacheRecord[], depth = 0): ForwardMessage[] {
   if (depth > 16 || !Array.isArray(records)) return [];
+  const source = depth === 0 ? sanitizeForwardRecords(records) : records;
   const out: ForwardMessage[] = [];
-  for (const raw of records) {
+  for (const raw of source) {
     const rec = raw as CacheRecordLike;
     const elements = recordElements(raw);
     normalizeNestedForwards(elements);
@@ -92,12 +107,20 @@ export function liftForwardRecords(records: MsgCacheRecord[], depth = 0): Forwar
         if (el.type === 'multiMsg') el.data.forwardMessages = lifted;
       }
     }
+    const stripped =
+      Boolean(rec.senderSanitization) || isPlaceholderForwardSender(rec.senderUid, rec.senderUin);
+    const uin = !stripped && num(rec.senderUin) > 0 ? String(num(rec.senderUin)) : '';
+    const uid = !stripped && rec.senderUid ? rec.senderUid : undefined;
+    const memberName = rec.sendMemberName?.trim();
     out.push({
       ...(rec.msgId != null ? { msgId: String(rec.msgId) } : {}),
       recordIdentity: forwardCacheIdentity(raw),
-      ...(rec.senderUid ? { senderUid: rec.senderUid } : {}),
+      ...(uid ? { senderUid: uid } : {}),
       senderName: recordSenderName(rec),
-      senderUin: num(rec.senderUin) > 0 ? String(num(rec.senderUin)) : '',
+      ...(memberName ? { sendMemberName: memberName } : {}),
+      senderUin: uin,
+      ...(rec.senderSanitization ? { senderSanitization: rec.senderSanitization } : {}),
+      ...(rec.senderAvatarKey ? { senderAvatarKey: rec.senderAvatarKey } : {}),
       sendTime: num(rec.sendTime),
       elements,
     });
@@ -318,17 +341,30 @@ async function loadRemoteForward(
   )
     return;
   try {
-    const records = await msgs.exportFetchForward(resId);
+    const fetched = await msgs.exportFetchForward(resId);
+    const records = sanitizeForwardRecords(fetched);
     if (records.length) {
-      element.data.forwardMessages = records.map((record) => ({
-        msgId: record.msgId,
-        recordIdentity: record.recordIdentity,
-        senderUid: record.senderUid,
-        senderName: record.sendNick || record.senderUin || record.senderUid || '匿名',
-        senderUin: record.senderUin ?? '',
-        sendTime: Number(record.sendTime ?? 0),
-        elements: record.elements,
-      }));
+      element.data.forwardMessages = records.map((record) => {
+        const stripped =
+          Boolean(record.senderSanitization) ||
+          isPlaceholderForwardSender(record.senderUid, record.senderUin);
+        const uid = !stripped && record.senderUid ? record.senderUid : undefined;
+        const uin = !stripped && record.senderUin ? record.senderUin : '';
+        const display = recordDisplayName(record);
+        const memberName = record.sendMemberName?.trim();
+        return {
+          msgId: record.msgId,
+          recordIdentity: record.recordIdentity,
+          ...(uid ? { senderUid: uid } : {}),
+          senderName: display || uin || uid || '匿名',
+          ...(memberName ? { sendMemberName: memberName } : {}),
+          senderUin: uin,
+          ...(record.senderSanitization ? { senderSanitization: record.senderSanitization } : {}),
+          ...(record.senderAvatarKey ? { senderAvatarKey: record.senderAvatarKey } : {}),
+          sendTime: Number(record.sendTime ?? 0),
+          elements: record.elements,
+        };
+      });
     }
   } catch {
     msgs.exportSignal?.throwIfAborted();
@@ -359,16 +395,29 @@ export async function* exportForwardContents(
       );
     for (const { index, record } of selectedRecords(element, target)) {
       msgs.exportSignal?.throwIfAborted();
+      const stripped =
+        Boolean(record.senderSanitization) ||
+        isPlaceholderForwardSender(record.senderUid, record.senderUin);
+      const senderUid = stripped
+        ? record.senderAvatarKey
+          ? `forward:avatar:${record.senderAvatarKey}`
+          : record.senderSanitization !== 'full' &&
+              record.senderName &&
+              record.senderName !== PLACEHOLDER_FORWARD_NICK &&
+              record.senderName !== '匿名'
+            ? `forward:name:${record.senderName}`
+            : `forward:record:${index}`
+        : record.senderUid ||
+          (record.senderUin ? `forward:qq:${record.senderUin}` : `forward:record:${index}`);
+      const senderUin = stripped ? 0n : BigInt(record.senderUin || '0');
       yield {
         ...('targetGroupCode' in row
           ? { targetGroupCode: row.targetGroupCode }
           : { targetUid: row.targetUid, targetUin: row.targetUin }),
         msgId: record.msgId ? BigInt(record.msgId) : -(BigInt(index) + 1n),
         msgSeq: 0n,
-        senderUid:
-          record.senderUid ||
-          (record.senderUin ? `forward:qq:${record.senderUin}` : `forward:record:${index}`),
-        senderUin: BigInt(record.senderUin || '0'),
+        senderUid,
+        senderUin,
         senderName: record.senderName,
         sendTime: BigInt(record.sendTime),
         elements: record.elements,

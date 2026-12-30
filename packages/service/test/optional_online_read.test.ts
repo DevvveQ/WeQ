@@ -132,9 +132,12 @@ it.each([
   { status: 403, retryAfterMs: 120_000 },
 ])('切换期间仍遵守明确的服务端限制 %o', async (error) => {
   vi.useFakeTimers();
-  const reads = new OptionalOnlineRead<string>(0);
-  const load = vi.fn(async () => 'after');
   let generation = 1;
+  const reads = new OptionalOnlineRead<string>(
+    0,
+    new OptionalReadCooldown('74003', 'vip', () => generation),
+  );
+  const load = vi.fn(async () => 'after');
   const pending = reads.read(
     '1',
     async () => {
@@ -144,6 +147,7 @@ it.each([
     () => generation === 1,
   );
   await expect(pending).rejects.toMatchObject({ diagnostic: 'cancelled' });
+  generation++;
   vi.advanceTimersByTime(119_999);
   await expect(reads.read('2', load)).rejects.toThrow('暂停');
   expect(load).not.toHaveBeenCalled();
@@ -191,6 +195,13 @@ it('普通单次 WebAuthError 不触发 60 秒全局冷却，换票仍被拒标�
   // QQ 重连换 PID 后旧冷却自动失效。
   pid = 200;
   expect(() => gate.requireReady()).not.toThrow();
+
+  // 换 PID 后尚未读取 active() 即记录同刻或更短鉴权冷却时，新 PID 冷却不能被旧 PID 误清。
+  gate.record(refusedAuth);
+  pid = 300;
+  expect(gate.record(refusedAuth)).toBe(60_000);
+  expect(() => gate.requireReady()).toThrow('暂停');
+  clearOptionalReadCooldown('74010');
 
   // 显式清理仅影响指定账号。
   const other = new OptionalReadCooldown('74011', 'peer-dress', () => 300);

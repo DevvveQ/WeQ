@@ -174,7 +174,7 @@ describe('连续灰条折叠偏好与设备来源保护', () => {
     expect(clampCollapseGrayTipsThreshold('bad')).toBe(3);
   });
 
-  it('实时设备来源富化跳过 syncPlaceholder，防止共享 seq 串号贴标', () => {
+  it('实时设备来源富化跳过 syncPlaceholder，防止共享 seq 串号贴标', async () => {
     const store = {
       lookupBatch: () =>
         new Map([
@@ -200,7 +200,7 @@ describe('连续灰条折叠偏好与设备来源保护', () => {
       },
       { msgSeq: '10' },
     ];
-    const enriched = withMessageDeviceSources('group', '88888', rows, store as never);
+    const enriched = await withMessageDeviceSources('group', '88888', rows, store as never);
     expect((enriched[0] as { deviceSource?: unknown }).deviceSource).toBeUndefined();
     expect((enriched[1] as { deviceSource?: unknown }).deviceSource).toBeUndefined();
     expect((enriched[2] as { deviceSource?: unknown }).deviceSource).toBeUndefined();
@@ -1128,6 +1128,25 @@ describe('两档连续灰条分类、结构化摘要与交互投影', () => {
     expect(mixedGroup.summary.count).toBe(8);
   });
 
+  it('本群屏蔽仅折叠成员自己撤回的提示，不关联他群同 UID 或管理员撤回', () => {
+    const selfRecall = { recallSenderUid: 'u_alice', recallRevokeUid: 'u_alice' };
+    const { messageToGroupId } = buildGrayTipFoldProjection(
+      [
+        revokeTip('own', selfRecall),
+        { ...textMsg('other'), conversationId: '99999' },
+        { ...revokeTip('otherRecall', selfRecall), conversationId: '99999' },
+        revokeTip('admin', { ...selfRecall, recallRevokeUid: 'u_bob' }),
+      ],
+      {
+        enabled: false,
+        conversation: groupConv,
+        user: selfUser,
+        shieldedMemberUids: new Set(['u_alice']),
+      },
+    );
+    expect([...messageToGroupId.keys()]).toEqual(['own']);
+  });
+
   it('已屏蔽群成员单条折叠、连续多条（含其发起的戳一戳）合并为一条，且关闭灰条折叠时照常生效', () => {
     const msgs = [
       textMsg('s0', '正常发言'),
@@ -1221,5 +1240,117 @@ describe('两档连续灰条分类、结构化摘要与交互投影', () => {
     expect(expandedRow?.kind === 'message' ? expandedRow.foldKind : undefined).toBe(
       'shielded-member',
     );
+  });
+
+  it('已撤回的戳一戳归入可折叠的 recalledPoke 类别，不计入有效戳一戳统计也不打断折叠组', () => {
+    const msgs = [
+      pokeTip(
+        'p1',
+        '<gtip><qq uin="u_alice" nm="小明"/><nor txt="拍了拍"/><qq uin="u_bob" nm="小红"/></gtip>',
+        { detailedId: 1061 },
+      ),
+      pokeTip(
+        'p2',
+        '<gtip><qq uin="u_alice" nm="小明"/><nor txt="拍了拍"/><qq uin="u_bob" nm="小红"/></gtip>',
+        { detailedId: 1061 },
+      ),
+      baseMsg('p3', {
+        qqElements: [
+          {
+            type: 'grayTipPoke',
+            data: {
+              recalledPoke: true,
+              recalledPokeHasOriginal: true,
+              detailedId: 1061,
+              grayTipXmlContent:
+                '<gtip><qq uin="u_self" nm="我"/><nor txt="拍了拍"/><qq uin="u_bob" nm="小红"/></gtip>',
+            },
+          },
+        ],
+      }),
+      baseMsg('p4', {
+        qqElements: [
+          {
+            type: 'grayTipPoke',
+            data: {
+              tipType: 1061,
+              grayTipFlag48272: false,
+              tipJson: JSON.stringify({
+                align: 'center',
+                items: [{ type: 'nor', txt: '若对方QQ版本过低，可能无法撤回。' }],
+              }),
+            },
+          },
+        ],
+      }),
+    ];
+
+    const proj = buildGrayTipFoldProjection(msgs, {
+      enabled: true,
+      threshold: 3,
+      conversation: groupConv,
+      user: selfUser,
+    });
+    expect(proj.groups.size).toBe(1);
+    const group = [...proj.groups.values()][0]!;
+    expect(group.memberIds).toEqual(['p1', 'p2', 'p3', 'p4']);
+    expect(group.summary.text).toContain('撤回了 2 条戳一戳');
+    expect(group.summary.text).not.toContain('4 次');
+    expect(group.summary.text).not.toContain('若对方QQ版本过低');
+  });
+
+  it('带双人 actionInitiator/actionTarget 的非戳一戳 subType=17 灰条（如红包领取）不误折为戳一戳', () => {
+    const redbagTips = [
+      baseMsg('rb1', {
+        qqElements: [
+          {
+            type: 'grayTipPoke',
+            data: {
+              detailedId: 19357,
+              actionId: 16,
+              actionInitiator: { uid: 'u_alice', nickname: '小明' },
+              actionTarget: { uid: 'u_bob', nickname: '小红' },
+              tipJson: JSON.stringify({
+                items: [
+                  { type: 'qq', uid: 'u_alice', nm: '小明' },
+                  { type: 'nor', txt: '领取了' },
+                  { type: 'qq', uid: 'u_bob', nm: '小红' },
+                  { type: 'nor', txt: '的红包' },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+      baseMsg('rb2', {
+        qqElements: [
+          {
+            type: 'grayTipPoke',
+            data: {
+              detailedId: 19357,
+              actionId: 16,
+              actionInitiator: { uid: 'u_alice', nickname: '小明' },
+              actionTarget: { uid: 'u_bob', nickname: '小红' },
+              tipJson: JSON.stringify({
+                items: [
+                  { type: 'qq', uid: 'u_alice', nm: '小明' },
+                  { type: 'nor', txt: '领取了' },
+                  { type: 'qq', uid: 'u_bob', nm: '小红' },
+                  { type: 'nor', txt: '的红包' },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+    ];
+
+    const proj = buildGrayTipFoldProjection(redbagTips, {
+      enabled: true,
+      threshold: 2,
+      conversation: groupConv,
+      user: selfUser,
+    });
+    expect(proj.groups.size).toBe(0);
   });
 });

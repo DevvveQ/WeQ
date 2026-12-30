@@ -548,3 +548,23 @@ test('malformed preview identities never reach the UID resolver or crash renderi
   assert.deepEqual(previewIdentityIds(bad), ['u_alice']);
   assert.doesNotThrow(() => previewNodes(bad));
 });
+
+test('recalled poke preview replaces QQ compat tip and appends suffix when original is present', () => {
+  const compatOnly = {
+    kind: 'grayTipPoke',
+    tipType: 1061,
+    grayTipFlag48272: false,
+    tipJson: JSON.stringify({
+      align: 'center',
+      items: [{ type: 'nor', txt: '若对方QQ版本过低，可能无法撤回。' }],
+    }),
+  };
+  assert.equal(previewNodesToText(previewNodes(compatOnly)), '你撤回了一条戳一戳');
+
+  const withOriginal = {
+    ...preview,
+    recalledPoke: true,
+    recalledPokeHasOriginal: true,
+  };
+  assert.equal(text(withOriginal, new Map([['u_alice', 'Alice']])), 'Alice戳了戳你（已撤回）');
+});

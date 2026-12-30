@@ -10,8 +10,12 @@ const writeText = vi.fn(async (_text: string) => {});
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  writeText.mockReset().mockResolvedValue(undefined);
   vi.stubGlobal('navigator', { clipboard: { writeText } });
-  vi.spyOn(window.navigator.clipboard, 'writeText').mockImplementation(writeText);
+  Object.defineProperty(window.navigator, 'clipboard', {
+    value: { writeText },
+    configurable: true,
+  });
   useToast.setState({ toasts: [], leaving: [], seq: 0 });
 });
 afterEach(() => {

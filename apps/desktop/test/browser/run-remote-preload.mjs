@@ -362,6 +362,33 @@ async function checkNativePager(browser) {
       { tab: tabs[index], index },
       { timeout: 6000 },
     );
+    const geometry = await page.evaluate(
+      ({ tabs, index }) => {
+        const node = document.querySelector('[data-mobile-pager]');
+        const width = node.clientWidth;
+        const baseLeft = node.getBoundingClientRect().left;
+        return tabs.map((tab, col) => {
+          const el = node.querySelector(`:scope > [data-mobile-root-page="${tab}"]`);
+          const style = el ? getComputedStyle(el) : null;
+          return {
+            tab,
+            expectedLeft: Math.round((col - index) * width),
+            actualLeft: el ? Math.round(el.getBoundingClientRect().left - baseLeft) : null,
+            transform: style?.transform ?? null,
+            visibility: style?.visibility ?? null,
+          };
+        });
+      },
+      { tabs, index },
+    );
+    for (const item of geometry) {
+      assert.equal(item.transform, 'none', JSON.stringify(geometry));
+      assert.equal(item.visibility, 'visible', JSON.stringify(geometry));
+      assert.ok(
+        item.actualLeft !== null && Math.abs(item.actualLeft - item.expectedLeft) <= 1,
+        JSON.stringify(geometry),
+      );
+    }
   };
   await at(0);
   const cdp = chromium ? await page.context().newCDPSession(page) : null;

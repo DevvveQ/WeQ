@@ -51,4 +51,4 @@ patchedDependencies:
   # 让菜单重启和源码热重载共用 electron-vite 的 Electron 子进程生命周期。
   electron-vite@6.0.0: patches/electron-vite@6.0.0.patch
   # MCP SDK 使用已修复的 v4；WeQ 的 v3 兼容入口也要在数组校验时尽早退出。
-  zod@4.6.6: patches/zod@4.6.6.patch
+  zod@4.6.7: patches/zod@4.6.7.patch

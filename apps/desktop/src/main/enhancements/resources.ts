@@ -20,7 +20,7 @@ import {
 } from '@weq/service';
 import type { IntentSenseLocalEngineControl } from '../context/app_context';
 import { resolveResourceRoot } from '../resource';
-import { runOcrEngine } from '../ocr/engine';
+import { runOcrEngine, shutdownOcrEngine } from '../ocr/engine';
 import { transcribeWav } from '../transcribe/engine';
 import { layaBundleStore, layaModelEntry } from '../intent_sense/model_files';
 import { EnhancementEngineStore } from './engine_store';
@@ -440,7 +440,10 @@ export function createEnhancementResources(
         if (candidate === engines) return () => {};
         oldDirectory = engines.directory(kind);
         if (kind === 'onnx') runningModels = getIntentEngine()?.runningModels?.() ?? [];
-        if (kind === 'onnx') await getIntentEngine()?.stop();
+        if (kind === 'onnx') {
+          shutdownOcrEngine();
+          await getIntentEngine()?.stop();
+        }
         return engines.adopt(candidate, kind);
       },
       cleanup: async () => {
@@ -449,6 +452,7 @@ export function createEnhancementResources(
           for (const id of runningModels) await getIntentEngine()?.startModel?.(id);
       },
       remove: async () => {
+        if (kind === 'onnx') shutdownOcrEngine();
         const candidate = stagedEngines.get(kind)!;
         if (candidate !== engines) await candidate.remove(kind);
         await original.remove();
@@ -619,6 +623,7 @@ export function createEnhancementResources(
         (kinds.includes('onnx') && getIntentEngine()?.isBusy?.())
       )
         await new Promise((resolve) => setTimeout(resolve, 50));
+      if (kinds.includes('onnx')) shutdownOcrEngine();
       return unlock;
     };
   }

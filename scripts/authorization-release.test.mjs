@@ -230,24 +230,37 @@ test('桌面五个平台强制助手，Web 不取助手，打包前后均有门�
 
 test('正式 Web 和桌面宿主先完成打包与签名，再进行验收和分发', async () => {
   const workflow = load(await readFile(join(root, '.github/workflows/release.yml'), 'utf8'));
-  for (const job of ['windows', 'linux-x64', 'linux-arm64', 'web']) {
+  for (const job of ['windows', 'linux-x64', 'linux-arm64']) {
     const { steps } = workflow.jobs[job];
-    const web = job === 'web';
     const at = (text) => steps.findIndex((s) => s.run?.includes(text));
-    const build = at(web ? 'build-host.mjs' : '--dir --publish never');
-    const sign = at(`sign-host.mjs ${web ? 'web' : 'desktop'}`);
-    const publish = at(web ? 'pack:release' : '--prepackaged');
+    const build = at('--dir --publish never');
+    const sign = at('sign-host.mjs desktop');
+    const publish = at('--prepackaged');
     assert(build >= 0 && build < sign && sign < publish, job);
     assert.equal(steps[build].env?.WEQ_RELEASE_SIGNING_KEY, undefined);
     assert.match(steps[sign].env.WEQ_RELEASE_SIGNING_KEY, /secrets\.WEQ_RELEASE_SIGNING_KEY/);
-    if (web) {
-      assert(publish < at('test:dist') && at('test:dist') < at('gh release upload'));
-      const smoke = steps[at('test:dist')];
-      assert.ok(smoke.run.includes('dest=$(cygpath -u "$dest")'));
-      assert.ok(smoke.run.includes('tar -xzf apps/web/release/*.tar.gz -C "$dest"'));
-      assert.match(smoke.env.WEQ_WEB_DIST, /runner\.temp/);
-    }
   }
+  for (const job of ['web', 'macos-x64', 'macos-arm64']) {
+    const { steps } = workflow.jobs[job];
+    const at = (text) => steps.findIndex((s) => s.run?.includes(text));
+    const build = at('build-host.mjs');
+    const sign = at('sign-host.mjs web');
+    const pack = at('pack:release');
+    const smokeIdx = at('test:dist');
+    const upload = steps.findIndex(
+      (s) => s.run?.includes('gh release upload') && s.run?.includes('apps/web/release/*.tar.gz'),
+    );
+    assert(build >= 0 && build < sign && sign < pack, job);
+    assert(pack < smokeIdx && smokeIdx < upload, job);
+    assert.equal(steps[build].env?.WEQ_RELEASE_SIGNING_KEY, undefined, job);
+    assert.match(steps[sign].env.WEQ_RELEASE_SIGNING_KEY, /secrets\.WEQ_RELEASE_SIGNING_KEY/, job);
+    const smoke = steps[smokeIdx];
+    if (job === 'web') assert.ok(smoke.run.includes('dest=$(cygpath -u "$dest")'));
+    assert.ok(smoke.run.includes('tar -xzf apps/web/release/*.tar.gz -C "$dest"'), job);
+    assert.match(smoke.env.WEQ_WEB_DIST, /runner\.temp/, job);
+  }
+  const webServerBuild = await readFile(join(root, 'apps/web/scripts/build-server.mjs'), 'utf8');
+  assert.match(webServerBuild, /weq-authorization-helper/);
 });
 
 test('手动全平台预检启动真实桌面宿主和 Web 包，所有发布操作只在标签推送时执行', async () => {
@@ -268,11 +281,18 @@ test('手动全平台预检启动真实桌面宿主和 Web 包，所有发布操
       assert.equal(job.if, "github.event_name == 'push'");
     }
     assert.deepEqual(job.needs, ['prepare', 'checks']);
-    const probe = name === 'web' ? 'test:dist' : 'verify-desktop-host.mjs';
-    assert.ok(
-      job.steps.some((step) => step.run?.includes(probe) && !step.if),
-      name,
-    );
+    const probes =
+      name === 'web'
+        ? ['test:dist']
+        : name.startsWith('macos-')
+          ? ['verify-desktop-host.mjs', 'test:dist']
+          : ['verify-desktop-host.mjs'];
+    for (const probe of probes) {
+      assert.ok(
+        job.steps.some((step) => step.run?.includes(probe) && !step.if),
+        `${name}:${probe}`,
+      );
+    }
     for (const step of job.steps) {
       const run = step.run ?? '';
       if (/gh release |--publish always|upload-enhancement-engines|set-version\.mjs/.test(run))
@@ -293,4 +313,75 @@ test('发布预检和普通推送的 CI 独立排队，同一分支的新提交�
   assert.notEqual(ci.name, release.name);
   assert.equal(release.jobs.checks.uses, './.github/workflows/ci.yml');
   assert.match(ci.concurrency.group, /github\.workflow.*github\.ref/);
+});
+
+test('macOS 与桌面打包的签名私钥仅出现在独立受控签名步骤', async () => {
+  const workflow = load(await readFile(join(root, '.github/workflows/release.yml'), 'utf8'));
+  for (const [name, job] of Object.entries(workflow.jobs)) {
+    for (const step of job.steps ?? []) {
+      const run = step.run ?? '';
+      if (run.includes('electron-builder'))
+        assert.equal(
+          step.env?.WEQ_RELEASE_SIGNING_KEY,
+          undefined,
+          `${name} 打包步骤不得持有签名私钥`,
+        );
+      if (run.includes('verify-desktop-host.mjs') || run.includes('smoke'))
+        assert.equal(
+          step.env?.WEQ_RELEASE_SIGNING_KEY,
+          undefined,
+          `${name} smoke 不得持有签名私钥`,
+        );
+    }
+  }
+  for (const arch of ['x64', 'arm64']) {
+    const steps = workflow.jobs[`macos-${arch}`].steps;
+    const sign = steps.find((step) => step.run?.includes('sign-macos-weqbot-host.mjs'));
+    assert.ok(sign, `macos-${arch} 缺少独立 Bot 签名步骤`);
+    assert.match(sign.env.WEQ_RELEASE_SIGNING_KEY, /secrets\.WEQ_RELEASE_SIGNING_KEY/);
+    assert.ok(!(sign.run ?? '').includes('electron-builder'));
+    assert.ok(steps.some((step) => step.run?.includes('build-weqbot-host.mjs')));
+    assert.ok(
+      steps.some((step) => step.env?.WEQ_WEQBOT_HOST_PREBUILT === '1'),
+      '打包钩子应复用预构建固定宿主',
+    );
+  }
+  assert.doesNotMatch(
+    await readFile(join(root, 'scripts/sign-macos.mjs'), 'utf8'),
+    /WEQ_RELEASE_SIGNING_KEY/,
+  );
+  assert.match(
+    await readFile(join(root, 'scripts/sign-macos-weqbot-host.mjs'), 'utf8'),
+    /verifyHostBindingFiles/,
+  );
+  for (const name of ['windows', 'linux-x64', 'linux-arm64', 'macos-x64', 'macos-arm64']) {
+    const steps = workflow.jobs[name].steps;
+    const host = steps.findIndex((step) => step.run?.includes('build-weqbot-host.mjs'));
+    assert.ok(host > 0, `${name} 缺少固定宿主预构建步骤`);
+    assert.equal(steps[host].env?.WEQ_RELEASE_SIGNING_KEY, undefined);
+    assert.match(steps[host].run ?? '', /SOURCE_COMMIT=\$\(git rev-parse HEAD\)/);
+    assert.match(steps[host].run ?? '', /--source-commit "\$SOURCE_COMMIT"/);
+    assert.doesNotMatch(steps[host].run ?? '', /--allow-unsealed-test-host/);
+    const setup = steps
+      .slice(0, host)
+      .reverse()
+      .find((step) => String(step.uses ?? '').startsWith('actions/setup-node@'));
+    assert.equal(setup?.with?.['node-version'], '26.13.1', `${name} 应使用固定 SEA Node 26.13.1`);
+    if (name.startsWith('macos')) {
+      const sign = steps.find((step) => step.run?.includes('sign-macos-weqbot-host.mjs'));
+      assert.match(sign.run ?? '', /--source-commit "\$\{\{ env\.SOURCE_COMMIT \}\}"/);
+    } else {
+      const sign = steps.find((step) => step.run?.includes('sign-host.mjs desktop'));
+      assert.match(sign.env?.WEQ_WEQBOT_BINDING ?? '', /steps\.weqbot_host\.outputs\.binding_file/);
+      assert.match(
+        sign.env?.WEQ_WEQBOT_BINDING_SHA256 ?? '',
+        /steps\.weqbot_host\.outputs\.binding_sha256/,
+      );
+      assert.match(sign.env?.WEQ_SOURCE_COMMIT ?? '', /env\.SOURCE_COMMIT/);
+    }
+  }
+  assert.doesNotMatch(
+    await readFile(join(root, '.github/workflows/release.yml'), 'utf8'),
+    /allow-unsealed-test-host/,
+  );
 });

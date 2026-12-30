@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { z } from 'zod/v3';
 import { usePageState } from '../../components/PageSnapshots.shared';
-import { ProfileChatShortcutContext } from '../../lib/chatNavigation';
+import { directPokePeerId, ProfileChatShortcutContext } from '../../lib/chatNavigation';
 import { activateProfile } from '../../lib/profileClick';
 import { runForceClick } from '../../lib/forceClick';
 import { NumericText } from '../../components/NumericText';
@@ -93,7 +93,7 @@ import { QQLevel } from '../../components/QQLevel';
 import { SegmentedControl } from '../../components/SegmentedControl';
 import { useContactOnlineStatuses } from '../../hooks/useContactOnlineStatuses';
 import { createConversationListMatcher } from '../../lib/conversationListSearchText';
-import { createPinyinMatcher } from '@weq/codec/pinyin-search';
+import { compilePinyinText, createPinyinMatcher } from '@weq/codec/pinyin-search';
 import { formatConversationTime } from '../../lib/conversationTime';
 import { useConversationClickTarget } from '../../hooks/useConversationClickTarget';
 import { useConversationHoverOrder } from '../../hooks/useConversationHoverOrder';
@@ -1221,9 +1221,75 @@ export const ConversationList = memo(function ConversationList({
     // 排除从菜单、弹窗等 Portal 冒泡的交互；程序滚动不会产生此处监听的输入事件。
     if (event.currentTarget.contains(event.target as Node)) directory?.onListInteraction?.();
   };
-  return (
+  const stackedSubdirectory = mobile && Boolean(directory?.returnToRegular);
+  const regularUnderlay = (() => {
+    if (!stackedSubdirectory) return null;
+    const regularRows = directory?.views?.regular ?? [];
+    const regularKey = `${account}:regular:${queries.regular ?? ''}`;
+    const regularScrollTop = scrollPositions.current.get(regularKey) ?? 0;
+    const safeRowHeight = Math.max(rowHeight, 1);
+    const startIndex = Math.max(0, Math.floor(regularScrollTop / safeRowHeight));
+    const visibleCount = Math.ceil(Math.max(listHeight, 1) / safeRowHeight) + 2;
+    const slice = regularRows.slice(startIndex, startIndex + visibleCount);
+    const offsetY = -(regularScrollTop % safeRowHeight);
+    return (
+      <div
+        className="weq-mobile-layer-base weq-conversation-regular-underlay"
+        inert
+        aria-hidden="true"
+      >
+        <div className="weq-conversation-regular-underlay-toolbar" />
+        <div className="weq-conversation-regular-underlay-viewport">
+          <div
+            className="weq-conversation-regular-underlay-rows"
+            style={{ transform: `translate3d(0, ${offsetY}px, 0)` }}
+          >
+            {slice.map((conversation) => (
+              <div
+                key={conversation.id}
+                className={listRowClass(false, 'conversation-row')}
+                style={{ height: `${safeRowHeight}px` }}
+              >
+                {conversation.type === 'merged' ? (
+                  <span className="merged-avatar">
+                    <Users size={20} />
+                  </span>
+                ) : (
+                  <Avatar
+                    resolution="small"
+                    name={conversationTitle(conversation)}
+                    avatarUrl={conversationAvatarUrl(conversation)}
+                    seed={conversationSeed(conversation)}
+                  />
+                )}
+                <ConversationRowContent
+                  title={<span className="row-title-text">{conversationTitle(conversation)}</span>}
+                  preview={
+                    showPreview ? (
+                      <PreviewNodes nodes={conversationPreviewNodes(conversation)} />
+                    ) : null
+                  }
+                  meta={
+                    conversation.updatedAt ? (
+                      <TimeLabel value={conversation.updatedAt}>
+                        {formatConversationTime(conversation.updatedAt)}
+                      </TimeLabel>
+                    ) : null
+                  }
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  })();
+  const directoryNode = (
     <div
-      className="list-stack weq-conversation-directory"
+      className={cn(
+        'list-stack weq-conversation-directory',
+        stackedSubdirectory && 'weq-mobile-layer-detail',
+      )}
       {...multi.rootProps}
       ref={(element) => {
         directoryRef.current = element;
@@ -1547,8 +1613,11 @@ export const ConversationList = memo(function ConversationList({
                 singleMenuConversation?.type === 'direct' &&
                 conversationSupportsAction(singleMenuConversation, 'roaming') &&
                 !preferences[singleMenuConversation.id]?.blocked
-                  ? profileShortcut?.({ kind: 'direct', user: singleMenuConversation.otherUser })
-                      ?.portrait
+                  ? profileShortcut?.({
+                      kind: 'direct',
+                      user: singleMenuConversation.otherUser,
+                      pokePeerId: directPokePeerId(singleMenuConversation),
+                    })?.poke
                   : undefined
               }
               containedCount={
@@ -1712,6 +1781,13 @@ export const ConversationList = memo(function ConversationList({
       {batch.confirmation}
     </div>
   );
+  if (!stackedSubdirectory) return directoryNode;
+  return (
+    <div className="weq-mobile-layer-stack weq-conversation-directory-stack">
+      {regularUnderlay}
+      {directoryNode}
+    </div>
+  );
 });
 
 const NO_FILTER_MATCHES: string[] = [];
@@ -1767,19 +1843,31 @@ export const GroupList = memo(function GroupList({
   );
   const hasFilter = membership !== 'all';
   const needle = directory?.query.trim().toLocaleLowerCase() ?? '';
+  const groupSearchEntries = useMemo(
+    () =>
+      conversations
+        .filter((item): item is Extract<Conversation, { type: 'group' }> => item.type === 'group')
+        .map((item) => ({
+          item,
+          lowerText:
+            `${conversationTitle(item)} ${conversationSeed(item)} ${item.group.name}`.toLocaleLowerCase(),
+          remarkTokens: item.group.remark ? compilePinyinText(item.group.remark) : undefined,
+          nameTokens: item.group.name ? compilePinyinText(item.group.name) : undefined,
+        })),
+    [conversations],
+  );
   const searchable = useMemo(() => {
     const pinyin = createPinyinMatcher(needle);
-    return conversations.filter(
-      (item): item is Extract<Conversation, { type: 'group' }> =>
-        item.type === 'group' &&
-        (membership === 'all' || groupRelationship(item.group, relationships) === membership) &&
-        (!needle ||
-          `${conversationTitle(item)} ${conversationSeed(item)} ${item.group.name}`
-            .toLocaleLowerCase()
-            .includes(needle) ||
-          pinyin?.test(item.group.remark, item.group.name) === true),
-    );
-  }, [conversations, membership, needle, relationships]);
+    return groupSearchEntries
+      .filter(
+        ({ item, lowerText, remarkTokens, nameTokens }) =>
+          (membership === 'all' || groupRelationship(item.group, relationships) === membership) &&
+          (!needle ||
+            lowerText.includes(needle) ||
+            pinyin?.testCompiled(remarkTokens, nameTokens) === true),
+      )
+      .map(({ item }) => item);
+  }, [groupSearchEntries, membership, needle, relationships]);
   const groupSelection = useContentMultiSelect({ kind: 'contacts', container: 'groups' });
   const menuGroup =
     !groupSelection.selectionMode &&
@@ -2644,18 +2732,53 @@ const ContactListContent = memo(function ContactListContent({
   );
   const needle = directory?.query.trim().toLocaleLowerCase() ?? '';
   const pinyin = useMemo(() => createPinyinMatcher(needle), [needle]);
+  const contactSearchIndex = useMemo(() => {
+    const index = new WeakMap<
+      Contact,
+      {
+        lowerText: string;
+        remarkTokens?: ReturnType<typeof compilePinyinText>;
+        nickTokens?: ReturnType<typeof compilePinyinText>;
+        displayTokens?: ReturnType<typeof compilePinyinText>;
+      }
+    >();
+    for (const contact of allContacts) {
+      const display = displayUserName(contact);
+      index.set(contact, {
+        lowerText:
+          `${display} ${contact.nick ?? ''} ${contact.identityValue} ${occupationText(contact.extInfo?.occupation) ?? ''}`.toLocaleLowerCase(),
+        remarkTokens: contact.remark ? compilePinyinText(contact.remark) : undefined,
+        nickTokens: contact.nick ? compilePinyinText(contact.nick) : undefined,
+        displayTokens: display ? compilePinyinText(display) : undefined,
+      });
+    }
+    return index;
+  }, [allContacts]);
   const matchesSearchAndRelationship = useCallback(
-    (contact: Contact) =>
-      (relationshipFilter === 'all' ||
-        (!contact.clone &&
-          contact.identityLabel !== '设备' &&
-          personRelationship(contact, relationships) === relationshipFilter)) &&
-      (!needle ||
+    (contact: Contact) => {
+      if (
+        relationshipFilter !== 'all' &&
+        (contact.clone ||
+          contact.identityLabel === '设备' ||
+          personRelationship(contact, relationships) !== relationshipFilter)
+      )
+        return false;
+      if (!needle) return true;
+      const entry = contactSearchIndex.get(contact);
+      if (entry) {
+        return (
+          entry.lowerText.includes(needle) ||
+          pinyin?.testCompiled(entry.remarkTokens, entry.nickTokens, entry.displayTokens) === true
+        );
+      }
+      return (
         `${displayUserName(contact)} ${contact.nick ?? ''} ${contact.identityValue} ${occupationText(contact.extInfo?.occupation) ?? ''}`
           .toLocaleLowerCase()
           .includes(needle) ||
-        pinyin?.test(contact.remark, contact.nick, displayUserName(contact)) === true),
-    [needle, pinyin, relationshipFilter, relationships],
+        pinyin?.test(contact.remark, contact.nick, displayUserName(contact)) === true
+      );
+    },
+    [contactSearchIndex, needle, pinyin, relationshipFilter, relationships],
   );
   // 同一联系人可出现在多个分组。按 UID 去重，避免分组和在线状态回填触发重复读取。
   const presenceTargetKey = useMemo(

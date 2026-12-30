@@ -1240,6 +1240,9 @@ describe('邮箱认证边界', () => {
     expect(mailRequestTarget(new URL('https://127.0.0.1:4301/pt_get_st'), 4301).hostname).toBe(
       'localhost.ptlogin2.qq.com',
     );
+    expect(mailRequestTarget(new URL('http://127.0.0.1:4300/pt_get_st'), 4300).href).toBe(
+      'http://localhost.ptlogin2.qq.com:4300/pt_get_st',
+    );
     expect(() => mailRequestTarget(new URL('https://example.invalid:4301/'), 4301)).toThrow(
       MailFailure,
     );
@@ -1248,6 +1251,45 @@ describe('邮箱认证边界', () => {
     expect(() => mailRequestTarget(new URL('https://wx.mail.qq.com.evil.invalid/'))).toThrow(
       MailFailure,
     );
+  });
+  it('偶数本机回环端口桥接可写入 Secure Cookie，同时保持其余路径严格安全源约束', async () => {
+    const rawHttp: HttpTransport = {
+      request: vi.fn(async () => ({
+        status: 200,
+        headers: {
+          'set-cookie': [
+            'pt_local_token=loopback-secret; Domain=ptlogin2.qq.com; Path=/; Secure; HttpOnly',
+            'pt_plain=ok; Path=/',
+          ],
+        },
+        setCookies: [
+          'pt_local_token=loopback-secret; Domain=ptlogin2.qq.com; Path=/; Secure; HttpOnly',
+          'pt_plain=ok; Path=/',
+        ],
+        body: Buffer.from('ok'),
+      })),
+      dispose: vi.fn(),
+    };
+    const transport = new MailHttp({ transport: rawHttp });
+    try {
+      await transport.request('http://127.0.0.1:4300/pt_get_st', { localPort: 4300 });
+      expect(await transport.jar.getCookieString('https://ssl.ptlogin2.qq.com/check_sig')).toBe(
+        'pt_local_token=loopback-secret',
+      );
+      expect(
+        await transport.jar.getCookieString('https://ssl.ptlogin2.qq.com/check_sig', {
+          http: false,
+        }),
+      ).toBe('');
+      expect(
+        await transport.jar.getCookieString('http://localhost.ptlogin2.qq.com:4300/pt_get_st'),
+      ).toBe('pt_plain=ok');
+      expect(() =>
+        transport.jar.setCookieSync('leak=1; Path=/; Secure', 'http://wx.mail.qq.com/'),
+      ).toThrow(/not a secure connection/i);
+    } finally {
+      transport.dispose();
+    }
   });
   it('标准 CookieJar 隔离域、路径、HttpOnly 与过期票据', async () => {
     const jar = new CookieJar();

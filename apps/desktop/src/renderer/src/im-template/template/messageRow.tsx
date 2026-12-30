@@ -39,6 +39,10 @@ import { VirtualConversationBadge } from '../../components/VirtualConversationAv
 import { type GrayTipMatch, grayTipOf, isAntiRecallInterceptTip } from './messageRow.shared';
 import type { MessageDisplaySurface } from '../../components/MessageProvenance.shared';
 import type { ProfileTarget } from '../../lib/profileNavigation';
+import {
+  forwardSupplementSenderDisplayName,
+  isForwardSupplementSenderProtected,
+} from '../../lib/forwardSupplementUi';
 import type { MessageGroupPosition } from './chatTimelineModel';
 
 /**
@@ -182,6 +186,7 @@ export const MessageRow = memo(function MessageRow({
   onAction,
   onReedit,
   onDismissUnsent,
+  onRemoveForwardSupplement,
   onStartOutgoing,
   onOpenDeviceDetails,
   onAvatarClick,
@@ -197,6 +202,7 @@ export const MessageRow = memo(function MessageRow({
   reactionPending,
   repeatAction,
   pendingAction,
+  recallingPoke,
   textResult,
   textResultRevision,
   /** 灰条外层的 class（聊天区靠它对齐，转发窗口用窄一点的边距）。 */
@@ -243,6 +249,8 @@ export const MessageRow = memo(function MessageRow({
   onReedit?: (message: Message) => Promise<boolean>;
   /** 「可能未送达」占位的移除（见 MessageBubble 的同名 prop）。 */
   onDismissUnsent?: (message: Message) => void;
+  /** 从 WeQ 独立补全层移除单条合并转发补全消息（零修改 QQ 原库）。 */
+  onRemoveForwardSupplement?: (message: Message) => void | Promise<void>;
   onStartOutgoing?: (message: Message) => void;
   onOpenDeviceDetails?: (message: Message) => void;
   onAvatarClick?: (sender: User, anchor: { x: number; y: number }) => void;
@@ -258,6 +266,7 @@ export const MessageRow = memo(function MessageRow({
   reactionPending?: ReactionInteraction['pending'];
   repeatAction?: ReactNode;
   pendingAction?: ReactNode;
+  recallingPoke?: boolean;
   textResult?: ReactNode;
   textResultRevision?: unknown;
   grayTipClassName?: string;
@@ -293,6 +302,7 @@ export const MessageRow = memo(function MessageRow({
         className={[
           grayTipClassName,
           'weq-system-message-row',
+          recallingPoke ? 'is-recalling-poke' : '',
           !embeddedInItem ? 'weq-message-selectable' : '',
           !embeddedInItem && selectionMode ? 'selection-mode' : '',
           !embeddedInItem && selected ? 'is-selected' : '',
@@ -349,6 +359,15 @@ export const MessageRow = memo(function MessageRow({
     const noopContextMenu = onContextMenu ?? (() => {});
     const noopLongPress = onLongPress ?? (() => {});
     const author = sender ?? resolveMessageSender(message, conversation, user);
+    const protectedSupplement = isForwardSupplementSenderProtected(message);
+    const supplementName = message.forwardSupplement
+      ? forwardSupplementSenderDisplayName(message)
+      : '';
+    const resolvedSenderName =
+      (protectedSupplement && supplementName) ||
+      message.historicalSenderName ||
+      displayNameOf(author) ||
+      supplementName;
     return (
       <MessageBubble
         message={message}
@@ -356,12 +375,14 @@ export const MessageRow = memo(function MessageRow({
         conversation={conversation}
         sender={author}
         mine={mine}
-        senderName={message.historicalSenderName || displayNameOf(author)}
+        senderName={resolvedSenderName}
         senderAvatarUrl={author.avatarUrl}
         senderSeed={author.identityValue}
         senderKind={author.kind}
         avatarBadge={author.clone ? <VirtualConversationBadge /> : undefined}
-        showSenderName={showSenderName || Boolean(message.historicalSenderName)}
+        showSenderName={
+          showSenderName || Boolean(message.historicalSenderName) || protectedSupplement
+        }
         alwaysShowSenderName={alwaysShowSenderName}
         alwaysShowTime={alwaysShowTime}
         alwaysShowDate={alwaysShowDate}
@@ -369,7 +390,7 @@ export const MessageRow = memo(function MessageRow({
         align={align}
         variant={variant}
         embeddedInItem={embeddedInItem}
-        profileTarget={profileTarget}
+        profileTarget={protectedSupplement ? undefined : profileTarget}
         avatarOverride={avatarOverride}
         headingExtra={headingExtra}
         rowClassName={rowClassName}
@@ -388,11 +409,12 @@ export const MessageRow = memo(function MessageRow({
         onAction={onAction}
         onReedit={onReedit}
         onDismissUnsent={onDismissUnsent}
+        onRemoveForwardSupplement={onRemoveForwardSupplement}
         onStartOutgoing={onStartOutgoing}
         onOpenDeviceDetails={onOpenDeviceDetails}
-        onAvatarClick={onAvatarClick}
-        getAvatarChatShortcut={getAvatarChatShortcut}
-        onAvatarContextMenu={onAvatarContextMenu}
+        onAvatarClick={protectedSupplement ? undefined : onAvatarClick}
+        getAvatarChatShortcut={protectedSupplement ? undefined : getAvatarChatShortcut}
+        onAvatarContextMenu={protectedSupplement ? undefined : onAvatarContextMenu}
         selectionMode={selectionMode}
         selected={selected}
         onToggleSelect={onToggleSelect}

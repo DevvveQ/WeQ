@@ -63,11 +63,12 @@ function requireOnlineQq(): {
   const record = services.accountConfig.getRecord();
   const uin = ctx.account?.context.uin;
   if (!nt || !uin || !record?.qqOnline || !record.qqPid) {
-    throw new Error('需要先登录该账号的 QQ 客户端。');
+    throw new OperationError('需要先登录该账号的 QQ 客户端。', 'expected');
   }
   if (!fullModeAllowed(ctx)) {
-    throw new Error(
+    throw new OperationError(
       '当前未启用 QQ 在线能力，发送反馈请在「QQ 能力档位」选择在线模式或完整模式后重试。',
+      'expected',
     );
   }
   return { nt, pid: record.qqPid, uin };

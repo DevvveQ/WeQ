@@ -51,7 +51,7 @@ it('设置内链接传稳定 ID，直接定位统一页而不执行写操作', (
   expect(button.classList.contains('weq-set-btn')).toBe(true);
   expect(button.classList.contains('weq-set-iconbtn')).toBe(false);
   expect(button.textContent).toBe('撤回提醒设置');
-  expect(button.querySelector('.lucide-settings2')).toBeNull();
+  expect(button.querySelector('.lucide-settings-2')).toBeNull();
   act(() => f.host.querySelector('button')!.click());
   expect(f.navigate).toHaveBeenCalledWith('global', 'recall-notifications');
 });

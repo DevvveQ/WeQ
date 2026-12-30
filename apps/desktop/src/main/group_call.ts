@@ -2,16 +2,30 @@ import { randomUUID } from 'node:crypto';
 import { createSocket } from 'node:dgram';
 import {
   GroupCallSession,
+  bindPidSignPolicy,
+  bindSignPolicyKey,
+  configuredSignTarget,
   getLogger,
   getSignerHints,
   isCompleteSessionMaterial,
+  resolverForSignPolicyKey,
   resolveDeviceGuid,
   resolveSsoClientSnapshot,
   ssoSigningMaterial,
+  unbindSignPolicyKey,
+  viewForPidSignPolicy,
   type GroupCallSignaling,
   type GroupCallTransport,
 } from '@weq/service';
-import { groupCall, invokeTrpc } from '@weqbot/protocol';
+import {
+  decode,
+  encode,
+  groupCall,
+  sendPacket,
+  type SignResolver,
+  type TrpcNative,
+  type TrpcSpec,
+} from '@weqbot/protocol';
 import { recordingsRootFor } from './call_recording_store';
 import { CallUdpTrace, type TracedDatagram } from './call_udp_trace';
 import { accountEventBus, getAppContext, requireAttachEnabled } from './context/app_context';
@@ -34,6 +48,26 @@ const groupCalls = accountRuntimeState(() => ({
   active: undefined as ActiveGroupCall | undefined,
 }));
 const logger = getLogger().child({ scope: 'group-call' });
+
+/**
+ * 群通话的协议调用统一入口：与 `invokeTrpc` 同样的编码/解码步骤，但显式传入
+ * 请求级 resolver。群通话的 `openSession` 句柄与 QQ PID 是两套正整数编号，
+ * 这里不把它们混进共享注册表的同一个 Map。
+ */
+async function invokeGroupCall<TParams, TResult>(
+  nt: TrpcNative,
+  target: number,
+  spec: TrpcSpec<TParams, TResult>,
+  params: TParams,
+  resolver: SignResolver,
+): Promise<TResult> {
+  const reqBytes = spec.encodeRequest
+    ? spec.encodeRequest(params)
+    : encode(spec.reqSchema, spec.serialize(params));
+  const respBytes = await sendPacket(nt, target, spec.cmd, reqBytes, undefined, resolver);
+  if (spec.decodeResponse) return spec.decodeResponse(respBytes);
+  return spec.deserialize(decode(spec.respSchema, respBytes));
+}
 
 export function hasGroupCall(): boolean {
   return groupCalls().active !== undefined;
@@ -72,6 +106,7 @@ export async function startGroupCall(input: {
   state.active = call;
   const nt = platform.native.ntHelper;
   let connection: number | undefined;
+  let groupPolicyKey: string | undefined;
   let trace: CallUdpTrace | null = null;
   const abort = new AbortController();
   let released = false;
@@ -89,6 +124,10 @@ export async function startGroupCall(input: {
           }
         }
       } finally {
+        if (groupPolicyKey) {
+          unbindSignPolicyKey(groupPolicyKey);
+          groupPolicyKey = undefined;
+        }
         await trace?.stop();
       }
     } catch (error) {
@@ -135,6 +174,9 @@ export async function startGroupCall(input: {
         session: sessionConfig,
       });
       connection = opened.sessionId;
+      // 群通话原生 sessionId 独立命名空间；同步绑定内置表，摘要后台补齐。
+      groupPolicyKey = `group:${connection}`;
+      bindSignPolicyKey(groupPolicyKey, client.wrapperPath);
       await nt.attachPushSink(connection, (error, frame) => {
         if (error || !frame) return;
         for (const listener of listeners.get(frame.command) ?? []) {
@@ -146,6 +188,8 @@ export async function startGroupCall(input: {
         }
       });
     } else {
+      // 回退到 pid 原生会话：普通账号链路也通过同一个 pid 键消费扫描表。
+      bindPidSignPolicy(pid, client.wrapperPath);
       await nt.setSsoSession(
         pid,
         sessionConfig,
@@ -154,21 +198,34 @@ export async function startGroupCall(input: {
         hints?.vmRva ?? null,
       );
     }
-    const transport = connection === undefined ? nt : { sendPacket: nt.sendPacketBySession! };
+    const transport: TrpcNative =
+      connection === undefined
+        ? (nt as unknown as TrpcNative)
+        : ({ sendPacket: nt.sendPacketBySession!.bind(nt) } as TrpcNative);
     const target = connection ?? pid;
+    const groupResolver = (): SignResolver => {
+      if (groupPolicyKey) {
+        return resolverForSignPolicyKey(groupPolicyKey, configuredSignTarget());
+      }
+      return (
+        viewForPidSignPolicy(pid) ?? resolverForSignPolicyKey(`pid:${pid}`, configuredSignTarget())
+      );
+    };
+    const invoke = <TParams, TResult>(
+      spec: TrpcSpec<TParams, TResult>,
+      params: TParams,
+    ): Promise<TResult> => invokeGroupCall(transport, target, spec, params, groupResolver());
     const signaling: GroupCallSignaling = {
       create: async (params) => ({
-        room: await invokeTrpc(transport, target, groupCall.CreateGroupRoom, params),
+        room: await invoke(groupCall.CreateGroupRoom, params),
       }),
-      multiTerminalSync: (params) =>
-        invokeTrpc(transport, target, groupCall.MultiTerminalSync, params),
+      multiTerminalSync: (params) => invoke(groupCall.MultiTerminalSync, params),
       invite: async (params) => {
-        const receipt = await invokeTrpc(transport, target, groupCall.InviteToGroupRoom, params);
+        const receipt = await invoke(groupCall.InviteToGroupRoom, params);
         return receipt.invited.filter((entry) => entry.accepted).map((entry) => entry.uid);
       },
-      query: (params) => invokeTrpc(transport, target, groupCall.QueryGroupRoom, params),
-      removeMember: (params) =>
-        invokeTrpc(transport, target, groupCall.RemoveGroupCallMember, params),
+      query: (params) => invoke(groupCall.QueryGroupRoom, params),
+      removeMember: (params) => invoke(groupCall.RemoveGroupCallMember, params),
       push:
         connection === undefined
           ? undefined
@@ -182,7 +239,17 @@ export async function startGroupCall(input: {
                 };
               },
               send: async (command, body) => {
-                await transport.sendPacket(target, command, Buffer.from(body), false);
+                // 收口到自动策略接口（不再绕过协议层手写 needSign=false）：
+                // MultiVideo.s2cack 未在内置/扫描表中登记，自动判定仍是不签名
+                // + mode3；若未来扫描表给出新证据也会随绑定立即生效。
+                await sendPacket(
+                  transport,
+                  target,
+                  command,
+                  Buffer.from(body),
+                  undefined,
+                  groupResolver(),
+                );
               },
             },
     };

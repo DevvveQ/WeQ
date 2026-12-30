@@ -16,12 +16,58 @@ export interface AnimatedPreviewOptions {
   effort?: number;
 }
 
+export interface BgraSlice {
+  width: number;
+  height: number;
+  data: Uint8Array;
+}
+
+export interface PngTile {
+  png: Uint8Array;
+  rows: number;
+}
+
 export type ImageRequest =
   | { operation: 'metadata'; input: Uint8Array | string; maxPixels: number }
   | { operation: 'flashCover'; input: Uint8Array; maxPixels: number }
   | { operation: 'preview'; input: Uint8Array; maxPixels: number; preserveAnimation: boolean }
   | ({ operation: 'animatedPreview'; input: Uint8Array } & AnimatedPreviewOptions)
-  | { operation: 'rgba'; input: Uint8Array; maxPixels: number; maxSide?: number };
+  | { operation: 'rgba'; input: Uint8Array; maxPixels: number; maxSide?: number }
+  | { operation: 'rgb'; input: Uint8Array | string; maxPixels: number }
+  | {
+      operation: 'resizeFormat';
+      input: Uint8Array;
+      maxPixels: number;
+      maxLongEdge: number;
+      format: 'png' | 'jpeg' | 'gif' | 'webp';
+      animated?: boolean;
+    }
+  | {
+      operation: 'videoCover';
+      input: Uint8Array;
+      maxPixels: number;
+      maxEdge: number;
+      quality?: number;
+    }
+  | {
+      operation: 'stitchBgraToPng';
+      slices: BgraSlice[];
+      maxPixels: number;
+      premultiplied?: boolean;
+    }
+  | {
+      operation: 'stitchPngTiles';
+      tiles: PngTile[];
+      width: number;
+      height: number;
+      maxPixels: number;
+    }
+  | {
+      operation: 'squareIconPng';
+      input: Uint8Array;
+      maxPixels: number;
+      maxSize: number;
+    };
 
 export interface ImageMetadata {
   width?: number;
@@ -31,6 +77,7 @@ export interface ImageMetadata {
   format?: string;
   delay?: number[];
   loop?: number;
+  orientation?: number;
 }
 
 export interface ImageRgba {
@@ -39,5 +86,11 @@ export interface ImageRgba {
   data: Uint8Array;
 }
 
-export type ImageResult = Buffer | ImageMetadata | ImageRgba;
+export interface ImageRgb {
+  width: number;
+  height: number;
+  data: Uint8Array;
+}
+
+export type ImageResult = Buffer | ImageMetadata | ImageRgba | ImageRgb;
 export type ImageReply = { id: number } & ({ result: ImageResult } | { error: string });

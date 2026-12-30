@@ -13,7 +13,10 @@ interface RuntimeIdentity {
 }
 
 interface ComponentDiagnostics {
-  ntHelper: { state: 'ready' | 'expired' | 'damaged'; build: NativeBuildInfo | null };
+  ntHelper: {
+    state: 'ready' | 'expired' | 'missing-runtime' | 'damaged';
+    build: NativeBuildInfo | null;
+  };
   qqVersion: string | null;
   qqProxy: {
     state: 'disabled' | 'unavailable' | 'listening' | 'connecting' | 'connected';
@@ -107,7 +110,12 @@ export function runtimeDiagnosticsMarkdown(): string {
       : ntHelper.build?.isDev
         ? '本地开发构建'
         : '构建时间未知';
-    const state = { ready: '已加载', expired: '已过期', damaged: '加载失败' }[ntHelper.state];
+    const state = {
+      ready: '已加载',
+      expired: '已过期',
+      'missing-runtime': '缺少系统运行库',
+      damaged: '加载失败',
+    }[ntHelper.state];
     lines.push(`- nt_helper：${state}（${buildLabel}）`);
   }
   if (qqVersion !== undefined) lines.push(`- QQ：${qqVersion ?? '未检测到版本'}`);

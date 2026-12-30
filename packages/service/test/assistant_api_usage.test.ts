@@ -58,7 +58,7 @@ it('省流量下助手完成手动提问，只用首条提问命名会话', asyn
   );
   vi.stubGlobal('fetch', fetch);
   try {
-    updateTransferPolicy('always', UNKNOWN_NETWORK);
+    updateTransferPolicy('always', UNKNOWN_NETWORK, { dataSaverPauseAi: true });
     const session = service.createSession();
     await expect(service.chat(session.id, '首条问题')).resolves.toMatchObject({ text: '合成回答' });
     expect(service.listSessions()[0]).toMatchObject({ title: '首条问题', titlePending: false });

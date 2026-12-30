@@ -46,6 +46,7 @@ it('转发引用用同一包内的唯一可信序号，时间偏移不阻止打�
   const source: ForwardRecordWire = {
     msgId: '1',
     msgSeq: '70',
+    clientSeq: '9',
     senderUid: 'u_original',
     sendTime: 1700000000,
     elements: [{ type: 'text', data: { textContent: '原文' } }],
@@ -58,13 +59,21 @@ it('转发引用用同一包内的唯一可信序号，时间偏移不阻止打�
     elements: [
       {
         type: 'reply',
-        data: { origMsgIndex: 70, origMsgTime: 1700000001, origSenderUid: 'u_original' },
+        data: {
+          origMsgIndex: 70,
+          origMsgSeq: 9,
+          origMsgTime: 1700000001,
+          origSenderUid: 'u_original',
+        },
       },
     ],
   };
-  const entries = forwardEntries({ id: 1, records: [source, tip, reply] }, false);
-  expect(entries[2]?.reply?.targetId).toBe(entries[0]?.id);
-  expect(entries[2]?.record.elements[0]?.data?.origElements).toEqual(source.elements);
+  const other = { ...source, msgId: '4', clientSeq: '10', elements: [{ type: 'pic' }] };
+  const entries = forwardEntries({ id: 1, records: [source, tip, other, reply] }, false);
+  expect(entries[3]?.reply?.targetId).toBe(entries[0]?.id);
+  expect(entries[3]?.record.elements[0]?.data?.origElements).toEqual(source.elements);
+  const mismatched = [{ ...source, msgSeq: '69' }, other, reply];
+  expect(forwardEntries({ id: 1, records: mismatched }, false)[2]?.reply?.targetId).toBeUndefined();
 });
 
 it('转发包允许原序号跳过和媒体插入，但不以同名替代发送者身份', () => {

@@ -10,13 +10,18 @@ import {
 } from '../src/common/data_saver';
 import { preferenceDefaults, validatePreferencePatch } from '../src/common/client_preferences';
 import { networkScope, scopedNetworkAllowed } from '../src/common/network_scope';
-import { updateTransferPolicy } from '../src/common/transfer_policy';
+import { automaticAiRestricted, updateTransferPolicy } from '../src/common/transfer_policy';
 import { ManagedDownload } from '../src/common/managed_download';
 
 afterEach(() => updateTransferPolicy('auto', networkCost(false, false, 'fixture-reset')));
 
-it('默认值兼容旧配置，计费触发默认关闭，行为偏好具有严格类型和整数阈值', () => {
-  expect(preferenceDefaults).toMatchObject({ dataSaverOnMetered: false });
+it('默认值兼容旧配置，计费触发与暂停自动联网 AI 默认关闭，预览原图默认开启且支持小数阈值', () => {
+  expect(preferenceDefaults).toMatchObject({
+    dataSaverOnMetered: false,
+    dataSaverPreviewOriginal: true,
+    dataSaverPreviewOriginalMaxMiB: 0.5,
+    dataSaverPauseAi: false,
+  });
   for (const dataSaverOnMetered of [true, false])
     expect(() => validatePreferencePatch({ dataSaverOnMetered })).not.toThrow();
   expect(() => validatePreferencePatch({ dataSaverOnMetered: 'false' })).toThrow();
@@ -28,13 +33,22 @@ it('默认值兼容旧配置，计费触发默认关闭，行为偏好具有严�
     expect(() => validatePreferencePatch({ dataSaverLargeMiB })).not.toThrow();
   for (const dataSaverLargeMiB of [0, -1, 1.5, Infinity, NaN, '10', 1048577])
     expect(() => validatePreferencePatch({ dataSaverLargeMiB })).toThrow();
-  for (const dataSaverPreviewOriginalMaxMiB of [0, 1, 10, 1048576])
+  for (const dataSaverPreviewOriginalMaxMiB of [0, 0.5, 1, 1.5, 10, 1048576])
     expect(() => validatePreferencePatch({ dataSaverPreviewOriginalMaxMiB })).not.toThrow();
-  for (const dataSaverPreviewOriginalMaxMiB of [-1, 1.5, Infinity, NaN, '1', 1048577])
+  for (const dataSaverPreviewOriginalMaxMiB of [-1, -0.5, Infinity, NaN, '1', 1048577])
     expect(() => validatePreferencePatch({ dataSaverPreviewOriginalMaxMiB })).toThrow();
   expect(() => validatePreferencePatch({ dataSaverPreviewOriginal: 'true' })).toThrow();
   expect(() => validatePreferencePatch({ dataSaverAvatars: 'false' })).toThrow();
   expect(() => validatePreferencePatch({ dataSaverImageLoading: 'auto' })).toThrow();
+});
+
+it('省流量模式默认不暂停自动联网 AI，仅显式开启后生效', () => {
+  updateTransferPolicy('always', UNKNOWN_NETWORK);
+  expect(automaticAiRestricted()).toBe(false);
+  updateTransferPolicy('always', UNKNOWN_NETWORK, { dataSaverPauseAi: true });
+  expect(automaticAiRestricted()).toBe(true);
+  updateTransferPolicy('never', UNKNOWN_NETWORK, { dataSaverPauseAi: true });
+  expect(automaticAiRestricted()).toBe(false);
 });
 
 it('省流量预览自动获取原图受常规开关与更严上限共同约束', () => {
@@ -53,8 +67,17 @@ it('省流量预览自动获取原图受常规开关与更严上限共同约束'
     }),
   ).toBe(false);
 
-  // 省流量默认关闭
-  expect(allowPreviewAutoOriginal(true, 1024, true, 5)).toBe(false);
+  // 省流量默认开启，上限 0.5 MiB；关闭后拦截
+  expect(effectivePreviewOriginalLimitMiB(true, true, 5)).toBe(0.5);
+  expect(allowPreviewAutoOriginal(true, 512 * 1024, true, 5)).toBe(true);
+  expect(allowPreviewAutoOriginal(true, 512 * 1024 + 1, true, 5)).toBe(false);
+  expect(allowPreviewAutoOriginal(true, undefined, true, 5)).toBe(false);
+  expect(
+    allowPreviewAutoOriginal(true, 1024, true, 5, {
+      dataSaverPreviewOriginal: false,
+      dataSaverPreviewOriginalMaxMiB: 0.5,
+    }),
+  ).toBe(false);
 
   // 省流量开启时取常规与省流量的更严上限
   expect(

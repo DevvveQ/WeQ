@@ -45,6 +45,12 @@ html[data-theme='dark'] .weq-account-item.is-selected {
   flex-direction: column;
   gap: 5px;
 }
+.weq-account-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
 .weq-account-info strong {
   color: var(--weq-fg-primary);
   font-size: 14px;
@@ -52,6 +58,16 @@ html[data-theme='dark'] .weq-account-item.is-selected {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.weq-account-open-tag {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1.5;
+  font-weight: 500;
+  color: var(--weq-accent-ink);
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
 }
 .weq-account-identity {
   display: flex;

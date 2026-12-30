@@ -489,12 +489,14 @@ function runsOf(rows: readonly DecodedObservation[]) {
 
 /** 保存原消息的轻量整数化锚点，拆分和合并只接触被改动的小块。 */
 export class SenderNameBlocks {
+  private readonly db: DatabaseSync;
   private readonly statements = new Map<string, StatementSync>();
   private readonly targetDict: BlockDict;
   private readonly scopeDict: BlockDict;
   private readonly nameDict: BlockDict;
 
-  constructor(private readonly db: DatabaseSync) {
+  constructor(db: DatabaseSync) {
+    this.db = db;
     this.targetDict = new BlockDict(db, 'sh_dict_target');
     this.scopeDict = new BlockDict(db, 'sh_dict_scope');
     this.nameDict = new BlockDict(db, 'sh_dict_name');

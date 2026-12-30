@@ -89,13 +89,13 @@ function GroupCardRoster({
             tempSourceGroupName: conversation.generated ? undefined : conversation.group.name,
           });
           return {
-            landscape:
-              shortcut?.landscape &&
+            openChat:
+              shortcut?.openChat &&
               (() => {
                 onClose();
-                shortcut.landscape?.();
+                shortcut.openChat?.();
               }),
-            portrait: shortcut?.portrait,
+            poke: shortcut?.poke,
           };
         }}
       />
@@ -320,13 +320,13 @@ function ScopedMemberList({
                     })
                   : undefined;
                 activateProfile(event, () => onOpenMember?.(member, anchor), {
-                  landscape:
-                    shortcut?.landscape &&
+                  openChat:
+                    shortcut?.openChat &&
                     (() => {
                       onClose();
-                      shortcut.landscape?.();
+                      shortcut.openChat?.();
                     }),
-                  portrait: shortcut?.portrait,
+                  poke: shortcut?.poke,
                 });
               }}
             >

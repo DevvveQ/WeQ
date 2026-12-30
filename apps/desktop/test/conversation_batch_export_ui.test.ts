@@ -115,11 +115,11 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function mount() {
+async function mount() {
   const host = document.createElement('div');
   const root = createRoot(host);
   const close = vi.fn();
-  act(() =>
+  await act(async () =>
     root.render(
       h(ConversationBatchExportPane, {
         initialSelection: conversationBatchSelection(targets),
@@ -132,7 +132,7 @@ function mount() {
 
 describe('混合批量导出界面', () => {
   it('一次确认保留全部来源的目标，并共用一次保存位置选择', async () => {
-    const f = mount();
+    const f = await mount();
     try {
       for (const target of targets) expect(f.host.textContent).toContain(target.name);
       await act(async () => f.host.querySelector<HTMLButtonElement>('button')!.click());
@@ -157,7 +157,7 @@ describe('混合批量导出界面', () => {
   it('不兼容格式的确认逐个列出对象，取消不选择位置也不创建任何任务', async () => {
     fixture.nextResult!.formats = ['html'];
     fixture.confirm.mockResolvedValue(false);
-    const f = mount();
+    const f = await mount();
     try {
       await act(async () => f.host.querySelector<HTMLButtonElement>('button')!.click());
       expect(fixture.confirm).toHaveBeenCalledWith(
@@ -176,7 +176,7 @@ describe('混合批量导出界面', () => {
 
   it('确认跳过不适用对象后保留待办，改用可用格式重试不会重复创建已成功任务', async () => {
     fixture.nextResult!.formats = ['html'];
-    const f = mount();
+    const f = await mount();
     try {
       await act(async () => f.host.querySelector<HTMLButtonElement>('button')!.click());
       expect(
@@ -203,7 +203,7 @@ describe('混合批量导出界面', () => {
       created: plan.targets.slice(1).map(({ target }) => ({ target, taskId: target.id })),
       failed: [{ target: plan.targets[0]!.target, reason: '合成启动失败' }],
     }));
-    const f = mount();
+    const f = await mount();
     try {
       await act(async () => f.host.querySelector<HTMLButtonElement>('button')!.click());
       expect(f.host.querySelector('[role="alert"]')?.textContent).toBe('合成启动失败');
@@ -222,7 +222,7 @@ describe('混合批量导出界面', () => {
 
   it('批量导出置灰时向内嵌灯箱与生成会话页脚透出清晰原因', async () => {
     fixture.binding = null;
-    const mixed = mount();
+    const mixed = await mount();
     try {
       const btn = mixed.host.querySelector<HTMLButtonElement>('button')!;
       expect(btn.disabled).toBe(true);
@@ -233,7 +233,7 @@ describe('混合批量导出界面', () => {
 
     fixture.binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'synthetic' };
     fixture.picking = true;
-    const pickingMixed = mount();
+    const pickingMixed = await mount();
     try {
       expect(fixture.lastDisabledReason).toBe('正在选择保存位置，请稍候');
     } finally {

@@ -12,6 +12,7 @@ import {
 import { useTabActive } from './RetainedTabs.shared';
 import { useRenderDocument } from '../lib/renderDocument';
 import { timelineViewport } from '../lib/timelineViewport';
+import { syncWindowedListScroll } from './WindowedList.shared';
 
 type OverlayScrollbarState = {
   top: number;
@@ -341,25 +342,61 @@ export function OverlayScrollbar({
 
     const startY = event.clientY;
     const startScrollTop = scrollTarget.scrollTop;
+    const startRatio = clamp(startScrollTop / maxScrollTop, 0, 1);
     const scaleY = parentScaleY(scrollbarRef.current);
     const trackHeight = Math.max(
       0,
       scrollTarget.getBoundingClientRect().height / scaleY - OVERLAY_SCROLLBAR_INSET * 2,
     );
     const maxThumbTravel = Math.max(1, trackHeight - state.thumbHeight);
+    let pendingClientY: number | null = null;
+    let dragFrame: number | null = null;
+
+    function applyDragScroll(allowFinish = true): void {
+      dragFrame = null;
+      if (pendingClientY === null) return;
+      const clientY = pendingClientY;
+      pendingClientY = null;
+      const currentMax = scrollTarget.scrollHeight - scrollTarget.clientHeight;
+      if (currentMax <= 1) {
+        if (allowFinish) finishDrag(false);
+        return;
+      }
+      const delta = (clientY - startY) / scaleY;
+      const nextRatio = clamp(startRatio + delta / maxThumbTravel, 0, 1);
+      const nextScrollTop = clamp(nextRatio * currentMax, 0, currentMax);
+      const previousScrollTop = scrollTarget.scrollTop;
+      if (previousScrollTop !== nextScrollTop) {
+        scrollTarget.scrollTop = nextScrollTop;
+        // 仅在写入后实际 scrollTop 发生变化时同帧同步虚拟列表：
+        // 避免 1x DPR 亚像素取整吞掉变化且不派发原生 scroll 事件时把 virtualizer.isScrolling 锁死为 true。
+        if (scrollTarget.scrollTop !== previousScrollTop) {
+          timelineViewport(scrollTarget)?.syncScrollOffset?.();
+          syncWindowedListScroll(scrollTarget);
+        }
+      }
+      updateScrollbar();
+    }
 
     function handlePointerMove(moveEvent: PointerEvent): void {
       if (moveEvent.pointerId !== pointerId) return;
-      const delta = (moveEvent.clientY - startY) / scaleY;
-      scrollTarget.scrollTop = clamp(
-        startScrollTop + (delta / maxThumbTravel) * maxScrollTop,
-        0,
-        maxScrollTop,
-      );
-      scheduleUpdate();
+      pendingClientY = moveEvent.clientY;
+      // 合并高回报率鼠标在单帧内的多次 pointermove，每帧最多写一次 scrollTop 并同步渲染一次虚拟行。
+      if (dragFrame === null) {
+        dragFrame = view.requestAnimationFrame(() => applyDragScroll(true));
+      }
     }
 
     function finishDrag(schedule = true): void {
+      if (dragFrame !== null) {
+        view.cancelAnimationFrame(dragFrame);
+        dragFrame = null;
+      }
+      if (schedule && pendingClientY !== null) {
+        applyDragScroll(false);
+      } else {
+        pendingClientY = null;
+      }
       draggingRef.current = false;
       targetHoverRef.current = matchesHover(scrollTarget);
       scrollbarHoverRef.current = matchesHover(scrollbarRef.current);

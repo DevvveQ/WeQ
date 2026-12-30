@@ -3,19 +3,23 @@ import { flushSync } from 'react-dom';
 import {
   attachMobileHistory,
   isMobileNavigation,
-  mobileBack,
   mobileBackEntry,
   mobileBackTarget,
+  mobileBackWithPending,
 } from '../hooks/useMobileNavigation';
 import { getSingleColumnLayoutSnapshot, subscribeResponsiveLayout } from '../lib/responsiveLayout';
-import { shouldCompleteMobileSwipe, type MobileNavigationChange } from '../lib/mobileNavigation';
+import {
+  MOBILE_EDGE_SWIPE_INSET,
+  shouldCompleteMobileSwipe,
+  type MobileNavigationChange,
+} from '../lib/mobileNavigation';
 import { containingSurface, topSurface } from '../lib/surfaceEscape';
 import { setMobileNavigationBusy } from '../lib/mobilePageLoading';
 import { createMobileRootTransition, mobileRootTab } from '../lib/mobileRootTransition';
-import { createMobileBackPreview } from '../lib/mobileBackPreview';
 import { WORKSPACE_FALLBACK_SURFACE } from '../lib/mobileBackSurface';
 import '../styles/mobile-navigation.css';
 import { observeRemoteWindowLayout } from '../lib/remoteWindowLayout';
+import { isVisualViewportPinchZoomed } from '../lib/visibleViewport';
 import '../styles/remote-window-layout.css';
 
 export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement | null> }) {
@@ -47,11 +51,12 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
     let pendingSwipeMove = false;
     let pendingNavigate = false;
     let navigationToken = 0;
+    let swipeToken = 0;
     let animation: Animation | undefined;
     let animationCleanup: (() => void) | undefined;
     let completing = false;
+    let awaitingGuard = false;
     let backCommitted = false;
-    let removeBackPreview: (() => void) | undefined;
     const cancelSwipeMove = () => {
       if (swipeFrame) {
         cancelAnimationFrame(swipeFrame);
@@ -114,14 +119,14 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       swipe = undefined;
     };
     const clearSwipe = () => {
+      swipeToken += 1;
       stopTracking();
       cancelSwipeMove();
-      removeBackPreview?.();
-      removeBackPreview = undefined;
       if (swipe?.kind === 'back' && swipe.layout) {
         Object.assign(swipe.target.style, swipe.layout.style);
       }
       swipe = undefined;
+      awaitingGuard = false;
       backCommitted = false;
       delete element.dataset.mobileSwiping;
       delete element.dataset.mobileAnimating;
@@ -262,11 +267,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
             return;
           }
           if (direction === 'back') {
-            animate(
-              target,
-              [{ transform: 'translate3d(-16px, 0, 0)' }, { transform: 'translate3d(0, 0, 0)' }],
-              160,
-            );
+            animate(target, [{ opacity: 0.94 }, { opacity: 1 }], 120);
             return;
           }
           animate(target, [{ opacity: 0.96 }, { opacity: 1 }], 100);
@@ -312,7 +313,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       const touch = event.touches[0]!;
       const origin = event.target instanceof Element ? event.target : null;
       if (!origin) return;
-      const edge = touch.clientX <= 24;
+      const edge = touch.clientX <= MOBILE_EDGE_SWIPE_INSET;
       if (!edge && element.hasAttribute('data-mobile-detail')) return;
       if (
         document.getSelection()?.isCollapsed === false ||
@@ -431,7 +432,6 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
           },
         };
         if (swipe.kind === 'back') {
-          removeBackPreview = createMobileBackPreview(target);
           target.style.willChange = prefersReducedMotion ? 'opacity' : 'transform';
         }
         setMobileNavigationBusy(true);
@@ -493,41 +493,94 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
         void completeRootTransition(current.distance, accepted, next);
         return;
       }
-      const endDistance = accepted ? sign * width : 0;
-      const frames = reduceMotion
-        ? [{ opacity: current.target.style.opacity || 1 }, { opacity: accepted ? 0.6 : 1 }]
-        : [
-            { transform: `translateX(${current.distance}px)` },
-            { transform: `translateX(${endDistance}px)` },
-          ];
-      completing = true;
-      element.dataset.mobileAnimating = 'true';
-      if (reduceMotion) current.target.style.opacity = accepted ? '0.6' : '1';
-      else current.target.style.transform = `translateX(${endDistance}px)`;
-      animate(
-        current.target,
-        frames,
-        200,
-        () => {
-          backCommitted = accepted;
-          try {
-            if (accepted) {
-              // 同步刷出退出后的 DOM 状态，再还原拖动节点，无需等待多余的 2-rAF 且不闪回。
-              flushSync(() => {
-                mobileBack(current.entryId);
-              });
+      const runBackSlide = (shouldCommit: boolean, guardApproved = false) => {
+        const endDistance = shouldCommit ? sign * width : 0;
+        const frames = reduceMotion
+          ? [{ opacity: current.target.style.opacity || 1 }, { opacity: shouldCommit ? 0.6 : 1 }]
+          : [
+              { transform: `translateX(${current.distance}px)` },
+              { transform: `translateX(${endDistance}px)` },
+            ];
+        awaitingGuard = false;
+        completing = true;
+        element.dataset.mobileAnimating = 'true';
+        if (reduceMotion) current.target.style.opacity = shouldCommit ? '0.6' : '1';
+        else current.target.style.transform = `translateX(${endDistance}px)`;
+        const token = swipeToken;
+        animate(
+          current.target,
+          frames,
+          200,
+          () => {
+            if (token !== swipeToken) return;
+            backCommitted = shouldCommit;
+            let pending: Promise<void> | undefined;
+            try {
+              if (shouldCommit) {
+                // 同步刷出退出后的 DOM 状态，再还原拖动节点，无需等待多余的 2-rAF 且不闪回。
+                flushSync(() => {
+                  pending = mobileBackWithPending(
+                    current.entryId,
+                    guardApproved ? { swipeApproved: true } : undefined,
+                  ).pending;
+                });
+              }
+            } catch (error) {
+              completing = false;
+              clearSwipe();
+              throw error;
             }
-          } finally {
+            if (pending) {
+              // 异步保存收尾期间保持滑出完成态，避免提前重置 transform 造成瞬移弹回。
+              const finishPending = () => {
+                if (token !== swipeToken) return;
+                completing = false;
+                clearSwipe();
+              };
+              void pending.then(finishPending, finishPending);
+            } else {
+              completing = false;
+              clearSwipe();
+            }
+          },
+          undefined,
+          () => {
+            if (token !== swipeToken) return;
             completing = false;
             clearSwipe();
-          }
-        },
-        undefined,
-        () => {
-          completing = false;
-          clearSwipe();
-        },
-      );
+          },
+        );
+      };
+
+      const entry = accepted ? mobileBackEntry() : undefined;
+      if (accepted && entry && entry.id === current.entryId && entry.beforeSwipeBack) {
+        completing = true;
+        awaitingGuard = true;
+        const token = swipeToken;
+        let decision: boolean | Promise<boolean>;
+        try {
+          decision = entry.beforeSwipeBack();
+        } catch {
+          decision = false;
+        }
+        if (typeof decision === 'boolean') {
+          runBackSlide(decision, decision);
+        } else {
+          void decision.then(
+            (allow) => {
+              if (token !== swipeToken) return;
+              const approved = Boolean(allow);
+              runBackSlide(approved, approved);
+            },
+            () => {
+              if (token !== swipeToken) return;
+              runBackSlide(false, false);
+            },
+          );
+        }
+        return;
+      }
+      runBackSlide(accepted);
     };
     function end(event: TouchEvent) {
       if (!swipe || completing) return;
@@ -545,15 +598,12 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       const mobileNow = isMobileNavigation();
       const widthChanged = window.innerWidth !== lastWindowWidth;
       lastWindowWidth = window.innerWidth;
-      // 仅软键盘收起/地址栏伸缩引起的高度变化不中断正在播放的非手势页面滑入转场。
+      // 仅软键盘收起/地址栏伸缩引起的高度变化不中断正在播放的非手势页面滑入转场或等待确认的返回守卫。
       const keepPageTransition =
         !forceAbortTransition &&
         mobileNow &&
         !widthChanged &&
-        !completing &&
-        !rootTransition &&
-        !swipe &&
-        !swipeFrame;
+        (awaitingGuard || (!completing && !rootTransition && !swipe && !swipeFrame));
       if (
         !keepPageTransition &&
         (completing ||
@@ -565,6 +615,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
           animation)
       ) {
         completing = false;
+        awaitingGuard = false;
         pendingNavigate = false;
         navigationToken += 1;
         cancelAnimationFrame(frame);
@@ -580,18 +631,21 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
         detach = undefined;
       }
     };
-    const resize = () => resetRuntime(false);
-    const interruptAll = () => resetRuntime(true);
-    const visibility = () => {
-      if (document.hidden) interruptAll();
-    };
     const viewport = window.visualViewport;
     const syncZoom = () => {
-      const zoomed = Math.abs((viewport?.scale ?? 1) - 1) > 0.01;
+      const zoomed = isVisualViewportPinchZoomed(window);
       if (element.hasAttribute('data-mobile-navigation-zoomed') === zoomed) return;
       element.toggleAttribute('data-mobile-navigation-zoomed', zoomed);
       document.documentElement.toggleAttribute('data-mobile-navigation-zoomed', zoomed);
       if (zoomed) finish(true);
+    };
+    const resize = () => {
+      syncZoom();
+      resetRuntime(false);
+    };
+    const interruptAll = () => resetRuntime(true);
+    const visibility = () => {
+      if (document.hidden) interruptAll();
     };
     interruptAll();
     syncZoom();

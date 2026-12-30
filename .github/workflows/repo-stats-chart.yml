@@ -1,12 +1,17 @@
 name: Repo stats chart
 
-# 定时（每 6 小时）与发版时重算 WeQ 代码量与 GitHub Stars 趋势图，
+# 在 dev 推送、新增 Star、发版与每小时兜底定时时重算 WeQ 代码量与 GitHub Stars 趋势图，
 # 生成亮/暗双版纯矢量 SVG，以单提交 orphan 分支推送至 `stats`，供 README.md 静态引用。
 # 不改动 `dev` / `main` 提交历史，也不触发 ci.yml。
 on:
+  push:
+    branches:
+      - dev
+  watch:
+    types: [started]
   schedule:
-    # 避开整点，减少 GitHub cron 排队延迟（每 6 小时一次）
-    - cron: '17 */6 * * *'
+    # 避开整点，减少 GitHub cron 排队延迟（每小时兜底一次，覆盖取消 Star 等事件）
+    - cron: '17 * * * *'
   release:
     types: [published]
   workflow_dispatch:

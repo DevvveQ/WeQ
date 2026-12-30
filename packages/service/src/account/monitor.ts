@@ -34,9 +34,15 @@ import type { AccountConfig, AccountConfigService, ClientKey, DownloadRkey } fro
 import { rkeyExpiryMs } from './user_config';
 import { createDirectAttachHook, type AttachHook } from '../bootstrap/attach';
 import { registerSsoSessionInTurn, resolveSsoClientSnapshot } from './sso_session';
+import {
+  bindPidSignPolicy,
+  getSignPolicyRegistry,
+  unbindPidSignPolicy,
+  viewForPidSignPolicy,
+} from '../bootstrap/sign_policy_runtime';
 import { queueSsoWork, ssoWorkState, type SsoWorkState } from './sso_lifecycle';
 import { fetchHomeDress, HOME_DRESS_TTL_MS, type HomeDressSnapshot } from './home_dress';
-import { clearOptionalReadCooldown } from './optional_online_read';
+import { clearOptionalReadSession } from './optional_online_read';
 import type { WebQueryService } from './web';
 import type { WebCredentialProvider } from './web/credential';
 import { fetchDownloadRkeys } from './online_ticket';
@@ -615,7 +621,7 @@ export class AccountMonitorService {
     this.lastPersistedPacketSequence = null;
     this.rkeyCircuitSkipUntil = null;
     this.ssoRegistrations.clear();
-    clearOptionalReadCooldown(this.uin);
+    clearOptionalReadSession(this.uin);
     this.logger.info('stopped account monitor', { event: 'monitor-stop' });
   }
 
@@ -656,7 +662,7 @@ export class AccountMonitorService {
     }
 
     this.attachedPid = pid;
-    clearOptionalReadCooldown(this.uin);
+    clearOptionalReadSession(this.uin);
     this.harvestRetry = null;
     this.rkeyCircuitSkipUntil = null;
     this.credentialIssueState = null;
@@ -746,7 +752,7 @@ export class AccountMonitorService {
       this.attachHook.reset(attached);
       this.platform.forgetQqRuntimeWrapper?.(attached);
       this.forgetSsoSession(attached);
-      clearOptionalReadCooldown(this.uin);
+      clearOptionalReadSession(this.uin);
       this.logger.info('account online probe no longer confirms QQ; marking offline', {
         event: 'account-offline',
         pid: attached,
@@ -782,7 +788,7 @@ export class AccountMonitorService {
       this.attachHook.reset(attached);
       this.platform.forgetQqRuntimeWrapper?.(attached);
       this.forgetSsoSession(attached);
-      clearOptionalReadCooldown(this.uin);
+      clearOptionalReadSession(this.uin);
       this.attachedPid = pid;
       this.harvestRetry = null;
       this.rkeyCircuitSkipUntil = null;
@@ -1062,8 +1068,12 @@ export class AccountMonitorService {
       this.ssoRegistrations.get(pid) === fingerprint &&
       this.ssoState(pid).owner === this.ssoOwners.get(pid) &&
       (await this.nt.hasSsoSession(pid))
-    )
+    ) {
+      if (getSignPolicyRegistry() && !viewForPidSignPolicy(pid)) {
+        bindPidSignPolicy(pid, client.wrapperPath);
+      }
       return false;
+    }
     this.assertCurrent(generation, pid);
     const registered = await registerSsoSessionInTurn(
       this.nt,
@@ -1094,9 +1104,14 @@ export class AccountMonitorService {
       const state = this.ssoState(pid);
       // A closing monitor must not clear a replacement monitor's registration.
       if (state.owner !== undefined && state.owner !== owner) return;
-      await this.nt.clearSsoSession(pid);
-      state.signingMode = undefined;
-      if (state.owner === owner) state.owner = undefined;
+      try {
+        await this.nt.clearSsoSession(pid);
+      } finally {
+        // 释放绑定：PID 复用/重新登记时会重新同步绑到内置策略再补齐摘要。
+        unbindPidSignPolicy(pid);
+        state.signingMode = undefined;
+        if (state.owner === owner) state.owner = undefined;
+      }
     }).catch((error) => {
       this.logger.warn('failed to clear the native sso session (non-fatal)', {
         event: 'clear-sso-session-failed',

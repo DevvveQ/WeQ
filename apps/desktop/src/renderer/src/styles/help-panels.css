@@ -428,6 +428,11 @@
   border-radius: 5px;
 }
 
+.weq-help-bug-action-ico.is-agent {
+  background: color-mix(in srgb, var(--weq-accent-effective) 16%, transparent);
+  color: var(--weq-accent-effective);
+}
+
 .weq-help-bug-action-ico.is-gh {
   background: #24292e;
   color: #ffffff;

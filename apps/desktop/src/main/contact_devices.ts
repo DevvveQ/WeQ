@@ -1,5 +1,6 @@
 import type { QqClientBuildCatalog } from '@weq/codec/qq-client-builds';
 import {
+  isNonClientDeviceFromAppId,
   resolveDeviceSourcePresentation,
   type DeviceSourceForm,
   type DeviceSourceIconKind,
@@ -7,7 +8,11 @@ import {
   type MessageDeviceSourceWire,
   type OfflineClientClusterKind,
 } from '../shared/message_device_source';
-import type { MessageDeviceSourceStore } from './message_device_sources';
+import {
+  matchesDeviceSourceIdentity,
+  type MessageDeviceSourceStore,
+  type StoredDeviceSourceEntry,
+} from './message_device_sources';
 
 import {
   alternatingVersions,
@@ -26,8 +31,7 @@ export function privateSequenceSample(
 ) {
   if (
     source?.sentFromWeq ||
-    source?.fromAppId === 3091 ||
-    source?.fromAppId === 1016 ||
+    isNonClientDeviceFromAppId(source?.fromAppId) ||
     source?.liveCluster === 'bot' ||
     row.cluster === 'bot' ||
     (source?.liveCluster && row.cluster && source.liveCluster !== row.cluster)
@@ -58,9 +62,27 @@ export function sequenceEvidence(rows: readonly Sample[]) {
   }));
 }
 
-export function contactDevices(
+export type ContactDevicesSourceStore = {
+  recentGroupSources(
+    uid: string,
+  ):
+    | Awaited<ReturnType<MessageDeviceSourceStore['recentGroupSources']>>
+    | Promise<Awaited<ReturnType<MessageDeviceSourceStore['recentGroupSources']>>>;
+  lookupBatch(
+    kind: 'group' | 'c2c',
+    conv: string,
+    seqs: readonly string[],
+  ): Map<string, MessageDeviceSourceWire> | Promise<Map<string, MessageDeviceSourceWire>>;
+  lookupBatchEntries?: (
+    kind: 'group' | 'c2c',
+    conv: string,
+    seqs: readonly string[],
+  ) => Map<string, StoredDeviceSourceEntry> | Promise<Map<string, StoredDeviceSourceEntry>>;
+};
+
+export async function contactDevices(
   samples: { privateRows: (Sample & { seq: string })[]; groupRows: (Sample & { seq: string })[] },
-  store: Pick<MessageDeviceSourceStore, 'recentGroupSources' | 'lookupBatch'>,
+  store: ContactDevicesSourceStore,
   uid: string,
   groupCode: string | undefined,
   catalog: QqClientBuildCatalog,
@@ -80,7 +102,7 @@ export function contactDevices(
     }
   >();
   const versions = new Map<string, { time: number; label: string }[]>();
-  const group = store.recentGroupSources(uid);
+  const group = await store.recentGroupSources(uid);
   const inGroup = new Map(
     group.filter((item) => item.conv === groupCode).map((item) => [item.seq, item]),
   );
@@ -98,20 +120,39 @@ export function contactDevices(
       resolved.set(key, resolveDeviceSourcePresentation(source, catalog, overrides, cluster));
     return resolved.get(key) ?? null;
   }
-  function addLocal(rows: typeof samples.privateRows, kind: 'group' | 'c2c', conv: string) {
-    const live = store.lookupBatch(
-      kind,
-      conv,
-      rows.filter((row) => kind === 'c2c' || !inGroup.has(row.seq)).map((row) => row.seq),
-    );
+  async function addLocal(rows: typeof samples.privateRows, kind: 'group' | 'c2c', conv: string) {
+    const seqs = rows
+      .filter((row) => kind === 'c2c' || !inGroup.has(row.seq))
+      .map((row) => row.seq);
+    const liveEntries: Map<string, StoredDeviceSourceEntry> =
+      typeof store.lookupBatchEntries === 'function'
+        ? await store.lookupBatchEntries(kind, conv, seqs)
+        : new Map(
+            Array.from(await store.lookupBatch(kind, conv, seqs), ([seq, source]) => [
+              seq,
+              { source, ...(source.sentFromWeq ? { isSelf: true } : {}) },
+            ]),
+          );
     for (const row of rows) {
       const current = kind === 'group' ? inGroup.get(row.seq) : undefined;
-      const source = current?.source ?? live.get(row.seq);
+      let source: MessageDeviceSourceWire | undefined = current?.source;
+      if (!source) {
+        const entry = liveEntries.get(row.seq);
+        if (
+          entry &&
+          matchesDeviceSourceIdentity(kind, entry, {
+            clientSeq: kind === 'c2c' && row.clientSeq > 0 ? row.clientSeq : undefined,
+            sendType: 0,
+            isSelf: false,
+          })
+        ) {
+          source = entry.source;
+        }
+      }
       if (current) inGroup.delete(row.seq);
       if (
         source?.sentFromWeq ||
-        source?.fromAppId === 3091 ||
-        source?.fromAppId === 1016 ||
+        isNonClientDeviceFromAppId(source?.fromAppId) ||
         source?.liveCluster === 'bot' ||
         row.cluster === 'bot'
       )
@@ -123,13 +164,13 @@ export function contactDevices(
       events.push({ ...row, source });
     }
   }
-  addLocal(samples.privateRows, 'c2c', uid);
+  await addLocal(samples.privateRows, 'c2c', uid);
   privateSamples.forEach((sample, i) => {
     if (sample.source?.fromInstId) return;
     const cluster = neighborPlatform(privateSamples, i)?.platform;
     if (cluster) events.push({ time: sample.time, cluster, supplemented: true });
   });
-  if (groupCode) addLocal(samples.groupRows, 'group', groupCode);
+  if (groupCode) await addLocal(samples.groupRows, 'group', groupCode);
   events.push(...inGroup.values());
   for (const { time, source, cluster, supplemented } of events.sort((a, b) => a.time - b.time)) {
     if (!(time > 0) || source?.sentFromWeq || cluster === 'bot' || source?.liveCluster === 'bot')

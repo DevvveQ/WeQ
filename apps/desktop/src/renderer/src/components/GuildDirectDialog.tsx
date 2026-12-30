@@ -1,6 +1,6 @@
 /** 频道目录适配；完整聊天页唯一实现为 ChatPane。 */
 import { formatConversationTime as formatChannelTime } from '@weq/time';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, CheckSquare, Download, X } from 'lucide-react';
 import { client } from '../trpc/client';
 import type { DirectConversation, User } from '../im-template/template/types';
@@ -13,6 +13,8 @@ import { usePageDataCache, usePageState } from './PageSnapshots.shared';
 import { pageValue } from '../lib/pageSnapshots';
 import { useContentMultiSelect, useRequestContentExport } from '../state/contentSelection.shared';
 import { useMultiSelection } from '../hooks/useMultiSelection';
+import { useMobileBack } from '../hooks/useMobileNavigation';
+import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import { TimeLabel } from './TimeLabel';
 import { unixDate } from '@weq/time';
 import '../styles/channel.css';
@@ -59,6 +61,14 @@ export function GuildDirectDialog({
   const [loading, setLoading] = useState(false);
   const selectedId = searchTarget?.nodeId || nodeId;
   const selected = sessions.find((row) => row.nodeId === selectedId);
+  const singleColumn = useMobileWebLayout();
+  const detailRef = useRef<HTMLDivElement>(null);
+  useMobileBack(
+    open && active && !chatOnly && Boolean(selected),
+    () => setNodeId(null),
+    30,
+    () => detailRef.current,
+  );
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
@@ -149,7 +159,11 @@ export function GuildDirectDialog({
       ) : null}
       <div className="weq-guild-direct-body">
         {!chatOnly ? (
-          <aside className="weq-guild-direct-side">
+          <aside
+            className="weq-guild-direct-side"
+            inert={singleColumn && selected ? true : undefined}
+            aria-hidden={singleColumn && selected ? true : undefined}
+          >
             <div className="weq-guild-direct-side-title">
               <span>会话列表</span>
               <button
@@ -238,34 +252,69 @@ export function GuildDirectDialog({
             </div>
           </aside>
         ) : null}
-        {conversation && selected ? (
-          <ReadonlyConversationPane
-            key={selected.nodeId}
-            target={target}
-            conversation={conversation}
-            user={selfUser}
-            renderers={renderers}
-            anchorId={searchTarget?.msgId || undefined}
-            anchorSeq={searchTarget?.msgSeq}
-            anchorRevision={searchTarget?.revision}
-            onBack={chatOnly ? onClose : () => setNodeId(null)}
-            sourceDetails={[
-              { label: '频道', value: selected.guildName },
-              { label: '频道用户 ID', value: selected.peerTinyId },
-              { label: '会话 ID', value: selected.nodeId },
-            ]}
-          />
-        ) : loading && (nodeId || searchTarget) ? (
-          <PanelLoading>正在读取频道私聊…</PanelLoading>
+        {chatOnly ? (
+          conversation && selected ? (
+            <ReadonlyConversationPane
+              key={selected.nodeId}
+              target={target}
+              conversation={conversation}
+              user={selfUser}
+              renderers={renderers}
+              anchorId={searchTarget?.msgId || undefined}
+              anchorSeq={searchTarget?.msgSeq}
+              anchorRevision={searchTarget?.revision}
+              onBack={onClose}
+              sourceDetails={[
+                { label: '频道', value: selected.guildName },
+                { label: '频道用户 ID', value: selected.peerTinyId },
+                { label: '会话 ID', value: selected.nodeId },
+              ]}
+            />
+          ) : loading && (nodeId || searchTarget) ? (
+            <PanelLoading>正在读取频道私聊…</PanelLoading>
+          ) : (
+            <div
+              className="weq-guild-direct-empty"
+              role={error || (searchTarget && !loading) ? 'alert' : 'status'}
+            >
+              {error ||
+                (searchTarget && !loading
+                  ? '搜索命中的会话已删除或本地不可用'
+                  : '选择会话查看频道私聊')}
+            </div>
+          )
         ) : (
-          <div
-            className="weq-guild-direct-empty"
-            role={error || (searchTarget && !loading) ? 'alert' : 'status'}
-          >
-            {error ||
-              (searchTarget && !loading
-                ? '搜索命中的会话已删除或本地不可用'
-                : '选择会话查看频道私聊')}
+          <div ref={detailRef} className="weq-guild-direct-detail">
+            {conversation && selected ? (
+              <ReadonlyConversationPane
+                key={selected.nodeId}
+                target={target}
+                conversation={conversation}
+                user={selfUser}
+                renderers={renderers}
+                anchorId={searchTarget?.msgId || undefined}
+                anchorSeq={searchTarget?.msgSeq}
+                anchorRevision={searchTarget?.revision}
+                onBack={() => setNodeId(null)}
+                sourceDetails={[
+                  { label: '频道', value: selected.guildName },
+                  { label: '频道用户 ID', value: selected.peerTinyId },
+                  { label: '会话 ID', value: selected.nodeId },
+                ]}
+              />
+            ) : loading && (nodeId || searchTarget) ? (
+              <PanelLoading>正在读取频道私聊…</PanelLoading>
+            ) : (
+              <div
+                className="weq-guild-direct-empty"
+                role={error || (searchTarget && !loading) ? 'alert' : 'status'}
+              >
+                {error ||
+                  (searchTarget && !loading
+                    ? '搜索命中的会话已删除或本地不可用'
+                    : '选择会话查看频道私聊')}
+              </div>
+            )}
           </div>
         )}
       </div>

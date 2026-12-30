@@ -276,7 +276,8 @@ details[open] > .weq-disclosure-summary > .weq-disclosure-chevron {
 }
 
 /* 整个表单共用输入框形态与状态配色，各处仍控制自己的尺寸。 */
-html:root[data-theme][data-component-style] body
+html:root[data-theme][data-component-style]
+  body
   :is(
     input,
     select,
@@ -364,7 +365,8 @@ html:root[data-theme][data-component-style] body
 }
 
 /* 只淡化明确的空态；空字符串也可以是「自动」「全部」等有效选项。 */
-html:root[data-theme][data-component-style] body
+html:root[data-theme][data-component-style]
+  body
   .weq-select-trigger:enabled[data-placeholder]
   .weq-select-value {
   color: var(--weq-field-placeholder);
@@ -372,7 +374,8 @@ html:root[data-theme][data-component-style] body
 }
 
 /* 组合输入框由外层承载底色和焦点；按钮和图标不算输入字段。 */
-html:root[data-theme][data-component-style] body
+html:root[data-theme][data-component-style]
+  body
   :is(
     .search-box,
     .weq-channel-search,
@@ -498,7 +501,8 @@ html:root[data-theme][data-component-style] body
 }
 
 /* 内层字段重置不依赖外层 :has()，避免旧版 WebView（如 108）遗漏匹配而出现内外双框。 */
-html:root[data-theme][data-component-style] body
+html:root[data-theme][data-component-style]
+  body
   :is(
     .search-box,
     .weq-channel-search,

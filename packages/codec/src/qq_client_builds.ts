@@ -1,4 +1,5 @@
 import { FILE_MIRRORS } from '@weq/network/mirrors';
+import { systemDeviceFromAppIdKind } from './client_cluster';
 import bundled from './qq_client_builds.json';
 import {
   compactQqClientVersions,
@@ -774,6 +775,9 @@ export function classifyQqMessageSource(
   const client = lookupQqClientBuild(fromInstId, catalog);
   if (fromAppId === 3091) return { kind: 'bot' as const, client: null };
   if (fromAppId === 1016) return { kind: 'official-account' as const, client: null };
+  if (systemDeviceFromAppIdKind(fromAppId) !== null) {
+    return { kind: 'unknown' as const, client: null };
+  }
   const inferred =
     options.allowInference && !client ? inferQqClientBuild(fromInstId, catalog) : null;
   if (fromAppId === 1001 || fromAppId === 1 || client || inferred) {

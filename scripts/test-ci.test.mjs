@@ -260,12 +260,13 @@ test('分片稳定、与输入顺序和 checkout 路径无关，新文件及失�
     config: { root: '/project' },
     cache: {
       getFileTestResults: () => undefined,
+      getTestSpecificationResult: () => undefined,
       getFileStats: (key) => ({ size: key.includes('large') ? 20 : 10 }),
     },
   };
   const localFiles = ['small', 'large'].map((name) => ({
     moduleId: `/project/${name}`,
-    project: { name: '' },
+    project: { name: '', config: { sequence: {} } },
   }));
   assert.deepEqual(
     await new BalancedSequencer(ctx).sort(localFiles),
@@ -321,8 +322,18 @@ test('耗时权重包含模块收集、环境、准备和执行，不将并行�
         collectDuration: Number.NaN,
         result: { duration: -1 },
       },
+      {
+        moduleId: '/project/test/c.test.ts',
+        diagnostic: () => ({
+          prepareDuration: 11,
+          environmentSetupDuration: 22,
+          collectDuration: 33,
+          setupDuration: 4,
+          duration: 8,
+        }),
+      },
     ]),
-    { 'test/a.test.ts': 72, 'test/b.test.ts': 1 },
+    { 'test/a.test.ts': 72, 'test/b.test.ts': 1, 'test/c.test.ts': 78 },
   );
 });
 
@@ -383,11 +394,22 @@ test('大包分片连续无缺口，其他包和 Web 仍完整运行，全部结
   ]) {
     assert.match(releaseWorkflow.jobs[jobName]['runs-on'], /github\.run_attempt/, jobName);
     assert.match(releaseWorkflow.jobs[jobName]['runs-on'], altRe, jobName);
+    assert.ok(
+      releaseWorkflow.jobs[jobName].steps.some((step) =>
+        step.run?.includes('pnpm --filter @weq/web pack:release'),
+      ),
+      `${jobName} 应复用同架构 macOS runner 产出独立 Web 包`,
+    );
   }
   for (const jobName of ['web', 'candidate-web']) {
-    assert.match(releaseWorkflow.jobs[jobName]['runs-on'], /github\.run_attempt/, jobName);
-    assert.match(releaseWorkflow.jobs[jobName]['runs-on'], /macos-26-intel/, jobName);
-    assert.match(releaseWorkflow.jobs[jobName]['runs-on'], /macos-26/, jobName);
+    const runners = releaseWorkflow.jobs[jobName].strategy.matrix.include.map(
+      (item) => item['runs-on'],
+    );
+    assert.ok(
+      runners.every((runner) => !String(runner).includes('macos')),
+      `${jobName} 不应再单独申请 macOS runner`,
+    );
+    assert.equal(releaseWorkflow.jobs[jobName]['runs-on'], `\${{ matrix.runs-on }}`, jobName);
   }
   assert.deepEqual(scripts['test:dev-bootstrap'].trim().split(/\s+/), [
     'node',

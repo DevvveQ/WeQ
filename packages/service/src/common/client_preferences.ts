@@ -39,6 +39,8 @@ export const INPUT_STATUS_DISPLAY_MODES = ['off', 'unsent', 'all'] as const;
 export type InputStatusDisplayMode = (typeof INPUT_STATUS_DISPLAY_MODES)[number];
 export const MULTI_IMAGE_LAYOUTS = ['grid', 'sequence'] as const;
 export type MultiImageLayout = (typeof MULTI_IMAGE_LAYOUTS)[number];
+export const VOICE_TRANSCRIBE_BUTTON_MODES = ['off', 'hover', 'always'] as const;
+export type VoiceTranscribeButtonMode = (typeof VOICE_TRANSCRIBE_BUTTON_MODES)[number];
 export const MESSAGE_META_DISPLAY_MODES = ['off', 'hover', 'always'] as const;
 export type MessageMetaDisplayMode = (typeof MESSAGE_META_DISPLAY_MODES)[number];
 export const MESSAGE_META_DISPLAY_KEYS = [
@@ -114,8 +116,10 @@ export const preferenceDefaults = {
   showReactionEvents: true,
   showInputStatusEvents: 'unsent' as InputStatusDisplayMode,
   animateInlineFaces: true,
+  voiceTranscribeButtonMode: 'hover' as VoiceTranscribeButtonMode,
   multiImageLayout: 'grid' as MultiImageLayout,
   collapseLongMessages: true,
+  showForwardOmittedContext: false,
   groupConsecutiveMessages: true,
   stickyMessageAvatar: true,
   collapseConsecutiveGrayTips: true,
@@ -249,12 +253,11 @@ export function validatePreferencePatch(value: unknown): asserts value is Prefer
     else if (key === 'dataSaverLargeMiB')
       valid =
         typeof entry === 'number' && Number.isInteger(entry) && entry >= 1 && entry <= 1048576;
-    else if (
-      key === 'autoDownloadPreviewOriginalMaxMiB' ||
-      key === 'dataSaverPreviewOriginalMaxMiB'
-    )
+    else if (key === 'autoDownloadPreviewOriginalMaxMiB')
       valid =
         typeof entry === 'number' && Number.isInteger(entry) && entry >= 0 && entry <= 1048576;
+    else if (key === 'dataSaverPreviewOriginalMaxMiB')
+      valid = typeof entry === 'number' && Number.isFinite(entry) && entry >= 0 && entry <= 1048576;
     else if (key === 'preference') valid = ['system', 'light', 'dark'].includes(String(entry));
     else if (key === 'accent')
       valid = typeof entry === 'string' && (entry === '' || /^#[\da-f]{6}$/i.test(entry));
@@ -312,6 +315,8 @@ export function validatePreferencePatch(value: unknown): asserts value is Prefer
       valid = STICKER_CLICK_MODES.some((mode) => mode === entry);
     else if (key === 'showInputStatusEvents')
       valid = INPUT_STATUS_DISPLAY_MODES.some((mode) => mode === entry);
+    else if (key === 'voiceTranscribeButtonMode')
+      valid = VOICE_TRANSCRIBE_BUTTON_MODES.some((mode) => mode === entry);
     else if (key === 'multiImageLayout') valid = MULTI_IMAGE_LAYOUTS.some((mode) => mode === entry);
     else if (MESSAGE_META_DISPLAY_KEYS.some((modeKey) => modeKey === key)) {
       if (typeof entry === 'boolean') {

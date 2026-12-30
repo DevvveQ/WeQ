@@ -32,7 +32,7 @@ import { ProfileLikesRow } from './qq-actions/ProfileLikesRow';
 import { ProfileExtras } from './ProfileExtras';
 import { QQLevel } from './QQLevel';
 import { useTabActive } from './RetainedTabs.shared';
-import botCardUrl from '@resources/img/bot.png';
+import { BotCardBackdrop } from './BotCardBackdrop';
 
 /** 与资料灯箱同一份形状（profilePanes 的 ProfileExtInfo），只取渲染要用的字段。 */
 export interface PersonalityHomeProfile {
@@ -102,10 +102,10 @@ export function PersonalityHomeDialog({
   const level = stats.data?.level;
 
   const widgetUrl = dressUrl(dress.data?.widgetUrl ?? '');
-  const cardUrl = isBot ? botCardUrl : dressUrl(dress.data?.cardUrl ?? '');
+  const cardUrl = isBot ? '' : dressUrl(dress.data?.cardUrl ?? '');
   const cardVideoUrl = dressUrl(dress.data?.cardVideoUrl ?? '');
   const screenUrl = dressUrl(dress.data?.screenUrl ?? '');
-  const hasBackdrop = Boolean(cardUrl || cardVideoUrl);
+  const hasBackdrop = Boolean(isBot || cardUrl || cardVideoUrl);
   const tags = embedded ? [] : profile.interests;
 
   if (
@@ -135,12 +135,12 @@ export function PersonalityHomeDialog({
 
   const content = (
     <section
-      className={`weq-perhome${embedded ? ' weq-contact-personality' : ''}${hasBackdrop ? ' is-onphoto' : ''}`}
+      className={`weq-perhome${embedded ? ' weq-contact-personality' : ''}${hasBackdrop ? ' is-onphoto' : ''}${isBot ? ' is-bot-backdrop' : ''}`}
       role={embedded ? 'region' : 'dialog'}
       aria-label={`${profile.name} 的个性主页`}
       onMouseDown={(event) => event.stopPropagation()}
     >
-      <CardBackdrop imageUrl={cardUrl} videoUrl={cardVideoUrl} />
+      {isBot ? <BotCardBackdrop /> : <CardBackdrop imageUrl={cardUrl} videoUrl={cardVideoUrl} />}
       {screenUrl && <ScreenRain src={screenUrl} count={5} />}
 
       {!embedded ? (

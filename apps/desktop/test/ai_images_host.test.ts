@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   model: 'local-a',
   retrieve: vi.fn(),
   metadata: vi.fn(),
+  resizeFormat: vi.fn(),
   local: vi.fn(),
   find: vi.fn(),
   online: vi.fn(),
@@ -30,7 +31,10 @@ vi.mock('../src/main/media_protocol', () => ({
   resolveChatImageFile: state.retrieve,
   resolveOcrChatImageFile: state.retrieve,
 }));
-vi.mock('../src/main/image_processor', () => ({ imageMetadata: state.metadata }));
+vi.mock('../src/main/image_processor', () => ({
+  imageMetadata: state.metadata,
+  imageResizeFormat: state.resizeFormat,
+}));
 vi.mock('../src/main/ocr/local', () => ({
   resolveLocalOcrModel: () => ({ modelId: state.model, paths: {} }),
   resolveLocalOcrFilterModel: () => null,
@@ -56,6 +60,7 @@ beforeEach(() => {
   state.market.mockResolvedValue(imagePath);
   state.find.mockResolvedValue({ source: null, thumb: null });
   state.metadata.mockResolvedValue({ width: 32, height: 32 });
+  state.resizeFormat.mockResolvedValue(png);
   state.online.mockRejectedValue(new Error('QQ 离线'));
   state.thumbnail.mockReset().mockResolvedValue('');
   state.managed.mockReset().mockImplementation(async (_url: string, path: string) => {
@@ -322,4 +327,40 @@ it('文件图片缺少 QQ 路径时按原消息补取，再用本地 OCR', async
     (await port.prepare({ feature: 'assistant', text: '', images: [chatImage] })).text,
   ).toContain('local-a');
   expect(state.thumbnail).toHaveBeenCalledOnce();
+});
+
+it('超长边图片经 imageWorker 缩放后再编码 base64，不触发主线程 sharp 且不提前编码原图', async () => {
+  settings.aiImages.assistant = 'vision';
+  const resizedPng = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64',
+  );
+  state.metadata.mockResolvedValueOnce({ width: 4096, height: 2048, format: 'png' });
+  state.resizeFormat.mockResolvedValueOnce(resizedPng);
+  let sentBody = '';
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      sentBody = String(init?.body ?? '');
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '已缩放画面' } }],
+          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+        }),
+      );
+    }),
+  );
+  const result = await createAccountImagePort(account).prepare({
+    feature: 'assistant',
+    text: '看图',
+    images: [chatImage],
+  });
+  expect(result.text).toContain('已缩放画面');
+  expect(state.resizeFormat).toHaveBeenCalledOnce();
+  expect(state.resizeFormat).toHaveBeenCalledWith(
+    png,
+    expect.objectContaining({ maxLongEdge: 2048, format: 'png', animated: false }),
+  );
+  expect(sentBody).toContain(`data:image/png;base64,${resizedPng.toString('base64')}`);
+  expect(sentBody).not.toContain(png.toString('base64'));
 });

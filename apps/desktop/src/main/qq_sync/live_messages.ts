@@ -5,6 +5,8 @@ import {
   createMsgPushRegistry,
   decodeMessageBodies,
   decodePushEnvelope,
+  decodeLocationShareEvent,
+  type LocationShareEvent,
   type PushEvent,
 } from '@weqbot/protocol';
 import { clientReadTargets } from '@weqbot/protocol/qq-sync';
@@ -192,6 +194,7 @@ export interface LiveReactionUpdate {
 }
 
 export interface LivePushUpdates {
+  locations?: LocationShareEvent[];
   joins?: Array<{
     groupCode: string;
     uid: string;
@@ -232,6 +235,23 @@ export function decodeLivePush(body: Uint8Array, selfUid: string, selfUin: strin
   };
   for (const raw of messages) {
     const { contentHead: head, responseHead: peers } = raw;
+    if (
+      (head?.msgType === 732 && head.subType === 16) ||
+      (head?.msgType === 528 && head.subType === 0x125)
+    ) {
+      const event = decodeLocationShareEvent(
+        head.msgType,
+        head.subType,
+        raw.body?.msgContent ?? new Uint8Array(),
+      );
+      if (event) {
+        if (!peers?.toUin || String(peers.toUin) === selfUin) {
+          updates.locations ??= [];
+          updates.locations.push(event);
+        }
+        continue;
+      }
+    }
     const temporary = head?.msgType === 141;
     const group = temporary ? undefined : peers?.grp?.groupUin;
     const age = now - (head?.timestamp ?? 0) * 1000;
@@ -379,7 +399,7 @@ export function decodeLivePush(body: Uint8Array, selfUid: string, selfUin: strin
     const liveWire = inferLiveClientClusterFromElems(
       group ? 'group' : 'c2c',
       wireElems,
-      group ? undefined : { seq: Number(msgSeqRaw), clientSeq },
+      group ? { fromAppId } : { seq: Number(msgSeqRaw), clientSeq, fromAppId },
     );
     const liveDeviceSource =
       fromAppId || fromInstId || liveWire.cluster || liveWire.elemTags.length
@@ -387,6 +407,7 @@ export function decodeLivePush(body: Uint8Array, selfUid: string, selfUin: strin
             ...(fromAppId ? { fromAppId } : {}),
             ...(fromInstId ? { fromInstId } : {}),
             ...(liveWire.cluster ? { liveCluster: liveWire.cluster } : {}),
+            ...(liveWire.rule ? { liveRule: liveWire.rule } : {}),
             ...(liveWire.elemTags.length ? { elemTags: liveWire.elemTags } : {}),
             ...(clientSeq ? { clientSeq } : {}),
           }

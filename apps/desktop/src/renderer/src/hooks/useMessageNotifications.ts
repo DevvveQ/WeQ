@@ -436,10 +436,20 @@ export function useMessageNotifications(options: {
       const elements = message.elements.filter((element): element is PlainElement =>
         Boolean(element && typeof element === 'object'),
       );
-      const liveImportant =
-        message.live && message.kind === 'group'
-          ? incomingImportantEvents(elements, options.selfUin, options.selfUid)
-          : undefined;
+      // 实时正文可能还缺 @ 或回复元素，已确认的同条会话高亮也参与屏蔽与免打扰判断。
+      const important = incomingImportantEvents(elements, options.selfUin, options.selfUid);
+      const mapping = {
+        atMe: 'mentionMe',
+        atAll: 'mentionAll',
+        replyMe: 'replyMe',
+        redPacket: 'redPacket',
+        specialCare: 'specialCare',
+      } as const;
+      for (const highlight of policy.highlights ?? []) {
+        if (highlight.msgSeq !== message.msgSeq) continue;
+        if (highlight.kind in mapping)
+          important.add(mapping[highlight.kind as keyof typeof mapping]);
+      }
       if (message.live) {
         const scopeIncludes = (event: 'specialCare' | 'groupMemberFocus' | 'keyword') =>
           conversationNotificationIncluded(scopes, event, policy);
@@ -452,7 +462,7 @@ export function useMessageNotifications(options: {
         // 实时正文可独立确认 @我、回复等。优先级高于特别关心的事件只覆盖
         // 已命中的渠道，不替其他渠道做决定，也不猜测尚未确认的群提醒词。
         const focused = notificationWindowFocused();
-        const confirmed = [...(liveImportant ?? [])]
+        const confirmed = (message.kind === 'group' ? [...important] : [])
           .filter(
             (event) => enabled(event) && conversationNotificationIncluded(scopes, event, policy),
           )
@@ -462,9 +472,7 @@ export function useMessageNotifications(options: {
           ((care.banner && !confirmed.some((channels) => channels.banner)) ||
             (care.system && !confirmed.some((channels) => channels.system))) &&
           scopeIncludes('specialCare') &&
-          !policy.highlights?.some(
-            (hit) => hit.msgSeq === message.msgSeq && hit.kind === 'specialCare',
-          );
+          !important.has('specialCare');
         const keywordPending =
           message.kind === 'group' &&
           enabled('keyword') &&
@@ -483,10 +491,18 @@ export function useMessageNotifications(options: {
         )
           continue;
       }
+      const poke = incomingPokeEvent(elements, options.selfUin, options.selfUid);
+      // QQ 的 NULL 空壳没有可展示正文，纯灰条（非戳一戳）也不作为普通聊天消息提醒。
+      // 实时推送尚未带齐正文时不提前写入 seen，避免落库后带正文的同一条被永久吞掉。
+      const hasBody =
+        elements.length > 0 && !elements.every((element) => /^grayTip/i.test(element.type ?? ''));
+      if (!poke && !hasBody) {
+        if (!message.live) seen.current.add(key);
+        continue;
+      }
       seen.current.add(key);
       const reading =
         notificationWindowFocused() && latest.current.foregroundConversation === message.conv;
-      const poke = incomingPokeEvent(elements, options.selfUin, options.selfUid);
       if (poke) {
         if (
           !incomingPokeNoticeEligible(message, {
@@ -524,31 +540,11 @@ export function useMessageNotifications(options: {
         })
       )
         continue;
-      // QQ 的 NULL 空壳没有可展示正文，纯灰条也不作为普通聊天消息提醒。
-      if (
-        elements.length === 0 ||
-        elements.every((element) => /^grayTip/i.test(element.type ?? ''))
-      )
-        continue;
       const reasons: NotificationEvent[] = [];
       // 本群屏蔽只关闭普通提醒，保留 @我、回复等独立重点消息规则。
       if (!policy.muted && memberNotice !== 'shield')
         reasons.push(message.kind === 'group' ? 'groupMessage' : 'directMessage');
-      const important =
-        liveImportant ?? incomingImportantEvents(elements, options.selfUin, options.selfUid);
       if (memberNotice === 'focus') important.add('groupMemberFocus');
-      const mapping = {
-        atMe: 'mentionMe',
-        atAll: 'mentionAll',
-        replyMe: 'replyMe',
-        redPacket: 'redPacket',
-        specialCare: 'specialCare',
-      } as const;
-      for (const highlight of policy.highlights ?? []) {
-        if (highlight.msgSeq !== message.msgSeq) continue;
-        if (highlight.kind in mapping)
-          important.add(mapping[highlight.kind as keyof typeof mapping]);
-      }
       for (const event of important) {
         if (event === 'replyMe' && message.kind !== 'group') continue;
         if (event !== 'specialCare' && !isAccountStateReady()) continue;
@@ -911,7 +907,17 @@ export function useMessageNotifications(options: {
       }
     }
   }, [scopeKey, options.conversations, options.selfUin, options.selfUid]);
+  // 免打扰和群助手来自会话列表，切换时不一定触发账号偏好订阅。
+  const previousPolicies = useRef(policies);
   useEffect(() => {
+    const before = previousPolicies.current;
+    previousPolicies.current = policies;
+    if (scopeKey && before !== policies && accountNotificationsReady()) {
+      digestController.current?.reconcileGroupMemberNotices(
+        sharedAccountRecords('notifications'),
+        before,
+      );
+    }
     process.current();
   }, [policies, scopeKey, policy.ready]);
   useEffect(() => {

@@ -204,6 +204,11 @@
     color 120ms ease-out;
 }
 
+html[data-weq-input='touch'] .weq-meme-suggest-nav {
+  width: 34px;
+  height: 34px;
+}
+
 .weq-meme-suggest-nav:hover:not(:disabled) {
   background: color-mix(in srgb, var(--weq-accent-effective, #12a8ff) 12%, transparent);
   color: var(--weq-fg-primary, #222);

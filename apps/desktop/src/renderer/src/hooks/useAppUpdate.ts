@@ -14,7 +14,7 @@ import { trpc, client } from '../trpc/client';
 import { useDialog } from '../components/Dialog.shared';
 import { useTabActive } from '../components/RetainedTabs.shared';
 import { DEFAULT_UPDATE_CHECK_INTERVAL_MINUTES } from '@weq/service/update-settings';
-import type { UpdateDownloadTask } from '../../../main/update/state';
+import type { UpdateDownloadTask, UpdateProgress } from '../../../main/update/state';
 import { useTaskPage } from './useTaskPage';
 
 type DownloadControl = 'pause' | 'continue' | 'retry';
@@ -30,12 +30,7 @@ export type UpdatePhase =
   | 'installing'
   | 'error';
 
-export interface UpdateProgress {
-  percent: number;
-  transferred: number;
-  total: number;
-  bytesPerSecond: number;
-}
+export type { UpdateProgress };
 
 export interface AppUpdate {
   intervalMinutes: number;
@@ -69,11 +64,11 @@ export interface AppUpdate {
   install(): Promise<void>;
 }
 
-/** `https://gh-proxy.com/https://github.com/.../download` → `gh-proxy.com`。 */
+/** `https://gh-proxy.com/https://github.com/.../download/v2.8.14` → `gh-proxy.com`。 */
 export function mirrorLabel(base: string | null): string {
   if (!base) return '';
   const stripped = base.replace(
-    /https:\/\/github\.com\/(?:DevvveQ|weq-devs)\/WeQ\/releases\/latest\/download/,
+    /https:\/\/github\.com\/(?:DevvveQ|weq-devs)\/WeQ\/releases\/(?:latest\/download|download\/[^/]+)/,
     '',
   );
   if (!stripped) return 'github.com（直连）';
@@ -191,13 +186,13 @@ export function useAppUpdate(showDownloadErrorInline = false): AppUpdate {
             return previous === 'paused' || previous === 'error' ? 'idle' : previous;
           });
         } else if (e.kind === 'checking') {
-          setMirrorCount(e.mirrors);
+          setMirrorCount(e.mirrors ?? null);
           setPhase((p) => (p === 'idle' ? 'checking' : p));
         } else if (e.kind === 'check-failed') {
           setMirrorCount(null);
           setPhase((p) => (p === 'checking' ? 'idle' : p));
         } else if (e.kind === 'chosen') {
-          setMirror(e.base);
+          setMirror(e.base || null);
           setLatest(e.latest);
           setMirrorCount(null);
           // A non-forced check with no update has no other terminal event, so
@@ -269,7 +264,13 @@ export function useAppUpdate(showDownloadErrorInline = false): AppUpdate {
 
   const download = useCallback(async (): Promise<void> => {
     setMirrorCount(null);
-    setProgress({ percent: 0, transferred: 0, total: 0, bytesPerSecond: 0 });
+    setProgress({
+      percent: 0,
+      transferred: 0,
+      total: 0,
+      bytesPerSecond: 0,
+      phase: 'selecting',
+    });
     setPhase('downloading');
     try {
       const pageId = await downloadPage();

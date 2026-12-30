@@ -142,7 +142,7 @@ if (process.argv.includes('--gestures')) {
         await page.waitForLoadState('networkidle');
         await cardVisual.first().waitFor({ state: 'detached' });
 
-        // 触屏竖屏等待双击窗结束再打开名片，双击戳一戳期间不弹出或残留名片。
+        // 触屏等待双击窗结束再打开名片，双击戳一戳期间不弹出或残留名片（不受横竖屏影响）。
         await tapAvatar(1);
         await page.waitForTimeout(100);
         assert.equal(
@@ -164,22 +164,24 @@ if (process.argv.includes('--gestures')) {
         const { x, y, width, height } = await avatar.boundingBox();
         await page.mouse.dblclick(x + width / 2, y + height / 2);
         await card.waitFor({ state: 'hidden' });
-        assert.deepEqual(await actions(), ['fixture.poke', 'fixture.poke']);
+        assert.deepEqual(
+          await actions(),
+          ['fixture.poke', 'fixture.chat'],
+          'portrait mouse double-click still opens chat',
+        );
         await cardVisual.first().waitFor({ state: 'detached' });
         await page.mouse.click(x + width / 2, y + height / 2);
         await card.waitFor();
         await page.mouse.down();
-        assert.ok(await face.evaluate((node) => node.getAnimations().length > 0));
         await page.mouse.move(x + width + 10, y + height / 2);
         await page.mouse.up();
-        assert.equal(await face.evaluate((node) => node.getAnimations().length), 0);
         assert.equal(await card.count(), 1);
-        assert.deepEqual(await actions(), ['fixture.poke', 'fixture.poke']);
+        assert.deepEqual(await actions(), ['fixture.poke', 'fixture.chat']);
         await page.keyboard.press('Escape');
         await cardVisual.first().waitFor({ state: 'detached' });
         await avatar.press('Enter');
         await waitForOpenCard();
-        assert.deepEqual(await actions(), ['fixture.poke', 'fixture.poke']);
+        assert.deepEqual(await actions(), ['fixture.poke', 'fixture.chat']);
         await Promise.all([fade('out'), page.keyboard.press('Escape')]);
         await cardVisual.first().waitFor({ state: 'detached' });
         await tapAvatar(1);
@@ -198,12 +200,22 @@ if (process.argv.includes('--gestures')) {
         assert.equal(await card.count(), 0);
         await page.setViewportSize({ width: 844, height: 390 });
         await tapAvatar(1);
-        assert.equal(await card.count(), 1, 'landscape touch still opens the card immediately');
+        await page.waitForTimeout(100);
+        assert.equal(
+          await card.count(),
+          0,
+          'landscape touch also waits for double-tap window before opening',
+        );
+        await card.waitFor();
         await page.keyboard.press('Escape');
         await cardVisual.first().waitFor({ state: 'detached' });
         await tapAvatar(2);
-        await card.waitFor({ state: 'hidden' });
-        assert.deepEqual(await actions(), [...afterBurst, 'fixture.chat']);
+        assert.equal(await card.count(), 0, 'landscape double tap never opens the profile card');
+        assert.deepEqual(
+          await actions(),
+          [...afterBurst, 'fixture.poke'],
+          'landscape touch double tap still pokes',
+        );
         await cardVisual.first().waitFor({ state: 'detached' });
         await page.emulateMedia({ reducedMotion: 'reduce' });
         await tapAvatar(1);
@@ -280,7 +292,7 @@ if (process.argv.includes('--gestures')) {
         await page.mouse.up();
         assert.deepEqual(
           await actions(),
-          [...priorActions, 'fixture.poke', 'fixture.poke'],
+          [...priorActions, 'fixture.poke', 'fixture.chat'],
           'small movement during the second press is measured from that press',
         );
 

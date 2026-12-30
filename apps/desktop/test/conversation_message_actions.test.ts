@@ -267,4 +267,57 @@ describe('会话消息与工具菜单', () => {
       virtualWide.close();
     }
   });
+
+  it('群聊侧栏在横屏工具栏和竖屏更多菜单中均作为独立项出现，不再嵌套进工具分组', () => {
+    const onGroupInfo = vi.fn();
+
+    const wide = mount(group, {
+      compact: false,
+      onSearch: vi.fn(),
+      onSettings: vi.fn(),
+      onGroupInfo,
+      groupInfoOpen: true,
+    });
+    try {
+      const button = wide.host.querySelector<HTMLButtonElement>('[aria-label="群聊侧栏"]');
+      expect(button).not.toBeNull();
+      expect(button?.getAttribute('aria-pressed')).toBe('true');
+      act(() => button!.click());
+      expect(onGroupInfo).toHaveBeenCalledWith(button);
+      wide.open('工具');
+      expect(
+        [...wide.host.querySelectorAll('[role="menuitem"]')].map((node) => node.textContent),
+      ).not.toContain('群聊侧栏');
+    } finally {
+      wide.close();
+    }
+
+    onGroupInfo.mockClear();
+    const mobile = mount(group, {
+      compact: true,
+      onSearch: vi.fn(),
+      onSettings: vi.fn(),
+      onGroupInfo,
+      groupInfoOpen: false,
+    });
+    try {
+      const moreButton = mobile.host.querySelector<HTMLButtonElement>(
+        '[aria-label="更多会话操作"]',
+      )!;
+      mobile.open('更多会话操作');
+      expect(
+        [...mobile.host.querySelectorAll('[role="menuitem"]')].map((node) => node.textContent),
+      ).toEqual(['搜索', '工具', '群聊侧栏', '会话设置']);
+      mobile.click('工具');
+      expect(
+        [
+          ...mobile.host.querySelectorAll('[role="group"][aria-label="工具"] [role="menuitem"]'),
+        ].map((node) => node.textContent),
+      ).not.toContain('群聊侧栏');
+      mobile.click('群聊侧栏');
+      expect(onGroupInfo).toHaveBeenCalledWith(moreButton);
+    } finally {
+      mobile.close();
+    }
+  });
 });

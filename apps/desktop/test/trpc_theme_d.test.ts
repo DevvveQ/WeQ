@@ -1,10 +1,17 @@
 // @vitest-environment node
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { TRPCError } from '@trpc/server';
 import { observable } from '@trpc/server/observable';
 import { WebSocket } from 'ws';
 import { describe, expect, it, vi } from 'vitest';
-import { CollectionCloudError, GroupLuckyWordError, getHost, type HostBridge } from '@weq/service';
+import {
+  optionalReadFailure,
+  CollectionCloudError,
+  GroupLuckyWordError,
+  getHost,
+  type HostBridge,
+} from '@weq/service';
 import { networkScope } from '@weq/service/network-scope';
 import { procedure, router } from '../src/main/ipc/trpc';
 import { attachWsHandler, createTrpcHandler } from '../src/main/web/trpc_adapter';
@@ -46,6 +53,19 @@ describe('tRPC 基础设施与协议契约（Theme D）', () => {
         upstreamCode: 429,
       },
     });
+  });
+
+  it('在线查询被拒绝后告知界面停重试，不暴露原始错误', () => {
+    const cause = optionalReadFailure('资料', { status: 429, message: 'raw-upstream' });
+    const shape = router({}).getErrorShape({
+      error: new TRPCError({ code: 'INTERNAL_SERVER_ERROR', cause }),
+      type: 'query',
+      path: 'profile',
+      input: undefined,
+      ctx: undefined,
+    });
+    expect(shape.data.skipAutoRetry).toBe(true);
+    expect(shape.message).not.toContain('raw-upstream');
   });
 
   it('subscription 在 subscribe 阶段完整绑定 networkScope、withHost、signal 与 maintenance', async () => {

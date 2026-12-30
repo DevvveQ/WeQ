@@ -35,6 +35,8 @@ export async function packageDesktop(args = process.argv.slice(2), env = process
     for (const section of [config, config.win, config.mac, config.linux]) {
       for (const resource of section?.extraResources ?? []) {
         if (resource.from.startsWith('out/')) resource.from = join(source, resource.from.slice(4));
+        if (resource.from.startsWith('.artifacts/desktop-workers/'))
+          resource.from = join(desktop, resource.from);
         if (resource.to === 'remote-web' && env.WEQ_WEB_DIST)
           resource.from = join(resolve(env.WEQ_WEB_DIST), 'public');
       }

@@ -152,7 +152,7 @@ it('系统窗口只放行明确的账号来源、群号和资源种类', () => {
       preload: undefined,
       nodeIntegration: false,
       contextIsolation: true,
-      sandbox: true,
+      sandbox: false,
     },
   });
   // 群资源子窗同样需要浮动语义：否则平铺 WM 下新开的群幸运字符等窗口会被铺满。

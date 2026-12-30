@@ -48,6 +48,8 @@ export function GroupMemberInvitationsRow({
   const valid = /^[1-9]\d{0,14}$/.test(groupCode) && /^u_[A-Za-z0-9_-]+$/.test(uid);
   const query = useQuery({
     ...PROFILE_QUERY_OPTIONS,
+    staleTime: 0,
+    refetchOnMount: 'always',
     queryKey: ['group-member-invitations', key, groupCode, uid, joinTime ?? 0],
     queryFn: ({ signal }) =>
       readMemberHistory(binding!, signal, (readWindow) =>
@@ -107,7 +109,10 @@ export function GroupMemberInvitationsRow({
       <ContactRow
         label="邀请关系"
         hint={contactCardFieldHint('groupInvitations')}
-        onActivate={(button) => setAnchor((prev) => (prev === button ? null : button))}
+        onActivate={(button) => {
+          if (!anchor) void query.refetch({ cancelRefetch: false });
+          setAnchor((prev) => (prev === button ? null : button));
+        }}
         activateTitle="查看双向邀请与入群记录"
       >
         <span className="weq-group-invite-summary">
@@ -133,10 +138,12 @@ export function GroupMemberInvitationsRow({
       </ContactRow>
       {anchor ? (
         <GroupMemberInvitationsDialog
+          key={`${key}:${groupCode}`}
           data={data}
           scan={scan}
           binding={binding}
           active={active}
+          autoStart={!query.isFetching}
           onRefresh={() => query.refetch()}
           groupName={groupName}
           memberName={memberName}
@@ -154,6 +161,7 @@ export function GroupMemberInvitationsDialog({
   scan,
   binding = null,
   active = true,
+  autoStart = true,
   onRefresh,
   groupName,
   memberName,
@@ -165,6 +173,7 @@ export function GroupMemberInvitationsDialog({
   scan?: GroupInvitationScanMeta;
   binding?: QQWriteBinding | null;
   active?: boolean;
+  autoStart?: boolean;
   onRefresh?: () => unknown;
   groupName?: string;
   memberName: string;
@@ -232,7 +241,7 @@ export function GroupMemberInvitationsDialog({
         groupName={groupName}
         scan={scan}
         active={active}
-        autoStart
+        autoStart={autoStart}
         onRefresh={() => onRefresh?.()}
         onBackground={onClose}
       />
@@ -265,8 +274,16 @@ export function GroupMemberInvitationsDialog({
             <EmptyState
               compact
               icon={<UserPlus />}
-              title={data.grayTipsPartial ? '已查范围内没有入群记录' : '暂无本地入群记录'}
-              body="缺少对应的本地入群灰条或审核通知，无法确认邀请人。"
+              title={
+                data.grayTipsPartial || scanIncomplete
+                  ? '已查范围内没有入群记录'
+                  : '暂无本地入群记录'
+              }
+              body={
+                scanIncomplete
+                  ? '历史记录尚未扫描完成。'
+                  : '缺少对应的本地入群灰条或审核通知，无法确认邀请人。'
+              }
             />
           ) : (
             data.joinHistory.map((record) => (

@@ -53,6 +53,31 @@ export interface BubbleFrameInsets {
   bottom: number;
 }
 
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+/** 截去合法 IEND 之后的尾部填充字节，避免 pngjs@7 将其视为流尾异常；截断或损坏输入原样返回。 */
+function trimPngTrailingBytes(png: Buffer): Buffer {
+  if (
+    png.length < PNG_SIGNATURE.length ||
+    !png.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
+  ) {
+    return png;
+  }
+  let offset = PNG_SIGNATURE.length;
+  while (offset + 12 <= png.length) {
+    const len = png.readUInt32BE(offset);
+    const end = offset + 12 + len;
+    if (end > png.length) return png;
+    const type = png.toString('latin1', offset + 4, offset + 8);
+    if (type === 'IEND') {
+      if (len !== 0) return png;
+      return end < png.length ? png.subarray(0, end) : png;
+    }
+    offset = end;
+  }
+  return png;
+}
+
 export function readBubbleTransparentInsets(png: Buffer): BubbleTransparentInsets | null {
   const size = pngSize(png);
   // 旧缓存预热只解码常规尺寸的非隔行 PNG。隔行解压在解码器里没有输出上限。
@@ -65,7 +90,7 @@ export function readBubbleTransparentInsets(png: Buffer): BubbleTransparentInset
   )
     return null;
   try {
-    const { data, width } = PNG.sync.read(png);
+    const { data, width } = PNG.sync.read(trimPngTrailingBytes(png));
     let first = 3;
     let last = data.length - 1;
     while (first <= last && data[first] === 0) first += 4;
@@ -100,7 +125,7 @@ export function readBubbleFrameInsets(
   )
     return null;
   try {
-    const { data, width, height } = PNG.sync.read(png);
+    const { data, width, height } = PNG.sync.read(trimPngTrailingBytes(png));
     const x0 = Math.floor(width / 4);
     const x1 = Math.max(x0 + 1, Math.floor((width * 3) / 4));
     const span = x1 - x0;

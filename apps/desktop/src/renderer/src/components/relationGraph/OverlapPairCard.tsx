@@ -118,7 +118,7 @@ export function OverlapPairCard({
 
       <div className="weq-ov-paircard-list">
         {members.length === 0 ? (
-          <p className="weq-ov-paircard-empty">这两群没有共同成员 —— 也许该互相介绍认识一下。</p>
+          <p className="weq-ov-paircard-empty">这两个群没有共同成员。</p>
         ) : (
           members.slice(0, 200).map((node) => (
             <button
@@ -148,13 +148,13 @@ export function OverlapPairCard({
                   event,
                   () => onOpenMember(node, anchor, { code: selection.a, name: nameA }),
                   {
-                    landscape:
-                      shortcut?.landscape &&
+                    openChat:
+                      shortcut?.openChat &&
                       (() => {
                         onClose();
-                        shortcut.landscape?.();
+                        shortcut.openChat?.();
                       }),
-                    portrait: shortcut?.portrait,
+                    poke: shortcut?.poke,
                   },
                 );
               }}

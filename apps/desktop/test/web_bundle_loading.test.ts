@@ -127,7 +127,9 @@ it('真实 Web 构建将工具和聊天附属面板留在按需分块，不进�
   for (const chunk of modules.large) {
     expect
       .soft(
-        chunk.modules.every((id) => /node_modules[\\/]@shikijs[\\/]langs[\\/]/.test(id)),
+        chunk.modules.every((id) =>
+          /node_modules[\\/](?:@shikijs[\\/]langs|shiki[\\/]dist[\\/]langs)[\\/]/.test(id),
+        ),
         `${chunk.name}: ${chunk.bytes} bytes，业务脚本必须低于 500 kB`,
       )
       .toBe(true);

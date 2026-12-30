@@ -2,6 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  existsSync,
   lstatSync,
   mkdtempSync,
   readFileSync,
@@ -51,6 +52,15 @@ try {
     'intentSenseWorker.mjs',
     'transcribeWorker.mjs',
   ];
+  const stdioWorkers = [
+    'attachWorker.mjs',
+    'backupProbeWorker.mjs',
+    'clientMetadataWorker.mjs',
+    'dbDecryptWorker.mjs',
+  ];
+  for (const name of [...workers, ...stdioWorkers]) {
+    if (!existsSync(join(dist, name))) throw new Error(`Web 固定 worker 缺失：${name}`);
+  }
   writeFileSync(join(dist, 'web-entry.cjs'), 'module.exports = (target) => import(target);\n');
   const roots = [
     'web-entry.cjs',
@@ -61,7 +71,7 @@ try {
   ];
   for (const name of roots) collect(name);
   const manifest = join(temp, 'manifest.json');
-  writeFileSync(manifest, JSON.stringify({ files, roots, workers }));
+  writeFileSync(manifest, JSON.stringify({ files, roots, workers, stdioWorkers }));
   const config = join(temp, 'sea.json');
   writeFileSync(
     config,

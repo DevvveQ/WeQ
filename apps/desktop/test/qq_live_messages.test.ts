@@ -889,6 +889,7 @@ it('实时设备来源覆盖未入预览白名单的富媒体、私聊特征推�
       msgRandom: '12',
       fromAppId: 1001,
       liveCluster: 'desktop',
+      liveRule: 'c2c-elem-order-desktop',
       elemTags: [1, 9, 37],
       clientSeq: 33018,
       isSelf: true,
@@ -901,6 +902,7 @@ it('实时设备来源覆盖未入预览白名单的富媒体、私聊特征推�
       msgRandom: '13',
       fromAppId: 1001,
       liveCluster: 'android-main',
+      liveRule: 'gf-41-55',
       elemTags: [37, 9, 53],
       clientSeq: 51037,
       isSelf: true,
@@ -938,6 +940,7 @@ it('私聊语音 msgType=208 也采集实时设备来源', () => {
       msgRandom: '21',
       fromAppId: 1001,
       liveCluster: 'ios-ipad',
+      liveRule: 'c2c-gf-16-96',
       elemTags: [37, 9, 53],
       clientSeq: 33070,
       capturedAt: now,
@@ -972,4 +975,25 @@ it('coalesceLiveDbWatch 支持主动动作即时放行与 flushNow 冲刷', () =
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('群共享通知从 732/16 分流并校验目标，保留成员数和毫秒时间', () => {
+  // 群号 42，发起者 7，事件时间 1000ms。
+  const payload = Buffer.from('0816202a6815e2010b0801202a280738e8074001', 'hex');
+  const msgContent = Buffer.concat([Buffer.from([0, 0, 0, 42, 16, 0, payload.length]), payload]);
+  const body = encode(MSG_PUSH_ENVELOPE, {
+    messages: [
+      {
+        responseHead: { toUin: 10001 },
+        contentHead: { msgType: 732, subType: 16 },
+        body: { msgContent },
+      },
+    ],
+  });
+  const result = decodeLivePush(body, self, account, now);
+  expect(result.updates.locations).toEqual([
+    { scene: 'group', peer: 42, operation: 1, operatorUin: 7, timestampMs: 1000, memberCount: 1 },
+  ]);
+  expect(result.updates.reactions).toEqual([]);
+  expect(decodeLivePush(body, self, '10002', now).updates.locations).toBeUndefined();
 });

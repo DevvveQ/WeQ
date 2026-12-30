@@ -1,7 +1,8 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { RefreshCw, TriangleAlert } from 'lucide-react';
+import { Check, Copy, RefreshCw, TriangleAlert } from 'lucide-react';
 import { IS_WEB } from '../lib/target.shared';
 import { publishRemoteStartup } from '../lib/remoteStartup';
+import { buildRendererCrashAgentPrompt } from '../lib/agentFeedbackPrompt';
 import '../styles/renderer-recovery.css';
 
 const FALLBACK_STARTUP_MESSAGE = 'WeQ 界面启动异常，请重新连接。';
@@ -47,7 +48,7 @@ function firstStackLocation(stack?: string): string {
   return '';
 }
 
-function summarizeRendererError(error: unknown, componentStack?: string | null): string {
+export function summarizeRendererError(error: unknown, componentStack?: string | null): string {
   const metadata: string[] = [];
   let name = '';
   let rawMessage = '';
@@ -75,12 +76,27 @@ function summarizeRendererError(error: unknown, componentStack?: string | null):
 /** 放在业务 Provider 外，恢复界面不依赖已经抛错的状态或 IPC。 */
 export class RendererErrorBoundary extends Component<
   { children: ReactNode; reload?: () => void },
-  { failed: boolean; summary: string }
+  { failed: boolean; summary: string; copied: boolean }
 > {
-  override state = { failed: false, summary: '' };
+  private copyTimer: number | null = null;
+  private mounted = false;
+
+  override state = { failed: false, summary: '', copied: false };
 
   static getDerivedStateFromError() {
     return { failed: true };
+  }
+
+  override componentDidMount() {
+    this.mounted = true;
+  }
+
+  override componentWillUnmount() {
+    this.mounted = false;
+    if (this.copyTimer !== null) {
+      window.clearTimeout(this.copyTimer);
+      this.copyTimer = null;
+    }
   }
 
   override componentDidCatch(error: unknown, info: ErrorInfo) {
@@ -93,6 +109,22 @@ export class RendererErrorBoundary extends Component<
       });
   }
 
+  private copyDiagnostics = async (): Promise<void> => {
+    const text = buildRendererCrashAgentPrompt(this.state.summary);
+    try {
+      await navigator.clipboard?.writeText(text);
+      if (!this.mounted) return;
+      this.setState({ copied: true });
+      if (this.copyTimer !== null) window.clearTimeout(this.copyTimer);
+      this.copyTimer = window.setTimeout(() => {
+        if (this.mounted) this.setState({ copied: false });
+        this.copyTimer = null;
+      }, 1500);
+    } catch {
+      // 崩溃兜底页不依赖 Toast 或弹窗，剪贴板不可用时保持静默。
+    }
+  };
+
   override render() {
     if (!this.state.failed) return this.props.children;
     return (
@@ -103,13 +135,23 @@ export class RendererErrorBoundary extends Component<
           {this.state.summary ? <p>诊断摘要：{this.state.summary}</p> : null}
           <p>后台操作可能仍在运行，请先核对结果，避免重复提交。</p>
           <p>重新加载会丢失未保存的界面内容，不会自动重发操作。</p>
-          <button
-            type="button"
-            onClick={() => (this.props.reload ?? (() => window.location.reload()))()}
-          >
-            <RefreshCw size={16} aria-hidden />
-            重新加载界面
-          </button>
+          <div className="weq-renderer-recovery-actions">
+            <button
+              type="button"
+              onClick={() => (this.props.reload ?? (() => window.location.reload()))()}
+            >
+              <RefreshCw size={16} aria-hidden />
+              重新加载界面
+            </button>
+            <button
+              type="button"
+              className="weq-renderer-recovery-secondary"
+              onClick={() => void this.copyDiagnostics()}
+            >
+              {this.state.copied ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
+              {this.state.copied ? '已复制诊断信息' : '复制诊断信息'}
+            </button>
+          </div>
         </section>
       </main>
     );

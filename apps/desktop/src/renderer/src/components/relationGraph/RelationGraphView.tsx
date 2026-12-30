@@ -674,13 +674,13 @@ export function RelationGraphView({
                         })
                       : undefined;
                 activateProfile(event, show, {
-                  landscape:
-                    openChat?.landscape &&
+                  openChat:
+                    openChat?.openChat &&
                     (() => {
                       setGroupCard(null);
-                      openChat.landscape?.();
+                      openChat.openChat?.();
                     }),
-                  portrait: openChat?.portrait,
+                  poke: openChat?.poke,
                 });
               }}
             />

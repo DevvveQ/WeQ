@@ -90,6 +90,7 @@ export {
   emptyBotSourceCounts,
   emptyClientClusterCounts,
   emptyClientClusterTally,
+  findFriendVerifyContextSeqs,
   mergeClientClusterCounts,
   type RawC2cClientClusterRow,
   type RawGroupClientClusterRow,

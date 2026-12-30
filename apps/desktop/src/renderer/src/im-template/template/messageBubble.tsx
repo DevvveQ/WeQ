@@ -1,6 +1,11 @@
 import { isOfficialBotTitleDisplay, resolveGroupBotPresentation } from '@weq/codec';
 import { formatGroupBotTooltip } from '../../lib/groupTitleDisplay';
-import { ChatAvatarMenuContext, ProfileChatShortcutContext } from '../../lib/chatNavigation';
+import { MOBILE_EDGE_SWIPE_INSET } from '../../lib/mobileNavigation';
+import {
+  ChatAvatarMenuContext,
+  directPokePeerId,
+  ProfileChatShortcutContext,
+} from '../../lib/chatNavigation';
 import { activateProfile, type ProfileShortcut } from '../../lib/profileClick';
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { IS_WEB } from '../../lib/target.shared';
@@ -16,8 +21,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
-  LoaderCircle,
-  Monitor,
+  Forward,
   RefreshCw,
   Reply,
   RotateCcw,
@@ -25,10 +29,13 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react';
+import {
+  forwardSupplementStatusLabel,
+  forwardSupplementStatusTitle,
+  isForwardSupplementSenderProtected,
+} from '../../lib/forwardSupplementUi';
 import { MessageSelectionMark } from '../../components/MessageSelectionMark';
-import { TransferRing } from '../../components/TransferRing';
-import { outgoingTransferProgress, transferLabel } from '../../lib/transferPresentation';
-import { useTransferProgress } from '../../lib/transferActivity';
+import { OutgoingSendProgress } from '../../components/OutgoingSendProgress';
 import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import {
   defaultMessageRenderers,
@@ -48,7 +55,9 @@ import { isFileCardMessage } from '../../lib/plainBubble';
 import { MessageProvenance, MessageSideSlot } from '../../components/MessageProvenance';
 import {
   MESSAGE_META_SURFACE_POLICY,
+  MessageSideVoiceActionContext,
   type MessageDisplaySurface,
+  type MessageSideVoiceAction,
 } from '../../components/MessageProvenance.shared';
 import { MessageExpansion, MessageLayoutChange } from '../../components/MessageExpansion';
 import { OutgoingMessageName } from './outgoingMessageName';
@@ -70,45 +79,13 @@ import '../../styles/unsent-message.css';
 import {
   COLLAPSE_LONG_MESSAGE_HEIGHT_PX,
   COLLAPSE_LONG_MESSAGE_THRESHOLD_PX,
+  mayExceedLongMessageThreshold,
+  observeLongMessageElement,
 } from './messageBubble.shared';
 
 const swipeReplySlop = 10;
 const swipeReplyDistance = 59;
 const swipeReplyMaxOffset = 89;
-
-function OutgoingSendProgress({
-  transferId,
-  outgoingToHost,
-}: Pick<Message, 'transferId' | 'outgoingToHost'>) {
-  const transfer = useTransferProgress(transferId);
-  const progress = outgoingTransferProgress(transfer, outgoingToHost);
-  const toHost = progress?.phase === 'to-host';
-  const label = progress ? transferLabel(progress) : '发送中';
-  const monitor = toHost ? (
-    <Monitor className="weq-message-send-host" size={10} aria-hidden />
-  ) : undefined;
-  return (
-    <span
-      className={cn('weq-message-sending', toHost && 'is-to-host')}
-      role="status"
-      aria-label={label}
-      title={label}
-    >
-      {transferId ? (
-        <TransferRing
-          progress={progress ?? { phase: 'preparing' }}
-          label={label}
-          center={monitor}
-        />
-      ) : (
-        <>
-          <LoaderCircle className="weq-message-send-spinner" size={toHost ? 22 : 16} aria-hidden />
-          {monitor}
-        </>
-      )}
-    </span>
-  );
-}
 
 export const MessageStickyAvatar = memo(function MessageStickyAvatar({
   message,
@@ -170,11 +147,17 @@ export const MessageStickyAvatar = memo(function MessageStickyAvatar({
                     tempSourceGroupCode: conversation.group.identityValue,
                     tempSourceGroupName: conversation.group.name,
                   }
-                : {}),
+                : conversation.type === 'direct'
+                  ? { pokePeerId: directPokePeerId(conversation) }
+                  : {}),
             })
           : undefined,
     );
   }
+  const senderProtected = isForwardSupplementSenderProtected(message);
+  const disableQqShow = senderProtected || Boolean(message.forwardSupplement);
+  const effectiveOnAvatarClick = senderProtected ? undefined : onAvatarClick;
+  const effectiveOnAvatarContextMenu = senderProtected ? undefined : onAvatarContextMenu;
   const avatarContent = (
     <>
       {!mine && conversation.generated?.kind === 'assistant' ? (
@@ -184,17 +167,18 @@ export const MessageStickyAvatar = memo(function MessageStickyAvatar({
       ) : (
         <SenderAvatar
           name={senderName}
-          uin={sender.identityValue}
+          uin={senderProtected ? undefined : sender.identityValue}
           avatarUrl={senderAvatarUrl}
           seed={senderSeed}
           widget={dress.widget}
           fallbackUrl={dress.fallbackPendant}
+          enableQqShow={disableQqShow ? false : undefined}
         />
       )}
       {!mine ? avatarBadge : null}
     </>
   );
-  const AvatarContainer = onAvatarClick ? 'button' : 'span';
+  const AvatarContainer = effectiveOnAvatarClick ? 'button' : 'span';
   return (
     <AvatarContainer
       ref={(node: HTMLElement | null) => {
@@ -202,12 +186,12 @@ export const MessageStickyAvatar = memo(function MessageStickyAvatar({
       }}
       className={cn(
         'weq-sticky-avatar-host',
-        onAvatarClick ? 'message-avatar-button' : 'message-avatar-wrap',
+        effectiveOnAvatarClick ? 'message-avatar-button' : 'message-avatar-wrap',
         mine && 'is-self mine',
       )}
       data-record-widget={dress.attributes['data-record-widget']}
       data-widget={dress.attributes['data-widget']}
-      {...(onAvatarClick
+      {...(effectiveOnAvatarClick
         ? {
             type: 'button',
             'data-weq-force-click': 'profile',
@@ -216,7 +200,9 @@ export const MessageStickyAvatar = memo(function MessageStickyAvatar({
           }
         : {})}
       onContextMenu={
-        onAvatarContextMenu ? (event) => onAvatarContextMenu(event, sender) : undefined
+        effectiveOnAvatarContextMenu
+          ? (event) => effectiveOnAvatarContextMenu(event, sender)
+          : undefined
       }
     >
       {avatarContent}
@@ -285,6 +271,7 @@ function MessageBubbleBody({
   onAction,
   onReedit,
   onDismissUnsent,
+  onRemoveForwardSupplement,
   onStartOutgoing,
   onOpenDeviceDetails,
   onAvatarClick,
@@ -369,6 +356,8 @@ function MessageBubbleBody({
    * 时间线末尾，所以给一个一次点击的移除按钮；内容不进原库，不需要二次确认。
    */
   onDismissUnsent?: (message: Message) => void;
+  /** 从 WeQ 独立补全层移除单条合并转发补全消息（零修改 QQ 原库）。 */
+  onRemoveForwardSupplement?: (message: Message) => void | Promise<void>;
   onStartOutgoing?: (message: Message) => void;
   onOpenDeviceDetails?: (message: Message) => void;
   onAvatarClick?: (sender: User, anchor: { x: number; y: number }) => void;
@@ -418,47 +407,11 @@ function MessageBubbleBody({
   const effectiveSurface: MessageDisplaySurface =
     surface ?? (alwaysShowTime || alwaysShowDate ? 'independent' : 'timeline');
   const collapseLongMessages = usePreferenceValue('collapseLongMessages');
-  const collapseEligible =
-    collapseLongMessages &&
-    variant !== 'plain' &&
-    (effectiveSurface === 'timeline' || effectiveSurface === 'forward');
   const [longMessageOverflow, setLongMessageOverflow] = useState(false);
   const [longMessageExpanded, setLongMessageExpanded] = useState(false);
-  useLayoutEffect(() => {
-    setLongMessageExpanded(false);
-  }, [message.id, collapseEligible]);
-  useLayoutEffect(() => {
-    if (!collapseEligible) {
-      setLongMessageOverflow(false);
-      return;
-    }
-    const el = collapsibleContentRef.current;
-    if (!el) return;
-    let observedChild: Element | null = null;
-    let ro: ResizeObserver | null = null;
-    const syncChildObserver = () => {
-      if (!ro) return;
-      const nextChild = el.firstElementChild;
-      if (nextChild === observedChild) return;
-      if (observedChild) ro.unobserve(observedChild);
-      observedChild = nextChild;
-      if (observedChild) ro.observe(observedChild);
-    };
-    const measure = () => {
-      syncChildObserver();
-      const next = el.scrollHeight > COLLAPSE_LONG_MESSAGE_THRESHOLD_PX;
-      setLongMessageOverflow((prev) => (prev === next ? prev : next));
-    };
-    if (typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(measure);
-      ro.observe(el);
-    }
-    measure();
-    return () => ro?.disconnect();
-  }, [collapseEligible, message.id, message.body, message.qqElements]);
-  const isLongMessageCollapsed = collapseEligible && longMessageOverflow && !longMessageExpanded;
   const [pendingActionId, setPendingActionId] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
+  const [removingSupplement, setRemovingSupplement] = useState(false);
   const [reeditArmed, setReeditArmed] = useState(false);
   const [reeditBusy, setReeditBusy] = useState(false);
   const reeditPending = useRef(false);
@@ -482,6 +435,37 @@ function MessageBubbleBody({
     pending: outgoingMetadata,
     fallbackPendant: pendantUrl,
   });
+  const renderContext = { message, conversation, sender, mine, fontSize: dress.fontSize };
+  const renderer = (renderers ?? defaultMessageRenderers).find((item) => item.match(renderContext));
+  const isCustomRenderer = Boolean(
+    renderer && renderer.id !== 'plain-text' && renderer.id !== 'qq-elements',
+  );
+  const collapseEligible =
+    collapseLongMessages &&
+    variant !== 'plain' &&
+    (effectiveSurface === 'timeline' || effectiveSurface === 'forward') &&
+    (isCustomRenderer || Boolean(dress.fontSize) || mayExceedLongMessageThreshold(message));
+  useLayoutEffect(() => {
+    setLongMessageExpanded(false);
+  }, [message.id, collapseEligible]);
+  useLayoutEffect(() => {
+    if (!collapseEligible) {
+      setLongMessageOverflow(false);
+      return;
+    }
+    const el = collapsibleContentRef.current;
+    if (!el) return;
+    let handle: ReturnType<typeof observeLongMessageElement> | null = null;
+    const measure = () => {
+      handle?.syncChild();
+      const next = el.scrollHeight > COLLAPSE_LONG_MESSAGE_THRESHOLD_PX;
+      setLongMessageOverflow((prev) => (prev === next ? prev : next));
+    };
+    handle = observeLongMessageElement(el, measure);
+    measure();
+    return () => handle?.disconnect();
+  }, [collapseEligible, message.id, message.body, message.qqElements]);
+  const isLongMessageCollapsed = collapseEligible && longMessageOverflow && !longMessageExpanded;
   // Deleted origin — prefer the explicit kind; fall back to the legacy boolean
   // (which always meant a WeQ delete). `qq` = QQ-native recall, not restorable.
   const resolvedKind: 'weq' | 'qq' | null = deletedKind ?? (deleted ? 'weq' : null);
@@ -566,11 +550,21 @@ function MessageBubbleBody({
     const target = event.target;
     if (event.pointerType === 'touch') {
       resetSwipeReply();
+      const pane = event.currentTarget.closest<HTMLElement>('.chat-pane');
+      const paneRect = pane?.getBoundingClientRect();
+      // 竖屏群聊右边缘留给群聊侧栏拉出手势，与消息左滑引用区分。
+      const insideRightGroupEdge =
+        Boolean(pane?.classList.contains('with-group-info')) &&
+        Boolean(pane?.classList.contains('has-compact-header')) &&
+        paneRect !== undefined &&
+        paneRect.width > 0 &&
+        paneRect.right - event.clientX <= MOBILE_EDGE_SWIPE_INSET;
       if (
         onSwipeReply &&
         event.isPrimary &&
         event.button === 0 &&
-        event.clientX > 24 &&
+        event.clientX > MOBILE_EDGE_SWIPE_INSET &&
+        !insideRightGroupEdge &&
         target instanceof Element &&
         // 引用预览可轻点跳转，也可从这里开始滑动整条消息。
         !target.closest(
@@ -759,6 +753,31 @@ function MessageBubbleBody({
     }
   }
 
+  async function handleRemoveForwardSupplementClick(event: ReactMouseEvent<HTMLButtonElement>) {
+    event.stopPropagation();
+    if (!onRemoveForwardSupplement || removingSupplement) {
+      return;
+    }
+    setRemovingSupplement(true);
+    try {
+      await onRemoveForwardSupplement(message);
+    } catch (error) {
+      notificationToast.push({
+        tone: 'error',
+        title: '移除合并转发补全失败',
+        detail: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      setRemovingSupplement(false);
+    }
+  }
+
+  const senderProtected = isForwardSupplementSenderProtected(message);
+  const disableQqShow = senderProtected || Boolean(message.forwardSupplement);
+  const effectiveOnAvatarClick = senderProtected ? undefined : onAvatarClick;
+  const effectiveProfileTarget = senderProtected ? undefined : profileTarget;
+  const effectiveOnAvatarContextMenu = senderProtected ? undefined : onAvatarContextMenu;
+
   const chatShortcut = useContext(ProfileChatShortcutContext);
   const openAvatarMenu = useContext(ChatAvatarMenuContext);
   function handleAvatarClick(event: ReactMouseEvent<HTMLButtonElement>) {
@@ -769,7 +788,7 @@ function MessageBubbleBody({
         : { x: event.clientX, y: event.clientY, trigger: event.currentTarget };
     activateProfile(
       event,
-      () => onAvatarClick?.(sender, anchor),
+      () => effectiveOnAvatarClick?.(sender, anchor),
       getAvatarChatShortcut
         ? getAvatarChatShortcut(sender)
         : !conversation.generated
@@ -782,7 +801,9 @@ function MessageBubbleBody({
                     tempSourceGroupCode: conversation.group.identityValue,
                     tempSourceGroupName: conversation.group.name,
                   }
-                : {}),
+                : conversation.type === 'direct'
+                  ? { pokePeerId: directPokePeerId(conversation) }
+                  : {}),
             })
           : undefined,
     );
@@ -797,22 +818,23 @@ function MessageBubbleBody({
       ) : (
         <SenderAvatar
           name={senderName}
-          uin={sender.identityValue}
+          uin={senderProtected ? undefined : sender.identityValue}
           avatarUrl={senderAvatarUrl}
           seed={senderSeed}
           widget={dress.widget}
           fallbackUrl={dress.fallbackPendant}
+          enableQqShow={disableQqShow ? false : undefined}
         />
       )}
       {!mine ? avatarBadge : null}
     </>
   );
-  const AvatarContainer = onAvatarClick ? 'button' : 'span';
+  const AvatarContainer = effectiveOnAvatarClick ? 'button' : 'span';
   const avatar = groupContinuation ? null : avatarOverride ? (
     avatarOverride
-  ) : profileTarget && !onAvatarClick ? (
+  ) : effectiveProfileTarget && !effectiveOnAvatarClick ? (
     <ProfileAvatar
-      target={profileTarget}
+      target={effectiveProfileTarget}
       className={cn('message-avatar-button', visualMine && 'is-self')}
     >
       {avatarContent}
@@ -820,10 +842,10 @@ function MessageBubbleBody({
   ) : (
     <AvatarContainer
       className={cn(
-        onAvatarClick ? 'message-avatar-button' : 'message-avatar-wrap',
+        effectiveOnAvatarClick ? 'message-avatar-button' : 'message-avatar-wrap',
         visualMine && 'is-self',
       )}
-      {...(onAvatarClick
+      {...(effectiveOnAvatarClick
         ? {
             type: 'button',
             'data-weq-force-click': 'profile',
@@ -833,7 +855,9 @@ function MessageBubbleBody({
           }
         : {})}
       onContextMenu={
-        onAvatarContextMenu ? (event) => onAvatarContextMenu(event, sender) : undefined
+        effectiveOnAvatarContextMenu
+          ? (event) => effectiveOnAvatarContextMenu(event, sender)
+          : undefined
       }
     >
       {avatarContent}
@@ -875,7 +899,7 @@ function MessageBubbleBody({
           />
         ) : null}
         {senderNameVisible &&
-        onAvatarClick &&
+        effectiveOnAvatarClick &&
         (conversation.generated || message.historicalSenderName) ? (
           <button
             type="button"
@@ -901,8 +925,6 @@ function MessageBubbleBody({
         ) : null}
       </>
     ) : null;
-  const renderContext = { message, conversation, sender, mine, fontSize: dress.fontSize };
-  const renderer = (renderers ?? defaultMessageRenderers).find((item) => item.match(renderContext));
   const content =
     renderer?.render(renderContext) ?? renderDefaultMessageContent(message, dress.fontSize);
   const metaPlacement =
@@ -922,6 +944,8 @@ function MessageBubbleBody({
       reactionInteraction?.pending?.snapshot?.length,
   );
   const hasAttributeRow = Boolean(isEssence || todoState || intentSense.showChips || hasReactions);
+  const forwardSupplement = message.forwardSupplement;
+  const showForwardSupplementTag = Boolean(forwardSupplement);
   const showRecallTag = Boolean(recallText && !hideRecallTag);
   const showDeletedTag = Boolean(isDeleted && !hideDeletedBadge);
   const showQueuedTag = Boolean(
@@ -929,7 +953,12 @@ function MessageBubbleBody({
   );
   const showOptimisticTag = Boolean(outgoingMetadata && !showQueuedTag && optimisticText);
   const hasLifecycleRow = Boolean(
-    pendingAction || showRecallTag || showDeletedTag || showQueuedTag || showOptimisticTag,
+    pendingAction ||
+      showForwardSupplementTag ||
+      showRecallTag ||
+      showDeletedTag ||
+      showQueuedTag ||
+      showOptimisticTag,
   );
   const hasSideMetadata = metaPlacement === 'side';
   const headingProvenance =
@@ -948,15 +977,21 @@ function MessageBubbleBody({
         }
       />
     ) : null;
-  const sideAction =
-    optimistic === 'sending' ? (
-      <OutgoingSendProgress
-        transferId={message.transferId}
-        outgoingToHost={message.outgoingToHost}
-      />
-    ) : (
-      repeatAction
-    );
+  const sendingState =
+    optimistic === 'sending'
+      ? {
+          transferId: message.transferId,
+          outgoingToHost: message.outgoingToHost,
+        }
+      : null;
+  const [voiceSideAction, setVoiceSideAction] = useState<MessageSideVoiceAction | null>(null);
+  const sideAction = sendingState ? null : repeatAction;
+  const sideVoiceAction = sendingState ? null : voiceSideAction;
+  const renderedContent = (
+    <MessageSideVoiceActionContext.Provider value={hasSideMetadata ? setVoiceSideAction : null}>
+      {content}
+    </MessageSideVoiceActionContext.Provider>
+  );
   return (
     <div
       ref={lineRef}
@@ -1015,6 +1050,7 @@ function MessageBubbleBody({
           [
             '.weq-msg-lifecycle-row',
             Boolean(pendingAction),
+            showForwardSupplementTag,
             showRecallTag,
             showDeletedTag,
             showQueuedTag,
@@ -1087,7 +1123,7 @@ function MessageBubbleBody({
                     : undefined
                 }
               >
-                {content}
+                {renderedContent}
               </div>
               {longMessageOverflow ? (
                 isLongMessageCollapsed ? (
@@ -1126,11 +1162,13 @@ function MessageBubbleBody({
               ) : null}
             </div>
           ) : (
-            content
+            renderedContent
           )}
           {hasSideMetadata ? (
             <MessageSideSlot
               action={sideAction}
+              voiceAction={sideVoiceAction}
+              sendingState={sendingState}
               message={message}
               conversation={conversation}
               surface={effectiveSurface}
@@ -1142,6 +1180,13 @@ function MessageBubbleBody({
                   : undefined
               }
             />
+          ) : sendingState ? (
+            <div className="weq-message-side">
+              <OutgoingSendProgress
+                transferId={sendingState.transferId}
+                outgoingToHost={sendingState.outgoingToHost}
+              />
+            </div>
           ) : sideAction ? (
             <div className="weq-message-side">{sideAction}</div>
           ) : null}
@@ -1183,10 +1228,39 @@ function MessageBubbleBody({
             ) : null}
           </div>
         ) : null}
-        {/* 状态与生命周期行：撤回中、防撤回、已删除／QQ删除及「恢复」、排队／失败／静默丢弃及「移除」并排。 */}
+        {/* 状态与生命周期行：撤回中、合并转发补全及「移除」、防撤回、已删除／QQ删除及「恢复」、排队／失败／静默丢弃及「移除」并排。 */}
         {hasLifecycleRow ? (
           <div className="weq-message-followup weq-msg-lifecycle-row">
             {pendingAction}
+            {forwardSupplement ? (
+              <>
+                <span
+                  className="weq-msg-status-tag weq-msg-forward-supplement-tag"
+                  title={forwardSupplementStatusTitle(forwardSupplement)}
+                  data-sanitization-level={forwardSupplement.sanitizationLevel}
+                >
+                  <Forward size={12} aria-hidden />
+                  <span>{forwardSupplementStatusLabel()}</span>
+                </span>
+                {!selectionMode && onRemoveForwardSupplement ? (
+                  <button
+                    type="button"
+                    className="weq-msg-status-action weq-msg-remove-supplement"
+                    title="从 WeQ 独立补全层移除这条补全记录（不修改 QQ 原库）"
+                    aria-label="移除这条合并转发补全消息"
+                    disabled={removingSupplement}
+                    aria-busy={removingSupplement || undefined}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      void handleRemoveForwardSupplementClick(event);
+                    }}
+                  >
+                    <X size={12} aria-hidden />
+                    <span>{removingSupplement ? '移除中…' : '移除'}</span>
+                  </button>
+                ) : null}
+              </>
+            ) : null}
             {showRecallTag ? (
               <StatusTag
                 {...statusProps}
@@ -1297,9 +1371,7 @@ function MessageBubbleBody({
                       `is-${optimistic}`,
                       optimisticRejected && 'is-rejected',
                     )}
-                    title={
-                      '服务端回了成功但没有分配消息序号，这条很可能被静默丢弃了 —— 请让对方确认是否收到'
-                    }
+                    title={'服务端未分配消息序号，这条消息可能未被送达，请与对方确认。'}
                   >
                     <TriangleAlert size={12} />
                     <span>{optimisticText}</span>

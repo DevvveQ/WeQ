@@ -13,6 +13,7 @@ import {
   VideoOff,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -275,6 +276,8 @@ export function GroupCallWindow({
   const removeTitleId = useId();
   const railId = useId();
   const [error, setError] = useState('');
+  const [leaveFailed, setLeaveFailed] = useState(false);
+  const leavingRef = useRef(false);
   const [notice, setNotice] = useState('');
   const locked = useAppLock((state) => state.locked);
   trpc.groupCall.state.useSubscription(
@@ -423,12 +426,22 @@ export function GroupCallWindow({
           : info.state === 'connecting'
             ? '正在连接…'
             : '通话中';
-  async function leave() {
-    try {
-      if (!finished) await client.groupCall.leave.mutate({ id });
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-      return;
+  async function leave(force = false) {
+    const shouldForce = force || leavingRef.current;
+    if (!shouldForce && !finished) {
+      leavingRef.current = true;
+      try {
+        await client.groupCall.leave.mutate({ id });
+        setLeaveFailed(false);
+      } catch (reason) {
+        setLeaveFailed(true);
+        setError(reason instanceof Error ? reason.message : String(reason));
+        return;
+      } finally {
+        leavingRef.current = false;
+      }
+    } else if (!finished && !leavingRef.current) {
+      void client.groupCall.leave.mutate({ id }).catch(() => {});
     }
     tool.close();
     onClose();
@@ -496,6 +509,17 @@ export function GroupCallWindow({
             <MessageCircle size={16} aria-hidden />
             <ToolbarLabel>消息</ToolbarLabel>
           </button>
+          {tool.fallback ? (
+            <button
+              title={finished ? '关闭' : '退出并关闭'}
+              aria-label={finished ? '关闭群通话' : '退出并关闭群通话'}
+              type="button"
+              className="weq-group-call-action"
+              onClick={() => void leave(true)}
+            >
+              <X size={16} aria-hidden />
+            </button>
+          ) : null}
         </div>
       </header>
       {error ? (
@@ -593,7 +617,7 @@ export function GroupCallWindow({
                   onToggleCamera={() =>
                     action(client.groupCall.camera.mutate({ id, on: !info.cameraOn }))
                   }
-                  onHangup={() => void leave()}
+                  onHangup={() => void leave(leaveFailed)}
                 />
               </div>
             )}
@@ -822,7 +846,7 @@ export function GroupCallWindow({
       className="weq-group-call-inline"
       centered
       dismissOnOutside={false}
-      onClose={() => void leave()}
+      onClose={() => void leave(leaveFailed)}
     >
       {content}
     </Modal>

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { closeAllFixtureDbs, createSqliteStub, fixtureDb } from '@weq/testkit';
+import { getAuxSqliteWorkerClient } from '../src/aux_sqlite/client';
 import { GroupMsgDb } from '../src/msg/group';
 
 const requireHere = createRequire(import.meta.url);
@@ -109,6 +110,7 @@ describe('cache/group-sender-names/*.sqlite 无损压缩、迁移与 rebuilding 
       });
     } finally {
       db.close();
+      await getAuxSqliteWorkerClient().flush();
     }
 
     const afterCheck = new DatabaseSync(indexPath);
@@ -163,6 +165,7 @@ describe('cache/group-sender-names/*.sqlite 无损压缩、迁移与 rebuilding 
       ]);
     } finally {
       freshDb.close();
+      await getAuxSqliteWorkerClient().flush();
     }
 
     const cpCheck = new DatabaseSync(freshIndex);
@@ -328,6 +331,7 @@ describe('cache/group-sender-names/*.sqlite 无损压缩、迁移与 rebuilding 
       ]);
     } finally {
       db.close();
+      await getAuxSqliteWorkerClient().flush();
     }
 
     const check = new DatabaseSync(indexPath);

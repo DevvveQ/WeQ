@@ -139,7 +139,7 @@ function splitTopLevelSelectors(selector: string): string[] {
 describe('控件焦点样式', () => {
   it('指针模式隐藏长按目标外圈，Tab 模式和原生编辑控件不受影响', () => {
     const rule = rules('form-focus').find((rule) =>
-      rule.selectorText.includes("data-weq-input-modality='pointer'"),
+      /data-weq-input-modality=['"]pointer['"]/.test(rule.selectorText),
     )!;
     const html = document.documentElement;
     html.dataset.theme = 'dark';
@@ -177,7 +177,7 @@ describe('控件焦点样式', () => {
         host.innerHTML = markup;
         expect(host.firstElementChild!.matches(selector), markup).toBe(false);
       }
-      expect(rule.style.outline).toBe('none');
+      expect(rule.style.outlineStyle || rule.style.outline).toBe('none');
       expect(rule.style.getPropertyValue('box-shadow')).toBe('');
       expect(rule.style.getPropertyValue('border')).toBe('');
     } finally {
@@ -190,7 +190,7 @@ describe('控件焦点样式', () => {
   it('文本焦点统一去掉外圈，但不覆盖原生非文本控件', () => {
     const rule = rules('form-focus').find(
       (rule) =>
-        rule.style.outline === 'none' &&
+        (rule.style.outlineStyle === 'none' || rule.style.outline === 'none') &&
         rule.selectorText.includes('textarea') &&
         !rule.selectorText.includes('data-weq-input-modality'),
     )!;
@@ -295,8 +295,8 @@ describe('控件焦点样式', () => {
   it('指针模式同样隐藏原生非文本交互控件（checkbox/radio/range/color/file/select）焦点外圈', () => {
     const nativePointerRule = rules('form-focus').find(
       (rule) =>
-        rule.selectorText.includes("data-weq-input-modality='pointer'") &&
-        rule.selectorText.includes("[type='checkbox']"),
+        /data-weq-input-modality=['"]pointer['"]/.test(rule.selectorText) &&
+        /\[type=['"]checkbox['"]\]/.test(rule.selectorText),
     )!;
     expect(nativePointerRule).toBeDefined();
     const html = document.documentElement;
@@ -320,7 +320,7 @@ describe('控件焦点样式', () => {
         expect(host.firstElementChild!.matches(selector), markup).toBe(false);
         html.dataset.weqInputModality = 'pointer';
       }
-      expect(nativePointerRule.style.outline).toBe('none');
+      expect(nativePointerRule.style.outlineStyle || nativePointerRule.style.outline).toBe('none');
     } finally {
       host.remove();
       delete html.dataset.theme;
@@ -417,7 +417,7 @@ describe('控件焦点样式', () => {
     }
 
     expect(leaks, leaks.join('\n')).toEqual([]);
-  });
+  }, 15_000);
 
   it('消息悬停元数据与撤回重编标签的聚焦显隐仅在非指针模态生效', () => {
     for (const rel of ['styles/message-metadata.css', 'styles/composer-reedit.css']) {

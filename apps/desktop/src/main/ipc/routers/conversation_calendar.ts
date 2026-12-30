@@ -1434,7 +1434,7 @@ export const conversationCalendarRouter = router({
       if (!roamingOnly.length) {
         return {
           mode: 'qq' as const,
-          items: finalizeMessageWires(
+          items: await finalizeMessageWires(
             services,
             chatKind,
             target.conv,
@@ -1484,7 +1484,7 @@ export const conversationCalendarRouter = router({
       const hasMore = !nextLocalDone || nextRoamingOffset < roamingOnly.length;
       return {
         mode: 'qq' as const,
-        items: finalizeMessageWires(services, chatKind, target.conv, mergedDesc.reverse()),
+        items: await finalizeMessageWires(services, chatKind, target.conv, mergedDesc.reverse()),
         deletedIds,
         hiddenIds,
         hasMore,

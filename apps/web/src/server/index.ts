@@ -28,6 +28,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   weqBackupRestoreStatus,
+  disposeSharedAnalyticsWorker,
   setHost,
   initRuntimeLogging,
   configureDevelopmentLogging,
@@ -44,6 +45,7 @@ import { getIntentSenseLocalEngine } from '@weq/desktop/main/intent_sense/bridge
 import { assistantResourceServer } from '@weq/desktop/main/weq_assistant/server';
 import { markQqSyncClosing, shutdownQqSyncIfIdle } from '@weq/desktop/main/qq_sync/runtime';
 import { appRouter } from '@weq/desktop/main/ipc/router';
+import { findCallManager } from '@weq/desktop/main/call_registry';
 import { currentGroupCall } from '@weq/desktop/main/group_call';
 import { startAnnouncements } from '@weq/desktop/main/announcements';
 import { AuthGate } from './auth';
@@ -58,9 +60,13 @@ import { createNodeCollector } from '@weq/service/performance-node';
 import { performanceDatabaseDetails } from '@weq/desktop/main/performance_database';
 import { getBackupContext } from '@weq/desktop/main/context/backup_context';
 import { startOverviewStatistics } from '@weq/desktop/main/overview_statistics';
+import { shutdownAuxSqliteWorker } from '@weq/desktop/main/aux_sqlite_client';
 import { storageOptimizationTasks } from '@weq/desktop/main/storage_optimization_tasks';
+import { resolveComputeWorkerPath } from '@weq/desktop/main/worker_path';
+import { configureComputeWorkerPath, disposeComputeWorker } from '@weq/service/compute-worker';
 
 const here = dirname(fileURLToPath(import.meta.url));
+configureComputeWorkerPath(() => resolveComputeWorkerPath(here));
 
 const HOST = process.env.WEQ_HOST || '127.0.0.1';
 const PORT = Number(process.env.WEQ_PORT || DEFAULT_SERVICE_PORTS.web);
@@ -147,7 +153,7 @@ async function main(): Promise<void> {
       archiveRoot: DATA_DIR,
     }),
   });
-  process.once('exit', () => statistics.close());
+  process.once('exit', () => void statistics.close());
   // 在监听端口前完成握手，不能以仅能显示登录页的状态宣告启动成功。
   if (isSea()) {
     loadNative();
@@ -212,12 +218,17 @@ async function main(): Promise<void> {
     remote: !isLoopback,
     cookieName: `weq_session_${createHash('sha256').update(DATA_DIR).digest('hex').slice(0, 16)}`,
   });
+  const callMedia = {
+    c2cManager: () => findCallManager(),
+    groupSession: (id: string) => currentGroupCall(id)?.session,
+  };
   const { server, port } = await startServer({
     port: PORT,
     host: HOST,
     publicDir: PUBLIC_DIR,
     auth,
     trpc: createTrpcHandler(appRouter, auth),
+    callMedia,
   });
   const closeSockets = attachWsHandler(
     server,
@@ -226,6 +237,7 @@ async function main(): Promise<void> {
     undefined,
     undefined,
     (id) => currentGroupCall(id)?.session,
+    callMedia,
   );
 
   console.log(`\n  WeQ Web  →  http://${isLoopback ? '127.0.0.1' : HOST}:${port}`);
@@ -238,6 +250,7 @@ async function main(): Promise<void> {
     shuttingDown = true;
     stopAnnouncements();
     closeSockets();
+    disposeSharedAnalyticsWorker();
     getAppContext().bootstrap?.enhancements.updates.stop();
     void assistantResourceServer.shutdown();
     const qqSyncRoot = getAppContext().bootstrap?.qqSyncRoot;
@@ -252,7 +265,9 @@ async function main(): Promise<void> {
       performanceMonitor.dispose(),
       intentEngine.stop(),
       qqSyncStopped,
-    ]);
+      disposeComputeWorker(),
+      statistics.close(),
+    ]).then(() => shutdownAuxSqliteWorker());
     server.close(() => {
       void servicesStopped.finally(async () => {
         await flushFileLogger();

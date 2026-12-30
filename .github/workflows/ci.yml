@@ -214,7 +214,7 @@ jobs:
           WEQ_TEST_TIMINGS: ${{ runner.temp }}/test-timings.json
         run: >-
           pnpm --filter @weq/desktop test
-          --shard=${{ matrix.shard }} --pool=forks --maxWorkers=4 --minWorkers=1
+          --shard=${{ matrix.shard }} --pool=forks --maxWorkers=4
           --reporter=default --reporter=json --outputFile=${{ runner.temp }}/test-results.json
           --reporter=../../scripts/test-timing-reporter.mjs
 
@@ -224,7 +224,7 @@ jobs:
           WEQ_TEST_TIMINGS: ${{ runner.temp }}/test-timings.json
         run: >-
           pnpm --filter @weq/service test
-          --maxWorkers=4 --minWorkers=1
+          --maxWorkers=4
           --reporter=default --reporter=json --outputFile=${{ runner.temp }}/test-results.json
           --reporter=../../scripts/test-timing-reporter.mjs
 
@@ -232,7 +232,7 @@ jobs:
         if: matrix.suite == 'core'
         run: >-
           pnpm -r --filter '!@weq/desktop' --filter '!@weq/service'
-          --no-sort --no-bail --workspace-concurrency=2 test --maxWorkers=2 --minWorkers=1
+          --no-sort --no-bail --workspace-concurrency=2 test --maxWorkers=2
 
       - name: Check CI orchestration and reports
         if: matrix.suite == 'core'

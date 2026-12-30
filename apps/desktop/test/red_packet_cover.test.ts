@@ -3,6 +3,7 @@ import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RedPacketPanel } from '../src/renderer/src/im-template/template/redPacketPanel';
+import { useToast } from '../src/renderer/src/components/Toast.shared';
 import { redPackSkinUrl } from '../src/renderer/src/lib/resourceUrl';
 
 type CatalogResult = {
@@ -35,8 +36,47 @@ const catalog = vi.hoisted(() => ({
     }) as CatalogResult,
 }));
 
+const addSkin = vi.hoisted(() => ({
+  mutateAsync: vi.fn(async (_input: { skinId: number }) => ({
+    ok: true,
+    code: 0,
+    message: 'success',
+  })),
+}));
+
+const owned = vi.hoisted(() => ({
+  calls: [] as Array<{ input: unknown; options: unknown }>,
+  invalidate: vi.fn(async () => {}),
+  resolve: () =>
+    ({
+      data: {
+        code: 0,
+        currentSkinId: 2658,
+        skins: [
+          {
+            id: 2658,
+            name: '生日快乐祝福',
+            variants: ['preview'],
+            jumpText: '',
+            jumpUrl: '',
+            validity: '有效期至 2027-01-12',
+            expiresAt: 1799739329,
+            active: 1,
+          },
+        ],
+      },
+      isLoading: false,
+      isInitialLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    }) as unknown,
+}));
+
 vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
+    useUtils: () => ({
+      account: { redpack: { owned: { invalidate: owned.invalidate } } },
+    }),
     account: {
       redpack: {
         catalog: {
@@ -44,6 +84,15 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
             catalog.calls.push({ input, options });
             return catalog.resolve(input);
           },
+        },
+        owned: {
+          useQuery: (input: unknown, options: unknown) => {
+            owned.calls.push({ input, options });
+            return owned.resolve();
+          },
+        },
+        add: {
+          useMutation: () => ({ mutateAsync: addSkin.mutateAsync, isLoading: false }),
         },
       },
     },
@@ -72,6 +121,11 @@ const cleanups: (() => void)[] = [];
 
 beforeEach(() => {
   catalog.calls = [];
+  addSkin.mutateAsync.mockReset();
+  addSkin.mutateAsync.mockResolvedValue({ ok: true, code: 0, message: 'success' });
+  owned.calls = [];
+  owned.invalidate.mockClear();
+  useToast.setState({ toasts: [], leaving: [], seq: 0 });
   catalog.resolve = () => ({
     data: { skins: SKINS, total: SKINS.length, generatedAt: 0 },
     isLoading: false,
@@ -141,7 +195,7 @@ function selectCover(host: ParentNode, name: string): void {
 describe('RedPacketPanel 封面选择', () => {
   it('点击「选择封面」打开紧凑列表，显示封面名称；选中后预览切换，恢复默认后回到默认封面', () => {
     const { host, onClose } = mountPanel();
-    expect(previewImg(host).getAttribute('src')).toContain('normal_bag.png');
+    expect(previewImg(host).getAttribute('src')).toContain('redbag-default.svg');
     expect(host.querySelector('.redpacket-cover-current')?.textContent).toBe('默认封面');
     expect(host.querySelector('.redpacket-cover-sheet')).toBeNull();
     expect(
@@ -153,12 +207,15 @@ describe('RedPacketPanel 封面选择', () => {
       catalog.calls.some((call) => (call.options as { enabled?: boolean }).enabled === true),
     ).toBe(true);
     const cards = [...host.querySelectorAll<HTMLButtonElement>('.redpacket-cover-card')];
+    // 红包封面按 id 降序：新封面在前、旧封面在后。
     expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual([
       '默认封面',
-      '生日快乐祝福',
       '招财进宝',
+      '生日快乐祝福',
     ]);
     expect(cards[0]!.getAttribute('aria-pressed')).toBe('true');
+    expect(cards[1]!.getAttribute('aria-label')).toBe('招财进宝');
+    expect(cards[2]!.getAttribute('aria-label')).toBe('生日快乐祝福');
     // 2:3 竖图，alt 用封面名。
     const cardImg = host.querySelector<HTMLImageElement>(
       '.redpacket-cover-card[aria-label="生日快乐祝福"] img',
@@ -194,7 +251,7 @@ describe('RedPacketPanel 封面选择', () => {
     );
     click(host.querySelector<HTMLButtonElement>('.redpacket-cover-reset'));
     expect(host.querySelector('.redpacket-cover-sheet')).toBeNull();
-    expect(previewImg(host).getAttribute('src')).toContain('normal_bag.png');
+    expect(previewImg(host).getAttribute('src')).toContain('redbag-default.svg');
     expect(host.querySelector('.redpacket-cover')?.getAttribute('data-cover')).toBe('default');
     expect(host.querySelector('.redpacket-cover-current')?.textContent).toBe('默认封面');
   });
@@ -210,9 +267,9 @@ describe('RedPacketPanel 封面选择', () => {
     expect(previewImg(host).getAttribute('src')).toBe(redPackSkinUrl(2658, 'preview'));
     expect(host.querySelector('.redpacket-cover')?.getAttribute('data-cover')).toBe('custom');
 
-    // 恢复默认后再切类型，默认封面跟着口令类型换成 password_bag。
+    // 恢复默认后再切类型，默认封面跟着口令类型换成 redbag-password.svg。
     selectCover(host, '默认封面');
-    expect(previewImg(host).getAttribute('src')).toContain('password_bag.png');
+    expect(previewImg(host).getAttribute('src')).toContain('redbag-password.svg');
     expect(host.querySelector('.redpacket-cover')?.getAttribute('data-cover')).toBe('default');
   });
 
@@ -288,7 +345,7 @@ describe('RedPacketPanel 封面选择', () => {
     expect(host.querySelector('.redpacket-cover-card[aria-label="默认封面"]')).not.toBeNull();
     click(host.querySelector('.redpacket-cover-card[aria-label="默认封面"]'));
     expect(host.querySelector('.redpacket-cover-sheet')).toBeNull();
-    expect(previewImg(host).getAttribute('src')).toContain('normal_bag.png');
+    expect(previewImg(host).getAttribute('src')).toContain('redbag-default.svg');
   });
 
   it('自定义封面图加载失败时自动回退默认封面并标记失效', () => {
@@ -300,7 +357,7 @@ describe('RedPacketPanel 封面选择', () => {
       previewImg(host).dispatchEvent(new MouseEvent('error'));
     });
     const img = previewImg(host);
-    expect(img.getAttribute('src')).toContain('normal_bag.png');
+    expect(img.getAttribute('src')).toContain('redbag-default.svg');
     expect(host.querySelector('.redpacket-cover')?.getAttribute('data-cover')).toBe('default');
     const current = host.querySelector('.redpacket-cover-current')!;
     expect(current.textContent).toContain('生日快乐祝福');
@@ -311,6 +368,65 @@ describe('RedPacketPanel 封面选择', () => {
     selectCover(host, '生日快乐祝福');
     expect(previewImg(host).getAttribute('src')).toBe(redPackSkinUrl(2658, 'preview'));
     expect(host.querySelector('.redpacket-cover-current')?.textContent).toBe('生日快乐祝福');
+  });
+
+  it('封面卡片支持添加到账号，业务失败时用 toast 展示服务端原因', async () => {
+    addSkin.mutateAsync.mockResolvedValueOnce({
+      ok: false,
+      code: 1021,
+      message: 'paid skin must be purchased',
+    });
+    const { host } = mountPanel();
+    openPicker(host);
+    expect(host.querySelector('button[aria-label="添加 默认封面 到账号"]')).toBeNull();
+    const addButton = host
+      .querySelector<HTMLButtonElement>('.redpacket-cover-card[aria-label="生日快乐祝福"]')
+      ?.parentElement?.querySelector<HTMLButtonElement>('.redpacket-cover-card-add');
+    expect(addButton?.getAttribute('aria-label')).toBe('添加 生日快乐祝福 到账号');
+    await act(async () => {
+      addButton!.click();
+    });
+    expect(addSkin.mutateAsync).toHaveBeenCalledWith({ skinId: 2658 });
+    const failed = useToast.getState().toasts.at(-1);
+    expect(failed?.tone).toBe('error');
+    expect(failed?.title).toContain('生日快乐祝福');
+    expect(failed?.detail).toBe('paid skin must be purchased');
+    // 添加失败不关闭选择层。
+    expect(host.querySelector('.redpacket-cover-sheet')).not.toBeNull();
+
+    await act(async () => {
+      addButton!.click();
+    });
+    const succeeded = useToast.getState().toasts.at(-1);
+    expect(succeeded?.tone).toBe('success');
+    expect(addButton?.disabled).toBe(true);
+    expect(addButton?.getAttribute('aria-label')).toBe('生日快乐祝福 已添加到账号');
+    expect(owned.invalidate).toHaveBeenCalledTimes(1);
+  });
+
+  it('点击「我的封面」切换查看已拥有的封面，再点返回全部', () => {
+    const { host } = mountPanel();
+    openPicker(host);
+    const toggle = host.querySelector<HTMLButtonElement>('.redpacket-cover-scope');
+    expect(toggle?.textContent).toContain('我的封面');
+    expect(host.querySelector('.redpacket-cover-card-add')).not.toBeNull();
+
+    act(() => {
+      toggle!.click();
+    });
+    expect(toggle?.getAttribute('aria-pressed')).toBe('true');
+    expect(
+      owned.calls.some((call) => (call.options as { enabled?: boolean }).enabled === true),
+    ).toBe(true);
+    expect(host.querySelector('.redpacket-cover-card[aria-label="生日快乐祝福"]')).not.toBeNull();
+    // 已拥有列表不再显示卡片添加按钮。
+    expect(host.querySelector('.redpacket-cover-card-add')).toBeNull();
+
+    act(() => {
+      toggle!.click();
+    });
+    expect(toggle?.getAttribute('aria-pressed')).toBe('false');
+    expect(host.querySelector('.redpacket-cover-card-add')).not.toBeNull();
   });
 
   it('关闭按钮 / 点外部 / Escape 都只关选择界面，Escape 不穿透到 document', () => {

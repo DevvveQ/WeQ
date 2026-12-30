@@ -29,7 +29,7 @@ void app.whenReady().then(async () => {
     width: 1180,
     height: 900,
     show: true,
-    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: false },
   });
   window.webContents.setWindowOpenHandler(({ url, frameName }) => {
     const options = applicationToolPopupOptions(url, frameName);

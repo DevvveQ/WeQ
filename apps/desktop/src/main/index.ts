@@ -4,7 +4,7 @@ import {
   accountSession,
   bindAccountSession,
 } from './window_account_runtime';
-import { controlCompositionWindow } from './composition_window';
+import { controlCompositionWindow, MAIN_WINDOW_SANDBOX } from './composition_window';
 import { flushConversationCalendarResults } from './ipc/routers/conversation_calendar';
 import {
   applicationToolPopupOptions,
@@ -20,6 +20,8 @@ import {
   registerMessageImageIpc,
   registerMessageImageWindow,
 } from './message_image';
+import { imageProcessor } from './image_processor';
+import { shutdownOcrEngine } from './ocr/engine';
 import { labelPerformanceWindow } from './performance_process_labels';
 import { installCallDisplayMediaHandler } from './call_display_media';
 import {
@@ -47,7 +49,8 @@ import {
   type Tray,
   type IpcMainEvent,
 } from 'electron';
-import { startOverviewStatistics } from './overview_statistics';
+import { overviewStatistics, startOverviewStatistics } from './overview_statistics';
+import { shutdownAuxSqliteWorker } from './aux_sqlite_client';
 import {
   guardStorageOptimizationQuit,
   storageOptimizationTasks,
@@ -82,7 +85,11 @@ import { probeQqProtocolHandler } from './context/qq_protocol';
 import { appRouter } from './ipc/router';
 import { beginStartupRecovery, isStartupSafeMode } from './startup_recovery';
 import { desktopStartupAccount, openStartupAccount, startupWindowLayout } from './startup_account';
+import { configureComputeWorkerPath, disposeComputeWorker } from '@weq/service/compute-worker';
+import { resolveComputeWorkerPath } from './worker_path';
 import { guardTrpcReply } from './ipc/reply_guard';
+
+configureComputeWorkerPath(() => resolveComputeWorkerPath(dirname(fileURLToPath(import.meta.url))));
 import { resolveResource } from './resource';
 import { RESOURCE_PRIVILEGED_SCHEME } from './resource_protocol';
 import { AVATAR_PRIVILEGED_SCHEME } from './avatar_protocol';
@@ -115,6 +122,7 @@ import { registerChannelIpc } from './channel';
 import { registerQzoneIpc } from './qzone';
 import { getMainWindow, setMainWindow } from './main_window';
 import { windowControlsStyle, type WindowControlsStyle } from '../shared/window_controls';
+import { resolveStartupBackground, resolveStartupThemeMode } from '../shared/startup_surface';
 import { installWindowChrome, publishWindowChrome, registerWindowChromeIpc } from './window_chrome';
 import { installMacForceClick } from './force_click';
 import {
@@ -159,10 +167,13 @@ import {
 } from './db_maintenance_lifecycle';
 import { desktopApplicationMenu } from './application_menu';
 import { publishDevelopmentWindow } from './development_window';
-import { createSystemTray } from './system_tray';
+import { createSystemTray, refreshSystemTrayMenu, type TrayAccountWindow } from './system_tray';
 import { installMacApplicationMenu, registerEditUndoIpc } from './edit_undo';
 import { registerEditContextMenu } from './edit_context_menu';
 import { registerCallVideoIpc } from './call_video_ipc';
+import { registerCallAudioIpc } from './call_audio_ipc';
+import { findCallManager } from './call_registry';
+import { registerBinaryUploadIpc } from './binary_upload_ipc';
 import { currentGroupCall } from './group_call';
 import { registerAttachHintIpc } from './attach_hint_ipc';
 import { backgroundServicesRunning } from './background_services';
@@ -170,6 +181,7 @@ import { registerElevationIpc } from './elevation_ipc';
 import { registerLongTermAuthorizationIpc } from './authorization/ipc';
 import {
   weqBackupRestoreStatus,
+  disposeSharedAnalyticsWorker,
   flushFileLogger,
   getLogDir,
   getLogger,
@@ -209,15 +221,20 @@ import {
   isDevelopmentPicker,
   prepareAccountPicker,
   prepareInstanceAccount,
+  shouldAllowUnopenedWindowClose,
 } from './account_instances';
 import { prepareMacAccountWindowSession } from './account_window_session';
 import { accountStorageMigrationPath, migrateAccountStorage } from './account_storage_migration';
 import { DesktopStorage, setDesktopStorage } from './desktop_storage';
-import { registerAccountWorker, savedAccountTarget } from './desktop_services/accounts';
+import {
+  registerAccountWorker,
+  savedAccountTarget,
+  WINDOW_BUSY_FOR_OPEN_HERE,
+} from './desktop_services/accounts';
 import { DesktopServiceRegistry } from './desktop_services/control';
 import { connectDesktopServices, desktopWebStatus } from './desktop_services/host';
 import { setAccountInstanceScope } from './account_instance_scope';
-import type { AccountInstanceInfo } from '../shared/account_instances';
+import type { AccountInstanceFocusTarget, AccountInstanceInfo } from '../shared/account_instances';
 // 发布预检仅执行固定的只读检查，在启动账户服务和创建窗口之前退出。
 if (app.isPackaged && process.argv.includes('--weq-verify-native-host')) {
   try {
@@ -290,12 +307,25 @@ interface AccountWindowState {
   storage?: DesktopStorage;
   stopWorker?: () => void;
   stopProtocols?: () => void;
+  openingHere?: boolean;
   closing?: boolean;
+}
+
+function createWindowInstances(assignedUin?: string, windowPickerId?: string): AccountInstances {
+  let instances: AccountInstances;
+  instances = new AccountInstances(defaultDataRoot, assignedUin, windowPickerId, {
+    isHeldLocally: (uin) =>
+      [...accountWindows.values()].some(
+        (entry) => !entry.closing && entry.instances !== instances && entry.instances.owns(uin),
+      ),
+    onChange: () => broadcastAccountInstancesChanged(),
+  });
+  return instances;
 }
 
 const primaryWindow: AccountWindowState = {
   runtime: primaryAccountRuntime,
-  instances: new AccountInstances(defaultDataRoot, accountTarget?.uin, pickerId),
+  instances: createWindowInstances(accountTarget?.uin, pickerId),
   profile: app.getPath('userData'),
   assignedUin: accountTarget?.uin,
   startupConfigId: accountTarget?.configId,
@@ -408,7 +438,10 @@ registerWindowControlsPreference(
 
 function registerWindowLifecycle(runtime: AccountRuntime) {
   const lifecycle = createMainWindowLifecycle({
-    canOpen: () => mainIpcHandler !== null && !isQuitting,
+    canOpen: () => {
+      const entry = accountWindows.get(runtime);
+      return mainIpcHandler !== null && !isQuitting && Boolean(entry && !entry.closing);
+    },
     getWindow: runtime.bind(getMainWindow),
     setWindow: runtime.bind(setMainWindow),
     createWindow,
@@ -425,7 +458,57 @@ function openMainWindow(): void {
   revealMainWindow();
 }
 
+function activeAccountSummary(entry: AccountWindowState): {
+  uin: string;
+  configId?: string;
+  displayName?: string;
+  static: boolean;
+} | null {
+  return entry.runtime.run(() => {
+    try {
+      const ctx = getAppContext();
+      if (!ctx.account) return null;
+      const record = ctx.services?.accountConfig.getRecord();
+      const uin = String(ctx.account.context.uin);
+      return {
+        uin,
+        configId: record?.configId ?? ctx.services?.accountConfig.getConfigId(),
+        displayName: record?.displayName,
+        static: record?.static === true,
+      };
+    } catch {
+      return null;
+    }
+  });
+}
+
+function broadcastAccountInstancesChanged(): void {
+  refreshSystemTrayMenu(tray);
+  for (const entry of accountWindows.values()) {
+    if (entry.closing) continue;
+    const win = entry.runtime.run(getMainWindow);
+    if (win && !win.isDestroyed() && !win.webContents.isDestroyed())
+      win.webContents.send('account-instances:changed');
+  }
+}
+
+function pickFallbackWindowRuntime(exclude?: AccountRuntime): AccountRuntime {
+  let fallback: AccountRuntime | undefined;
+  for (const [runtime, entry] of accountWindows) {
+    if (runtime === exclude || entry.closing) continue;
+    const win = runtime.run(getMainWindow);
+    if (!win || win.isDestroyed()) continue;
+    if (activeAccountSummary(entry)) return runtime;
+    fallback ??= runtime;
+  }
+  return fallback ?? primaryAccountRuntime;
+}
+
 function revealLastWindow(): void {
+  const current = lastWindowRuntime.run(getMainWindow);
+  if (!current || current.isDestroyed()) {
+    lastWindowRuntime = pickFallbackWindowRuntime(lastWindowRuntime);
+  }
   lastWindowRuntime.run(openMainWindow);
 }
 
@@ -444,6 +527,58 @@ function focusOpenAccount(uin: string): boolean {
     return true;
   }
   return false;
+}
+
+function findOtherOpenWindow(
+  target: AccountInstanceFocusTarget,
+  exclude: AccountWindowState,
+): AccountWindowState | undefined {
+  for (const entry of accountWindows.values()) {
+    if (entry === exclude || entry.closing || !entry.instances.owns(target.uin)) continue;
+    const summary = activeAccountSummary(entry);
+    const pendingConfigId = entry.assignedUin ? entry.startupConfigId : undefined;
+    const openConfigId = summary?.configId ?? pendingConfigId;
+    if (target.configId) {
+      if (openConfigId === target.configId) return entry;
+    } else {
+      const startingStatic =
+        !summary && pendingConfigId
+          ? entry.runtime.run(() => {
+              try {
+                return (
+                  getAppContext()
+                    .bootstrap?.userConfig.listAccountConfigs()
+                    .find((record) => record.configId === pendingConfigId)?.static === true
+                );
+              } catch {
+                return false;
+              }
+            })
+          : false;
+      if (summary ? !summary.static : !startingStatic) return entry;
+    }
+  }
+  return undefined;
+}
+
+function listOpenAccountWindowsForTray(): TrayAccountWindow[] {
+  const items: TrayAccountWindow[] = [];
+  for (const entry of accountWindows.values()) {
+    if (entry.closing) continue;
+    const summary = activeAccountSummary(entry);
+    if (!summary) continue;
+    const name = summary.displayName?.trim();
+    const label = name && name !== summary.uin ? `${name}（${summary.uin}）` : summary.uin;
+    items.push({
+      label,
+      click: () => {
+        if (entry.closing || !accountWindows.has(entry.runtime)) return;
+        lastWindowRuntime = entry.runtime;
+        entry.runtime.run(openMainWindow);
+      },
+    });
+  }
+  return items;
 }
 
 function bindDesktopWindowSession(entry: AccountWindowState, windowSession: Session): void {
@@ -468,7 +603,7 @@ async function openAccountWindow(target?: AccountInstanceTarget): Promise<boolea
   const entry: AccountWindowState = {
     runtime,
     profile: userData,
-    instances: new AccountInstances(defaultDataRoot, target?.uin, target ? undefined : id),
+    instances: createWindowInstances(target?.uin, target ? undefined : id),
     assignedUin: target?.uin,
     startupConfigId: target?.configId,
   };
@@ -534,7 +669,9 @@ async function disposeAccountWindow(entry: AccountWindowState): Promise<void> {
     entry.storage?.close();
     entry.instances.dispose();
     accountWindows.delete(entry.runtime);
-    if (lastWindowRuntime === entry.runtime) lastWindowRuntime = primaryAccountRuntime;
+    if (lastWindowRuntime === entry.runtime)
+      lastWindowRuntime = pickFallbackWindowRuntime(entry.runtime);
+    broadcastAccountInstancesChanged();
   }
 }
 
@@ -575,6 +712,7 @@ function buildTray(): void {
       locale: app.getPreferredSystemLanguages()[0] ?? app.getLocale(),
       openMainWindow: revealLastWindow,
       newWindow: requestAccountPicker,
+      listAccountWindows: listOpenAccountWindowsForTray,
       restart: restartFromMenu,
       quit: () => app.quit(),
     });
@@ -676,11 +814,21 @@ function registerWindowLayoutIpc(): void {
   });
 
   const windowThemeColors = new WeakMap<BrowserWindow, string>();
-  accountIpc.on('window:set-theme-mode', (event, mode: unknown) => {
+  accountIpc.on('window:set-theme-mode', (event, payload: unknown) => {
+    const mode =
+      payload === 'light' || payload === 'dark'
+        ? payload
+        : payload && typeof payload === 'object'
+          ? (payload as { mode?: unknown }).mode
+          : undefined;
     if (mode !== 'light' && mode !== 'dark') return;
+    const componentStyle =
+      payload && typeof payload === 'object'
+        ? (payload as { componentStyle?: unknown }).componentStyle
+        : undefined;
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win || win.isDestroyed()) return;
-    const color = mode === 'dark' ? '#14161a' : '#f0f0f0';
+    const color = resolveStartupBackground(mode, componentStyle);
     if (windowThemeColors.get(win) === color) return;
     windowThemeColors.set(win, color);
     win.setBackgroundColor(color);
@@ -788,18 +936,22 @@ function registerMediaIpc(): void {
 }
 
 /**
- * 把 NativeImage 写进系统剪贴板。
+ * 把 PNG 字节写进系统剪贴板。
  *
  * Electron 44 对齐 W3C Clipboard API，移除了 `clipboard.writeImage`，统一走
  * 异步的 `clipboard.write([ClipboardItem])`；图片按 PNG 编码后以 `image/png`
  * MIME 交给系统。
  */
-async function writeImageToClipboard(image: Electron.NativeImage): Promise<void> {
+async function writePngToClipboard(png: Uint8Array): Promise<void> {
   await clipboard.write([
     new ClipboardItem({
-      'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }),
+      'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }),
     }),
   ]);
+}
+
+async function writeImageToClipboard(image: Electron.NativeImage): Promise<void> {
+  await writePngToClipboard(image.toPNG());
 }
 
 /**
@@ -967,20 +1119,26 @@ function createWindow(
   // is the least invasive one that Hyprland/sway treat as floating (unlike
   // 'splash', it keeps the taskbar entry). Opt-out with WEQ_WINDOW_TYPE=normal
   // (or override to another value) so this can be disabled per-environment.
+  const clientPrefs = getAppContext().bootstrap?.userConfig.getSharedPreference('client');
+  const initialThemeMode = resolveStartupThemeMode(
+    clientPrefs?.preference,
+    nativeTheme.shouldUseDarkColors,
+  );
+  const initialBackground = resolveStartupBackground(initialThemeMode, clientPrefs?.componentStyle);
   const win = new BrowserWindow({
     ...WINDOW_LAYOUTS[layout],
     useContentSize: true,
     show: false,
     title: entry.title ?? 'WeQ Desktop',
     autoHideMenuBar: true,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#14161a' : '#f0f0f0',
+    backgroundColor: initialBackground,
     titleBarStyle: process.platform === 'linux' && controls === 'native' ? 'default' : 'hidden',
     ...floatingWindowTypeOption(),
     ...(icon ? { icon } : {}),
     webPreferences: {
       session: entry.session,
       preload: join(moduleDir, '../preload/index.mjs'),
-      sandbox: false,
+      sandbox: MAIN_WINDOW_SANDBOX,
       contextIsolation: true,
       // 允许在渲染层用 <webview> 内嵌 QQ 空间 / 频道（见 QzoneView / ChannelView）。
       // webview 自身不挂本 preload，远程内容拿不到 tRPC 特权桥。
@@ -1048,6 +1206,7 @@ function createWindow(
     runtime.bind(() => {
       rendererRecoveries.delete(recoveryId);
       recovery.dispose();
+      if (lastWindowRuntime === runtime) lastWindowRuntime = pickFallbackWindowRuntime(runtime);
       if (!isQuitting && getMainWindow() === win) {
         const cleanup =
           entry === primaryWindow
@@ -1059,6 +1218,7 @@ function createWindow(
           logger.warn('账号窗口退出清理失败', { error: String(error) }),
         );
       }
+      broadcastAccountInstancesChanged();
     }),
   );
 
@@ -1084,6 +1244,16 @@ function createWindow(
         app.quit();
         return;
       }
+      if (
+        shouldAllowUnopenedWindowClose({
+          hasOtherWindow: hasOtherAccountWindow(runtime),
+          hasOpenAccount: Boolean(getAppContext().account),
+          startupPending:
+            desktopStartupAccount().pending || Boolean(entry.openingHere) || entry.instances.busy,
+          assignedUin: entry.assignedUin,
+        })
+      )
+        return;
       e.preventDefault();
       if (behavior === 'tray' && tray) {
         win.hide();
@@ -1107,13 +1277,15 @@ function createWindow(
 
 function registerApplicationToolWindows(win: BrowserWindow, runtime: AccountRuntime): void {
   const ownerId = win.webContents.id;
+  const popupOptions = (url: string, frameName: string) =>
+    applicationToolPopupOptions(url, frameName, { sandbox: MAIN_WINDOW_SANDBOX });
   win.once('closed', () => {
     toolWindows.clear(ownerId);
     repairWindowScopes.delete(ownerId);
   });
   win.webContents.setWindowOpenHandler(({ url, frameName }) => {
     if (isMessageImageWindow(url, frameName)) return allowMessageImageWindow(win);
-    const options = applicationToolPopupOptions(url, frameName);
+    const options = popupOptions(url, frameName);
     if (options) return { action: 'allow', overrideBrowserWindowOptions: options };
     shell.openExternal(url);
     return { action: 'deny' };
@@ -1125,7 +1297,7 @@ function registerApplicationToolWindows(win: BrowserWindow, runtime: AccountRunt
         registerMessageImageWindow(win, child);
         return;
       }
-      const options = applicationToolPopupOptions(details.url, details.frameName);
+      const options = popupOptions(details.url, details.frameName);
       if (!options) return;
       labelPerformanceWindow(child, options.title ?? '应用工具窗口');
       const composition = details.frameName === 'weq-compose';
@@ -1278,6 +1450,10 @@ async function registerDesktopAccount(entry: AccountWindowState): Promise<void> 
     version: app.getVersion(),
     router: appRouter,
     groupVideoSession: (id) => currentGroupCall(id)?.session,
+    callMedia: {
+      c2cManager: () => findCallManager(),
+      groupSession: (id) => currentGroupCall(id)?.session,
+    },
   });
   if (!core.assetsInstalled) return;
   const stop = await registerAccountWorker({
@@ -1298,19 +1474,50 @@ async function registerDesktopAccount(entry: AccountWindowState): Promise<void> 
       await openAccountWindow(savedAccountTarget(defaultDataRoot, configId));
     },
     assignedUin: entry.assignedUin,
+    startupConfigId: entry.startupConfigId,
+    isBusy: () =>
+      entry.closing === true ||
+      Boolean(entry.openingHere) ||
+      entry.instances.busy ||
+      desktopStartupAccount().pending,
     openHere: async (configId) => {
       const target = savedAccountTarget(defaultDataRoot, configId);
-      if (entry.assignedUin !== target.uin || getAppContext().account)
-        throw new Error('此窗口已打开账号或所属账号已变化。');
-      const result = await openStartupAccount(
-        config,
-        appRouter.createCaller({}).bootstrap,
-        process.platform === 'darwin',
-        configId,
-      );
-      if (!result.opened) throw new Error(result.error ?? '请在账号窗口完成登录。');
-      openMainWindow();
-      getMainWindow()?.webContents.reload();
+      const cannotReuse = () =>
+        entry.closing ||
+        entry.instances.busy ||
+        (entry.assignedUin && entry.assignedUin !== target.uin) ||
+        getAppContext().account ||
+        desktopStartupAccount().pending;
+      if (entry.openingHere || cannotReuse()) throw new Error(WINDOW_BUSY_FOR_OPEN_HERE);
+      entry.openingHere = true;
+      try {
+        const bootstrapCaller = appRouter.createCaller({}).bootstrap;
+        const guardedCaller = {
+          qqDataAccess: () => bootstrapCaller.qqDataAccess(),
+          testDatabaseKey: (input: Parameters<typeof bootstrapCaller.testDatabaseKey>[0]) =>
+            bootstrapCaller.testDatabaseKey(input),
+          openAccount: (input: Parameters<typeof bootstrapCaller.openAccount>[0]) => {
+            if (cannotReuse()) throw new Error(WINDOW_BUSY_FOR_OPEN_HERE);
+            return bootstrapCaller.openAccount(input);
+          },
+          openStaticAccount: (input: Parameters<typeof bootstrapCaller.openStaticAccount>[0]) => {
+            if (cannotReuse()) throw new Error(WINDOW_BUSY_FOR_OPEN_HERE);
+            return bootstrapCaller.openStaticAccount(input);
+          },
+        };
+        const result = await openStartupAccount(
+          config,
+          guardedCaller,
+          process.platform === 'darwin',
+          configId,
+        );
+        if (!result.opened) throw new Error(result.error ?? '请在账号窗口完成登录。');
+        const existed = Boolean(getMainWindow() && !getMainWindow()?.isDestroyed());
+        openMainWindow();
+        if (existed) getMainWindow()?.webContents.reload();
+      } finally {
+        entry.openingHere = false;
+      }
     },
     reveal: openMainWindow,
   });
@@ -1449,7 +1656,7 @@ async function startDesktop(): Promise<void> {
   app.once('quit', () => {
     powerMonitor.removeListener('suspend', statistics.suspend);
     powerMonitor.removeListener('resume', statistics.resume);
-    statistics.close();
+    void statistics.close();
   });
   initAppContext(defaultDataRoot, defaultDataRoot);
   void import('./data_saver')
@@ -1605,7 +1812,7 @@ async function startDesktop(): Promise<void> {
   registerSystemAuthIpc();
   registerTotpIpc();
   registerCaptureIpc();
-  registerMessageImageIpc(writeImageToClipboard);
+  registerMessageImageIpc(writePngToClipboard);
   registerAnalyticsExportIpc();
   registerChannelIpc();
   registerQzoneIpc();
@@ -1616,6 +1823,8 @@ async function startDesktop(): Promise<void> {
   registerEditUndoIpc();
   registerEditContextMenu();
   registerCallVideoIpc(() => getMainWindow()?.webContents);
+  registerCallAudioIpc(() => getMainWindow()?.webContents);
+  registerBinaryUploadIpc(() => getMainWindow()?.webContents);
   const visibleAccountConfigs = () =>
     new Map((userConfig?.listAccountConfigs() ?? []).map((record) => [record.configId, record]));
   const assertAccountMenuSender = (event: Electron.IpcMainInvokeEvent) => {
@@ -1627,13 +1836,32 @@ async function startDesktop(): Promise<void> {
   };
   accountIpc.handle('account-instances:list', (event): AccountInstanceInfo[] => {
     assertAccountMenuSender(event);
+    const currentEntry = windowState();
     const running = new Map<string, boolean>();
+    const localUins = new Set<string>();
+    for (const entry of accountWindows.values()) {
+      if (entry === currentEntry || entry.closing) continue;
+      const summary = activeAccountSummary(entry);
+      if (summary) localUins.add(summary.uin);
+      if (entry.assignedUin && entry.instances.owns(entry.assignedUin))
+        localUins.add(entry.assignedUin);
+    }
     return Array.from(visibleAccountConfigs().values(), (record) => {
+      const openInApp = Boolean(
+        findOtherOpenWindow({ uin: record.uin, configId: record.configId }, currentEntry),
+      );
+      const openUinInApp =
+        openInApp ||
+        localUins.has(record.uin) ||
+        [...accountWindows.values()].some(
+          (entry) => entry !== currentEntry && !entry.closing && entry.instances.owns(record.uin),
+        );
       if (!running.has(record.uin))
         running.set(
           record.uin,
-          !windowState().instances.owns(record.uin) &&
-            accountIsRunning(defaultDataRoot, record.uin),
+          openUinInApp ||
+            (!currentEntry.instances.owns(record.uin) &&
+              accountIsRunning(defaultDataRoot, record.uin)),
         );
       const { configId, uin, displayName, avatarUrl, static: isStatic, mobile } = record;
       return {
@@ -1644,8 +1872,24 @@ async function startDesktop(): Promise<void> {
         static: isStatic,
         mobile,
         running: running.get(uin) === true,
+        openInApp,
+        openUinInApp,
       };
     });
+  });
+  accountIpc.handle('account-instances:focus', (event, rawTarget: unknown): boolean => {
+    assertAccountMenuSender(event);
+    if (!rawTarget || typeof rawTarget !== 'object') return false;
+    const { uin, configId } = rawTarget as { uin?: unknown; configId?: unknown };
+    if (typeof uin !== 'string' || !uin) return false;
+    const match = findOtherOpenWindow(
+      { uin, configId: typeof configId === 'string' && configId ? configId : undefined },
+      windowState(),
+    );
+    if (!match) return false;
+    lastWindowRuntime = match.runtime;
+    match.runtime.run(openMainWindow);
+    return true;
   });
   accountIpc.handle('account-instances:open', async (event, configId: unknown) => {
     assertAccountMenuSender(event);
@@ -1981,6 +2225,8 @@ if (hasSingleInstanceLock) {
           botRuntime.shutdownAttached('app-quit'),
           stopDesktopServices?.(),
         ]);
+        shutdownOcrEngine();
+        imageProcessor.close();
       } finally {
         await flushFileLogger();
       }
@@ -2009,18 +2255,21 @@ app.on('quit', () => {
 // 账号没有显式关闭时，也释放本轮 Web、Remote、MCP 与提权辅助进程。
 app.on('will-quit', (event) => {
   if (event.defaultPrevented) return;
-  if (performanceMonitor && !performanceQuitReady) {
+  if (!performanceQuitReady) {
     event.preventDefault();
     if (!performanceQuitPending) {
       performanceQuitPending = true;
-      void performanceMonitor.dispose().finally(() => {
-        performanceQuitReady = true;
-        app.quit();
-      });
+      void Promise.allSettled([performanceMonitor?.dispose(), overviewStatistics()?.close()])
+        .then(() => shutdownAuxSqliteWorker())
+        .finally(() => {
+          performanceQuitReady = true;
+          app.quit();
+        });
     }
     return;
   }
   void databaseCheckups.cancelAll();
+  disposeSharedAnalyticsWorker();
   if (hasSingleInstanceLock) {
     try {
       const ctx = getAppContext();
@@ -2070,4 +2319,6 @@ app.on('will-quit', (event) => {
   disposeElevatedCaptures();
   // UDP 抓包用的是同一套提权子进程，但会话表是独立的，得单独收。
   disposeUdpCaptures();
+  // 退出时立即终止按需主计算线程，避免残余句柄拖延退出。
+  void disposeComputeWorker();
 });

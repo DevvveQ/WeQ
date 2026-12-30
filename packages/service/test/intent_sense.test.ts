@@ -116,7 +116,7 @@ describe('IntentSenseService', () => {
       profileEngine: 'api',
     });
     try {
-      updateTransferPolicy('always', UNKNOWN_NETWORK);
+      updateTransferPolicy('always', UNKNOWN_NETWORK, { dataSaverPauseAi: true });
       expect(await svc.ensureAnalysis('c2c', 'u_peer')).toMatchObject({ skipped: 'data-saver' });
       expect(await svc.analyzeMessage('c2c', 'u_peer', '1')).toBeNull();
       expect(await svc.getProfile('u_peer')).toBeNull();
@@ -128,7 +128,9 @@ describe('IntentSenseService', () => {
       expect(fetch).toHaveBeenCalledOnce();
 
       updateClientNetwork('mobile-fixture', networkCost(true, true, 'fixture'));
-      updateTransferPolicy('auto', networkCost(false, false, 'fixture'));
+      updateTransferPolicy('auto', networkCost(false, false, 'fixture'), {
+        dataSaverPauseAi: true,
+      });
       const next = new IntentSenseService(
         makeSession([textMsg(2n, 'u_peer', '今天有空吗？', 1001)]),
         dir,

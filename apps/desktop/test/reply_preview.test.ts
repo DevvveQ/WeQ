@@ -64,6 +64,11 @@ it('旧引用摘要按正确编号恢复，并排除上一层引用', () => {
   ]);
   expect(findReplyPreview('c2c', { origMsgIndex: 120 }, [source])).toEqual([text]);
   expect(findReplyPreview('c2c', { origMsgIndex: 7 }, [source])).toBeUndefined();
+  // 同一会话序号下，两条消息的作者也可能相同，必须再核对发送方序号。
+  const quote = { origMsgIndex: 120, origClientSeq: 0, origMsgSeq: 7 };
+  const other = { ...source, clientSeq: '8', elements: [{ type: 'pic' }] };
+  expect(findReplyPreview('c2c', quote, [other])).toBeUndefined();
+  expect(findReplyPreview('c2c', quote, createReplyPreviewIndex([other, source]))).toEqual([text]);
   expect(
     findReplyPreview('group', { origMsgSeq: 120, origSenderUin: 20002, origMsgTime: 1700000001 }, [
       { ...source, senderUin: '0' },

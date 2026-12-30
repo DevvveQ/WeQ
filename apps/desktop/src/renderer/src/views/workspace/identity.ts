@@ -22,6 +22,7 @@ import type {
   User,
 } from '../../im-template/template';
 import { groupProfileMismatch } from '../../lib/profileQuery';
+import { isMemberUin } from '../../lib/groupMemberRefresh';
 import type {
   RecentContactWire,
   UserProfileWire,
@@ -411,12 +412,17 @@ export function groupMemberWireToMember(
   const cached = ctx.profileByUid.get(m.uid);
   const mismatch = groupProfileMismatch(m.uid, m.uin, cached);
   const profile = mismatch ? undefined : cached;
+  const botUin = isMemberUin(m.uin)
+    ? m.uin
+    : profile?.uin && isMemberUin(profile.uin)
+      ? profile.uin
+      : undefined;
   return {
     id: m.uid,
     identityLabel: m.uin && m.uin !== '0' ? 'QQ' : 'UID',
     identityValue: m.uin && m.uin !== '0' ? m.uin : m.uid,
     username: m.uid,
-    uin: m.uin,
+    uin: botUin ?? m.uin,
     card: m.card,
     remark: profile?.remark,
     nick: m.nick || profile?.nick,
@@ -429,7 +435,11 @@ export function groupMemberWireToMember(
     avatarUrl: senderAvatarSrc(m.uin),
     kind:
       profile?.extInfo?.botType !== undefined &&
-      resolveGroupBotPresentation({ profileType: profile.extInfo.botType }).isBot
+      resolveGroupBotPresentation({
+        profileType: profile.extInfo.botType,
+        titleDisplay: m.titleDisplay ?? null,
+        ...(botUin ? { uin: botUin } : {}),
+      }).isBot
         ? 'bot'
         : 'human',
     botProfileType: profile?.extInfo?.botType,

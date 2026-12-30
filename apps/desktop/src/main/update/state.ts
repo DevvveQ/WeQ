@@ -13,16 +13,25 @@ import type { BackgroundTask } from '../../shared/background_task';
 export interface UpdateState {
   includePrerelease?: boolean;
   channel?: string;
+  tag?: string;
   /** Running app version (app.getVersion()). */
   current: string;
   /** Latest version from the manifest, or null if never checked. */
   latest: string | null;
   /** Whether `latest` is newer than `current`. */
   hasUpdate: boolean;
-  /** Fastest mirror's release base, or null. */
+  /** Fastest mirror's release base, or null (populated when download selects a mirror). */
   base: string | null;
   /** Healthy mirror bases, fastest first (download fallback order). */
   ranked: string[];
+  /** Target asset filename for the current platform/arch. */
+  fileName?: string;
+  /** Official SHA-256 and exact byte size when already present in the signed feed. */
+  archive?: { sha256: string; size: number };
+  /** Official `.blockmap` asset info (Windows / macOS). */
+  blockMapAsset?: { name: string; sha256?: string; size?: number };
+  /** Embedded blockmap length hint for Linux AppImage. */
+  blockMapSizeHint?: number;
   /**
    * This copy is installed by a distro package manager (AUR), so it can check
    * for updates but must not replace its own files — `pacman` owns them.
@@ -31,11 +40,23 @@ export interface UpdateState {
   managed?: boolean;
 }
 
+export type UpdateTransferPhase =
+  | 'selecting'
+  | 'planning'
+  | 'reusing'
+  | 'downloading'
+  | 'verifying';
+
+export type UpdateTransferMode = 'differential' | 'full';
+
 export interface UpdateProgress {
   percent: number;
   transferred: number;
   total: number;
   bytesPerSecond: number;
+  phase?: UpdateTransferPhase;
+  mode?: UpdateTransferMode;
+  reusedBytes?: number;
 }
 
 export type UpdateDownloadTask = Pick<
@@ -46,13 +67,12 @@ export type UpdateDownloadTask = Pick<
 export type UpdateEvent =
   | { kind: 'availability'; available: boolean }
   | { kind: 'download-task'; task: UpdateDownloadTask | null }
-  /** Speed-test started — `mirrors` mirrors are being screened. */
-  | { kind: 'checking'; mirrors: number }
+  /** Version check started (no mirror speed-test during check). */
+  | { kind: 'checking'; mirrors?: number }
   | { kind: 'check-failed' }
   /**
-   * Speed-test done — `base` won, `ranked` is the full fallback order. Also
-   * carries the version verdict so the UI can leave its "checking" state even
-   * when there is no update (nothing else would tell it the check finished).
+   * Check finished or download selected a mirror — `base` may be empty right
+   * after version check until download begins.
    */
   | { kind: 'chosen'; base: string; ranked: string[]; latest: string; hasUpdate: boolean }
   | { kind: 'available'; latest: string }

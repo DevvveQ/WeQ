@@ -294,7 +294,7 @@
 /* 离屏联系人沿用各密度的行高，进入视口附近再排版头像、签名和徽标。 */
 .weq-contact-directory-scroll .contact-cat-row {
   content-visibility: auto;
-  contain-intrinsic-block-size: auto 0px;
+  contain-intrinsic-block-size: auto var(--weq-conversation-row-height, 62px);
 }
 .weq-contact-directory .row-unread {
   position: static;
@@ -410,4 +410,24 @@ html[data-theme='dark'] .weq-directory-scope-menu {
 html[data-theme='dark'] .weq-conversation-action-confirm {
   background: var(--background);
   border-color: var(--weq-border-strong);
+}
+
+:where(html[data-weq-layout='single']) .weq-conversation-directory-stack {
+  height: 100%;
+}
+
+:where(html[data-weq-layout='single']) .weq-conversation-regular-underlay {
+  background: var(--weq-bg-surface);
+}
+
+:where(html[data-weq-layout='single']) .weq-conversation-regular-underlay-toolbar {
+  height: 44px;
+  flex: none;
+  border-bottom: 1px solid var(--weq-border-subtle);
+}
+
+:where(html[data-weq-layout='single']) .weq-conversation-regular-underlay-viewport {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }

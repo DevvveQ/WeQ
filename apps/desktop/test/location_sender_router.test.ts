@@ -6,8 +6,10 @@ import { accountRouter } from '../src/main/ipc/routers/account';
 import { outgoingControls } from '../src/main/ipc/outgoing_receipts';
 
 const calls = vi.hoisted(() => ({
+  qqClientSync: { isLiveConnected: vi.fn(() => false) },
   locationShare: {
     start: vi.fn(),
+    stop: vi.fn(),
     report: vi.fn(),
     query: vi.fn(),
     buildShareCardElements: vi.fn(() => [{ kind: 'text', textContent: '模拟位置卡' }]),
@@ -61,6 +63,7 @@ it('旧调用方附带的临时路由在对象字段被剔除之前被拒绝，�
   ]) {
     await expect(api.sendLocationArkCard({ ...card, ...hint })).rejects.toThrow('临时会话');
     await expect(api.locationShareStart({ ...room, ...hint })).rejects.toThrow('临时会话');
+    await expect(api.locationShareStop({ ...room, ...hint })).rejects.toThrow('临时会话');
     await expect(api.locationShareReport({ ...room, ...hint })).rejects.toThrow('临时会话');
     await expect(api.locationShareQuery({ ...room, ...hint })).rejects.toThrow('临时会话');
     await expect(api.sendLocationShareCard({ ...share, ...hint })).rejects.toThrow('临时会话');
@@ -97,12 +100,14 @@ it.each(['c2c', 'group'] as const)(
     const targetId = String(peer);
     const input = { ...room, ...binding, ...hint, peer, scene };
     await api.locationShareStart(input);
+    await api.locationShareStop(input);
     await api.locationShareReport(input);
     await api.locationShareQuery(input);
     await api.sendLocationShareCard({ ...share, ...binding, ...hint, scene, targetId });
     await api.sendLocationArkCard({ ...card, ...binding, ...hint, peerType: scene, targetId });
     for (const fn of [
       calls.locationShare.start,
+      calls.locationShare.stop,
       calls.locationShare.report,
       calls.locationShare.query,
     ])
@@ -120,6 +125,7 @@ it('切换账号或数据源后拒绝迟到的房间、心跳和卡片请求', a
     { expectedAccountConfigId: 'other' },
   ]) {
     await expect(api.locationShareStart({ ...room, ...binding })).rejects.toThrow('切换');
+    await expect(api.locationShareStop({ ...room, ...binding })).rejects.toThrow('切换');
     await expect(api.locationShareReport({ ...room, ...binding })).rejects.toThrow('切换');
     await expect(api.locationShareQuery({ ...room, ...binding })).rejects.toThrow('切换');
     await expect(api.sendLocationShareCard({ ...share, ...binding })).rejects.toThrow('切换');
@@ -170,4 +176,12 @@ it('sendLocationShareCard 接入 outgoingProcedure 后响应发送取消并传�
       beforeSend: expect.any(Function),
     }),
   );
+});
+
+it('发起位置共享始终补发通知卡（即使实时推送已连接），加入已有共享不补发', async () => {
+  calls.locationShare.start.mockResolvedValue({ ok: true });
+  expect((await api.locationShareStart(room)).sendCard).toBe(true);
+  calls.qqClientSync.isLiveConnected.mockReturnValueOnce(true);
+  expect((await api.locationShareStart(room)).sendCard).toBe(true);
+  expect((await api.locationShareStart({ ...room, join: true })).sendCard).toBe(false);
 });

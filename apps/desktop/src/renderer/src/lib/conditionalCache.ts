@@ -1,4 +1,8 @@
-import { contentVersion, type ConditionalDirectory } from '../../../shared/content_version';
+import {
+  bindContentVersion,
+  contentVersion,
+  type ConditionalDirectory,
+} from '../../../shared/content_version';
 import type { QQWriteBinding } from '../hooks/useQQWriteSession';
 import { client } from '../trpc/client';
 import { IS_WEB } from './target.shared';
@@ -22,8 +26,17 @@ export async function readDirectory<T extends object>(
       name,
       knownVersion: contentVersion(previous),
     });
+    const nextVersion = 'version' in result ? result.version : undefined;
     // The host dispatches by the same allowlisted procedure name as `load`.
-    return result.unchanged ? previous : (result.data as T);
+    if (result.unchanged) {
+      if (nextVersion) bindContentVersion(previous, nextVersion);
+      return previous;
+    }
+    const nextData = result.data as T;
+    if (nextVersion && nextData && typeof nextData === 'object') {
+      bindContentVersion(nextData, nextVersion);
+    }
+    return nextData;
   } catch (error) {
     if (!cacheProcedureUnsupported(error)) throw error;
     return load();

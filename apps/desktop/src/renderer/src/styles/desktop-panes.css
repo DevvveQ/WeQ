@@ -109,7 +109,8 @@ html[data-theme][data-component-style='yunli']:not([data-weq-layout='single'])
 }
 
 /* 桌面顶部由分栏本身区分层级，不再横贯两条分隔线。 */
-html[data-theme][data-component-style='yunli']:not([data-weq-layout='single']) .app-shell-root
+html[data-theme][data-component-style='yunli']:not([data-weq-layout='single'])
+  .app-shell-root
   .app-shell
   :is(
     .sidebar .weq-directory-toolbar,
@@ -123,7 +124,8 @@ html[data-theme][data-component-style='yunli']:not([data-weq-layout='single']) .
 }
 
 /* 云离会话行带 9px 水平内缩底色，限定在会话窗口内并与 qqnt-appearance.css 解耦加载顺序。 */
-html[data-theme][data-component-style='yunli'][data-density] body
+html[data-theme][data-component-style='yunli'][data-density]
+  body
   .app-shell
   .weq-conversation-window
   .conversation-row {

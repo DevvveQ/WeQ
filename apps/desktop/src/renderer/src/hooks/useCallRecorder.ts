@@ -6,7 +6,8 @@
  *   1. 发 `startRecording` / `stopRecording`，维护本地状态；
  *   2. **Windows／macOS** 上额外采集「电脑正在播放的声音」并推给主进程 —— 系统音频只有
  *      `getDisplayMedia` 能拿到，而它必须在渲染层发起（主进程负责放行，见
- *      `call_display_media.ts`）。Linux 由主进程自己 `parec`，这里什么都不做；
+ *      `call_display_media.ts`）。采集经 `AudioWorklet`（`weq-call-capture`）切 20 ms
+ *      帧，优先走二进制 IPC / WebSocket 上行。Linux 由主进程自己 `parec`，这里什么都不做；
  *   3. 把设置页的默认值带进第一次录音，抽屉里改了就临时覆盖。
  *
  * 系统音频**只进录音，不进通话上行**：电脑在放什么不该被发给对方。
@@ -14,11 +15,12 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { trpc } from '../trpc/client';
+import { pushC2cSystemAudioBinary } from '../lib/callAudioTransport';
 
-/** 一帧 640 字节（20 ms @ 16 kHz 单声道 16-bit）。 */
 const FRAME_SAMPLES = 320;
 const SYSTEM_RATE = 16_000;
-const SYSTEM_BUFFER_SAMPLES = 256;
+const FALLBACK_BUFFER_SAMPLES = 256;
+const CALL_AUDIO_WORKLET_URL = new URL('../lib/callAudio.worklet.js', import.meta.url).href;
 
 export type CallRecordingMode = 'self' | 'peer' | 'mixed';
 
@@ -59,6 +61,8 @@ export function useCallRecorder({ live, defaults, capability }: UseCallRecorderO
   const audioAttempt = useRef(0);
   const systemStream = useRef<MediaStream | null>(null);
   const systemContext = useRef<AudioContext | null>(null);
+  const systemWorklet = useRef<AudioWorkletNode | null>(null);
+  const systemFallbackProcessor = useRef<ScriptProcessorNode | null>(null);
   const pushRef = useRef(pushSystem.mutate);
   pushRef.current = pushSystem.mutate;
 
@@ -82,6 +86,16 @@ export function useCallRecorder({ live, defaults, capability }: UseCallRecorderO
   }, [recording?.active]);
 
   const releaseSystemAudio = useCallback(() => {
+    if (systemWorklet.current) {
+      systemWorklet.current.port.onmessage = null;
+      systemWorklet.current.disconnect();
+      systemWorklet.current = null;
+    }
+    if (systemFallbackProcessor.current) {
+      systemFallbackProcessor.current.onaudioprocess = null;
+      systemFallbackProcessor.current.disconnect();
+      systemFallbackProcessor.current = null;
+    }
     for (const track of systemStream.current?.getTracks() ?? []) track.stop();
     systemStream.current = null;
     void systemContext.current?.close().catch(() => {});
@@ -112,7 +126,63 @@ export function useCallRecorder({ live, defaults, capability }: UseCallRecorderO
       systemContext.current = context;
       if (context.state === 'suspended') void context.resume().catch(() => {});
       const source = context.createMediaStreamSource(stream);
-      const processor = context.createScriptProcessor(SYSTEM_BUFFER_SAMPLES, 1, 1);
+      let workletNode: AudioWorkletNode | null = null;
+      if (context.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+        try {
+          await context.audioWorklet.addModule(CALL_AUDIO_WORKLET_URL);
+          if (attempt !== audioAttempt.current) {
+            releaseSystemAudio();
+            return;
+          }
+          workletNode = new AudioWorkletNode(context, 'weq-call-capture', {
+            numberOfInputs: 1,
+            numberOfOutputs: 1,
+            channelCount: 1,
+            outputChannelCount: [1],
+            processorOptions: {
+              muted: false,
+              keepWhenMuted: true,
+              emitLevel: false,
+            },
+          });
+        } catch (workletError) {
+          if (attempt !== audioAttempt.current) {
+            releaseSystemAudio();
+            return;
+          }
+          console.warn(
+            '[call] AudioWorklet 系统声音采集不可用，回退到 ScriptProcessor',
+            workletError,
+          );
+        }
+      }
+      if (workletNode) {
+        systemWorklet.current = workletNode;
+        workletNode.port.onmessage = (
+          event: MessageEvent<{ type?: string; pcm?: Uint8Array<ArrayBuffer> }>,
+        ) => {
+          if (attempt !== audioAttempt.current) return;
+          if (event.data?.type === 'frame' && event.data.pcm) {
+            pushC2cSystemAudioBinary(event.data.pcm, pushRef.current);
+          }
+        };
+        return () => {
+          audio.addEventListener(
+            'ended',
+            () => {
+              if (attempt !== audioAttempt.current) return;
+              releaseSystemAudio();
+              setError('电脑声音采集已中断，通话录音仍在继续。');
+            },
+            { once: true },
+          );
+          source.connect(workletNode);
+          workletNode.connect(context.destination);
+        };
+      }
+
+      const processor = context.createScriptProcessor(FALLBACK_BUFFER_SAMPLES, 1, 1);
+      systemFallbackProcessor.current = processor;
       let pending = new Float32Array(0);
       processor.onaudioprocess = (event) => {
         if (attempt !== audioAttempt.current) return;
@@ -128,7 +198,7 @@ export function useCallRecorder({ live, defaults, capability }: UseCallRecorderO
             frame[i] = v < 0 ? Math.round(v * 0x8000) : Math.round(v * 0x7fff);
           }
           offset += FRAME_SAMPLES;
-          void pushRef.current({ pcm: new Uint8Array(frame.buffer) });
+          pushC2cSystemAudioBinary(new Uint8Array(frame.buffer), pushRef.current);
         }
         pending = merged.slice(offset);
       };

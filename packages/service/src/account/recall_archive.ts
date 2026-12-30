@@ -1,5 +1,4 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import type { NtHelperBinding, SqlValue } from '@weq/native';
 import type { C2cMsg, GroupMsg } from '@weq/db';
@@ -8,10 +7,10 @@ import {
   scheduleDatabase,
   sqliteSetBytes,
   storageErrorMessage,
-  withSyncFull,
   withSyncFullAsync,
   type StorageOptimizationListener,
 } from '@weq/db';
+import { getAuxSqliteWorkerClient } from '@weq/db/aux-sqlite';
 import { decodeMessage } from '@weqbot/protocol';
 import { decodePushEnvelope } from '@weqbot/protocol/push';
 import { wrapClientMessage } from '@weqbot/protocol/qq-sync';
@@ -19,9 +18,6 @@ import type { RecallTarget, ObservedPush } from '@weqbot/protocol/qq-sync';
 import { toGapMessage, type GapFetchedMessage } from './gap_history';
 import { toRenderElements } from './msg_view';
 import type { UnreadSequenceRange } from './unread_info';
-
-const requireFromHere = createRequire(import.meta.url);
-const zlib = requireFromHere('node:zlib') as typeof import('node:zlib');
 
 type Native = Pick<NtHelperBinding, 'executeSql' | 'executeSqlWrite' | 'closeDb'>;
 type StoredRecall = RecallTarget & { at: number; localId?: string };
@@ -81,12 +77,13 @@ function compareRetainedOrder(
   return compareSignedId(a.msgId, b.msgId);
 }
 
-function compressColdPayloads(payloads: string[]): Buffer {
-  return zlib.zstdCompressSync(Buffer.from(JSON.stringify(payloads), 'utf8'));
+async function compressColdPayloads(payloads: string[]): Promise<Buffer> {
+  const bytes = await getAuxSqliteWorkerClient().call<Uint8Array>('zstd:compressJson', payloads);
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
-function decompressColdPayloads(blob: Uint8Array): string[] {
-  return JSON.parse(zlib.zstdDecompressSync(blob).toString('utf8')) as string[];
+async function decompressColdPayloadsBatch(blobs: Uint8Array[]): Promise<string[][]> {
+  return getAuxSqliteWorkerClient().call<string[][]>('zstd:decompressJsonBatch', blobs);
 }
 
 /** 来源由存储位置确定，旧留存副本也能在读取时补齐。 */
@@ -148,9 +145,16 @@ export class RecallArchive {
           `SELECT id, zstd_blob FROM recall_cold_chunks WHERE id IN (${batch.map(() => '?').join(',')})`,
           batch,
         );
+        const toDecompress: Array<{ id: number; blob: Uint8Array }> = [];
         for (const [id, blob] of rows) {
           if (blob instanceof Uint8Array) {
-            this.putCachedChunk(Number(id), decompressColdPayloads(blob));
+            toDecompress.push({ id: Number(id), blob });
+          }
+        }
+        if (toDecompress.length > 0) {
+          const decoded = await decompressColdPayloadsBatch(toDecompress.map((item) => item.blob));
+          for (let j = 0; j < toDecompress.length; j++) {
+            this.putCachedChunk(toDecompress[j]!.id, decoded[j]!);
           }
         }
       }
@@ -494,7 +498,7 @@ export class RecallArchive {
     );
     const chunkId = Number(nextRow[0]?.[0] ?? 1);
     const payloads = records.map((r) => r.payload);
-    const blob = compressColdPayloads(payloads);
+    const blob = await compressColdPayloads(payloads);
     await this.nt.executeSqlWrite(
       this.path,
       'INSERT INTO recall_cold_chunks(id, row_count, zstd_blob) VALUES (?,?,?)',
@@ -596,58 +600,17 @@ export class RecallArchive {
     } catch {
       /* ignore */
     }
-    let startedStandalone = false;
-    const beforeBytes = emitStandalone ? sqliteSetBytes(this.path) : undefined;
     try {
-      const { DatabaseSync } = requireFromHere('node:sqlite') as typeof import('node:sqlite');
-      const db = new DatabaseSync(this.path);
-      try {
-        db.exec('PRAGMA busy_timeout = 3000;');
-        const mode = Number(
-          (db.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum,
-        );
-        if (mode !== 2) {
-          if (emitStandalone) {
-            startedStandalone = true;
-            this.onStorageOptimization?.({
-              type: 'start',
-              beforeBytes,
-              stage: 'reclaiming',
-              stageLabel: '正在回收死页…',
-            });
-          }
-          withSyncFull(db, () => {
-            db.exec('PRAGMA auto_vacuum = INCREMENTAL; VACUUM;');
-          });
-        } else if (forceReclaim) {
-          withSyncFull(db, () => {
-            db.exec(
-              'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);',
-            );
-          });
-        }
-      } finally {
-        db.close();
-      }
-      if (startedStandalone) {
-        const afterBytes = sqliteSetBytes(this.path);
-        this.onStorageOptimization?.({
-          type: 'complete',
-          beforeBytes,
-          afterBytes,
-          reclaimedBytes:
-            beforeBytes !== undefined ? Math.max(0, beforeBytes - afterBytes) : undefined,
-        });
-      }
-    } catch (error) {
-      if (startedStandalone) {
-        const reason = storageErrorMessage(error);
-        if (isStorageDeferrableError(error)) {
-          this.onStorageOptimization?.({ type: 'deferred', reason, beforeBytes });
-        } else {
-          this.onStorageOptimization?.({ type: 'failed', reason });
-        }
-      }
+      await getAuxSqliteWorkerClient().call(
+        'sqlite:reclaimDiskSpace',
+        {
+          dbPath: this.path,
+          forceReclaim,
+          emitStandalone,
+        },
+        { onEvent: this.onStorageOptimization },
+      );
+    } catch {
       /* 并发锁或磁盘紧张时延迟回收 */
     }
   }

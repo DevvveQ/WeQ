@@ -1,9 +1,10 @@
 import {
+  isRecalledPokeTip,
   POKE_DETAILED_ID,
   RedbagType,
   parsePokeDirection,
   parsePokeParties,
-  type PokePartiesInput,
+  type PokeRecallInspectInput,
 } from '@weq/codec';
 import { plainContentText, type PlainElement } from '@weq/service/message-plain-text';
 import type {
@@ -227,10 +228,8 @@ export function incomingPokeEvent(
   if (!self.size) return undefined;
   for (const element of elements) {
     if (element.type !== 'grayTipPoke' && element.type !== 'grayTipXml') continue;
-    const data = (element.data ?? {}) as PokePartiesInput & {
-      detailedId?: unknown;
-      detailId?: unknown;
-    };
+    const data = (element.data ?? {}) as PokeRecallInspectInput;
+    if (isRecalledPokeTip(data)) continue;
     if (element.type === 'grayTipXml') {
       const detail = Number(data.detailedId ?? data.detailId);
       if (detail !== POKE_DETAILED_ID) continue;

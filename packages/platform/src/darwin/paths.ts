@@ -36,10 +36,11 @@
  *                                                uniformly across platforms)
  */
 
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import {
   accountDirName,
   firstExistingUnderAccountRoots,
@@ -472,13 +473,29 @@ export function candidateQqExePaths(home = homedir()): string[] {
   ];
 }
 
+const execFileAsync = promisify(execFile);
+
 /**
  * Spotlight result cache — `mdfind` is slow (~100ms+) and only used as a fallback
  * when standard application directories have no QQ install. Failed/empty lookups
  * expire quickly so a transient Spotlight hiccup doesn't poison the process.
  */
+const SPOTLIGHT_CACHE_HIT_TTL_MS = 10 * 60_000;
 const SPOTLIGHT_CACHE_TTL_MS = 30_000;
 let spotlightQqCache: { bundles: string[]; expiresAt: number } | undefined;
+let spotlightQqPending: Promise<string[]> | undefined;
+
+export type SpotlightExecFile = (
+  command: string,
+  args: readonly string[],
+  options: { encoding: 'utf8'; timeout: number },
+) => Promise<{ stdout: string; stderr?: string }>;
+
+/** 仅用于测试重置 Spotlight 探测缓存。 */
+export function resetSpotlightQqCache(): void {
+  spotlightQqCache = undefined;
+  spotlightQqPending = undefined;
+}
 
 function isPlausibleSpotlightInstall(bundlePath: string): boolean {
   const normalized = bundlePath.replace(/\\/g, '/');
@@ -495,7 +512,52 @@ function isPlausibleSpotlightInstall(bundlePath: string): boolean {
   return true;
 }
 
-/** Locate QQ.app bundles via Spotlight by bundle id (fallback only). */
+function parseSpotlightBundles(stdout: string): string[] {
+  return stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(isPlausibleSpotlightInstall);
+}
+
+function rememberSpotlightBundles(bundles: string[], now = Date.now()): string[] {
+  spotlightQqCache = {
+    bundles,
+    expiresAt: now + (bundles.length > 0 ? SPOTLIGHT_CACHE_HIT_TTL_MS : SPOTLIGHT_CACHE_TTL_MS),
+  };
+  return bundles;
+}
+
+/** Async Spotlight probe (`mdfind`) with TTL memoization and in-flight deduplication. */
+export async function findQqBundlesViaSpotlightAsync(deps?: {
+  execFile?: SpotlightExecFile;
+  now?: () => number;
+}): Promise<string[]> {
+  const now = deps?.now ?? Date.now;
+  const ts = now();
+  if (spotlightQqCache && spotlightQqCache.expiresAt > ts) return spotlightQqCache.bundles;
+  if (!deps?.execFile && spotlightQqPending) return spotlightQqPending;
+  const run = deps?.execFile ?? execFileAsync;
+  const probe = (async () => {
+    try {
+      const { stdout } = await run('mdfind', ['kMDItemCFBundleIdentifier == "com.tencent.qq"'], {
+        encoding: 'utf8',
+        timeout: 3000,
+      });
+      return rememberSpotlightBundles(parseSpotlightBundles(String(stdout ?? '')), now());
+    } catch {
+      return rememberSpotlightBundles([], now());
+    }
+  })();
+  if (!deps?.execFile) {
+    spotlightQqPending = probe.finally(() => {
+      if (spotlightQqPending === probe) spotlightQqPending = undefined;
+    });
+    return spotlightQqPending;
+  }
+  return probe;
+}
+
+/** Locate QQ.app bundles via Spotlight by bundle id (sync fallback for legacy sync callers). */
 function findQqBundlesViaSpotlight(): string[] {
   const now = Date.now();
   if (spotlightQqCache && spotlightQqCache.expiresAt > now) return spotlightQqCache.bundles;
@@ -505,18 +567,9 @@ function findQqBundlesViaSpotlight(): string[] {
       timeout: 3000,
       stdio: ['ignore', 'pipe', 'ignore'],
     });
-    const bundles = out
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(isPlausibleSpotlightInstall);
-    spotlightQqCache = {
-      bundles,
-      expiresAt: now + (bundles.length > 0 ? 10 * 60_000 : SPOTLIGHT_CACHE_TTL_MS),
-    };
-    return bundles;
+    return rememberSpotlightBundles(parseSpotlightBundles(out), now);
   } catch {
-    spotlightQqCache = { bundles: [], expiresAt: now + SPOTLIGHT_CACHE_TTL_MS };
-    return [];
+    return rememberSpotlightBundles([], now);
   }
 }
 
@@ -529,35 +582,24 @@ export interface DiscoverQqInstallsOptions {
   excludeBundlePaths?: readonly string[];
 }
 
-/**
- * 枚举本机全部非 WeQ 调试副本的 QQ 安装包（官网版、App Store 版、重命名副本如 `QQ 2.app`），
- * 按推荐优先级排序返回。
- *
- * 优先只扫描 `/Applications` 与 `~/Applications`（纯本地目录枚举，零子进程开销，避免误捞
- * 工程目录、废纸篓或镜像里的同名包）；仅当标准目录未发现有效安装时才回退 Spotlight。
- */
-export function discoverQqInstalls(
-  home = homedir(),
-  options?: DiscoverQqInstallsOptions,
-): DarwinQqInstall[] {
-  const excluded = new Set((options?.excludeBundlePaths ?? []).map(realpathOrResolve));
-  const collectFrom = (candidates: readonly string[]): DarwinQqInstall[] => {
-    const seen = new Set<string>();
-    const installs: DarwinQqInstall[] = [];
-    for (const bundle of candidates) {
-      if (isWeqDebugCopyBundle(bundle, home)) continue;
-      const key = realpathOrResolve(bundle);
-      if (excluded.has(key) || seen.has(key)) continue;
-      seen.add(key);
-      const inspected = inspectDarwinQqBundle(bundle);
-      if (inspected) installs.push(inspected);
-    }
-    return rankQqInstalls(installs);
-  };
+export interface DiscoverQqInstallsAsyncOptions {
+  /** Override application directories scanned for `.app` bundles (mainly for tests). */
+  appDirs?: readonly string[];
+  /** Override async Spotlight bundle discovery (mainly for tests). */
+  spotlightBundles?: () => Promise<readonly string[]> | readonly string[];
+  /** Override `execFile` used by default Spotlight probe. */
+  execFile?: SpotlightExecFile;
+  /** Additional bundle paths to exclude (besides `~/Applications/QQ-WeQ.app`). */
+  excludeBundlePaths?: readonly string[];
+}
 
+function collectStandardAppBundleCandidates(
+  home: string,
+  appDirsOverride?: readonly string[],
+): string[] {
   const realCandidates: string[] = [];
   const symlinkCandidates: string[] = [];
-  const appDirs = options?.appDirs ?? ['/Applications', join(home, 'Applications')];
+  const appDirs = appDirsOverride ?? ['/Applications', join(home, 'Applications')];
   // 先加入标准名称 `QQ.app` 真实目录，确保软链不会抢占同 realpath 的真身。
   for (const dir of appDirs) {
     const std = join(dir, 'QQ.app');
@@ -578,14 +620,94 @@ export function discoverQqInstalls(
       /* directory absent or unreadable */
     }
   }
+  return [...realCandidates, ...symlinkCandidates];
+}
 
-  const fromStandard = collectFrom([...realCandidates, ...symlinkCandidates]);
+function collectRankedInstalls(
+  candidates: readonly string[],
+  home: string,
+  excluded: ReadonlySet<string>,
+): DarwinQqInstall[] {
+  const seen = new Set<string>();
+  const installs: DarwinQqInstall[] = [];
+  for (const bundle of candidates) {
+    if (isWeqDebugCopyBundle(bundle, home)) continue;
+    const key = realpathOrResolve(bundle);
+    if (excluded.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    const inspected = inspectDarwinQqBundle(bundle);
+    if (inspected) installs.push(inspected);
+  }
+  return rankQqInstalls(installs);
+}
+
+/**
+ * 异步枚举本机全部非 WeQ 调试副本的 QQ 安装包；标准目录未发现有效安装时走异步 Spotlight。
+ */
+export async function discoverQqInstallsAsync(
+  home = homedir(),
+  options?: DiscoverQqInstallsAsyncOptions,
+): Promise<DarwinQqInstall[]> {
+  const excluded = new Set((options?.excludeBundlePaths ?? []).map(realpathOrResolve));
+  const fromStandard = collectRankedInstalls(
+    collectStandardAppBundleCandidates(home, options?.appDirs),
+    home,
+    excluded,
+  );
+  if (fromStandard.length > 0) return fromStandard;
+
+  const spotlight = options?.spotlightBundles
+    ? await options.spotlightBundles()
+    : await findQqBundlesViaSpotlightAsync({ execFile: options?.execFile });
+  return collectRankedInstalls(spotlight.filter(isPlausibleSpotlightInstall), home, excluded);
+}
+
+/**
+ * 枚举本机全部非 WeQ 调试副本的 QQ 安装包（官网版、App Store 版、重命名副本如 `QQ 2.app`），
+ * 按推荐优先级排序返回。
+ *
+ * 优先只扫描 `/Applications` 与 `~/Applications`（纯本地目录枚举，零子进程开销，避免误捞
+ * 工程目录、废纸篓或镜像里的同名包）；仅当标准目录未发现有效安装时才回退 Spotlight。
+ */
+export function discoverQqInstalls(
+  home = homedir(),
+  options?: DiscoverQqInstallsOptions,
+): DarwinQqInstall[] {
+  const excluded = new Set((options?.excludeBundlePaths ?? []).map(realpathOrResolve));
+  const fromStandard = collectRankedInstalls(
+    collectStandardAppBundleCandidates(home, options?.appDirs),
+    home,
+    excluded,
+  );
   if (fromStandard.length > 0) return fromStandard;
 
   const spotlight = options?.spotlightBundles
     ? options.spotlightBundles()
     : findQqBundlesViaSpotlight();
-  return collectFrom(spotlight.filter(isPlausibleSpotlightInstall));
+  return collectRankedInstalls(spotlight.filter(isPlausibleSpotlightInstall), home, excluded);
+}
+
+/** Async best QQ executable that exists on disk (`WEQ_QQ_EXE` → async ranked discovery → Spotlight fallback). */
+export async function findQqExeAsync(
+  home = homedir(),
+  options?: DiscoverQqInstallsAsyncOptions,
+): Promise<string | null> {
+  const override = process.env.WEQ_QQ_EXE;
+  if (override && existsSync(override)) return override;
+  const ranked = await discoverQqInstallsAsync(home, options);
+  if (ranked.length > 0) return ranked[0]!.executablePath;
+  for (const p of candidateQqExePaths(home)) {
+    if (existsSync(p)) return p;
+  }
+  const bundles = options?.spotlightBundles
+    ? await options.spotlightBundles()
+    : await findQqBundlesViaSpotlightAsync({ execFile: options?.execFile });
+  for (const bundle of bundles) {
+    if (isWeqDebugCopyBundle(bundle, home)) continue;
+    const exe = join(bundle, 'Contents', 'MacOS', 'QQ');
+    if (existsSync(exe)) return exe;
+  }
+  return null;
 }
 
 /** Best QQ executable that exists on disk (`WEQ_QQ_EXE` → ranked discovery → legacy fallback). */

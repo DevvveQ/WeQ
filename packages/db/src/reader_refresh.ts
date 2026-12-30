@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { statSync } from 'node:fs';
 import type { NtHelperBinding } from '@weq/native';
 import { databaseUnderMaintenance } from './maintenance';
@@ -17,6 +18,8 @@ function readSharedIndex(dbPath: string): string | undefined {
     return undefined;
   }
 }
+
+const restoring = new AsyncLocalStorage<DatabaseReaderRefresh>();
 
 export interface DatabaseReaderRefreshOptions {
   /** 连接退役或刷新后置回调失败时的诊断回调（默认输出 `console.warn`）。 */
@@ -68,6 +71,8 @@ export class DatabaseReaderRefresh {
    */
   beforeWindowRead(watching: boolean): boolean | Promise<boolean> {
     if (!this.current()) return false;
+    // 目录监听也会触发换新。只有本次补水位自身的查询可以直接用新连接。
+    if (this.postRefreshPending && restoring.getStore() === this) return true;
     if (this.pending) return this.pending;
     return watching && !this.refreshRequired && !this.postRefreshPending ? true : this.check();
   }
@@ -84,12 +89,14 @@ export class DatabaseReaderRefresh {
     if (!this.current()) return false;
     if (!identity) {
       if (!this.identity) this.missingAtMount = true;
-      return false;
+      return this.refreshRequired || this.postRefreshPending;
     }
     // 首次挂载时文件还不存在，读连接可能已在下一轮合并采样前打开过另一份同名文件。
     // 这种情况下只在首次看到有效身份时排空一次，不把新文件直接认作连接的基线。
     if (!this.missingAtMount) this.identity ??= identity;
-    return identity !== this.identity;
+    // 重新挂载到首轮轮询之间，窗口也必须等换新完成。
+    this.refreshRequired = identity !== this.identity;
+    return this.refreshRequired || this.postRefreshPending;
   }
 
   /** 正常监听复用目录扫描得到的身份，不给逐条消息读取增加 stat。 */
@@ -112,7 +119,7 @@ export class DatabaseReaderRefresh {
       }
       return !this.refreshRequired;
     }
-    this.refreshRequired = this.syncBaseline(identity);
+    this.syncBaseline(identity);
     if (!this.refreshRequired) {
       return this.postRefreshPending ? this.runPostRefresh(identity) : true;
     }
@@ -126,23 +133,14 @@ export class DatabaseReaderRefresh {
         this.current() && actual !== undefined && actual !== this.identity && actual === identity
       );
     })
-      .then(async (closed) => {
+      .then((closed) => {
         if (!closed || !this.current()) return false;
         this.identity = identity;
         this.missingAtMount = false;
         this.refreshRequired = false;
         this.postRefreshPending = true;
         this.generation++;
-        try {
-          // 通过窗口、检查或其他监听触发换新时也要先补齐首次水位，避免吞掉下一条消息。
-          await this.refreshed();
-        } catch (error) {
-          this.reportError('post-refresh', error);
-          return false;
-        }
-        if (!this.current()) return false;
-        this.postRefreshPending = false;
-        return true;
+        return this.restoreReader();
       })
       .catch((error: unknown) => {
         this.reportError('retire', error);
@@ -158,22 +156,26 @@ export class DatabaseReaderRefresh {
   private runPostRefresh(identity: string | undefined): Promise<boolean> {
     this.pendingIdentity = identity;
     this.pending = Promise.resolve()
-      .then(async () => {
-        if (!this.current()) return false;
-        await this.refreshed();
-        if (!this.current()) return false;
-        this.postRefreshPending = false;
-        return true;
-      })
-      .catch((error: unknown) => {
-        this.reportError('post-refresh', error);
-        return false;
-      })
+      .then(() => this.restoreReader())
       .finally(() => {
         this.pending = undefined;
         this.pendingIdentity = undefined;
       });
     return this.pending;
+  }
+
+  private async restoreReader(): Promise<boolean> {
+    if (!this.current()) return false;
+    try {
+      await restoring.run(this, () => this.refreshed());
+    } catch (error) {
+      this.reportError('post-refresh', error);
+      return false;
+    }
+    if (!this.current()) return false;
+    this.postRefreshPending = false;
+    // 补水位是异步的，期间索引可能再次被替换。仅在恢复结束时复核，正常读取不额外 stat。
+    return !this.syncBaseline(readSharedIndex(this.dbPath));
   }
 
   private reportError(stage: 'retire' | 'post-refresh', error: unknown): void {

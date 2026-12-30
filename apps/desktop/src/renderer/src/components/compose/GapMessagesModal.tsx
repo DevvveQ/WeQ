@@ -73,7 +73,7 @@ import { RecordSelectionBar } from '../search/RecordSelectionBar';
 import { useRecordTransforms } from '../search/useRecordTransforms';
 import type { RecordMessageActions } from '../search/recordMessageActions';
 
-function captureReadingAnchor(scroll: HTMLElement, first?: string) {
+function captureReadingAnchor(scroll: HTMLElement, first?: string, followBottom = false) {
   const top = scroll.getBoundingClientRect().top;
   const row = [...scroll.querySelectorAll<HTMLElement>(TIMELINE_MESSAGE_SELECTOR)].find(
     (row) => row.getBoundingClientRect().bottom > top,
@@ -83,6 +83,7 @@ function captureReadingAnchor(scroll: HTMLElement, first?: string) {
     first,
     id: row?.dataset.messageId,
     top: row?.getBoundingClientRect().top,
+    followBottom,
   };
 }
 
@@ -340,6 +341,8 @@ export function GapMessagesModal({
   const focusSettled = useRef(false);
   const suppressAutoScrollUntil = useRef(0);
   const followBottom = useRef(initialScrollTop === undefined && !focusMessageId);
+  const userScrolledUp = useRef(false);
+  const lastScrollTop = useRef<number | null>(null);
   const earlierPending = useRef(false);
   const anchor = useRef<ReturnType<typeof captureReadingAnchor> | null>(null);
   const replyScope = useRef(conversation.id);
@@ -379,7 +382,10 @@ export function GapMessagesModal({
       );
     if (match && 'id' in match && typeof match.id === 'string' && scrollRef.current) {
       followBottom.current = false;
-      if (revealTimelineMessage(scrollRef.current, match.id, true)) return true;
+      if (revealTimelineMessage(scrollRef.current, match.id, true)) {
+        lastScrollTop.current = scrollRef.current.scrollTop;
+        return true;
+      }
     }
     try {
       if (await onLocateReply?.(target)) return true;
@@ -402,10 +408,17 @@ export function GapMessagesModal({
     const element = scrollRef.current;
     if (!element || !initialPositioned.current || earlierPending.current || loadingMore || !hasMore)
       return;
-    anchor.current = captureReadingAnchor(element, messages[0]?.id);
+    anchor.current = captureReadingAnchor(element, messages[0]?.id, followBottom.current);
     earlierPending.current = true;
     onLoadMore();
   }, [preview, onLoadMore, loadingMore, hasMore, messages]);
+  const requestEarlier = useCallback(() => {
+    if (visibleMessages.length > 0) {
+      userScrolledUp.current = true;
+      followBottom.current = false;
+    }
+    loadMore();
+  }, [visibleMessages.length, loadMore]);
   useLayoutEffect(() => {
     const element = scrollRef.current;
     if (!preview || !element) return;
@@ -414,6 +427,8 @@ export function GapMessagesModal({
       focusSettled.current = false;
       suppressAutoScrollUntil.current = 0;
       followBottom.current = initialScrollTop === undefined && !focusMessageId;
+      userScrolledUp.current = false;
+      lastScrollTop.current = null;
       anchor.current = null;
       earlierPending.current = false;
       return;
@@ -434,9 +449,14 @@ export function GapMessagesModal({
         element.scrollTop = element.scrollHeight;
         followBottom.current = true;
       }
+      userScrolledUp.current = false;
+      lastScrollTop.current = element.scrollTop;
       initialPositioned.current = true;
     } else if (anchor.current && !loadingMore) {
-      if (anchor.current.first !== messages[0]?.id) {
+      if (anchor.current.followBottom) {
+        element.scrollTop = element.scrollHeight;
+        followBottom.current = true;
+      } else if (anchor.current.first !== messages[0]?.id) {
         const { id, top, height } = anchor.current;
         const row = id ? messageElement(element, id) : undefined;
         element.scrollTop +=
@@ -444,6 +464,7 @@ export function GapMessagesModal({
             ? row.getBoundingClientRect().top - top
             : element.scrollHeight - height;
       }
+      lastScrollTop.current = element.scrollTop;
       anchor.current = null;
       earlierPending.current = false;
       latestScrollPositionChange.current?.({
@@ -460,16 +481,22 @@ export function GapMessagesModal({
     followBottom.current = false;
     if (revealTimelineMessage(element, focusMessageId, true)) {
       suppressAutoScrollUntil.current = performance.now() + 250;
+      lastScrollTop.current = element.scrollTop;
     }
   }, [preview, loading, focusMessageId, messages.length]);
   useEffect(() => {
-    if (!preview || !historyRef.current) return;
+    const history = historyRef.current;
+    const scroll = scrollRef.current;
+    if (!preview || !history) return;
     const observer = new ResizeObserver(() => {
       const element = scrollRef.current;
-      if (element && followBottom.current && !anchor.current)
+      if (element && followBottom.current && !anchor.current) {
         element.scrollTop = element.scrollHeight;
+        lastScrollTop.current = element.scrollTop;
+      }
     });
-    observer.observe(historyRef.current);
+    observer.observe(history);
+    if (scroll) observer.observe(scroll);
     return () => observer.disconnect();
   }, [preview, loading, messages.length]);
   useEffect(() => {
@@ -483,10 +510,11 @@ export function GapMessagesModal({
     };
   }, [preview]);
 
-  // 哨兵可见（距滚动容器底部 400px 内）即自动拉更新一页；失败/加载中时哨兵
-  // 换成重试/加载态，观察器随之断开，避免空转重复请求。列表为空但 hasMore 时
-  // 哨兵也保持挂载，让空窗（漫游未覆盖的旧端）能自动向后推进。
-  const sentinelVisible = !loading && !loadingMore && !error && hasMore && !moreFailed;
+  // 缺失消息（非预览）哨兵在底部，距底 400px 内自动拉更新一页；
+  // 预览模式哨兵在顶部，仅在用户真正离开底部向上滚动后（或首屏过滤后为空批时）自动拉更早一页，
+  // 避免短列表/高窗口贴底打开时误触发自动向上翻页。
+  const sentinelVisible =
+    !loading && !loadingMore && !error && hasMore && !moreFailed && !moreCancelled;
   useEffect(() => {
     if (!sentinelVisible) return undefined;
     const root = scrollRef.current;
@@ -494,13 +522,20 @@ export function GapMessagesModal({
     if (!root || !sentinel) return undefined;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) loadMore();
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        if (
+          preview &&
+          visibleMessages.length > 0 &&
+          (!userScrolledUp.current || followBottom.current)
+        )
+          return;
+        loadMore();
       },
-      { root, rootMargin: '400px' },
+      { root, rootMargin: preview ? '160px 0px 0px 0px' : '400px' },
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [sentinelVisible, loadMore]);
+  }, [sentinelVisible, loadMore, preview, visibleMessages.length]);
 
   const content = (
     <ReplyJumpContext.Provider value={jumpToReply}>
@@ -534,7 +569,7 @@ export function GapMessagesModal({
           ) : null}
         </header>
         {notice ? (
-          <p role="status" style={{ color: 'var(--weq-fg-secondary)', padding: '0 16px' }}>
+          <p role="status" style={{ color: 'var(--weq-fg-secondary)', padding: '8px 16px' }}>
             {notice}
           </p>
         ) : null}
@@ -553,8 +588,10 @@ export function GapMessagesModal({
                 'weq-deleted-scroll',
                 preview && 'weq-private-preview-scroll',
               )}
-              onWheel={() => {
+              onWheel={(event) => {
                 suppressAutoScrollUntil.current = 0;
+                if (!preview || loading || moreFailed || moreCancelled || !hasMore) return;
+                if (event.deltaY < 0 && event.currentTarget.scrollTop <= 0) requestEarlier();
               }}
               onTouchStart={() => {
                 suppressAutoScrollUntil.current = 0;
@@ -565,18 +602,41 @@ export function GapMessagesModal({
               onScroll={(event) => {
                 if (!preview || loading) return;
                 const element = event.currentTarget;
-                if (performance.now() < suppressAutoScrollUntil.current) return;
-                followBottom.current =
-                  element.scrollHeight - element.clientHeight - element.scrollTop < 40;
+                if (performance.now() < suppressAutoScrollUntil.current) {
+                  lastScrollTop.current = element.scrollTop;
+                  return;
+                }
+                const currentTop = element.scrollTop;
+                const previousTop = lastScrollTop.current;
+                if (previousTop !== null && Math.abs(currentTop - previousTop) <= 1) return;
+                lastScrollTop.current = currentTop;
+                const movedUp = previousTop !== null && currentTop < previousTop - 1;
+                const distanceFromBottom = element.scrollHeight - element.clientHeight - currentTop;
+                followBottom.current = !movedUp && distanceFromBottom < 40;
+                if (movedUp) userScrolledUp.current = true;
+                else if (followBottom.current) userScrolledUp.current = false;
                 if (initialPositioned.current) {
                   latestScrollPositionChange.current?.({
-                    scrollTop: element.scrollTop,
+                    scrollTop: currentTop,
                     atBottom: followBottom.current,
                   });
                 }
-                if (anchor.current?.first === messages[0]?.id && anchor.current)
-                  anchor.current = captureReadingAnchor(element, messages[0]?.id);
-                if (element.scrollTop < 160 && !moreFailed && !moreCancelled) loadMore();
+                if (anchor.current?.first === messages[0]?.id && anchor.current) {
+                  anchor.current = captureReadingAnchor(
+                    element,
+                    messages[0]?.id,
+                    followBottom.current,
+                  );
+                }
+                if (
+                  userScrolledUp.current &&
+                  !followBottom.current &&
+                  currentTop < 160 &&
+                  !moreFailed &&
+                  !moreCancelled
+                ) {
+                  loadMore();
+                }
               }}
             >
               {loading ? (
@@ -644,18 +704,30 @@ export function GapMessagesModal({
                       ) : moreCancelled ? (
                         <span role="status" className="weq-gap-footer-spin">
                           已停止加载更多
-                          <button type="button" onClick={loadMore} className="weq-retry-button">
+                          <button
+                            type="button"
+                            onClick={requestEarlier}
+                            className="weq-retry-button"
+                          >
                             <RefreshCw size={13} aria-hidden />
                             继续加载
                           </button>
                         </span>
                       ) : moreFailed ? (
-                        <button type="button" onClick={loadMore} className="weq-retry-button">
+                        <button type="button" onClick={requestEarlier} className="weq-retry-button">
                           <RefreshCw size={14} aria-hidden />
                           加载失败，点击重试
                         </button>
                       ) : hasMore ? (
-                        <div ref={sentinelRef}>向上滚动加载更早消息</div>
+                        <div ref={sentinelRef}>
+                          <button
+                            type="button"
+                            className="weq-gap-history-trigger"
+                            onClick={requestEarlier}
+                          >
+                            向上滚动或点击加载更早消息
+                          </button>
+                        </div>
                       ) : (
                         <span>已到最早记录</span>
                       )}

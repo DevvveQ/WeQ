@@ -64,14 +64,18 @@ const NATIVE_DEPS = runtimeSource.manifest.dependencies;
  */
 const ENTRIES = {
   server: join(appRoot, 'src/server/index.ts'),
+  computeWorker: join(desktopMain, 'compute_worker.ts'),
   imageWorker: join(desktopMain, 'image_worker.ts'),
   qqSyncWorker: join(desktopMain, 'qq_sync/worker.ts'),
   coverWorker: join(desktopMain, 'cover_worker.ts'),
   analysisReportsWorker: join(repoRoot, 'packages/service/src/account/analysis_reports_worker.mjs'),
   annualReportWorker: join(repoRoot, 'packages/service/src/account/annual_report/worker.ts'),
   contactHistoryWorker: join(repoRoot, 'packages/service/src/account/contact_history_worker.ts'),
+  auxSqliteWorker: join(desktopMain, 'aux_sqlite_worker.ts'),
   attachWorker: join(desktopMain, 'attach_worker.ts'),
   backupProbeWorker: join(desktopMain, 'backup_probe_worker.ts'),
+  clientMetadataWorker: join(desktopMain, 'client_metadata_worker.ts'),
+  dbDecryptWorker: join(desktopMain, 'db_decrypt_worker.ts'),
   transcribeWorker: join(desktopMain, 'transcribe/worker.ts'),
   intentSenseWorker: join(desktopMain, 'intent_sense/worker.ts'),
 };
@@ -96,9 +100,11 @@ const shared = {
       "import { createRequire as __weqCreateRequire } from 'node:module';",
       "import { fileURLToPath as __weqFromFileUrl } from 'node:url';",
       "import { dirname as __weqDirname } from 'node:path';",
+      "import { execPath as __weqHostExecPath } from 'node:process';",
       "import { isSea as __weqIsSea } from 'node:sea';",
-      // 显式启动的脚本和 -e 探针继续走原来的 Node，不能在已授权宿主内执行任意代码。
-      'const __weqChildNode = __weqIsSea() ? process.env.WEQ_WEB_NODE : process.execPath;',
+      // 通用脚本/-e 继续走外部 Node；受保护的固定 worker 只在正式 SEA 宿主内走随包入口。
+      'const __weqChildNode = __weqIsSea() ? process.env.WEQ_WEB_NODE : __weqHostExecPath;',
+      'const __weqFixedWebHost = __weqIsSea() ? __weqHostExecPath : undefined;',
       'const require = __weqCreateRequire(import.meta.url);',
       'const __weqFilename = __weqFromFileUrl(import.meta.url);',
       'const __weqDirnameValue = __weqDirname(__weqFilename);',
@@ -106,6 +112,7 @@ const shared = {
   },
   define: {
     'process.execPath': '__weqChildNode',
+    __WEQ_FIXED_WEB_HOST__: '__weqFixedWebHost',
     __filename: '__weqFilename',
     __dirname: '__weqDirnameValue',
     __WEQ_VERSION__: JSON.stringify(version),
@@ -132,7 +139,16 @@ if (!existsSync(nativeSrc)) {
 }
 rmSync(join(dist, 'native'), { recursive: true, force: true });
 mkdirSync(dirname(join(dist, 'native', nativeRelPath)), { recursive: true });
-cpSync(nativeSrc, join(dist, 'native', nativeRelPath), { recursive: true });
+// 权限助手由桌面端管理，Web 包与固定宿主清单均不携带本机提权可执行文件，
+// 避免桌面与 Web 共用同一构建机或本地开发后触发 SEA 清单与压缩包排除规则冲突。
+const WEB_EXCLUDED_NATIVE_FILES = new Set([
+  'weq-authorization-helper',
+  'weq-authorization-helper.exe',
+]);
+cpSync(nativeSrc, join(dist, 'native', nativeRelPath), {
+  recursive: true,
+  filter: (source) => !WEB_EXCLUDED_NATIVE_FILES.has(source.split(/[/\\]/).at(-1) ?? ''),
+});
 // 独立 Web 使用同一份固定清单校验随包的原生组件。
 cpSync(join(NATIVE_SRC, 'pinned.json'), join(dist, 'native', 'pinned.json'));
 

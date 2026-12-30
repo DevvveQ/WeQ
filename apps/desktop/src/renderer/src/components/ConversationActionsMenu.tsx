@@ -26,6 +26,7 @@ export type ConversationMenuAction = {
   separatorBefore?: boolean;
   keepOpen?: boolean;
   checked?: boolean;
+  pressed?: boolean;
 };
 
 export function ConversationActionsMenu({

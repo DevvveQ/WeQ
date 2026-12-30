@@ -118,3 +118,23 @@ it('回执偏移错误或空文件不进入发送', async () => {
   expect(api.browserFileStart.mutate).toHaveBeenCalledOnce();
   expect(send).not.toHaveBeenCalled();
 });
+
+it('Electron 原生二进制 IPC 可用时直接发送 Uint8Array，不走 base64', async () => {
+  const { api } = fixture();
+  const staged: Uint8Array[] = [];
+  const stageBrowserFileChunk = vi.fn(async (req: { offset: number; bytes: Uint8Array }) => {
+    staged.push(new Uint8Array(req.bytes));
+    return { offset: req.offset + req.bytes.byteLength };
+  });
+  vi.stubGlobal('window', { weq: { binaryUpload: { stageBrowserFileChunk } } });
+  try {
+    const bytes = new Uint8Array(BROWSER_FILE_CHUNK_BYTES + 5).fill(77);
+    const send = vi.fn(async () => 'ok-ipc');
+    expect(await withBrowserFile(api, binding, bytes, () => true, send)).toBe('ok-ipc');
+    expect(stageBrowserFileChunk).toHaveBeenCalledTimes(2);
+    expect(api.browserFileChunk.mutate).not.toHaveBeenCalled();
+    expect(Buffer.concat(staged.map((c) => Buffer.from(c)))).toEqual(Buffer.from(bytes));
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

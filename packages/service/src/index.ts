@@ -218,6 +218,35 @@ export type {
   SignerWarmupResult,
   SignerNative,
 } from './bootstrap/signer_cache';
+export {
+  bindPidSignPolicy,
+  bindSignPolicyKey,
+  configuredSignTarget,
+  configureSignPolicyRuntime,
+  describeSignPolicyCacheSync,
+  describeSignPolicyStatus,
+  getSignPolicyBinding,
+  getSignPolicyRegistry,
+  getSignPolicyRuntime,
+  prefetchSignPolicy,
+  refreshPidSignPolicy,
+  refreshSignPolicyPath,
+  resetSignPolicyRuntimeForTests,
+  resolveNativeSignScanner,
+  resolverForPidSignPolicy,
+  resolverForSignPolicyKey,
+  signTargetForWeqRuntime,
+  unbindPidSignPolicy,
+  unbindSignPolicyKey,
+  viewForPidSignPolicy,
+  viewForSignPolicyKey,
+} from './bootstrap/sign_policy_runtime';
+export type {
+  ConfigureSignPolicyRuntimeOptions,
+  NativeSignScannerCapability,
+  SignPolicyStatus,
+  SignPolicySyncSummary,
+} from './bootstrap/sign_policy_runtime';
 
 // ---- account ----
 export {
@@ -294,7 +323,11 @@ export type {
   GroupCallAudioListener,
   GroupCallVideoListener,
 } from './account/group_call_session';
-export { warmJiebaDict, segmentWords } from './account/text_segment';
+export { warmJiebaDict, setJiebaDictDirs, segmentWords } from './account/text_segment';
+export {
+  configureAnalyticsWorkerPath,
+  disposeSharedAnalyticsWorker,
+} from './account/annual_report/worker_client';
 export type { HomeDressSnapshot, PeerDressExtra, PeerDressSnapshot } from './account/home_dress';
 export {
   vipInfoFromPrivileges,
@@ -435,7 +468,112 @@ export type {
   AiAssistantMessage,
   AiAssistantConversation,
 } from './account/ai_assistant';
-export { ForwardMsgService, forwardCacheIdentity } from './account/forward';
+export {
+  ForwardMsgService,
+  forwardCacheIdentity,
+  type FetchedForwardRecord,
+  type SanitizedMsgCacheRecord,
+} from './account/forward';
+export {
+  ForwardSourceService,
+  alignForwardNodesToLocal,
+  areEquivalentForwardMsgTypes,
+  detectSyntheticDstUinShortCircuit,
+  extractContentFingerprint,
+  hasHighEntropyContentPotential,
+  isDegradedFallbackText,
+  isHighEntropyContentMatch,
+  isLocalRowVisibleForJump,
+  isNativeRecalledRow,
+  isSyncEmptyShellRow,
+  loadHiddenConversationMatcher,
+  normalizeForwardCompareText,
+  normalizeForwardRecords,
+  pickBestLocalCandidate,
+  pickBestLocalCandidates,
+  resolveConversationDisplayName,
+  sampleForwardAnchors,
+  sampleMissingSeqAnchors,
+  selectSubForwardRecords,
+  stripLeadingAtPrefix,
+  verifyLocalCandidate,
+  type AlignedForwardNode,
+  type CandidateVerificationResult,
+  type ForwardContentFingerprint,
+  type ForwardSourceAnchorLocation,
+  type ForwardSourceConvKind,
+  type ForwardSourceEntry,
+  type ForwardSourceMatchTier,
+  type ForwardSourceMultiReason,
+  type ForwardSourceNodeAnchor,
+  type ForwardSourceResolution,
+  type ForwardSourceSession,
+  type ForwardSourceStatus,
+  type ForwardSourceSyntheticReason,
+  type HiddenConversationMatcher,
+  type NormalizedForwardNode,
+  type ResolveForwardSourceByMessageInput,
+  type ResolveForwardSourceByRecordsInput,
+  type VerifyLocalCandidateOptions,
+} from './account/forward_source';
+export {
+  ForwardContextService,
+  OMITTED_CONTEXT_COUNT_CAP,
+  OMITTED_CONTEXT_DEFAULT_PAGE_SIZE,
+  OMITTED_CONTEXT_MAX_PAGE_SIZE,
+  OMITTED_CONTEXT_META_LIMIT,
+  type FetchOmittedContextPageInput,
+  type ForwardContextSession,
+  type ForwardMissingLocalNode,
+  type GetOmittedContextSummaryInput,
+  type OmittedContextCursor,
+  type OmittedContextGap,
+  type OmittedContextGapPosition,
+  type OmittedContextMessageItem,
+  type OmittedContextPageResult,
+  type OmittedContextRange,
+  type OmittedContextSummaryResult,
+} from './account/forward_context';
+export {
+  ForwardDiffService,
+  SYNTHETIC_FORWARD_LABEL,
+  detectSyntheticPacketSignals,
+  evaluateSingleNodeDiff,
+  type CompareForwardWithLocalInput,
+  type CompareForwardWithLocalResult,
+  type ForwardDiffReason,
+  type ForwardDiffRecallReader,
+  type ForwardDiffSession,
+  type ForwardDiffSidePayload,
+  type ForwardLocalDiffItem,
+} from './account/forward_diff';
+export {
+  ForwardSupplementStore,
+  ROAMING_HINT_MESSAGE,
+  buildForwardSupplementKey,
+  isLocalEmptyMessageShell,
+  mergeC2cPageWithSupplements,
+  mergeGroupPageWithSupplements,
+  supplementProjectionMsgId,
+  toProjectedC2cSupplement,
+  toProjectedGroupSupplement,
+  type ForwardSupplementConvKind,
+  type ForwardSupplementInput,
+  type ForwardSupplementKeyInput,
+  type ForwardSupplementLocalReader,
+  type ForwardSupplementMeta,
+  type ForwardSupplementRangeOptions,
+  type ForwardSupplementRecord,
+  type ForwardSupplementRoamingHint,
+  type ForwardSupplementSanitizationLevel,
+  type ForwardSupplementSkippedExisting,
+  type ForwardSupplementSkippedInvalid,
+  type ForwardSupplementSnapshot,
+  type ForwardSupplementUpsertOptions,
+  type ForwardSupplementUpsertResult,
+  type ProjectedC2cSupplement,
+  type ProjectedGroupSupplement,
+} from './account/forward_supplement';
 export { MsgService } from './account/msg';
 export type { MsgSalvageSource } from './account/msg';
 export * from './account/annual_report';
@@ -459,6 +597,7 @@ export {
   type GroupConversationGraphReport,
   type GroupTodoView,
 } from './account/group_info';
+export { isGroupJoinTip } from './account/group_invitation_evidence';
 export {
   extractJoinEventsFromElements,
   parseJoinGrayTipXml,
@@ -543,6 +682,9 @@ export {
 export {
   createFavoriteEmojiBundle,
   readFavoriteEmojiBundle,
+  readFavoriteEmojiBundleAsync,
+  readEmojiImportArchive,
+  readEmojiImportArchiveAsync,
   planFavoriteEmojiImport,
   FAVORITE_EMOJI_BUNDLE_FORMAT,
   FAVORITE_EMOJI_BUNDLE_VERSION,
@@ -663,6 +805,11 @@ export type {
 export type { RenderC2cMsg, RenderGroupMsg, MessagePageOptions, RecallInfo } from './account/msg';
 export { DeletedMsgStore } from './account/deleted_msgs';
 export type { DeletedMsgRecord } from './account/deleted_msgs';
+export {
+  RecalledPokeStore,
+  extractRecalledPokeOriginal,
+} from './account/recalled_pokes';
+export type { RecalledPokeOriginal, RecalledPokeRecord } from './account/recalled_pokes';
 export { AntiRecallService, DEFAULT_ANTI_RECALL_CONFIG } from './account/anti_recall';
 export type {
   AntiRecallConfig,
@@ -1322,6 +1469,8 @@ export type { ChatImageOcrParams, ChatImageOcrResult } from './account/ocr_image
 export { InteractionService } from './account/interaction';
 export type {
   SendPokeParams,
+  RecallPokeServiceParams,
+  RecallPokeMessageParams,
   SendGroupSignupServiceParams,
   SendGroupJoinRequestServiceParams,
 } from './account/interaction';
@@ -1681,8 +1830,25 @@ export {
   safeRelSegments,
   type SanitizeSegmentOpts,
 } from './common/path_sanitize';
-export { buildZip, extractFromZip, readZipEntries, writeZipFile } from './common/zip';
-export type { ZipEntry, ZipWriteEntry } from './common/zip';
+export {
+  buildZip,
+  buildZipAsync,
+  crc32,
+  extractFromZip,
+  readZipEntries,
+  readZipEntriesAsync,
+  writeZipFile,
+} from './common/zip';
+export type { ZipEntry, ZipReadLimits, ZipWriteEntry } from './common/zip';
+export {
+  ComputeWorkerClient,
+  COMPUTE_WORKER_FILENAME,
+  DEFAULT_COMPUTE_WORKER_IDLE_MS,
+  configureComputeWorkerPath,
+  disposeComputeWorker,
+  getComputeWorkerClient,
+  type ComputeWorkerPathResolver,
+} from './common/compute_worker';
 export {
   TtsService,
   TTS_VENDOR_CATALOG,

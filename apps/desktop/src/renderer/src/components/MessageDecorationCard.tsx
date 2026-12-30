@@ -7,7 +7,10 @@ import { Check, ImageOff, Loader2, Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { OverlayLayer } from './OverlayLayer';
 import { trpc } from '../trpc/client';
-import { useAppDialog } from '../lib/dialogUtils';
+import { useToastApi } from './Toast.shared';
+import { copyTextToClipboard } from '../im-template/template/clipboard';
+import { useRenderDocument } from '../lib/renderDocument';
+import { useDevelopmentDressTools } from '../hooks/useDevelopmentDressTools';
 import { dressPreviewUrl } from '../../../shared/dress_item';
 import { dressFontUrl } from '../lib/resourceUrl';
 import { fontFaces } from '../lib/fontFaces';
@@ -54,6 +57,10 @@ type DecorationItemRow = DecorationItemProps & { type: DecorationKind };
 function DecorationItem({ type, id, label, icon, onPreviewLoaded }: DecorationItemProps) {
   const [imageState, setImageState] = useState<ImageState>('cdn');
   const [fontPreviewState, setFontPreviewState] = useState<FontPreviewState>('loading');
+  const [copiedId, setCopiedId] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+  const renderDocument = useRenderDocument();
+  const toast = useToastApi();
   const cdnUrl = dressPreviewUrl(type, id);
   const localUrl = type === 'font' ? '' : getLocalUrl(type, id);
   const fontFamily = `weq-message-decoration-${id}`;
@@ -64,6 +71,29 @@ function DecorationItem({ type, id, label, icon, onPreviewLoaded }: DecorationIt
       staleTime: Infinity,
     },
   );
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    },
+    [],
+  );
+
+  async function handleCopyId() {
+    try {
+      const ok = await copyTextToClipboard(String(id), renderDocument);
+      if (!ok) throw new Error('剪贴板写入失败');
+      setCopiedId(true);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedId(false);
+        copyTimerRef.current = null;
+      }, 1500);
+      toast.push({ tone: 'success', title: `已复制${label} ID` });
+    } catch {
+      toast.push({ tone: 'error', title: '复制失败' });
+    }
+  }
 
   useEffect(() => {
     if (type !== 'font' || imageState !== 'font') return;
@@ -135,9 +165,21 @@ function DecorationItem({ type, id, label, icon, onPreviewLoaded }: DecorationIt
         <span className="weq-decoration-card-icon">{icon}</span>
         <div className="weq-decoration-card-info">
           <span className="weq-decoration-card-label">{label}</span>
-          <span className="weq-decoration-card-id">
-            ID: <span className="weq-number weq-number-inherit">{id}</span>
-          </span>
+          <button
+            type="button"
+            className={copiedId ? 'weq-decoration-card-id is-copied' : 'weq-decoration-card-id'}
+            title="点击复制 ID"
+            aria-label={`复制${label} ID ${id}`}
+            onClick={() => void handleCopyId()}
+          >
+            {copiedId ? (
+              '已复制'
+            ) : (
+              <>
+                ID:&nbsp;<span className="weq-number weq-number-inherit">{id}</span>
+              </>
+            )}
+          </button>
         </div>
       </div>
       <div className="weq-decoration-card-preview">
@@ -174,7 +216,8 @@ function DecorationItem({ type, id, label, icon, onPreviewLoaded }: DecorationIt
 export function MessageDecorationCard({ decoration, onClose }: MessageDecorationCardProps) {
   const cardRef = useRef<HTMLElement>(null);
   const save = useDecorationSave();
-  const dialog = useAppDialog();
+  const toast = useToastApi();
+  const developmentDressTools = useDevelopmentDressTools();
   const utils = trpc.useUtils();
 
   const hasDecoration =
@@ -234,10 +277,11 @@ export function MessageDecorationCard({ decoration, onClose }: MessageDecoration
           void install
             .mutateAsync({ itemId: id, ...(previewUrl ? { previewUrl } : {}) })
             .catch((error: unknown) => {
-              dialog.error(
-                `添加${label}失败`,
-                error instanceof Error ? error.message : String(error),
-              );
+              toast.push({
+                tone: 'error',
+                title: `添加${label}失败`,
+                detail: error instanceof Error ? error.message : String(error),
+              });
             });
         }}
       >
@@ -253,11 +297,14 @@ export function MessageDecorationCard({ decoration, onClose }: MessageDecoration
     );
   }
 
+  const showTitlebar = Boolean(onClose || (hasDecoration && developmentDressTools));
   const content = (
     <section
       ref={cardRef}
       className={
-        onClose ? 'weq-profile-dialog weq-decoration-card weq-anim-pop' : 'weq-decoration-card'
+        onClose
+          ? 'weq-profile-dialog weq-decoration-card weq-anim-pop'
+          : 'weq-decoration-card is-embedded'
       }
       data-decoration-count={items.length}
       role={onClose ? 'dialog' : undefined}
@@ -276,30 +323,37 @@ export function MessageDecorationCard({ decoration, onClose }: MessageDecoration
         </button>
       ) : null}
 
-      <div className="weq-decoration-card-titlebar">
-        {onClose ? (
-          <div className="weq-decoration-card-title">
-            <FEATURE_ICONS.dressup size={20} strokeWidth={2} aria-hidden />
-            <span>消息装扮</span>
-          </div>
-        ) : null}
-        {hasDecoration ? (
-          <DecorationSaveControls
-            className="weq-decoration-card-save-all"
-            title="保存这条消息用到的全部装扮资源"
-            label="保存全部"
-            busy={save.savingKey === 'all'}
-            disabled={save.disabled}
-            onSave={(intent, browser) => {
-              if (decoration) void save.run(decoration, 'all', intent, browser);
-            }}
-          />
-        ) : null}
-      </div>
+      {showTitlebar ? (
+        <div className="weq-decoration-card-titlebar">
+          {onClose ? (
+            <div className="weq-decoration-card-title">
+              <FEATURE_ICONS.dressup size={20} strokeWidth={2} aria-hidden />
+              <span>消息装扮</span>
+            </div>
+          ) : null}
+          {hasDecoration ? (
+            <DecorationSaveControls
+              className="weq-decoration-card-save-all"
+              title="保存这条消息用到的全部装扮资源"
+              label="保存全部"
+              busy={save.savingKey === 'all'}
+              disabled={save.disabled}
+              onSave={(intent, browser) => {
+                if (decoration) void save.run(decoration, 'all', intent, browser);
+              }}
+            />
+          ) : null}
+        </div>
+      ) : null}
 
       {!hasDecoration ? (
         <div className="weq-decoration-card-empty-state">
-          <FEATURE_ICONS.dressup size={48} strokeWidth={1.5} opacity={0.3} aria-hidden />
+          <FEATURE_ICONS.dressup
+            size={onClose ? 40 : 34}
+            strokeWidth={1.5}
+            opacity={0.35}
+            aria-hidden
+          />
           <span>此消息未使用装扮</span>
         </div>
       ) : (

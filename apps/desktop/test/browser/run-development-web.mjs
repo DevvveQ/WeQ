@@ -87,7 +87,7 @@ try {
   await writeFile(join(web, 'style.css'), 'body { color: rgb(20, 40, 60); }');
   await writeFile(join(web, 'lazy.ts'), 'export const content = "lazy pane loaded";');
   const app = (version) =>
-    `import {useState} from 'react'; import {SiQzone,AiOutlineRedEnvelope} from ${JSON.stringify(join(desktopRoot, 'src/renderer/src/lib/reactIcons.ts'))}; import './style.css'; export default function App() { const [count,setCount]=useState(0); const [extra,setExtra]=useState(''); return <main><h1>${version}</h1><SiQzone data-test-icon="qzone"/><AiOutlineRedEnvelope data-test-icon="red-envelope"/><input aria-label="draft" defaultValue=""/><button aria-label="count" onClick={()=>setCount(count+1)}>{count}</button><button onClick={async()=>setExtra((await import('./lazy')).content)}>load pane</button><output>{extra}</output><div aria-label="chat history" style={{height:120,overflow:'auto'}}><div style={{height:600}}>chat</div></div></main>; }`;
+    `import {useState} from 'react'; import {Github,SiQzone,AiOutlineRedEnvelope} from ${JSON.stringify(join(desktopRoot, 'src/renderer/src/lib/reactIcons.ts'))}; import './style.css'; export default function App() { const [count,setCount]=useState(0); const [extra,setExtra]=useState(''); return <main><h1>${version}</h1><Github data-test-icon="github"/><SiQzone data-test-icon="qzone"/><AiOutlineRedEnvelope data-test-icon="red-envelope"/><input aria-label="draft" defaultValue=""/><button aria-label="count" onClick={()=>setCount(count+1)}>{count}</button><button onClick={async()=>setExtra((await import('./lazy')).content)}>load pane</button><output>{extra}</output><div aria-label="chat history" style={{height:120,overflow:'auto'}}><div style={{height:600}}>chat</div></div></main>; }`;
   await writeFile(join(web, 'App.tsx'), app('version one'));
   desktop.listen(0, '127.0.0.1');
   await once(desktop, 'listening');
@@ -297,7 +297,7 @@ try {
     assert(code.length > 0);
     assert(code.every((source) => !source.includes('sourceMappingURL=data:')));
     assert(responses.every((response) => !/react-icons_(?:si|ai)\.js/.test(response.path)));
-    assert.equal(await page.locator('svg[data-test-icon] path').count(), 2);
+    assert.equal(await page.locator('svg[data-test-icon] path').count(), 3);
     const transfer = await page.evaluate(() => {
       const code = performance
         .getEntriesByType('resource')

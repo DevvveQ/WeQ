@@ -183,46 +183,50 @@ describe('发送状态', () => {
     ['group', true],
     ['direct', false],
     ['direct', true],
-  ] as const)('%s 发送圈与 +1 共用正文定位（有 +1：%s）', (type, repeat) => {
-    for (const showSenderName of [false, true]) {
-      const html = renderToStaticMarkup(
-        createElement(
-          ShowMessageTimeContext.Provider,
-          { value: 'always' },
-          createElement(MessageBubble, {
-            message: { ...demo.messages[0]!, optimistic: 'sending' },
-            conversation: demo.conversations.find((item) => item.type === type)!,
-            sender: demo.user,
-            mine: true,
-            senderName: '测试用户',
-            showSenderName,
-            repeatAction: repeat
-              ? createElement('button', { className: 'weq-message-repeat' }, '+1')
-              : undefined,
-            pendingAction: createElement('div', { className: 'fixture-pending' }, '附加内容'),
-            onContextMenu: () => {},
-            onLongPress: () => {},
-          }),
-        ),
-      );
-      const doc = new DOMParser().parseFromString(html, 'text/html');
-      const spinner = doc.querySelector('.weq-message-sending')!;
-      expect(spinner.parentElement?.classList.contains('weq-message-side')).toBe(true);
-      const repeatWrap = spinner.closest('.weq-repeat-content')!;
-      expect(repeatWrap.querySelector('.message-content')).not.toBeNull();
-      expect(repeatWrap.querySelector('.weq-message-heading')).toBeNull();
-      expect(repeatWrap.querySelector('.fixture-pending')).toBeNull();
-      expect(doc.querySelector('.weq-message-heading .weq-message-provenance')).toBeNull();
-      expect(
-        doc.querySelector(
-          '.weq-repeat-content > .weq-message-side > .weq-message-provenance.is-side',
-        ),
-      ).not.toBeNull();
-      expect(doc.querySelector('.weq-msg-lifecycle-row .fixture-pending')).not.toBeNull();
-      expect(doc.querySelector('.weq-message-repeat')).toBeNull();
-      expect(doc.querySelector('.message-line > .weq-message-sending')).toBeNull();
-    }
-  });
+  ] as const)(
+    '%s 发送圈在常驻元数据模式下与设备来源同位，且抑制 +1（有 +1：%s）',
+    (type, repeat) => {
+      for (const showSenderName of [false, true]) {
+        const html = renderToStaticMarkup(
+          createElement(
+            ShowMessageTimeContext.Provider,
+            { value: 'always' },
+            createElement(MessageBubble, {
+              message: { ...demo.messages[0]!, optimistic: 'sending' },
+              conversation: demo.conversations.find((item) => item.type === type)!,
+              sender: demo.user,
+              mine: true,
+              senderName: '测试用户',
+              showSenderName,
+              repeatAction: repeat
+                ? createElement('button', { className: 'weq-message-repeat' }, '+1')
+                : undefined,
+              pendingAction: createElement('div', { className: 'fixture-pending' }, '附加内容'),
+              onContextMenu: () => {},
+              onLongPress: () => {},
+            }),
+          ),
+        );
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const spinner = doc.querySelector('.weq-message-sending')!;
+        expect(spinner.closest('.weq-message-side')).not.toBeNull();
+        expect(spinner.closest('.weq-meta-always-group > .weq-message-device-slot')).not.toBeNull();
+        const repeatWrap = spinner.closest('.weq-repeat-content')!;
+        expect(repeatWrap.querySelector('.message-content')).not.toBeNull();
+        expect(repeatWrap.querySelector('.weq-message-heading')).toBeNull();
+        expect(repeatWrap.querySelector('.fixture-pending')).toBeNull();
+        expect(doc.querySelector('.weq-message-heading .weq-message-provenance')).toBeNull();
+        expect(
+          doc.querySelector(
+            '.weq-repeat-content > .weq-message-side > .weq-message-provenance.is-side',
+          ),
+        ).not.toBeNull();
+        expect(doc.querySelector('.weq-msg-lifecycle-row .fixture-pending')).not.toBeNull();
+        expect(doc.querySelector('.weq-message-repeat')).toBeNull();
+        expect(doc.querySelector('.message-line > .weq-message-sending')).toBeNull();
+      }
+    },
+  );
   it('失败和疑似静默拒收仍保留下方提示', () => {
     expect(bubble('failed')).toContain('发送失败');
     expect(bubble('sent', true)).toContain('可能未送达');

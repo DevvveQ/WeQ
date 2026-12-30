@@ -18,13 +18,13 @@
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, type BigIntStats } from 'node:fs';
+import type { BigIntStats } from 'node:fs';
 import { mkdir, open, readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { writeFileAtomic } from '@weq/service/atomic-write';
-import { encode as silkEncode, getDuration, isSilk } from 'silk-wasm';
+import { getDuration, isSilk } from 'silk-wasm';
 import { requirePlatform } from './context/app_context';
-import { decodeBackgroundVoice, decodePlayback } from './voice_playback_worker';
+import { decodeBackgroundVoice, decodePlayback, encodeVoice } from './voice_playback_worker';
 
 const SAMPLE_RATE = 24000;
 const TRANSCRIBE_SAMPLE_RATE = 16000;
@@ -209,8 +209,17 @@ export async function decodeSilkToWav16kBuffer(silkPath: string): Promise<Buffer
 export async function encodeFileToSilk(
   filePath: string,
 ): Promise<{ silk: Uint8Array; durationSec: number; wav: Uint8Array | null }> {
-  if (!filePath || !existsSync(filePath)) throw new Error(`音频文件不存在：${filePath}`);
-  const bytes = readFileSync(filePath);
+  if (!filePath) throw new Error(`音频文件不存在：${filePath}`);
+  let bytes: Buffer;
+  try {
+    bytes = await readFile(filePath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      throw new Error(`音频文件不存在：${filePath}`);
+    }
+    throw error;
+  }
   if (bytes.length === 0) throw new Error(`音频文件是空的：${filePath}`);
 
   if (isSilk(bytes)) {
@@ -229,10 +238,10 @@ export async function encodeFileToSilk(
     );
   }
 
-  const { data, duration } = await silkEncode(bytes, 0);
+  const { data, duration } = await encodeVoice(bytes, 0);
   if (data.length === 0) throw new Error(`转 SILK 失败：${basename(filePath)}`);
   return {
-    silk: new Uint8Array(data),
+    silk: data,
     durationSec: Math.max(1, Math.ceil(duration / 1000)),
     // WAV 原样带回去做波形（协议层按峰值抽样画条，不用解码依赖）。
     wav: new Uint8Array(bytes),

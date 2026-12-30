@@ -112,26 +112,9 @@ try {
               const before = await content.boundingBox();
               const name = page.locator('.message-name').first();
               assert.equal(await name.textContent(), '群头衔群昵称');
+              const nameBeforeAck = await name.boundingBox();
               const seq = page.getByText('seq 12', { exact: true });
-              const nameMotion = await name.evaluate((element) => {
-                const before = element.getBoundingClientRect().x;
-                window.echoQA.setStage('acked');
-                const animation = element.getAnimations()[0];
-                if (!animation) return null;
-                animation.pause();
-                animation.currentTime = 0;
-                const start = element.getBoundingClientRect().x;
-                animation.currentTime = Number(animation.effect.getTiming().duration) / 2;
-                const middle = element.getBoundingClientRect().x;
-                animation.finish();
-                return { before, start, middle, end: element.getBoundingClientRect().x };
-              });
-              assert.ok(nameMotion, '群头衔和昵称应随序号一起过渡');
-              assert.ok(
-                Math.abs(nameMotion.start - nameMotion.before) < 1,
-                JSON.stringify(nameMotion),
-              );
-              assert.ok(nameMotion.start > nameMotion.middle && nameMotion.middle > nameMotion.end);
+              await page.evaluate(() => window.echoQA.setStage('acked'));
               await seq.waitFor();
               await page.waitForFunction(() =>
                 document
@@ -139,25 +122,122 @@ try {
                   ?.getAnimations()
                   .some((a) => a.playState === 'running'),
               );
+              // 元信息在外侧列时，序号出现不应推动发言者行；成功回执后立即在设备槽位原位衔接设备图标，时间不抖动不闪烁。
+              const nameAfterAck = await name.boundingBox();
+              assert.ok(
+                Math.abs(nameAfterAck.x - nameBeforeAck.x) < 0.5 &&
+                  Math.abs(nameAfterAck.y - nameBeforeAck.y) < 0.5,
+                JSON.stringify({ nameBeforeAck, nameAfterAck }),
+              );
+              const timeBeforeConfirm = await page
+                .getByText('11:00:01', { exact: true })
+                .first()
+                .boundingBox();
+              assert.equal(await page.locator('.weq-message-device-icon').count(), 2);
               assert.equal(await content.evaluate((element, old) => element === old, node), true);
               assert.deepEqual(await content.boundingBox(), before);
               await page.evaluate(() => window.echoQA.setStage('confirmed'));
-              await page.waitForFunction(() =>
-                [...document.querySelectorAll('time')].some(
-                  (time) =>
-                    time.textContent === '11:00:02' &&
-                    time.getAnimations().some((a) => a.playState === 'running'),
-                ),
+              await page.getByText('11:00:02', { exact: true }).first().waitFor();
+              const timeAfterConfirm = await page
+                .getByText('11:00:02', { exact: true })
+                .first()
+                .boundingBox();
+              assert.ok(
+                Math.abs(timeAfterConfirm.x - timeBeforeConfirm.x) < 0.5 &&
+                  Math.abs(timeAfterConfirm.y - timeBeforeConfirm.y) < 0.5,
+                JSON.stringify({ timeBeforeConfirm, timeAfterConfirm }),
+              );
+              assert.equal(
+                await page
+                  .getByText('11:00:02', { exact: true })
+                  .first()
+                  .evaluate((element) => element.getAnimations().length),
+                0,
+                '时间文本校准不应产生淡入/位移动画',
               );
               assert.equal(await content.evaluate((element, old) => element === old, node), true);
+              // 默认配置（seq=hover、设备与时间=always）下，发送圈与设备图标必须严格同位且时间零位移。
+              await page.evaluate(() => {
+                window.echoQA.setSeqMode('hover');
+                window.echoQA.setStage('qq');
+              });
+              await page.getByRole('status', { name: '发送中', exact: true }).first().waitFor();
+              const beforeHandoff = await page.evaluate(() => {
+                const slot = document
+                  .querySelector('.weq-message-sending')
+                  ?.getBoundingClientRect();
+                const time = document.querySelector('time')?.getBoundingClientRect();
+                return {
+                  slot: slot
+                    ? { x: slot.x, y: slot.y, width: slot.width, height: slot.height }
+                    : null,
+                  time: time ? { x: time.x, y: time.y } : null,
+                };
+              });
+              await page.evaluate(() => window.echoQA.setStage('acked'));
+              const duringHandoff = await page.evaluate(() => {
+                const deviceSlot = document
+                  .querySelector('.weq-message-device-slot')
+                  ?.getBoundingClientRect();
+                const device = document.querySelector('.weq-message-device-icon');
+                const exiting = document.querySelector(
+                  '.weq-message-device-slot-layer.is-sending.is-exiting',
+                );
+                const entering = document.querySelector(
+                  '.weq-message-device-slot-layer.is-device.is-entering',
+                );
+                const time = document.querySelector('time')?.getBoundingClientRect();
+                return {
+                  deviceSlot: deviceSlot
+                    ? {
+                        x: deviceSlot.x,
+                        y: deviceSlot.y,
+                        width: deviceSlot.width,
+                        height: deviceSlot.height,
+                      }
+                    : null,
+                  hasDevice: Boolean(device),
+                  hasCrossfade: Boolean(exiting && entering),
+                  time: time ? { x: time.x, y: time.y } : null,
+                };
+              });
+              assert.equal(duringHandoff.hasDevice, true);
+              assert.equal(duringHandoff.hasCrossfade, true);
+              assert.ok(
+                Math.abs(duringHandoff.deviceSlot.x - beforeHandoff.slot.x) < 0.2 &&
+                  Math.abs(duringHandoff.deviceSlot.y - beforeHandoff.slot.y) < 0.2 &&
+                  Math.abs(duringHandoff.deviceSlot.width - beforeHandoff.slot.width) < 0.2 &&
+                  Math.abs(duringHandoff.deviceSlot.height - beforeHandoff.slot.height) < 0.2,
+                JSON.stringify({ beforeHandoff, duringHandoff }),
+              );
+              assert.ok(
+                Math.abs(duringHandoff.time.x - beforeHandoff.time.x) < 0.2 &&
+                  Math.abs(duringHandoff.time.y - beforeHandoff.time.y) < 0.2,
+                JSON.stringify({ beforeHandoff, duringHandoff }),
+              );
+              await page.waitForTimeout(240);
+              assert.equal(await page.locator('.weq-message-sending').count(), 0);
+              const settledDeviceRect = await page
+                .locator('.weq-message-device-icon')
+                .first()
+                .boundingBox();
+              assert.ok(
+                Math.abs(settledDeviceRect.x - beforeHandoff.slot.x) < 0.2 &&
+                  Math.abs(settledDeviceRect.y - beforeHandoff.slot.y) < 0.2 &&
+                  Math.abs(settledDeviceRect.width - beforeHandoff.slot.width) < 0.2 &&
+                  Math.abs(settledDeviceRect.height - beforeHandoff.slot.height) < 0.2,
+                JSON.stringify({ beforeHandoff, settledDeviceRect }),
+              );
+              await page.evaluate(() => window.echoQA.setSeqMode('always'));
               await page.emulateMedia({ reducedMotion: 'reduce' });
               await page.evaluate(() => window.echoQA.setStage('qq'));
               await page.getByRole('status', { name: '发送中', exact: true }).first().waitFor();
               await page.evaluate(() => window.echoQA.setStage('confirmed'));
               await page.getByText('11:00:02', { exact: true }).first().waitFor();
+              assert.equal(await page.locator('.weq-message-sending').count(), 0);
               assert.equal(await seq.evaluate((element) => element.getAnimations().length), 0);
               assert.equal(await name.evaluate((element) => element.getAnimations().length), 0);
-              assert.ok(Math.abs((await name.boundingBox()).x - nameMotion.end) < 1);
+              assert.ok(Math.abs((await name.boundingBox()).x - nameBeforeAck.x) < 1);
               assert.equal(
                 await page
                   .getByText('11:00:02', { exact: true })

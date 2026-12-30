@@ -1,5 +1,6 @@
 appId: app.weq.desktop
 productName: weQ
+compression: maximum
 electronLanguages:
   - en-US
   - en-GB
@@ -30,6 +31,15 @@ files:
   - "!node_modules/**/*.map"
   - "!node_modules/**/*.d.{ts,cts,mts}"
   - "!node_modules/exceljs/dist/**"
+  # tar-stream 在 Node.js 下走原生 node:fs，不加载 Holepunch Bare 运行时包。
+  - "!**/node_modules/bare-*/**"
+  # 仅运行 zxing-wasm/reader 解码（zxing_reader.wasm），排除 full/writer/浏览器整包。
+  - "!node_modules/zxing-wasm/dist/full/**"
+  - "!node_modules/zxing-wasm/dist/writer/**"
+  - "!node_modules/zxing-wasm/dist/iife/**"
+  - "!node_modules/zxing-wasm/dist/miniprogram/**"
+  # satori 已随 coverWorker.mjs 完整内联（含 layout.wasm），无需打入 app.asar。
+  - "!node_modules/satori/**"
   # 专用引擎单独生成增强资产，基础应用只带固定清单。
   - "!node_modules/onnxruntime-node/**"
   - "!node_modules/onnxruntime-common/**"
@@ -45,25 +55,35 @@ extraResources:
     to: out/main/analysisReportsWorker.mjs
   - from: out/main/contactHistoryWorker.mjs
     to: out/main/contactHistoryWorker.mjs
+  - from: out/main/auxSqliteWorker.mjs
+    to: out/main/auxSqliteWorker.mjs
   - from: out/main/annualReportWorker.mjs
     to: out/main/annualReportWorker.mjs
+  - from: out/main/computeWorker.mjs
+    to: out/main/computeWorker.mjs
   - from: out/main/imageWorker.mjs
     to: out/main/imageWorker.mjs
   - from: out/main/coverWorker.mjs
     to: out/main/coverWorker.mjs
-  - from: out/main/backupProbeWorker.mjs
+  - from: .artifacts/desktop-workers/backupProbeWorker.mjs
     to: out/main/backupProbeWorker.mjs
-  - from: out/main/dbCheckupWorker.mjs
+  - from: .artifacts/desktop-workers/clientMetadataWorker.mjs
+    to: out/main/clientMetadataWorker.mjs
+  - from: .artifacts/desktop-workers/dbDecryptWorker.mjs
+    to: out/main/dbDecryptWorker.mjs
+  - from: .artifacts/desktop-workers/maintenancePrecheckWorker.mjs
+    to: out/main/maintenancePrecheckWorker.mjs
+  - from: .artifacts/desktop-workers/dbCheckupWorker.mjs
     to: out/main/dbCheckupWorker.mjs
-  - from: out/main/dbMaintenanceWorker.mjs
+  - from: .artifacts/desktop-workers/dbMaintenanceWorker.mjs
     to: out/main/dbMaintenanceWorker.mjs
-  - from: out/main/dbMaintenanceLockWorker.mjs
+  - from: .artifacts/desktop-workers/dbMaintenanceLockWorker.mjs
     to: out/main/dbMaintenanceLockWorker.mjs
   - from: out/main/storageCleanupWorker.mjs
     to: out/main/storageCleanupWorker.mjs
-  - from: out/main/sourceSearchWorker.mjs
+  - from: .artifacts/desktop-workers/sourceSearchWorker.mjs
     to: out/main/sourceSearchWorker.mjs
-  - from: out/main/sourceSearchRetirementWorker.mjs
+  - from: .artifacts/desktop-workers/sourceSearchRetirementWorker.mjs
     to: out/main/sourceSearchRetirementWorker.mjs
   # 独立清除助手与主进程共享纯文件系统模块；子进程不能从 asar 里解析相邻 chunks。
   - from: out/main/chunks
@@ -80,7 +100,7 @@ extraResources:
   # from the account's QQ NT dir, apart from the small classic fallback set.
   #
   # 例外：**Windows 不带打包的 CJK 字体**。`assistant/fonts/cover.otf` 是
-  # 16MB 的 Noto Sans CJK SC（satori 出 WeQ 助手推文封面用），而 Win10/11 自带
+  # 约 1.9MB 的 Noto Sans CJK SC 常用简体子集（satori 出 WeQ 助手推文封面用），而 Win10/11 自带
   # DengXian(`Deng.ttf`) / SimHei，`weq_assistant/cover.ts` 的字体候选会自然
   # 回落到它们，封面照常渲染。mac / linux 没有这么可靠的单字体文件（macOS 全是
   # satori 读不了的 .ttc），所以在下面各自把 fonts/ 补回来。
@@ -106,8 +126,12 @@ extraResources:
   - from: out/main/transcribeWorker.mjs
     to: out/main/transcribeWorker.mjs
 
-  - from: out/main/attachWorker.mjs
+  - from: .artifacts/desktop-workers/attachWorker.mjs
     to: out/main/attachWorker.mjs
+  - from: .artifacts/desktop-workers/captureWorker.mjs
+    to: out/main/captureWorker.mjs
+  - from: .artifacts/desktop-workers/keyScanWorker.mjs
+    to: out/main/keyScanWorker.mjs
 
   - from: out/main/intentSenseWorker.mjs
     to: out/main/intentSenseWorker.mjs
@@ -142,6 +166,10 @@ win:
       to: LICENSE
     - from: ../../native/win32/x64
       to: native/win32/x64
+    - from: ../../native/.installed.json
+      to: native/.installed.json
+    - from: ../../native/pinned.json
+      to: native/pinned.json
   extraResources:
     - from: .artifacts/enhancements/win32-${arch}/manifest.json
       to: enhancements/manifest.json
@@ -196,6 +224,10 @@ linux:
       to: LICENSE
     - from: ../../native/linux/${arch}
       to: native/linux/${arch}
+    - from: ../../native/.installed.json
+      to: native/.installed.json
+    - from: ../../native/pinned.json
+      to: native/pinned.json
   target:
     - target: AppImage
     - target: tar.gz
@@ -223,6 +255,12 @@ mac:
     - zh_TW
   icon: ../../resources/brand/logo.png
   sign: ./build/hooks/sign-macos.mjs
+  # 首轮 electron-builder/@electron/osx-sign 只签应用本体与普通嵌套二进制；
+  # 受保护 native 与固定 Bot 宿主必须在受控步骤前后保持构建期定稿字节/来源校验，
+  # 分别由原生发布证明/平台摘要/密封与 weq-bot.sig/最终摘要核验，禁止首轮重签改动字节。
+  signIgnore:
+    - '/Contents/Resources/native/darwin/[^/]+/nt_helper\.node$'
+    - '/Contents/Resources/resources/weqbot/weq-bot$'
   # 仅主进程读取 QQ 调试副本；渲染子进程沿用默认继承权限。
   entitlements: build/entitlements.mac.plist
   extendInfo:
@@ -237,6 +275,10 @@ mac:
       to: LICENSE
     - from: ../../native/darwin/${arch}
       to: native/darwin/${arch}
+    - from: ../../native/.installed.json
+      to: native/.installed.json
+    - from: ../../native/pinned.json
+      to: native/pinned.json
     - from: ../../resources/assistant/fonts
       to: resources/assistant/fonts
     - from: .artifacts/enhancements/darwin-${arch}/manifest.json
@@ -246,6 +288,9 @@ mac:
     - target: zip
   artifactName: ${productName}-${version}-mac-${arch}.${ext}
   category: public.app-category.social-networking
+dmg:
+  # Electron 45 最低要求 macOS 12+，ULFO（LZFSE）原生快速挂载且比默认 UDZO 显著更小。
+  format: ULFO
 
 # GitHub publish target for `electron-builder --publish always` (Release workflow).
 # Generates + uploads latest.yml / *.blockmap that the in-app updater reads.

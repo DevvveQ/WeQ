@@ -142,6 +142,7 @@ export function CurrentTaskList({
   archived = false,
   compactLoadingPreview,
   onCompactLoadingChange,
+  onDetailOpenChange,
 }: {
   exports: UiTask[];
   exportError?: string;
@@ -160,6 +161,7 @@ export function CurrentTaskList({
   archived?: boolean;
   compactLoadingPreview?: CompactTaskFallbackPreview;
   onCompactLoadingChange?: (loading: boolean) => void;
+  onDetailOpenChange?: (open: boolean) => void;
 }) {
   const { enabled: active } = useQQReadActivity(true, { onlineOnly: false });
   const archive = useTaskArchive(cleanupBinding, active);
@@ -1683,22 +1685,36 @@ export function CurrentTaskList({
       ) : null}
     </section>
   );
+  const detailOpen = Boolean(paged && selectedTask);
+  useEffect(() => {
+    onDetailOpenChange?.(detailOpen);
+    return () => onDetailOpenChange?.(false);
+  }, [detailOpen, onDetailOpenChange]);
   if (!paged) return list;
-  return selectedTask ? (
-    <TaskDetailPage
-      key={selectedTask.id}
-      title="任务详情"
-      backLabel={archived ? '返回已归档任务' : '返回当前任务'}
-      onBack={() => {
-        heldResult.current = null;
-        setSelected(null);
-      }}
-    >
-      {selectedTask.detail}
-    </TaskDetailPage>
-  ) : (
-    <RetainedTabs snapshotKey="current-task-page" activeKey="list">
-      {list}
-    </RetainedTabs>
+  return (
+    <>
+      <div
+        className="weq-task-list-underlay"
+        inert={selectedTask ? true : undefined}
+        aria-hidden={selectedTask ? true : undefined}
+      >
+        <RetainedTabs snapshotKey="current-task-page" activeKey="list">
+          {list}
+        </RetainedTabs>
+      </div>
+      {selectedTask ? (
+        <TaskDetailPage
+          key={selectedTask.id}
+          title="任务详情"
+          backLabel={archived ? '返回已归档任务' : '返回当前任务'}
+          onBack={() => {
+            heldResult.current = null;
+            setSelected(null);
+          }}
+        >
+          {selectedTask.detail}
+        </TaskDetailPage>
+      ) : null}
+    </>
   );
 }

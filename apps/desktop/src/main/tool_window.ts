@@ -1,5 +1,5 @@
 import type { BrowserWindow, BrowserWindowConstructorOptions, WebContents } from 'electron';
-import { compositionPopupOptions } from './composition_window';
+import { compositionPopupOptions, toolPopupWebPreferences } from './composition_window';
 import { floatingWindowTypeOption } from './linux_window_backend';
 import { windowDecorationOptions } from './window_controls_events';
 import { readGroupResourceWindowName } from '../shared/group_resource_window';
@@ -112,7 +112,9 @@ export function createToolWindowRegistry() {
 export function applicationToolPopupOptions(
   url: string,
   frameName: string,
+  options?: { sandbox?: boolean },
 ): BrowserWindowConstructorOptions | null {
+  const webPreferences = toolPopupWebPreferences(options?.sandbox);
   const monitor =
     url === 'about:blank'
       ? [
@@ -134,12 +136,7 @@ export function applicationToolPopupOptions(
       ...windowDecorationOptions(),
       autoHideMenuBar: true,
       ...floatingWindowTypeOption(),
-      webPreferences: {
-        preload: undefined,
-        nodeIntegration: false,
-        contextIsolation: true,
-        sandbox: true,
-      },
+      webPreferences,
     };
   const resource = url === 'about:blank' ? readGroupResourceWindowName(frameName) : null;
   if (resource)
@@ -161,12 +158,7 @@ export function applicationToolPopupOptions(
       ...windowDecorationOptions(),
       autoHideMenuBar: true,
       ...floatingWindowTypeOption(),
-      webPreferences: {
-        preload: undefined,
-        nodeIntegration: false,
-        contextIsolation: true,
-        sandbox: true,
-      },
+      webPreferences,
     };
   // 群通话是横屏布局：主舞台 + 缩略条 + 成员栏，需要比私聊通话宽得多。
   if (url === 'about:blank' && frameName === 'weq-group-call')
@@ -180,12 +172,7 @@ export function applicationToolPopupOptions(
       ...windowDecorationOptions(),
       autoHideMenuBar: true,
       ...floatingWindowTypeOption(),
-      webPreferences: {
-        preload: undefined,
-        nodeIntegration: false,
-        contextIsolation: true,
-        sandbox: true,
-      },
+      webPreferences,
     };
   if (url === 'about:blank' && frameName === 'weq-call')
     return {
@@ -198,12 +185,7 @@ export function applicationToolPopupOptions(
       ...windowDecorationOptions(),
       autoHideMenuBar: true,
       ...floatingWindowTypeOption(),
-      webPreferences: {
-        preload: undefined,
-        nodeIntegration: false,
-        contextIsolation: true,
-        sandbox: true,
-      },
+      webPreferences,
     };
   if (url === 'about:blank' && (frameName === 'weq-db-repair' || frameName === 'weq-capture'))
     return {
@@ -216,12 +198,7 @@ export function applicationToolPopupOptions(
       ...windowDecorationOptions(),
       autoHideMenuBar: true,
       ...floatingWindowTypeOption(),
-      webPreferences: {
-        preload: undefined,
-        nodeIntegration: false,
-        contextIsolation: true,
-        sandbox: true,
-      },
+      webPreferences,
     };
-  return compositionPopupOptions(url, frameName);
+  return compositionPopupOptions(url, frameName, options);
 }

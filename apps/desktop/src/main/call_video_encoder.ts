@@ -241,6 +241,8 @@ export class NativeVideoEncoder implements CallVideoEncoder {
   private keyint: number;
   private allIntra: boolean;
   private opened = false;
+  /** 每次打开 / 关闭递增，避免异步编码返回时把旧一轮的帧写进新一轮。 */
+  private generation = 0;
   /** 当前采集源（摄像头 / 屏幕共享）。只用于日志与重配判断。 */
   private source: VideoSource = 'camera';
 
@@ -255,6 +257,7 @@ export class NativeVideoEncoder implements CallVideoEncoder {
       this.keyint,
       this.allIntra,
     );
+    this.generation++;
     this.opened = true;
     logger.info('视频编码器已打开', {
       width: this.width,
@@ -400,12 +403,22 @@ export class NativeVideoEncoder implements CallVideoEncoder {
     if (!this.opened) return null;
     const frame = this.queue.shift();
     if (!frame) return null;
-    const result = this.nt.encodeVideoFrame(
-      Buffer.from(frame.y),
-      Buffer.from(frame.u),
-      Buffer.from(frame.v),
-    );
-    // 编码器还在 lookahead 里攒帧时是 null，下一拍再取。
+    const gen = this.generation;
+    const y = Buffer.from(frame.y);
+    const u = Buffer.from(frame.u);
+    const v = Buffer.from(frame.v);
+    let result: Awaited<ReturnType<NtHelperBinding['encodeVideoFrame']>>;
+    try {
+      result =
+        typeof this.nt.encodeVideoFrameAsync === 'function'
+          ? await this.nt.encodeVideoFrameAsync(y, u, v)
+          : this.nt.encodeVideoFrame(y, u, v);
+    } catch (error) {
+      if (!this.opened || gen !== this.generation) return null;
+      throw error;
+    }
+    if (!this.opened || gen !== this.generation) return null;
+    // 编码器还在 lookahead 里攒帧、或异步队列淘汰/关闭排空时是 null，下一拍再取。
     if (!result) return null;
     const out = new Uint8Array(result.data);
     this.dumpAnnexB(out);
@@ -429,6 +442,7 @@ export class NativeVideoEncoder implements CallVideoEncoder {
   close(): void {
     if (!this.opened) return;
     this.opened = false;
+    this.generation++;
     this.clearFrames();
     try {
       this.nt.closeVideoEncoder();

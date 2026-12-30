@@ -14,6 +14,7 @@ import { networkScope } from '@weq/service/network-scope';
 import { transferRestricted } from '@weq/service/transfer-policy';
 import {
   CollectionCloudError,
+  stopOptionalOnlineRead,
   withHost,
   logRequest,
   type CollectionCloudErrorCode,
@@ -51,12 +52,13 @@ export interface RpcContext {
 
 const t = initTRPC.context<RpcContext>().create({
   transformer: superjson,
-  errorFormatter({ shape, error }) {
+  errorFormatter({ shape, error, type }) {
     const cloudCause = error.cause instanceof CollectionCloudError ? error.cause : null;
     return {
       ...shape,
       data: {
         ...shape.data,
+        ...(type === 'query' && stopOptionalOnlineRead(error.cause) ? { skipAutoRetry: true } : {}),
         ...(cloudCause
           ? {
               collectionCloudError: {

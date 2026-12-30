@@ -1,14 +1,25 @@
+import { FileText } from 'lucide-react';
 import { TimeLabel } from './TimeLabel';
 import { clockFormatter, formatDateTime, timeDate } from '@weq/time';
-import { useContext, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from 'react';
 import { beijingDay } from '../lib/messageCalendar';
 import { useOutgoingMetadataMotion } from '../hooks/useOutgoingMetadataMotion';
 import { subscribeResponsiveLayout } from '../lib/responsiveLayout';
 import type { Conversation, Message } from '../im-template/template/types';
 import { deviceSourceInferredKind } from '../../../shared/message_device_source';
 import '../styles/message-metadata.css';
+import { cn } from '../lib/utils';
 import { CopyButton } from './CopyButton';
 import { MessageDeviceIcon } from './MessageDeviceIcon';
+import { OutgoingSendProgress, type OutgoingSendProgressState } from './OutgoingSendProgress';
 import {
   MESSAGE_META_SURFACE_POLICY,
   MessageDeviceDirectoryContext,
@@ -25,6 +36,7 @@ import {
   type MessageDisplaySurface,
   type MessageMetaFieldPolicy,
   type MessageProvenanceSource,
+  type MessageSideVoiceAction,
 } from './MessageProvenance.shared';
 
 type MessageMetadataSource = Partial<
@@ -38,9 +50,107 @@ type MessageMetadataSource = Partial<
     | 'sentFromWeq'
     | 'localSent'
     | 'forwardSnapshot'
+    | 'optimistic'
+    | 'optimisticRejected'
+    | 'outgoingId'
   > &
     MessageProvenanceSource
 >;
+
+const DEVICE_SLOT_TRANSITION_MS = 180;
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+interface SendingSlotTransitionState {
+  isSending: boolean;
+  transferId?: string;
+  outgoingToHost: boolean;
+  exitingSending: OutgoingSendProgressState | null;
+  enteringDevice: boolean;
+}
+
+/**
+ * 发送中转圈结束后在同一设备位原位衔接：
+ * - 在渲染阶段同步转入退出态，保证 key="sending" 不经历卸载重挂，转圈相位连续不跳回 0deg；
+ * - 失败、退回排队或开启减少动态效果时直接切换，不保留退出残留层。
+ */
+function useSendingSlotTransition(
+  sendingState: OutgoingSendProgressState | null,
+  hasAlwaysDevice: boolean,
+  allowHandoff: boolean,
+): {
+  exitingSending: OutgoingSendProgressState | null;
+  enteringDevice: boolean;
+} {
+  const isSending = Boolean(sendingState);
+  const transferId = sendingState?.transferId;
+  const outgoingToHost = Boolean(sendingState?.outgoingToHost);
+  const [state, setState] = useState<SendingSlotTransitionState>(() => ({
+    isSending,
+    transferId,
+    outgoingToHost,
+    exitingSending: null,
+    enteringDevice: false,
+  }));
+
+  if (
+    isSending !== state.isSending ||
+    (isSending && (transferId !== state.transferId || outgoingToHost !== state.outgoingToHost))
+  ) {
+    if (isSending) {
+      setState({
+        isSending: true,
+        transferId,
+        outgoingToHost,
+        exitingSending: null,
+        enteringDevice: false,
+      });
+    } else if (state.isSending && allowHandoff && !prefersReducedMotion()) {
+      setState({
+        isSending: false,
+        transferId: undefined,
+        outgoingToHost: false,
+        exitingSending: {
+          transferId: state.transferId,
+          outgoingToHost: state.outgoingToHost,
+        },
+        enteringDevice: hasAlwaysDevice,
+      });
+    } else {
+      setState({
+        isSending: false,
+        transferId: undefined,
+        outgoingToHost: false,
+        exitingSending: null,
+        enteringDevice: false,
+      });
+    }
+  }
+
+  const transitionActive = Boolean(state.exitingSending || state.enteringDevice);
+  useEffect(() => {
+    if (!transitionActive) return;
+    const timer = window.setTimeout(() => {
+      setState((current) =>
+        current.exitingSending || current.enteringDevice
+          ? { ...current, exitingSending: null, enteringDevice: false }
+          : current,
+      );
+    }, DEVICE_SLOT_TRANSITION_MS);
+    return () => window.clearTimeout(timer);
+  }, [transitionActive]);
+
+  return {
+    exitingSending: isSending ? null : state.exitingSending,
+    enteringDevice: isSending ? false : state.enteringDevice,
+  };
+}
 
 function effectiveMode(
   policy: MessageMetaFieldPolicy,
@@ -173,11 +283,20 @@ function measureAndApplySideMetaLayout(side: HTMLDivElement) {
   const messageHeight = Math.max(0, contentRect.height + trimStart + trimEnd);
   const rowStyle = getComputedStyle(row);
   const sideGap = Number.parseFloat(rowStyle.columnGap) || 6;
-  const actionEl = side.querySelector<HTMLElement>(
-    ':scope > :is(.weq-message-repeat, .weq-message-sending)',
+  const actionEls = Array.from(
+    side.querySelectorAll<HTMLElement>(
+      ':scope > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always)',
+    ),
   );
-  const actionRect = actionEl?.getBoundingClientRect();
-  const actionGap = actionEl ? Number.parseFloat(getComputedStyle(side).columnGap) || 6 : 0;
+  const actionGap =
+    actionEls.length > 0 ? Number.parseFloat(getComputedStyle(side).columnGap) || 6 : 0;
+  let actionWidth = 0;
+  let actionHeight = 0;
+  for (let index = 0; index < actionEls.length; index++) {
+    const rect = actionEls[index]!.getBoundingClientRect();
+    actionWidth += rect.width + (index > 0 ? actionGap : 0);
+    actionHeight = Math.max(actionHeight, rect.height);
+  }
   const groupStyle = getComputedStyle(alwaysGroup);
   const metaGapX = Number.parseFloat(groupStyle.columnGap) || 6;
   const metaGapY = Number.parseFloat(groupStyle.rowGap) || 2;
@@ -189,8 +308,8 @@ function measureAndApplySideMetaLayout(side: HTMLDivElement) {
     availableWidth: rowWidth - contentRect.width - sideGap,
     messageHeight,
     items,
-    actionWidth: actionRect?.width ?? 0,
-    actionHeight: actionRect?.height ?? 0,
+    actionWidth,
+    actionHeight,
     actionGap,
     metaGapX,
     metaGapY,
@@ -211,6 +330,8 @@ function measureAndApplySideMetaLayout(side: HTMLDivElement) {
 
 export function MessageSideSlot({
   action,
+  voiceAction,
+  sendingState,
   message,
   conversation,
   surface = 'timeline',
@@ -222,6 +343,8 @@ export function MessageSideSlot({
   onOpenDeviceDetails,
 }: {
   action?: ReactNode;
+  voiceAction?: MessageSideVoiceAction | null;
+  sendingState?: OutgoingSendProgressState | null;
   message: MessageMetadataSource;
   conversation?: Conversation | null;
   surface?: MessageDisplaySurface;
@@ -236,6 +359,7 @@ export function MessageSideSlot({
     node: provenance,
     hasAlwaysMeta,
     layoutKey,
+    inlineSendingActive,
   } = useMessageProvenanceNode({
     message,
     conversation,
@@ -247,7 +371,17 @@ export function MessageSideSlot({
     showSequence,
     allowHoverFade,
     onOpenDeviceDetails,
+    sendingState,
   });
+  const effectiveAction =
+    sendingState && !inlineSendingActive ? (
+      <OutgoingSendProgress
+        transferId={sendingState.transferId}
+        outgoingToHost={sendingState.outgoingToHost}
+      />
+    ) : (
+      action
+    );
   const sideRef = useRef<HTMLDivElement>(null);
   const markedParentsRef = useRef<{ row: HTMLElement | null; bubble: HTMLElement | null }>({
     row: null,
@@ -257,7 +391,27 @@ export function MessageSideSlot({
     () =>
       typeof document !== 'undefined' && document.documentElement.dataset.weqLayout === 'single',
   );
-  const hasAction = Boolean(action);
+  const hasAction = Boolean(effectiveAction);
+  const alwaysVoiceActionKey =
+    voiceAction?.mode === 'always' ? `${voiceAction.label}:${voiceAction.title}` : '';
+  const voiceActionNode = voiceAction ? (
+    <button
+      type="button"
+      className={cn(
+        'qq-voice-transcribe-btn',
+        voiceAction.mode === 'hover' ? 'is-hover-only' : 'is-always',
+      )}
+      title={voiceAction.title}
+      aria-label={voiceAction.title}
+      onClick={(event) => {
+        event.stopPropagation();
+        voiceAction.onActivate();
+      }}
+    >
+      <FileText size={13} strokeWidth={2} aria-hidden />
+      <span>{voiceAction.label}</span>
+    </button>
+  ) : null;
 
   useLayoutEffect(() => {
     const side = sideRef.current;
@@ -303,7 +457,7 @@ export function MessageSideSlot({
       unsubscribe();
       observer?.disconnect();
     };
-  }, [hasAlwaysMeta, hasAction, layoutKey, singleLayout]);
+  }, [hasAlwaysMeta, hasAction, alwaysVoiceActionKey, layoutKey, singleLayout]);
 
   useLayoutEffect(
     () => () => {
@@ -315,10 +469,11 @@ export function MessageSideSlot({
     [],
   );
 
-  if (!action && !provenance) return null;
+  if (!effectiveAction && !voiceActionNode && !provenance) return null;
   return (
     <div ref={sideRef} className="weq-message-side">
-      {action}
+      {effectiveAction}
+      {voiceActionNode}
       {provenance}
     </div>
   );
@@ -357,6 +512,7 @@ function useMessageProvenanceNode({
   showDevice = true,
   allowHoverFade = true,
   onOpenDeviceDetails,
+  sendingState = null,
 }: {
   message: MessageMetadataSource;
   conversation?: Conversation | null;
@@ -371,6 +527,7 @@ function useMessageProvenanceNode({
   showDevice?: boolean;
   allowHoverFade?: boolean;
   onOpenDeviceDetails?: () => void;
+  sendingState?: OutgoingSendProgressState | null;
 }) {
   const seqMode = useContext(ShowMessageSeqContext);
   const dateMode = useContext(ShowMessageDateContext);
@@ -401,10 +558,15 @@ function useMessageProvenanceNode({
     ? effectiveMode(policy.roaming, roamingMode, false, allowHoverFade)
     : 'off';
 
+  const isSending = Boolean(sendingState);
+  const deviceEnabled = !system && showDevice && policy.device !== 'off' && deviceMode !== 'off';
+  const deviceAlwaysEnabled =
+    !system && showDevice && policy.device !== 'off' && deviceMode === 'always';
+
   const { presentation: devicePresentation } = resolveMessageDeviceView(
     message,
     deviceDirectory,
-    !system && showDevice && policy.device !== 'off' && deviceMode !== 'off',
+    deviceEnabled && !isSending,
   );
   const effectiveDeviceMode =
     devicePresentation?.iconKind && (allowHoverFade || deviceMode === 'always')
@@ -419,10 +581,25 @@ function useMessageProvenanceNode({
   const sameTimeGroup = day && clock && effectiveDateMode === effectiveTimeMode;
   const combinedTimeText = sameTimeGroup ? `${day} ${clock}` : null;
   const seqRef = useOutgoingMetadataMotion<HTMLSpanElement>(seqValue, animate);
-  const timeRef = useOutgoingMetadataMotion<HTMLTimeElement>(
-    combinedTimeText || clock || day || null,
-    animate,
+
+  const hasOtherAlwaysMeta = Boolean(
+    effectiveRoamingMode === 'always' ||
+      (seqValue && effectiveSeqMode === 'always') ||
+      (combinedTimeText && effectiveTimeMode === 'always') ||
+      (day && effectiveDateMode === 'always') ||
+      (clock && effectiveTimeMode === 'always'),
   );
+  const inlineSendingActive =
+    placement === 'side' && isSending && (deviceAlwaysEnabled || hasOtherAlwaysMeta);
+  const hasAlwaysDevice = effectiveDeviceMode === 'always' && Boolean(devicePresentation?.iconKind);
+  const allowSendingHandoff = message.optimistic !== 'failed' && message.optimistic !== 'queued';
+  const { exitingSending, enteringDevice } = useSendingSlotTransition(
+    inlineSendingActive ? sendingState : null,
+    hasAlwaysDevice,
+    allowSendingHandoff,
+  );
+  const activeSending = (inlineSendingActive ? sendingState : null) ?? exitingSending;
+  const sendingExiting = !inlineSendingActive && Boolean(exitingSending);
 
   const alwaysNodes: ReactNode[] = [];
   const hoverNodes: ReactNode[] = [];
@@ -431,9 +608,8 @@ function useMessageProvenanceNode({
     else if (mode === 'hover') hoverNodes.push(node);
   };
 
-  if (effectiveDeviceMode !== 'off' && devicePresentation?.iconKind) {
-    push(
-      effectiveDeviceMode,
+  const deviceIconNode =
+    effectiveDeviceMode !== 'off' && devicePresentation?.iconKind ? (
       <MessageDeviceIcon
         key="device"
         kind={devicePresentation.iconKind}
@@ -441,15 +617,65 @@ function useMessageProvenanceNode({
         inferred={deviceSourceInferredKind(devicePresentation.matchKind)}
         label={devicePresentation.iconLabel ?? devicePresentation.platformLabel}
         onClick={
-          onOpenDeviceDetails
+          onOpenDeviceDetails && !message.optimistic
             ? (event) => {
                 event.stopPropagation();
                 onOpenDeviceDetails();
               }
             : undefined
         }
-      />,
+      />
+    ) : null;
+
+  if (placement === 'side' && (activeSending || (animate && hasAlwaysDevice))) {
+    const isPadDevice =
+      devicePresentation?.iconForm === 'pad' &&
+      (devicePresentation.iconKind === 'android' ||
+        devicePresentation.iconKind === 'ios' ||
+        devicePresentation.iconKind === 'harmonyos' ||
+        devicePresentation.iconKind === 'tim');
+    alwaysNodes.push(
+      <span
+        key="device-slot"
+        className={isPadDevice ? 'weq-message-device-slot is-pad' : 'weq-message-device-slot'}
+      >
+        {activeSending ? (
+          <span
+            key="sending"
+            className={
+              sendingExiting
+                ? 'weq-message-device-slot-layer is-sending is-exiting'
+                : 'weq-message-device-slot-layer is-sending'
+            }
+            aria-hidden={sendingExiting || undefined}
+          >
+            <OutgoingSendProgress
+              transferId={activeSending.transferId}
+              outgoingToHost={activeSending.outgoingToHost}
+              inline
+              exiting={sendingExiting}
+            />
+          </span>
+        ) : null}
+        {hasAlwaysDevice && deviceIconNode ? (
+          <span
+            key="device"
+            className={
+              enteringDevice
+                ? 'weq-message-device-slot-layer is-device is-entering'
+                : 'weq-message-device-slot-layer is-device'
+            }
+          >
+            {deviceIconNode}
+          </span>
+        ) : null}
+      </span>,
     );
+    if (effectiveDeviceMode === 'hover' && deviceIconNode) {
+      hoverNodes.push(deviceIconNode);
+    }
+  } else if (deviceIconNode) {
+    push(effectiveDeviceMode, deviceIconNode);
   }
   if (effectiveRoamingMode !== 'off') {
     push(effectiveRoamingMode, <span key="roaming">{roamingNode(message)}</span>);
@@ -468,13 +694,7 @@ function useMessageProvenanceNode({
   if (sameTimeGroup && combinedTimeText) {
     push(
       effectiveTimeMode,
-      <TimeLabel
-        key="datetime"
-        ref={timeRef}
-        value={message.createdAt}
-        precision={precision}
-        tabbable={false}
-      >
+      <TimeLabel key="datetime" value={message.createdAt} precision={precision} tabbable={false}>
         {combinedTimeText}
       </TimeLabel>,
     );
@@ -482,13 +702,7 @@ function useMessageProvenanceNode({
     if (day) {
       push(
         effectiveDateMode,
-        <TimeLabel
-          key="date"
-          ref={!clock ? timeRef : undefined}
-          value={message.createdAt}
-          precision={precision}
-          tabbable={false}
-        >
+        <TimeLabel key="date" value={message.createdAt} precision={precision} tabbable={false}>
           {day}
         </TimeLabel>,
       );
@@ -496,13 +710,7 @@ function useMessageProvenanceNode({
     if (clock) {
       push(
         effectiveTimeMode,
-        <TimeLabel
-          key="time"
-          ref={timeRef}
-          value={message.createdAt}
-          precision={precision}
-          tabbable={false}
-        >
+        <TimeLabel key="time" value={message.createdAt} precision={precision} tabbable={false}>
           {clock}
         </TimeLabel>,
       );
@@ -510,16 +718,17 @@ function useMessageProvenanceNode({
   }
 
   if (alwaysNodes.length === 0 && hoverNodes.length === 0) {
-    return { node: null, hasAlwaysMeta: false, layoutKey: '' };
+    return { node: null, hasAlwaysMeta: false, layoutKey: '', inlineSendingActive };
   }
 
-  const layoutKey = `${effectiveDeviceMode === 'always' ? (devicePresentation?.iconKind ?? '') : ''}|${effectiveDeviceMode === 'always' ? (devicePresentation?.iconForm ?? '') : ''}|${effectiveRoamingMode === 'always' ? '1' : ''}|${effectiveSeqMode === 'always' ? (seqValue ?? '') : ''}|${effectiveDateMode === 'always' || effectiveTimeMode === 'always' ? (combinedTimeText ?? `${effectiveDateMode === 'always' ? (day ?? '') : ''}/${effectiveTimeMode === 'always' ? (clock ?? '') : ''}`) : ''}`;
+  const layoutKey = `${activeSending ? '1' : ''}|${effectiveDeviceMode === 'always' ? (devicePresentation?.iconKind ?? '') : ''}|${effectiveDeviceMode === 'always' ? (devicePresentation?.iconForm ?? '') : ''}|${effectiveRoamingMode === 'always' ? '1' : ''}|${effectiveSeqMode === 'always' ? (seqValue ?? '') : ''}|${effectiveDateMode === 'always' || effectiveTimeMode === 'always' ? (combinedTimeText ?? `${effectiveDateMode === 'always' ? (day ?? '') : ''}/${effectiveTimeMode === 'always' ? (clock ?? '') : ''}`) : ''}`;
 
   if (placement === 'side') {
     const hoverOnly = alwaysNodes.length === 0;
     return {
       hasAlwaysMeta: !hoverOnly,
       layoutKey,
+      inlineSendingActive,
       node: (
         <span className={`weq-message-provenance is-side${hoverOnly ? ' is-hover-only' : ''}`}>
           {hoverNodes.length > 0 ? (
@@ -536,6 +745,7 @@ function useMessageProvenanceNode({
   return {
     hasAlwaysMeta: alwaysNodes.length > 0,
     layoutKey,
+    inlineSendingActive,
     node: (
       <span className="weq-message-provenance">
         {alwaysNodes}

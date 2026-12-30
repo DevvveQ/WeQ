@@ -97,14 +97,16 @@ describe('恢复默认设置的可读预览', () => {
       '5 MiB',
     );
     expect(formatResetValue(0, 'data-saver:dataSaverPreviewOriginalMaxMiB')).toBe('不限大小');
+    expect(formatResetValue(0.5, 'data-saver:dataSaverPreviewOriginalMaxMiB')).toBe('0.5 MiB');
     expect(formatResetValue(1, 'data-saver:dataSaverPreviewOriginalMaxMiB')).toBe('1 MiB');
   });
   it('省流量卡片按中文设置名展示实际变化，不输出内部字段', () => {
     const defaults = {
       dataSaverMode: 'auto',
       dataSaverImageLoading: 'thumbnail',
-      dataSaverPreviewOriginal: false,
-      dataSaverPreviewOriginalMaxMiB: 1,
+      dataSaverPreviewOriginal: true,
+      dataSaverPreviewOriginalMaxMiB: 0.5,
+      dataSaverPauseAi: false,
       dataSaverLargeMiB: 10,
       dataSaverDress: false,
     };
@@ -115,8 +117,9 @@ describe('恢复默认设置的可读预览', () => {
           {
             ...defaults,
             dataSaverMode: 'always',
-            dataSaverPreviewOriginal: true,
+            dataSaverPreviewOriginal: false,
             dataSaverPreviewOriginalMaxMiB: 0,
+            dataSaverPauseAi: true,
             dataSaverLargeMiB: 25,
           },
           defaults,
@@ -124,8 +127,9 @@ describe('恢复默认设置的可读预览', () => {
       ),
     ).toEqual([
       { label: '省流量模式', text: '开启 → 跟随系统' },
-      { label: '预览时自动获取原图', text: '开启 → 关闭' },
-      { label: '预览原图大小上限', text: '不限大小 → 1 MiB' },
+      { label: '预览时自动获取原图', text: '关闭 → 开启' },
+      { label: '预览原图大小上限', text: '不限大小 → 0.5 MiB' },
+      { label: '暂停自动联网 AI', text: '开启 → 关闭' },
       { label: '大文件暂停阈值', text: '25 MiB → 10 MiB' },
     ]);
   });
@@ -292,6 +296,11 @@ describe('恢复默认设置的可读预览', () => {
     expect(formatResetValue('off', 'message-content:showInputStatusEvents')).toBe('不显示');
     expect(formatResetValue('unsent', 'message-content:showInputStatusEvents')).toBe('仅未发送');
     expect(formatResetValue('all', 'message-content:showInputStatusEvents')).toBe('全部');
+    expect(formatResetValue('off', 'message-content:voiceTranscribeButtonMode')).toBe('关闭');
+    expect(formatResetValue('hover', 'message-content:voiceTranscribeButtonMode')).toBe('悬停显示');
+    expect(formatResetValue('always', 'message-content:voiceTranscribeButtonMode')).toBe(
+      '常驻显示',
+    );
     expect(formatResetValue('manual', 'mail:image-display')).toBe('手动显示');
     expect(formatResetValue('inline', 'mail:image-display')).toBe('仅内嵌');
     expect(formatResetValue('all', 'mail:image-display')).toBe('全部显示');

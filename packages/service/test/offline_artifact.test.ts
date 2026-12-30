@@ -159,3 +159,32 @@ it('Markdown 图片和普通链接共用定义时只改写图片，临时 blob �
   const blob = await fixture('<img src="blob:https://fixture.invalid/temporary">');
   expect((await blob.run()).complete).toBe(false);
 });
+it('处理 reexport-star、字面量动态导入、模板 glob 与 import.meta', async () => {
+  const f = await fixture('<script type="module" src="https://assets.test/entry.js"></script>');
+  f.files.set('https://assets.test/entry.js', {
+    text: 'export * from "./re.js"; const p = import("./dyn.js"); const u = import.meta.url; console.log(p, u);',
+    type: 'text/javascript',
+  });
+  f.files.set('https://assets.test/re.js', {
+    text: 'export const x = 1;',
+    type: 'text/javascript',
+  });
+  f.files.set('https://assets.test/dyn.js', { text: 'export default 2;', type: 'text/javascript' });
+  const result = await f.run();
+  expect(result.complete).toBe(true);
+  const entryRes = result.resources.find((r) => r.source === 'https://assets.test/entry.js');
+  const entryCode = await readFile(join(f.root, 'output', entryRes!.path!), 'utf8');
+  expect(entryCode).not.toContain('./re.js');
+  expect(entryCode).not.toContain('./dyn.js');
+  expect(entryCode).toContain('import.meta.url');
+
+  const globFixture = await fixture(
+    `<script type="module">const x = "a"; import(\`./chunks/$\{'x'}.js\`);</script>`.replace(
+      "'x'",
+      'x',
+    ),
+  );
+  const globResult = await globFixture.run();
+  expect(globResult.complete).toBe(false);
+  expect(globResult.resources[0]?.error).toContain('运行时');
+});

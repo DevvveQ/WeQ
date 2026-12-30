@@ -44,6 +44,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
     },
     backgroundTasks: {
       list: { useQuery: () => ({ data: [] }) },
+      changes: { useSubscription: () => {} },
     },
   },
 }));

@@ -141,7 +141,14 @@ html:where(
     display: grid;
     position: absolute;
     z-index: 7;
-    top: calc(var(--chat-header-height) + (100% - var(--chat-header-height)) / 2);
+    /* 位于「考虑输入框中点」与「不考虑输入框中点」的中点，兼顾左侧消息区与右侧通高侧栏。 */
+    top: calc(
+      var(--chat-header-height) +
+      (100% - var(--chat-header-height)) /
+      2 -
+      var(--composer-height, 190px) /
+      4
+    );
     right: 0;
     width: 20px;
     height: 50px;
@@ -186,7 +193,14 @@ html[data-component-style='yunli']:not(
     display: grid;
     position: absolute;
     z-index: 7;
-    top: calc(var(--chat-header-height) + (100% - var(--chat-header-height)) / 2);
+    /* 位于「考虑输入框中点」与「不考虑输入框中点」的中点，兼顾左侧消息区与右侧通高侧栏。 */
+    top: calc(
+      var(--chat-header-height) +
+      (100% - var(--chat-header-height)) /
+      2 -
+      var(--composer-height, 190px) /
+      4
+    );
     right: 0;
     width: 22px;
     height: 76px;
@@ -302,8 +316,25 @@ html[data-component-style='yunli']:not(
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .chat-pane[data-group-info-motion] > .group-info-toggle,
+  body:not(.is-resizing-composer) .chat-pane > .group-info-toggle {
+    transition:
+      top var(--weq-chat-slide),
+      opacity 100ms ease-out,
+      background 100ms ease-out,
+      color 100ms ease-out;
+  }
+
+  body:not(.is-resizing-composer) .chat-pane[data-group-info-motion] > .group-info-toggle,
   body:not(.is-resizing-composer) .chat-pane > .composer-toggle {
+    transition:
+      translate var(--weq-chat-slide),
+      top var(--weq-chat-slide),
+      opacity 100ms ease-out,
+      background 100ms ease-out,
+      color 100ms ease-out;
+  }
+
+  body.is-resizing-composer .chat-pane[data-group-info-motion] > .group-info-toggle {
     transition:
       translate var(--weq-chat-slide),
       opacity 100ms ease-out,
@@ -1257,10 +1288,8 @@ html[data-theme='dark'] .weq-qqshow-avatar {
 }
 
 /* 只缩同行之间的透明留白。译文、表态等跟在气泡后时，保留它们的间隔。 */
-.message-line:is(
-    [data-grouped-dress-bubble='middle'],
-    [data-grouped-dress-bubble='last']
-  ) .message-bubble
+.message-line:is([data-grouped-dress-bubble='middle'], [data-grouped-dress-bubble='last'])
+  .message-bubble
   > .weq-repeat-content
   > :is(.message-content, .weq-collapsible-wrap) {
   margin-block-start: calc(-1 * var(--weq-bubble-group-trim-start, 0px));
@@ -3110,10 +3139,13 @@ html[data-theme='dark'] .composer-send:disabled {
   background: #ffffff;
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.14);
 }
-/* 提及浮层必须越过消息区；移动端输入区的裁切不能吞掉可点击成员。 */
-.chat-pane > .composer:has(> .mention-menu) {
+/* 任一从输入框上沿弹出的浮层（表情 / 字体 / 卡片 / 红包 / 位置 / 提及）打开时，
+ * 把输入区整层抬到消息区把手与浮标（7~11）之上、覆盖式侧栏（--weq-chat-side-panel-layer: 20）
+ * 之下，避免 .composer 的 z-index: 1 层叠上下文把内部浮层压在 .composer-toggle(9) /
+ * .new-message-pill(10) / .weq-chat-jump-stack(11) 下面；同时避免移动端裁切提及菜单。 */
+.chat-pane > .composer.has-overlay {
   overflow: visible;
-  z-index: 2;
+  z-index: 15;
 }
 
 .mention-menu button {
@@ -3218,15 +3250,19 @@ html[data-theme='dark'] .composer-send:disabled {
   color: #714800;
 }
 
-/* Empty chat placeholder: one large flat-colour QQ penguin, QQ-native style. */
+/* 空聊天画布：居中固定比例的单色 WeQ 品牌水印，完整透出底层 --chat-surface。 */
 .chat-empty-logo {
-  width: 180px;
-  height: 180px;
-  color: rgba(0, 0, 0, 0.055);
+  display: block;
+  flex-shrink: 0;
+  width: clamp(108px, 22vmin, 160px);
+  height: clamp(108px, 22vmin, 160px);
+  color: rgba(15, 23, 42, 0.09);
+  pointer-events: none;
+  user-select: none;
 }
 
 html[data-theme='dark'] .chat-empty-logo {
-  color: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.105);
 }
 
 /* Native window drag: top header/rail areas drag the frameless window; their

@@ -139,7 +139,7 @@ const PRESETS: Preset[] = [
     id: 'all',
     label: '全部清理',
     icon: <Trash2 size={20} />,
-    desc: '清理全部本地资源缓存，包括聊天图片、视频、语音等不可再生内容。危险操作，请务必谨慎。',
+    desc: '清理全部本地资源缓存，包括聊天图片、视频、语音等不可再生内容，删除后无法恢复。',
     danger: true,
     extreme: true,
     build: (targets) => targets.map((t) => ({ id: t.id, variant: 'all' })),

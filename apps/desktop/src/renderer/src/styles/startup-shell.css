@@ -65,7 +65,97 @@
 }
 
 @media (max-width: 520px) {
+  .weq-shell-actions .weq-restricted-indicator {
+    width: 28px;
+    padding: 0;
+    gap: 0;
+  }
   .weq-shell-actions .weq-restricted-indicator span {
     display: none;
+  }
+}
+
+html[data-weq-input='touch'] .weq-startup-titlebar {
+  height: calc(52px + var(--weq-safe-top, env(safe-area-inset-top, 0px)));
+  padding-top: var(--weq-safe-top, env(safe-area-inset-top, 0px));
+}
+
+html[data-weq-input='touch']
+  .weq-shell-actions
+  :is(.weq-shell-log-btn, .weq-shell-settings-btn, .weq-shell-close-btn) {
+  width: 44px;
+  height: 44px;
+}
+
+html[data-weq-input='touch'] .weq-shell-actions .weq-restricted-indicator {
+  position: relative;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  touch-action: manipulation;
+}
+
+html[data-weq-input='touch'] .weq-shell-actions .weq-restricted-indicator.is-entering {
+  border-radius: 6px;
+}
+
+html[data-weq-input='touch']
+  .weq-shell-actions
+  .weq-restricted-indicator.is-entering:is(:hover, :active) {
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+}
+
+html[data-weq-input='touch'][data-theme='dark']
+  .weq-shell-actions
+  .weq-restricted-indicator.is-entering:is(:hover, :active) {
+  background: color-mix(in srgb, var(--weq-accent-effective) 20%, transparent);
+}
+
+html[data-weq-input='touch'] .weq-shell-actions .weq-restricted-indicator:focus-visible {
+  outline-offset: -3px;
+}
+
+html[data-weq-input='touch']
+  .weq-shell-actions
+  .weq-restricted-indicator:not(.is-entering)::before {
+  content: '';
+  position: absolute;
+  inset: 7px 0;
+  border: 1px solid color-mix(in srgb, var(--destructive) 36%, transparent);
+  border-radius: var(--weq-radius-pill, 999px);
+  background: color-mix(in srgb, var(--destructive) 10%, transparent);
+  pointer-events: none;
+}
+
+html[data-weq-input='touch']
+  .weq-shell-actions
+  .weq-restricted-indicator:not(.is-entering):is(:hover, :active) {
+  background: transparent;
+}
+
+html[data-weq-input='touch']
+  .weq-shell-actions
+  .weq-restricted-indicator:not(.is-entering):is(:hover, :active)::before {
+  background: color-mix(in srgb, var(--destructive) 18%, transparent);
+}
+
+html[data-weq-input='touch'] .weq-shell-actions .weq-restricted-indicator > :is(svg, span) {
+  position: relative;
+  z-index: 1;
+}
+
+@media (max-width: 520px) {
+  html[data-weq-input='touch'] .weq-shell-actions .weq-restricted-indicator {
+    width: 44px;
+    padding: 0;
+    gap: 0;
+  }
+
+  html[data-weq-input='touch']
+    .weq-shell-actions
+    .weq-restricted-indicator:not(.is-entering)::before {
+    inset: 6px;
   }
 }

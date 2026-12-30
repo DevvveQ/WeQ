@@ -34,7 +34,7 @@ it('初始 HTML 自带真实 Logo 和进度轨道，不依赖 React 模块成功
 it('内联首屏样式保留安全区留白并剥离未解析的 Logo 资源引用', () => {
   const css = readFileSync('src/renderer/src/styles/startup-progress.css', 'utf8');
   const inline = extractInlineStartupCss(css);
-  expect(inline).toContain('env(safe-area-inset-top)');
+  expect(inline).toContain('var(--weq-safe-top, env(safe-area-inset-top, 0px))');
   expect(inline).toContain('.weq-initial-startup');
   expect(inline).not.toContain('@resources/');
   expect(() =>

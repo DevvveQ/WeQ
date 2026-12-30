@@ -329,12 +329,11 @@ function Fixture() {
                               ref={gestureTrigger}
                               onClick={(event) =>
                                 activateProfile(event, () => setView('card'), {
-                                  landscape: () => {
+                                  openChat: () => {
                                     setView('closed');
                                     qa.calls.push({ path: 'fixture.chat', input: {} });
                                   },
-                                  portrait: () =>
-                                    qa.calls.push({ path: 'fixture.poke', input: {} }),
+                                  poke: () => qa.calls.push({ path: 'fixture.poke', input: {} }),
                                 })
                               }
                             >

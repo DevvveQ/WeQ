@@ -418,3 +418,290 @@ it.each(['direct', 'group'])('%s 消息预览初次贴底，向上加载并按�
     host.remove();
   }
 });
+
+it('短列表或高视口初次贴底时，哨兵相交与程序贴底滚动均不自动向上翻页；用户真向上滚才加载', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let height = 700;
+  const viewportHeight = 560;
+  const scrollTopValue = new WeakMap<HTMLElement, number>();
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(() => height);
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => viewportHeight);
+  vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return scrollTopValue.get(this) ?? 0;
+  });
+  vi.spyOn(HTMLElement.prototype, 'scrollTop', 'set').mockImplementation(function (
+    this: HTMLElement,
+    value: number,
+  ) {
+    const max = Math.max(0, height - viewportHeight);
+    scrollTopValue.set(this, Math.max(0, Math.min(value, max)));
+  });
+
+  let ioCallback: IntersectionObserverCallback | undefined;
+  let ioOptions: IntersectionObserverInit | undefined;
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class MockIntersectionObserver {
+      constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        ioCallback = callback;
+        ioOptions = options;
+      }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+      takeRecords() {
+        return [];
+      }
+    },
+  );
+  let roCallback: ResizeObserverCallback | undefined;
+  vi.stubGlobal(
+    'ResizeObserver',
+    class MockResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        roCallback = callback;
+      }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    },
+  );
+
+  const demo = createTemplateDemoData();
+  const conversation = demo.conversations.find((item) => item.type === 'group')!;
+  const messages = demo.messages.slice(0, 2).map((message, index) => ({
+    ...message,
+    id: `short-preview-${index}`,
+    conversationId: conversation.id,
+  }));
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const more = vi.fn();
+  const props = {
+    preview: true,
+    embedded: true,
+    conversation,
+    user: demo.user,
+    messages,
+    loading: false,
+    loadingMore: false,
+    error: null,
+    hasMore: true,
+    moreFailed: false,
+    totalCount: 2,
+    onLoadMore: more,
+    onClose: vi.fn(),
+  };
+  try {
+    act(() => root.render(createElement(GapMessagesModal, props)));
+    const scroll = host.querySelector<HTMLElement>('.weq-deleted-scroll')!;
+    // 贴底时可滚高度只有 140px（既 < 160 也 < 400），但这是程序贴底而非用户向上滚动。
+    expect(scroll.scrollTop).toBe(140);
+    expect(ioOptions?.rootMargin).toBe('160px 0px 0px 0px');
+
+    // 模拟图片异步撑高前先收到程序贴底触发的 scroll 事件与初始哨兵相交回调：仍应保持贴底且不翻页。
+    height = 900;
+    act(() => {
+      scroll.dispatchEvent(new Event('scroll', { bubbles: true }));
+      ioCallback?.(
+        [{ isIntersecting: true } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+    });
+    expect(more).not.toHaveBeenCalled();
+
+    // ResizeObserver 随后同步贴底，仍不触发向上翻页。
+    act(() => {
+      roCallback?.([], {} as ResizeObserver);
+      scroll.dispatchEvent(new Event('scroll', { bubbles: true }));
+    });
+    expect(scroll.scrollTop).toBe(340);
+    expect(more).not.toHaveBeenCalled();
+
+    // 用户真正向上滚动进入顶部阈值后才触发加载更早一页。
+    act(() => {
+      scroll.scrollTop = 100;
+      scroll.dispatchEvent(new Event('scroll', { bubbles: true }));
+    });
+    expect(more).toHaveBeenCalledOnce();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it('不满一屏时不自动向上翻页，点击顶部提示或向上滚轮可手动加载更早消息', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(300);
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(560);
+
+  let ioCallback: IntersectionObserverCallback | undefined;
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class MockIntersectionObserver {
+      constructor(callback: IntersectionObserverCallback) {
+        ioCallback = callback;
+      }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+      takeRecords() {
+        return [];
+      }
+    },
+  );
+
+  const demo = createTemplateDemoData();
+  const conversation = demo.conversations.find((item) => item.type === 'direct')!;
+  const messages = [demo.messages[0]!];
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const more = vi.fn();
+  const props = {
+    preview: true,
+    embedded: true,
+    conversation,
+    user: demo.user,
+    messages,
+    loading: false,
+    loadingMore: false,
+    error: null,
+    hasMore: true,
+    moreFailed: false,
+    totalCount: 1,
+    onLoadMore: more,
+    onClose: vi.fn(),
+  };
+  try {
+    act(() => root.render(createElement(GapMessagesModal, props)));
+    act(() => {
+      ioCallback?.(
+        [{ isIntersecting: true } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+    });
+    expect(more).not.toHaveBeenCalled();
+
+    const trigger = host.querySelector<HTMLButtonElement>('.weq-gap-history-trigger')!;
+    expect(trigger).not.toBeNull();
+    act(() => trigger.click());
+    expect(more).toHaveBeenCalledOnce();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it('首屏筛选为空批且仍有更多时允许自动推进，拿到首批可见消息后仍贴底且停止续翻', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let height = 300;
+  const viewportHeight = 560;
+  const scrollTopValue = new WeakMap<HTMLElement, number>();
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(() => height);
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => viewportHeight);
+  vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return scrollTopValue.get(this) ?? 0;
+  });
+  vi.spyOn(HTMLElement.prototype, 'scrollTop', 'set').mockImplementation(function (
+    this: HTMLElement,
+    value: number,
+  ) {
+    const max = Math.max(0, height - viewportHeight);
+    scrollTopValue.set(this, Math.max(0, Math.min(value, max)));
+  });
+
+  let ioCallback: IntersectionObserverCallback | undefined;
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class MockIntersectionObserver {
+      constructor(callback: IntersectionObserverCallback) {
+        ioCallback = callback;
+      }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+      takeRecords() {
+        return [];
+      }
+    },
+  );
+
+  const demo = createTemplateDemoData();
+  const conversation = demo.conversations.find((item) => item.type === 'group')!;
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const more = vi.fn();
+  const baseProps = {
+    preview: true,
+    embedded: true,
+    conversation,
+    user: demo.user,
+    loading: false,
+    loadingMore: false,
+    error: null,
+    hasMore: true,
+    moreFailed: false,
+    onLoadMore: more,
+    onClose: vi.fn(),
+  };
+  try {
+    act(() =>
+      root.render(createElement(GapMessagesModal, { ...baseProps, messages: [], totalCount: 0 })),
+    );
+    act(() => {
+      ioCallback?.(
+        [{ isIntersecting: true } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+    });
+    expect(more).toHaveBeenCalledOnce();
+
+    act(() =>
+      root.render(
+        createElement(GapMessagesModal, {
+          ...baseProps,
+          messages: [],
+          loadingMore: true,
+          totalCount: 0,
+        }),
+      ),
+    );
+    height = 700;
+    const batch = demo.messages.slice(0, 2).map((message, index) => ({
+      ...message,
+      id: `filtered-${index}`,
+      conversationId: conversation.id,
+    }));
+    act(() =>
+      root.render(
+        createElement(GapMessagesModal, {
+          ...baseProps,
+          messages: batch,
+          loadingMore: false,
+          totalCount: batch.length,
+        }),
+      ),
+    );
+    const scroll = host.querySelector<HTMLElement>('.weq-deleted-scroll')!;
+    expect(scroll.scrollTop).toBe(140);
+
+    // 拿到可见消息并贴底后，即使哨兵仍在 160px 内也不再继续自动翻页。
+    act(() => {
+      ioCallback?.(
+        [{ isIntersecting: true } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+    });
+    expect(more).toHaveBeenCalledOnce();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});

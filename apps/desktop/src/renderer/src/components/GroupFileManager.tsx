@@ -221,7 +221,7 @@ function GroupFileManagerBody({
     getScrollElement: () => tableScrollRef.current,
     getItemKey: (index) => rows[index]!.key,
     estimateSize: () => 48,
-    overscan: 10,
+    overscan: 24,
     initialRect: { width: 0, height: 640 },
     observeElementRect: (instance, update) =>
       observeElementRect(instance, (rect) => {

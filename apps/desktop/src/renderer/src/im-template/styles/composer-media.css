@@ -1534,7 +1534,11 @@ html[data-theme='dark'] .link-card-preview-card {
     .has-composer-emoji-panel,
     .has-composer-plus-panel
   ) {
-  --mobile-voice-height: clamp(150px, 32dvh, 220px);
+  --mobile-voice-height: clamp(
+    140px,
+    calc(var(--weq-mobile-viewport-height, 100dvh) * 0.32),
+    220px
+  );
   --mobile-voice-panel-height: calc(
     var(--mobile-voice-height) +
     62px +
@@ -1597,7 +1601,7 @@ html[data-theme='dark'] .link-card-preview-card {
   display: grid;
   height: 100%;
   width: min(452px, calc(100% - 28px));
-  max-height: min(496px, calc(100dvh - 190px));
+  max-height: min(496px, calc(var(--weq-mobile-viewport-height, 100dvh) - 190px));
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--im-color-line, #dedede) 82%, transparent);
@@ -1921,7 +1925,7 @@ html[data-theme='dark'] .bounce-step {
 :where(html[data-weq-layout='single']) .bounce-panel {
   left: 8px;
   width: calc(100% - 16px);
-  max-height: min(452px, calc(100dvh - 150px));
+  max-height: min(452px, calc(var(--weq-mobile-viewport-height, 100dvh) - 150px));
 }
 
 /* ── 戳一戳互动表情（pokeEmoji）────────────────────────────────────────────
@@ -2168,8 +2172,13 @@ html[data-theme='dark'] .poke-combo-btn:not(:where(.is-active, :hover)) {
   max-height: min(
     560px,
     max(
-      236px,
-      calc(100dvh - var(--chat-header-height, 40px) - var(--composer-height, 190px) - 56px)
+      200px,
+      calc(
+        var(--weq-mobile-viewport-height, 100dvh) -
+        var(--chat-header-height, 40px) -
+        var(--composer-height, 190px) -
+        56px
+      )
     )
   );
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -2837,6 +2846,42 @@ html[data-theme='dark'] .poke-combo-btn:not(:where(.is-active, :hover)) {
   color: var(--weq-accent-effective, #0099ff);
 }
 
+.redpacket-cover-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid color-mix(in srgb, var(--weq-accent-effective, #0099ff) 34%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 8%, transparent);
+  color: var(--weq-accent-effective, #0099ff);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 130ms ease,
+    border-color 130ms ease,
+    color 130ms ease;
+}
+
+.redpacket-cover-scope:hover {
+  border-color: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 52%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 14%, transparent);
+}
+
+.redpacket-cover-scope.is-active {
+  border-color: transparent;
+  background: var(--weq-accent-solid, #0099ff);
+  color: var(--weq-accent-solid-foreground, var(--primary-foreground, #ffffff));
+}
+
+.redpacket-cover-scope:focus-visible {
+  outline: 2px solid var(--weq-accent-effective, #0099ff);
+  outline-offset: 1px;
+}
+
 .redpacket-cover-close {
   display: grid;
   width: 24px;
@@ -2930,6 +2975,17 @@ html[data-theme='dark'] .poke-combo-btn:not(:where(.is-active, :hover)) {
   align-content: start;
 }
 
+.redpacket-cover-card-wrap {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.redpacket-cover-card-wrap > .redpacket-cover-card {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .redpacket-cover-card {
   position: relative;
   display: grid;
@@ -2946,6 +3002,84 @@ html[data-theme='dark'] .poke-combo-btn:not(:where(.is-active, :hover)) {
   transition:
     border-color 130ms ease,
     background 130ms ease;
+}
+
+/* 与个性装扮红包展柜同款：悬停 / 聚焦 / 触屏才露出的小圆按钮。 */
+.redpacket-cover-card-add {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  z-index: 2;
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid
+    color-mix(in srgb, var(--weq-bg-surface, var(--popover, #ffffff)) 72%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-bg-elevated, var(--popover, #ffffff)) 88%, transparent);
+  color: var(--weq-fg-primary, #111111);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-2px) scale(0.94);
+  transition:
+    opacity 130ms ease,
+    transform 130ms ease,
+    background 130ms ease,
+    border-color 130ms ease,
+    color 130ms ease;
+}
+
+.redpacket-cover-card-wrap:hover .redpacket-cover-card-add,
+.redpacket-cover-card-wrap:focus-within .redpacket-cover-card-add,
+.redpacket-cover-card-add.is-busy,
+.redpacket-cover-card-add.is-added {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+
+.redpacket-cover-card-add:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--weq-accent-solid, #0099ff);
+  color: var(--weq-accent-solid-foreground, var(--primary-foreground, #ffffff));
+}
+
+.redpacket-cover-card-add.is-busy {
+  cursor: progress;
+}
+
+.redpacket-cover-card-add.is-added {
+  border-color: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 48%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--weq-accent-effective, #0099ff) 16%,
+    var(--weq-bg-surface, var(--popover, #ffffff))
+  );
+  color: var(--weq-accent-effective, #0099ff);
+  cursor: default;
+}
+
+.redpacket-cover-card-add:focus-visible {
+  outline: 2px solid var(--weq-accent-effective, #0099ff);
+  outline-offset: 2px;
+}
+
+html[data-theme='dark'] .redpacket-cover-card-add {
+  border-color: color-mix(in srgb, #fff 18%, transparent);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.5);
+}
+
+@media (hover: none) {
+  .redpacket-cover-card-add {
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
 }
 
 .redpacket-cover-card:hover {
@@ -3144,6 +3278,18 @@ html[data-theme='dark'] .redpacket-step {
 :where(html[data-weq-layout='single']) .redpacket-panel {
   left: 8px;
   width: calc(100% - 16px);
+  max-height: min(
+    560px,
+    max(
+      200px,
+      calc(
+        var(--weq-mobile-viewport-height, 100dvh) -
+        var(--chat-header-height, 56px) -
+        var(--composer-height, 104px) -
+        16px
+      )
+    )
+  );
 }
 
 /* 面板窄到放不下左右两栏时折成上下：左栏在上，封面缩成一小块贴右。 */
@@ -3244,8 +3390,12 @@ html[data-theme='dark'] .redpacket-step {
   top: 0;
   left: 0;
   transform: translate3d(
-    calc(100dvw - 60px - max(16px, env(safe-area-inset-right, 0px))),
-    calc(100dvh - 60px - max(18px, env(safe-area-inset-bottom, 0px))),
+    calc(100dvw - 60px - max(16px, var(--weq-safe-right, env(safe-area-inset-right, 0px)))),
+    calc(
+      var(--weq-mobile-viewport-height, 100dvh) -
+      60px -
+      max(18px, var(--weq-safe-bottom, env(safe-area-inset-bottom, 0px)))
+    ),
     0
   );
   will-change: transform;

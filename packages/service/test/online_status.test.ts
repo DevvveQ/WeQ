@@ -7,6 +7,7 @@ import {
   message,
   GetContactOnlineStatus,
   GetContactOnlineStatusList,
+  GetUserOnlineStatus,
   GetUserStep,
   resolveSign,
 } from '@weqbot/protocol';
@@ -393,6 +394,8 @@ it('仅协议读回的今日步数补查步数，数据库缓存的今日步数�
     { uid: 'u_self', uin: '10001', isOnline: () => true },
   );
   expect(await protocolService.confirmSelfStatus({ status: 10, extStatus: 2017 })).toBe(true);
+  await protocolService.getOnlineStatus('u_self', { localOnly: true });
+  expect(sendPacket).not.toHaveBeenCalled();
   await expect(protocolService.getOnlineStatus('u_self')).resolves.toMatchObject({
     displayStatus: '在线 - 日行万里12927步',
     statusDetail: '日行万里12927步',
@@ -719,8 +722,13 @@ it('批量在线状态：prime 命中冷却或熔断静默降级，显式 refres
   expect(rawNt.sendOidbPacket).not.toHaveBeenCalled();
   expect((await service.getOnlineStatusOverview()).source).toBe('database');
 
-  // 3) 用户显式刷新：按 user 穿透冷却和熔断，并同步写入磁盘快照
-  const refreshed = await service.refreshOnlineStatusList();
+  // 3) 两个手动刷新同时等到预热熔断，只发一次 user 请求，双方都拿到结果。
+  const [, refreshed, joined] = await Promise.all([
+    service.primeOnlineStatusList(),
+    service.refreshOnlineStatusList(),
+    service.refreshOnlineStatusList(),
+  ]);
+  expect(joined).toEqual(refreshed);
   expect(rawNt.sendOidbPacket).toHaveBeenCalledTimes(1);
   expect(observedOrigin).toBe('user');
   expect(refreshed.source).toBe('protocol');
@@ -848,6 +856,23 @@ function optionalContactStatus(uin: string, statusName: string, generation = () 
     { uid: 'self-' + uin, uin, isOnline: () => true, generation },
   );
 }
+
+it('实时状态查询合并同轮并发，并与好友列表共享服务器等待时间', async () => {
+  const service = optionalContactStatus('71008', '在线');
+  const live = vi.spyOn(GetUserOnlineStatus, 'invoke').mockResolvedValue(null);
+  try {
+    await Promise.all([service.fetchOnlineStatus(71008), service.fetchOnlineStatus(71008)]);
+    expect(live).toHaveBeenCalledOnce();
+    live.mockRejectedValueOnce({ status: 429, retryAfterMs: 120000 });
+    await expect(service.fetchOnlineStatus(71008)).rejects.toMatchObject({ status: 429 });
+    await expect(service.refreshOnlineStatusList()).rejects.toMatchObject({ kind: 'rate-limit' });
+    await expect(service.confirmSelfStatus({ status: 30 })).rejects.toMatchObject({
+      kind: 'rate-limit',
+    });
+  } finally {
+    live.mockRestore();
+  }
+});
 
 it('联系人已有可用状态名时整页均不补查，保留本地正文', async () => {
   const detail = vi.spyOn(GetContactOnlineStatus, 'invoke').mockResolvedValue(null);

@@ -3,6 +3,7 @@ import {
   extractPath,
   type fetchGroupHistoryRaw,
   type fetchC2cHistoryRaw,
+  type RawMessageBody,
 } from '@weqbot/protocol';
 import { toGapMessage, type GapFetchedMessage } from './gap_history';
 import type { RoamingTarget } from './roaming_backfill';
@@ -70,9 +71,7 @@ export function decodeSsoHistoryWindow(
     );
     if (!raw) throw Error('纯协议历史消息原始字节不完整。');
     const decoded = decodeMessage(raw);
-    const header = response.messages[i]!.responseHead as
-      | { toUin?: number; grp?: { groupUin?: number }; forward?: { tempGroupUin?: number } }
-      | undefined;
+    const header = response.messages[i]!.responseHead as RawMessageBody['responseHead'];
     // Group records can omit the recipient; the authenticated session and group still bind them.
     if (
       target.kind === 'group' &&
@@ -132,6 +131,13 @@ export function decodeSsoHistoryWindow(
     }
     ids.add(key);
     const gapMsg = toGapMessage(target.kind, target.conv, decoded, header?.forward?.tempGroupUin);
+    // 仅保留本条群消息明确携带的机器人通道标记，是否排除仍由现有分类规则决定。
+    if (
+      target.kind === 'group' &&
+      header?.fromAppId === 3091 &&
+      gapMsg.deviceSource?.fromAppId === undefined
+    )
+      gapMsg.deviceSource = { ...gapMsg.deviceSource, fromAppId: header.fromAppId };
     messages.push({
       ...gapMsg,
       sourceFormat: 'protocol',

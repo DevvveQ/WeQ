@@ -14,10 +14,13 @@ import { dateFormatter } from '@weq/time';
  * 所以卡片固定宽高比 + contain，点开在查看器里放大同一张图。
  */
 
-import { useMemo, type ReactElement } from 'react';
-import { Gift as GiftIcon, Wallet, RefreshCw } from 'lucide-react';
+import { useMemo, useState, type ReactElement } from 'react';
+import { Check, Gift as GiftIcon, Loader2, Plus, UserRound, Wallet, RefreshCw } from 'lucide-react';
 import { trpc } from '../../trpc/client';
+import { filterByName } from '../../lib/nameSearch';
+import { sortRedPackSkinsNewestFirst } from '../../lib/redPackSkin';
 import { redPackSkinUrl } from '../../lib/resourceUrl';
+import { useAddRedPackSkin } from '../../hooks/useAddRedPackSkin';
 import { ShimmerImage } from '../ShimmerImage';
 import { DressSearchForm } from '../DressSearchForm';
 import { openMediaPreview } from '../mediaPreviewStore.shared';
@@ -27,6 +30,7 @@ import { pageValue } from '../../lib/pageSnapshots';
 import '../../styles/redpack-wall.css';
 
 type Variant = 'preview' | 'popup' | 'background' | 'image';
+type WallScope = 'all' | 'owned';
 
 interface SkinCard {
   id: number;
@@ -34,6 +38,9 @@ interface SkinCard {
   variants: Variant[];
   jumpText: string;
   jumpUrl: string;
+  validity?: string;
+  expiresAt?: number;
+  active?: number;
 }
 
 const SKELETON_KEYS = Array.from({ length: 12 }, (_, index) => `redpack-skel-${index}`);
@@ -48,16 +55,39 @@ function primaryVariant(skin: SkinCard): Variant | null {
 export function RedPackSkinWall(): ReactElement {
   const [draft, setDraft] = usePageState('redpack:draft', '', pageValue.string);
   const [keyword, setKeyword] = usePageState('redpack:keyword', '', pageValue.string);
-  const listScope = `redpack:list:${keyword}`;
+  const [scope, setScope] = useState<WallScope>('all');
+  const listScope = `redpack:list:${scope}:${keyword}`;
 
   const query = trpc.account.redpack.catalog.useQuery(
     { keyword },
-    { staleTime: 5 * 60_000, retry: false },
+    { staleTime: 5 * 60_000, retry: false, enabled: scope === 'all' },
   );
+  const ownedQuery = trpc.account.redpack.owned.useQuery(undefined, {
+    staleTime: 30_000,
+    retry: false,
+    enabled: scope === 'owned',
+  });
+  const { add, pendingIds, addedIds } = useAddRedPackSkin();
 
-  const skins = (query.data?.skins ?? []) as SkinCard[];
-  const total = query.data?.total ?? 0;
+  const catalogSkins = useMemo(
+    () => sortRedPackSkinsNewestFirst((query.data?.skins ?? []) as SkinCard[]),
+    [query.data?.skins],
+  );
+  const ownedSkins = useMemo(
+    () => sortRedPackSkinsNewestFirst((ownedQuery.data?.skins ?? []) as SkinCard[]),
+    [ownedQuery.data?.skins],
+  );
+  const skins = useMemo(
+    () =>
+      sortRedPackSkinsNewestFirst(
+        scope === 'owned' ? filterByName(ownedSkins, keyword, (skin) => [skin.name]) : catalogSkins,
+      ),
+    [scope, ownedSkins, catalogSkins, keyword],
+  );
+  const total = scope === 'owned' ? ownedSkins.length : (query.data?.total ?? 0);
   const generatedAt = query.data?.generatedAt ?? 0;
+  const activeQuery = scope === 'owned' ? ownedQuery : query;
+  const activeError = activeQuery.error;
 
   function open(skin: SkinCard, src: string, ownerDocument: Document) {
     openMediaPreview({
@@ -88,12 +118,24 @@ export function RedPackSkinWall(): ReactElement {
         <span className="weq-redpack-wall-count" role="status">
           {keyword ? (
             <NumericText>{`命中 ${skins.length} / ${total}`}</NumericText>
+          ) : scope === 'owned' ? (
+            <NumericText>{`已拥有 ${total} 只`}</NumericText>
           ) : (
             <NumericText>{`共 ${total} 只`}</NumericText>
           )}
-          {updated ? <em>，目录更新于 {updated}</em> : null}
+          {updated && scope === 'all' ? <em>，目录更新于 {updated}</em> : null}
         </span>
         <div className="weq-dress-toolbar-controls">
+          <button
+            type="button"
+            className={`weq-dress-chip weq-redpack-wall-scope${scope === 'owned' ? ' is-active' : ''}`}
+            aria-pressed={scope === 'owned'}
+            title={scope === 'owned' ? '返回全部红包封面' : '只看我拥有的红包封面'}
+            onClick={() => setScope((current) => (current === 'owned' ? 'all' : 'owned'))}
+          >
+            <UserRound size={13} strokeWidth={2.1} aria-hidden />
+            我的封面
+          </button>
           <DressSearchForm
             label="搜索红包封面"
             value={draft}
@@ -105,30 +147,54 @@ export function RedPackSkinWall(): ReactElement {
       </div>
 
       <PageScrollSnapshot key={listScope} snapshotKey={listScope} className="weq-dress-body">
-        {query.isInitialLoading ? (
+        {activeQuery.isInitialLoading ? (
           <div className="weq-redpack-wall-grid weq-redpack-wall-skeleton" aria-hidden>
             {SKELETON_KEYS.map((key) => (
               <div className="weq-redpack-wall-skel" key={key} />
             ))}
           </div>
-        ) : query.error ? (
+        ) : activeError ? (
           <div className="weq-redpack-wall-state">
-            <Wallet size={26} strokeWidth={1.6} />
-            <p>红包封面目录读不出来</p>
-            <span>{query.error instanceof Error ? query.error.message : String(query.error)}</span>
-            <button type="button" onClick={() => void query.refetch()} className="weq-retry-button">
+            {scope === 'owned' ? (
+              <UserRound size={26} strokeWidth={1.6} />
+            ) : (
+              <Wallet size={26} strokeWidth={1.6} />
+            )}
+            <p>{scope === 'owned' ? '我的红包封面读不出来' : '红包封面目录读不出来'}</p>
+            <span>{activeError instanceof Error ? activeError.message : String(activeError)}</span>
+            <button
+              type="button"
+              onClick={() => void activeQuery.refetch()}
+              className="weq-retry-button"
+            >
               <RefreshCw size={14} aria-hidden />
               重试
             </button>
           </div>
         ) : skins.length === 0 ? (
           <div className="weq-redpack-wall-state">
-            <GiftIcon size={26} strokeWidth={1.6} />
-            <p>{keyword ? '没有匹配的封面' : '本地目录是空的'}</p>
+            {scope === 'owned' ? (
+              <UserRound size={26} strokeWidth={1.6} />
+            ) : (
+              <GiftIcon size={26} strokeWidth={1.6} />
+            )}
+            <p>
+              {scope === 'owned'
+                ? keyword
+                  ? '没有匹配的封面'
+                  : '你的账号还没有红包封面'
+                : keyword
+                  ? '没有匹配的封面'
+                  : '本地目录是空的'}
+            </p>
             <span>
-              {keyword
-                ? '换个关键词试试，或者清空搜索看全部。'
-                : 'resources/redpack/skins.json 不存在或没有条目 —— 运行 pnpm tsx scripts/fetch_red_pack_skins.ts 抓一份。'}
+              {scope === 'owned'
+                ? keyword
+                  ? '换个关键词试试，或者清空搜索看全部。'
+                  : '先切回全部封面，挑一张喜欢的添加到账号吧。'
+                : keyword
+                  ? '换个关键词试试，或者清空搜索看全部。'
+                  : '本地红包封面目录缺失或为空，请检查资源文件。'}
             </span>
           </div>
         ) : (
@@ -136,38 +202,65 @@ export function RedPackSkinWall(): ReactElement {
             {skins.map((skin) => {
               const variant = primaryVariant(skin);
               const src = variant ? redPackSkinUrl(skin.id, variant) : null;
+              const adding = pendingIds.has(skin.id);
+              const added = addedIds.has(skin.id);
               return (
-                <button
-                  key={skin.id}
-                  type="button"
-                  className="weq-redpack-wall-card"
-                  onClick={
-                    src ? (event) => open(skin, src, event.currentTarget.ownerDocument) : undefined
-                  }
-                  disabled={!src}
-                  title={src ? `${skin.name}，查看封面` : skin.name}
-                >
-                  <span className="weq-redpack-wall-media weq-media-frame">
-                    {src ? (
-                      <ShimmerImage
-                        src={src}
-                        alt={`${skin.name} 红包封面`}
-                        loading="lazy"
-                        decoding="async"
-                      />
-                    ) : (
-                      <span className="weq-redpack-wall-noimg">
-                        <GiftIcon size={18} strokeWidth={1.6} />
-                      </span>
-                    )}
-                  </span>
-                  <span className="weq-redpack-wall-meta">
-                    <strong>{skin.name}</strong>
-                    <small>
-                      #<span className="weq-number weq-number-inherit">{skin.id}</span>
-                    </small>
-                  </span>
-                </button>
+                <div className="weq-redpack-wall-item" key={skin.id}>
+                  <button
+                    type="button"
+                    className="weq-redpack-wall-card"
+                    onClick={
+                      src
+                        ? (event) => open(skin, src, event.currentTarget.ownerDocument)
+                        : undefined
+                    }
+                    disabled={!src}
+                    title={src ? `${skin.name}，查看封面` : skin.name}
+                  >
+                    <span className="weq-redpack-wall-media weq-media-frame">
+                      {src ? (
+                        <ShimmerImage
+                          src={src}
+                          alt={`${skin.name} 红包封面`}
+                          loading="lazy"
+                          decoding="async"
+                        />
+                      ) : (
+                        <span className="weq-redpack-wall-noimg">
+                          <GiftIcon size={18} strokeWidth={1.6} />
+                        </span>
+                      )}
+                    </span>
+                    <span className="weq-redpack-wall-meta">
+                      <strong>{skin.name}</strong>
+                      {scope === 'owned' && skin.validity ? (
+                        <small title={skin.validity}>{skin.validity}</small>
+                      ) : (
+                        <small>
+                          #<span className="weq-number weq-number-inherit">{skin.id}</span>
+                        </small>
+                      )}
+                    </span>
+                  </button>
+                  {scope === 'all' ? (
+                    <button
+                      type="button"
+                      className={`weq-redpack-wall-add${adding ? ' is-busy' : ''}${added ? ' is-added' : ''}`}
+                      title={added ? '已添加到账号' : '添加到账号'}
+                      aria-label={added ? `${skin.name} 已添加到账号` : `添加 ${skin.name} 到账号`}
+                      disabled={adding || added}
+                      onClick={() => void add(skin)}
+                    >
+                      {adding ? (
+                        <Loader2 size={14} strokeWidth={2.4} className="weq-dress-spin" />
+                      ) : added ? (
+                        <Check size={14} strokeWidth={2.6} />
+                      ) : (
+                        <Plus size={14} strokeWidth={2.4} />
+                      )}
+                    </button>
+                  ) : null}
+                </div>
               );
             })}
           </div>

@@ -21,6 +21,13 @@ import {
   CALL_VIDEO_FRAME_CHANNEL,
   type CallVideoBridge,
 } from '../shared/call_video_ipc';
+import type { CallAudioBridge } from '../shared/call_audio_ipc';
+import { callAudioBridge } from './call_audio';
+import {
+  BINARY_UPLOAD_BROWSER_CHUNK_CHANNEL,
+  BINARY_UPLOAD_PICKED_CHUNK_CHANNEL,
+  type BinaryUploadBridge,
+} from '../shared/binary_upload_ipc';
 import { groupVideoBridge } from './group_video';
 import type { LongTermAuthorizationBridge } from '../shared/long_term_authorization';
 import { rendererRecoveryBridge } from './renderer_recovery';
@@ -79,11 +86,17 @@ const weqBridge = {
   accountInstances: {
     list: () => ipcRenderer.invoke('account-instances:list'),
     open: (configId) => ipcRenderer.invoke('account-instances:open', configId),
+    focus: (target) => ipcRenderer.invoke('account-instances:focus', target),
+    onChanged: (listener) => {
+      const handler = () => listener();
+      ipcRenderer.on('account-instances:changed', handler);
+      return () => ipcRenderer.removeListener('account-instances:changed', handler);
+    },
     newWindow: () => ipcRenderer.invoke('account-instances:new-window'),
   } satisfies AccountInstanceBridge,
   windowChrome: windowChromeBridge,
-  setWindowTheme: (mode: 'light' | 'dark'): void => {
-    ipcRenderer.send('window:set-theme-mode', mode);
+  setWindowTheme: (mode: 'light' | 'dark', componentStyle?: string): void => {
+    ipcRenderer.send('window:set-theme-mode', componentStyle ? { mode, componentStyle } : mode);
   },
   onForceClick: process.platform === 'darwin' ? onForceClick : undefined,
   rendererRecovery: rendererRecoveryBridge,
@@ -243,6 +256,12 @@ const weqBridge = {
     },
     ...groupVideoBridge,
   } satisfies CallVideoBridge,
+  callAudio: callAudioBridge satisfies CallAudioBridge,
+  binaryUpload: {
+    stagePickedChunk: (request) => ipcRenderer.invoke(BINARY_UPLOAD_PICKED_CHUNK_CHANNEL, request),
+    stageBrowserFileChunk: (request) =>
+      ipcRenderer.invoke(BINARY_UPLOAD_BROWSER_CHUNK_CHANNEL, request),
+  } satisfies BinaryUploadBridge,
   /**
    * 通话摄像头按标签指定（排障用）。
    *

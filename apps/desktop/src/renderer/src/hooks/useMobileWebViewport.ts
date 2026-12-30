@@ -1,5 +1,6 @@
 import { useLayoutEffect, useSyncExternalStore, type RefObject } from 'react';
 import { getSingleColumnLayoutSnapshot, subscribeResponsiveLayout } from '../lib/responsiveLayout';
+import { isVisualViewportPinchZoomed } from '../lib/visibleViewport';
 import '../styles/responsive-layout.css';
 
 const MOBILE_PANEL_HANDOFF_EVENT = 'weq-mobile-panel-handoff';
@@ -311,6 +312,10 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
         if (composer) bottomControls.push(composer);
         const mention = element.querySelector<HTMLElement>('.mention-menu');
         if (mention) bottomControls.push(mention);
+        const slashMenu = element.ownerDocument.querySelector<HTMLElement>(
+          '.weq-slash-emoji-menu[data-weq-slash-anchor="composer"]',
+        );
+        if (slashMenu) bottomControls.push(slashMenu);
         const expanded = element.querySelector<HTMLElement>(
           '.mobile-composer-expanded:not([inert]) > .mobile-composer-expanded-sheet',
         );
@@ -388,7 +393,7 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
   };
 
   const applyNativeState = (state: RemoteKeyboardState) => {
-    if (viewport && Math.abs(viewport.scale - 1) > 0.01) return;
+    if (isVisualViewportPinchZoomed(window)) return;
     if (isRootShell && !claimedNative) {
       claimedNative = true;
       managedShellCount += 1;
@@ -643,7 +648,7 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
       }
       return;
     }
-    if (viewport && Math.abs(viewport.scale - 1) > 0.01) return;
+    if (isVisualViewportPinchZoomed(window)) return;
     const editing =
       !ignoreEditing &&
       document.activeElement?.matches('input, textarea, [contenteditable="true"]');

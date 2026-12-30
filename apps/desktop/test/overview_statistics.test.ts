@@ -18,19 +18,27 @@ beforeEach(() => {
 
 afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
-it('累计运行跨宿主重启保留，排除系统睡眠，并且同一数据目录只计一个宿主', () => {
+it('累计运行跨宿主重启保留，排除系统睡眠，并且同一数据目录只计一个宿主', async () => {
   const startedAt = wall;
   const first = new OverviewStatistics(directory, clock);
   const otherWindow = new OverviewStatistics(directory, clock);
   try {
     steady += 2500;
-    expect(first.snapshot().runtime).toEqual({ startedAt, totalSeconds: 2, counting: true });
+    expect((await first.snapshot()).runtime).toEqual({
+      startedAt,
+      totalSeconds: 2,
+      counting: true,
+    });
 
     first.suspend();
     wall += 4 * 3_600_000;
     steady += 4 * 3_600_000;
-    expect(first.snapshot().runtime).toEqual({ startedAt, totalSeconds: 2, counting: false });
-    expect(otherWindow.snapshot().runtime).toEqual({
+    expect((await first.snapshot()).runtime).toEqual({
+      startedAt,
+      totalSeconds: 2,
+      counting: false,
+    });
+    expect((await otherWindow.snapshot()).runtime).toEqual({
       startedAt,
       totalSeconds: 2,
       counting: false,
@@ -38,23 +46,27 @@ it('累计运行跨宿主重启保留，排除系统睡眠，并且同一数据�
 
     first.resume();
     steady += 1500;
-    otherWindow.checkpoint();
-    expect(first.snapshot().runtime.totalSeconds).toBe(4);
+    await otherWindow.checkpoint();
+    expect((await first.snapshot()).runtime.totalSeconds).toBe(4);
   } finally {
-    otherWindow.close();
-    first.close();
+    await otherWindow.close();
+    await first.close();
   }
 
   const restarted = new OverviewStatistics(directory, clock);
   try {
     steady += 1000;
-    expect(restarted.snapshot().runtime).toEqual({ startedAt, totalSeconds: 5, counting: true });
+    expect((await restarted.snapshot()).runtime).toEqual({
+      startedAt,
+      totalSeconds: 5,
+      counting: true,
+    });
   } finally {
-    restarted.close();
+    await restarted.close();
   }
 });
 
-it('代理和本地数据库消息共用去重，不统计旧消息和本人回显，累计与 24 小时按数据源读取', () => {
+it('代理和本地数据库消息共用去重，不统计旧消息和本人回显，累计与 24 小时按数据源读取', async () => {
   const startedAt = wall;
   const self = { uid: 'u_self', uin: '10001' };
   const message = {
@@ -102,7 +114,7 @@ it('代理和本地数据库消息共用去重，不统计旧消息和本人回�
       msgRandom: -7n,
       sendTime: BigInt(message.sendTime),
     });
-    expect(first.snapshot('source-a').messages).toEqual({
+    expect((await first.snapshot('source-a')).messages).toEqual({
       startedAt,
       received: 1,
       sent: 1,
@@ -110,11 +122,14 @@ it('代理和本地数据库消息共用去重，不统计旧消息和本人回�
       sent24h: 1,
       lastReceivedAt: startedAt,
     });
-    expect(first.snapshot('source-b').messages).toMatchObject({ received: 1, sent: 0 });
-    expect(first.snapshot('source-c').messages).toMatchObject({ received: 1, received24h: 1 });
-    expect(first.snapshot().messages).toBeNull();
+    expect((await first.snapshot('source-b')).messages).toMatchObject({ received: 1, sent: 0 });
+    expect((await first.snapshot('source-c')).messages).toMatchObject({
+      received: 1,
+      received24h: 1,
+    });
+    expect((await first.snapshot()).messages).toBeNull();
   } finally {
-    first.close();
+    await first.close();
   }
 
   wall += 5000;
@@ -123,9 +138,9 @@ it('代理和本地数据库消息共用去重，不统计旧消息和本人回�
     restarted.receive('source-a', self, message);
     restarted.send('source-a', 'receipt-1');
     restarted.send('source-a', 'receipt-2');
-    expect(restarted.snapshot('source-a').messages).toMatchObject({ received: 1, sent: 2 });
+    expect((await restarted.snapshot('source-a')).messages).toMatchObject({ received: 1, sent: 2 });
     wall = startedAt + 86_400_000;
-    expect(restarted.snapshot('source-a').messages).toMatchObject({
+    expect((await restarted.snapshot('source-a')).messages).toMatchObject({
       startedAt,
       received: 1,
       sent: 2,
@@ -134,15 +149,16 @@ it('代理和本地数据库消息共用去重，不统计旧消息和本人回�
       lastReceivedAt: startedAt,
     });
   } finally {
-    restarted.close();
+    await restarted.close();
   }
 });
 
-it('收发统计写入后只通知变化的数据源，重复记录和取消订阅不发通知', () => {
+it('收发统计写入后只通知变化的数据源，重复记录和取消订阅不发通知', async () => {
   vi.useFakeTimers();
   const statistics = new OverviewStatistics(directory, clock);
   try {
-    const changed = vi.fn(() => statistics.snapshot('source-a').messages);
+    await statistics.ready();
+    const changed = vi.fn();
     const otherSource = vi.fn();
     const unsubscribe = statistics.onMessagesChanged('source-a', changed);
     statistics.onMessagesChanged('source-b', otherSource);
@@ -161,23 +177,26 @@ it('收发统计写入后只通知变化的数据源，重复记录和取消订�
     statistics.send('source-a', 'receipt-1');
     expect(changed).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1000);
+    await statistics.flush();
     expect(changed).toHaveBeenCalledTimes(1);
-    expect(changed).toHaveReturnedWith(
+    expect((await statistics.snapshot('source-a')).messages).toEqual(
       expect.objectContaining({ received: 1, sent: 1, received24h: 1, sent24h: 1 }),
     );
     expect(otherSource).not.toHaveBeenCalled();
 
     statistics.send('source-a', 'receipt-1');
     vi.advanceTimersByTime(1000);
+    await statistics.flush();
     expect(changed).toHaveBeenCalledTimes(1);
 
     unsubscribe();
     statistics.send('source-a', 'receipt-2');
     vi.advanceTimersByTime(1000);
+    await statistics.flush();
     expect(changed).toHaveBeenCalledTimes(1);
-    expect(statistics.snapshot('source-a').messages?.sent).toBe(2);
+    expect((await statistics.snapshot('source-a')).messages?.sent).toBe(2);
   } finally {
-    statistics.close();
+    await statistics.close();
     vi.useRealTimers();
   }
 });

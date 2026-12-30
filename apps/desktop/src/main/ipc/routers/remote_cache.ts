@@ -2,14 +2,22 @@ import { z } from 'zod/v3';
 import { getAppContext } from '../../context/app_context';
 import { procedure, router } from '../trpc';
 import { accountRouter } from './account';
+import { conditionalDirectories } from '../../../shared/content_version';
 import {
-  comparableMessages,
-  compareMessageWindow,
-  conditionalDirectories,
-  contentVersion,
-} from '../../../shared/content_version';
+  evaluateDirectoryCache,
+  evaluateMessageWindowCache,
+  resetRemoteCacheRevisions,
+} from '../../remote_cache_revisions';
 
-const version = z.string().regex(/^[a-f0-9]{64}$/);
+export { evaluateDirectoryCache, evaluateMessageWindowCache, resetRemoteCacheRevisions };
+
+/**
+ * Accepts:
+ * - host-maintained monotonic revision tokens (`r:<seq>:<16-hex-prefix>`)
+ * - 32-hex structural digests (cold client cache / IndexedDB restore)
+ * - legacy 64-hex SHA-256 digests (graceful cache miss for older web clients)
+ */
+const version = z.string().regex(/^(?:[a-f0-9]{32}|[a-f0-9]{64}|r:[1-9]\d*:[a-f0-9]{16})$/);
 const binding = z.object({
   expectedAccountUin: z.string().min(1),
   expectedAccountConfigId: z.string().min(1),
@@ -49,9 +57,14 @@ export const remoteCacheRouter = router({
             ? caller[input.name](page)
             : caller[input.name]());
       if (requireBinding(input) !== services) throw new Error('账号数据源已切换');
-      return contentVersion(data) === input.knownVersion
-        ? { unchanged: true as const }
-        : { unchanged: false as const, data };
+      const slotKey = JSON.stringify([
+        input.expectedAccountUin,
+        input.expectedAccountConfigId,
+        input.name,
+        input.limit ?? null,
+        input.cursor ?? null,
+      ]);
+      return evaluateDirectoryCache(slotKey, data, input.knownVersion);
     }),
   messages: procedure
     .input(
@@ -69,6 +82,13 @@ export const remoteCacheRouter = router({
       const rows = await accountRouter
         .createCaller(ctx)
         .listFrom({ ...input, deferReplyMedia: true });
-      return compareMessageWindow(rows.reverse(), input, input.limit, comparableMessages);
+      const slotPrefix = JSON.stringify([
+        input.expectedAccountUin,
+        input.expectedAccountConfigId,
+        input.kind,
+        input.conv,
+        input.sinceSeq,
+      ]);
+      return evaluateMessageWindowCache(slotPrefix, rows.reverse(), input, input.limit);
     }),
 });

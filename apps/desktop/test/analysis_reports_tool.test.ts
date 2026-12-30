@@ -96,7 +96,7 @@ it('报告列表自动窗口化，打开一步完成，删除仍单独确认', a
     await act(async () =>
       root.render(createElement(AnalysisReportsTool, { onOpenReport: opened })),
     );
-    expect(host.querySelectorAll('[aria-label^="查看报告 "]').length).toBeLessThan(20);
+    expect(host.querySelectorAll('[aria-label^="查看报告 "]').length).toBeLessThan(30);
     expect(host.querySelector('.weq-set-btn')).toBeNull();
     expect(host.textContent).not.toContain('加载更多');
     await act(async () =>

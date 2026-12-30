@@ -47,6 +47,8 @@ import { ShimmerImage } from '../../components/ShimmerImage';
 import { useAppDialog } from '../../lib/dialogUtils';
 import { useExportReportDialog } from './ExportReportControl.shared';
 import { useDebouncedLoading } from '../../hooks/useDebouncedLoading';
+import { useMobileBack } from '../../hooks/useMobileNavigation';
+import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 
 const PAGE = 60;
 
@@ -210,10 +212,18 @@ function PackDetailPane({
   const [addError, setAddError] = useState('');
   /** 正在看大图的 hash；空串 = 网格。 */
   const [detailHash, setDetailHash] = useState('');
+  const viewerRef = useRef<HTMLDivElement>(null);
   const fee = FEE_META[detail.data?.feeType ?? 'unknown'];
   const items = detail.data?.items ?? [];
   const index = items.findIndex((item) => item.hash === detailHash);
   const current = index >= 0 ? items[index] : undefined;
+
+  useMobileBack(
+    Boolean(current && !composerAdd),
+    () => setDetailHash(''),
+    40,
+    () => viewerRef.current,
+  );
 
   // 换包时退出大图，避免停在上一个包的 hash 上。
   useEffect(() => {
@@ -234,17 +244,24 @@ function PackDetailPane({
 
   if (current && !composerAdd) {
     return (
-      <MarketFaceDetail
-        embedded
-        packId={packId}
-        packName={detail.data?.name || name || `表情包 ${packId}`}
-        item={current}
-        index={index}
-        total={items.length}
-        onBack={() => setDetailHash('')}
-        onPrev={index > 0 ? () => setDetailHash(items[index - 1]!.hash) : undefined}
-        onNext={index < items.length - 1 ? () => setDetailHash(items[index + 1]!.hash) : undefined}
-      />
+      <div
+        ref={viewerRef}
+        style={{ display: 'flex', flex: 1, flexDirection: 'column', minHeight: 0, minWidth: 0 }}
+      >
+        <MarketFaceDetail
+          embedded
+          packId={packId}
+          packName={detail.data?.name || name || `表情包 ${packId}`}
+          item={current}
+          index={index}
+          total={items.length}
+          onBack={() => setDetailHash('')}
+          onPrev={index > 0 ? () => setDetailHash(items[index - 1]!.hash) : undefined}
+          onNext={
+            index < items.length - 1 ? () => setDetailHash(items[index + 1]!.hash) : undefined
+          }
+        />
+      </div>
     );
   }
 
@@ -277,7 +294,7 @@ function PackDetailPane({
             title="下载这一整套到本地文件夹"
           >
             {saving ? <Loader2 size={14} className="weq-emb-spin" /> : <Download size={14} />}
-            <ToolbarLabel>一键下载</ToolbarLabel>
+            <ToolbarLabel>下载整套</ToolbarLabel>
           </button>
         ) : null}
       </div>
@@ -533,6 +550,14 @@ function MarketEmojiBrowser({
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   const [selectedId, setSelectedId] = useState<string | null>(initialPackId ?? null);
+  const singleColumn = useMobileWebLayout();
+  const detailLayerRef = useRef<HTMLDivElement>(null);
+  useMobileBack(
+    Boolean(selectedId),
+    () => setSelectedId(null),
+    30,
+    () => detailLayerRef.current,
+  );
   const previousQuery = useRef(query);
   useEffect(() => {
     if (previousQuery.current === query) return;
@@ -764,7 +789,7 @@ function MarketEmojiBrowser({
         <ServerSavePrompt name={save.serverLocation.name} onChoose={save.chooseServerLocation} />
       )}
       {embedded ? (
-        selectedId && (
+        selectedId && !singleColumn ? (
           <div className="weq-market-summary">
             <button
               type="button"
@@ -782,7 +807,7 @@ function MarketEmojiBrowser({
               <div className="weq-dress-toolbar-controls">{embeddedSearch.form}</div>
             ) : null}
           </div>
-        )
+        ) : null
       ) : (
         <header className="weq-market-head">
           {selectedId ? (
@@ -819,7 +844,13 @@ function MarketEmojiBrowser({
       ) : null}
 
       <div className="weq-emb-body">
-        <div className="weq-market-catalog" hidden={!!selectedId} {...packMulti.rootProps}>
+        <div
+          className="weq-market-catalog"
+          hidden={!singleColumn && !!selectedId}
+          inert={singleColumn && selectedId ? true : undefined}
+          aria-hidden={singleColumn && selectedId ? true : undefined}
+          {...packMulti.rootProps}
+        >
           <div className={embedded ? 'weq-dress-toolbar' : 'weq-market-catalog-tools'}>
             {!embedded ? selectionTools : null}
             <div className="weq-emb-fee-row" {...feeMulti.rootProps}>
@@ -953,7 +984,26 @@ function MarketEmojiBrowser({
           </PageScrollSnapshot>
         </div>
 
-        <div className="weq-emb-right" hidden={!selectedId}>
+        <div ref={detailLayerRef} className="weq-emb-right" hidden={!selectedId}>
+          {embedded && singleColumn && selectedId ? (
+            <div className="weq-market-summary">
+              <button
+                type="button"
+                className="weq-market-back icon-button"
+                title="返回表情包列表"
+                aria-label="返回表情包列表"
+                onClick={() => setSelectedId(null)}
+              >
+                <ArrowLeft size={18} />
+              </button>
+              <span className="weq-market-total" role="status">
+                {catalogTotal}
+              </span>
+              {embeddedSearch ? (
+                <div className="weq-dress-toolbar-controls">{embeddedSearch.form}</div>
+              ) : null}
+            </div>
+          ) : null}
           {selectedId ? (
             <PackDetailPane
               key={selectedId}

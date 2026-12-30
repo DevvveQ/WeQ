@@ -618,6 +618,53 @@ async function checkTouchPaging(page) {
     );
     assert.equal(result.requests, 1, '手势期间补入旧页后重复请求历史消息');
   }
+  // 惯性滑行中补页产生 _holdOffset 后，分别测试定位到消息与定位到底部均无二次跳飞。
+  await page.goto(
+    `http://127.0.0.1:${server.httpServer.address().port}/test/browser/timeline.html?count=120&mobile-input&entry&touch-paging`,
+  );
+  const scroll = page.locator('.message-scroll');
+  await page.locator('[data-message-id="row-1120"]').waitFor();
+  const inertiaJump = await scroll.evaluate(async (element) => {
+    const frame = () => new Promise(requestAnimationFrame);
+    const touch = (type) => element.dispatchEvent(new TouchEvent(type, { bubbles: true }));
+    element.scrollTop = 260;
+    for (let i = 0; i < 8; i++) await frame();
+    touch('touchstart');
+    touch('touchmove');
+    element.scrollTop = 40;
+    await frame();
+    touch('touchend');
+    // 刚补入旧页且仍在 iOS 惯性尾内，立即跳转到远端消息
+    await frame();
+    window.timelineTest.jump('row-1090');
+    for (let i = 0; i < 12; i++) await frame();
+    const targetRect = element
+      .querySelector('[data-message-id="row-1090"]')
+      ?.getBoundingClientRect();
+    const bounds = element.getBoundingClientRect();
+    const targetCenterError = targetRect
+      ? Math.abs(targetRect.top + targetRect.height / 2 - (bounds.top + bounds.height / 2))
+      : Infinity;
+
+    // 再次进入惯性后立刻点击回到底部，确认稳定落底不回弹
+    touch('touchstart');
+    touch('touchmove');
+    element.scrollTop = Math.max(0, element.scrollTop - 320);
+    await frame();
+    touch('touchend');
+    window.timelineTest.bottom();
+    for (let i = 0; i < 12; i++) await frame();
+    const distanceFromBottom = element.scrollHeight - element.clientHeight - element.scrollTop;
+    return { targetCenterError, distanceFromBottom };
+  });
+  assert.ok(
+    inertiaJump.targetCenterError <= 24,
+    `惯性中定位到消息偏离视口中心：${JSON.stringify(inertiaJump)}`,
+  );
+  assert.ok(
+    inertiaJump.distanceFromBottom <= 2,
+    `惯性中定位到底部未落底：${JSON.stringify(inertiaJump)}`,
+  );
 }
 
 async function checkGapRecovery(page) {

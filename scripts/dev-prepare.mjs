@@ -3,7 +3,20 @@ import { createReadStream } from 'node:fs';
 import { access, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
+import { durationTone, formatDuration } from '../packages/service/src/common/console_header.mjs';
 import { pnpmCommand, runCommand, startupLog } from './dev-process.mjs';
+
+function joinLabel(prefix, label, suffix = '') {
+  const left = prefix && /[A-Za-z0-9]$/.test(prefix) !== /^[A-Za-z0-9]/.test(label) ? ' ' : '';
+  const right = suffix && /[A-Za-z0-9]$/.test(label) !== /^[A-Za-z0-9]/.test(suffix) ? ' ' : '';
+  return `${prefix}${left}${label}${right}${suffix}`;
+}
+
+function scheduleSlowNotice(fn, delayMs = 3_000) {
+  const timer = setTimeout(fn, delayMs);
+  timer.unref?.();
+  return () => clearTimeout(timer);
+}
 
 export const exists = async (path) => {
   try {
@@ -247,16 +260,25 @@ export async function prepareDependencies(
     log('项目依赖已就绪', 'debug', 'dependencies');
     return;
   }
-  log('正在补齐项目依赖（遵循锁文件，优先使用缓存）', 'info', 'dependencies');
   const [command, args] = pnpmCommand(
     ['install', '--frozen-lockfile', '--prefer-offline', '--prod=false'],
     env,
   );
-  await run(command, args, { cwd: root, env, log, scope: 'dependencies' });
+  const started = performance.now();
+  const cancelNotice = scheduleSlowNotice(() => log('正在补齐项目依赖', 'info', 'dependencies'));
+  try {
+    await run(command, args, { cwd: root, env, log, scope: 'dependencies' });
+  } finally {
+    cancelNotice();
+  }
   const installed = await dependencyState(root, env);
   if (!installed.complete || installed.fingerprint !== state.fingerprint)
     throw new Error('依赖安装后仍不完整，或安装期间清单发生变化，请重试');
   await writeJson(marker, installed);
+  const elapsed = performance.now() - started;
+  log('项目依赖已就绪', 'info', 'dependencies', {
+    fields: [['耗时', formatDuration(elapsed), durationTone(elapsed)]],
+  });
 }
 
 export function electronPackage(root) {
@@ -299,38 +321,43 @@ async function prepareEsbuildArtifact(
         previous.fingerprint === (await fingerprint(previous.inputs)) &&
         previous.sha256 === (await hashFile(artifact))
       ) {
-        log(`${spec.label}已就绪`, 'debug', 'build');
+        log(joinLabel('', spec.label, '已就绪'), 'debug', 'build');
         return;
       }
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }
   }
-  log(`正在构建${spec.label}`, 'info', 'build');
-  const started = performance.now();
   await mkdir(dirname(metaPath), { recursive: true });
   // 元数据路径经环境变量传递：走脚本参数会被 cmd.exe 再解析一次，路径带空格时
   // 会被拆成多个参数（Windows CI 上 `--metafile=<带空格路径>` 就是这样断的）。
   const [command, args] = pnpmCommand(['run', spec.script], env);
-  await run(command, args, {
-    cwd: root,
-    env: { ...env, [spec.metaEnv]: metaPath },
-    log,
-    scope: 'build',
-  });
+  const started = performance.now();
+  const cancelNotice = scheduleSlowNotice(() =>
+    log(joinLabel('正在构建', spec.label), 'info', 'build'),
+  );
+  try {
+    await run(command, args, {
+      cwd: root,
+      env: { ...env, [spec.metaEnv]: metaPath },
+      log,
+      scope: 'build',
+    });
+  } finally {
+    cancelNotice();
+  }
   const meta = await readJson(metaPath);
   if (!meta?.inputs || !Object.keys(meta.inputs).length || !(await exists(artifact)))
-    throw new Error(`${spec.label}构建产物或输入清单缺失`);
+    throw new Error(`${joinLabel('', spec.label, '构建产物或输入清单缺失')}`);
   await writeJson(markerPath, {
     inputs: meta.inputs,
     fingerprint: await fingerprint(meta.inputs),
     sha256: await hashFile(artifact),
   });
-  log(
-    `${spec.label}构建完成（耗时 ${((performance.now() - started) / 1000).toFixed(1)}s）`,
-    'info',
-    'build',
-  );
+  const elapsed = performance.now() - started;
+  log(joinLabel('', spec.label, '构建完成'), 'info', 'build', {
+    fields: [['耗时', formatDuration(elapsed), durationTone(elapsed)]],
+  });
 }
 
 export async function prepareBot(root, options = {}) {
@@ -502,7 +529,8 @@ export async function prepareNetwork(
     log('网络辅助程序已就绪', 'debug', 'network');
     return helper;
   }
-  log('正在准备网络辅助程序（需要 Go 工具链）', 'info', 'network');
+  const started = performance.now();
+  log('正在构建网络辅助程序', 'info', 'network');
   const { remoteNetworkBuild } = await import('./prepare-remote-network.mjs');
   await run('go', ['version'], { cwd: directory, env, capture: true });
   // 复用已有平台映射和构建参数，只把执行与日志交给启动器。
@@ -516,6 +544,9 @@ export async function prepareNetwork(
   await run('go', plan.args, { ...plan.options, log, scope: 'network' });
   if (!(await stat(helper)).isFile()) throw new Error('网络辅助程序未生成');
   await writeJson(markerPath, { fingerprint, sha256: await hashFile(helper) });
-  log('网络辅助程序已就绪', 'info', 'network');
+  const elapsed = performance.now() - started;
+  log('网络辅助程序构建完成', 'info', 'network', {
+    fields: [['耗时', formatDuration(elapsed), durationTone(elapsed)]],
+  });
   return helper;
 }

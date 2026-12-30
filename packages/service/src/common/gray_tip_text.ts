@@ -1,9 +1,22 @@
-import { TipGroupElementType } from '@weq/codec';
+import {
+  isPokeRecallCompatTip,
+  isRecalledPokeTip,
+  POKE_RECALL_FALLBACK_TEXT,
+  TipGroupElementType,
+  type PokeRecallInspectInput,
+} from '@weq/codec';
 
 interface GrayTipTextInput {
   grayTipPlainText?: unknown;
   grayTipXmlContent?: unknown;
   tipJson?: unknown;
+  detailedId?: unknown;
+  detailId?: unknown;
+  actionUniqueId?: unknown;
+  tipType?: unknown;
+  grayTipFlag48272?: unknown;
+  recalledPoke?: unknown;
+  recalledPokeHasOriginal?: unknown;
 }
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -70,6 +83,17 @@ export function grayTipJsonToText(json: unknown): string {
 
 /** subType=17 还承载群精华等系统提示；只提取可显示正文，不输出跳转或媒体地址。 */
 export function grayTipText(data: GrayTipTextInput): string {
+  const inspect = data as PokeRecallInspectInput;
+  if (isRecalledPokeTip(inspect)) {
+    if (isPokeRecallCompatTip(inspect) || data.recalledPokeHasOriginal === false) {
+      return POKE_RECALL_FALLBACK_TEXT;
+    }
+    const base =
+      text(data.grayTipPlainText).trim() ||
+      grayTipXmlToText(data.grayTipXmlContent) ||
+      grayTipJsonToText(data.tipJson);
+    return base ? `${base}（已撤回）` : POKE_RECALL_FALLBACK_TEXT;
+  }
   return (
     text(data.grayTipPlainText).trim() ||
     grayTipXmlToText(data.grayTipXmlContent) ||

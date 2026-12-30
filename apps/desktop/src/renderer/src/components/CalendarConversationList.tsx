@@ -39,7 +39,7 @@ export const CalendarConversationList = memo(function CalendarConversationList({
     count: rows.length,
     getScrollElement: () => viewport.current,
     estimateSize: () => 66,
-    overscan: 5,
+    overscan: 16,
     getItemKey: (index) => calendarTargetKey(rows[index]!.target),
   });
   const maybeLoad = useCallback(() => {

@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { OverlayLayer } from '../../src/renderer/src/components/OverlayLayer';
 import { createRoot } from 'react-dom/client';
 import { ProfileChatShortcutContext } from '../../src/renderer/src/lib/chatNavigation';
+import { trackProfileTouch } from '../../src/renderer/src/lib/profileClick';
 import { TitleBar } from '../../src/renderer/src/im-template/template/TitleBar';
 import { MobileWebNavigation } from '../../src/renderer/src/components/MobileWebNavigation';
 import { QzonePersonIdentity } from '../../src/renderer/src/components/QzoneProfileAvatar';
@@ -24,7 +25,7 @@ const mobile = params.has('mobile');
 document.documentElement.dataset.weqLayout = mobile ? 'single' : 'split';
 const user = {
   id: 'self:10001',
-  uid: 'u_self',
+  uid: params.get('status') === 'none' ? undefined : 'u_self',
   username: '合成账号',
   displayName: params.has('long-name') ? '用于验证竖屏顶栏省略的很长合成昵称' : '合成账号',
   identityLabel: 'UIN',
@@ -107,6 +108,7 @@ const workspace = (showProfile: React.ContextType<typeof QzoneProfileContext>) =
 
 function Fixture() {
   const [cover, setCover] = useState<{ x: number; y: number } | null>(null);
+  useLayoutEffect(() => trackProfileTouch(document), []);
   const closeCover = () => setCover(null);
   const showProfile = (uin: string, _name?: string, anchor?: { x: number; y: number }) => {
     open('profile', uin);
@@ -119,11 +121,11 @@ function Fixture() {
           ? (target) => {
               if (target.kind !== 'direct') return;
               return {
-                landscape: () => {
+                openChat: () => {
                   closeCover();
                   open('chat', target.user.identityValue);
                 },
-                portrait:
+                poke:
                   target.user.id === user.id
                     ? undefined
                     : () => open('poke', target.user.identityValue),

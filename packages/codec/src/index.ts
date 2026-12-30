@@ -11,10 +11,20 @@ export * from './element';
 export * from './domain';
 export {
   POKE_DETAILED_ID,
+  POKE_RECALL_EXTRA_BUSI_ID,
+  POKE_RECALL_WINDOW_MS,
+  POKE_RECALL_COMPAT_TEXT,
+  POKE_RECALL_COMPAT_TOOLTIP,
+  POKE_RECALL_FALLBACK_TEXT,
+  extractRecallablePokeTarget,
+  isPokeRecallCompatTip,
+  isRecalledPokeTip,
   parsePokeDirection,
   parsePokeParties,
   type PokeParties,
   type PokePartiesInput,
+  type PokeRecallInspectInput,
+  type RecallablePokeTarget,
 } from './domain/msg/poke_event';
 export {
   ANTI_RECALL_INTERCEPT_TIP_TEXTS,
@@ -23,8 +33,16 @@ export {
   type AntiRecallInterceptTipPayload,
 } from './domain/msg/anti_recall_tip';
 export {
+  FRIEND_ACCEPT_GREETING_TEXT,
+  LIVE_CLIENT_CLUSTER_RULES,
+  SYSTEM_DEVICE_FROM_APP_IDS,
+  isNonClientDeviceFromAppId,
+  systemDeviceFromAppIdKind,
   messageBotType,
+  type LiveClientClusterRule,
   type MessageBotType,
+  type PrivateTextContext,
+  type SystemDeviceFromAppIdKind,
   analyzeOfflineClientCluster,
   analyzeOfflineClientClusterFromBlob,
   inferLiveClientClusterFromElems,

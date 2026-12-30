@@ -188,10 +188,31 @@
   color: var(--destructive);
 }
 
+.weq-qzn-space-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .weq-qzn-scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
+}
+:where(html[data-weq-layout='single']) .weq-qzn-scroll.is-mobile-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: var(--weq-bg-surface);
+}
+:where(html[data-weq-layout='single']) .weq-qzn-scroll.is-layered-content {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 /* 虚拟动态自行保留阅读位置。只排除动态行时，浏览器会改锚列表下方的分页提示，
    追加下一页就把视口推到新页末尾。 */

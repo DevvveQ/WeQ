@@ -108,7 +108,7 @@ try {
       }
   for (const width of [320, 390, 760]) {
     await page.setViewportSize({ width, height: 850 });
-    for (const status of ['none', 'online', 'custom']) {
+    for (const status of ['none', 'pending', 'online', 'custom']) {
       await page.goto(
         `http://127.0.0.1:${server.httpServer.address().port}/test/browser/identity-links.html?action=profile&mobile&status=${status}${status === 'custom' ? '&long-name' : ''}`,
       );
@@ -124,14 +124,22 @@ try {
           );
           const metrics = await page.locator('.weq-mobile-self-identity').evaluate((identity) => {
             const avatar = identity.querySelector('.avatar').getBoundingClientRect();
-            const name = identity.querySelector('strong').getBoundingClientRect();
+            const nameNode = identity.querySelector('strong');
+            const name = nameNode.getBoundingClientRect();
+            const nameStyle = getComputedStyle(nameNode);
             const statusNode = identity.querySelector('.weq-mobile-online-status');
             const status = statusNode?.getBoundingClientRect();
-            const bottom = status?.bottom ?? name.bottom;
+            const slotNode = identity.querySelector('.weq-mobile-identity[data-status-slot]');
+            const slot = slotNode?.getBoundingClientRect();
+            const bottom = status?.bottom ?? slot?.bottom ?? name.bottom;
             return {
               centerOffset: Math.abs(avatar.y + avatar.height / 2 - (name.y + bottom) / 2),
               avatarRight: avatar.right,
               nameLeft: name.left,
+              statusLeft: status?.left ?? null,
+              leftOffset: status ? Math.abs(name.left - status.left) : 0,
+              nameWeight: nameStyle.fontWeight,
+              nameLineHeight: nameStyle.lineHeight,
               overlap: avatar.right > name.left || (status && name.bottom > status.top),
               overflow: document.documentElement.scrollWidth > innerWidth,
               statusPresent: Boolean(status),
@@ -144,10 +152,13 @@ try {
           });
           const context = JSON.stringify({ width, status, preset, theme, metrics });
           assert.ok(metrics.centerOffset <= 0.5, `头像未与右侧整体居中：${context}`);
+          assert.ok(metrics.leftOffset <= 0.5, `昵称与在线状态未左对齐：${context}`);
+          assert.equal(metrics.nameWeight, '600', `顶栏昵称字重应为 600：${context}`);
+          assert.equal(metrics.nameLineHeight, '22px', `顶栏昵称行高应为 22px：${context}`);
           assert.ok(!metrics.overlap && !metrics.overflow, context);
-          assert.equal(metrics.statusPresent, status !== 'none', context);
+          assert.equal(metrics.statusPresent, status === 'online' || status === 'custom', context);
           assert.ok(metrics.statusIndependent, `状态被名片入口覆盖：${context}`);
-          if (width === 390 && preset === 'classic')
+          if (width === 390 && preset === 'classic' && status !== 'pending')
             await page.locator('.weq-mobile-header').screenshot({
               path: resolve(output, `mobile-identity-${status}-${theme}.png`),
             });
@@ -166,9 +177,9 @@ try {
   );
   cases++;
 
-  for (const [width, height, action] of [
-    [1180, 850, 'chat'],
-    [390, 850, 'poke'],
+  for (const [width, height] of [
+    [1180, 850],
+    [390, 850],
   ]) {
     await page.setViewportSize({ width, height });
     await page.goto(shortcutUrl);
@@ -190,12 +201,9 @@ try {
     await page.mouse.click(point.x, point.y);
     assert.equal(
       await page.locator('html').getAttribute('data-identity-activations'),
-      `|profile:10002|${action}:10002`,
+      '|profile:10002|chat:10002',
     );
-    assert.equal(
-      await page.getByRole('button', { name: '名片按钮' }).count(),
-      action === 'poke' ? 1 : 0,
-    );
+    assert.equal(await page.getByRole('button', { name: '名片按钮' }).count(), 0);
     cases++;
   }
 
@@ -223,21 +231,32 @@ try {
   );
   await touch.goto(`${shortcutUrl}&mobile`);
   await touch.getByRole('button', { name: '查看 合成作者 的资料' }).tap();
-  assert.equal(
-    await touch.locator('html').getAttribute('data-identity-activations'),
-    '|profile:10002',
+  await touch.waitForFunction(
+    () => document.documentElement.dataset.identityActivations === '|profile:10002',
   );
   await touch.setViewportSize({ width: 850, height: 620 });
   await touch.goto(`${shortcutUrl}&mobile`);
   const self = touch.getByRole('button', { name: '查看我的名片' }).locator('.avatar');
   await self.tap();
+  assert.equal(
+    await touch.locator('html').getAttribute('data-identity-activations'),
+    '|profile:10001',
+  );
   await self.tap();
   assert.equal(
     await touch.locator('html').getAttribute('data-identity-activations'),
-    '|profile:10001|chat:10001',
+    '|profile:10001|profile:10001',
+  );
+  await touch.goto(`${shortcutUrl}&mobile`);
+  const touchAuthor = touch.getByRole('button', { name: '查看 合成作者 的资料' });
+  await touchAuthor.tap();
+  await touchAuthor.tap();
+  assert.equal(
+    await touch.locator('html').getAttribute('data-identity-activations'),
+    '|poke:10002',
   );
   await touch.close();
-  cases += 2;
+  cases += 3;
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ cases, errors }));
 } finally {

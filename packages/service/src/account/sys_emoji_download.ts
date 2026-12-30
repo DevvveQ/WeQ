@@ -1,4 +1,5 @@
 import { networkFetch } from '@weq/network';
+import { getDefaultClientIdentity } from '@weqbot/protocol';
 /**
  * SysEmojiDownloadService —— QQ 资源目录缺失时，自己下内置表情。
  *
@@ -22,7 +23,7 @@ import { networkFetch } from '@weq/network';
  * URL 里的时间戳每个表情不同（多数 1712825561，但 148/55 是 1719222678，443 更
  * 走 `test/sysemoji/v2/` 另一条路径），**必须从库里读，不能拼**。
  *
- * 库读不到时退到 `sys_emoji_fallback.ts` 的硬编码表。这不是可选的锦上添花：实测
+ * 库读不到时退到 `sys_emoji_fallback.ts` 的硬编码表。这条回退必需：实测
  * 存在 `base_sys_emoji_table` **表在但 0 行**的环境（QQ 从没在该机器上同步过内置
  * 表情），此时 QQ 的资源目录同样是空的 —— 两头皆空，没有兜底就一个表情都渲染不出。
  */
@@ -33,7 +34,7 @@ import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, normalize, sep } from 'node:path';
 import type { Platform } from '@weq/platform';
 import { BaseSysEmojiDb } from '@weq/db';
-import { readZipEntries } from '../common/zip';
+import { readZipEntriesAsync } from '../common/zip';
 import { scopedNetworkAllowed } from '../common/network_scope';
 import { resolveUnicodeFaceGlyph } from '../common/unicodeFaceMap';
 import type { EmojiService } from './emoji';
@@ -313,7 +314,7 @@ export class SysEmojiDownloadService {
 
     try {
       const zip = await downloadBuffer(url);
-      const entries = readZipEntries(zip);
+      const entries = await readZipEntriesAsync(zip);
       if (entries.length === 0) return 'failed';
 
       // 先解到 `<id>.part`，成品目录整体改名换上——半个目录会让协议层拿到
@@ -397,7 +398,9 @@ function stripLeadingSegment(name: string, id: string): string | null {
 
 /** 下载整个响应体，拒绝超大响应。 */
 async function downloadBuffer(url: string): Promise<Buffer> {
-  const res = await networkFetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+  const res = await networkFetch(url, {
+    headers: { 'User-Agent': getDefaultClientIdentity().userAgent },
+  });
   if (!res.ok) throw new Error(`download failed: ${res.status}`);
   const declared = Number(res.headers.get('content-length') ?? 0);
   if (declared > MAX_ZIP_BYTES) throw new Error('resource too large');

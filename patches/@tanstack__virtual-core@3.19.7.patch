@@ -1,8 +1,37 @@
 diff --git a/dist/cjs/index.cjs b/dist/cjs/index.cjs
-index 4c580b201848e5cc7d1aa07600b71879137ece0e..75cfd0d7d1aac2973dfa114ac743cb93701057ae 100644
+index 4c580b201848e5cc7d1aa07600b71879137ece0e..6214236d4b6dad7f85f0780d05c0c17d9725ff95 100644
 --- a/dist/cjs/index.cjs
 +++ b/dist/cjs/index.cjs
-@@ -266,19 +266,7 @@ class Virtualizer {
+@@ -221,8 +221,11 @@ class Virtualizer {
+       // last event means it has not ended: wait again. Not while our own
+       // write has yet to report: that moved it.
+       tailStillMoving: () => {
++        if (this._momentumStop !== null) {
++          return true;
++        }
+         const state = this.scrollState;
+-        if ((state == null ? void 0 : state.phase) !== "queued" || this.pendingWrite !== null) {
++        if (((state == null ? void 0 : state.phase) !== "queued" && this._holdOffset === 0) || this.pendingWrite !== null) {
+           return false;
+         }
+         const now = this._readElementOffset();
+@@ -230,7 +233,14 @@ class Virtualizer {
+           return false;
+         }
+         this._lastElementOffset = now;
+-        state.samples = [...state.samples ?? [], { t: this.now(), offset: now }];
++        if (this._holdOffset !== 0) {
++          this.scrollOffset = this._toLayoutOffset(now);
++          const elementMax = this._elementMaxScrollOffset();
++          this._reportedOverscroll = now < 0 || elementMax !== null && now > elementMax + 1;
++        }
++        if ((state == null ? void 0 : state.phase) === "queued") {
++          state.samples = [...state.samples ?? [], { t: this.now(), offset: now }];
++        }
+         return true;
+       },
+       onTailClosed: () => {
+@@ -266,19 +276,7 @@ class Virtualizer {
          const frames = _frames = createFrameQueue(targetWindow);
          return _ro = new targetWindow.ResizeObserver((entries) => {
            const run = () => {
@@ -23,7 +52,7 @@ index 4c580b201848e5cc7d1aa07600b71879137ece0e..75cfd0d7d1aac2973dfa114ac743cb93
            };
            this.options.useAnimationFrameWithResizeObserver ? frames.schedule(run) : run();
          });
-@@ -990,6 +978,30 @@ class Virtualizer {
+@@ -990,6 +988,30 @@ class Virtualizer {
          this.resizeItem(index, this.options.measureElement(node, void 0, this));
        }
      };
@@ -54,8 +83,63 @@ index 4c580b201848e5cc7d1aa07600b71879137ece0e..75cfd0d7d1aac2973dfa114ac743cb93
      this.resizeItem = (index, size) => {
        var _a, _b, _c;
        if (!this.isIndexInRange(index)) return;
+@@ -1287,6 +1309,11 @@ class Virtualizer {
+       }
+       this.scrollState = null;
+     };
++    this.getHoldOffset = () => this._holdOffset;
++    this.getScrollPhase = () => {
++      var _a;
++      return ((_a = this.scrollState) == null ? void 0 : _a.phase) ?? null;
++    };
+     this.getTotalSize = () => Math.max(this._getLayoutTotalSize() - this._holdOffset, 0);
+     this._getLayoutTotalSize = () => {
+       var _a, _b;
+@@ -1491,15 +1518,18 @@ class Virtualizer {
+     this._clampedAdjustment = null;
+     const tail = this._iosGesture.tail();
+     if (kind === "absolute" && tail !== null) {
+-      if (tail === "fling" && iosGesture.iosMomentumOverridesWrites()) {
++      if (tail === "fling") {
+         this._stopMomentum(() => {
+           const state = this.scrollState;
+-          if ((state == null ? void 0 : state.phase) !== "queued" || // A finger came down: it owns the scroll until it lifts.
+-          this._iosGesture.tail() !== "fling" || // In a bounce WebKit can drop the write (#1287): the tail
+-          // decides, as without the stop. (Not `flingCaught`: our stop
+-          // also ends the fling at speed, so a slow frame would read as
+-          // a catch and the tail would drop the command.)
+-          this._reportedOverscroll) {
++          if ((state == null ? void 0 : state.phase) !== "queued" || this._iosGesture.tail() !== "fling") {
++            return;
++          }
++          const currentOffset = this._readElementOffset();
++          const currentMax = this._elementMaxScrollOffset();
++          if (currentOffset !== null && currentOffset >= 0 && (currentMax === null || currentOffset <= currentMax + 1)) {
++            this._reportedOverscroll = false;
++          }
++          if (this._reportedOverscroll) {
+             return;
+           }
+           this._iosGesture.end();
+@@ -1519,6 +1549,16 @@ class Virtualizer {
+         return;
+       }
+       this._iosGesture.end();
++      if (this._holdOffset !== 0 && this._canWriteScroll()) {
++        this._holdOffset = 0;
++        if (this.scrollOffset !== null && this.scrollOffset < 0) {
++          this.scrollOffset = 0;
++        }
++        this.notify(true);
++        if (target.toEnd) {
++          offset = Math.max(offset, this.getMaxScrollOffset(), 0);
++        }
++      }
+     }
+     this.scrollState = {
+       ...target,
 diff --git a/dist/cjs/index.d.cts b/dist/cjs/index.d.cts
-index a997104ee5f27b4d15b5d4ae1ae4ba1f92bed879..a64441dcb9afa4b34067ddd2242e08eecbb4ff7f 100644
+index a997104ee5f27b4d15b5d4ae1ae4ba1f92bed879..e046309770ff203e66af411039202dd8ec782e04 100644
 --- a/dist/cjs/index.d.cts
 +++ b/dist/cjs/index.d.cts
 @@ -183,6 +183,8 @@ export declare class Virtualizer<TScrollElement extends Element | Window, TItemE
@@ -67,8 +151,17 @@ index a997104ee5f27b4d15b5d4ae1ae4ba1f92bed879..a64441dcb9afa4b34067ddd2242e08ee
      resizeItem: (index: number, size: number) => void;
      getVirtualItems: {
          (): VirtualItem[];
+@@ -207,6 +209,8 @@ export declare class Virtualizer<TScrollElement extends Element | Window, TItemE
+     scrollToEnd: ({ behavior }?: ScrollToEndOptions) => void;
+     private _startScroll;
+     cancelScroll: () => void;
++    getHoldOffset: () => number;
++    getScrollPhase: () => "queued" | "smooth" | "smoothLanded" | "smoothFinishing" | "instant" | null;
+     getTotalSize: () => number;
+     private _getLayoutTotalSize;
+     /**
 diff --git a/dist/esm/index.d.ts b/dist/esm/index.d.ts
-index d838733d11c3c649212c5174ec22ae9b0ab4935c..f4550a4166116c79f0cea07c596d7558c41eada6 100644
+index d838733d11c3c649212c5174ec22ae9b0ab4935c..fd6e4ac288e8353df2753ba234e5fb215f88d21d 100644
 --- a/dist/esm/index.d.ts
 +++ b/dist/esm/index.d.ts
 @@ -183,6 +183,8 @@ export declare class Virtualizer<TScrollElement extends Element | Window, TItemE
@@ -80,11 +173,49 @@ index d838733d11c3c649212c5174ec22ae9b0ab4935c..f4550a4166116c79f0cea07c596d7558
      resizeItem: (index: number, size: number) => void;
      getVirtualItems: {
          (): VirtualItem[];
+@@ -207,6 +209,8 @@ export declare class Virtualizer<TScrollElement extends Element | Window, TItemE
+     scrollToEnd: ({ behavior }?: ScrollToEndOptions) => void;
+     private _startScroll;
+     cancelScroll: () => void;
++    getHoldOffset: () => number;
++    getScrollPhase: () => "queued" | "smooth" | "smoothLanded" | "smoothFinishing" | "instant" | null;
+     getTotalSize: () => number;
+     private _getLayoutTotalSize;
+     /**
 diff --git a/dist/esm/index.js b/dist/esm/index.js
-index b3ca8c79391c44d07e8bd47c11e776b68516d849..29a0b56180590da304f0a3ec892f4986cc4eba97 100644
+index b3ca8c79391c44d07e8bd47c11e776b68516d849..46cd5a299305bcb66fc4385da79853b610655839 100644
 --- a/dist/esm/index.js
 +++ b/dist/esm/index.js
-@@ -265,19 +265,7 @@ class Virtualizer {
+@@ -220,8 +220,11 @@ class Virtualizer {
+       // last event means it has not ended: wait again. Not while our own
+       // write has yet to report: that moved it.
+       tailStillMoving: () => {
++        if (this._momentumStop !== null) {
++          return true;
++        }
+         const state = this.scrollState;
+-        if ((state == null ? void 0 : state.phase) !== "queued" || this.pendingWrite !== null) {
++        if (((state == null ? void 0 : state.phase) !== "queued" && this._holdOffset === 0) || this.pendingWrite !== null) {
+           return false;
+         }
+         const now = this._readElementOffset();
+@@ -229,7 +232,14 @@ class Virtualizer {
+           return false;
+         }
+         this._lastElementOffset = now;
+-        state.samples = [...state.samples ?? [], { t: this.now(), offset: now }];
++        if (this._holdOffset !== 0) {
++          this.scrollOffset = this._toLayoutOffset(now);
++          const elementMax = this._elementMaxScrollOffset();
++          this._reportedOverscroll = now < 0 || elementMax !== null && now > elementMax + 1;
++        }
++        if ((state == null ? void 0 : state.phase) === "queued") {
++          state.samples = [...state.samples ?? [], { t: this.now(), offset: now }];
++        }
+         return true;
+       },
+       onTailClosed: () => {
+@@ -265,19 +275,7 @@ class Virtualizer {
          const frames = _frames = createFrameQueue(targetWindow);
          return _ro = new targetWindow.ResizeObserver((entries) => {
            const run = () => {
@@ -105,7 +236,7 @@ index b3ca8c79391c44d07e8bd47c11e776b68516d849..29a0b56180590da304f0a3ec892f4986
            };
            this.options.useAnimationFrameWithResizeObserver ? frames.schedule(run) : run();
          });
-@@ -989,6 +977,30 @@ class Virtualizer {
+@@ -989,6 +987,30 @@ class Virtualizer {
          this.resizeItem(index, this.options.measureElement(node, void 0, this));
        }
      };
@@ -136,11 +267,101 @@ index b3ca8c79391c44d07e8bd47c11e776b68516d849..29a0b56180590da304f0a3ec892f4986
      this.resizeItem = (index, size) => {
        var _a, _b, _c;
        if (!this.isIndexInRange(index)) return;
+@@ -1286,6 +1308,11 @@ class Virtualizer {
+       }
+       this.scrollState = null;
+     };
++    this.getHoldOffset = () => this._holdOffset;
++    this.getScrollPhase = () => {
++      var _a;
++      return ((_a = this.scrollState) == null ? void 0 : _a.phase) ?? null;
++    };
+     this.getTotalSize = () => Math.max(this._getLayoutTotalSize() - this._holdOffset, 0);
+     this._getLayoutTotalSize = () => {
+       var _a, _b;
+@@ -1490,15 +1517,18 @@ class Virtualizer {
+     this._clampedAdjustment = null;
+     const tail = this._iosGesture.tail();
+     if (kind === "absolute" && tail !== null) {
+-      if (tail === "fling" && iosMomentumOverridesWrites()) {
++      if (tail === "fling") {
+         this._stopMomentum(() => {
+           const state = this.scrollState;
+-          if ((state == null ? void 0 : state.phase) !== "queued" || // A finger came down: it owns the scroll until it lifts.
+-          this._iosGesture.tail() !== "fling" || // In a bounce WebKit can drop the write (#1287): the tail
+-          // decides, as without the stop. (Not `flingCaught`: our stop
+-          // also ends the fling at speed, so a slow frame would read as
+-          // a catch and the tail would drop the command.)
+-          this._reportedOverscroll) {
++          if ((state == null ? void 0 : state.phase) !== "queued" || this._iosGesture.tail() !== "fling") {
++            return;
++          }
++          const currentOffset = this._readElementOffset();
++          const currentMax = this._elementMaxScrollOffset();
++          if (currentOffset !== null && currentOffset >= 0 && (currentMax === null || currentOffset <= currentMax + 1)) {
++            this._reportedOverscroll = false;
++          }
++          if (this._reportedOverscroll) {
+             return;
+           }
+           this._iosGesture.end();
+@@ -1518,6 +1548,16 @@ class Virtualizer {
+         return;
+       }
+       this._iosGesture.end();
++      if (this._holdOffset !== 0 && this._canWriteScroll()) {
++        this._holdOffset = 0;
++        if (this.scrollOffset !== null && this.scrollOffset < 0) {
++          this.scrollOffset = 0;
++        }
++        this.notify(true);
++        if (target.toEnd) {
++          offset = Math.max(offset, this.getMaxScrollOffset(), 0);
++        }
++      }
+     }
+     this.scrollState = {
+       ...target,
 diff --git a/src/index.ts b/src/index.ts
-index d007c63da433675812bbb39f5900deeb0da6098d..665689ab7ee4500607f50718f882ff4782d2f2e9 100644
+index d007c63da433675812bbb39f5900deeb0da6098d..9f87a02416cd0379f739f1e25b25ded300bfc0c5 100644
 --- a/src/index.ts
 +++ b/src/index.ts
-@@ -661,19 +661,7 @@ export class Virtualizer<
+@@ -555,8 +555,14 @@ export class Virtualizer<
+     // last event means it has not ended: wait again. Not while our own
+     // write has yet to report: that moved it.
+     tailStillMoving: () => {
++      if (this._momentumStop !== null) {
++        return true
++      }
+       const state = this.scrollState
+-      if (state?.phase !== 'queued' || this.pendingWrite !== null) {
++      if (
++        (state?.phase !== 'queued' && this._holdOffset === 0) ||
++        this.pendingWrite !== null
++      ) {
+         return false
+       }
+       const now = this._readElementOffset()
+@@ -568,9 +574,17 @@ export class Virtualizer<
+         return false
+       }
+       this._lastElementOffset = now
++      if (this._holdOffset !== 0) {
++        this.scrollOffset = this._toLayoutOffset(now)
++        const elementMax = this._elementMaxScrollOffset()
++        this._reportedOverscroll =
++          now < 0 || (elementMax !== null && now > elementMax + 1)
++      }
+       // It moved with no event: a sample, so the speed `flingCaught` reads
+       // when it stops is not the one from before the silence.
+-      state.samples = [...(state.samples ?? []), { t: this.now(), offset: now }]
++      if (state?.phase === 'queued') {
++        state.samples = [...(state.samples ?? []), { t: this.now(), offset: now }]
++      }
+       return true
+     },
+     onTailClosed: () => {
+@@ -661,19 +675,7 @@ export class Virtualizer<
            // nodes whose entries are still queued here, leaving them
            // unmeasured. With lanes, a half-measured row lets one lane drift
            // away from the others (#1036).
@@ -161,7 +382,7 @@ index d007c63da433675812bbb39f5900deeb0da6098d..665689ab7ee4500607f50718f882ff47
          }
          this.options.useAnimationFrameWithResizeObserver
            ? frames.schedule(run)
-@@ -1973,6 +1961,32 @@ export class Virtualizer<
+@@ -1973,6 +1975,32 @@ export class Virtualizer<
      }
    }
  
@@ -194,3 +415,88 @@ index d007c63da433675812bbb39f5900deeb0da6098d..665689ab7ee4500607f50718f882ff47
    resizeItem = (index: number, size: number) => {
      if (!this.isIndexInRange(index)) return
  
+@@ -2443,31 +2471,31 @@ export class Virtualizer<
+ 
+     const tail = this._iosGesture.tail()
+     if (kind === 'absolute' && tail !== null) {
+-      if (tail === 'fling' && iosMomentumOverridesWrites()) {
+-        // iOS 27: a write now shows for one frame and the fling carries on
+-        // along its own path, so the command would be lost (#1307, step 3).
+-        // Stop the fling and write two frames later. Otherwise (no style to
+-        // change, a finger down, a bounce) the tail stays open and
+-        // the command is written when it closes, ~150ms after the last
+-        // fling frame. The user taking over before the write (a drag, a
+-        // second flick, a finger stopping the fling) cancels the command
+-        // (see the scroll handler and `onTailClosed`). A relative command
+-        // (`scrollBy`) is not postponed: its target is taken from the
+-        // position at the call, which the fling leaves behind either way.
++      if (tail === 'fling') {
++        // Stop an active iOS fling (and rubber-band bounce) before flushing
++        // held corrections and writing the command so momentum cannot override
++        // the write or cause a two-step jump on any iOS WebKit release.
+         this._stopMomentum(() => {
+           const state = this.scrollState
+           if (
+             state?.phase !== 'queued' ||
+             // A finger came down: it owns the scroll until it lifts.
+-            this._iosGesture.tail() !== 'fling' ||
+-            // In a bounce WebKit can drop the write (#1287): the tail
+-            // decides, as without the stop. (Not `flingCaught`: our stop
+-            // also ends the fling at speed, so a slow frame would read as
+-            // a catch and the tail would drop the command.)
+-            this._reportedOverscroll
++            this._iosGesture.tail() !== 'fling'
+           ) {
+             return
+           }
++          const currentOffset = this._readElementOffset()
++          const currentMax = this._elementMaxScrollOffset()
++          if (
++            currentOffset !== null &&
++            currentOffset >= 0 &&
++            (currentMax === null || currentOffset <= currentMax + 1)
++          ) {
++            this._reportedOverscroll = false
++          }
++          if (this._reportedOverscroll) {
++            return
++          }
+           this._iosGesture.end()
+           this._flushHoldIfReady(true)
+           this._writeAwaitingCommand()
+@@ -2484,12 +2512,19 @@ export class Virtualizer<
+         this.scheduleScrollReconcile()
+         return
+       }
+-      // The command takes over the scroll, so close the tail: the landing's
+-      // corrections then apply before paint, even for a command issued from
+-      // a tap handler inside the tail (#1250). On iOS 26 and earlier the
+-      // write stops the momentum. With a finger down the user owns the
+-      // scroll: leave it.
++      // The command takes over the scroll, so close the tail and flush any
++      // held correction into layout coordinates before writing the command.
+       this._iosGesture.end()
++      if (this._holdOffset !== 0 && this._canWriteScroll()) {
++        this._holdOffset = 0
++        if (this.scrollOffset !== null && this.scrollOffset < 0) {
++          this.scrollOffset = 0
++        }
++        this.notify(true)
++        if (target.toEnd) {
++          offset = Math.max(offset, this.getMaxScrollOffset(), 0)
++        }
++      }
+     }
+     this.scrollState = {
+       ...target,
+@@ -2518,6 +2553,10 @@ export class Virtualizer<
+     this.scrollState = null
+   }
+ 
++  getHoldOffset = () => this._holdOffset
++
++  getScrollPhase = (): ScrollPhase | null => this.scrollState?.phase ?? null
++
+   // The size the consumer gives the container: the layout's total, short by
+   // a held correction so the rows exposed shifted by it still fill it (see
+   // `_holdOffset`).

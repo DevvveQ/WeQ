@@ -393,7 +393,12 @@ export function DebugPacketSender({
             <span className="weq-dp-mono">{result.wireCommand}</span>
             <span className="weq-dp-badge is-neutral">
               {result.sign.needSign ? `签名 mode ${result.sign.mode}` : '不签名'}，
+              {result.sign.policySource === 'scan' ? '动态扫描表' : '内置表'}
+              {result.sign.matched === false ? '（未命中）' : ''}，
               {RULE_SOURCE_LABELS[result.sign.ruleSource]}
+              {typeof result.sign.mode2Count === 'number'
+                ? `（mode2 ${result.sign.mode2Count} / mode3 ${result.sign.mode3Count ?? 0}）`
+                : ''}
               {result.sign.overridden ? '（覆写）' : ''}
             </span>
             <span className="weq-number weq-number-inherit">

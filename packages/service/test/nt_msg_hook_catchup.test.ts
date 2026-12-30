@@ -8,6 +8,7 @@ import type { DbWatchTask } from '../src/account/db_watch';
 const mounted: DbWatchTask[] = [];
 afterEach(() => {
   for (const hook of mounted.splice(0)) hook.dispose?.();
+  vi.useRealTimers();
 });
 
 const DB_CHANGE = {
@@ -276,6 +277,51 @@ describe('nt_msg watcher batch catch-up', () => {
     const count = calls.length;
     await new Promise((resolve) => setTimeout(resolve, 25));
     expect(calls).toHaveLength(count);
+  });
+
+  it('目录先于同序号的最后一条正文更新时，补齐迟到行且不重发', async () => {
+    vi.useFakeTimers();
+    const f = fixture('group', 1);
+    const cursor = { targetUid: '123456', chatType: 2, msgSeq: 1n, sendTime: 1n, msgId: 3n };
+    for (const id of [3n, 5n]) {
+      const current = { ...cursor, msgId: id };
+      f.listSeqWatermarks.mockResolvedValue([current]);
+      f.rows.push({ ...message(1), msgId: id - 1n });
+      const changed = f.hook.onDbFileChangeHook(DB_CHANGE);
+      await vi.advanceTimersByTimeAsync(1);
+      await changed;
+      f.rows.push({ ...message(1), msgId: id });
+      if (id === 5n) {
+        // 下一序号抢在补读之前抵达，先前迟到的同序号行仍需补齐。
+        f.rows.push({ ...message(2), msgId: 6n });
+        const next = { ...cursor, msgSeq: 2n, sendTime: 2n, msgId: 6n };
+        f.listSeqWatermarks.mockResolvedValue([next]);
+        void f.hook.onDbFileChangeHook(DB_CHANGE);
+      }
+      await vi.advanceTimersByTimeAsync(3500);
+    }
+    const ids = f.onNewMessages.mock.calls.flatMap(([event]) =>
+      event.group.map((m: GroupMsg) => m.msgId),
+    );
+    expect(ids).toEqual([1n, 2n, 3n, 4n, 5n, 6n]);
+  });
+
+  it('同序号缺失的 msgId 持续未落库时，达到重试上限后停止空轮询', async () => {
+    vi.useFakeTimers();
+    const f = fixture('group', 1);
+    f.rows.push({ ...message(1), msgId: 2n });
+    f.listSeqWatermarks.mockResolvedValue([
+      { targetUid: '123456', chatType: 2, msgSeq: 1n, sendTime: 1n, msgId: 999n },
+    ]);
+    const changed = f.hook.onDbFileChangeHook(DB_CHANGE);
+    await vi.advanceTimersByTimeAsync(1);
+    await changed;
+    // 推进超过全部退避总时长，确认达到上限后不再继续每 30 秒查询数据库。
+    await vi.advanceTimersByTimeAsync(180_000);
+    const settledCalls = f.listBySeqsInPartition.mock.calls.length;
+    expect(settledCalls).toBe(5);
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(f.listBySeqsInPartition).toHaveBeenCalledTimes(settledCalls);
   });
 
   it('同序号戳一戳推进 sendTime 或 msgId 时精准推送新行，不重复旧正文', async () => {

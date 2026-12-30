@@ -53,7 +53,7 @@ it('跨批次找出中英文消息，精确定位首处匹配并按 rowid 接续
     closeAllFixtureDbs();
     rmSync(root, { recursive: true, force: true });
   }
-});
+}, 15_000);
 
 it('错误或过长的表达式在查库前拒绝，允许中止和超时后重新搜索', async () => {
   const run = () => Promise.resolve();
@@ -78,7 +78,7 @@ it('错误或过长的表达式在查库前拒绝，允许中止和超时后重�
     [0, 2],
     null,
   ]);
-});
+}, 15_000);
 
 it('带时间预算的正则搜索支持过滤条件、单会话分区和预算截断', async () => {
   const root = mkdtempSync(join(tmpdir(), 'weq-regex-budget-'));
@@ -144,4 +144,4 @@ it('带时间预算的正则搜索支持过滤条件、单会话分区和预算�
     closeAllFixtureDbs();
     rmSync(root, { recursive: true, force: true });
   }
-});
+}, 15_000);

@@ -238,7 +238,8 @@ html[data-component-style='s4u'][data-theme] body {
 }
 
 /* 外框面板：暖纸底配 2px 硬接缝；侧栏和顶栏用深浅双色缝线。 */
-html[data-component-style='s4u'][data-theme] body
+html[data-component-style='s4u'][data-theme]
+  body
   :is(
     .app-title-bar,
     .sidebar-header,
@@ -743,7 +744,8 @@ html[data-component-style='s4u'][data-theme] body .sidebar-add {
 }
 
 /* 页签、分段与筛选项：暖纸选中块 + 2px 硬框。 */
-html[data-component-style='s4u'][data-theme] body
+html[data-component-style='s4u'][data-theme]
+  body
   :is(
     button[role='tab'],
     .emoji-tabs > button,
@@ -1099,7 +1101,8 @@ html[data-component-style='s4u'][data-theme] body .weq-int-suggest {
 }
 
 /* 按钮与菜单：2px 实线硬框，按下时保留像素式的内凹反馈。 */
-html[data-component-style='s4u'][data-theme] body
+html[data-component-style='s4u'][data-theme]
+  body
   :is(
     .weq-set-btn,
     .primary-button,
@@ -1318,7 +1321,8 @@ html[data-component-style='s4u'][data-theme] body .weq-settings-dialog .weq-set-
 }
 
 /* 组件风格/背景选项与卡片跟随当前主题；内部预览继续由各自 data-component-preview 决定。 */
-html[data-component-style='s4u'][data-theme] body
+html[data-component-style='s4u'][data-theme]
+  body
   .weq-settings-dialog
   :is(.weq-style-option, .weq-settings-theme-option) {
   border: 2px solid var(--weq-s4u-seam-soft);
@@ -1476,7 +1480,8 @@ html[data-component-style='s4u'][data-theme]
 }
 
 /* 普通表单控件沿用 form-controls 的几何，只补上 2px 暖墨边框和像素字体。 */
-html[data-component-style='s4u'][data-theme] body
+html[data-component-style='s4u'][data-theme]
+  body
   :is(
     .weq-input,
     .weq-set-input,
@@ -1545,7 +1550,8 @@ html[data-component-style='s4u'][data-theme] body .weq-settings-search:focus-wit
 }
 
 /* 设置按钮：普通按钮为暖纸硬框，主按钮保留用户主题色，危险操作沿用语义危险色。 */
-html[data-component-style='s4u'][data-theme] body
+html[data-component-style='s4u'][data-theme]
+  body
   .weq-set-btn:not(.weq-set-btn-primary, .weq-set-btn-danger, .weq-set-btn-del) {
   border: 2px solid var(--weq-s4u-seam-soft);
   border-radius: var(--weq-s4u-radius);

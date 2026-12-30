@@ -29,6 +29,7 @@ import {
   readJson,
   writeJson,
 } from './dev-prepare.mjs';
+import { durationTone, formatDuration } from '../packages/service/src/common/console_header.mjs';
 import { runCommand, startupLog } from './dev-process.mjs';
 import { prepareDress } from './dev-dress.mjs';
 import { markerPath } from './native-install.mjs';
@@ -260,6 +261,10 @@ export async function assertNativeUnused(root, options = {}) {
 function repoDaemonEntries(repoRoots) {
   return repoRoots.flatMap((dir) => [
     join(dir, 'resources/weqbot/weqbot-daemon.mjs'),
+    join(dir, 'resources/weqbot/weq-bot.exe'),
+    join(dir, 'resources/weqbot/weq-bot'),
+    join(dir, 'resources/resources/weqbot/weq-bot.exe'),
+    join(dir, 'resources/resources/weqbot/weq-bot'),
     join(dir, 'vendor/weqbot/packages/node/src/daemon-entry.ts'),
   ]);
 }
@@ -611,7 +616,7 @@ export async function prepareNative(
         });
         buildEnv.DRESS_KEY_SEED = dress.seed;
         const started = performance.now();
-        log(`正在构建本地 native（${commit.slice(0, 7)}；${devProfile}）`, 'info', 'native');
+        log(`正在构建本地 native（${commit.slice(0, 7)}，${devProfile}）`, 'info', 'native');
         await run(
           'cargo',
           [
@@ -698,11 +703,10 @@ export async function prepareNative(
           verify: (bundle, root, flags) => verify(bundle, root, { ...options, ...flags }),
           unused,
         });
-        log(
-          `本地 native 编译、验证及配套资源安装完成（耗时 ${((performance.now() - started) / 1000).toFixed(1)}s）`,
-          'info',
-          'native',
-        );
+        const elapsed = performance.now() - started;
+        log('本地 native 构建并安装完成', 'info', 'native', {
+          fields: [['耗时', formatDuration(elapsed), durationTone(elapsed)]],
+        });
       } finally {
         if (staging) await rm(staging, { recursive: true, force: true });
         await release();

@@ -60,8 +60,12 @@ export interface SupportedEntry {
     vmRva?: number | null;
     vmKind?: string | null;
     pathUsed?: string | null;
+    /** 历史记录保留字段；新记录不再写入样例签名与长度。 */
     signLength?: number | null;
     sampleSign?: string | null;
+    /** 新 compat 自检的成功/失败次数，旧记录缺省。 */
+    succeeded?: number;
+    failures?: number;
   };
 }
 

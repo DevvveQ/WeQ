@@ -1,5 +1,5 @@
 import { useTabPanelMotion } from '../hooks/useTabPanelMotion';
-import { useMobileBack } from '../hooks/useMobileNavigation';
+import { mobileBack, useMobileBack } from '../hooks/useMobileNavigation';
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import { filterByName } from '../lib/nameSearch';
 import { ToolbarLabel } from './CompactToolbar';
@@ -899,13 +899,14 @@ export function CollectionDialog({
   }, [activity.enabled, detailId, selectedCid, searchRetry]);
   const [exportSelection, setExportSelection] = useState<{ cids?: string[] } | null>(null);
   const collectionSurface = useRef<HTMLDivElement>(null);
+  const detailLayerRef = useRef<HTMLDivElement>(null);
   const singleColumn = useMobileWebLayout();
   const closeDetail = () => openDetail(null);
   useMobileBack(
     singleColumn && open && embedded && Boolean(selected),
     closeDetail,
     30,
-    () => collectionSurface.current,
+    () => detailLayerRef.current ?? collectionSurface.current,
   );
   const isForcedDetail = Boolean(selectedCid && forcedDetailReload?.cid === selectedCid);
   const detailRequestKey = selectedCid
@@ -1378,6 +1379,130 @@ export function CollectionDialog({
 
   if (!open) return null;
 
+  const stackedDetail = singleColumn && embedded;
+  const detailHeader = selected ? (
+    <header className="weq-collection-head">
+      <div className="weq-collection-title-row">
+        <button
+          type="button"
+          className="weq-collection-icon-btn"
+          onClick={() => {
+            if (!mobileBack()) closeDetail();
+          }}
+          title="返回收藏"
+          aria-label="返回收藏"
+        >
+          <ChevronLeft size={18} aria-hidden />
+        </button>
+        <CollectionHeaderIcon size={20} strokeWidth={1.9} aria-hidden />
+        <h2>收藏详情</h2>
+      </div>
+      <div
+        key="detail"
+        ref={observeCompactToolbar}
+        className="weq-collection-actions"
+        data-toolbar-group=""
+      >
+        {showDetailSyncing ? (
+          <span
+            className="weq-collection-sync-done weq-collection-syncing"
+            role="status"
+            title="正在同步收藏详情"
+          >
+            <Loader2 size={13} className="weq-spin" aria-hidden />
+            同步详情中
+          </span>
+        ) : null}
+        {detailError ? (
+          <button
+            type="button"
+            className="weq-collection-icon-btn"
+            title="重试读取详情"
+            aria-label="重试读取详情"
+            disabled={detailPending}
+            onClick={() => {
+              setForcedDetailReload((current) => ({
+                cid: selected.cid,
+                seq: (current?.seq ?? 0) + 1,
+              }));
+            }}
+          >
+            <RefreshCw size={16} aria-hidden />
+          </button>
+        ) : null}
+      </div>
+    </header>
+  ) : null;
+
+  const detailSection = selected ? (
+    <section className="weq-col-detail">
+      <div className="weq-col-detail-meta">
+        <ProfileAvatar
+          className="weq-identity-link"
+          target={{ identity: selected.authorUin, name: selected.authorName }}
+        >
+          <QqAvatar uin={selected.authorUin || undefined} size={30} />
+          <span>{selected.authorName || '未知'}</span>
+        </ProfileAvatar>
+        {selected.groupName ? <span>{selected.groupName}</span> : null}
+        <TimeLabel value={selected.collectTime} precision="millisecond" />
+      </div>
+      {selected.fullContentFormat === 'text' || selected.fullContentFormat === 'html' ? (
+        <>
+          <CollectionContent
+            content={selected.fullContent}
+            format={selected.fullContentFormat}
+            pics={selected.richMedia?.pics ?? selected.gallery?.pics ?? selected.link?.pics}
+          />
+          {detailError ? (
+            <p className="weq-col-detail-unavailable" role="status">
+              {detailError}
+            </p>
+          ) : null}
+        </>
+      ) : (
+        <>
+          <CardBody it={selected} detail />
+          {detailError ? (
+            <p className="weq-col-detail-unavailable" role="status">
+              {detailError}
+            </p>
+          ) : !detailPending ? (
+            <p className="weq-col-detail-unavailable">
+              {selected.fullContentFormat === 'binary'
+                ? '详情已同步，当前类型暂不支持直接预览。'
+                : selected.contentStatus === 'cached'
+                  ? '详情已同步，当前没有额外正文。'
+                  : '未能获取完整内容。'}
+            </p>
+          ) : null}
+        </>
+      )}
+      <CollectionAttachments
+        cid={selected.cid}
+        contentRevision={`${selected.contentStatus ?? ''}:${selected.fullContentFormat ?? ''}:${selected.fullContent.length}:${settledDetailKey ?? ''}`}
+        archiveTitle={
+          selected.richMedia?.title ||
+          selected.link?.title ||
+          selected.video?.title ||
+          selected.file?.name ||
+          '收藏附件'
+        }
+        networkEnabled={networkActivity.enabled}
+        detailPending={detailPending}
+        detailError={detailError}
+        onRetryDetail={() =>
+          setForcedDetailReload((current) => ({
+            cid: selected.cid,
+            seq: (current?.seq ?? 0) + 1,
+          }))
+        }
+      />
+    </section>
+  ) : null;
+
+  const listActive = stackedDetail || !selected;
+
   return (
     <div
       ref={collectionSurface}
@@ -1386,503 +1511,456 @@ export function CollectionDialog({
       onMouseDown={embedded ? undefined : closeFromScrim(onClose)}
     >
       <div
-        className="weq-collection-dialog"
+        className={`weq-collection-dialog${stackedDetail ? ' weq-mobile-layer-stack' : ''}`}
         role={embedded ? 'region' : 'dialog'}
         aria-modal={embedded ? undefined : true}
         aria-labelledby="weq-collection-title"
         {...selection.rootProps}
       >
-        {searchLoading || searchError ? (
-          <div className="weq-col-search-status" role="status">
-            <span>{searchLoading ? '正在定位收藏…' : searchError}</span>
-            {searchError ? (
-              <button
-                type="button"
-                title="重试定位收藏"
-                aria-label="重试定位收藏"
-                onClick={() => setSearchRetry((value) => value + 1)}
-              >
-                <RefreshCw size={14} />
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-        {!embedded ? (
-          <button className="weq-collection-close" onClick={onClose} title="关闭" type="button">
-            <X size={18} strokeWidth={2} />
-          </button>
-        ) : null}
-        <header className="weq-collection-head">
-          <div className="weq-collection-title-row">
-            {selected ? (
-              <button
-                type="button"
-                className="weq-collection-icon-btn"
-                onClick={closeDetail}
-                title="返回收藏"
-                aria-label="返回收藏"
-              >
-                <ChevronLeft size={18} aria-hidden />
-              </button>
-            ) : null}
-            <CollectionHeaderIcon size={20} strokeWidth={1.9} aria-hidden />
-            <h2 id="weq-collection-title">
-              {selected ? '收藏详情' : APP_NAVIGATION.collections.label}
-            </h2>
-          </div>
-          {!selected ? (
-            <div className="weq-collection-search">
-              <Search size={15} strokeWidth={1.8} aria-hidden />
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                aria-label="搜索收藏"
-                placeholder="搜索标题 / 内容 / 来源…"
-                spellCheck={false}
-              />
-              {query ? (
+        <div
+          className={
+            stackedDetail
+              ? 'weq-mobile-layer-base weq-collection-list-layer'
+              : 'weq-collection-list-layer'
+          }
+          inert={stackedDetail && selected ? true : undefined}
+          aria-hidden={stackedDetail && selected ? true : undefined}
+        >
+          {searchLoading || searchError ? (
+            <div className="weq-col-search-status" role="status">
+              <span>{searchLoading ? '正在定位收藏…' : searchError}</span>
+              {searchError ? (
                 <button
                   type="button"
-                  className="weq-collection-search-clear"
-                  title="清空搜索"
-                  aria-label="清空搜索"
-                  onClick={() => setQuery('')}
+                  title="重试定位收藏"
+                  aria-label="重试定位收藏"
+                  onClick={() => setSearchRetry((value) => value + 1)}
                 >
-                  <X size={13} strokeWidth={2} aria-hidden />
+                  <RefreshCw size={14} />
                 </button>
               ) : null}
             </div>
           ) : null}
-          <div
-            key={selected ? 'detail' : 'list'}
-            ref={observeCompactToolbar}
-            className="weq-collection-actions"
-            data-toolbar-group=""
-          >
-            {selected ? (
-              <>
-                {showDetailSyncing ? (
-                  <span
-                    className="weq-collection-sync-done weq-collection-syncing"
-                    role="status"
-                    title="正在同步收藏详情"
-                  >
-                    <Loader2 size={13} className="weq-spin" aria-hidden />
-                    同步详情中
-                  </span>
-                ) : null}
-                {detailError ? (
-                  <button
-                    type="button"
-                    className="weq-collection-icon-btn"
-                    title="重试读取详情"
-                    aria-label="重试读取详情"
-                    disabled={detailPending}
-                    onClick={() => {
-                      setForcedDetailReload((current) => ({
-                        cid: selected.cid,
-                        seq: (current?.seq ?? 0) + 1,
-                      }));
-                    }}
-                  >
-                    <RefreshCw size={16} aria-hidden />
-                  </button>
-                ) : null}
-                {!embedded ? (
-                  <button
-                    type="button"
-                    className="weq-collection-icon-btn"
-                    title="导出当前收藏"
-                    aria-label="导出当前收藏"
-                    disabled={loading}
-                    onClick={() => setExportSelection({ cids: [selected.cid] })}
-                  >
-                    <Download size={16} aria-hidden />
-                  </button>
-                ) : null}
-              </>
-            ) : (
-              <>
-                {detailSyncRunning && detailSync ? (
-                  <button
-                    title={detailSync.cancelling ? '正在取消同步' : '停止同步详情'}
-                    aria-label={detailSync.cancelling ? '正在取消同步' : '停止同步详情'}
-                    type="button"
-                    className="weq-collection-action-btn is-syncing"
-                    onClick={cancelDetailSync}
-                    disabled={detailSync.cancelling}
-                  >
-                    <Loader2 size={14} className="weq-spin" aria-hidden />
-                    <NumericText>{`${detailSync.done}/${detailSync.total}`}</NumericText>
-                    <ToolbarLabel>{detailSync.cancelling ? '正在取消' : '停止'}</ToolbarLabel>
-                  </button>
-                ) : detailSyncSucceeded ? (
-                  <span className="weq-collection-sync-done" role="status">
-                    <Check size={14} aria-hidden />
-                    详情已同步
-                  </span>
-                ) : loaded && uncachedCount > 0 ? (
-                  <button
-                    title={`同步 ${uncachedCount} 条未缓存详情`}
-                    aria-label="同步详情"
-                    type="button"
-                    className="weq-collection-action-btn"
-                    onClick={() => void syncAllDetails()}
-                    disabled={loading || refreshing}
-                  >
-                    <CloudDownload size={15} aria-hidden />
-                    <ToolbarLabel>同步详情</ToolbarLabel>
-                    <span className="weq-collection-action-count">
-                      <span className="weq-number weq-number-inherit">{uncachedCount}</span>
-                    </span>
-                  </button>
-                ) : null}
-                {!detailSyncRunning ? (
-                  <button
-                    type="button"
-                    className="weq-collection-icon-btn"
-                    title={refreshing ? '正在同步最新收藏' : error ? '重试读取收藏' : '刷新收藏'}
-                    aria-label={error ? '重试读取收藏' : '刷新收藏'}
-                    aria-busy={refreshing}
-                    disabled={loading || refreshing || !activity.enabled}
-                    onClick={() => {
-                      setDetailSync(null);
-                      setReload((n) => n + 1);
-                    }}
-                  >
-                    <span className={refreshing ? 'weq-spin' : undefined}>
-                      <RefreshCw size={16} aria-hidden />
-                    </span>
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className={`weq-collection-icon-btn${multiSelect.selectionMode ? ' is-active' : ''}`}
-                  title={multiSelect.selectionMode ? '退出多选' : '多选收藏'}
-                  aria-label={multiSelect.selectionMode ? '退出多选' : '多选收藏'}
-                  aria-pressed={multiSelect.selectionMode}
-                  onClick={() => multiSelect.setSelectionMode(!multiSelect.selectionMode)}
-                >
-                  <ListChecks size={16} aria-hidden />
-                </button>
-                {!embedded ? (
-                  <button
-                    type="button"
-                    className="weq-collection-icon-btn"
-                    title="导出收藏"
-                    aria-label="导出收藏"
-                    disabled={loading || (Boolean(query || kind !== 'all') && !filtered.length)}
-                    onClick={() =>
-                      setExportSelection(
-                        query || kind !== 'all' ? { cids: filtered.map((item) => item.cid) } : {},
-                      )
-                    }
-                  >
-                    <Download size={16} aria-hidden />
-                  </button>
-                ) : null}
-              </>
-            )}
-          </div>
-        </header>
-        {!selected && error && items.length > 0 ? (
-          <p role="alert" className="weq-col-detail-unavailable weq-collection-banner">
-            {error}
-          </p>
-        ) : null}
-        {!selected && !cloudSynced && cacheMeta.incomplete && items.length > 0 ? (
-          <p role="status" className="weq-collection-banner">
-            <NumericText>{`已显示本地缓存的前 ${cacheMeta.count || items.length} 条，联网后可加载更多`}</NumericText>
-          </p>
-        ) : null}
-        {!selected && detailSyncNotice ? (
-          <div role="status" className="weq-collection-banner">
-            <span>{detailSyncNotice}</span>
-            <button
-              type="button"
-              className="weq-collection-banner-close"
-              title="关闭提示"
-              aria-label="关闭提示"
-              onClick={() => setDetailSync(null)}
-            >
-              <X size={13} aria-hidden />
+          {!embedded ? (
+            <button className="weq-collection-close" onClick={onClose} title="关闭" type="button">
+              <X size={18} strokeWidth={2} />
             </button>
-          </div>
-        ) : null}
-        {!selected ? (
-          multiSelect.selectionMode ? (
+          ) : null}
+          <header className="weq-collection-head">
+            <div className="weq-collection-title-row">
+              {!stackedDetail && selected ? (
+                <button
+                  type="button"
+                  className="weq-collection-icon-btn"
+                  onClick={closeDetail}
+                  title="返回收藏"
+                  aria-label="返回收藏"
+                >
+                  <ChevronLeft size={18} aria-hidden />
+                </button>
+              ) : null}
+              <CollectionHeaderIcon size={20} strokeWidth={1.9} aria-hidden />
+              <h2 id="weq-collection-title">
+                {!stackedDetail && selected ? '收藏详情' : APP_NAVIGATION.collections.label}
+              </h2>
+            </div>
+            {listActive ? (
+              <div className="weq-collection-search">
+                <Search size={15} strokeWidth={1.8} aria-hidden />
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  aria-label="搜索收藏"
+                  placeholder="搜索标题 / 内容 / 来源…"
+                  spellCheck={false}
+                />
+                {query ? (
+                  <button
+                    type="button"
+                    className="weq-collection-search-clear"
+                    title="清空搜索"
+                    aria-label="清空搜索"
+                    onClick={() => setQuery('')}
+                  >
+                    <X size={13} strokeWidth={2} aria-hidden />
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
             <div
-              className="weq-collection-filters is-selecting"
-              role="region"
-              aria-label="收藏多选操作"
+              key={!stackedDetail && selected ? 'detail' : 'list'}
+              ref={observeCompactToolbar}
+              className="weq-collection-actions"
+              data-toolbar-group=""
             >
-              <span className="weq-collection-selection-info" aria-live="polite">
-                <ListChecks size={15} aria-hidden />
-                <span>
-                  已选{' '}
-                  <span className="weq-number weq-number-inherit">
-                    {multiSelect.selectedIds.size}
-                  </span>{' '}
-                  条收藏
+              {!stackedDetail && selected ? (
+                <>
+                  {showDetailSyncing ? (
+                    <span
+                      className="weq-collection-sync-done weq-collection-syncing"
+                      role="status"
+                      title="正在同步收藏详情"
+                    >
+                      <Loader2 size={13} className="weq-spin" aria-hidden />
+                      同步详情中
+                    </span>
+                  ) : null}
+                  {detailError ? (
+                    <button
+                      type="button"
+                      className="weq-collection-icon-btn"
+                      title="重试读取详情"
+                      aria-label="重试读取详情"
+                      disabled={detailPending}
+                      onClick={() => {
+                        setForcedDetailReload((current) => ({
+                          cid: selected.cid,
+                          seq: (current?.seq ?? 0) + 1,
+                        }));
+                      }}
+                    >
+                      <RefreshCw size={16} aria-hidden />
+                    </button>
+                  ) : null}
+                  {!embedded ? (
+                    <button
+                      type="button"
+                      className="weq-collection-icon-btn"
+                      title="导出当前收藏"
+                      aria-label="导出当前收藏"
+                      disabled={loading}
+                      onClick={() => setExportSelection({ cids: [selected.cid] })}
+                    >
+                      <Download size={16} aria-hidden />
+                    </button>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  {detailSyncRunning && detailSync ? (
+                    <button
+                      title={detailSync.cancelling ? '正在取消同步' : '停止同步详情'}
+                      aria-label={detailSync.cancelling ? '正在取消同步' : '停止同步详情'}
+                      type="button"
+                      className="weq-collection-action-btn is-syncing"
+                      onClick={cancelDetailSync}
+                      disabled={detailSync.cancelling}
+                    >
+                      <Loader2 size={14} className="weq-spin" aria-hidden />
+                      <NumericText>{`${detailSync.done}/${detailSync.total}`}</NumericText>
+                      <ToolbarLabel>{detailSync.cancelling ? '正在取消' : '停止'}</ToolbarLabel>
+                    </button>
+                  ) : detailSyncSucceeded ? (
+                    <span className="weq-collection-sync-done" role="status">
+                      <Check size={14} aria-hidden />
+                      详情已同步
+                    </span>
+                  ) : loaded && uncachedCount > 0 ? (
+                    <button
+                      title={`同步 ${uncachedCount} 条未缓存详情`}
+                      aria-label="同步详情"
+                      type="button"
+                      className="weq-collection-action-btn"
+                      onClick={() => void syncAllDetails()}
+                      disabled={loading || refreshing}
+                    >
+                      <CloudDownload size={15} aria-hidden />
+                      <ToolbarLabel>同步详情</ToolbarLabel>
+                      <span className="weq-collection-action-count">
+                        <span className="weq-number weq-number-inherit">{uncachedCount}</span>
+                      </span>
+                    </button>
+                  ) : null}
+                  {!detailSyncRunning ? (
+                    <button
+                      type="button"
+                      className="weq-collection-icon-btn"
+                      title={refreshing ? '正在同步最新收藏' : error ? '重试读取收藏' : '刷新收藏'}
+                      aria-label={error ? '重试读取收藏' : '刷新收藏'}
+                      aria-busy={refreshing}
+                      disabled={loading || refreshing || !activity.enabled}
+                      onClick={() => {
+                        setDetailSync(null);
+                        setReload((n) => n + 1);
+                      }}
+                    >
+                      <span className={refreshing ? 'weq-spin' : undefined}>
+                        <RefreshCw size={16} aria-hidden />
+                      </span>
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className={`weq-collection-icon-btn${multiSelect.selectionMode ? ' is-active' : ''}`}
+                    title={multiSelect.selectionMode ? '退出多选' : '多选收藏'}
+                    aria-label={multiSelect.selectionMode ? '退出多选' : '多选收藏'}
+                    aria-pressed={multiSelect.selectionMode}
+                    onClick={() => multiSelect.setSelectionMode(!multiSelect.selectionMode)}
+                  >
+                    <ListChecks size={16} aria-hidden />
+                  </button>
+                  {!embedded ? (
+                    <button
+                      type="button"
+                      className="weq-collection-icon-btn"
+                      title="导出收藏"
+                      aria-label="导出收藏"
+                      disabled={loading || (Boolean(query || kind !== 'all') && !filtered.length)}
+                      onClick={() =>
+                        setExportSelection(
+                          query || kind !== 'all' ? { cids: filtered.map((item) => item.cid) } : {},
+                        )
+                      }
+                    >
+                      <Download size={16} aria-hidden />
+                    </button>
+                  ) : null}
+                </>
+              )}
+            </div>
+          </header>
+          {listActive && error && items.length > 0 ? (
+            <p role="alert" className="weq-col-detail-unavailable weq-collection-banner">
+              {error}
+            </p>
+          ) : null}
+          {listActive && !cloudSynced && cacheMeta.incomplete && items.length > 0 ? (
+            <p role="status" className="weq-collection-banner">
+              <NumericText>{`已显示本地缓存的前 ${cacheMeta.count || items.length} 条，联网后可加载更多`}</NumericText>
+            </p>
+          ) : null}
+          {listActive && detailSyncNotice ? (
+            <div role="status" className="weq-collection-banner">
+              <span>{detailSyncNotice}</span>
+              <button
+                type="button"
+                className="weq-collection-banner-close"
+                title="关闭提示"
+                aria-label="关闭提示"
+                onClick={() => setDetailSync(null)}
+              >
+                <X size={13} aria-hidden />
+              </button>
+            </div>
+          ) : null}
+          {listActive ? (
+            multiSelect.selectionMode ? (
+              <div
+                className="weq-collection-filters is-selecting"
+                role="region"
+                aria-label="收藏多选操作"
+              >
+                <span className="weq-collection-selection-info" aria-live="polite">
+                  <ListChecks size={15} aria-hidden />
+                  <span>
+                    已选{' '}
+                    <span className="weq-number weq-number-inherit">
+                      {multiSelect.selectedIds.size}
+                    </span>{' '}
+                    条收藏
+                  </span>
                 </span>
-              </span>
-              <div className="weq-collection-selection-actions">
-                <button
-                  type="button"
-                  className="weq-collection-chip"
-                  title={allFilteredSelected ? '取消全选筛选结果' : '全选筛选结果'}
-                  disabled={!filtered.length}
-                  onClick={toggleSelectFiltered}
-                >
-                  <CheckCheck size={14} aria-hidden />
-                  <span>{allFilteredSelected ? '取消全选' : '全选筛选结果'}</span>
-                </button>
-                <button
-                  type="button"
-                  className="weq-collection-chip"
-                  title="反选筛选结果"
-                  disabled={!filtered.length}
-                  onClick={invertFilteredSelection}
-                >
-                  <FlipHorizontal2 size={14} aria-hidden />
-                  <span>反选</span>
-                </button>
-                {!embedded || requestExport ? (
+                <div className="weq-collection-selection-actions">
                   <button
                     type="button"
                     className="weq-collection-chip"
-                    title="导出所选收藏"
-                    disabled={multiSelect.selectedIds.size === 0}
-                    onClick={exportSelectedCollections}
+                    title={allFilteredSelected ? '取消全选筛选结果' : '全选筛选结果'}
+                    disabled={!filtered.length}
+                    onClick={toggleSelectFiltered}
                   >
-                    <Download size={14} aria-hidden />
-                    <span>导出</span>
+                    <CheckCheck size={14} aria-hidden />
+                    <span>{allFilteredSelected ? '取消全选' : '全选筛选结果'}</span>
                   </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="weq-collection-chip"
-                  title="退出多选"
-                  onClick={() => multiSelect.setSelectionMode(false)}
-                >
-                  <X size={14} aria-hidden />
-                  <span>完成</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="weq-collection-filters" role="tablist" aria-label="收藏类型">
-              {KIND_FILTERS.filter((k) => k.id === 'all' || (counts[k.id] ?? 0) > 0).map((k) => (
-                <button
-                  key={k.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={kind === k.id}
-                  className={`weq-collection-chip${kind === k.id ? ' is-active' : ''}`}
-                  onClick={() => {
-                    rememberKindScroll();
-                    setKind(k.id);
-                  }}
-                >
-                  {k.label}
-                  <span className="weq-collection-chip-n">
-                    <span className="weq-number weq-number-inherit">{counts[k.id] ?? 0}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          )
-        ) : null}
-        {exportSelection ? (
-          <CollectionExportDialog
-            cids={exportSelection.cids}
-            onClose={() => setExportSelection(null)}
-          />
-        ) : null}
-        <div ref={kindPanel} className="weq-collection-body">
-          {selected ? (
-            <section className="weq-col-detail">
-              <div className="weq-col-detail-meta">
-                <ProfileAvatar
-                  className="weq-identity-link"
-                  target={{ identity: selected.authorUin, name: selected.authorName }}
-                >
-                  <QqAvatar uin={selected.authorUin || undefined} size={30} />
-                  <span>{selected.authorName || '未知'}</span>
-                </ProfileAvatar>
-                {selected.groupName ? <span>{selected.groupName}</span> : null}
-                <TimeLabel value={selected.collectTime} precision="millisecond" />
-              </div>
-              {selected.fullContentFormat === 'text' || selected.fullContentFormat === 'html' ? (
-                <>
-                  <CollectionContent
-                    content={selected.fullContent}
-                    format={selected.fullContentFormat}
-                    pics={selected.richMedia?.pics ?? selected.gallery?.pics ?? selected.link?.pics}
-                  />
-                  {detailError ? (
-                    <p className="weq-col-detail-unavailable" role="status">
-                      {detailError}
-                    </p>
-                  ) : null}
-                </>
-              ) : (
-                <>
-                  <CardBody it={selected} detail />
-                  {detailError ? (
-                    <p className="weq-col-detail-unavailable" role="status">
-                      {detailError}
-                    </p>
-                  ) : !detailPending ? (
-                    <p className="weq-col-detail-unavailable">
-                      {selected.fullContentFormat === 'binary'
-                        ? '详情已同步，当前类型暂不支持直接预览。'
-                        : selected.contentStatus === 'cached'
-                          ? '详情已同步，当前没有额外正文。'
-                          : '未能获取完整内容。'}
-                    </p>
-                  ) : null}
-                </>
-              )}
-              <CollectionAttachments
-                cid={selected.cid}
-                contentRevision={`${selected.contentStatus ?? ''}:${selected.fullContentFormat ?? ''}:${selected.fullContent.length}:${settledDetailKey ?? ''}`}
-                archiveTitle={
-                  selected.richMedia?.title ||
-                  selected.link?.title ||
-                  selected.video?.title ||
-                  selected.file?.name ||
-                  '收藏附件'
-                }
-                networkEnabled={networkActivity.enabled}
-                detailPending={detailPending}
-                detailError={detailError}
-                onRetryDetail={() =>
-                  setForcedDetailReload((current) => ({
-                    cid: selected.cid,
-                    seq: (current?.seq ?? 0) + 1,
-                  }))
-                }
-              />
-            </section>
-          ) : !loaded && (loading || (!error && open && activity.enabled)) ? (
-            <div className="weq-collection-state">
-              <Loader2 size={22} className="weq-spin" />
-              <span>正在加载收藏…</span>
-            </div>
-          ) : error && items.length === 0 ? (
-            <div className="weq-collection-state is-error">
-              <EmptyState icon={<CircleAlert />} title="收藏读取失败" body={error} />
-              <button
-                type="button"
-                className="weq-set-btn"
-                disabled={loading}
-                onClick={() => setReload((value) => value + 1)}
-              >
-                <RefreshCw size={14} aria-hidden />
-                重试
-              </button>
-            </div>
-          ) : filtered.length === 0 ? (
-            <div className="weq-collection-state">
-              {items.length === 0 ? (
-                <>
-                  <EmptyState
-                    icon={refreshing ? <RefreshCw className="weq-spin" /> : <Bookmark />}
-                    title={
-                      refreshing
-                        ? '正在同步收藏…'
-                        : !cloudSynced
-                          ? '尚未同步云端收藏'
-                          : '还没有收藏'
-                    }
-                    body={
-                      refreshing
-                        ? '正在从 QQ 读取收藏内容，完成后会显示在这里。'
-                        : !cloudSynced
-                          ? (cloudHint ??
-                            '本地暂无收藏缓存。启用 QQ 在线能力后会自动同步云端收藏，也可以点击下方手动刷新。')
-                          : '在聊天里把想留的消息收藏起来，之后可以在这里统一查看。'
-                    }
-                  />
-                  {!refreshing ? (
-                    !cloudSynced ? (
-                      <button
-                        type="button"
-                        className="weq-set-btn"
-                        disabled={!activity.enabled || !networkActivity.enabled}
-                        onClick={() => setReload((value) => value + 1)}
-                      >
-                        <RefreshCw size={14} aria-hidden />
-                        刷新收藏
-                      </button>
-                    ) : (
-                      <button type="button" className="weq-set-btn" onClick={onClose}>
-                        去聊天里看看
-                      </button>
-                    )
-                  ) : null}
-                </>
-              ) : (
-                <>
-                  <EmptyState
-                    icon={<SearchX />}
-                    title="没有匹配的收藏"
-                    body="换个关键词或收藏类型再试试。"
-                  />
                   <button
                     type="button"
-                    className="weq-set-btn"
+                    className="weq-collection-chip"
+                    title="反选筛选结果"
+                    disabled={!filtered.length}
+                    onClick={invertFilteredSelection}
+                  >
+                    <FlipHorizontal2 size={14} aria-hidden />
+                    <span>反选</span>
+                  </button>
+                  {!embedded || requestExport ? (
+                    <button
+                      type="button"
+                      className="weq-collection-chip"
+                      title="导出所选收藏"
+                      disabled={multiSelect.selectedIds.size === 0}
+                      onClick={exportSelectedCollections}
+                    >
+                      <Download size={14} aria-hidden />
+                      <span>导出</span>
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="weq-collection-chip"
+                    title="退出多选"
+                    onClick={() => multiSelect.setSelectionMode(false)}
+                  >
+                    <X size={14} aria-hidden />
+                    <span>完成</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="weq-collection-filters" role="tablist" aria-label="收藏类型">
+                {KIND_FILTERS.filter((k) => k.id === 'all' || (counts[k.id] ?? 0) > 0).map((k) => (
+                  <button
+                    key={k.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={kind === k.id}
+                    className={`weq-collection-chip${kind === k.id ? ' is-active' : ''}`}
                     onClick={() => {
-                      setQuery('');
-                      setKind('all');
+                      rememberKindScroll();
+                      setKind(k.id);
                     }}
                   >
-                    清空筛选
+                    {k.label}
+                    <span className="weq-collection-chip-n">
+                      <span className="weq-number weq-number-inherit">{counts[k.id] ?? 0}</span>
+                    </span>
                   </button>
-                </>
-              )}
-            </div>
-          ) : (
-            <div className="weq-collection-grid">
-              {pageItems.map((it) => (
-                <CollectionCard
-                  key={it.cid}
-                  it={it}
-                  onOpen={openDetail}
-                  selected={multiSelect.selectedIds.has(it.cid)}
-                  selecting={multiSelect.selectionMode}
-                  selectionProps={selection.itemProps(it.cid)}
-                />
-              ))}
-            </div>
-          )}
+                ))}
+              </div>
+            )
+          ) : null}
+          {exportSelection ? (
+            <CollectionExportDialog
+              cids={exportSelection.cids}
+              onClose={() => setExportSelection(null)}
+            />
+          ) : null}
+          <div ref={kindPanel} className="weq-collection-body">
+            {!stackedDetail && selected ? (
+              detailSection
+            ) : !loaded && (loading || (!error && open && activity.enabled)) ? (
+              <div className="weq-collection-state">
+                <Loader2 size={22} className="weq-spin" />
+                <span>正在加载收藏…</span>
+              </div>
+            ) : error && items.length === 0 ? (
+              <div className="weq-collection-state is-error">
+                <EmptyState icon={<CircleAlert />} title="收藏读取失败" body={error} />
+                <button
+                  type="button"
+                  className="weq-set-btn"
+                  disabled={loading}
+                  onClick={() => setReload((value) => value + 1)}
+                >
+                  <RefreshCw size={14} aria-hidden />
+                  重试
+                </button>
+              </div>
+            ) : filtered.length === 0 ? (
+              <div className="weq-collection-state">
+                {items.length === 0 ? (
+                  <>
+                    <EmptyState
+                      icon={refreshing ? <RefreshCw className="weq-spin" /> : <Bookmark />}
+                      title={
+                        refreshing
+                          ? '正在同步收藏…'
+                          : !cloudSynced
+                            ? '尚未同步云端收藏'
+                            : '还没有收藏'
+                      }
+                      body={
+                        refreshing
+                          ? '正在从 QQ 读取收藏内容，完成后会显示在这里。'
+                          : !cloudSynced
+                            ? (cloudHint ??
+                              '本地暂无收藏缓存。启用 QQ 在线能力后会自动同步云端收藏，也可以点击下方手动刷新。')
+                            : '在聊天里把想留的消息收藏起来，之后可以在这里统一查看。'
+                      }
+                    />
+                    {!refreshing ? (
+                      !cloudSynced ? (
+                        <button
+                          type="button"
+                          className="weq-set-btn"
+                          disabled={!activity.enabled || !networkActivity.enabled}
+                          onClick={() => setReload((value) => value + 1)}
+                        >
+                          <RefreshCw size={14} aria-hidden />
+                          刷新收藏
+                        </button>
+                      ) : (
+                        <button type="button" className="weq-set-btn" onClick={onClose}>
+                          去聊天里看看
+                        </button>
+                      )
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    <EmptyState
+                      icon={<SearchX />}
+                      title="没有匹配的收藏"
+                      body="换个关键词或收藏类型再试试。"
+                    />
+                    <button
+                      type="button"
+                      className="weq-set-btn"
+                      onClick={() => {
+                        setQuery('');
+                        setKind('all');
+                      }}
+                    >
+                      清空筛选
+                    </button>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className="weq-collection-grid">
+                {pageItems.map((it) => (
+                  <CollectionCard
+                    key={it.cid}
+                    it={it}
+                    onOpen={openDetail}
+                    selected={multiSelect.selectedIds.has(it.cid)}
+                    selecting={multiSelect.selectionMode}
+                    selectionProps={selection.itemProps(it.cid)}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+          {listActive && loaded && filtered.length > 0 ? (
+            <footer className="weq-collection-pager">
+              <button
+                type="button"
+                className="weq-collection-page-btn"
+                disabled={safePage <= 0}
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
+              >
+                <ChevronLeft size={16} strokeWidth={2} />
+                上一页
+              </button>
+              <span className="weq-collection-page-info">
+                第 <span className="weq-number weq-number-inherit">{safePage + 1}</span> /{' '}
+                <span className="weq-number weq-number-inherit">{pageCount}</span> 页
+              </span>
+              <button
+                type="button"
+                className="weq-collection-page-btn"
+                disabled={safePage >= pageCount - 1}
+                onClick={() => setPage((p) => Math.min(pageCount - 1, p + 1))}
+              >
+                下一页
+                <ChevronRight size={16} strokeWidth={2} />
+              </button>
+            </footer>
+          ) : null}
         </div>
-        {!selected && loaded && filtered.length > 0 ? (
-          <footer className="weq-collection-pager">
-            <button
-              type="button"
-              className="weq-collection-page-btn"
-              disabled={safePage <= 0}
-              onClick={() => setPage((p) => Math.max(0, p - 1))}
-            >
-              <ChevronLeft size={16} strokeWidth={2} />
-              上一页
-            </button>
-            <span className="weq-collection-page-info">
-              第 <span className="weq-number weq-number-inherit">{safePage + 1}</span> /{' '}
-              <span className="weq-number weq-number-inherit">{pageCount}</span> 页
-            </span>
-            <button
-              type="button"
-              className="weq-collection-page-btn"
-              disabled={safePage >= pageCount - 1}
-              onClick={() => setPage((p) => Math.min(pageCount - 1, p + 1))}
-            >
-              下一页
-              <ChevronRight size={16} strokeWidth={2} />
-            </button>
-          </footer>
+        {stackedDetail && selected ? (
+          <div ref={detailLayerRef} className="weq-mobile-layer-detail weq-collection-detail-layer">
+            {detailHeader}
+            <div className="weq-collection-body">{detailSection}</div>
+          </div>
         ) : null}
       </div>
     </div>

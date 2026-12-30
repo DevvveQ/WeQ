@@ -16,11 +16,15 @@
 // for any sane error message; the runtime contracts are nonetheless sound.
 
 import {
+  BinaryReader,
+  type BinaryReadOptions,
+  LongType,
   MessageType,
   type PartialMessage,
   RepeatType,
   ScalarType,
-  LongType,
+  UnknownFieldHandler,
+  WireType,
 } from '@protobuf-ts/runtime';
 import type { PartialFieldInfo } from '@protobuf-ts/runtime/build/types/reflection-info';
 
@@ -203,9 +207,105 @@ function is64Bit(t: ScalarType): boolean {
   );
 }
 
+const sharedUtf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const STRICT_READ_OPTIONS: BinaryReadOptions = {
+  readUnknownField: true,
+  readerFactory: (bytes) => new BinaryReader(bytes, sharedUtf8Decoder),
+};
+
+function expectedScalarWire(t: ScalarType): WireType {
+  switch (t) {
+    case ScalarType.DOUBLE:
+    case ScalarType.FIXED64:
+    case ScalarType.SFIXED64:
+      return WireType.Bit64;
+    case ScalarType.STRING:
+    case ScalarType.BYTES:
+      return WireType.LengthDelimited;
+    case ScalarType.FLOAT:
+    case ScalarType.FIXED32:
+    case ScalarType.SFIXED32:
+      return WireType.Bit32;
+    default:
+      return WireType.Varint;
+  }
+}
+
+function convertLong(
+  long: { toBigInt(): bigint; toNumber(): number; toString(): string },
+  type?: LongType,
+): bigint | number | string {
+  switch (type) {
+    case LongType.BIGINT:
+      return long.toBigInt();
+    case LongType.NUMBER:
+      return long.toNumber();
+    default:
+      return long.toString();
+  }
+}
+
+function readStrictScalar(reader: BinaryReader, type: ScalarType, longType?: LongType): unknown {
+  switch (type) {
+    case ScalarType.INT32:
+      return reader.int32();
+    case ScalarType.STRING:
+      return reader.string();
+    case ScalarType.BOOL:
+      return reader.bool();
+    case ScalarType.DOUBLE:
+      return reader.double();
+    case ScalarType.FLOAT:
+      return reader.float();
+    case ScalarType.INT64:
+      return convertLong(reader.int64(), longType);
+    case ScalarType.UINT64:
+      return convertLong(reader.uint64(), longType);
+    case ScalarType.FIXED64:
+      return convertLong(reader.fixed64(), longType);
+    case ScalarType.BYTES:
+      return reader.bytes();
+    case ScalarType.FIXED32:
+      return reader.fixed32();
+    case ScalarType.SFIXED32:
+      return reader.sfixed32();
+    case ScalarType.SFIXED64:
+      return convertLong(reader.sfixed64(), longType);
+    case ScalarType.SINT32:
+      return reader.sint32();
+    case ScalarType.SINT64:
+      return convertLong(reader.sint64(), longType);
+    case ScalarType.UINT32:
+      return reader.uint32();
+    default:
+      throw new Error(`Unsupported scalar type: ${String(type)}`);
+  }
+}
+
+type StrictFieldMeta =
+  | {
+      kind: 'scalar';
+      localName: string;
+      repeat: boolean;
+      scalarType: ScalarType;
+      longType?: LongType;
+      expectedWire: WireType;
+      allowPacked: boolean;
+    }
+  | {
+      kind: 'message';
+      localName: string;
+      repeat: boolean;
+      expectedWire: WireType;
+      allowPacked: false;
+      getCore: () => ProtoMsgCore<ProtoMessageType>;
+    };
+
 class ProtoMsgCore<T extends ProtoMessageType> {
   private readonly _field: PartialFieldInfo[];
   private readonly _proto_msg: MessageType<ProtoStructType<T, boolean>>;
+  private readonly _messageGetters = new Map<number, () => ProtoMessageType>();
+  private _strictFields: Map<number, StrictFieldMeta> | null = null;
   // biome-ignore lint/suspicious/noExplicitAny: WeakMap 缓存异构 ProtoMsgCore 实例,合理的类型擦除
   private static cache = new WeakMap<ProtoMessageType, ProtoMsgCore<any>>();
 
@@ -236,6 +336,7 @@ class ProtoMsgCore<T extends ProtoMessageType> {
         };
       }
       if (field.kind === 'message') {
+        this._messageGetters.set(field.no, field.type);
         return {
           no: field.no,
           name: key,
@@ -247,6 +348,104 @@ class ProtoMsgCore<T extends ProtoMessageType> {
       throw new Error(`Unknown field kind: ${(field as { kind: string }).kind}`);
     }) as PartialFieldInfo[];
     this._proto_msg = new MessageType<ProtoStructType<T, boolean>>('weq', this._field);
+  }
+
+  private strictFieldMap(): Map<number, StrictFieldMeta> {
+    if (this._strictFields) return this._strictFields;
+    const map = new Map<number, StrictFieldMeta>();
+    for (const info of this._proto_msg.fields) {
+      if (info.kind === 'scalar') {
+        const expectedWire = expectedScalarWire(info.T);
+        map.set(info.no, {
+          kind: 'scalar',
+          localName: info.localName,
+          repeat: info.repeat !== RepeatType.NO,
+          scalarType: info.T,
+          longType: info.L,
+          expectedWire,
+          allowPacked: info.repeat !== RepeatType.NO && expectedWire !== WireType.LengthDelimited,
+        });
+      } else if (info.kind === 'message') {
+        const getter = this._messageGetters.get(info.no)!;
+        map.set(info.no, {
+          kind: 'message',
+          localName: info.localName,
+          repeat: info.repeat !== RepeatType.NO,
+          expectedWire: WireType.LengthDelimited,
+          allowPacked: false,
+          getCore: () => ProtoMsgCore.getInstance(getter()),
+        });
+      }
+    }
+    this._strictFields = map;
+    return map;
+  }
+
+  private readStrict(
+    reader: BinaryReader,
+    length: number,
+    options: BinaryReadOptions,
+    target?: Record<string, unknown>,
+  ): Record<string, unknown> {
+    const message = (target ?? this._proto_msg.create()) as Record<string, unknown>;
+    const fieldMap = this.strictFieldMap();
+    const end = reader.pos + length;
+    if (end > reader.len) throw new Error('Protobuf message truncated');
+    while (reader.pos < end) {
+      const [fieldNo, wireType] = reader.tag();
+      const meta = fieldMap.get(fieldNo);
+      if (!meta) {
+        const d = reader.skip(wireType);
+        if (options.readUnknownField !== false) {
+          UnknownFieldHandler.onRead(this._proto_msg.typeName, message, fieldNo, wireType, d);
+        }
+        continue;
+      }
+      if (
+        wireType !== meta.expectedWire &&
+        !(meta.allowPacked && wireType === WireType.LengthDelimited)
+      ) {
+        throw new Error(
+          `Wire type mismatch on tag ${fieldNo}: expected ${meta.expectedWire}, got ${wireType}`,
+        );
+      }
+      if (meta.kind === 'scalar') {
+        if (meta.repeat) {
+          const arr = message[meta.localName] as unknown[];
+          if (wireType === WireType.LengthDelimited && meta.allowPacked) {
+            const packedLen = reader.uint32();
+            const packedEnd = reader.pos + packedLen;
+            if (packedEnd > end) throw new Error(`Truncated packed field ${fieldNo}`);
+            while (reader.pos < packedEnd) {
+              arr.push(readStrictScalar(reader, meta.scalarType, meta.longType));
+            }
+            if (reader.pos !== packedEnd) throw new Error(`Overrun packed field ${fieldNo}`);
+          } else {
+            arr.push(readStrictScalar(reader, meta.scalarType, meta.longType));
+          }
+        } else {
+          message[meta.localName] = readStrictScalar(reader, meta.scalarType, meta.longType);
+        }
+      } else {
+        const subLen = reader.uint32();
+        if (reader.pos + subLen > end)
+          throw new Error(`Truncated nested message on tag ${fieldNo}`);
+        const subCore = meta.getCore();
+        if (meta.repeat) {
+          const arr = message[meta.localName] as unknown[];
+          arr.push(subCore.readStrict(reader, subLen, options));
+        } else {
+          message[meta.localName] = subCore.readStrict(
+            reader,
+            subLen,
+            options,
+            message[meta.localName] as Record<string, unknown> | undefined,
+          );
+        }
+      }
+    }
+    if (reader.pos !== end) throw new Error('Protobuf message boundary overrun');
+    return message;
   }
 
   static getInstance<T extends ProtoMessageType>(fields: T): ProtoMsgCore<T> {
@@ -270,6 +469,20 @@ class ProtoMsgCore<T extends ProtoMessageType> {
 
   decode(data: Uint8Array): ProtoDecodeStructType<T> {
     return this._proto_msg.fromBinary(data) as ProtoDecodeStructType<T>;
+  }
+
+  /**
+   * Single-pass wire-strict decode: validates every known field's wire type
+   * (recursively) and throws on any schema/wire mismatch or truncation so
+   * callers can fall back to `sanitizeBytes` with zero silent corruption.
+   */
+  decodeStrict(data: Uint8Array): ProtoDecodeStructType<T> {
+    const reader = new BinaryReader(data, sharedUtf8Decoder);
+    return this.readStrict(
+      reader,
+      data.byteLength,
+      STRICT_READ_OPTIONS,
+    ) as ProtoDecodeStructType<T>;
   }
 }
 
@@ -295,5 +508,9 @@ export class ProtoMsg<T extends ProtoMessageType> {
 
   decode(data: Uint8Array): ProtoDecodeStructType<T> {
     return this.core.decode(data);
+  }
+
+  decodeStrict(data: Uint8Array): ProtoDecodeStructType<T> {
+    return this.core.decodeStrict(data);
   }
 }

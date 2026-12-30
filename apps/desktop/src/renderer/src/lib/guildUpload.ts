@@ -1,8 +1,14 @@
-/** 频道帖子 / 评论图片上传：本地文件读成 base64，交给主进程走频道富媒体接口。 */
+/**
+ * 频道帖子 / 评论图片上传：优先经二进制分段暂存（Electron 原生 IPC / Web HTTP PUT）
+ * 交给主进程走频道富媒体接口，避免 10 MiB 图片经 base64 + superjson 膨胀；
+ * 仅在不支持二进制暂存的环境中回退 base64。
+ */
 
 import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '../../../shared/router';
 import { client } from '../trpc/client';
+import { hasElectronBinaryUpload, stageAccountFile } from './accountFilePicker';
+import { IS_WEB } from './target.shared';
 
 type GuildOutput = inferRouterOutputs<AppRouter>['account']['guild'];
 export type GuildUploadedImage = GuildOutput['uploadImage'];
@@ -51,16 +57,35 @@ export async function uploadGuildImages({
   onProgress?: (done: number, total: number) => void;
 }): Promise<GuildUploadedImage[]> {
   const uploaded: GuildUploadedImage[] = [];
+  const preferBinaryStaging = IS_WEB || hasElectronBinaryUpload();
   for (const [index, file] of files.entries()) {
     signal?.throwIfAborted();
     if (!file.type.startsWith('image/') || !file.size || file.size > GUILD_IMAGE_MAX_BYTES) {
       throw new Error('请选择不超过 10 MB 的图片。');
     }
-    const base64 = await readBase64(file, signal);
-    signal?.throwIfAborted();
-    uploaded.push(
-      await client.account.guild.uploadImage.mutate({ ...binding, guild: guildId, base64 }),
-    );
+    if (preferBinaryStaging) {
+      const staged = await stageAccountFile(file, binding, signal);
+      try {
+        signal?.throwIfAborted();
+        uploaded.push(
+          await client.account.guild.uploadImage.mutate({
+            ...binding,
+            guild: guildId,
+            uploadId: staged.uploadId,
+          }),
+        );
+      } finally {
+        void client.account.pickedFileDiscard
+          .mutate({ ...binding, uploadId: staged.uploadId })
+          .catch(() => {});
+      }
+    } else {
+      const base64 = await readBase64(file, signal);
+      signal?.throwIfAborted();
+      uploaded.push(
+        await client.account.guild.uploadImage.mutate({ ...binding, guild: guildId, base64 }),
+      );
+    }
     onProgress?.(index + 1, files.length);
   }
   return uploaded;

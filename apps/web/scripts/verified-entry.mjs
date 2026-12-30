@@ -34,12 +34,14 @@ delete process.env.NODE_PATH;
 delete process.env.ELECTRON_RUN_AS_NODE;
 delete process.env.NINEBIRD_ROOT_PUBKEY_HEX;
 process.env.WEQ_NATIVE_DIR = join(root, 'native');
-// fork 仅接受内置 worker 的绝对路径，禁止把宿主当作 node -e 或通用脚本解释器。
+// 只接受清单内的固定 worker 绝对路径（fork IPC 或独立管道），禁止把宿主当作
+// node -e 或通用脚本解释器。
 const [entry, ...args] = process.argv.slice(2);
-const worker = manifest.workers.find((name) => resolve(root, name) === entry);
-if (entry !== '--server' && (!worker || typeof process.send !== 'function'))
+const ipcWorker = manifest.workers.find((name) => resolve(root, name) === entry);
+const stdioWorker = (manifest.stdioWorkers ?? []).find((name) => resolve(root, name) === entry);
+if (entry !== '--server' && !(ipcWorker && typeof process.send === 'function') && !stdioWorker)
   throw new Error('不支持的 Web 启动参数');
-const target = join(root, worker || 'server-main.mjs');
+const target = join(root, ipcWorker || stdioWorker || 'server-main.mjs');
 process.execArgv = [];
 process.argv = [process.execPath, target, ...args];
 // SEA 入口的 import() 仅解析内置模块，交由已校验的磁盘入口加载 ESM。

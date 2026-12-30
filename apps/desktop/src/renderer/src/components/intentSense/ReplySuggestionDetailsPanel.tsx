@@ -29,7 +29,7 @@ function formatTimingsDetail(timings?: ReplySuggestionTimings): string | null {
   if (!timings) return null;
   const parts: string[] = [];
   if (timings.hydrationMs != null && timings.hydrationMs > 0)
-    parts.push(`水合 ${duration(timings.hydrationMs)}`);
+    parts.push(`组装上下文 ${duration(timings.hydrationMs)}`);
   if (timings.imagesMs != null && timings.imagesMs > 0)
     parts.push(`读图 ${duration(timings.imagesMs)}`);
   if (timings.modelMs != null) {
@@ -219,7 +219,7 @@ export function ReplySuggestionDetailsPanel({
                     onRerun({ skipImages: true });
                   }}
                 >
-                  不含图极速重跑
+                  不含图重跑
                 </button>
                 <button
                   type="button"

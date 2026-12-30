@@ -5,6 +5,7 @@ import type { AccountSession } from '@weq/account';
 const fs = vi.hoisted(() => ({
   files: new Map<string, { size: number; mtimeMs: number; dev?: bigint; ino?: bigint }>(),
   listener: undefined as ((event: string, filename: string | null) => void) | undefined,
+  opened: vi.fn(),
   close: vi.fn(),
   failWatch: false,
   error: undefined as (() => void) | undefined,
@@ -19,8 +20,9 @@ vi.mock('node:fs', () => ({
     ...fs.files.get(basename(path)),
     isFile: () => true,
   }),
-  watch: (_path: string, _options: unknown, listener: typeof fs.listener) => {
+  watch: (path: string, _options: unknown, listener: typeof fs.listener) => {
     if (fs.failWatch) throw new Error('watch unavailable');
+    fs.opened(path);
     fs.listener = listener;
     return {
       close: fs.close,
@@ -37,6 +39,7 @@ afterEach(() => {
   vi.useRealTimers();
   fs.files.clear();
   fs.listener = undefined;
+  fs.opened.mockClear();
   fs.close.mockClear();
   fs.failWatch = false;
   fs.error = undefined;
@@ -122,6 +125,29 @@ describe('数据库文件变化监听', () => {
     }
   });
 
+  it('慢轮询时连接暂时繁忙，即使文件回到原样也在一秒内补读一次', async () => {
+    vi.useFakeTimers();
+    const beforeChange = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    const service = new DbWatchService({ beforeChange });
+    const hook = vi.fn();
+    fs.files.set('nt_msg.db', { size: 10, mtimeMs: 1 });
+    service.mount({ dbPath: '/fixture/nt_msg.db', onDbFileChangeHook: hook });
+    try {
+      fs.listener?.('change', 'nt_msg.db');
+      await vi.advanceTimersByTimeAsync(1000);
+      fs.files.set('nt_msg.db-wal', { size: 20, mtimeMs: 1 });
+      fs.listener?.('rename', 'nt_msg.db-wal');
+      await vi.advanceTimersByTimeAsync(100);
+      expect(beforeChange).toHaveBeenCalledOnce();
+      fs.files.delete('nt_msg.db-wal');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(hook).toHaveBeenCalledOnce();
+      expect(hook.mock.calls[0]?.[0].delta).toBe(0);
+    } finally {
+      service.dispose();
+    }
+  });
+
   it('活跃库的事件不会放慢另一个未收到事件的库的轮询', async () => {
     vi.useFakeTimers();
     const service = new DbWatchService();
@@ -145,7 +171,8 @@ describe('数据库文件变化监听', () => {
     service.mount({ dbPath: '/fixture/active.db', onDbFileChangeHook: vi.fn() });
     fs.listener?.('change', 'active.db');
     await vi.advanceTimersByTimeAsync(3000);
-    expect(fs.scan).toHaveBeenCalledTimes(6);
+    // 两次独立挂载，事件合并检查和首轮兜底各列一次目录。
+    expect(fs.scan).toHaveBeenCalledTimes(4);
     fs.files.set('quiet.db', { size: 10, mtimeMs: 1 });
     fs.listener?.('change', 'active.db');
     await vi.advanceTimersByTimeAsync(100);
@@ -156,7 +183,7 @@ describe('数据库文件变化监听', () => {
     service.dispose();
   });
 
-  it('同轮同路径只扫描一次，任务基线与回调文件信息各自独立，下一轮重新读取', async () => {
+  it('同轮同目录只扫描一次，任务基线与回调文件信息各自独立，下一轮重新读取', async () => {
     vi.useFakeTimers();
     fs.files.set('nt_msg.db', { size: 10, mtimeMs: 1 });
     fs.files.set('other.db', { size: 5, mtimeMs: 1 });
@@ -175,7 +202,7 @@ describe('数据库文件变化监听', () => {
     try {
       service.pollNow();
       await vi.advanceTimersByTimeAsync(0);
-      expect(fs.scan).toHaveBeenCalledTimes(2);
+      expect(fs.scan).toHaveBeenCalledOnce();
       expect(first).toHaveBeenCalledOnce();
       expect(second).not.toHaveBeenCalled();
       expect(other).not.toHaveBeenCalled();
@@ -184,7 +211,7 @@ describe('数据库文件变化监听', () => {
       fs.scan.mockClear();
       service.pollNow();
       await vi.advanceTimersByTimeAsync(0);
-      expect(fs.scan).toHaveBeenCalledTimes(2);
+      expect(fs.scan).toHaveBeenCalledOnce();
       expect(first).toHaveBeenCalledTimes(2);
       expect(second).toHaveBeenCalledOnce();
       expect(second.mock.calls[0]?.[0].observation).toBe(first.mock.calls[1]?.[0].observation);
@@ -195,6 +222,70 @@ describe('数据库文件变化监听', () => {
         files: [{ name: 'nt_msg.db', size: 30, mtimeMs: 3 }],
       });
       expect(other.mock.calls[0]?.[0]).toMatchObject({ prevTotal: 5, total: 15 });
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it('同目录共享监听，另一目录独立扫描，最后一个任务离开才关闭', async () => {
+    vi.useFakeTimers();
+    const service = new DbWatchService();
+    const hook = vi.fn();
+    const first = service.mount({ dbPath: '/a/nt_msg.db', onDbFileChangeHook: vi.fn() });
+    const listener = fs.listener!;
+    const last = service.mount({ dbPath: '/a/group_info.db', onDbFileChangeHook: hook });
+    service.mount({ dbPath: '/b/nt_msg.db', onDbFileChangeHook: vi.fn() });
+    try {
+      expect(fs.opened.mock.calls).toEqual([[resolve('/a')], [resolve('/b')]]);
+      first.unmount();
+      expect(fs.close).not.toHaveBeenCalled();
+      fs.scan.mockClear();
+      listener('change', 'nt_msg.db-wal');
+      await vi.advanceTimersByTimeAsync(100);
+      expect(fs.scan).not.toHaveBeenCalled();
+      fs.files.set('group_info.db-wal', { size: 30, mtimeMs: 1 });
+      listener('rename', 'group_info.db-wal');
+      await vi.advanceTimersByTimeAsync(100);
+      expect(fs.scan.mock.calls).toEqual([[resolve('/a')], [resolve('/b')]]);
+      expect(hook).toHaveBeenCalledOnce();
+      last.unmount();
+      expect(fs.close).toHaveBeenCalledOnce();
+      fs.scan.mockClear();
+      listener('change', null);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(fs.scan).not.toHaveBeenCalled();
+    } finally {
+      service.dispose();
+    }
+    expect(fs.close).toHaveBeenCalledTimes(2);
+  });
+
+  it('同目录监听失效后所有任务继续轮询，新监听不受旧事件影响', async () => {
+    vi.useFakeTimers();
+    const service = new DbWatchService();
+    const a = vi.fn();
+    const b = vi.fn();
+    service.mount({ dbPath: '/fixture/a.db', onDbFileChangeHook: a });
+    service.mount({ dbPath: '/fixture/b.db', onDbFileChangeHook: b });
+    try {
+      const fail = fs.error!;
+      fs.listener?.('change', 'a.db');
+      fs.listener?.('change', 'b.db');
+      await vi.advanceTimersByTimeAsync(1000);
+      fail();
+      fs.files.set('a.db', { size: 1, mtimeMs: 1 });
+      fs.files.set('b.db', { size: 2, mtimeMs: 1 });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(a).toHaveBeenCalledOnce();
+      expect(b).toHaveBeenCalledOnce();
+      service.mount({ dbPath: '/fixture/c.db', onDbFileChangeHook: vi.fn() });
+      fail();
+      expect(fs.opened).toHaveBeenCalledTimes(2);
+      expect(fs.close).toHaveBeenCalledOnce();
+      fs.files.delete('b.db');
+      fs.listener?.('change', 'b.db');
+      await vi.advanceTimersByTimeAsync(100);
+      expect(b).toHaveBeenCalledTimes(2);
     } finally {
       service.dispose();
     }
@@ -286,6 +377,7 @@ describe('数据库文件变化监听', () => {
     first.unmount();
     expect(firstDispose).toHaveBeenCalledOnce();
     expect(secondDispose).not.toHaveBeenCalled();
+    expect(fs.close).not.toHaveBeenCalled();
     fs.files.set('nt_msg.db', { size: 10, mtimeMs: 2 });
     await vi.advanceTimersByTimeAsync(1000);
     expect(secondRead).toHaveBeenCalledOnce();
@@ -295,7 +387,7 @@ describe('数据库文件变化监听', () => {
     second.unmount();
     expect(firstDispose).toHaveBeenCalledOnce();
     expect(secondDispose).toHaveBeenCalledOnce();
-    expect(fs.close).toHaveBeenCalledTimes(2);
+    expect(fs.close).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });
 

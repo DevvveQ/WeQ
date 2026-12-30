@@ -34,4 +34,7 @@ export interface UiAccount {
   // ---- new-start mode ----
   /** 本地缓存了 A1 Key，可先尝试快速登录。 */
   hasA1Key?: boolean;
+
+  /** 同应用另一窗口或其他 WeQ 实例中的打开状态。 */
+  openState?: 'window' | 'window-other-source' | 'instance';
 }

@@ -660,7 +660,7 @@ export function createReportQueries(
         : {}),
       /**
        * 我在一个群里的成员身份 + 等级名。只给冠军群查一次；本地成员行 / 群元
-       * 数据缺失时返回 null，页面优雅降级而不是编造一个假头衔。
+       * 数据缺失时返回 null，页面据此省略头衔，不编造假值。
        */
       async standing(groupCode: string) {
         const code = BigInt(groupCode);

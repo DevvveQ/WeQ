@@ -26,6 +26,7 @@ type TestAnimation = {
   play: ReturnType<typeof vi.fn>;
   pause: ReturnType<typeof vi.fn>;
   destroy: ReturnType<typeof vi.fn>;
+  resize: ReturnType<typeof vi.fn>;
   complete(): void;
   frame: SVGSVGElement | HTMLCanvasElement;
   goToAndStop: ReturnType<typeof vi.fn>;
@@ -79,7 +80,8 @@ beforeEach(() => {
       const listeners = new Map<string, Set<() => void>>();
       const frame =
         config.renderer === 'canvas'
-          ? (config.rendererSettings as { context: CanvasRenderingContext2D }).context.canvas
+          ? ((config.rendererSettings as { context?: CanvasRenderingContext2D } | undefined)
+              ?.context?.canvas ?? document.createElement('canvas'))
           : document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       config.container?.appendChild(frame);
       const animation: TestAnimation = {
@@ -94,6 +96,7 @@ beforeEach(() => {
         pause: vi.fn(() => {
           animation.playing = false;
         }),
+        resize: vi.fn(),
         destroy: vi.fn(() => {
           animation.playing = false;
           frame.remove();
@@ -596,4 +599,120 @@ it('浮屏挂件同样只暂停而不销毁重建，卸载中止资源并释放�
   expect(signal?.aborted).toBe(true);
   expect(animation.destroy).toHaveBeenCalledTimes(1);
   expect(observers[0]!.disconnect).toHaveBeenCalledTimes(1);
+});
+
+it('faceLottie 轮转复用已解析对象克隆而非重复 JSON.parse，且隔离 lottie 就地改写', async () => {
+  const parseSpy = vi.spyOn(JSON, 'parse');
+  const seenAnimationData: Array<{ __complete?: boolean; layers?: Array<{ nm?: string }> }> = [];
+  const origImpl = player.loadAnimation.getMockImplementation()!;
+  player.loadAnimation.mockImplementation((config: AnimationConfigWithData<'svg' | 'canvas'>) => {
+    const data = config.animationData as { __complete?: boolean; layers?: Array<{ nm?: string }> };
+    seenAnimationData.push(data);
+    // 模拟 lottie-web 就地改写 animationData
+    data.__complete = true;
+    return origImpl(config);
+  });
+  vi.mocked(fetch).mockResolvedValue({
+    ok: true,
+    text: async () => '{"w":512,"h":512,"layers":[{"nm":"base"}]}',
+  } as Response);
+
+  await act(async () => root.render(face(true, 701)));
+  await tick();
+  expect(parseSpy).toHaveBeenCalledTimes(1);
+  expect(seenAnimationData).toHaveLength(1);
+
+  // 离屏销毁再回到视口重新加载同一资源：命中已解析对象缓存，不再调用 JSON.parse，且拿到干净克隆。
+  await act(async () => observers[0]!.notify(false));
+  await act(async () => observers[0]!.notify(true));
+  await tick();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(parseSpy).toHaveBeenCalledTimes(1);
+  expect(seenAnimationData).toHaveLength(2);
+  expect(seenAnimationData[1]).not.toBe(seenAnimationData[0]);
+  expect(seenAnimationData[1]?.layers?.[0]).toEqual({ nm: 'base' });
+});
+
+it('浮屏挂件优先使用 canvas 渲染并关闭 subframe，2D 上下文不可用时安全回退 svg', async () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        Object.defineProperties(target, {
+          clientWidth: { value: 720 },
+          clientHeight: { value: 1280 },
+        });
+        this.callback([], this as unknown as ResizeObserver);
+      }
+      disconnect() {}
+    },
+  );
+  await act(async () => root.render(h(ScreenWidget, { widgetId: '1' })));
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 70)));
+  expect(player.loadAnimation).toHaveBeenCalledWith(
+    expect.objectContaining({ renderer: 'canvas' }),
+  );
+  const firstAnim = player.loadAnimation.mock.results[0]?.value as {
+    setSubframe: ReturnType<typeof vi.fn>;
+  };
+  expect(firstAnim.setSubframe).toHaveBeenCalledWith(false);
+
+  // 模拟 Canvas 2D 不可用：安全回退到 svg 渲染器
+  await act(async () => root.render(null));
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  await act(async () => root.render(h(ScreenWidget, { widgetId: '2' })));
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 70)));
+  expect(player.loadAnimation).toHaveBeenLastCalledWith(
+    expect.objectContaining({ renderer: 'svg' }),
+  );
+});
+
+it('浮屏挂件等比缩放或 preserveCanvas 缩放时调用 anim.resize() 更新画布分辨率且不重建动画', async () => {
+  const resizeListeners: Array<{ target: Element; callback: ResizeObserverCallback }> = [];
+  let boxWidth = 700;
+  let boxHeight = 500;
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        Object.defineProperties(target, {
+          clientWidth: { configurable: true, get: () => boxWidth },
+          clientHeight: { configurable: true, get: () => boxHeight },
+        });
+        resizeListeners.push({ target, callback: this.callback });
+        this.callback([], this as unknown as ResizeObserver);
+      }
+      disconnect() {}
+    },
+  );
+
+  // 1. 等比缩放（700x500 -> 1400x1000，aspect 保持 1.4）：不重建动画，直接调用 anim.resize()
+  await act(async () => root.render(h(ScreenWidget, { widgetId: '1' })));
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 70)));
+  expect(animations).toHaveLength(1);
+  const anim1 = animations[0]!;
+  expect(anim1.resize).not.toHaveBeenCalled();
+
+  boxWidth = 1400;
+  boxHeight = 1000;
+  await act(async () => {
+    resizeListeners.at(-1)!.callback([], {} as ResizeObserver);
+  });
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 70)));
+  expect(animations).toHaveLength(1);
+  expect(anim1.resize).toHaveBeenCalledTimes(1);
+
+  // 2. preserveCanvas 模式下缩放容器同样调用 anim.resize()
+  await act(async () => root.render(h(ScreenWidget, { widgetId: '2', preserveCanvas: true })));
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(animations).toHaveLength(2);
+  const anim2 = animations[1]!;
+  boxWidth = 360;
+  boxHeight = 640;
+  await act(async () => {
+    resizeListeners.at(-1)!.callback([], {} as ResizeObserver);
+  });
+  expect(anim2.resize).toHaveBeenCalledTimes(1);
 });

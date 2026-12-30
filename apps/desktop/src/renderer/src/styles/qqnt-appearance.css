@@ -225,7 +225,8 @@ html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-them
 /* 桌面联系人右侧工作区页首与聊天顶栏、资料工具条共用透明底，避免多出独立灰条。 */
 html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-theme]:not(
     [data-weq-layout='single']
-  ) body
+  )
+  body
   .app-shell
   > .chat-main
   :is(.weq-notice-panel, .weq-os-page)
@@ -357,15 +358,17 @@ html:where(:is([data-weq-layout='single'], [data-weq-input='touch'])):is(
   )[data-theme]
   body
   .chat-pane {
-  --chat-header-height: var(--weq-mobile-header-height, calc(52px + env(safe-area-inset-top, 0px)));
+  --chat-header-height: var(
+    --weq-mobile-header-height,
+    calc(52px + var(--weq-safe-top, env(safe-area-inset-top, 0px)))
+  );
 }
 
 /* 仅手机／单栏 Web 壳使用触控大行；多栏（含 iPad 横屏）与桌面端共用同一套行高、头像与边距。 */
 html:where([data-weq-layout='single']):is(
   [data-component-style='qqnt'],
   [data-component-style='yunli']
-)[data-theme]
-.weq-web-shell {
+)[data-theme] .weq-web-shell {
   --weq-conversation-row-height: 76px;
   --weq-qqnt-row-avatar: 50px;
   --weq-qqnt-row-padding: 10px 16px;

@@ -1,5 +1,5 @@
 import { bounded, networkFetch } from '@weq/network';
-import { readZipEntries } from '@weq/service';
+import { readZipEntries, readZipEntriesAsync, type ZipEntry } from '@weq/service';
 import { giftAssetUrl } from '@weq/service/ark-cards';
 
 const MiB = 1024 ** 2;
@@ -44,13 +44,13 @@ function frameImage(bytes: Buffer): { mime: string; width: number; height: numbe
   return undefined;
 }
 
-/** Ark Lottie ZIP 自带贴图。以数据 URL 回传一次，Web／Remote 无需逐帧请求。 */
-export function decodeGiftAnimation(archive: Buffer): Record<string, unknown> {
-  const entries = readZipEntries(archive, {
-    maxEntries: 160,
-    maxEntryBytes: 4 * MiB,
-    maxTotalBytes: 12 * MiB,
-  });
+const GIFT_ZIP_LIMITS = {
+  maxEntries: 160,
+  maxEntryBytes: 4 * MiB,
+  maxTotalBytes: 12 * MiB,
+} as const;
+
+function parseGiftAnimationEntries(entries: readonly ZipEntry[]): Record<string, unknown> {
   const json = entries.find((entry) => entry.name === 'data.json');
   if (!json || json.data.length > MiB) throw new Error('礼物动画缺少有效的 data.json');
   const animation: unknown = JSON.parse(json.data.toString('utf8'));
@@ -110,6 +110,20 @@ export function decodeGiftAnimation(archive: Buffer): Record<string, unknown> {
   return animation;
 }
 
+/** Ark Lottie ZIP 自带贴图。以数据 URL 回传一次，Web／Remote 无需逐帧请求。 */
+export function decodeGiftAnimation(archive: Buffer): Record<string, unknown> {
+  return parseGiftAnimationEntries(readZipEntries(archive, GIFT_ZIP_LIMITS));
+}
+
+/** 异步解压礼物动画 ZIP（卸载至主计算线程）。 */
+export async function decodeGiftAnimationAsync(
+  archive: Buffer,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const entries = await readZipEntriesAsync(archive, GIFT_ZIP_LIMITS, { signal });
+  return parseGiftAnimationEntries(entries);
+}
+
 async function downloadGiftAnimation(url: string): Promise<string> {
   const signal = AbortSignal.timeout(15_000);
   const response = await networkFetch(url, { signal, redirect: 'error' });
@@ -135,7 +149,7 @@ async function downloadGiftAnimation(url: string): Promise<string> {
   } finally {
     void reader.cancel().catch(() => {});
   }
-  return JSON.stringify(decodeGiftAnimation(Buffer.concat(chunks, bytes)));
+  return JSON.stringify(await decodeGiftAnimationAsync(Buffer.concat(chunks, bytes), signal));
 }
 
 export async function giftAnimationResponse(src: string, signal: AbortSignal): Promise<Response> {

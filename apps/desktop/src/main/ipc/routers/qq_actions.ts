@@ -1103,15 +1103,10 @@ export function createQQActionsRouter(
         }),
       )
       .mutation(async ({ input }) => {
-        if (Buffer.from(input.base64, 'base64').toString('base64') !== input.base64)
-          throw new Error('视频分段编码无效');
+        const bytes = Buffer.from(input.base64, 'base64');
+        if (bytes.toString('base64') !== input.base64) throw new Error('视频分段编码无效');
         const s = resolve(input);
-        const result = await videoStaging.append(
-          s,
-          input.uploadId,
-          input.offset,
-          Buffer.from(input.base64, 'base64'),
-        );
+        const result = await videoStaging.append(s, input.uploadId, input.offset, bytes);
         if (resolve(input) !== s) throw new Error('账号已切换，已停止视频暂存');
         return result;
       }),

@@ -1,7 +1,13 @@
-import { createServer } from 'node:http';
-import { connect } from 'node:net';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer, request as httpRequest } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
+import { connect, type AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
+  createHttpTransport,
   networkFetch,
   clearSourceHealth,
   downloadSources,
@@ -12,12 +18,47 @@ import {
   resolveDownloadSources,
 } from '../src/index';
 
+const tempDirs: string[] = [];
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   setNetworkTransport();
   clearSourceHealth();
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+
+function createSelfSignedCert(): { key: string; cert: string } {
+  const dir = mkdtempSync(join(tmpdir(), 'weq-net-cert-'));
+  tempDirs.push(dir);
+  const keyPath = join(dir, 'key.pem');
+  const certPath = join(dir, 'cert.pem');
+  execFileSync(
+    'openssl',
+    [
+      'req',
+      '-x509',
+      '-newkey',
+      'ec',
+      '-pkeyopt',
+      'ec_paramgen_curve:prime256v1',
+      '-nodes',
+      '-keyout',
+      keyPath,
+      '-out',
+      certPath,
+      '-days',
+      '1',
+      '-subj',
+      '/CN=127.0.0.1',
+    ],
+    { stdio: 'ignore' },
+  );
+  return {
+    key: readFileSync(keyPath, 'utf8'),
+    cert: readFileSync(certPath, 'utf8'),
+  };
+}
 it('宿主与请求作用域注入保留完整请求参数', async () => {
   const transport = vi.fn<typeof fetch>(async () => new Response('host'));
   setNetworkTransport(transport);
@@ -74,7 +115,25 @@ it('环境代理与 NO_PROXY 通过实际 HTTP 隧道验证', async () => {
       }),
     );
   });
-  const proxy = createServer();
+  const proxy = createServer((clientReq, clientRes) => {
+    tunnels++;
+    const target = new URL(clientReq.url!);
+    const upstreamReq = httpRequest(
+      {
+        hostname: target.hostname,
+        port: target.port,
+        path: `${target.pathname}${target.search}`,
+        method: clientReq.method,
+        headers: clientReq.headers,
+      },
+      (upstreamRes) => {
+        clientRes.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers);
+        upstreamRes.pipe(clientRes);
+      },
+    );
+    upstreamReq.on('error', () => clientRes.destroy());
+    clientReq.pipe(upstreamReq);
+  });
   proxy.on('connect', (request, socket, head) => {
     tunnels++;
     const [host, port] = request.url!.split(':');
@@ -113,6 +172,127 @@ it('环境代理与 NO_PROXY 通过实际 HTTP 隧道验证', async () => {
     expect(await (await networkFetch(`http://localhost:${originPort}`)).text()).toBe('origin');
     expect(tunnels).toBe(beforeBypass);
   } finally {
+    origin.closeAllConnections();
+    proxy.closeAllConnections();
+    origin.close();
+    proxy.close();
+  }
+});
+it('NO_PROXY 在 undici@8 中区分通配子域与顶域，支持端口规则并随环境变量刷新', async () => {
+  let proxied = 0;
+  const origin = createServer((_request, response) => {
+    response.end('origin');
+  });
+  const proxy = createServer((clientReq, clientRes) => {
+    proxied += 1;
+    const target = new URL(clientReq.url!);
+    const upstreamReq = httpRequest(
+      {
+        hostname: target.hostname,
+        port: target.port,
+        path: `${target.pathname}${target.search}`,
+        method: clientReq.method,
+        headers: clientReq.headers,
+      },
+      (upstreamRes) => {
+        clientRes.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers);
+        upstreamRes.pipe(clientRes);
+      },
+    );
+    upstreamReq.on('error', () => clientRes.destroy());
+    clientReq.pipe(upstreamReq);
+  });
+  await new Promise<void>((resolve) => origin.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  const originPort = (origin.address() as AddressInfo).port;
+  const proxyPort = (proxy.address() as AddressInfo).port;
+  const otherPort = originPort === 65535 ? 65534 : originPort + 1;
+  try {
+    vi.stubEnv('HTTP_PROXY', `http://127.0.0.1:${proxyPort}`);
+    vi.stubEnv('http_proxy', undefined);
+    vi.stubEnv('https_proxy', undefined);
+    vi.stubEnv('no_proxy', undefined);
+
+    // undici@8：`*.localhost` 仅匹配子域、不匹配顶域 `localhost`。
+    vi.stubEnv('NO_PROXY', '*.localhost');
+    expect(await (await networkFetch(`http://localhost:${originPort}`)).text()).toBe('origin');
+    expect(proxied).toBe(1);
+
+    // `.localhost` 匹配顶域与子域，且修改 NO_PROXY 后会刷新缓存代理。
+    vi.stubEnv('NO_PROXY', '.localhost');
+    expect(await (await networkFetch(`http://localhost:${originPort}`)).text()).toBe('origin');
+    expect(proxied).toBe(1);
+
+    // `host:port` 仅对指定端口直连，其他端口继续走代理。
+    vi.stubEnv('NO_PROXY', `127.0.0.1:${originPort}`);
+    expect(await (await networkFetch(`http://127.0.0.1:${originPort}`)).text()).toBe('origin');
+    expect(proxied).toBe(1);
+
+    vi.stubEnv('NO_PROXY', `127.0.0.1:${otherPort}`);
+    expect(await (await networkFetch(`http://127.0.0.1:${originPort}`)).text()).toBe('origin');
+    expect(proxied).toBe(2);
+  } finally {
+    origin.closeAllConnections();
+    proxy.closeAllConnections();
+    origin.close();
+    proxy.close();
+  }
+});
+it('UndiciHttpTransport 在 allowH2 启用时经 HTTPS_PROXY 透明回退 HTTP/1.1 并遵循 NO_PROXY 直连', async () => {
+  const { key, cert } = createSelfSignedCert();
+  const seenVersions: string[] = [];
+  const origin = createHttpsServer({ key, cert }, (req, res) => {
+    seenVersions.push(req.httpVersion);
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end(req.url ?? '');
+  });
+  let tunnels = 0;
+  const proxy = createServer();
+  proxy.on('connect', (request, socket, head) => {
+    tunnels += 1;
+    const [host, port] = String(request.url ?? '').split(':');
+    const upstream = connect(Number(port), host || '127.0.0.1', () => {
+      socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      if (head.length) upstream.write(head);
+      socket.pipe(upstream);
+      upstream.pipe(socket);
+    });
+    upstream.on('error', () => socket.destroy());
+    socket.on('error', () => upstream.destroy());
+    socket.on('close', () => upstream.destroy());
+  });
+  await new Promise<void>((resolve) => origin.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  const originPort = (origin.address() as AddressInfo).port;
+  const proxyPort = (proxy.address() as AddressInfo).port;
+  const transport = createHttpTransport({
+    allowH2: true,
+    respectEnvProxy: true,
+    connect: { rejectUnauthorized: false },
+  });
+  try {
+    vi.stubEnv('HTTPS_PROXY', `http://127.0.0.1:${proxyPort}`);
+    vi.stubEnv('https_proxy', undefined);
+    vi.stubEnv('no_proxy', undefined);
+    vi.stubEnv('NO_PROXY', undefined);
+
+    const proxiedRes = await transport.request({
+      url: `https://127.0.0.1:${originPort}/via-proxy`,
+    });
+    expect(proxiedRes.status).toBe(200);
+    expect(proxiedRes.body.toString('utf8')).toBe('/via-proxy');
+    expect(tunnels).toBe(1);
+
+    vi.stubEnv('NO_PROXY', '127.0.0.1');
+    const directRes = await transport.request({
+      url: `https://127.0.0.1:${originPort}/direct`,
+    });
+    expect(directRes.status).toBe(200);
+    expect(directRes.body.toString('utf8')).toBe('/direct');
+    expect(tunnels).toBe(1);
+    expect(seenVersions).toEqual(['1.1', '1.1']);
+  } finally {
+    transport.dispose();
     origin.closeAllConnections();
     proxy.closeAllConnections();
     origin.close();

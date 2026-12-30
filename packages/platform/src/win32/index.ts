@@ -221,7 +221,13 @@ export {
   readUserDataInfo,
 } from './paths';
 export type { UserDataInfo } from './paths';
-export { findQqInstallRoot, findQqExe } from './registry';
+export {
+  findQqInstallRoot,
+  findQqInstallRootAsync,
+  findQqExe,
+  findQqExeAsync,
+  readUninstallStringAsync,
+} from './registry';
 export {
   resolveQqVersionDir,
   findQqWrapperNode,

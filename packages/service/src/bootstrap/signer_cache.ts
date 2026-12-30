@@ -17,16 +17,47 @@
 
 import { createHash } from 'node:crypto';
 import { closeSync, openSync, readSync, statSync } from 'node:fs';
+import { open, stat, type FileHandle } from 'node:fs/promises';
 import type { NtHelperBinding } from '@weq/native';
 import { getLogger } from '../common/logger';
 import { readJsonFile, writeJsonFileAtomic } from '../common/json_store';
+import { describeSignPolicyCacheSync, type SignPolicySyncSummary } from './sign_policy_runtime';
 
 const logger = getLogger().child({ scope: 'signer-cache' });
 
-/** 缓存的失效策略：文件指纹（size + mtimeNs）变了就重算 hash。 */
+/**
+ * 缓存的失效策略：文件指纹（size + mtimeNs；新版再加 dev/ino/ctimeNs）。
+ * 旧缓存只有前两项，仍可读；新条目补齐后能识别同大小、同 mtime 的换包。
+ */
 interface FileStamp {
   size: number;
   mtimeNs: string;
+  dev?: string;
+  ino?: string;
+  ctimeNs?: string;
+}
+
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+function hasExtendedStamp(stamp: FileStamp | undefined): boolean {
+  return Boolean(
+    stamp && stamp.dev !== undefined && stamp.ino !== undefined && stamp.ctimeNs !== undefined,
+  );
+}
+
+function sameFileStamp(
+  a: Pick<FileStamp, 'size' | 'mtimeNs' | 'dev' | 'ino' | 'ctimeNs'>,
+  b: Pick<FileStamp, 'size' | 'mtimeNs' | 'dev' | 'ino' | 'ctimeNs'>,
+): boolean {
+  return (
+    a.size === b.size &&
+    a.mtimeNs === b.mtimeNs &&
+    (a.dev === undefined || a.dev === b.dev) &&
+    (a.ino === undefined || a.ino === b.ino) &&
+    (a.ctimeNs === undefined || a.ctimeNs === b.ctimeNs)
+  );
 }
 
 /** 一个 `wrapper.node` 的缓存条目。 */
@@ -59,11 +90,37 @@ export interface SignerCacheFile {
 const CACHE_FILE = 'signer-cache.json';
 const READ_CHUNK = 4 * 1024 * 1024;
 
+function stampFromStat(value: {
+  dev: bigint;
+  ino: bigint;
+  size: bigint;
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+}): FileStamp {
+  return {
+    size: Number(value.size),
+    mtimeNs: value.mtimeNs.toString(),
+    dev: value.dev.toString(),
+    ino: value.ino.toString(),
+    ctimeNs: value.ctimeNs.toString(),
+  };
+}
+
 function fileStamp(path: string): FileStamp | null {
   try {
     const stat = statSync(path, { bigint: true });
     if (!stat.isFile()) return null;
-    return { size: Number(stat.size), mtimeNs: stat.mtimeNs.toString() };
+    return stampFromStat(stat);
+  } catch {
+    return null;
+  }
+}
+
+async function fileStampAsync(path: string): Promise<FileStamp | null> {
+  try {
+    const value = await stat(path, { bigint: true });
+    if (!value.isFile()) return null;
+    return stampFromStat(value);
   } catch {
     return null;
   }
@@ -90,6 +147,30 @@ function sha256File(path: string): string | null {
     return null;
   } finally {
     closeSync(fd);
+  }
+}
+
+/** 异步分块算 sha256，避免启动/预热在事件循环上同步读完整大文件。 */
+async function sha256FileAsync(path: string): Promise<string | null> {
+  let handle: FileHandle | undefined;
+  try {
+    handle = await open(path, 'r');
+  } catch {
+    return null;
+  }
+  try {
+    const hash = createHash('sha256');
+    const buffer = Buffer.allocUnsafe(READ_CHUNK);
+    for (;;) {
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+      if (bytesRead <= 0) break;
+      hash.update(buffer.subarray(0, bytesRead));
+    }
+    return hash.digest('hex').toUpperCase();
+  } catch {
+    return null;
+  } finally {
+    await handle.close().catch(() => undefined);
   }
 }
 
@@ -171,6 +252,14 @@ export function matchSignerCacheEntry(
   if (!stamp) return 'missing';
   if (stamp.size !== entry.stamp.size || stamp.mtimeNs !== entry.stamp.mtimeNs)
     return 'hash-changed';
+  if (
+    entry.stamp.dev !== undefined &&
+    (stamp.dev !== entry.stamp.dev ||
+      stamp.ino !== entry.stamp.ino ||
+      stamp.ctimeNs !== entry.stamp.ctimeNs)
+  ) {
+    return 'hash-changed';
+  }
   return 'hit';
 }
 
@@ -194,6 +283,27 @@ export function fingerprintWrapper(
   const sha256 = sha256File(wrapperPath);
   if (!sha256) return null;
   return { stamp, sha256 };
+}
+
+async function fingerprintWrapperAsync(
+  wrapperPath: string,
+): Promise<{ stamp: FileStamp; sha256: string } | null> {
+  const before = await fileStampAsync(wrapperPath);
+  if (!before) return null;
+  const sha256 = await sha256FileAsync(wrapperPath);
+  if (!sha256) return null;
+  const after = await fileStampAsync(wrapperPath);
+  if (
+    !after ||
+    after.size !== before.size ||
+    after.mtimeNs !== before.mtimeNs ||
+    after.dev !== before.dev ||
+    after.ino !== before.ino ||
+    after.ctimeNs !== before.ctimeNs
+  ) {
+    return null;
+  }
+  return { stamp: before, sha256 };
 }
 
 /**
@@ -251,55 +361,72 @@ export async function warmupSigner(
     return { ...base, outcome: 'failed', error: 'wrapper.node 不存在或不可读' };
   }
 
+  // 预热是后台任务：至少让出一轮事件循环，启动/首包调用方不被同步扫描拖住。
+  await yieldToEventLoop();
   const started = Date.now();
   const cache = readSignerCache(appDataRoot);
   const cached = cache.entries[wrapperPath];
   const match = matchSignerCacheEntry(cached, wrapperPath);
+  let cacheUsable = match === 'hit' && Boolean(cached);
+  if (cacheUsable && cached && !hasExtendedStamp(cached.stamp)) {
+    // 旧缓存只有 size + mtime：升级后异步核对一次内容摘要，避免同大小同时间
+    // 的换包误命中；核对通过后把指纹迁移成扩展格式。
+    const actualSha = await sha256FileAsync(wrapperPath);
+    if (!actualSha || actualSha !== cached.sha256.toUpperCase()) cacheUsable = false;
+  }
 
   const warmup = nt.warmupSigner?.bind(nt);
   const readRvas = nt.signerRvas?.bind(nt);
 
-  if (match === 'hit' && cached && warmup) {
+  if (cacheUsable && cached && warmup) {
     try {
       const ok = await warmup(wrapperPath, cached.signCoreRva, cached.vmRva);
       if (ok) {
-        const actual = readRvas?.(wrapperPath) ?? null;
-        const result: SignerWarmupResult = {
-          outcome: 'cache-hit',
-          wrapperPath,
-          version,
-          sha256: cached.sha256,
-          signCoreRva: actual?.signCoreRva ?? cached.signCoreRva,
-          vmRva: actual?.vmRva ?? cached.vmRva,
-          vmKind: cached.vmKind,
-          pathUsed: cached.pathUsed,
-          elapsedMs: Date.now() - started,
-          error: null,
-        };
-        rememberSignerHints(
-          wrapperPath,
-          actual?.signCoreRva ?? cached.signCoreRva,
-          actual?.vmRva ?? cached.vmRva ?? null,
-        );
-        // native 侧校验失败时会静默重扫；只有 RVA 真的变了才需要回写。
-        if (
-          actual &&
-          (actual.signCoreRva !== cached.signCoreRva || actual.vmRva !== cached.vmRva)
-        ) {
-          storeSignerCacheEntry(appDataRoot, {
-            ...cached,
+        const afterStamp = fileStamp(wrapperPath);
+        if (afterStamp && sameFileStamp(afterStamp, stamp)) {
+          const actual = readRvas?.(wrapperPath) ?? null;
+          const result: SignerWarmupResult = {
+            outcome: 'cache-hit',
+            wrapperPath,
             version,
-            signCoreRva: actual.signCoreRva ?? cached.signCoreRva,
-            vmRva: actual.vmRva ?? null,
-            vmKind: actual.vmRva === null ? null : (cached.vmKind ?? null),
-            verifiedAt: Date.now(),
+            sha256: cached.sha256,
+            signCoreRva: actual?.signCoreRva ?? cached.signCoreRva,
+            vmRva: actual?.vmRva ?? cached.vmRva,
+            vmKind: cached.vmKind,
+            pathUsed: cached.pathUsed,
+            elapsedMs: Date.now() - started,
+            error: null,
+          };
+          rememberSignerHints(
+            wrapperPath,
+            actual?.signCoreRva ?? cached.signCoreRva,
+            actual?.vmRva ?? cached.vmRva ?? null,
+          );
+          // native 侧校验失败时会静默重扫；RVA 变化或旧指纹迁移时回写缓存。
+          if (
+            !hasExtendedStamp(cached.stamp) ||
+            (actual && (actual.signCoreRva !== cached.signCoreRva || actual.vmRva !== cached.vmRva))
+          ) {
+            storeSignerCacheEntry(appDataRoot, {
+              ...cached,
+              version,
+              stamp: afterStamp,
+              signCoreRva: actual?.signCoreRva ?? cached.signCoreRva,
+              vmRva: actual?.vmRva ?? cached.vmRva ?? null,
+              vmKind: (actual?.vmRva ?? cached.vmRva) === null ? null : (cached.vmKind ?? null),
+              verifiedAt: Date.now(),
+            });
+          }
+          logger.info('signer warmup used the cached rvas', {
+            event: 'signer-warmup',
+            ...logFields(result),
           });
+          return result;
         }
-        logger.info('signer warmup used the cached rvas', {
+        logger.warn('wrapper changed during cached warmup; rescanning', {
           event: 'signer-warmup',
-          ...logFields(result),
+          wrapperPath,
         });
-        return result;
       }
       logger.warn('cached rvas were rejected; rescanning', {
         event: 'signer-warmup',
@@ -325,6 +452,7 @@ export async function warmupSigner(
     };
   }
   try {
+    await yieldToEventLoop();
     const report = check(wrapperPath, 1);
     const signCoreRva = report.signCoreRva ?? null;
     if (signCoreRva === null) {
@@ -335,7 +463,7 @@ export async function warmupSigner(
         error: report.signCoreError ?? 'sign core 定位失败',
       };
     }
-    const fp = fingerprintWrapper(wrapperPath);
+    const fp = await fingerprintWrapperAsync(wrapperPath);
     const result: SignerWarmupResult = {
       outcome: 'scanned',
       wrapperPath,
@@ -386,6 +514,8 @@ export interface SignerCacheStatus {
   verifiedAt: number | null;
   /** `hit` = 缓存对当前文件有效；`stale` = 文件变了；`missing` = 没扫过。 */
   state: 'hit' | 'stale' | 'missing';
+  /** 动态命令表来源与计数（扫描表 / 内置表、缓存、失败信息）。 */
+  commandPolicy: SignPolicySyncSummary;
 }
 
 export function describeSignerCache(
@@ -393,7 +523,7 @@ export function describeSignerCache(
   wrapperPath: string | null,
   version: string | null,
 ): SignerCacheStatus {
-  const base: SignerCacheStatus = {
+  const base: Omit<SignerCacheStatus, 'commandPolicy'> = {
     wrapperPath,
     version,
     sha256: null,
@@ -404,9 +534,15 @@ export function describeSignerCache(
     verifiedAt: null,
     state: 'missing',
   };
-  if (!wrapperPath) return base;
+  if (!wrapperPath) {
+    return {
+      ...base,
+      commandPolicy: describeSignPolicyCacheSync({ appDataRoot, wrapperPath: null }),
+    };
+  }
   const entry = readSignerCache(appDataRoot).entries[wrapperPath];
-  if (!entry) return base;
+  const commandPolicy = describeSignPolicyCacheSync({ appDataRoot, wrapperPath });
+  if (!entry) return { ...base, commandPolicy };
   const match = matchSignerCacheEntry(entry, wrapperPath);
   return {
     wrapperPath,
@@ -419,6 +555,7 @@ export function describeSignerCache(
     pathUsed: entry.pathUsed,
     verifiedAt: entry.verifiedAt,
     state: match === 'hit' ? 'hit' : match === 'hash-changed' ? 'stale' : 'missing',
+    commandPolicy,
   };
 }
 

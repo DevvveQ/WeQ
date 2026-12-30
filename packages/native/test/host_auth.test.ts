@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { authenticateNativeHost } from '../src/loader';
+import { authenticateNativeHost, verifyHostCapabilities } from '../src/loader';
 import { verifyAddonBeforeRequire, verifyP256Signature } from '../src/provenance';
 
 it('signs the native challenge and handles unavailable or rejected hosts', () => {
@@ -86,5 +86,55 @@ it('authenticates the installed addon digest against the signed release bytes', 
     expect(verify).toThrow(/Invalid install receipt/);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('校验握手后的宿主角色与能力，拒绝错角色和缺失 ABI', () => {
+  const desktop = {
+    apiVersion: 1,
+    role: 'desktop' as const,
+    authenticated: true,
+    hostAuthorization: 'verified' as const,
+    capabilities: ['desktop.all'],
+  };
+  const binding = { getHostCapabilities: () => desktop };
+  expect(verifyHostCapabilities(binding, true)).toEqual(desktop);
+  expect(() =>
+    verifyHostCapabilities({ getHostCapabilities: () => ({ ...desktop, role: 'web' }) }, false),
+  ).toThrow(/HOST_CONTRACT_MISMATCH/);
+  const local = {
+    apiVersion: 1,
+    role: 'none' as const,
+    authenticated: false,
+    hostAuthorization: 'local' as const,
+    capabilities: ['dev.local'],
+  };
+  expect(verifyHostCapabilities({ getHostCapabilities: () => local }, false)).toEqual(local);
+  expect(() =>
+    verifyHostCapabilities({ getHostCapabilities: () => ({ ...desktop, role: 'bot' }) }, true),
+  ).toThrow(/HOST_CONTRACT_MISMATCH/);
+  expect(() =>
+    verifyHostCapabilities({ getHostCapabilities: () => ({ ...desktop, role: 'bot' }) }, false),
+  ).toThrow(/HOST_CONTRACT_MISMATCH/);
+  expect(() => verifyHostCapabilities({}, true)).toThrow(/HOST_CONTRACT_MISMATCH/);
+  expect(verifyHostCapabilities({}, false)).toBeUndefined();
+});
+
+it('固定 Web 宿主路径优先于打包时被替换的 process.execPath', () => {
+  const web = {
+    apiVersion: 1,
+    role: 'web' as const,
+    authenticated: true,
+    hostAuthorization: 'verified' as const,
+    capabilities: ['web.all'],
+  };
+  const globals = globalThis as typeof globalThis & { __WEQ_FIXED_WEB_HOST__?: string };
+  const previous = globals.__WEQ_FIXED_WEB_HOST__;
+  try {
+    globals.__WEQ_FIXED_WEB_HOST__ = '/opt/weq/weq-web';
+    expect(verifyHostCapabilities({ getHostCapabilities: () => web }, true)).toEqual(web);
+  } finally {
+    if (previous === undefined) delete globals.__WEQ_FIXED_WEB_HOST__;
+    else globals.__WEQ_FIXED_WEB_HOST__ = previous;
   }
 });

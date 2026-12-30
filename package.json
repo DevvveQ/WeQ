@@ -1,26 +1,27 @@
 {
   "name": "weq",
-  "version": "2.8.14",
+  "version": "2.8.15",
   "private": true,
   "type": "module",
   "description": "QQ NT 本地聊天记录解密、导出、查看与年度报告",
-  "license": "GPL-3.0-or-later",
-  "packageManager": "pnpm@12.30.1",
+  "license": "CC-BY-NC-SA-4.0",
+  "packageManager": "pnpm@12.31.0",
   "engines": {
-    "node": ">=24"
+    "node": ">=24.15.0"
   },
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "pnpm run build:bot && pnpm --filter @weq/desktop build",
     "build:bot": "node scripts/build-bot.mjs",
     "build:weqbot-daemon": "node scripts/build-weqbot-daemon.mjs",
+    "build:weqbot-host": "node scripts/build-weqbot-host.mjs",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r --no-sort --no-bail --workspace-concurrency=2 test --maxWorkers=2 --minWorkers=1",
-    "test:fail-fast": "pnpm -r --no-sort --workspace-concurrency=2 test --maxWorkers=2 --minWorkers=1 --bail=1",
-    "test:changed": "pnpm -r --no-sort --workspace-concurrency=2 test --changed --passWithNoTests --maxWorkers=2 --minWorkers=1 --bail=1",
+    "test": "pnpm -r --no-sort --no-bail --workspace-concurrency=2 test --maxWorkers=2",
+    "test:fail-fast": "pnpm -r --no-sort --workspace-concurrency=2 test --maxWorkers=2 --bail=1",
+    "test:changed": "pnpm -r --no-sort --workspace-concurrency=2 test --changed --passWithNoTests --maxWorkers=2 --bail=1",
     "test:dev-bootstrap": "node --test scripts/dev.test.mjs scripts/dev-web.test.mjs scripts/dev-native.test.mjs scripts/prepare-remote-network.test.mjs scripts/prepare-dev-electron.test.mjs",
     "test:dev-integration": "node --test scripts/dev-web.integration.test.mjs scripts/dev-electron.integration.test.mjs",
-    "test:ci-scripts": "node --test scripts/host-proof.test.mjs scripts/enhancement-native.test.mjs scripts/test-ci.test.mjs scripts/check-commit-msg.test.mjs scripts/check-docs-submodule.test.mjs scripts/check-submodules.test.mjs scripts/affected-tests.test.mjs scripts/ci-fast.test.mjs scripts/extract-changelog.test.mjs scripts/generate-repo-stats-chart.test.mjs scripts/refresh-meme-words.test.mjs scripts/refresh-qq-client-builds.test.mjs scripts/publish-aur.test.mjs scripts/enhancement-metadata.test.mjs scripts/publish-release-feed.test.mjs scripts/publish-announcements.test.mjs scripts/macos-signing-release.test.mjs scripts/release-control.test.mjs",
+    "test:ci-scripts": "node --test scripts/compat-checker.test.mjs scripts/publish-compat-checker.test.mjs scripts/qq-version-watch.test.mjs scripts/host-proof.test.mjs scripts/enhancement-native.test.mjs scripts/test-ci.test.mjs scripts/check-commit-msg.test.mjs scripts/check-docs-submodule.test.mjs scripts/check-submodules.test.mjs scripts/affected-tests.test.mjs scripts/ci-fast.test.mjs scripts/extract-changelog.test.mjs scripts/generate-repo-stats-chart.test.mjs scripts/refresh-meme-words.test.mjs scripts/refresh-qq-client-builds.test.mjs scripts/publish-aur.test.mjs scripts/enhancement-metadata.test.mjs scripts/publish-release-feed.test.mjs scripts/publish-announcements.test.mjs scripts/macos-signing-release.test.mjs scripts/release-control.test.mjs",
     "test:packaging-scripts": "node --test scripts/prepare-enhancement-engines.test.mjs scripts/build-weqbot-daemon.test.mjs",
     "browser:install": "playwright install chromium webkit",
     "browser:check": "node scripts/browser-runtime.mjs",
@@ -66,13 +67,13 @@
     "features:docs:check": "tsx scripts/sync-feature-docs.ts --check && tsx --test scripts/sync-feature-docs.test.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.5.4",
+    "@biomejs/biome": "2.5.15",
     "@types/node": "^24.0.0",
-    "ajv": "8.20.0",
+    "ajv": "8.21.0",
     "ajv-formats": "3.0.1",
-    "esbuild": "^0.28.1",
-    "playwright": "1.65.0",
-    "tsx": "^4.22.4",
+    "esbuild": "^0.28.2",
+    "playwright": "1.66.1",
+    "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "typescript-ast": "npm:typescript@5.9.3"
   }

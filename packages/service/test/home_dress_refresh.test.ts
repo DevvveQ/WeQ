@@ -68,7 +68,7 @@ it('同一账号主页并发只请求一遍，空快照也有完整的查询时�
 it.each([
   { status: 429, retryAfterMs: 150000 },
   { status: 403, retryAfterMs: 150000 },
-])('拒绝 %o 后同 PID 期间遵守冷却，换新 PID 重连后自动清空冷却', async (error) => {
+])('收到 %o 后换进程仍遵守服务端等待，到期立即恢复', async (error) => {
   vi.useFakeTimers();
   const f = make();
   vi.mocked(getSelfDress)
@@ -81,8 +81,10 @@ it.each([
   expect(getSelfDress).toHaveBeenCalledTimes(1);
   expect(f.invalidate).not.toHaveBeenCalled();
   expect(f.clear).not.toHaveBeenCalled();
-  // QQ 重连换新 PID 时绑定 PID 的冷却自动失效，无需硬等 150 秒。
   f.change();
+  await expect(f.read(2)).rejects.toThrow('暂停');
+  expect(f.ready).toHaveBeenCalledOnce();
+  vi.advanceTimersByTime(1);
   await expect(f.read(2)).resolves.toMatchObject({ tags: [] });
   expect(getSelfDress).toHaveBeenCalledTimes(2);
 });

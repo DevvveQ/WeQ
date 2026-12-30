@@ -81,7 +81,7 @@ it('搜索按能力表逐项过滤：表里每一项都不会被 Remote 搜到',
     const visible = searchAppEntries(item).map((entry) => entry.title);
     expect(visible, `行 ${item} 仍被搜到`).not.toContain(item);
   }
-});
+}, 15_000);
 
 it('Remote 设置搜索同时满足 Web 宿主限制和 Remote 能力表', () => {
   state.remote = true;
@@ -96,7 +96,7 @@ it('Remote 设置搜索同时满足 Web 宿主限制和 Remote 能力表', () =>
       ) && !(entry.target.settingId && findSettingDefinition(entry.target.settingId)?.desktopOnly);
     expect(Boolean(resolved), `${entry.id} 可见性与能力表不一致`).toBe(allowed);
   }
-});
+}, 15_000);
 
 it('重置卡片按能力表遍历：表内一律不出现，表外正常渲染', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

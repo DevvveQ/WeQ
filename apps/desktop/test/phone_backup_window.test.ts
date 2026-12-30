@@ -66,7 +66,7 @@ it('只放行登记的手机备份系统窗，并保留 Wayland 悬浮窗口类�
       preload: undefined,
       nodeIntegration: false,
       contextIsolation: true,
-      sandbox: true,
+      sandbox: false,
     },
   });
   expect(options?.type).toBe(

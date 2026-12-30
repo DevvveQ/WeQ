@@ -16,17 +16,16 @@ export default defineConfig({
   resolve: {
     // 渲染层源码用 `@renderer/*` 别名（见 electron.vite.config.ts），组件单测也得认。
     alias: {
-      '@renderer': resolve(__dirname, 'src/renderer/src'),
-      '@resources': resolve(__dirname, '../../resources'),
+      '@renderer': resolve(import.meta.dirname, 'src/renderer/src'),
+      '@resources': resolve(import.meta.dirname, '../../resources'),
       // `trpc/client.ts` 按构建目标解析 transport；单测两边都不能直接用——
       // Electron 那份要 preload 暴露的 `electronTRPC`，web 那份会连 WebSocket。
-      '@transport': resolve(__dirname, 'test/support/transport.stub.ts'),
+      '@transport': resolve(import.meta.dirname, 'test/support/transport.stub.ts'),
     },
   },
   test: {
     pool: 'threads',
     maxWorkers: 2,
-    minWorkers: 1,
     environment: 'happy-dom',
     include: ['test/**/*.test.ts'],
     sequence: { sequencer: BalancedSequencer },

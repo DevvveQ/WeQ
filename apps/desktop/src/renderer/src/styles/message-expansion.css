@@ -67,7 +67,8 @@
     [data-message-group='middle'],
     [data-grouped-dress-bubble='first'],
     [data-grouped-dress-bubble='middle']
-  ) > .message-bubble
+  )
+  > .message-bubble
   :is(
     .message-bubble > .weq-message-followup:last-child,
     .weq-repeat-content:last-child

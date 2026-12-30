@@ -235,11 +235,22 @@ export const callRouter = router({
       return { ok: manager.pushVideoFrame(input.y, input.u, input.v, input.captureId) };
     }),
 
-  /** 通话状态变化（发起 / 振铃 / 接通 / 结束）。 */
+  /**
+   * 通话状态变化（发起 / 振铃 / 接通 / 结束）。
+   *
+   * 订阅建立时立刻补发当前快照（无通话时发 `null`）：Web / Remote 走独立
+   * WebSocket，订阅晚于状态切换或切后台重连后不能静默挂起，否则前端会
+   * 永久卡在旧快照。
+   */
   onCallState: procedure.subscription(() =>
-    observable<ActiveCallInfo>((emit) => {
+    observable<ActiveCallInfo | null>((emit) => {
       const manager = findCallManager();
-      if (!manager) return () => {};
+      if (!manager) {
+        emit.next(null);
+        emit.complete();
+        return () => {};
+      }
+      emit.next(manager.current());
       const handler = (event: CallEvent) => {
         if (event.type === 'state') emit.next(event.call);
       };

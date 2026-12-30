@@ -2,6 +2,7 @@ import type { PlainElement } from '@weq/service/message-plain-text';
 import {
   conversationNotificationIncluded,
   groupMemberNotice,
+  isScopedNotificationEvent,
   type normalizeNotificationEvents,
   type NotificationChannel,
   type NotificationEvent,
@@ -241,24 +242,39 @@ export class MessageDigestController<
    * - 未变化或代表消息未变：直接续投此前因设置未就绪而暂挂的摘要；
    * - 屏蔽/取消关注导致代表消息或条目变化：裁剪并原位替换或撤销。
    */
-  reconcileGroupMemberNotices(scopes: Readonly<Record<string, unknown>>): void {
+  reconcileGroupMemberNotices(
+    scopes: Readonly<Record<string, unknown>>,
+    previousPolicies?: ReadonlyMap<string, DigestConversationPolicy>,
+  ): void {
     const ctx = this.deps.getContext();
     for (const destination of ['banner', 'system'] as const) {
       const groups = this.digests[destination];
       for (const [conversationKey, digest] of groups) {
         if (!conversationKey.startsWith('group:')) continue;
         const policy = ctx.getPolicy(conversationKey);
-        let includesFocus: boolean | undefined;
+        if (previousPolicies) {
+          const before = previousPolicies.get(conversationKey);
+          if (before?.muted === policy?.muted && before?.groupAssistant === policy?.groupAssistant)
+            continue;
+        }
+        let includesByEvent: Map<NotificationEvent, boolean> | undefined;
         let changed = false;
         const entries: ConversationDigestEntry<TMessage>[] = [];
         for (const entry of digest.entries) {
           const mode = groupMemberNotice(scopes, entry.message.conv, entry.message.senderUid);
           const reasons = entry.reasons.filter((event) => {
-            if (event === 'groupMessage') return mode !== 'shield';
-            if (event !== 'groupMemberFocus') return true;
-            if (mode !== 'focus' || !policy) return false;
-            includesFocus ??= conversationNotificationIncluded(scopes, event, policy);
-            return includesFocus;
+            if (event === 'groupMessage')
+              return Boolean(policy && !policy.muted && mode !== 'shield');
+            if (event === 'groupMemberFocus' && mode !== 'focus') return false;
+            if (!isScopedNotificationEvent(event)) return true;
+            if (!policy) return false;
+            includesByEvent ??= new Map();
+            let included = includesByEvent.get(event);
+            if (included === undefined) {
+              included = conversationNotificationIncluded(scopes, event, policy);
+              includesByEvent.set(event, included);
+            }
+            return included;
           });
           if (reasons.length === entry.reasons.length) entries.push(entry);
           else {
