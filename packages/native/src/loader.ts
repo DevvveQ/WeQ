@@ -110,9 +110,15 @@ export interface LoadNativeOptions {
   nativeRoot?: string;
 }
 
+declare const __WEQ_FIXED_WEB_HOST__: string | undefined;
+
 function expectedHostRole(): 'desktop' | 'web' {
-  const name = process.execPath
-    .slice(Math.max(process.execPath.lastIndexOf('/'), process.execPath.lastIndexOf('\\')) + 1)
+  // Web 打包会用固定宿主路径替换 process.execPath，Web SEA 内它可能为空；
+  // 优先使用构建时注入的固定 Web 宿主路径判断角色。
+  const execPath =
+    typeof __WEQ_FIXED_WEB_HOST__ === 'string' ? __WEQ_FIXED_WEB_HOST__ : process.execPath;
+  const name = execPath
+    .slice(Math.max(execPath.lastIndexOf('/'), execPath.lastIndexOf('\\')) + 1)
     .toLowerCase();
   return name === 'weq-web' || name === 'weq-web.exe' ? 'web' : 'desktop';
 }
@@ -205,8 +211,9 @@ export function loadNative(opts: LoadNativeOptions = {}): NativeBundle {
     const packaged = isPackagedElectronRuntime();
     // 打包桌面与固定打包离线 worker 都必须通过来源、密封、初始化与各自角色的
     // 进程握手；原生会核对固定 worker 入口与已签名 app.asar，不信任环境变量。
-    // 脚本型 worker 进程由 native 判为 worker 角色，不按 desktop/web 宿主断言。
-    const scriptProcess = packaged && Boolean(process.env.ELECTRON_RUN_AS_NODE);
+    // 脚本型 worker 进程由 native 判为 worker 角色，不按 desktop/web 宿主断言；
+    // 开发/测试夹具中的固定 worker 同样是 ELECTRON_RUN_AS_NODE 脚本进程。
+    const scriptProcess = Boolean(process.env.ELECTRON_RUN_AS_NODE);
     authenticateNativeHost(binding, packaged && sealActive);
     if (!scriptProcess) {
       verifyHostCapabilities(binding, packaged && sealActive);
