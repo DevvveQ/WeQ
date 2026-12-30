@@ -6,6 +6,7 @@ import {
   decodeElement,
   decodeUrlVerify,
   ElementType,
+  isPokeRecallCompatTip,
   messageFontSizeEffect,
   type ForwardSenderSanitization,
 } from '@weq/codec';
@@ -342,14 +343,21 @@ export interface RenderGrayTipPokeElement {
     typeFlag: number;
     grayTipXmlContent: string;
     businessId: number;
-    actionUniqueId: number;
+    actionUniqueId?: string;
     tipJson: string;
     grayTipPlainText?: string;
     tipType: number;
+    grayTipFlag48272?: boolean;
     actionInitiator?: { uid?: string; nickname?: string };
     actionTarget?: { uid?: string; nickname?: string };
     actionAttributes?: Array<{ key?: string; value?: string }>;
     grayTipReserved?: string;
+    /** 该戳一戳已被撤回（来自 QQNT 原地覆写的兼容提示灰条）。 */
+    recalledPoke?: boolean;
+    /** 撤回后是否命中 WeQ 本地原文快照；false 时退回「你撤回了一条戳一戳」。 */
+    recalledPokeHasOriginal?: boolean;
+    /** 命中本地原文快照后，保留 QQNT 写入的原兼容提示 tipJson 供查看详情排障。 */
+    compatTipJson?: string;
   };
 }
 
@@ -1075,6 +1083,7 @@ function mapGrayTipRevoke(el: GrayTipRevokeElement): RenderGrayTipRevokeElement 
 }
 
 function mapGrayTipPoke(el: GrayTipPokeElement): RenderGrayTipPokeElement {
+  const compatRecalled = isPokeRecallCompatTip(el);
   return {
     type: 'grayTipPoke',
     data: {
@@ -1083,14 +1092,16 @@ function mapGrayTipPoke(el: GrayTipPokeElement): RenderGrayTipPokeElement {
       typeFlag: el.typeFlag,
       grayTipXmlContent: el.grayTipXmlContent,
       businessId: el.businessId,
-      actionUniqueId: el.actionUniqueId,
+      actionUniqueId: toIdString(el.actionUniqueId),
       tipJson: el.tipJson,
       grayTipPlainText: el.grayTipPlainText,
       tipType: el.tipType,
+      ...(el.grayTipFlag48272 !== undefined ? { grayTipFlag48272: el.grayTipFlag48272 } : {}),
       actionInitiator: el.actionInitiator,
       actionTarget: el.actionTarget,
       actionAttributes: el.actionAttributes,
       grayTipReserved: el.grayTipReserved,
+      ...(compatRecalled ? { recalledPoke: true, recalledPokeHasOriginal: false } : {}),
       elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,

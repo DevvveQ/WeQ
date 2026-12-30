@@ -27,7 +27,103 @@ type Person = {
 
 type TipPeople = { people: Person[]; verb: number };
 export const POKE_DETAILED_ID = 1061;
+/** Android 端同样放行 `busiType=16, busiId=19439` 的拍一拍类灰条撤回。 */
+export const POKE_RECALL_EXTRA_BUSI_ID = 19439;
+/** 服务端撤回戳一戳的时间窗口（实测超 2 分钟返回 OIDB error 1008）。 */
+export const POKE_RECALL_WINDOW_MS = 2 * 60 * 1000;
+export const POKE_RECALL_COMPAT_TEXT = '若对方QQ版本过低，可能无法撤回。';
+export const POKE_RECALL_COMPAT_TOOLTIP = '若对方 QQ 版本过低，可能无法撤回';
+export const POKE_RECALL_FALLBACK_TEXT = '你撤回了一条戳一戳';
 const pokeVerb = /拍了拍|戳了戳/;
+
+export interface PokeRecallInspectInput extends PokePartiesInput {
+  detailedId?: unknown;
+  detailId?: unknown;
+  actionUniqueId?: unknown;
+  tipType?: unknown;
+  grayTipFlag48272?: unknown;
+  recalledPoke?: unknown;
+  recalledPokeHasOriginal?: unknown;
+}
+
+export interface RecallablePokeTarget {
+  busiId: number;
+  /** 64 位无符号十进制字符串（48216 `actionUniqueId` / `tips_seq_id`），避免 53 位精度截断。 */
+  tipsSeqId: string;
+}
+
+const MAX_UINT64 = 0xffff_ffff_ffff_ffffn;
+
+function parsePositiveUint64String(value: unknown): string | null {
+  if (typeof value === 'bigint') {
+    return value > 0n && value <= MAX_UINT64 ? value.toString() : null;
+  }
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value > 0 ? String(value) : null;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    try {
+      const parsed = BigInt(trimmed);
+      return parsed > 0n && parsed <= MAX_UINT64 ? parsed.toString() : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function isCompatTipJsonText(raw: unknown): boolean {
+  const value = text(raw);
+  return value.includes('若对方QQ版本过低') && value.includes('可能无法撤回');
+}
+
+/**
+ * 识别 QQNT 自撤戳一戳后原地覆写的 142 字节兼容提示灰条：
+ *   - 保留 `tipType = 1061`（48273），置 `grayTipFlag48272 = false`（48272=0）
+ *   - 清空全部 `48210..48217`（无 XML、无 `detailedId`、无 `actionUniqueId`）
+ *   - `tipJson` 文案为「若对方QQ版本过低，可能无法撤回。」
+ */
+export function isPokeRecallCompatTip(poke: PokeRecallInspectInput | null | undefined): boolean {
+  if (!poke || typeof poke !== 'object') return false;
+  if (text(poke.grayTipXmlContent)) return false;
+  if (parsePositiveUint64String(poke.actionUniqueId) !== null) return false;
+  if (Number(poke.detailedId ?? poke.detailId) > 0) return false;
+  if (poke.grayTipFlag48272 === true) return false;
+  const tipType = Number(poke.tipType);
+  if (
+    Number.isFinite(tipType) &&
+    tipType > 0 &&
+    tipType !== POKE_DETAILED_ID &&
+    tipType !== POKE_RECALL_EXTRA_BUSI_ID
+  ) {
+    return false;
+  }
+  return isCompatTipJsonText(poke.tipJson);
+}
+
+/** 判定该灰条是否为已撤回戳一戳（无论是否已用 WeQ 本地快照还原原内容）。 */
+export function isRecalledPokeTip(poke: PokeRecallInspectInput | null | undefined): boolean {
+  if (!poke || typeof poke !== 'object') return false;
+  return poke.recalledPoke === true || isPokeRecallCompatTip(poke);
+}
+
+/**
+ * 提取可走 OIDB `0xf51_1` 撤回的戳一戳定位键（`busiId` + `tipsSeqId`）。
+ * 已被撤回的兼容提示灰条或缺少 `48212` / `48216` 时返回 null。
+ */
+export function extractRecallablePokeTarget(
+  poke: PokeRecallInspectInput | null | undefined,
+): RecallablePokeTarget | null {
+  if (!poke || typeof poke !== 'object') return null;
+  if (isRecalledPokeTip(poke) || poke.grayTipFlag48272 === false) return null;
+  const busiId = Number(poke.detailedId ?? poke.detailId);
+  if (busiId !== POKE_DETAILED_ID && busiId !== POKE_RECALL_EXTRA_BUSI_ID) return null;
+  const tipsSeqId = parsePositiveUint64String(poke.actionUniqueId);
+  if (!tipsSeqId) return null;
+  return { busiId, tipsSeqId };
+}
 
 function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';

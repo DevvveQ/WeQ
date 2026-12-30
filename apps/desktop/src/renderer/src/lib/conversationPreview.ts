@@ -13,7 +13,13 @@
  */
 
 import { DOMParser, type Node } from '@xmldom/xmldom';
-import { TipGroupElementType } from '@weq/codec';
+import {
+  isPokeRecallCompatTip,
+  isRecalledPokeTip,
+  POKE_RECALL_FALLBACK_TEXT,
+  TipGroupElementType,
+  type PokeRecallInspectInput,
+} from '@weq/codec';
 import { giftArkSummary, parseArkData, resolveGiftArk } from '@weq/service/ark-cards';
 import { normalizeBotMarkdownElements } from '@weq/service/bot-markdown';
 import { isAntiRecallInterceptTipData } from '../im-template/template/messageRow.shared';
@@ -229,16 +235,32 @@ function grayTipNodes(
   }
 
   // 戳一戳 / XML 类灰条（表情回应、入群邀请、…）：两种等价编码，XML 更常见。
+  const pokeInspect = el as PokeRecallInspectInput;
+  const recalledPoke = isRecalledPokeTip(pokeInspect);
+  if (
+    isPokeRecallCompatTip(pokeInspect) ||
+    (recalledPoke && pokeInspect.recalledPokeHasOriginal === false)
+  ) {
+    return [{ t: 'text', text: POKE_RECALL_FALLBACK_TEXT }];
+  }
   const names = nameByUid(el, self, displayNames);
   const xml = str(el.grayTipXmlContent);
   if (xml) {
     const nodes = parseGtipXml(xml, names);
-    if (nodes.length) return nodes;
+    if (nodes.length) {
+      return recalledPoke ? [...nodes, { t: 'text', text: '（已撤回）' }] : nodes;
+    }
   }
   const tipJson = str(el.tipJson);
   if (tipJson) {
     const nodes = parseTipJson(tipJson, names);
-    if (nodes.length) return nodes;
+    if (nodes.length) {
+      return recalledPoke ? [...nodes, { t: 'text', text: '（已撤回）' }] : nodes;
+    }
+  }
+  if (recalledPoke) {
+    const plain = str(el.grayTipPlainText).trim();
+    return [{ t: 'text', text: plain ? `${plain}（已撤回）` : POKE_RECALL_FALLBACK_TEXT }];
   }
   return null;
 }

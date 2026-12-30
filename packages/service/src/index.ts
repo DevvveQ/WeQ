@@ -798,6 +798,11 @@ export type {
 export type { RenderC2cMsg, RenderGroupMsg, MessagePageOptions, RecallInfo } from './account/msg';
 export { DeletedMsgStore } from './account/deleted_msgs';
 export type { DeletedMsgRecord } from './account/deleted_msgs';
+export {
+  RecalledPokeStore,
+  extractRecalledPokeOriginal,
+} from './account/recalled_pokes';
+export type { RecalledPokeOriginal, RecalledPokeRecord } from './account/recalled_pokes';
 export { AntiRecallService, DEFAULT_ANTI_RECALL_CONFIG } from './account/anti_recall';
 export type {
   AntiRecallConfig,
@@ -1457,6 +1462,8 @@ export type { ChatImageOcrParams, ChatImageOcrResult } from './account/ocr_image
 export { InteractionService } from './account/interaction';
 export type {
   SendPokeParams,
+  RecallPokeServiceParams,
+  RecallPokeMessageParams,
   SendGroupSignupServiceParams,
   SendGroupJoinRequestServiceParams,
 } from './account/interaction';

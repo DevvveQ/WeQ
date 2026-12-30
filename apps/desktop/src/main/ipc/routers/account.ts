@@ -7044,6 +7044,49 @@ export const accountRouter = router({
     }),
 
   /**
+   * 撤回本人发出的戳一戳（OIDB 0xF51_1，2 分钟窗口内有效）。
+   * 服务端确认成功后把原灰条快照存进 WeQ 本地存储（不改 QQ 原库），并加快本地库刷新。
+   */
+  recallPoke: procedure
+    .input(
+      z.object({
+        expectedAccountUin: z.string().min(1).optional(),
+        expectedAccountConfigId: z.string().min(1).optional(),
+        kind: z.enum(['c2c', 'group']),
+        conv: z.string().min(1),
+        msgId: z.string().min(1),
+      }),
+    )
+    .mutation(async ({ input }) => {
+      const services = requireExpectedAccount(
+        input.expectedAccountUin,
+        input.expectedAccountConfigId,
+      );
+      requireQqOnlineSession(services);
+      const session = getAppContext().account;
+      await services.interaction.recallPokeMessage({
+        kind: input.kind,
+        conv: input.conv,
+        msgId: input.msgId,
+        msgs: services.msgs,
+        recalledPokes: services.recalledPokes,
+        beforeSend: () => {
+          if (getAppContext().services !== services || getAppContext().account !== session) {
+            throw new Error('账号或数据源已切换，已停止撤回');
+          }
+        },
+      });
+      if (getAppContext().services === services) {
+        dbEventBus.emit('changed', {
+          at: Date.now(),
+          targets: [{ kind: input.kind, conv: input.conv }],
+        });
+      }
+      boostLiveDbWatch(3000);
+      return { ok: true };
+    }),
+
+  /**
    * 给某条**群消息**贴 / 撤表情回应（OIDB 0x9082_1/2）。同样需要在线的已读取 QQ 内存。
    * `code` 1–3 位 = QQ 小黄脸 id，更长 = Unicode 码点（协议层按长度自动分 type）。
    */

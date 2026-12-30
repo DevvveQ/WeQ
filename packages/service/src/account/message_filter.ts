@@ -1,6 +1,7 @@
 import {
   classifyBotAccount,
   classifyBotMessage,
+  isRecalledPokeTip,
   matchBotUinRange,
   parsePokeParties,
   TipGroupElementType,
@@ -8,6 +9,7 @@ import {
   type ConfirmedBotSourceKind,
   type OfflineClientClusterHint,
   type OfflineClientClusterKind,
+  type PokeRecallInspectInput,
 } from '@weq/codec';
 import type { RenderElement } from './msg_view';
 import { elementsToText } from './export/element_text';
@@ -375,6 +377,7 @@ function matchesUnattributedGrayTipActor(
         return true;
       }
     } else if (element.type === 'grayTipPoke' || element.type === 'grayTipXml') {
+      if (isRecalledPokeTip(element.data as PokeRecallInspectInput)) continue;
       const isPokeTip =
         element.type === 'grayTipPoke' ||
         /拍了拍|戳了戳/.test(

@@ -1241,4 +1241,61 @@ describe('两档连续灰条分类、结构化摘要与交互投影', () => {
       'shielded-member',
     );
   });
+
+  it('已撤回的戳一戳归入可折叠的 recalledPoke 类别，不计入有效戳一戳统计也不打断折叠组', () => {
+    const msgs = [
+      pokeTip(
+        'p1',
+        '<gtip><qq uin="u_alice" nm="小明"/><nor txt="拍了拍"/><qq uin="u_bob" nm="小红"/></gtip>',
+        { detailedId: 1061 },
+      ),
+      pokeTip(
+        'p2',
+        '<gtip><qq uin="u_alice" nm="小明"/><nor txt="拍了拍"/><qq uin="u_bob" nm="小红"/></gtip>',
+        { detailedId: 1061 },
+      ),
+      baseMsg('p3', {
+        qqElements: [
+          {
+            type: 'grayTipPoke',
+            data: {
+              recalledPoke: true,
+              recalledPokeHasOriginal: true,
+              detailedId: 1061,
+              grayTipXmlContent:
+                '<gtip><qq uin="u_self" nm="我"/><nor txt="拍了拍"/><qq uin="u_bob" nm="小红"/></gtip>',
+            },
+          },
+        ],
+      }),
+      baseMsg('p4', {
+        qqElements: [
+          {
+            type: 'grayTipPoke',
+            data: {
+              tipType: 1061,
+              grayTipFlag48272: false,
+              tipJson: JSON.stringify({
+                align: 'center',
+                items: [{ type: 'nor', txt: '若对方QQ版本过低，可能无法撤回。' }],
+              }),
+            },
+          },
+        ],
+      }),
+    ];
+
+    const proj = buildGrayTipFoldProjection(msgs, {
+      enabled: true,
+      threshold: 3,
+      conversation: groupConv,
+      user: selfUser,
+    });
+    expect(proj.groups.size).toBe(1);
+    const group = [...proj.groups.values()][0]!;
+    expect(group.memberIds).toEqual(['p1', 'p2', 'p3', 'p4']);
+    expect(group.summary.text).toContain('撤回了 2 条戳一戳');
+    expect(group.summary.text).not.toContain('4 次');
+    expect(group.summary.text).not.toContain('若对方QQ版本过低');
+  });
 });

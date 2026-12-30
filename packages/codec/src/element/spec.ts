@@ -367,7 +367,7 @@ export const GrayTipPokeElementSchema = BaseElementFieldsSchema.extend({
   typeFlag: z.number(),
   grayTipXmlContent: z.string(),
   businessId: z.number(),
-  actionUniqueId: z.number(),
+  actionUniqueId: z.union([z.bigint(), z.number()]),
   tipJson: z.string(),
   tipType: z.number(),
   actionInitiator: z
@@ -436,7 +436,7 @@ export const GrayTipXmlElementSchema = BaseElementFieldsSchema.extend({
   typeFlag: z.number().optional(),
   grayTipXmlContent: z.string().optional(),
   businessId: z.number().optional(),
-  actionUniqueId: z.number().optional(),
+  actionUniqueId: z.union([z.bigint(), z.number()]).optional(),
   callSummary: z.array(z.string()).optional(),
   actionInitiator: z
     .object({ uid: z.string().optional(), nickname: z.string().optional() })

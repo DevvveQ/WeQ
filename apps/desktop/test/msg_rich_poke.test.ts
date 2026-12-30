@@ -254,3 +254,38 @@ it('elementsToAiText merges Adelie streaming markdown chunks and drops partial f
     ]),
   ).toBe('蔗蓝是网名啦，我们喜欢用这样的名字呢喵~');
 });
+
+it('renders recalled poke tips without classifying them as active poke events', () => {
+  const compatOnly = poke({
+    tipType: 1061,
+    grayTipFlag48272: false,
+    tipJson: JSON.stringify({
+      align: 'center',
+      items: [{ type: 'nor', txt: '若对方QQ版本过低，可能无法撤回。' }],
+    }),
+  });
+  expect(elementToAiText(compatOnly)).toBe('[你撤回了一条戳一戳]');
+  expect(elementAiPayload(compatOnly)).toEqual({
+    recalledPoke: true,
+    text: '你撤回了一条戳一戳',
+    tipJson: JSON.stringify({
+      align: 'center',
+      items: [{ type: 'nor', txt: '若对方QQ版本过低，可能无法撤回。' }],
+    }),
+  });
+
+  const withOriginal = poke({
+    recalledPoke: true,
+    recalledPokeHasOriginal: true,
+    detailedId: 1061,
+    tipJson: JSON.stringify({
+      align: 'center',
+      items: [
+        { type: 'qq', uid: 'u_a', nm: '甲' },
+        { type: 'nor', txt: '拍了拍' },
+        { type: 'qq', uid: 'u_b', nm: '乙' },
+      ],
+    }),
+  });
+  expect(elementToAiText(withOriginal)).toBe('[甲拍了拍乙（已撤回）]');
+});

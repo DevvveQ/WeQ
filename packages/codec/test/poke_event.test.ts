@@ -5,7 +5,18 @@
  * 有正文时按语义确定方向；缺少正文时保留旧年报的回退口径。
  */
 import { describe, expect, it } from 'vitest';
-import { parsePokeDirection, parsePokeParties } from '../src/index';
+import {
+  extractRecallablePokeTarget,
+  isPokeRecallCompatTip,
+  isRecalledPokeTip,
+  parsePokeDirection,
+  parsePokeParties,
+  POKE_DETAILED_ID,
+  POKE_RECALL_COMPAT_TEXT,
+  POKE_RECALL_EXTRA_BUSI_ID,
+} from '../src/index';
+import { ProtoMsg } from '../src/core';
+import { ElementWire } from '../src/proto/msg/element';
 import type { GrayTipPokeElement } from '../src/element';
 
 type Poke = Partial<
@@ -323,5 +334,96 @@ describe('parsePokeParties — WeQ codec 统一入口', () => {
     ]) {
       expect(() => parsePokeParties(broken as Poke)).not.toThrow();
     }
+  });
+});
+
+describe('poke recall helpers', () => {
+  const compatTipJson = JSON.stringify({
+    align: 'center',
+    items: [{ txt: POKE_RECALL_COMPAT_TEXT, type: 'nor' }],
+  });
+
+  it('extractRecallablePokeTarget accepts valid 1061 and 19439 pokes with positive uint64 tipsSeqId', () => {
+    expect(
+      extractRecallablePokeTarget({
+        detailedId: POKE_DETAILED_ID,
+        actionUniqueId: 1798000000123456n,
+        grayTipFlag48272: true,
+      }),
+    ).toEqual({ busiId: POKE_DETAILED_ID, tipsSeqId: '1798000000123456' });
+
+    expect(
+      extractRecallablePokeTarget({
+        detailedId: POKE_RECALL_EXTRA_BUSI_ID,
+        actionUniqueId: '18446744073709551615',
+      }),
+    ).toEqual({ busiId: POKE_RECALL_EXTRA_BUSI_ID, tipsSeqId: '18446744073709551615' });
+
+    const wireMsg = new ProtoMsg(ElementWire);
+    const encoded = wireMsg.encode({
+      elementType: 8,
+      subType: 17,
+      detailedId: POKE_DETAILED_ID,
+      actionUniqueId: 1798000000123456n,
+    });
+    const decoded = wireMsg.decode(encoded);
+    expect(decoded.actionUniqueId).toBe(1798000000123456n);
+    expect(extractRecallablePokeTarget(decoded)).toEqual({
+      busiId: POKE_DETAILED_ID,
+      tipsSeqId: '1798000000123456',
+    });
+  });
+
+  it('extractRecallablePokeTarget rejects missing ids, flag48272=false, compat tips, and non-poke tips', () => {
+    expect(extractRecallablePokeTarget({ detailedId: POKE_DETAILED_ID })).toBeNull();
+    expect(
+      extractRecallablePokeTarget({ detailedId: POKE_DETAILED_ID, actionUniqueId: 0 }),
+    ).toBeNull();
+    expect(
+      extractRecallablePokeTarget({
+        detailedId: POKE_DETAILED_ID,
+        actionUniqueId: 99,
+        grayTipFlag48272: false,
+      }),
+    ).toBeNull();
+    expect(
+      extractRecallablePokeTarget({
+        detailedId: 9999,
+        actionUniqueId: 99,
+      }),
+    ).toBeNull();
+    expect(
+      extractRecallablePokeTarget({
+        detailedId: POKE_DETAILED_ID,
+        actionUniqueId: 99,
+        recalledPoke: true,
+      }),
+    ).toBeNull();
+  });
+
+  it('isPokeRecallCompatTip and isRecalledPokeTip recognize QQNT 142-byte compat rewrite', () => {
+    const compat = {
+      tipJson: compatTipJson,
+      tipType: POKE_DETAILED_ID,
+      grayTipFlag48272: false,
+    };
+    expect(isPokeRecallCompatTip(compat)).toBe(true);
+    expect(isRecalledPokeTip(compat)).toBe(true);
+    expect(extractRecallablePokeTarget(compat)).toBeNull();
+
+    expect(
+      isPokeRecallCompatTip({
+        tipJson: JSON.stringify({ align: 'center', items: [{ txt: '普通灰条', type: 'nor' }] }),
+        tipType: POKE_DETAILED_ID,
+        grayTipFlag48272: false,
+      }),
+    ).toBe(false);
+
+    expect(
+      isRecalledPokeTip({
+        recalledPoke: true,
+        grayTipXmlContent: '<gtip><qq uin="u_a"/><nor txt="拍了拍"/><qq uin="u_b"/></gtip>',
+      }),
+    ).toBe(true);
   });
 });

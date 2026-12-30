@@ -11,6 +11,7 @@ import {
   decode,
   encode,
   GetEmojiLikes,
+  RecallPoke,
   SendGroupSignup,
   SendGroupSign,
   SendPoke,
@@ -19,6 +20,10 @@ import {
 } from '@weqbot/protocol';
 import type { AccountSession } from '@weq/account';
 import { InteractionService } from '../src/account/interaction';
+import { RecalledPokeStore } from '../src/account/recalled_pokes';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 /**
  * 最小会话替身：`uidMap` 给戳一戳解析用，`profileInfo.getProfileByUin` 给「本地资料
@@ -33,6 +38,7 @@ function fakeSession(
 ): AccountSession {
   return {
     context: { uin: 10001 },
+    selfUid: 'u_self',
     uidMap: {
       uidByUin: (uin: bigint) => (uin === 20002n ? 'u_friend' : undefined),
       uinByUid: (uid: string) => (uid === 'u_friend' ? 20002n : undefined),
@@ -406,6 +412,206 @@ describe('InteractionService', () => {
       await expect(
         svc.sendGroupSignup({ groupCode: '673646675', title: 't', detail: 'd' }),
       ).rejects.toThrow(/不是参数写错/);
+    });
+  });
+
+  describe('recallPoke & recallPokeMessage (0xF51_1)', () => {
+    it('群聊与私聊编码 0xF51_1 字段正确，且 1008 翻译成 2 分钟超时提示', async () => {
+      const nt = fakeNative();
+      const svc = new InteractionService(nt, fakeSession(), () => PID);
+
+      await svc.recallPoke({
+        peerType: 'group',
+        targetId: '12345',
+        msgSeq: 77n,
+        msgTime: 1798000000n,
+        msgUid: 987654321n,
+        msgId: 7000000000000000001n,
+        msgType: 5,
+        busiId: 1061,
+        tipsSeqId: '1798000000123456',
+      });
+      await svc.recallPoke({
+        peerType: 'c2c',
+        targetId: 'u_friend',
+        msgSeq: 12n,
+        msgTime: 1798000100n,
+        msgUid: 112233n,
+        msgType: 5,
+        busiId: 1061,
+        tipsSeqId: '1798000100654321',
+      });
+
+      expect(nt.calls).toHaveLength(2);
+      expect(nt.calls[0]).toMatchObject({
+        command: RecallPoke.command,
+        subCommand: RecallPoke.subCommand,
+        isUid: false,
+      });
+      const groupReq = decode(RecallPoke.reqSchema, nt.calls[0]!.body);
+      expect(groupReq).toMatchObject({
+        groupMsgInfo: {
+          groupCode: 12345n,
+          msgType: 5n,
+          msgSeq: 77n,
+          msgTime: 1798000000n,
+          msgUid: 987654321n,
+          msgId: 7000000000000000001n,
+        },
+        commGrayTipsInfo: {
+          busiId: 1061n,
+          tipsSeqId: 1798000000123456n,
+        },
+      });
+      const c2cReq = decode(RecallPoke.reqSchema, nt.calls[1]!.body);
+      expect(c2cReq).toMatchObject({
+        c2cMsgInfo: {
+          aioUin: 20002n,
+          msgType: 5n,
+          msgSeq: 12n,
+          msgTime: 1798000100n,
+          msgUid: 112233n,
+        },
+        commGrayTipsInfo: {
+          busiId: 1061n,
+          tipsSeqId: 1798000100654321n,
+        },
+      });
+
+      const expiredNt = fakeNative();
+      expiredNt.sendOidbPacket = async () => {
+        throw new Error('OIDB error 1008: Process_WtiheDrawNudge failed');
+      };
+      const expiredSvc = new InteractionService(expiredNt, fakeSession(), () => PID);
+      await expect(
+        expiredSvc.recallPoke({
+          peerType: 'group',
+          targetId: '12345',
+          msgSeq: 77n,
+          msgTime: 1798000000n,
+          busiId: 1061,
+          tipsSeqId: 12345,
+        }),
+      ).rejects.toThrow('已超过可撤回时间（2 分钟）');
+    });
+
+    it('recallPokeMessage 校验本人发起并在服务端成功后保存原文快照', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'weq-recalled-pokes-'));
+      try {
+        const store = new RecalledPokeStore(join(dir, 'recalled_pokes.json'));
+        const nt = fakeNative();
+        const svc = new InteractionService(nt, fakeSession(), () => PID);
+
+        const selfPokeMsg = {
+          msgId: 7000000000000000001n,
+          msgSeq: 88n,
+          sendTime: 1798000200n,
+          msgRandom: -1n,
+          msgType: 5,
+          targetGroupCode: '12345',
+          elements: [
+            {
+              type: 'grayTipPoke' as const,
+              data: {
+                detailedId: 1061,
+                actionUniqueId: '1798000200999999',
+                grayTipFlag48272: true,
+                tipJson: JSON.stringify({
+                  align: 'center',
+                  items: [
+                    { type: 'qq', uid: 'u_self', uin: '10001', nm: '我' },
+                    { type: 'nor', txt: '拍了拍' },
+                    { type: 'qq', uid: 'u_friend', uin: '20002', nm: '朋友' },
+                  ],
+                }),
+                actionInitiator: { uid: 'u_self', nickname: '我' },
+                actionTarget: { uid: 'u_friend', nickname: '朋友' },
+              },
+            },
+          ],
+        };
+
+        const otherPokeMsg = {
+          ...selfPokeMsg,
+          msgId: 7000000000000000002n,
+          elements: [
+            {
+              type: 'grayTipPoke' as const,
+              data: {
+                detailedId: 1061,
+                actionUniqueId: 1798000200888888,
+                grayTipFlag48272: true,
+                tipJson: JSON.stringify({
+                  align: 'center',
+                  items: [
+                    { type: 'qq', uid: 'u_friend', uin: '20002', nm: '朋友' },
+                    { type: 'nor', txt: '拍了拍' },
+                    { type: 'qq', uid: 'u_self', uin: '10001', nm: '我' },
+                  ],
+                }),
+                actionInitiator: { uid: 'u_friend', nickname: '朋友' },
+                actionTarget: { uid: 'u_self', nickname: '我' },
+              },
+            },
+          ],
+        };
+
+        const msgs = {
+          getGroupMessageById: async (_conv: string, id: bigint) =>
+            id === selfPokeMsg.msgId
+              ? (selfPokeMsg as never)
+              : id === otherPokeMsg.msgId
+                ? (otherPokeMsg as never)
+                : null,
+          getC2cMessageById: async () => null,
+        };
+
+        await expect(
+          svc.recallPokeMessage({
+            kind: 'group',
+            conv: '12345',
+            msgId: String(otherPokeMsg.msgId),
+            msgs,
+            recalledPokes: store,
+          }),
+        ).rejects.toThrow('只能撤回自己发出的戳一戳');
+        expect(nt.calls).toHaveLength(0);
+        expect(store.get(String(otherPokeMsg.msgId))).toBeUndefined();
+
+        const res = await svc.recallPokeMessage({
+          kind: 'group',
+          conv: '12345',
+          msgId: String(selfPokeMsg.msgId),
+          msgs,
+          recalledPokes: store,
+        });
+        expect(res).toEqual({
+          busiId: 1061,
+          tipsSeqId: '1798000200999999',
+          sequence: 88,
+        });
+        expect(nt.calls).toHaveLength(1);
+        expect(decode(RecallPoke.reqSchema, nt.calls[0]!.body)).toMatchObject({
+          groupMsgInfo: {
+            msgUid: 0xffff_ffff_ffff_ffffn,
+          },
+          commGrayTipsInfo: {
+            busiId: 1061n,
+            tipsSeqId: 1798000200999999n,
+          },
+        });
+        const saved = store.get(String(selfPokeMsg.msgId));
+        expect(saved).toMatchObject({
+          kind: 'group',
+          conv: '12345',
+          original: {
+            detailedId: 1061,
+            actionUniqueId: '1798000200999999',
+          },
+        });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     });
   });
 });

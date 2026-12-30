@@ -41,7 +41,12 @@ import {
 } from '@weq/codec';
 import { createPinyinMatcher } from '@weq/codec/pinyin-search';
 import { dressKind } from '@weqbot/protocol';
-import { getAppContext, type AccountServices } from '../context/app_context';
+import {
+  boostLiveDbWatch,
+  dbEventBus,
+  getAppContext,
+  type AccountServices,
+} from '../context/app_context';
 import { fullModeAllowed } from '../context/full_mode';
 import { runVoiceTranscription } from '../voice_transcribe';
 import { assertAccountToolScope, toolExecutionOptions } from './account_scope';
@@ -7735,13 +7740,12 @@ export const AI_TOOLS: AiTool[] = [
     name: 'send_poke',
     description:
       '【戳一戳】（OIDB 0xED3_1）—— 群聊里戳某个成员，或私聊戳对方，会在会话里留下一条「戳一戳」灰条。' +
-      '⚠️ 真实发送，不能撤回；需要该账号 QQ 在线。' +
+      '⚠️ 真实发送，发出后 2 分钟内可用 recall_message 传该灰条 msgId 撤回；需要该账号 QQ 在线。' +
       '\n【和互动表情的区别】互动表情用 send_rich_message 发 {"kind":"pokeEmoji","pokeId":1}；' +
       '本工具发送的是「戳一戳」灰条，不是表情消息。' +
       '\n【目标怎么写】peerType=group 时 targetId 传群号，targetUin 传被戳成员 QQ 号（不传 = 戳群）；' +
       'peerType=c2c 时 targetId 传对方 QQ 号或 uid（不传 targetUin = 戳对方）。' +
-      '\n【结果怎么看】成功没有回执内容（服务端回空 ack）；失败会抛错误。' +
-      '\n⚠️ 尚未真机验证（协议字段与 SnowLuma / Lagrange / NapCat 三边一致，但没在真机上发过）。',
+      '\n【结果怎么看】成功没有回执内容（服务端回空 ack）；失败会抛错误。',
     input: z.object({
       peerType: z.enum(['c2c', 'group']).describe('c2c=私聊，group=群聊'),
       targetId: z.string().min(1).describe('群号（group）或 QQ 号 / uid（c2c）'),
@@ -7767,9 +7771,9 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'recall_message',
     description:
-      '撤回一条私聊或群聊消息（群聊走 SsoGroupRecallMsg，私聊走 SsoC2CRecallMsg；权限如 2 分钟窗口或群主/管理员越级由 QQ 服务端判定）。' +
+      '撤回一条私聊或群聊消息（普通消息群聊走 SsoGroupRecallMsg、私聊走 SsoC2CRecallMsg；本人发出的戳一戳灰条自动识别并走 OIDB 0xF51_1，限 2 分钟窗口）。' +
       '⚠️ 真实撤回操作，不可恢复；需要该账号在本机 QQ 在线并启用 QQ 在线能力。' +
-      '支持直接传 msgId（自动从本地消息表或缓存补全 sequence/random/timestamp/clientSequence），或显式传 sequence（可选附带 random/timestamp/clientSequence）。',
+      '支持直接传 msgId（推荐：自动补全定位信息，且撤回戳一戳灰条必须传 msgId），或显式传 sequence（可选附带 random/timestamp/clientSequence）。',
     input: z.object({
       kind: z.enum(['c2c', 'group']).describe('会话类型：c2c=私聊，group=群聊'),
       conv: z.string().min(1).describe('群号（群聊）或对方 uid / QQ 号（私聊）'),
@@ -7848,6 +7852,46 @@ export const AI_TOOLS: AiTool[] = [
         const localConv =
           local && ('targetGroupCode' in local ? local.targetGroupCode : local.targetUid);
         if (local && localConv === resolvedConv) {
+          const hasPokeGrayTip = local.elements.some((el) => el.type === 'grayTipPoke');
+          if (hasPokeGrayTip) {
+            const result = await svc.interaction.recallPokeMessage({
+              kind,
+              conv: resolvedConv,
+              msgId,
+              msgs: svc.msgs,
+              recalledPokes: svc.recalledPokes,
+              beforeSend: () => {
+                if (getAppContext().services !== svc || getAppContext().account !== session) {
+                  throw new Error('账号或数据源已切换，已停止撤回。');
+                }
+              },
+            });
+            if (getAppContext().services === svc) {
+              dbEventBus.emit('changed', {
+                at: Date.now(),
+                targets: [{ kind, conv: resolvedConv }],
+              });
+            }
+            boostLiveDbWatch(3000);
+            return {
+              ok: true,
+              recalled: true,
+              pokeRecall: true,
+              kind,
+              conv: resolvedConv,
+              msgId,
+              sequence: result.sequence,
+              busiId: result.busiId,
+              tipsSeqId: result.tipsSeqId,
+              hint: '服务端已受理戳一戳撤回请求。',
+            };
+          }
+          const grayTipOnly =
+            local.elements.length > 0 &&
+            local.elements.every((el) => el.type.startsWith('grayTip'));
+          if (grayTipOnly) {
+            throw new Error('该消息是系统灰条提示，不支持普通消息撤回。');
+          }
           extractMeta(local as Parameters<typeof extractMeta>[0]);
         } else {
           const cached = await svc.gapHistory.findByMsgId(msgId);

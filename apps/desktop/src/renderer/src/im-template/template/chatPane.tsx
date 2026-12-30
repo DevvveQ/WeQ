@@ -69,7 +69,15 @@ import { OverlayScrollbar } from '../../components/OverlayScrollbar';
 import { WindowedList } from '../../components/WindowedList';
 import { observeConversationPaging } from '../../lib/conversationPaging';
 import { isDataline } from '../../lib/deviceAvatar';
-import { isDatalineUid, isTemporaryChatRoute } from '@weq/codec';
+import {
+  extractRecallablePokeTarget,
+  isDatalineUid,
+  isRecalledPokeTip,
+  isTemporaryChatRoute,
+  parsePokeParties,
+  POKE_RECALL_WINDOW_MS,
+  type PokeRecallInspectInput,
+} from '@weq/codec';
 import { MessageImageProgress, MessageSelectionBar } from '../../components/MessageSelectionBar';
 import { MessageHistoryClosingContext } from '../../components/MessageHistorySurface.shared';
 import { useMediaSave } from '../../components/MediaSaveControls.shared';
@@ -962,6 +970,10 @@ function BottomJumpPillGate({
   );
 }
 
+function pokeRecallKey(convId: string | undefined, msgId: string): string {
+  return `${convId ?? ''}:${msgId}`;
+}
+
 export function ChatPane(props: ChatPaneProps) {
   const voice = useVoiceMode();
   const content = <ChatPaneContent {...props} />;
@@ -1583,6 +1595,8 @@ function ChatPaneContent({
   });
   const reactionRequestPending = useRef(false);
   const [pendingActions, setPendingActions] = useState<Record<string, string>>({});
+  const [recallingPokeKeys, setRecallingPokeKeys] = useState<Record<string, true>>({});
+  const recallingPokeTokensRef = useRef<Map<string, symbol>>(new Map());
   const actionContext = useRef(conversation?.id);
   actionContext.current = conversation?.id;
   useEffect(
@@ -1601,9 +1615,26 @@ function ChatPaneContent({
         });
     };
   }
+  function beginPokeRecall(convId: string, msgId: string) {
+    const key = pokeRecallKey(convId, msgId);
+    const token = Symbol('poke-recall');
+    recallingPokeTokensRef.current.set(key, token);
+    setRecallingPokeKeys((current) => (current[key] ? current : { ...current, [key]: true }));
+    return () => {
+      if (recallingPokeTokensRef.current.get(key) !== token) return;
+      recallingPokeTokensRef.current.delete(key);
+      setRecallingPokeKeys((current) => {
+        if (!current[key]) return current;
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
+    };
+  }
   // 会话治理：撤回 + 群管理（改群名片 / 踢人 / 禁言 / 设撤管理员）。同戳一戳一样需要
   // 在线且已注入的 QQ；一律不做乐观渲染，成功与否只看 toast。
   const recallMessage = trpc.account.recallMessage.useMutation();
+  const recallPoke = trpc.account.recallPoke.useMutation();
   const muteGroupMember = trpc.account.muteGroupMember.useMutation();
   const setGroupAdmin = trpc.account.setGroupAdmin.useMutation();
   const adminActionPending = useRef(false);
@@ -3201,12 +3232,15 @@ function ChatPaneContent({
         action === 'recall'
           ? (message) => {
               if (
-                grayTipOf(message) ||
                 message.recall ||
                 message.deletedKind ||
                 deletedKeys.has(deletionIdentity(message.id))
               )
                 return undefined;
+              const pokeState = inspectPokeRecall(message);
+              if (pokeState.kind === 'recalled') return { label: '已撤回的戳一戳' };
+              if (pokeState.kind === 'unrecallable') return { label: pokeState.batchLabel };
+              if (pokeState.kind === 'not-poke' && grayTipOf(message)) return undefined;
               const availability = latestRecallAvailability.current(message);
               if (!availability.show) return { label: '没有撤回权限的消息' };
               if (availability.reason)
@@ -4609,9 +4643,42 @@ function ChatPaneContent({
     };
   }
 
+  function pokeGrayTipData(message: Message): PokeRecallInspectInput | null {
+    const gt = grayTipOf(message);
+    if (gt?.kind !== 'grayTipPoke') return null;
+    return (gt.el.data ?? null) as PokeRecallInspectInput | null;
+  }
+
+  function inspectPokeRecall(
+    message: Message,
+  ):
+    | { kind: 'not-poke' }
+    | { kind: 'recalled' }
+    | { kind: 'unrecallable'; batchLabel: string }
+    | { kind: 'eligible' } {
+    const data = pokeGrayTipData(message);
+    if (!data) return { kind: 'not-poke' };
+    if (isRecalledPokeTip(data)) return { kind: 'recalled' };
+    if (!extractRecallablePokeTarget(data)) return { kind: 'not-poke' };
+    const selfIds = new Set(selfIdentityValues(user));
+    const parties = parsePokeParties(data as Parameters<typeof parsePokeParties>[0]);
+    const isMine =
+      isSelfIdentity(selfIds, parties.initiatorUid) ||
+      isSelfIdentity(selfIds, parties.initiatorUin);
+    if (!isMine) {
+      return { kind: 'unrecallable', batchLabel: '非本人发起的戳一戳' };
+    }
+    const sentAt = Date.parse(message.createdAt);
+    if (!Number.isFinite(sentAt) || Date.now() - sentAt > POKE_RECALL_WINDOW_MS) {
+      return { kind: 'unrecallable', batchLabel: '超过 2 分钟的戳一戳' };
+    }
+    return { kind: 'eligible' };
+  }
+
   /**
    * 右键消息「撤回」的可用性。
    *   - 私聊 / 群聊：自己的消息都显示；群聊里群主 / 管理员对**任何**消息都显示（越级）。
+   *   - 戳一戳灰条：仅本人发起、具备 `48212 + 48216`、尚未撤回且距发出 ≤ 2 分钟时显示；超窗隐藏。
    *   - 本人普通文本超出通常时限时，由用户确认后交给 QQ 裁决。
    * 返回 `show=false` 表示不出现；`reason` 非空表示置灰，`warning` 提交前确认。
    */
@@ -4620,8 +4687,30 @@ function ChatPaneContent({
     reason: string | null;
     warning?: string;
   } {
-    if (!conversation || grayTipOf(message) || message.forwardSupplement) {
+    if (!conversation || message.forwardSupplement) {
       return { show: false, reason: null };
+    }
+    if (grayTipOf(message)) {
+      if (conversation.type !== 'group' && conversation.type !== 'direct') {
+        return { show: false, reason: null };
+      }
+      if (inspectPokeRecall(message).kind !== 'eligible') {
+        return { show: false, reason: null };
+      }
+      const key = pokeRecallKey(conversation.id, message.id);
+      if (recallingPokeKeys[key] || recallingPokeTokensRef.current.has(key)) {
+        return { show: true, reason: '正在撤回戳一戳' };
+      }
+      if (message.source === 'roaming') {
+        return { show: true, reason: '漫游消息暂不支持撤回戳一戳，等待本地同步后重试' };
+      }
+      if (moderationBlockedReason) {
+        return { show: true, reason: moderationBlockedReason };
+      }
+      if (!recallBinding) {
+        return { show: true, reason: '账号信息尚未就绪' };
+      }
+      return { show: true, reason: null };
     }
     const mine = isSelfIdentity(new Set(selfIdentityValues(user)), message.senderId);
     const role =
@@ -4709,7 +4798,9 @@ function ChatPaneContent({
     const current =
       resolveLiveMessage(visibleMessages, message, conversation?.type === 'direct') ??
       (options ? selection.messageCache.get(message.id) : undefined);
-    if (!current || grayTipOf(current)) return Promise.resolve(false);
+    if (!current) return Promise.resolve(false);
+    const pokeState = inspectPokeRecall(current);
+    if (grayTipOf(current) && pokeState.kind !== 'eligible') return Promise.resolve(false);
     message = current;
     const availability = recallAvailability(message);
     if (!availability.show || availability.reason) {
@@ -4735,6 +4826,49 @@ function ChatPaneContent({
       moderationBlockedReason
     ) {
       return Promise.resolve(false);
+    }
+    if (pokeState.kind === 'eligible') {
+      const key = pokeRecallKey(conversation.id, message.id);
+      if (recallingPokeTokensRef.current.has(key)) return Promise.resolve(false);
+      const pokeParams = {
+        kind: conversation.type === 'group' ? ('group' as const) : ('c2c' as const),
+        conv:
+          conversation.type === 'group'
+            ? conversation.group.identityValue
+            : conversation.otherUser.id,
+        msgId: message.id,
+        ...(options?.binding ?? recallBinding ?? {}),
+      };
+      const finish = beginPokeRecall(conversation.id, message.id);
+      if (options) {
+        return recallPoke
+          .mutateAsync(pokeParams)
+          .then(() => true)
+          .catch((error) => {
+            if (!options.quiet)
+              pushToast({
+                tone: 'error',
+                title: '撤回失败',
+                detail: error instanceof Error ? error.message : String(error),
+              });
+            return false;
+          })
+          .finally(finish);
+      }
+      return new Promise((resolve) => {
+        recallPoke.mutate(pokeParams, {
+          onSettled: finish,
+          onSuccess: () => resolve(true),
+          onError: (error) => {
+            pushToast({
+              tone: 'error',
+              title: '撤回失败',
+              detail: error instanceof Error ? error.message : String(error),
+            });
+            resolve(false);
+          },
+        });
+      });
     }
     const seq = Number((message as { msgSeq?: unknown }).msgSeq);
     if (!Number.isSafeInteger(seq) || seq <= 0) {
@@ -8430,6 +8564,9 @@ function ChatPaneContent({
                             ? reactionFeedback.pending
                             : undefined
                         }
+                        recallingPoke={Boolean(
+                          recallingPokeKeys[pokeRecallKey(conversation.id, message.id)],
+                        )}
                         pendingAction={
                           pendingActions[message.id] ? (
                             <span
@@ -8576,6 +8713,7 @@ function ChatPaneContent({
     onRetryMessageLoad,
     pagingLoadError,
     pendingActions,
+    recallingPokeKeys,
     pinnedToLatest,
     previewGapIndex,
     reactionBlockedReason,

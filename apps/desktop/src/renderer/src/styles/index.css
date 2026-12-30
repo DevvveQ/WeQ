@@ -14246,6 +14246,39 @@ html[data-theme='dark'] .weq-graytip-band {
   color: var(--weq-fg-muted, var(--weq-fg-secondary));
 }
 
+/* 已撤回戳一戳：原内容淡化保留上下文，后缀轻量提示；撤回中原地淡化零位移。 */
+.weq-graytip-poke-recalled-body {
+  opacity: 0.56;
+}
+.weq-graytip-poke-recalled-body img {
+  opacity: 0.78;
+  filter: saturate(0.55);
+}
+.weq-graytip-poke-recalled-tag {
+  margin-left: 2px;
+  color: var(--weq-fg-muted, var(--weq-fg-secondary));
+  opacity: 0.72;
+}
+.weq-system-message-row.is-recalling-poke .weq-graytip {
+  opacity: 0.56;
+  transition: opacity 150ms ease;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .weq-system-message-row.is-recalling-poke .weq-graytip {
+    animation: weq-poke-recalling-pulse 1.2s ease-in-out 400ms infinite;
+  }
+}
+@keyframes weq-poke-recalling-pulse {
+  0%,
+  100% {
+    opacity: 0.56;
+  }
+  50% {
+    opacity: 0.36;
+  }
+}
+
 /* 群通话灰条：图标与文字同行居中（发起人名字用 .weq-graytip-accent 着色）。 */
 .weq-group-call {
   display: flex;

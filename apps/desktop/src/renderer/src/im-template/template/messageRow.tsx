@@ -202,6 +202,7 @@ export const MessageRow = memo(function MessageRow({
   reactionPending,
   repeatAction,
   pendingAction,
+  recallingPoke,
   textResult,
   textResultRevision,
   /** 灰条外层的 class（聊天区靠它对齐，转发窗口用窄一点的边距）。 */
@@ -265,6 +266,7 @@ export const MessageRow = memo(function MessageRow({
   reactionPending?: ReactionInteraction['pending'];
   repeatAction?: ReactNode;
   pendingAction?: ReactNode;
+  recallingPoke?: boolean;
   textResult?: ReactNode;
   textResultRevision?: unknown;
   grayTipClassName?: string;
@@ -300,6 +302,7 @@ export const MessageRow = memo(function MessageRow({
         className={[
           grayTipClassName,
           'weq-system-message-row',
+          recallingPoke ? 'is-recalling-poke' : '',
           !embeddedInItem ? 'weq-message-selectable' : '',
           !embeddedInItem && selectionMode ? 'selection-mode' : '',
           !embeddedInItem && selected ? 'is-selected' : '',

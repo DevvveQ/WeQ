@@ -306,6 +306,7 @@ import {
   type SignerWarmupResult,
   ConversationStore,
   DeletedMsgStore,
+  RecalledPokeStore,
   AntiRecallService,
   IntentSenseService,
   GroupEventsService,
@@ -1917,8 +1918,10 @@ export interface AccountServices {
   flashTransfer: FlashTransferService;
   /** 发消息（文本/媒体，MessageSvc.PbSendMsg + NTV2 上传，需在线 QQ 发包）。 */
   messageSend: MessageSendService;
-  /** 轻互动：戳一戳（0xED3_1）+ 群消息贴表情（0x9082，需在线 QQ 发包）。 */
+  /** 轻互动：戳一戳（0xED3_1）/ 撤回戳一戳（0xF51_1）+ 群消息贴表情（0x9082，需在线 QQ 发包）。 */
   interaction: InteractionService;
+  /** WeQ 撤回戳一戳前的原灰条快照（按账号落盘，绝不写 QQ 原库）。 */
+  recalledPokes: RecalledPokeStore;
   /** 会话治理：撤回 + 群管理（改群名片 / 踢人 / 禁言 / 设撤管理员，需在线 QQ 发包）。 */
   groupModeration: GroupModerationService;
   /** 群礼物面板（只读，需在线 QQ 发包）。 */
@@ -2879,6 +2882,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
     const deletedMsgs = new DeletedMsgStore(
       join(userConfig.cacheDir(join('deleted', exportConfigId)), 'deleted.json'),
     );
+    // 撤回戳一戳原文快照：QQNT 自撤会原地覆写 40800 为兼容提示，这里按账号保留原灰条供淡化还原。
+    const recalledPokes = new RecalledPokeStore(
+      join(userConfig.cacheDir(join('recalled_pokes', exportConfigId)), 'recalled_pokes.json'),
+    );
     // 防撤回 service：既装 trigger，又是「读 weq_recall_log」的入口。先建好，
     // 供 MsgService 给消息打「撤回」标（明文直显 + 撤回者），同时进 services。
     const antiRecall: AntiRecallService = new AntiRecallService(
@@ -3011,6 +3018,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       undefined,
       (conv) => gapHistory.cachedTimeline('c2c', conv, 0, 0, 200, true),
       forwardSupplement,
+      recalledPokes,
     );
     const [roamingBackfill] = await Promise.all([
       createRoamingBackfill(userConfig, session, accountConfig, exportConfigId, msgs, gapHistory),
@@ -3528,7 +3536,17 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         // 导出是唯一会用到损坏宽容的读取链路：分页真的报出损坏、且该账号已授权
         // 级别 ≥ 2 时，会从当前游标切到容错续读（见 `export/message_source`）。
         // 静态（导入目录）账号没有宽容服务，这里就是 `undefined` = 严格。
-        new MsgService(session, undefined, undefined, exportSalvageSource(target.dbTolerance)),
+        new MsgService(
+          session,
+          undefined,
+          undefined,
+          exportSalvageSource(target.dbTolerance),
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          recalledPokes,
+        ),
         userConfig.cacheDir(join('export', exportConfigId)),
         {
           resumeResource: (request, context) => {
@@ -3986,6 +4004,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         (input) => extractHostVideoCover(input),
       ),
       interaction: new InteractionService(guardedNt, session, resolveOnlinePid),
+      recalledPokes,
       groupModeration: new GroupModerationService(
         guardedNt,
         resolveOnlinePid,

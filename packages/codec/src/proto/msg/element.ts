@@ -711,8 +711,8 @@ export const ElementWire = {
   /** Business logic ID (subType=17). Observed: 1132. */
   businessId: ProtoField(48215, ScalarType.UINT32, { optional: true }),
 
-  /** This action's unique ID (subType=17). */
-  actionUniqueId: ProtoField(48216, ScalarType.UINT32, { optional: true }),
+  /** This action's unique ID (subType=17, uint64 tips_seq_id). */
+  actionUniqueId: ProtoField(48216, ScalarType.UINT64, { optional: true }),
 
   /** Additional attributes (subType=17). Repeated nested: {1005: key, 1006: value}. */
   actionAttributes: ProtoField(48217, () => ActionAttrWire, { repeat: true }),

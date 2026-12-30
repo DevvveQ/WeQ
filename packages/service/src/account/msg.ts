@@ -59,6 +59,7 @@ import {
   decodeMsgDressColumn,
   decodeMsgCacheColumn,
   isPlaceholderForwardSender,
+  isPokeRecallCompatTip,
   recordDisplayName,
   withFlashPhotoFlag,
   type MsgDecoration,
@@ -66,6 +67,7 @@ import {
 import { MsgBody } from '@weq/codec/proto/msg/40800';
 import { hasAuthoredReplyPreview, toRenderElements, type RenderElement } from './msg_view';
 import { DeletedMsgStore } from './deleted_msgs';
+import type { RecalledPokeStore } from './recalled_pokes';
 import type { AntiRecallService } from './anti_recall';
 import type { ExportSkippedRanges } from './export/message_source';
 import {
@@ -282,6 +284,7 @@ export class MsgService {
     readonly exportSignal?: AbortSignal,
     private readonly datalineSent?: (conv: string) => Promise<GapFetchedMessage[]>,
     private readonly forwardSupplements?: ForwardSupplementStore,
+    private readonly recalledPokes?: RecalledPokeStore,
   ) {}
 
   withExportFilter(
@@ -297,6 +300,8 @@ export class MsgService {
       filter,
       signal,
       this.datalineSent,
+      undefined,
+      this.recalledPokes,
     );
     next.setBotFilterContextProvider(this.botFilterContextProvider);
     return next;
@@ -1062,6 +1067,47 @@ export class MsgService {
     );
   }
 
+  /** 遇到 WeQ 已确认撤回的戳一戳或 QQNT 原地覆写的兼容提示灰条时，叠加本地原文快照与撤回标记。 */
+  private applyRecalledPokeOverlay(
+    kind: 'c2c' | 'group',
+    conv: string,
+    msgId: bigint | string,
+    elements: RenderElement[],
+  ): RenderElement[] {
+    if (!this.recalledPokes || elements.length === 0) return elements;
+    const saved = this.recalledPokes.get(String(msgId));
+    if (!saved || saved.kind !== kind || saved.conv !== conv) return elements;
+    let changed = false;
+    const mapped = elements.map((el) => {
+      if (el.type !== 'grayTipPoke') return el;
+      changed = true;
+      if (isPokeRecallCompatTip(el.data)) {
+        return {
+          ...el,
+          data: {
+            ...el.data,
+            grayTipXmlContent: '',
+            tipJson: '',
+            grayTipPlainText: '',
+            ...saved.original,
+            compatTipJson: el.data.tipJson,
+            recalledPoke: true,
+            recalledPokeHasOriginal: true,
+          },
+        };
+      }
+      return {
+        ...el,
+        data: {
+          ...el.data,
+          recalledPoke: true,
+          recalledPokeHasOriginal: true,
+        },
+      };
+    });
+    return changed ? mapped : elements;
+  }
+
   /** {@link renderC2c} plus the computed deleted/recall state. */
   private renderC2cWithState(m: C2cMsg, recallMap?: RecallMap): RenderC2cMsg {
     const rendered = renderC2c(m);
@@ -1069,9 +1115,15 @@ export class MsgService {
     const retained = recall
       ? retainedRecallElements(rendered.elements, recallMap?.get(String(m.msgId))?.origBody)
       : undefined;
+    const elements = this.applyRecalledPokeOverlay(
+      'c2c',
+      m.targetUid,
+      m.msgId,
+      retained ?? rendered.elements,
+    );
     return {
       ...rendered,
-      ...(retained ? { elements: retained } : {}),
+      elements,
       deletedKind: this.classifyDeleted(m),
       recall,
     };
@@ -1084,9 +1136,15 @@ export class MsgService {
     const retained = recall
       ? retainedRecallElements(rendered.elements, recallMap?.get(String(m.msgId))?.origBody)
       : undefined;
+    const elements = this.applyRecalledPokeOverlay(
+      'group',
+      m.targetGroupCode,
+      m.msgId,
+      retained ?? rendered.elements,
+    );
     return {
       ...rendered,
-      ...(retained ? { elements: retained } : {}),
+      elements,
       deletedKind: this.classifyDeleted(m),
       recall,
     };

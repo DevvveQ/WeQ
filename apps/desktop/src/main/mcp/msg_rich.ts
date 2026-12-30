@@ -10,7 +10,13 @@
  * stored voice transcripts and on-disk media resolution.
  */
 
-import { POKE_DETAILED_ID, parsePokeParties } from '@weq/codec';
+import {
+  isRecalledPokeTip,
+  POKE_DETAILED_ID,
+  POKE_RECALL_FALLBACK_TEXT,
+  parsePokeParties,
+  type PokeRecallInspectInput,
+} from '@weq/codec';
 import {
   chatImageFileLocalPath,
   isChatImageFilePreview,
@@ -120,6 +126,7 @@ function isPokeElement(
   if (el.type === 'grayTipXml') return el.data.detailId === POKE_DETAILED_ID;
   if (el.type !== 'grayTipPoke') return false;
   const data = el.data;
+  if (isRecalledPokeTip(data as PokeRecallInspectInput)) return false;
   if (data.detailedId) return data.detailedId === POKE_DETAILED_ID;
   if (data.actionId) return data.actionId === 12;
   const content = grayTipText(data);
@@ -225,6 +232,10 @@ export function elementToAiText(el: RenderElement): string {
   if (el.type === 'reply') {
     const quote = elementsToText(el.data.origElements ?? []).trim();
     return quote ? `[回复: ${quote}]` : '[回复]';
+  }
+  if (el.type === 'grayTipPoke' && isRecalledPokeTip(el.data as PokeRecallInspectInput)) {
+    const label = grayTipText(el.data);
+    return `[${label || POKE_RECALL_FALLBACK_TEXT}]`;
   }
   if (isPokeElement(el)) {
     const parties = parsePokeParties(el.data);
@@ -347,7 +358,11 @@ export function elementAiPayload(el: RenderElement): Record<string, unknown> {
       break;
     case 'grayTipPoke':
     case 'grayTipXml':
-      if (isPokeElement(el)) {
+      if (el.type === 'grayTipPoke' && isRecalledPokeTip(el.data as PokeRecallInspectInput)) {
+        out.recalledPoke = true;
+        const label = grayTipText(el.data);
+        if (label) out.text = label;
+      } else if (isPokeElement(el)) {
         for (const [key, value] of Object.entries(parsePokeParties(el.data))) {
           if (value) out[key] = value;
         }
