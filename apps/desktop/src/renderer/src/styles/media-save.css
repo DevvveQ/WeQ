@@ -30,22 +30,6 @@
   border-color: color-mix(in srgb, currentColor 20%, transparent);
   background: transparent;
 }
-.qq-voice-row:has(> .weq-media-save-controls) {
-  flex-wrap: wrap;
-}
-.qq-voice-row .weq-media-save-controls .qq-voice-transcribe-btn {
-  opacity: 1;
-  transform: none;
-  color: var(--weq-fg-secondary);
-  border-color: var(--weq-border-subtle);
-  background: var(--weq-bg-surface);
-  border-radius: 6px;
-}
-html[data-theme='dark'] .qq-voice-row .weq-media-save-controls .qq-voice-transcribe-btn {
-  color: var(--weq-fg-secondary);
-  border-color: var(--weq-border-strong);
-  background: var(--weq-bg-surface);
-}
 .qq-media-file.qq-media-file-downloadable {
   width: 340px;
   max-width: 100%;

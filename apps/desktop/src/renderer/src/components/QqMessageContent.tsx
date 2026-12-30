@@ -274,12 +274,14 @@ function MediaBody({
   msgId,
   gridTile,
   isSender,
+  useMessageSideSlot,
 }: {
   element: RenderElement;
   sendTimeMs: number;
   msgId: string;
   gridTile?: boolean;
   isSender?: boolean;
+  useMessageSideSlot?: boolean;
 }): ReactNode {
   const data = element.data ?? {};
   const conv = useContext(ConvContext);
@@ -360,6 +362,7 @@ function MediaBody({
           mediaMsgId={ownerMsgId}
           conv={conv}
           fwd={fwd}
+          useMessageSideSlot={useMessageSideSlot}
         />
       );
     case 'mface':
@@ -1596,7 +1599,7 @@ function QqMessageContentBody({
     if (lone.type === 'ptt') {
       return (
         <div className={cn('message-content', 'qq-message-inline', 'qq-voice-only')}>
-          <MediaNode element={lone} sendTimeMs={sendTimeMs} msgId={msgId} />
+          <MediaNode element={lone} sendTimeMs={sendTimeMs} msgId={msgId} useMessageSideSlot />
         </div>
       );
     }

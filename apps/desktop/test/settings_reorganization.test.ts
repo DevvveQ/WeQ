@@ -519,6 +519,7 @@ describe('设置归位后的实际页面', () => {
         '折叠阈值',
         '播放小表情动画',
         '语音消息自动转文字',
+        '语音转文字按钮',
         '文本消息自动渲染为 Markdown',
         '链接预览卡片',
         '自动联网补全链接预览',
@@ -534,7 +535,14 @@ describe('设置归位后的实际页面', () => {
           (node) => node.textContent,
         ),
       ).toEqual(['发送者名称', '等级', '头衔与身份']);
-      for (const label of ['日期', '时间', '消息序号（seq）', '漫游标记', '设备来源']) {
+      for (const label of [
+        '日期',
+        '时间',
+        '消息序号（seq）',
+        '漫游标记',
+        '设备来源',
+        '语音转文字按钮',
+      ]) {
         expect(
           [...display.querySelectorAll(`[aria-label="${label}"] [role="radio"]`)].map(
             (node) => node.textContent,

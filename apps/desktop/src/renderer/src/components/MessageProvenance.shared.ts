@@ -32,6 +32,17 @@ export const ShowMessageDeviceContext = createContext<MessageMetaDisplayMode>(
   preferenceDefaults.showMessageDevice,
 );
 
+export interface MessageSideVoiceAction {
+  mode: 'hover' | 'always';
+  label: string;
+  title: string;
+  onActivate: () => void;
+}
+
+export const MessageSideVoiceActionContext = createContext<
+  ((action: MessageSideVoiceAction | null) => void) | null
+>(null);
+
 export interface MessageDeviceDirectoryValue {
   catalog: QqClientBuildCatalog;
   overrides: Readonly<Record<string, MessageDeviceOverride>>;

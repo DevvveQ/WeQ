@@ -231,6 +231,7 @@ export const CLIENT_SETTING_FIELDS = (
       '显示私聊输入状态动态',
     ],
     ['message-content', 'animateInlineFaces', 'animate-inline-faces', '播放小表情动画'],
+    ['message-content', 'voiceTranscribeButtonMode', 'voice-transcribe-button', '语音转文字按钮'],
     ['message-content', 'multiImageLayout', 'multi-image-layout', '多图排版'],
     ['message-content', 'collapseLongMessages', 'collapse-long-messages', '自动折叠超长消息'],
     [

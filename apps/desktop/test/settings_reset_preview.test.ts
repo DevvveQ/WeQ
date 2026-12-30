@@ -296,6 +296,11 @@ describe('恢复默认设置的可读预览', () => {
     expect(formatResetValue('off', 'message-content:showInputStatusEvents')).toBe('不显示');
     expect(formatResetValue('unsent', 'message-content:showInputStatusEvents')).toBe('仅未发送');
     expect(formatResetValue('all', 'message-content:showInputStatusEvents')).toBe('全部');
+    expect(formatResetValue('off', 'message-content:voiceTranscribeButtonMode')).toBe('关闭');
+    expect(formatResetValue('hover', 'message-content:voiceTranscribeButtonMode')).toBe('悬停显示');
+    expect(formatResetValue('always', 'message-content:voiceTranscribeButtonMode')).toBe(
+      '常驻显示',
+    );
     expect(formatResetValue('manual', 'mail:image-display')).toBe('手动显示');
     expect(formatResetValue('inline', 'mail:image-display')).toBe('仅内嵌');
     expect(formatResetValue('all', 'mail:image-display')).toBe('全部显示');

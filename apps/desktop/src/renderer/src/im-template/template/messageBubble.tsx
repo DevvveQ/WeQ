@@ -50,7 +50,9 @@ import { isFileCardMessage } from '../../lib/plainBubble';
 import { MessageProvenance, MessageSideSlot } from '../../components/MessageProvenance';
 import {
   MESSAGE_META_SURFACE_POLICY,
+  MessageSideVoiceActionContext,
   type MessageDisplaySurface,
+  type MessageSideVoiceAction,
 } from '../../components/MessageProvenance.shared';
 import { MessageExpansion, MessageLayoutChange } from '../../components/MessageExpansion';
 import { OutgoingMessageName } from './outgoingMessageName';
@@ -969,7 +971,14 @@ function MessageBubbleBody({
           outgoingToHost: message.outgoingToHost,
         }
       : null;
+  const [voiceSideAction, setVoiceSideAction] = useState<MessageSideVoiceAction | null>(null);
   const sideAction = sendingState ? null : repeatAction;
+  const sideVoiceAction = sendingState ? null : voiceSideAction;
+  const renderedContent = (
+    <MessageSideVoiceActionContext.Provider value={hasSideMetadata ? setVoiceSideAction : null}>
+      {content}
+    </MessageSideVoiceActionContext.Provider>
+  );
   return (
     <div
       ref={lineRef}
@@ -1101,7 +1110,7 @@ function MessageBubbleBody({
                     : undefined
                 }
               >
-                {content}
+                {renderedContent}
               </div>
               {longMessageOverflow ? (
                 isLongMessageCollapsed ? (
@@ -1140,11 +1149,12 @@ function MessageBubbleBody({
               ) : null}
             </div>
           ) : (
-            content
+            renderedContent
           )}
           {hasSideMetadata ? (
             <MessageSideSlot
               action={sideAction}
+              voiceAction={sideVoiceAction}
               sendingState={sendingState}
               message={message}
               conversation={conversation}

@@ -247,6 +247,7 @@ function chatMessagePageFor(settingId: string): SettingsPageId {
       'link-preview-auto-fetch',
       'link-screenshot',
       'auto-transcribe-voice',
+      'voice-transcribe-button',
     ].includes(settingId)
   ) {
     return 'message-content';
@@ -1308,6 +1309,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['quote-backspace-remove', '按退格键移除引用', '退格取消引用', 'Backspace'],
       ['quote-bare-reply', '允许发送裸引用', '空引用', '单独引用', '裸 reply'],
       ['auto-transcribe-voice', '语音消息自动转文字', '语音自动识别'],
+      ['voice-transcribe-button', '语音转文字按钮', '显示转文字按钮', '转文字按钮'],
       ['custom-message-display', '消息样式与预览', '内容显示', '自定义消息显示'],
       ['group-consecutive-messages', '合并连续发言', '连续发言分组', '消息分组'],
       [
