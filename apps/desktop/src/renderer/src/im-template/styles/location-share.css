@@ -538,7 +538,18 @@ button.lbs-idle-member-pill:hover {
 
 .lbs-map-tiles {
   position: absolute;
-  inset: 0;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.lbs-map-tiles.is-underlay {
+  z-index: 1;
 }
 
 .lbs-map-tile {
@@ -547,6 +558,12 @@ button.lbs-idle-member-pill:hover {
   height: 256px;
   max-width: none;
   pointer-events: none;
+}
+
+/* 非 1:1 缩放时微扩 0.5px 消除相邻栅格瓦片间的亚像素拼缝，整数级保持 256px 原生锐度。 */
+.lbs-map-tiles.is-scaled .lbs-map-tile {
+  width: 256.5px;
+  height: 256.5px;
 }
 
 /* 高德没有暗色栅格瓦片 —— 用滤镜把亮色底图翻成暗色（与选点地图同一套做法）。 */

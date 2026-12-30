@@ -12,12 +12,13 @@ import {
   clampView,
   computePinchMapView,
   computePinchPair,
-  createWheelZoomState,
+  computeWheelZoomDelta,
   distanceMeters,
   fitView,
   formatDistance,
   formatReportAge,
-  stepWheelZoom,
+  resolveTileZoom,
+  zoomViewAt,
 } from '../src/renderer/src/im-template/template/locationShareMap.shared';
 import { project } from '../src/renderer/src/im-template/template/locationPicker.shared';
 
@@ -99,25 +100,64 @@ describe('fitView', () => {
     expect(fitView([{ longitude: 104, latitude: 30 }], { width: 0, height: 0 })).toBeNull();
   });
 
-  it('fitView 始终返回整数 zoom，防止高德栅格瓦片因小数 z 裂图', () => {
-    const view = fitView(
-      [
-        { longitude: 116.397, latitude: 39.909 },
-        { longitude: 116.432, latitude: 39.927 },
-      ],
-      { width: 420, height: 260 },
-    )!;
-    expect(Number.isInteger(view.zoom)).toBe(true);
+  it('fitView 返回有效范围内的连续 zoom，且所有点都落在留白后的可视区内', () => {
+    const pts = [
+      { longitude: 116.397, latitude: 39.909 },
+      { longitude: 116.432, latitude: 39.927 },
+    ];
+    const size = { width: 420, height: 260 };
+    const view = fitView(pts, size, 56)!;
     expect(view.zoom).toBeGreaterThanOrEqual(3);
     expect(view.zoom).toBeLessThanOrEqual(18);
+    const centerPx = project(view.lng, view.lat, view.zoom);
+    for (const pt of pts) {
+      const px = project(pt.longitude, pt.latitude, view.zoom);
+      expect(Math.abs(px.x - centerPx.x)).toBeLessThanOrEqual(size.width / 2 - 55);
+      expect(Math.abs(px.y - centerPx.y)).toBeLessThanOrEqual(size.height / 2 - 55);
+    }
   });
 });
 
-describe('clampView', () => {
-  it('把小数 zoom 规整为整数并夹在有效范围内', () => {
-    expect(clampView({ lng: 116.4, lat: 39.9, zoom: 14.6 }).zoom).toBe(15);
+describe('clampView / resolveTileZoom / zoomViewAt', () => {
+  it('clampView 保留小数 zoom 用于无极缩放并夹在 [3, 18] 区间内', () => {
+    expect(clampView({ lng: 116.4, lat: 39.9, zoom: 14.6 }).zoom).toBeCloseTo(14.6, 6);
     expect(clampView({ lng: 116.4, lat: 39.9, zoom: 1.2 }).zoom).toBe(3);
     expect(clampView({ lng: 116.4, lat: 39.9, zoom: 22.8 }).zoom).toBe(18);
+    expect(clampView({ lng: 116.4, lat: 39.9, zoom: Number.NaN }).zoom).toBe(15);
+  });
+
+  it('resolveTileZoom 始终返回整数层级并在半级临界点带迟滞防止抖动切换', () => {
+    expect(resolveTileZoom(15.4)).toBe(15);
+    expect(resolveTileZoom(15.6)).toBe(16);
+    // 已有 tileZoom=15 时，15.60 在迟滞带内保持 15，越过 15.65 才升到 16
+    expect(resolveTileZoom(15.6, 15)).toBe(15);
+    expect(resolveTileZoom(15.7, 15)).toBe(16);
+    // 升到 16 后轻微回撤到 15.40 不立刻回切，越过 15.35 才切回 15
+    expect(resolveTileZoom(15.4, 16)).toBe(16);
+    expect(resolveTileZoom(15.3, 16)).toBe(15);
+    expect(Number.isInteger(resolveTileZoom(18.9))).toBe(true);
+    expect(resolveTileZoom(18.9)).toBe(18);
+    expect(resolveTileZoom(1.1)).toBe(3);
+  });
+
+  it('zoomViewAt 连续缩放时锚定光标处地理坐标不漂移，居中缩放不改中心经纬度', () => {
+    const start = { lng: 116.397428, lat: 39.90923, zoom: 15 };
+    const centered = zoomViewAt(start, 15.37, 0, 0);
+    expect(centered.lng).toBe(start.lng);
+    expect(centered.lat).toBe(start.lat);
+    expect(centered.zoom).toBeCloseTo(15.37, 6);
+
+    const offsetX = 65;
+    const offsetY = -35;
+    const startCenterPx = project(start.lng, start.lat, start.zoom);
+    const anchored = zoomViewAt(start, 15.62, offsetX, offsetY);
+    const afterCenterPx = project(anchored.lng, anchored.lat, anchored.zoom);
+    // 用缩放前同一地理点投影到新 zoom，相对新中心仍落在 (offsetX, offsetY)
+    const scale = 2 ** (anchored.zoom - start.zoom);
+    const expectedAnchorPxX = (startCenterPx.x + offsetX) * scale;
+    const expectedAnchorPxY = (startCenterPx.y + offsetY) * scale;
+    expect(expectedAnchorPxX - afterCenterPx.x).toBeCloseTo(offsetX, 2);
+    expect(expectedAnchorPxY - afterCenterPx.y).toBeCloseTo(offsetY, 2);
   });
 });
 
@@ -152,42 +192,29 @@ describe('distanceMeters / formatDistance / formatReportAge', () => {
   });
 });
 
-describe('stepWheelZoom', () => {
-  it('忽略纯横向滑动（deltaY=0）', () => {
-    const r = stepWheelZoom(createWheelZoomState(), 0, 0, false, 1000);
-    expect(r.delta).toBe(0);
+describe('computeWheelZoomDelta', () => {
+  it('忽略纯横向滑动（deltaY=0）与非法值', () => {
+    expect(computeWheelZoomDelta(0, 0, false)).toBe(0);
+    expect(computeWheelZoomDelta(Number.NaN, 0, true)).toBe(0);
   });
 
-  it('鼠标滚轮单格立即缩放一级，且在冷却期内防连跳', () => {
-    const s0 = createWheelZoomState();
-    const r1 = stepWheelZoom(s0, -100, 0, false, 1000);
-    expect(r1.delta).toBe(1);
-    // 30ms 内惯性事件不重复触发
-    const r2 = stepWheelZoom(r1.nextState, -100, 0, false, 1030);
-    expect(r2.delta).toBe(0);
-    // 冷却过后再次滚动正常触发
-    const r3 = stepWheelZoom(r2.nextState, 100, 0, false, 1200);
-    expect(r3.delta).toBe(-1);
+  it('触控板双指捏合（ctrlKey=true）与细粒度滚动直接产出连续浮点增量，无需等待阈值或冷却', () => {
+    expect(computeWheelZoomDelta(-10, 0, true)).toBeCloseTo(0.1, 6);
+    expect(computeWheelZoomDelta(5, 0, true)).toBeCloseTo(-0.05, 6);
+    expect(computeWheelZoomDelta(-12, 0, false)).toBeCloseTo(0.05, 6);
+    expect(computeWheelZoomDelta(-120, 0, false)).toBeCloseTo(0.5, 6);
   });
 
-  it('触控板细粒度滚动累计到阈值才触发，捏合手势更灵敏', () => {
-    let state = createWheelZoomState();
-    for (let i = 0; i < 4; i++) {
-      const r = stepWheelZoom(state, -10, 0, false, 1000 + i * 16);
-      expect(r.delta).toBe(0);
-      state = r.nextState;
-    }
-    const triggered = stepWheelZoom(state, -10, 0, false, 1080);
-    expect(triggered.delta).toBe(1);
-
-    // 双指捏合 ctrlKey=true 在较小累计量即可触发
-    const pinch = stepWheelZoom(createWheelZoomState(), -22, 0, true, 2000);
-    expect(pinch.delta).toBe(1);
+  it('行/页模式滚轮归一化并封顶单次最大跨度', () => {
+    expect(computeWheelZoomDelta(-3, 1, false)).toBeCloseTo(0.5, 6);
+    expect(computeWheelZoomDelta(-1, 2, false)).toBeCloseTo(1, 6);
+    expect(computeWheelZoomDelta(-2000, 0, false)).toBe(1.5);
+    expect(computeWheelZoomDelta(2000, 0, true)).toBe(-1.5);
   });
 });
 
 describe('computePinchPair / computePinchMapView', () => {
-  it('双指放大与缩小平滑切换整数级别并保持锚点在双指中点下', () => {
+  it('双指放大与缩小输出连续浮点 zoom 并保持锚点在双指中点下', () => {
     const pair = computePinchPair({ x: 100, y: 120 }, { x: 200, y: 120 });
     expect(pair).toEqual({ midX: 150, midY: 120, dist: 100 });
 
@@ -197,39 +224,35 @@ describe('computePinchPair / computePinchMapView', () => {
       anchorGeo: { lng: 116.397428, lat: 39.90923 },
     };
 
-    // 拉大到 1.3 倍：还在 zoom=15，visualScale=1.3，锚点偏离中心 (40, -20) 仍准确对齐
+    // 拉大到 1.3 倍：直接保持 15 + log2(1.3) 连续级别，锚点偏离中心 (40, -20) 精准对齐
     const mid = computePinchMapView(session, 130, 40, -20);
-    expect(mid.view.zoom).toBe(15);
-    expect(mid.visualScale).toBeCloseTo(1.3, 4);
-    const midCenterPx = project(mid.view.lng, mid.view.lat, mid.view.zoom);
-    const midAnchorPx = project(session.anchorGeo.lng, session.anchorGeo.lat, mid.view.zoom);
-    expect((midAnchorPx.x - midCenterPx.x) * mid.visualScale).toBeCloseTo(40, 2);
-    expect((midAnchorPx.y - midCenterPx.y) * mid.visualScale).toBeCloseTo(-20, 2);
+    expect(mid.zoom).toBeCloseTo(15 + Math.log2(1.3), 5);
+    const midCenterPx = project(mid.lng, mid.lat, mid.zoom);
+    const midAnchorPx = project(session.anchorGeo.lng, session.anchorGeo.lat, mid.zoom);
+    expect(midAnchorPx.x - midCenterPx.x).toBeCloseTo(40, 2);
+    expect(midAnchorPx.y - midCenterPx.y).toBeCloseTo(-20, 2);
 
-    // 拉大到 2.0 倍：切到 zoom=16，visualScale=1
+    // 拉大到 2.0 倍：zoom=16
     const zoomIn = computePinchMapView(session, 200, 40, -20);
-    expect(zoomIn.view.zoom).toBe(16);
-    expect(zoomIn.visualScale).toBeCloseTo(1, 4);
+    expect(zoomIn.zoom).toBeCloseTo(16, 5);
 
-    // 缩小到 0.5 倍：切到 zoom=14，松手 commitScaleOne 收口到 visualScale=1 且不漂移
-    const zoomOut = computePinchMapView(session, 50, -30, 15, { commitScaleOne: true });
-    expect(zoomOut.view.zoom).toBe(14);
-    expect(zoomOut.visualScale).toBe(1);
-    const outCenterPx = project(zoomOut.view.lng, zoomOut.view.lat, zoomOut.view.zoom);
-    const outAnchorPx = project(session.anchorGeo.lng, session.anchorGeo.lat, zoomOut.view.zoom);
+    // 缩小到 0.5 倍：zoom=14，锚点仍贴合 (-30, 15)
+    const zoomOut = computePinchMapView(session, 50, -30, 15);
+    expect(zoomOut.zoom).toBeCloseTo(14, 5);
+    const outCenterPx = project(zoomOut.lng, zoomOut.lat, zoomOut.zoom);
+    const outAnchorPx = project(session.anchorGeo.lng, session.anchorGeo.lat, zoomOut.zoom);
     expect(outAnchorPx.x - outCenterPx.x).toBeCloseTo(-30, 2);
     expect(outAnchorPx.y - outCenterPx.y).toBeCloseTo(15, 2);
   });
 
-  it('捏合到极限缩放级时夹在 [3, 18] 区间内', () => {
+  it('捏合到极限缩放级时平稳停在 [3, 18] 区间内，不越界回弹', () => {
     const maxSession = {
       startDist: 100,
       startZoom: 18,
       anchorGeo: { lng: 116.4, lat: 39.9 },
     };
     const overMax = computePinchMapView(maxSession, 400, 0, 0);
-    expect(overMax.view.zoom).toBe(18);
-    expect(overMax.visualScale).toBeLessThanOrEqual(2 ** 0.35 + 1e-6);
+    expect(overMax.zoom).toBe(18);
 
     const minSession = {
       startDist: 100,
@@ -237,7 +260,6 @@ describe('computePinchPair / computePinchMapView', () => {
       anchorGeo: { lng: 116.4, lat: 39.9 },
     };
     const underMin = computePinchMapView(minSession, 20, 0, 0);
-    expect(underMin.view.zoom).toBe(3);
-    expect(underMin.visualScale).toBeGreaterThanOrEqual(2 ** -0.35 - 1e-6);
+    expect(underMin.zoom).toBe(3);
   });
 });
