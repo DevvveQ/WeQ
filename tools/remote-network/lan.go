@@ -85,13 +85,17 @@ func runLAN(ctx context.Context, dir string, port int, handler http.Handler, rea
 	})
 	server := newHTTPSServer(restricted, cert)
 	defer server.Close()
-	boundPort := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	boundAddr := listener.Addr().(*net.TCPAddr)
+	boundPort := strconv.Itoa(boundAddr.Port)
 	addresses, err := lanAddresses(boundPort)
 	if err != nil {
 		return err
 	}
 	digest := sha256.Sum256(cert.Certificate[0])
 	fingerprint := hex.EncodeToString(digest[:])
+	// 仅在正式监听端口（或可用组播环境）按需广播局域网发现线索；失败静默降级不影响 HTTPS 服务。
+	responder := startMDNSResponder(ctx, fingerprint, boundAddr.Port, addresses)
+	defer responder.Close()
 	ready(event{State: "online", Addresses: addresses, Fingerprint: fingerprint})
 	done := make(chan error, 1)
 	// ServeTLS 配置 ALPN 与 HTTP/2；手动 tls.Listen + Serve 不会完成这一步。
@@ -107,6 +111,7 @@ func runLAN(ctx context.Context, dir string, port int, handler http.Handler, rea
 		case <-ticker.C:
 			if current, err := lanAddresses(boundPort); err == nil && !slices.Equal(addresses, current) {
 				addresses = current
+				responder.UpdateAddresses(addresses)
 				ready(event{State: "online", Addresses: addresses, Fingerprint: fingerprint})
 			}
 		}
