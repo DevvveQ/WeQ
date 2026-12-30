@@ -939,7 +939,7 @@ async function resolveChatImageFileInner(
       normal.maxMiB,
       behavior,
     );
-    if (limitMiB && limitMiB > 0) autoOriginalMaxBytes = limitMiB * 1024 * 1024;
+    if (limitMiB && limitMiB > 0) autoOriginalMaxBytes = Math.floor(limitMiB * 1024 * 1024);
   }
   if (
     q.get('intent') !== 'interactive' &&
@@ -1709,7 +1709,10 @@ async function routeMediaRequest(
                   behavior,
                 );
                 if (limitMiB && limitMiB > 0)
-                  previewMaxBytes = Math.min(MAX_FILE_IMAGE_PREVIEW_BYTES, limitMiB * 1024 * 1024);
+                  previewMaxBytes = Math.min(
+                    MAX_FILE_IMAGE_PREVIEW_BYTES,
+                    Math.floor(limitMiB * 1024 * 1024),
+                  );
               }
               if (!boot || !cachePath) return notFound('file image cache unavailable');
               if (file.element.fileSize && file.element.fileSize > MAX_FILE_IMAGE_PREVIEW_BYTES)

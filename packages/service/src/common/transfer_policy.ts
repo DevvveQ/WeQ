@@ -1,5 +1,6 @@
 import {
   UNKNOWN_NETWORK,
+  dataSaverBehaviorDefaults,
   type DataSaverMode,
   type NetworkCost,
   type DataSaverBehavior,
@@ -51,7 +52,10 @@ export function transferRestricted(clientId?: string) {
 }
 /** 自动 AI 的上游请求从宿主发出，使用宿主的网络状态。 */
 export function automaticAiRestricted() {
-  return transferRestricted() && behavior.dataSaverPauseAi !== false;
+  return (
+    transferRestricted() &&
+    (behavior.dataSaverPauseAi ?? dataSaverBehaviorDefaults.dataSaverPauseAi)
+  );
 }
 export function transferOwner() {
   return networkScope.getStore()?.clientId;

@@ -81,6 +81,8 @@ function MiBThresholdRow({
   ariaLabel,
   desc,
   min,
+  step = 1,
+  allowDecimal = false,
 }: {
   name: DataSaverThresholdKey;
   settingId?: string;
@@ -89,6 +91,8 @@ function MiBThresholdRow({
   ariaLabel?: string;
   desc?: string;
   min: number;
+  step?: number | 'any';
+  allowDecimal?: boolean;
 }) {
   const saved = preferenceValue(name);
   const enabled = preferenceValue(enabledKey);
@@ -108,17 +112,22 @@ function MiBThresholdRow({
             type="number"
             min={min}
             max={1048576}
-            step={1}
+            step={step}
             aria-label={ariaLabel ?? label}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onBlur={() => {
               const trimmed = draft.trim();
               const value = trimmed === '' ? NaN : Number(trimmed);
-              if (Number.isInteger(value) && value >= min && value <= 1048576) {
-                setDraft(String(value));
-                if (value !== saved) {
-                  void changePreference(name, value).then((ok) => {
+              const valid =
+                (allowDecimal ? Number.isFinite(value) : Number.isInteger(value)) &&
+                value >= min &&
+                value <= 1048576;
+              if (valid) {
+                const normalized = value === 0 ? 0 : value;
+                setDraft(String(normalized));
+                if (normalized !== saved) {
+                  void changePreference(name, normalized).then((ok) => {
                     if (!ok) setDraft(String(saved));
                   });
                 }
@@ -260,6 +269,8 @@ export function DataSaverSettings() {
           ariaLabel="省流量预览原图大小上限"
           desc="设为 0 时不限制大小。未标注大小的原图在设置了上限时不自动获取。"
           min={0}
+          step={0.5}
+          allowDecimal
         />
         {mediaOptions.map(([name, label, settingId]) => (
           <BooleanRow key={name} name={name} settingId={settingId} label={label} />

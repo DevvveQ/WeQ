@@ -287,13 +287,14 @@ it('文件图片原图预览支持缓存、防伪头校验和省流量暂缓', a
   const url = 'weq-media://file?msgId=41&name=sample.png&token=file-token&conv=123';
   expect((await handleMediaRequest(new Request(`${url}&localOnly=1`))).status).toBe(404);
   expect(resolveFileUrl).not.toHaveBeenCalled();
+  updateTransferPolicy('always', UNKNOWN_NETWORK, {
+    dataSaverPreviewOriginal: false,
+    dataSaverPreviewOriginalMaxMiB: 0.5,
+  });
   expect((await handleMediaRequest(new Request(`${url}&autoOriginal=1&ds=1`))).status).toBe(409);
   expect(resolveFileUrl).not.toHaveBeenCalled();
 
-  updateTransferPolicy('always', UNKNOWN_NETWORK, {
-    dataSaverPreviewOriginal: true,
-    dataSaverPreviewOriginalMaxMiB: 1,
-  });
+  updateTransferPolicy('always', UNKNOWN_NETWORK);
   state.managed.mockImplementationOnce(async (_url: string, dest: string) => {
     mkdirSync(dirname(dest), { recursive: true });
     writeFileSync(dest, png);
@@ -304,7 +305,7 @@ it('文件图片原图预览支持缓存、防伪头校验和省流量暂缓', a
   expect(state.managed).toHaveBeenCalledWith(
     'https://synthetic.invalid/original.png',
     expect.any(String),
-    expect.objectContaining({ maxBytes: 1024 * 1024 }),
+    expect.objectContaining({ maxBytes: 512 * 1024 }),
   );
   // 清理缓存后测试原有手动预览失败与成功回退
   rmSync(state.root, { recursive: true, force: true });

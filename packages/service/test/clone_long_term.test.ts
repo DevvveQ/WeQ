@@ -60,7 +60,7 @@ it('省流量期间克隆仍回复，恢复后只用最新上下文提炼一次�
     return Response.json({ choices: [{ message: { content: '{"memories":["合成记忆"]}' } }] });
   });
   try {
-    updateTransferPolicy('always', UNKNOWN_NETWORK);
+    updateTransferPolicy('always', UNKNOWN_NETWORK, { dataSaverPauseAi: true });
     await service.chat({ personaId: persona.id, text: '达到门槛', history: [] });
     await service.chat({ personaId: persona.id, text: '最新能被记住的信息', history: [] });
     expect(chat).toHaveBeenCalledTimes(2);
