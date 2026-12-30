@@ -27,6 +27,8 @@ export interface PersonHistoryRow {
   conv: string;
   msgId: string;
   seq: string;
+  msgRandom?: string;
+  msgType?: number;
   time: number;
   nickname?: string;
   card?: string;
@@ -239,10 +241,11 @@ async function readPage(
      SELECT m."40001",m."40003",m."40050",m."${conversation}",${field('40093')},
        ${group ? field('40090') : 'NULL'},${group ? 'NULL' : field('40005')},
        ${field('40013')},m."40011",${field('40012')},${field('40801')},
-       ${!group && columns.has('40800') && columns.has('40012') ? privateDeviceBody : 'NULL'}
+       ${!group && columns.has('40800') && columns.has('40012') ? privateDeviceBody : 'NULL'},
+       ${field('40002')}
      FROM page CROSS JOIN ${table} m ON ${window.match}
      WHERE m."40011">1 AND m."40011"<>5 AND m."40050">0 AND ${valid}
-     UNION ALL SELECT ${window.summaryCols},NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL${window.summaryFrom ? ` FROM ${window.summaryFrom}` : ''}`,
+     UNION ALL SELECT ${window.summaryCols},NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL${window.summaryFrom ? ` FROM ${window.summaryFrom}` : ''}`,
     window.params,
     limit,
   );
@@ -250,13 +253,17 @@ async function readPage(
   const scanned = Number(count);
   const scannedTime = rawTime == null ? undefined : Number(rawTime) || undefined;
   const rows = page.rows.map(
-    ([id, seq, time, conv, nickname, card, clientSeq, send, type, sub, blob, body]) => {
+    ([id, seq, time, conv, nickname, card, clientSeq, send, type, sub, blob, body, random]) => {
       const sendType = send == null ? undefined : Number(send);
+      const msgType = type == null ? undefined : Number(type);
+      const msgRandom = random == null || String(random) === '0' ? undefined : String(random);
       return {
         kind,
         conv: String(conv),
         msgId: String(id),
         seq: String(seq ?? 0),
+        ...(msgRandom ? { msgRandom } : {}),
+        ...(msgType !== undefined ? { msgType } : {}),
         time: Number(time),
         nickname: typeof nickname === 'string' ? nickname.trim() || undefined : undefined,
         card: typeof card === 'string' ? card.trim() || undefined : undefined,

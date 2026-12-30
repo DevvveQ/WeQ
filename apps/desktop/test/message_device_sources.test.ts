@@ -12,6 +12,7 @@ import {
   summarizeLiveDevicesForReport,
   toDeviceSourceWire,
 } from '../src/main/message_device_sources';
+import { withMessageDeviceSources } from '../src/main/ipc/message_device_sources';
 import {
   deviceBuildEvidence,
   inferOfflineClientCluster,
@@ -1576,6 +1577,285 @@ it('3233 与 3130 系统代发在解析、历史回读与年度实时汇总中�
     expect(summary?.platforms).toEqual([
       { kind: 'desktop', label: '桌面端特征', count: 1, share: 1 },
     ]);
+  } finally {
+    store.dispose();
+  }
+});
+
+it('实时推断规则 liveRule 经热表与冷块无损回读，且窗口汇总按端簇合并不同规则', async () => {
+  const dir = makeTempDir();
+  const oldAt = 1700000000_000;
+  const store = new MessageDeviceSourceStore(join(dir, 'live-rules.sqlite'), {
+    coldArchiveAfterMs: 1_000,
+    minArchiveChunkRows: 2,
+  });
+  try {
+    store.recordBatch([
+      {
+        kind: 'group',
+        conv: '10086',
+        msgSeq: '101',
+        fromAppId: 1001,
+        liveCluster: 'android-main',
+        liveRule: 'group-text-android',
+        elemTags: [1, 9, 37],
+        capturedAt: oldAt,
+      },
+      {
+        kind: 'group',
+        conv: '10086',
+        msgSeq: '102',
+        fromAppId: 1001,
+        liveCluster: 'android-main',
+        liveRule: 'gf-41-55',
+        elemTags: [37, 9, 53],
+        capturedAt: oldAt + 1_000,
+      },
+      {
+        kind: 'c2c',
+        conv: 'u_ios',
+        msgSeq: '201',
+        fromAppId: 1001,
+        liveCluster: 'ios-ipad',
+        liveRule: 'c2c-gf-16-96',
+        elemTags: [37, 9, 1],
+        capturedAt: Date.now(),
+      },
+      {
+        kind: 'c2c',
+        conv: 'u_ios',
+        msgSeq: '202',
+        fromAppId: 1001,
+        liveCluster: 'ios-ipad',
+        elemTags: [53, 9, 37],
+        capturedAt: Date.now(),
+      },
+    ]);
+
+    // 归档旧群聊记录进冷块，验证冷块与热表均能回读 liveRule
+    store.archiveCold(Date.now());
+    expect(store.getForMessage('group', '10086', '101')).toMatchObject({
+      fromAppId: 1001,
+      liveCluster: 'android-main',
+      liveRule: 'group-text-android',
+      elemTags: [1, 9, 37],
+    });
+    expect(store.lookupBatch('group', '10086', ['101', '102']).get('102')).toEqual({
+      fromAppId: 1001,
+      liveCluster: 'android-main',
+      liveRule: 'gf-41-55',
+      elemTags: [37, 9, 53],
+    });
+    expect(store.getForMessage('c2c', 'u_ios', '201')).toMatchObject({
+      liveCluster: 'ios-ipad',
+      liveRule: 'c2c-gf-16-96',
+    });
+    // 无 liveRule 的记录仍按旧语义读出，不虚造规则
+    const bare = store.getForMessage('c2c', 'u_ios', '202');
+    expect(bare?.liveCluster).toBe('ios-ipad');
+    expect(bare?.liveRule).toBeUndefined();
+
+    // 同一消息再次写入同端簇但无 liveRule 时，不覆盖热表或冷块里已保存的 liveRule
+    store.recordBatch([
+      {
+        kind: 'group',
+        conv: '10086',
+        msgSeq: '101',
+        fromAppId: 1001,
+        liveCluster: 'android-main',
+        capturedAt: oldAt,
+      },
+      {
+        kind: 'c2c',
+        conv: 'u_ios',
+        msgSeq: '201',
+        fromAppId: 1001,
+        liveCluster: 'ios-ipad',
+        capturedAt: Date.now(),
+      },
+    ]);
+    expect(store.getForMessage('group', '10086', '101')?.liveRule).toBe('group-text-android');
+    expect(store.getForMessage('c2c', 'u_ios', '201')?.liveRule).toBe('c2c-gf-16-96');
+
+    // 同步与异步窗口汇总都将同一端簇下的不同规则归并到同一统计项
+    const syncRows = store.summarizeByWindow(0, 0);
+    const asyncRows = await store.summarizeByWindowAsync(0, 0);
+    for (const rows of [syncRows, asyncRows]) {
+      const androidRows = rows.filter((r) => r.liveCluster === 'android-main');
+      const iosRows = rows.filter((r) => r.liveCluster === 'ios-ipad');
+      expect(androidRows).toHaveLength(1);
+      expect(androidRows[0]?.count).toBe(2);
+      expect(iosRows).toHaveLength(1);
+      expect(iosRows[0]?.count).toBe(2);
+    }
+  } finally {
+    store.dispose();
+  }
+});
+
+it('共享 msgSeq 时按 msgRandom、clientSeq 与发送方向核验身份，热表与冷块均不串号给借号通话或灰条', () => {
+  const dir = makeTempDir();
+  const store = new MessageDeviceSourceStore(join(dir, 'shared-seq.sqlite'), {
+    coldArchiveAfterMs: 1_000,
+    minArchiveChunkRows: 1,
+  });
+  const oldAt = Date.now() - 10_000;
+  try {
+    store.recordBatch([
+      {
+        kind: 'c2c',
+        conv: 'u_peer',
+        msgSeq: '1496',
+        msgRandom: '337555608',
+        fromAppId: 1001,
+        liveCluster: 'desktop',
+        elemTags: [1, 9, 37],
+        clientSeq: 32354,
+        isSelf: true,
+        sentFromWeq: true,
+        hostPlatform: 'macos',
+        sendOrigin: 'desktop',
+        capturedAt: oldAt,
+      },
+      {
+        kind: 'c2c',
+        conv: 'u_peer',
+        msgSeq: '1504',
+        msgRandom: '1166567825',
+        fromAppId: 1001,
+        liveCluster: 'android-main',
+        elemTags: [37, 9, 1],
+        clientSeq: 18289,
+        capturedAt: Date.now(),
+      },
+      {
+        kind: 'group',
+        conv: '975790306',
+        msgSeq: '4984',
+        msgRandom: '253529193',
+        fromAppId: 1001,
+        fromInstId: 537397776,
+        capturedAt: oldAt,
+      },
+    ]);
+
+    const assertMatches = () => {
+      // 真正拥有 seq=1496 的我方文本消息与本人转发消息（sendType=4/5）均正常命中
+      for (const sendType of ['2', '4', '5']) {
+        expect(
+          store.getForMessage('c2c', 'u_peer', '1496', {
+            msgRandom: '337555608',
+            clientSeq: '32354',
+            sendType,
+            msgType: 2,
+          }),
+        ).toMatchObject({
+          hostPlatform: 'macos',
+          sentFromWeq: true,
+          clientSeq: 32354,
+        });
+      }
+
+      // 同 seq=1496 的本地借号通话记录被拦截（msgRandom、clientSeq=0 与方向均不匹配）
+      expect(
+        store.getForMessage('c2c', 'u_peer', '1496', {
+          msgRandom: '333054844',
+          clientSeq: 0,
+          sendType: '0',
+          msgType: 19,
+        }),
+      ).toBeNull();
+
+      // 同 seq=1504 的双方同为收到（sendType=0）的借号通话记录也被拦截
+      expect(
+        store.getForMessage('c2c', 'u_peer', '1504', {
+          msgRandom: '13528500',
+          clientSeq: 0,
+          sendType: '0',
+          msgType: 19,
+        }),
+      ).toBeNull();
+      expect(
+        store.getForMessage('c2c', 'u_peer', '1504', {
+          msgRandom: '1166567825',
+          clientSeq: 18289,
+          sendType: '0',
+          msgType: 2,
+        }),
+      ).toMatchObject({ liveCluster: 'android-main', clientSeq: 18289 });
+
+      // 群聊同 seq=4984 的本地灰条（sendType=3）不串用，但同 seq 同 random 的撤回原消息（msgType=5, sendType=0）仍保留
+      expect(
+        store.getForMessage('group', '975790306', '4984', {
+          msgRandom: '3312400296890903426',
+          sendType: '3',
+          msgType: 5,
+        }),
+      ).toBeNull();
+      expect(
+        store.getForMessage('group', '975790306', '4984', {
+          msgRandom: '253529193',
+          sendType: '0',
+          msgType: 5,
+        }),
+      ).toMatchObject({ fromInstId: 537397776 });
+
+      // withMessageDeviceSources 在同页同时存在正文与借号通话/灰条时，只给正文贴标
+      const c2cRows = [
+        {
+          msgSeq: '1496',
+          msgRandom: '337555608',
+          clientSeq: '32354',
+          sendType: '2',
+          elements: [{ type: 'text', data: { textContent: '什么）' } }],
+        },
+        {
+          msgSeq: '1496',
+          msgRandom: '333054844',
+          sendType: '0',
+          elements: [{ type: 'call', data: { callSummary: ['未接听，点击回拨'] } }],
+        },
+        {
+          msgSeq: '1504',
+          msgRandom: '1166567825',
+          clientSeq: '18289',
+          sendType: '0',
+          elements: [{ type: 'text', data: { textContent: '我的脸可能按到了' } }],
+        },
+        {
+          msgSeq: '1504',
+          msgRandom: '13528500',
+          sendType: '0',
+          elements: [{ type: 'call', data: { callSummary: ['已在其他设备处理'] } }],
+        },
+      ];
+      const enrichedC2c = withMessageDeviceSources('c2c', 'u_peer', c2cRows, store);
+      expect(enrichedC2c[0]?.deviceSource?.hostPlatform).toBe('macos');
+      expect(enrichedC2c[0]?.sentFromWeq).toBe(true);
+      expect(enrichedC2c[1]?.deviceSource).toBeUndefined();
+      expect(enrichedC2c[1]?.sentFromWeq).toBeUndefined();
+      expect(enrichedC2c[2]?.deviceSource?.liveCluster).toBe('android-main');
+      expect(enrichedC2c[3]?.deviceSource).toBeUndefined();
+
+      const groupRows = [
+        { msgSeq: '4984', msgRandom: '253529193', sendType: '0', elements: [{ type: 'pic' }] },
+        {
+          msgSeq: '4984',
+          msgRandom: '3312400296890903426',
+          sendType: '3',
+          elements: [{ type: 'grayTipXml' }],
+        },
+      ];
+      const enrichedGroup = withMessageDeviceSources('group', '975790306', groupRows, store);
+      expect(enrichedGroup[0]?.deviceSource?.fromInstId).toBe(537397776);
+      expect(enrichedGroup[1]?.deviceSource).toBeUndefined();
+    };
+
+    // 热表路径校验
+    assertMatches();
+    // 归档进冷块后仍保持完全一致的身份核验
+    expect(store.archiveCold(Date.now())).toBeGreaterThanOrEqual(2);
+    assertMatches();
   } finally {
     store.dispose();
   }

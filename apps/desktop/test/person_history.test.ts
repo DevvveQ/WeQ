@@ -39,9 +39,13 @@ vi.mock('../src/main/context/app_context', () => ({
 vi.mock('../src/main/qq_client_builds', () => ({
   getQqClientBuildCatalogCached: () => fixture.catalog,
 }));
-vi.mock('../src/main/message_device_sources', () => ({
-  getClientBuildOverrideStore: () => ({ listOverrides: () => fixture.overrides }),
-}));
+vi.mock('../src/main/message_device_sources', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/main/message_device_sources')>();
+  return {
+    ...actual,
+    getClientBuildOverrideStore: () => ({ listOverrides: () => fixture.overrides }),
+  };
+});
 const target: HistoryTarget = { uid: 'u_me', name: '本人', tab: 'names', scope: 'all' };
 const db = new PersonHistoryStore(':memory:');
 afterEach(async () => {
@@ -1018,4 +1022,85 @@ it('按时间与消息 id 原子计算预览定位窗口，支持同一筛选内
     id: 'bad',
   });
   expect(invalid.offset).toBe(0);
+});
+
+it('私聊借号通话记录在人物设备历史中不串用同 seq 的本机 WeQ 设备来源', async () => {
+  fixture.root = await mkdtemp(join(tmpdir(), 'weq-history-shared-seq-'));
+  fixture.account.msgDbPath = fixture.root;
+  const peerTarget: HistoryTarget = {
+    uid: 'u_peer',
+    name: '好友',
+    tab: 'devices',
+    scope: 'c2c',
+  };
+  fixture.services = {
+    accountConfig: { getRecord: () => ({ configId: 'fixture' }) },
+    msgs: {
+      personHistoryRecent: vi.fn().mockResolvedValueOnce([
+        {
+          kind: 'c2c',
+          conv: 'u_peer',
+          msgId: '7725075454640194411',
+          seq: '1496',
+          msgRandom: '333054844',
+          msgType: 19,
+          time: 1798634290,
+          nickname: '好友',
+          clientSeq: 0,
+          isSelf: false,
+          sendType: 0,
+        },
+        {
+          kind: 'c2c',
+          conv: 'u_peer',
+          msgId: '7725075895571684799',
+          seq: '1504',
+          msgRandom: '1166567825',
+          msgType: 2,
+          time: 1798634393,
+          nickname: '好友',
+          clientSeq: 18289,
+          isSelf: false,
+          sendType: 0,
+        },
+      ]),
+      hiddenNativeMessageIds: () => [],
+    },
+    deviceSources: {
+      lookupBatch: () => new Map(),
+      lookupBatchEntries: () =>
+        new Map([
+          [
+            '1496',
+            {
+              source: {
+                fromAppId: 1001,
+                liveCluster: 'desktop',
+                clientSeq: 32354,
+                sentFromWeq: true,
+                hostPlatform: 'macos',
+              },
+              msgRandom: '337555608',
+              isSelf: true,
+            },
+          ],
+          [
+            '1504',
+            {
+              source: {
+                fromAppId: 1001,
+                liveCluster: 'android-main',
+                clientSeq: 18289,
+              },
+              msgRandom: '1166567825',
+            },
+          ],
+        ]),
+      recentGroupSources: () => [],
+    },
+  } as unknown as AccountServices;
+  const summary = await historySummary(fixture.services, peerTarget, true, false);
+  expect(summary.rows.map((r) => r.value)).toEqual(['Android', '未识别客户端']);
+  const confirmedOnly = await historySummary(fixture.services, peerTarget, false, true);
+  expect(confirmedOnly.rows).toEqual([]);
 });

@@ -10,6 +10,7 @@ import {
 } from '@weq/codec/qq-client-builds';
 import {
   FRIEND_ACCEPT_GREETING_TEXT,
+  LIVE_CLIENT_CLUSTER_RULES,
   SYSTEM_DEVICE_FROM_APP_IDS,
   analyzeOfflineClientCluster,
   analyzeOfflineClientClusterFromBlob,
@@ -18,6 +19,7 @@ import {
   inferOfflineClientClusterFromBlob,
   isNonClientDeviceFromAppId,
   systemDeviceFromAppIdKind,
+  type LiveClientClusterRule,
   type LiveWireClientClusterHint,
   type OfflineClientClusterAnalysis,
   type OfflineClientClusterDiagnostic,
@@ -28,6 +30,7 @@ import {
 
 export {
   FRIEND_ACCEPT_GREETING_TEXT,
+  LIVE_CLIENT_CLUSTER_RULES,
   SYSTEM_DEVICE_FROM_APP_IDS,
   analyzeOfflineClientCluster,
   analyzeOfflineClientClusterFromBlob,
@@ -36,6 +39,7 @@ export {
   inferOfflineClientClusterFromBlob,
   isNonClientDeviceFromAppId,
   systemDeviceFromAppIdKind,
+  type LiveClientClusterRule,
   type LiveWireClientClusterHint,
   type OfflineClientClusterAnalysis,
   type OfflineClientClusterDiagnostic,
@@ -81,6 +85,8 @@ export interface MessageDeviceSourceWire {
   fromInstId?: number;
   /** 实时 MsgPush 经 `generalFlags(37)` / `elemTags` 推断出的粗略端簇（私聊 166 缺 `from_instid` 时尤为关键）。 */
   liveCluster?: OfflineClientClusterKind;
+  /** 命中的实时端簇推断规则标识（供详情页精确还原命中的实时规则与子字段；旧记录可为空）。 */
+  liveRule?: LiveClientClusterRule;
   /** 实时 MsgPush 原始元素 tag 顺序（如 `[1, 9, 37]`），供详情页排障。 */
   elemTags?: number[];
   /** 私聊 `msgType=166` 实时 `contentHead.sequence`（同人不同端各自独立跳号）。 */

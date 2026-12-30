@@ -407,6 +407,7 @@ export function decodeLivePush(body: Uint8Array, selfUid: string, selfUin: strin
             ...(fromAppId ? { fromAppId } : {}),
             ...(fromInstId ? { fromInstId } : {}),
             ...(liveWire.cluster ? { liveCluster: liveWire.cluster } : {}),
+            ...(liveWire.rule ? { liveRule: liveWire.rule } : {}),
             ...(liveWire.elemTags.length ? { elemTags: liveWire.elemTags } : {}),
             ...(clientSeq ? { clientSeq } : {}),
           }

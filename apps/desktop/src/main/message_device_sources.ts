@@ -17,6 +17,7 @@ import type {
   QqClientProduct,
 } from '@weq/codec/qq-client-builds';
 import {
+  LIVE_CLIENT_CLUSTER_RULES,
   deviceSummaryKey,
   normalizeHostPlatform,
   normalizePositiveInt,
@@ -26,6 +27,7 @@ import {
   systemDeviceFromAppIdKind,
   type DeviceHostPlatform,
   type DeviceSourceForm,
+  type LiveClientClusterRule,
   type MessageDeviceOverride,
   type MessageDeviceSourceRecord,
   type MessageDeviceSourceWire,
@@ -39,6 +41,7 @@ const VALID_LIVE_CLUSTERS = new Set<OfflineClientClusterKind>([
   'desktop',
   'bot',
 ]);
+const VALID_LIVE_RULES = new Set<LiveClientClusterRule>(LIVE_CLIENT_CLUSTER_RULES);
 
 function parseLiveCluster(value: string | null | undefined): OfflineClientClusterKind | undefined {
   return value && VALID_LIVE_CLUSTERS.has(value as OfflineClientClusterKind)
@@ -46,11 +49,60 @@ function parseLiveCluster(value: string | null | undefined): OfflineClientCluste
     : undefined;
 }
 
-// 旧缓存的 android-main 可能只命中 41 或 55，缺少原始字段，无法重算。
+function parseLiveRule(value: string | null | undefined): LiveClientClusterRule | undefined {
+  return value && VALID_LIVE_RULES.has(value as LiveClientClusterRule)
+    ? (value as LiveClientClusterRule)
+    : undefined;
+}
+
+// 旧缓存的 android-main 可能只命中 41 或 55，缺少原始字段，无法重算；新记录在字典值后附 `:rule` 留存命中规则。
 const ANDROID_PAIR = 'android-41-55';
+function encodeLiveClusterEntry(
+  cluster: OfflineClientClusterKind | null,
+  rule: LiveClientClusterRule | null,
+): string | null {
+  if (!cluster) return null;
+  const base = cluster === 'android-main' ? ANDROID_PAIR : cluster;
+  return rule ? `${base}:${rule}` : base;
+}
+
+function decodeLiveClusterEntry(
+  value: string | null | undefined,
+): { liveCluster: OfflineClientClusterKind; liveRule?: LiveClientClusterRule } | undefined {
+  if (!value) return undefined;
+  const sep = value.indexOf(':');
+  const base = sep >= 0 ? value.slice(0, sep) : value;
+  const rawRule = sep >= 0 ? value.slice(sep + 1) : undefined;
+  const liveCluster =
+    base === ANDROID_PAIR
+      ? 'android-main'
+      : base === 'android-main'
+        ? undefined
+        : parseLiveCluster(base);
+  if (!liveCluster) return undefined;
+  const liveRule = parseLiveRule(rawRule);
+  return liveRule ? { liveCluster, liveRule } : { liveCluster };
+}
+
 function readLiveCluster(value: string | null): OfflineClientClusterKind | undefined {
-  if (value === ANDROID_PAIR) return 'android-main';
-  return value === 'android-main' ? undefined : parseLiveCluster(value);
+  return decodeLiveClusterEntry(value)?.liveCluster;
+}
+
+function mergeLiveClusterId(
+  dicts: DeviceSourceDicts,
+  existingId: number | null,
+  incomingId: number | null,
+): number | null {
+  if (incomingId === null) return existingId;
+  if (existingId === null || existingId === incomingId) return incomingId;
+  const existing = decodeLiveClusterEntry(dicts.cluster.getStr(existingId));
+  if (!existing) return incomingId;
+  const incoming = decodeLiveClusterEntry(dicts.cluster.getStr(incomingId));
+  if (!incoming) return existingId;
+  if (existing.liveCluster === incoming.liveCluster && existing.liveRule && !incoming.liveRule) {
+    return existingId;
+  }
+  return incomingId;
 }
 
 function parseElemTags(value: string | null | undefined): number[] | undefined {
@@ -69,6 +121,7 @@ export function toDeviceSourceWire(
     ...(record.fromAppId ? { fromAppId: record.fromAppId } : {}),
     ...(record.fromInstId ? { fromInstId: record.fromInstId } : {}),
     ...(record.liveCluster ? { liveCluster: record.liveCluster } : {}),
+    ...(record.liveRule ? { liveRule: record.liveRule } : {}),
     ...(record.elemTags?.length ? { elemTags: record.elemTags } : {}),
     ...(record.clientSeq ? { clientSeq: record.clientSeq } : {}),
     ...(record.sentFromWeq ? { sentFromWeq: true as const } : {}),
@@ -298,6 +351,7 @@ export interface LiveDeviceSourceInput {
   fromAppId?: number;
   fromInstId?: number;
   liveCluster?: OfflineClientClusterKind;
+  liveRule?: LiveClientClusterRule;
   elemTags?: number[];
   clientSeq?: number;
   /** 标记本账号自己发出（含他端与 WeQ 回推）；汇总年度报告时避免把 WeqBot 簇 A 计入好友/真实端分布。 */
@@ -329,6 +383,25 @@ export interface DeviceCaptureCoverage {
   nextAt: number | null;
 }
 
+export interface MessageDeviceSourceIdentity {
+  /** 消息列 `40002`（msgRandom）。双方均为正整数时精确核验，不相等即判共享 seq 串号。 */
+  msgRandom?: string | number | bigint | null;
+  /** 私聊消息列 `40005`（clientSeq）。显式提供时（含 0）参与核验，阻断本地借号行串用同 seq 正文。 */
+  clientSeq?: string | number | bigint | null;
+  /** 消息列 `40013`（sendType：0=收到，1=本机，2=他端，3=本地灰条/系统提示，4/5=本人转发）。 */
+  sendType?: string | number | bigint | null;
+  /** 明确标注消息是否本账号发出（未提供 sendType 时用于与 `FLAG_IS_SELF` 交叉核验）。 */
+  isSelf?: boolean;
+  /** 消息列 `40011`（msgType，如 19=通话）。 */
+  msgType?: string | number | bigint | null;
+}
+
+export interface StoredDeviceSourceEntry {
+  source: MessageDeviceSourceWire;
+  msgRandom?: string;
+  isSelf?: boolean;
+}
+
 const MAX_SQLITE_INT64 = (1n << 63n) - 1n;
 const FLAG_IS_SELF = 1;
 const FLAG_SENT_FROM_WEQ = 2;
@@ -345,6 +418,22 @@ function parsePositiveInt64(value: string | null | undefined): bigint | null {
   }
 }
 
+function parseNonNegSafeInt(value: string | number | bigint | null | undefined): number | null {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value >= 0 ? value : null;
+  }
+  if (typeof value === 'bigint') {
+    return value >= 0n && value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : null;
+  }
+  if (typeof value === 'string') {
+    const text = value.trim();
+    if (!/^\d{1,15}$/.test(text)) return null;
+    const parsed = Number(text);
+    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+  }
+  return null;
+}
+
 export function canQueryDeviceSource(seq: string | undefined): seq is string {
   return parsePositiveInt64(seq) !== null;
 }
@@ -354,6 +443,48 @@ function parseOptionalRandomInt64(value: string | null | undefined): bigint | nu
   const text = value.trim();
   if (!text || text === '0') return null;
   return parsePositiveInt64(text);
+}
+
+/**
+ * 核验按 `(kind, conv, msgSeq)` 命中的实时设备来源记录是否确实属于目标消息行，
+ * 防止本地借用同 `msgSeq` 落库的通话（40011=19, 40005=0）与灰条（40013=3）串用同序号正文的设备来源。
+ */
+export function matchesDeviceSourceIdentity(
+  kind: 'group' | 'c2c',
+  stored: StoredDeviceSourceEntry,
+  identity?: MessageDeviceSourceIdentity | null,
+): boolean {
+  if (!identity) return true;
+  const sendType = parseNonNegSafeInt(identity.sendType);
+  if (sendType === 3) return false;
+  const msgType = parseNonNegSafeInt(identity.msgType);
+  const rowClientSeq = parseNonNegSafeInt(identity.clientSeq);
+  if (kind === 'c2c' && msgType === 19 && rowClientSeq === 0) return false;
+  const rowIsSelf =
+    typeof identity.isSelf === 'boolean'
+      ? identity.isSelf
+      : sendType === 0
+        ? false
+        : sendType === 1 || sendType === 2 || sendType === 4 || sendType === 5
+          ? true
+          : undefined;
+  const storedIsSelf = Boolean(stored.isSelf || stored.source.sentFromWeq);
+  if (storedIsSelf && rowIsSelf === false) return false;
+  const storedRandom = parseOptionalRandomInt64(stored.msgRandom);
+  const rowRandom = parseOptionalRandomInt64(
+    identity.msgRandom == null ? null : String(identity.msgRandom),
+  );
+  if (storedRandom !== null && rowRandom !== null && storedRandom !== rowRandom) return false;
+  const storedClientSeq = normalizePositiveInt(stored.source.clientSeq);
+  if (
+    kind === 'c2c' &&
+    storedClientSeq !== undefined &&
+    rowClientSeq !== null &&
+    rowClientSeq !== storedClientSeq
+  ) {
+    return false;
+  }
+  return true;
 }
 
 class SqliteDict {
@@ -656,11 +787,14 @@ export class MessageDeviceSourceStore {
     const source: MessageDeviceSourceWire = {};
     if (row.from_app_id && row.from_app_id > 0) source.fromAppId = Number(row.from_app_id);
     if (row.from_inst_id && row.from_inst_id > 0) source.fromInstId = Number(row.from_inst_id);
-    const liveCluster =
+    const liveEntry =
       systemDeviceFromAppIdKind(source.fromAppId) === null
-        ? readLiveCluster(row.live_cluster)
+        ? decodeLiveClusterEntry(row.live_cluster)
         : undefined;
-    if (liveCluster) source.liveCluster = liveCluster;
+    if (liveEntry) {
+      source.liveCluster = liveEntry.liveCluster;
+      if (liveEntry.liveRule) source.liveRule = liveEntry.liveRule;
+    }
     const elemTags = parseElemTags(row.elem_tags);
     if (elemTags) source.elemTags = elemTags;
     if (row.client_seq && row.client_seq > 0) source.clientSeq = Number(row.client_seq);
@@ -1253,6 +1387,7 @@ export class MessageDeviceSourceStore {
       const fromAppId = normalizePositiveInt(entry.fromAppId) ?? null;
       const fromInstId = normalizePositiveInt(entry.fromInstId) ?? null;
       const liveCluster = parseLiveCluster(entry.liveCluster) ?? null;
+      const liveRule = liveCluster ? (parseLiveRule(entry.liveRule) ?? null) : null;
       const elemTags = entry.elemTags?.length
         ? entry.elemTags.filter((tag) => Number.isSafeInteger(tag) && tag > 0).join(',')
         : null;
@@ -1282,7 +1417,8 @@ export class MessageDeviceSourceStore {
           msgRandom: parseOptionalRandomInt64(entry.msgRandom),
           fromAppId,
           fromInstId,
-          liveCluster: liveCluster === 'android-main' ? ANDROID_PAIR : liveCluster,
+          liveCluster: encodeLiveClusterEntry(liveCluster, liveRule),
+          hasLiveRule: liveRule !== null,
           elemTags: elemTags || null,
           clientSeq,
           flags: (isSelf ? FLAG_IS_SELF : 0) | (sentFromWeq ? FLAG_SENT_FROM_WEQ : 0),
@@ -1317,6 +1453,9 @@ export class MessageDeviceSourceStore {
         origin_id = COALESCE(excluded.origin_id, message_device_sources_v2.origin_id),
         captured_at = MIN(message_device_sources_v2.captured_at, excluded.captured_at)`,
     );
+    const lookupHotCluster = db.prepare(
+      'SELECT cluster_id FROM message_device_sources_v2 WHERE kind = ? AND conv_id = ? AND msg_seq = ?',
+    );
     db.exec('BEGIN IMMEDIATE');
     try {
       for (const row of valid) {
@@ -1335,7 +1474,7 @@ export class MessageDeviceSourceStore {
             row.msgRandom ?? (cold[1] ? BigInt(cold[1]) : null),
             row.fromAppId ?? cold[2],
             row.fromInstId ?? cold[3],
-            clusterId ?? cold[4],
+            mergeLiveClusterId(dicts, cold[4], clusterId),
             tagsId ?? cold[5],
             row.clientSeq ?? cold[6],
             row.flags | cold[7],
@@ -1345,6 +1484,15 @@ export class MessageDeviceSourceStore {
             senderId ?? cold[11],
           );
         } else {
+          let effectiveClusterId = clusterId;
+          if (clusterId !== null && !row.hasLiveRule) {
+            const existing = lookupHotCluster.get(row.kind, convId, row.msgSeq) as
+              | { cluster_id: number | null }
+              | undefined;
+            if (existing?.cluster_id != null) {
+              effectiveClusterId = mergeLiveClusterId(dicts, existing.cluster_id, clusterId);
+            }
+          }
           insert.run(
             row.kind,
             convId,
@@ -1352,7 +1500,7 @@ export class MessageDeviceSourceStore {
             row.msgRandom,
             row.fromAppId,
             row.fromInstId,
-            clusterId,
+            effectiveClusterId,
             tagsId,
             row.clientSeq,
             row.flags,
@@ -1529,11 +1677,14 @@ export class MessageDeviceSourceStore {
     const source: MessageDeviceSourceWire = {};
     if (fromAppId && fromAppId > 0) source.fromAppId = fromAppId;
     if (fromInstId && fromInstId > 0) source.fromInstId = fromInstId;
-    const liveCluster =
+    const liveEntry =
       systemDeviceFromAppIdKind(source.fromAppId) === null
-        ? readLiveCluster(dicts.cluster.getStr(clusterId))
+        ? decodeLiveClusterEntry(dicts.cluster.getStr(clusterId))
         : undefined;
-    if (liveCluster) source.liveCluster = liveCluster;
+    if (liveEntry) {
+      source.liveCluster = liveEntry.liveCluster;
+      if (liveEntry.liveRule) source.liveRule = liveEntry.liveRule;
+    }
     const elemTags = parseElemTags(dicts.tags.getStr(tagsId));
     if (elemTags) source.elemTags = elemTags;
     if (clientSeq && clientSeq > 0) source.clientSeq = clientSeq;
@@ -1553,12 +1704,12 @@ export class MessageDeviceSourceStore {
       : null;
   }
 
-  lookupBatch(
+  lookupBatchEntries(
     kind: 'group' | 'c2c',
     conv: string,
     seqs: readonly string[],
-  ): Map<string, MessageDeviceSourceWire> {
-    const out = new Map<string, MessageDeviceSourceWire>();
+  ): Map<string, StoredDeviceSourceEntry> {
+    const out = new Map<string, StoredDeviceSourceEntry>();
     if (!this.hasStore() || !conv || !seqs.length) return out;
     const unique = [
       ...new Set(
@@ -1577,13 +1728,16 @@ export class MessageDeviceSourceStore {
         const placeholders = chunk.map(() => '?').join(',');
         const rows = db
           .prepare(
-            `SELECT CAST(msg_seq AS TEXT) AS msg_seq, from_app_id, from_inst_id, cluster_id, tags_id,
+            `SELECT CAST(msg_seq AS TEXT) AS msg_seq,
+                    CASE WHEN msg_random IS NULL THEN NULL ELSE CAST(msg_random AS TEXT) END AS msg_random,
+                    from_app_id, from_inst_id, cluster_id, tags_id,
                     client_seq, flags, host_id, origin_id
              FROM message_device_sources_v2
              WHERE kind = ? AND conv_id = ? AND msg_seq IN (${placeholders})`,
           )
           .all(kindCode, convId, ...chunk) as Array<{
           msg_seq: string;
+          msg_random: string | null;
           from_app_id: number | null;
           from_inst_id: number | null;
           cluster_id: number | null;
@@ -1605,7 +1759,13 @@ export class MessageDeviceSourceStore {
             row.host_id,
             row.origin_id,
           );
-          if (source) out.set(row.msg_seq, source);
+          if (!source) continue;
+          const isSelf = (row.flags & (FLAG_IS_SELF | FLAG_SENT_FROM_WEQ)) !== 0;
+          out.set(row.msg_seq, {
+            source,
+            ...(row.msg_random ? { msgRandom: row.msg_random } : {}),
+            ...(isSelf ? { isSelf: true } : {}),
+          });
         }
       }
       if (this.hasColdChunks && out.size < unique.length) {
@@ -1642,7 +1802,13 @@ export class MessageDeviceSourceStore {
                 t[8],
                 t[9],
               );
-              if (source) out.set(t[0], source);
+              if (!source) continue;
+              const isSelf = (t[7] & (FLAG_IS_SELF | FLAG_SENT_FROM_WEQ)) !== 0;
+              out.set(t[0], {
+                source,
+                ...(t[1] ? { msgRandom: t[1] } : {}),
+                ...(isSelf ? { isSelf: true } : {}),
+              });
             }
           }
         }
@@ -1661,20 +1827,41 @@ export class MessageDeviceSourceStore {
           )
           .all(kind, conv, ...chunk) as Array<{
           msg_seq: string;
+          msg_random: string | null;
           from_app_id: number | null;
           from_inst_id: number | null;
           live_cluster: string | null;
           elem_tags: string | null;
           client_seq: number | null;
+          is_self: number;
           sent_from_weq: number;
           host_platform: string | null;
           send_origin: string | null;
         }>;
         for (const row of legacyRows) {
           const source = this.decodeLegacyWire(row);
-          if (source) out.set(String(row.msg_seq), source);
+          if (!source) continue;
+          const random = row.msg_random?.trim() || undefined;
+          const isSelf = Boolean(row.is_self || row.sent_from_weq);
+          out.set(String(row.msg_seq), {
+            source,
+            ...(random && random !== '0' ? { msgRandom: random } : {}),
+            ...(isSelf ? { isSelf: true } : {}),
+          });
         }
       }
+    }
+    return out;
+  }
+
+  lookupBatch(
+    kind: 'group' | 'c2c',
+    conv: string,
+    seqs: readonly string[],
+  ): Map<string, MessageDeviceSourceWire> {
+    const out = new Map<string, MessageDeviceSourceWire>();
+    for (const [seq, entry] of this.lookupBatchEntries(kind, conv, seqs)) {
+      out.set(seq, entry.source);
     }
     return out;
   }
@@ -1683,6 +1870,7 @@ export class MessageDeviceSourceStore {
     kind: 'group' | 'c2c',
     conv: string,
     msgSeq: string,
+    identity?: MessageDeviceSourceIdentity,
   ): MessageDeviceSourceRecord | null {
     const seq = parsePositiveInt64(msgSeq);
     if (!this.hasStore() || !conv || seq === null) return null;
@@ -1693,12 +1881,14 @@ export class MessageDeviceSourceStore {
     if (convId !== undefined && dicts) {
       const row = db
         .prepare(
-          `SELECT from_app_id, from_inst_id, cluster_id, tags_id, client_seq, flags, host_id, origin_id, captured_at
+          `SELECT CASE WHEN msg_random IS NULL THEN NULL ELSE CAST(msg_random AS TEXT) END AS msg_random,
+                  from_app_id, from_inst_id, cluster_id, tags_id, client_seq, flags, host_id, origin_id, captured_at
            FROM message_device_sources_v2
            WHERE kind = ? AND conv_id = ? AND msg_seq = ?`,
         )
         .get(kindCode, convId, seq) as
         | {
+            msg_random: string | null;
             from_app_id: number | null;
             from_inst_id: number | null;
             cluster_id: number | null;
@@ -1722,7 +1912,15 @@ export class MessageDeviceSourceStore {
           row.host_id,
           row.origin_id,
         );
-        return wire ? { ...wire, capturedAt: row.captured_at } : null;
+        if (!wire) return null;
+        const entry: StoredDeviceSourceEntry = {
+          source: wire,
+          ...(row.msg_random ? { msgRandom: row.msg_random } : {}),
+          ...((row.flags & (FLAG_IS_SELF | FLAG_SENT_FROM_WEQ)) !== 0 ? { isSelf: true } : {}),
+        };
+        return matchesDeviceSourceIdentity(kind, entry, identity)
+          ? { ...wire, capturedAt: row.captured_at }
+          : null;
       }
       if (this.hasColdChunks) {
         const seqText = seq.toString();
@@ -1746,7 +1944,15 @@ export class MessageDeviceSourceStore {
               t[8],
               t[9],
             );
-            return wire ? { ...wire, capturedAt: t[10] } : null;
+            if (!wire) return null;
+            const entry: StoredDeviceSourceEntry = {
+              source: wire,
+              ...(t[1] ? { msgRandom: t[1] } : {}),
+              ...((t[7] & (FLAG_IS_SELF | FLAG_SENT_FROM_WEQ)) !== 0 ? { isSelf: true } : {}),
+            };
+            return matchesDeviceSourceIdentity(kind, entry, identity)
+              ? { ...wire, capturedAt: t[10] }
+              : null;
           }
         }
       }
@@ -1759,11 +1965,13 @@ export class MessageDeviceSourceStore {
         )
         .get(kind, conv, seq.toString()) as
         | {
+            msg_random: string | null;
             from_app_id: number | null;
             from_inst_id: number | null;
             live_cluster: string | null;
             elem_tags: string | null;
             client_seq: number | null;
+            is_self: number;
             sent_from_weq: number;
             host_platform: string | null;
             send_origin: string | null;
@@ -1772,7 +1980,16 @@ export class MessageDeviceSourceStore {
         | undefined;
       if (legacy) {
         const wire = this.decodeLegacyWire(legacy);
-        return wire ? { ...wire, capturedAt: Number(legacy.captured_at) } : null;
+        if (!wire) return null;
+        const random = legacy.msg_random?.trim() || undefined;
+        const entry: StoredDeviceSourceEntry = {
+          source: wire,
+          ...(random && random !== '0' ? { msgRandom: random } : {}),
+          ...(legacy.is_self || legacy.sent_from_weq ? { isSelf: true } : {}),
+        };
+        return matchesDeviceSourceIdentity(kind, entry, identity)
+          ? { ...wire, capturedAt: Number(legacy.captured_at) }
+          : null;
       }
     }
     return null;
@@ -1946,15 +2163,30 @@ export class MessageDeviceSourceStore {
     if ('legacy' in reply || 'error' in reply) {
       return this.summarizeByWindow(startSec, endSec);
     }
-    return reply.rows.map((row) => ({
-      fromAppId: row.fromAppId && row.fromAppId > 0 ? row.fromAppId : null,
-      fromInstId: row.fromInstId && row.fromInstId > 0 ? row.fromInstId : null,
-      liveCluster: readLiveCluster(row.clusterVal) ?? null,
-      hostPlatform: normalizeHostPlatform(row.hostVal) ?? null,
-      isSelf: (row.flags & FLAG_IS_SELF) !== 0,
-      sentFromWeq: (row.flags & FLAG_SENT_FROM_WEQ) !== 0,
-      count: Number(row.count ?? 0),
-    }));
+    const totals = new Map<string, LiveDeviceSourceCountRow>();
+    for (const row of reply.rows) {
+      const fromAppId = row.fromAppId && row.fromAppId > 0 ? row.fromAppId : null;
+      const fromInstId = row.fromInstId && row.fromInstId > 0 ? row.fromInstId : null;
+      const liveCluster = readLiveCluster(row.clusterVal) ?? null;
+      const hostPlatform = normalizeHostPlatform(row.hostVal) ?? null;
+      const isSelf = (row.flags & FLAG_IS_SELF) !== 0;
+      const sentFromWeq = (row.flags & FLAG_SENT_FROM_WEQ) !== 0;
+      const count = Number(row.count ?? 0);
+      const key = `${fromAppId ?? ''}|${fromInstId ?? ''}|${liveCluster ?? ''}|${hostPlatform ?? ''}|${Number(isSelf)}|${Number(sentFromWeq)}`;
+      const existing = totals.get(key);
+      if (existing) existing.count += count;
+      else
+        totals.set(key, {
+          fromAppId,
+          fromInstId,
+          liveCluster,
+          hostPlatform,
+          isSelf,
+          sentFromWeq,
+          count,
+        });
+    }
+    return [...totals.values()];
   }
 
   /** 按捕获时间窗（unix 秒，0 表示不限）分组统计实时来源分布，供年度报告复用。 */

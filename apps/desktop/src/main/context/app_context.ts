@@ -3069,7 +3069,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
                 continue;
               }
               if (!row.sentFromWeq && deviceStore && row.msgSeq && row.msgSeq !== '0') {
-                const stored = deviceStore.getForMessage(row.kind, row.conv, row.msgSeq);
+                const stored = deviceStore.getForMessage(row.kind, row.conv, row.msgSeq, {
+                  msgRandom: row.msgRandom,
+                  isSelf: true,
+                });
                 if (stored) {
                   const merged = mergeDeviceSourceWire(
                     row.deviceSource,

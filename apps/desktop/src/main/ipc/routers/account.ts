@@ -233,12 +233,14 @@ import { roamingMsgToWire } from '../roaming_message_wire';
 import { proxyNoticeIdentity } from '../../../shared/message_notifications';
 import { withMessageBubbles } from '../message_bubbles';
 import { finalizeMessageWires } from '../message_wire_enrichment';
-import { canAttachDeviceSource } from '../message_device_sources';
+import { canAttachDeviceSource, deviceSourceIdentityOfRow } from '../message_device_sources';
 import {
   getClientBuildOverrideStore,
+  matchesDeviceSourceIdentity,
   toDeviceSourceWire,
   canQueryDeviceSource,
   type DeviceCaptureCoverage,
+  type MessageDeviceSourceIdentity,
 } from '../../message_device_sources';
 import { contactDevices } from '../../contact_devices';
 import { getQqClientBuildCatalogCached } from '../../qq_client_builds';
@@ -6274,22 +6276,13 @@ export const accountRouter = router({
         input.expectedAccountUin,
         input.expectedAccountConfigId,
       );
-      let live: MessageDeviceSourceRecord | null = null;
-      let sourceStatus: 'unavailable' | 'found' | 'missing' | 'error' = 'unavailable';
-      if (canQueryDeviceSource(input.msgSeq)) {
-        try {
-          live = services.deviceSources.getForMessage(input.kind, input.conv, input.msgSeq);
-          sourceStatus = live ? 'found' : 'missing';
-        } catch {
-          sourceStatus = 'error';
-        }
-      }
       let offline: OfflineClientClusterAnalysis | null = null;
       let localStatus: 'unavailable' | 'found' | 'missing' | 'error' = 'unavailable';
       let msgTimeMs: number | null = null;
       let sendType: string | null = null;
       let senderUid = '';
       let senderUin = '';
+      let localIdentity: MessageDeviceSourceIdentity | undefined;
       if (input.msgId && input.msgId !== '0' && /^-?\d{1,20}$/.test(input.msgId)) {
         try {
           const details = await services.msgs.messageRecordDetails({
@@ -6318,6 +6311,27 @@ export const accountRouter = router({
             } else if (typeof rawSendType === 'string' && /^\d{1,3}$/.test(rawSendType)) {
               sendType = rawSendType;
             }
+            const rawMsgRandom = details.columns['40002'];
+            const rawClientSeq = details.columns['40005'];
+            const rawMsgType = details.columns['40011'];
+            localIdentity = {
+              ...(typeof rawMsgRandom === 'bigint' ||
+              typeof rawMsgRandom === 'number' ||
+              typeof rawMsgRandom === 'string'
+                ? { msgRandom: rawMsgRandom }
+                : {}),
+              ...(typeof rawClientSeq === 'bigint' ||
+              typeof rawClientSeq === 'number' ||
+              typeof rawClientSeq === 'string'
+                ? { clientSeq: rawClientSeq }
+                : {}),
+              ...(sendType !== null ? { sendType } : {}),
+              ...(typeof rawMsgType === 'bigint' ||
+              typeof rawMsgType === 'number' ||
+              typeof rawMsgType === 'string'
+                ? { msgType: rawMsgType }
+                : {}),
+            };
             const rawSendTime = details.columns['40050'];
             const sendTimeSec =
               typeof rawSendTime === 'number'
@@ -6376,6 +6390,33 @@ export const accountRouter = router({
           }
         } catch {
           localStatus = 'error';
+        }
+      }
+      let live: MessageDeviceSourceRecord | null = null;
+      let sourceStatus: 'unavailable' | 'found' | 'missing' | 'error' = 'unavailable';
+      if (canQueryDeviceSource(input.msgSeq)) {
+        try {
+          const candidate = services.deviceSources.getForMessage(
+            input.kind,
+            input.conv,
+            input.msgSeq,
+            localIdentity,
+          );
+          if (
+            candidate &&
+            matchesDeviceSourceIdentity(
+              input.kind,
+              { source: candidate, ...(candidate.sentFromWeq ? { isSelf: true } : {}) },
+              localIdentity,
+            )
+          ) {
+            live = candidate;
+            sourceStatus = 'found';
+          } else {
+            sourceStatus = 'missing';
+          }
+        } catch {
+          sourceStatus = 'error';
         }
       }
       let coverage: DeviceCaptureCoverage | null = null;
@@ -7508,7 +7549,11 @@ export const accountRouter = router({
             const row = c2cMsgToWire({ ...m, elements: toObservedRenderElements(m.elements) });
             const deviceSource =
               deviceStore && canAttachDeviceSource(row, 'c2c', row.conv)
-                ? deviceStore.getForMessage('c2c', row.conv, row.msgSeq)
+                ? deviceStore.getForMessage('c2c', row.conv, row.msgSeq, {
+                    ...deviceSourceIdentityOfRow(row),
+                    ...(m.clientSeq !== undefined ? { clientSeq: m.clientSeq } : {}),
+                    msgType: m.msgType,
+                  })
                 : null;
             const enriched = deviceSource
               ? {
@@ -7525,7 +7570,10 @@ export const accountRouter = router({
             const row = groupMsgToWire({ ...m, elements: toObservedRenderElements(m.elements) });
             const deviceSource =
               deviceStore && canAttachDeviceSource(row, 'group', row.conv)
-                ? deviceStore.getForMessage('group', row.conv, row.msgSeq)
+                ? deviceStore.getForMessage('group', row.conv, row.msgSeq, {
+                    ...deviceSourceIdentityOfRow(row),
+                    msgType: m.msgType,
+                  })
                 : null;
             const enriched = deviceSource
               ? {

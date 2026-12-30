@@ -766,6 +766,7 @@ it('资料历史按来源群隔离并跳过同步占位，缺少客户端、昵�
       kind: 'group',
       msgId: '1',
       seq: '1',
+      msgType: 2,
       time: 100,
       conv: '111',
       isSelf: false,

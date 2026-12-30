@@ -76,9 +76,32 @@ export interface OfflineClientClusterAnalysis {
   diagnostic: OfflineClientClusterDiagnostic;
 }
 
+export type LiveClientClusterRule =
+  | 'group-text-android'
+  | 'group-text-ios-pendant'
+  | 'group-text-ios-font'
+  | 'group-text-desktop'
+  | 'gf-41-55'
+  | 'c2c-gf-16-96'
+  | 'c2c-elem-order-desktop'
+  | 'c2c-pic-md5';
+
+export const LIVE_CLIENT_CLUSTER_RULES: readonly LiveClientClusterRule[] = [
+  'group-text-android',
+  'group-text-ios-pendant',
+  'group-text-ios-font',
+  'group-text-desktop',
+  'gf-41-55',
+  'c2c-gf-16-96',
+  'c2c-elem-order-desktop',
+  'c2c-pic-md5',
+];
+
 export interface LiveWireClientClusterHint {
   /** 根据实时 `generalFlags(37)` 与 `elemTags` 推断出的粗略端簇；未命中为 null。 */
   cluster: OfflineClientClusterKind | null;
+  /** 命中的实时推断规则标识（仅存在 cluster 时提供，供来源索引持久化与详情展示）。 */
+  rule?: LiveClientClusterRule;
   /** 按线包原序提取的元素 tag 号（如 `[1, 9, 37]`），供排障与详情页展示。 */
   elemTags: number[];
   /** 推断依据摘要（仅存在 cluster 时非空）。 */
@@ -529,8 +552,18 @@ function describeUnsupportedMessageType(msgType: number | null, subType: number 
   return `消息类型 ${msgType ?? '未知'}/${subType ?? '未知'}`;
 }
 
-function matched(hint: OfflineClientClusterHint): OfflineClientClusterAnalysis {
-  return { hint, diagnostic: { status: 'matched', reason: hint.basis } };
+function matched(
+  hint: OfflineClientClusterHint,
+  tagPresence?: { presentTags: number[]; missingTags: number[] },
+): OfflineClientClusterAnalysis {
+  return {
+    hint,
+    diagnostic: {
+      status: 'matched',
+      reason: hint.basis,
+      ...(tagPresence ? tagPresence : {}),
+    },
+  };
 }
 
 /**
@@ -651,6 +684,7 @@ export function analyzeOfflineClientClusterFromBlob(
 
   if (scope === 'c2c') {
     const presentExtra = ANDROID_C2C_STRICT_TAGS.filter((tag) => tags.has(tag));
+    const c2cTags = splitTagPresence(tags, C2C_CLUSTER_TAGS);
     if (has41511 && has41512 && presentExtra.length > 0) {
       const hint: OfflineClientClusterHint = {
         kind: 'android-main',
@@ -662,9 +696,8 @@ export function analyzeOfflineClientClusterFromBlob(
         scope,
         sampleLabel,
       };
-      return matched(hint);
+      return matched(hint, c2cTags);
     }
-    const c2cTags = splitTagPresence(tags, C2C_CLUSTER_TAGS);
     // 含 41532 但缺 41519..41525 的行在实测中多为非 Android 陷阱，不强行归类。
     if (has41532) {
       return {
@@ -688,7 +721,7 @@ export function analyzeOfflineClientClusterFromBlob(
         scope,
         sampleLabel,
       };
-      return matched(hint);
+      return matched(hint, c2cTags);
     }
     if (typeRule.mode === 'full' && has41511 && !has41512 && presentExtra.length === 0) {
       if (msgType === 2 && subType === 1 && ambiguousPrivateText(context, body40800)) {
@@ -712,7 +745,7 @@ export function analyzeOfflineClientClusterFromBlob(
         scope,
         sampleLabel,
       };
-      return matched(hint);
+      return matched(hint, c2cTags);
     }
     if (typeRule.mode === 'c2c-voice' && !has41512 && presentExtra.length === 0) {
       const hint: OfflineClientClusterHint = {
@@ -727,7 +760,7 @@ export function analyzeOfflineClientClusterFromBlob(
         scope,
         sampleLabel,
       };
-      return matched(hint);
+      return matched(hint, c2cTags);
     }
     if (
       (sendType === 0 || sendType === 2) &&
@@ -747,7 +780,7 @@ export function analyzeOfflineClientClusterFromBlob(
           scope,
           sampleLabel,
         };
-        return matched(hint);
+        return matched(hint, c2cTags);
       }
       const absentRateHint =
         subType === 2 ? '约两成 iOS 新图同样无 45424' : '少数 iOS 表情包（实测 5/208）同样无 45424';
@@ -846,7 +879,7 @@ export function analyzeOfflineClientClusterFromBlob(
       };
       break;
   }
-  return matched(hint);
+  return matched(hint, groupTags);
 }
 
 export function inferOfflineClientClusterFromBlob(
@@ -944,12 +977,28 @@ export function inferLiveClientClusterFromElems(
           : cluster === 'desktop'
             ? '含 17, 19.15，缺 1, 16, 19.41, 19.55'
             : null;
-    return { cluster, elemTags, basis: basis ? `generalFlags ${basis}` : null };
+    const rule: LiveClientClusterRule | undefined =
+      cluster === 'android-main'
+        ? 'group-text-android'
+        : cluster === 'ios-ipad'
+          ? pendant
+            ? 'group-text-ios-pendant'
+            : 'group-text-ios-font'
+          : cluster === 'desktop'
+            ? 'group-text-desktop'
+            : undefined;
+    return {
+      cluster,
+      ...(rule ? { rule } : {}),
+      elemTags,
+      basis: basis ? `generalFlags ${basis}` : null,
+    };
   }
   if (has41 !== has55) return { cluster: null, elemTags, basis: null };
   if (has41 && has55) {
     return {
       cluster: 'android-main',
+      rule: 'gf-41-55',
       elemTags,
       basis: 'generalFlags.19 含 41, 55',
     };
@@ -970,6 +1019,7 @@ export function inferLiveClientClusterFromElems(
   if (hasFlag16 && hasFlag96) {
     return {
       cluster: 'ios-ipad',
+      rule: 'c2c-gf-16-96',
       elemTags,
       basis: 'generalFlags 含 16 与 19.96，缺 41/51..72',
     };
@@ -1010,6 +1060,7 @@ export function inferLiveClientClusterFromElems(
     }
     return {
       cluster: 'desktop',
+      rule: 'c2c-elem-order-desktop',
       elemTags,
       basis: 'elemTags 文本先于 generalFlags，且缺 16、19.96 与 41/51..72',
     };
@@ -1017,6 +1068,7 @@ export function inferLiveClientClusterFromElems(
   if (!elemTags.includes(1) && hasLiveC2cPicReserveMd5(elems)) {
     return {
       cluster: 'ios-ipad',
+      rule: 'c2c-pic-md5',
       elemTags,
       basis: 'commonElem.extBizInfo.1.11.31 为 32 位 hex，缺 41/51..72（转发移动端原图可能透传）',
     };

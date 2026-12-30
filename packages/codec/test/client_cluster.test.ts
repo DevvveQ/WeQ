@@ -443,6 +443,7 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
     ];
     expect(inferLiveClientClusterFromElems('c2c', androidText)).toEqual({
       cluster: 'android-main',
+      rule: 'gf-41-55',
       elemTags: [37, 9, 1],
       basis: 'generalFlags.19 含 41, 55',
     });
@@ -454,6 +455,7 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
     ];
     expect(inferLiveClientClusterFromElems('c2c', androidCommonElem)).toMatchObject({
       cluster: 'android-main',
+      rule: 'gf-41-55',
       elemTags: [37, 9, 53],
     });
 
@@ -464,6 +466,7 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
     ];
     expect(inferLiveClientClusterFromElems('c2c', iosText)).toMatchObject({
       cluster: 'ios-ipad',
+      rule: 'c2c-gf-16-96',
       elemTags: [37, 9, 1],
     });
 
@@ -474,6 +477,7 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
     ];
     expect(inferLiveClientClusterFromElems('c2c', desktopText)).toMatchObject({
       cluster: 'desktop',
+      rule: 'c2c-elem-order-desktop',
       elemTags: [1, 9, 37],
     });
     const desktopReply = [
@@ -613,6 +617,7 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
     ];
     expect(inferLiveClientClusterFromElems('c2c', liveIosPic)).toMatchObject({
       cluster: 'ios-ipad',
+      rule: 'c2c-pic-md5',
       elemTags: [53, 9, 37],
     });
     const liveDesktopPic = [
@@ -625,6 +630,33 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
       elemTags: [53, 9, 37],
       basis: null,
     });
+    const matchedGroup = analyzeOfflineClientClusterFromBlob(
+      'group',
+      wrap40801([
+        ...fieldVarint(41511, 0),
+        ...fieldVarint(41512, 0),
+        ...fieldVarint(41521, 0),
+        ...fieldVarint(41532, 0),
+      ]),
+      2,
+      1,
+      0,
+    );
+    expect(matchedGroup.hint?.kind).toBe('android-main');
+    expect(matchedGroup.diagnostic.presentTags).toEqual([41511, 41512, 41521, 41532]);
+    expect(matchedGroup.diagnostic.missingTags).toEqual([41528, 41531]);
+    const matchedC2c = analyzeOfflineClientClusterFromBlob(
+      'c2c',
+      wrap40801([...fieldVarint(41511, 0), ...fieldVarint(41512, 0)]),
+      2,
+      1,
+      0,
+    );
+    expect(matchedC2c.hint?.kind).toBe('ios-ipad');
+    expect(matchedC2c.diagnostic.presentTags).toEqual([41511, 41512]);
+    expect(matchedC2c.diagnostic.missingTags).toEqual([
+      41519, 41520, 41521, 41522, 41523, 41524, 41525, 41532,
+    ]);
     const liveAndroidFlag = [
       { commonElem: { serviceType: 48, businessType: 10, pbElem: wrapCommonElemPic(md5Lower) } },
       { generalFlags: { font: { flag51: 0 } } },

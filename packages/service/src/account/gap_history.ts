@@ -73,6 +73,7 @@ export interface GapFetchedMessage {
     fromAppId?: number;
     fromInstId?: number;
     liveCluster?: import('@weq/codec').OfflineClientClusterKind;
+    liveRule?: import('@weq/codec').LiveClientClusterRule;
     elemTags?: number[];
     clientSeq?: number;
     sentFromWeq?: true;
