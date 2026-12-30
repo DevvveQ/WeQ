@@ -7703,8 +7703,18 @@ function ChatPaneContent({
     saveComposerCollapsed(next);
     if (next) {
       setEmojiOpen(false);
+      setFontOpen(false);
       setToolsOpen(false);
+      setArkOpen(false);
+      setTuwenOpen(false);
+      setRedPacketOpen(false);
+      setLocationMenu(null);
+      setLocationCardOpen(false);
+      setLocationShareOpen(false);
+      setComposerMenu(null);
+      setSendButtonMenu(null);
       setMentionMenu(null);
+      setSlashMenu(null);
     }
   }
 
@@ -8752,6 +8762,18 @@ function ChatPaneContent({
   const redPacketPanelActive = redPacketOpen && !mobileComposerExpanded;
   const locationSharePanelActive = locationShareOpen && tabActive && !mobileComposerExpanded;
   const locationShareSelfUin = Number(user.identityValue);
+  // 任一从输入框上沿弹出的桌面浮层打开时，抬升 `.composer` 的层叠层级并隐藏收起把手，
+  // 避免把手（z-index: 9）或消息区浮标（7~11）穿透到浮层上方。
+  const composerOverlayOpen =
+    !mobileComposerExpanded &&
+    (emojiOpen ||
+      (composerFontAvailable && fontOpen) ||
+      arkOpen ||
+      tuwenOpen ||
+      redPacketPanelActive ||
+      locationCardOpen ||
+      (locationSharePanelActive && Boolean(locationShareTarget)) ||
+      Boolean(mentionMenu));
   const mediaSendDisabled = Boolean(sendGateReason);
   const composerActionContext: ComposerActionContext = {
     conversation,
@@ -9747,7 +9769,7 @@ function ChatPaneContent({
       {/* 收纳输入区的把手 —— 与群资料栏同一个交互：贴在两个区域的交界线上，
           平时隐形，压上去（或键盘聚焦）才浮出来；收起来以后整条输入区从布局里
           消失，只剩它在底边，负责把输入框再请回来。 */}
-      {composerVisible && !compactHeader && !emojiOpen && !fontOpen ? (
+      {composerVisible && !compactHeader && (composerCollapsed || !composerOverlayOpen) ? (
         <button
           className={cn('composer-toggle')}
           type="button"
@@ -9829,6 +9851,7 @@ function ChatPaneContent({
               !mobileComposerExpanded &&
               ((composerFontAvailable && fontOpen) || emojiOpen) &&
               'has-emoji-panel',
+            !selectionMode && composerOverlayOpen && 'has-overlay',
             !selectionMode && toolsOpen && hasPlusActions && 'has-plus-panel',
           )}
           onDragOver={handleComposerDragOver}

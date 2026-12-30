@@ -3108,10 +3108,13 @@ html[data-theme='dark'] .composer-send:disabled {
   background: #ffffff;
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.14);
 }
-/* 提及浮层必须越过消息区；移动端输入区的裁切不能吞掉可点击成员。 */
-.chat-pane > .composer:has(> .mention-menu) {
+/* 任一从输入框上沿弹出的浮层（表情 / 字体 / 卡片 / 红包 / 位置 / 提及）打开时，
+ * 把输入区整层抬到消息区把手与浮标（7~11）之上、覆盖式侧栏（--weq-chat-side-panel-layer: 20）
+ * 之下，避免 .composer 的 z-index: 1 层叠上下文把内部浮层压在 .composer-toggle(9) /
+ * .new-message-pill(10) / .weq-chat-jump-stack(11) 下面；同时避免移动端裁切提及菜单。 */
+.chat-pane > .composer.has-overlay {
   overflow: visible;
-  z-index: 2;
+  z-index: 15;
 }
 
 .mention-menu button {

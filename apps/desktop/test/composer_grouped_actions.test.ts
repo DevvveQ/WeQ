@@ -455,3 +455,56 @@ it.each(['image/png', 'video/mp4'])('强制文件发送不读取媒体预览：%
   expect(attachmentToElement(attachment)).toMatchObject({ kind: 'file', fileName: file.name });
   expect(createUrl).not.toHaveBeenCalled();
 });
+
+it('打开位置共享、位置卡片、推荐好友或红包浮层时隐藏收起输入框按钮并抬升输入区层级', async () => {
+  const { host } = await mount(true);
+  const composer = () => host.querySelector('.composer');
+  const toggle = () => host.querySelector('.composer-toggle');
+
+  expect(toggle()).not.toBeNull();
+  expect(composer()?.classList.contains('has-overlay')).toBe(false);
+
+  const pressEscape = () =>
+    act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+
+  // 1. 位置共享面板
+  clickTitle(host, '位置');
+  choose('共享位置');
+  await act(async () => {});
+  expect(toggle()).toBeNull();
+  expect(composer()?.classList.contains('has-overlay')).toBe(true);
+  await pressEscape();
+  expect(toggle()).not.toBeNull();
+  expect(composer()?.classList.contains('has-overlay')).toBe(false);
+
+  // 2. 位置卡片面板
+  clickTitle(host, '位置');
+  choose('发送位置');
+  await act(async () => {});
+  expect(toggle()).toBeNull();
+  expect(composer()?.classList.contains('has-overlay')).toBe(true);
+  await pressEscape();
+  expect(toggle()).not.toBeNull();
+  expect(composer()?.classList.contains('has-overlay')).toBe(false);
+
+  // 3. 推荐好友或群面板
+  clickTitle(host, '推荐好友或群');
+  await act(async () => {});
+  expect(toggle()).toBeNull();
+  expect(composer()?.classList.contains('has-overlay')).toBe(true);
+  await pressEscape();
+  expect(toggle()).not.toBeNull();
+  expect(composer()?.classList.contains('has-overlay')).toBe(false);
+
+  // 4. 红包面板
+  clickTitle(host, '红包 / 礼物');
+  choose('红包');
+  await act(async () => {});
+  expect(toggle()).toBeNull();
+  expect(composer()?.classList.contains('has-overlay')).toBe(true);
+  await pressEscape();
+  expect(toggle()).not.toBeNull();
+  expect(composer()?.classList.contains('has-overlay')).toBe(false);
+});
