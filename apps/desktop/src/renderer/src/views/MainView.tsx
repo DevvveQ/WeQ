@@ -1702,6 +1702,8 @@ function MainWorkspace(): ReactElement {
     selectionRef,
   ]);
 
+  // 同一账号重绘时保留待补查的草稿和目录，执行时再取当前查询工具。
+  const getDirectoryUtils = useStableCallback(() => utils.account);
   // 已知新消息按会话校准。文件事件没有变化范围，仍立即检查当前正文里的同序号灰条。
   useEffect(() => {
     const binding = messageBindingRef.current;
@@ -1710,16 +1712,24 @@ function MainWorkspace(): ReactElement {
     let headFileAt: number | undefined;
     const refreshDrafts = async () => {
       if (messageScopeRef.current !== messageScope) return true;
+      const account = getDirectoryUtils();
       await Promise.all([
-        utils.account.listConversationDraftTimes.invalidate(binding),
-        utils.account.listDrafts.invalidate(binding),
+        account.listConversationDraftTimes.invalidate(binding),
+        account.listDrafts.invalidate(binding),
       ]);
       return true;
     };
     const draftRefresh = createUnreadRefresh(refreshDrafts, 100);
     let draftMayHaveChanged = false;
+    // 不明范围的库写入通常与草稿无关。托盘期间只记一次，明确的草稿通知仍走快速刷新。
+    const desktopHidden = () => !IS_WEB && document.visibilityState === 'hidden';
+    const resumeDrafts = () => {
+      if (!draftMayHaveChanged || desktopHidden()) return;
+      draftMayHaveChanged = false;
+      draftRefresh.request();
+    };
     const draftFallback = createUnreadRefresh(async () => {
-      if (!draftMayHaveChanged) return true;
+      if (!draftMayHaveChanged || desktopHidden()) return true;
       draftMayHaveChanged = false;
       try {
         return await refreshDrafts();
@@ -1731,11 +1741,12 @@ function MainWorkspace(): ReactElement {
     // 隐藏、置顶和聚合目录的本机操作有定向更新；外部 QQ 的未知变化合并校准。
     const metadataRefresh = createUnreadRefresh(async () => {
       if (messageScopeRef.current !== messageScope) return true;
+      const account = getDirectoryUtils();
       await Promise.all([
-        utils.account.listTopContacts.invalidate(),
-        utils.account.listHiddenSessions.invalidate(),
-        utils.account.listOfficialAccounts.invalidate(),
-        utils.account.listServiceAccounts.invalidate(),
+        account.listTopContacts.invalidate(),
+        account.listHiddenSessions.invalidate(),
+        account.listOfficialAccounts.invalidate(),
+        account.listServiceAccounts.invalidate(),
       ]);
       return true;
     }, 30_000);
@@ -1788,7 +1799,13 @@ function MainWorkspace(): ReactElement {
           if (notice.targets.length) {
             if (headFileAt !== notice.at) {
               headFileAt = notice.at;
-              refreshRecentHead();
+              const known =
+                desktopHidden() &&
+                notice.targets.every(({ kind, conv }) => {
+                  const contact = recentContactsForPush.current.get(conv);
+                  return contact && unreadChatType(contact.chatType) === (kind === 'group' ? 2 : 1);
+                });
+              refreshRecentHead(known ? 'known' : undefined);
             }
             refreshRecentTargets(notice.targets.map(({ conv }) => conv));
           }
@@ -1810,14 +1827,16 @@ function MainWorkspace(): ReactElement {
           unknownRefresh.request();
         }
         draftMayHaveChanged = true;
-        draftFallback.request();
+        if (!desktopHidden()) draftFallback.request();
         metadataRefresh.request();
       },
       onError(err) {
         console.error('[live] onDbChanged subscription error', err);
       },
     });
+    if (!IS_WEB) document.addEventListener('visibilitychange', resumeDrafts);
     return () => {
+      if (!IS_WEB) document.removeEventListener('visibilitychange', resumeDrafts);
       metadataRefresh.dispose();
       unknownRefresh.dispose();
       backgroundRefresh.dispose();
@@ -1826,7 +1845,7 @@ function MainWorkspace(): ReactElement {
       sub.unsubscribe();
     };
   }, [
-    utils,
+    getDirectoryUtils,
     refreshWindow,
     messageScope,
     conversationWindows,
