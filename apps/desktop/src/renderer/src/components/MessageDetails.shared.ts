@@ -7,6 +7,208 @@ import {
 } from '@weq/codec';
 import { MsgType, SendStatus, SendType } from '@weq/codec/proto/msg/40900';
 import type { ForwardSourceResolution } from '@weq/service';
+import type { Conversation, Message, User } from '../im-template/template/types';
+import type { ProfileTarget } from '../lib/profileNavigation';
+import type { ForwardRecordWire } from '../state/forwardWindow';
+import type { WindowSurfaceBox } from './WindowSurface';
+
+export const MESSAGE_DETAILS_TABS = [
+  { value: 'body', label: '正文' },
+  { value: 'device', label: '设备来源' },
+  { value: 'dress', label: '装扮' },
+  { value: 'metadata', label: '元数据' },
+  { value: 'structure', label: '结构化数据' },
+] as const;
+
+export type MessageDetailsTab = (typeof MESSAGE_DETAILS_TABS)[number]['value'];
+
+let rememberedDetailsBox: WindowSurfaceBox | null = null;
+
+/** 读取上次用户拖拽或缩放后的消息详情浮窗几何（未手动调整时返回 null）。 */
+export function getRememberedMessageDetailsBox(): WindowSurfaceBox | null {
+  return rememberedDetailsBox ? { ...rememberedDetailsBox } : null;
+}
+
+/** 记住或重置消息详情浮窗几何，跨切换消息保持位置与尺寸。 */
+export function setRememberedMessageDetailsBox(box: WindowSurfaceBox | null) {
+  rememberedDetailsBox = box ? { ...box } : null;
+}
+
+/** 判断消息是否明显无本机可编辑数据库记录，避免先闪出再报错的「编辑本地记录」按钮。 */
+export function isClearlyNonLocalMessage(
+  message: Pick<
+    Message,
+    'forwardSnapshot' | 'forwardSupplement' | 'livePush' | 'localSent' | 'source' | 'optimistic'
+  >,
+  snapshot?: object,
+): boolean {
+  return Boolean(
+    snapshot ||
+      message.forwardSnapshot ||
+      message.forwardSupplement ||
+      message.livePush ||
+      message.localSent ||
+      message.source === 'roaming' ||
+      message.optimistic,
+  );
+}
+
+/** 统计单条消息实际启用的装扮项数（字体 / 气泡 / 挂件）。 */
+export function messageDecorationCount(decoration?: Message['decoration'] | null): number {
+  if (!decoration) return 0;
+  return (
+    (decoration.fontId ? 1 : 0) + (decoration.bubbleId ? 1 : 0) + (decoration.widgetId ? 1 : 0)
+  );
+}
+
+const PROFILE_UID_RE = /^u_[A-Za-z0-9_-]+$/;
+const PROFILE_UIN_RE = /^[1-9]\d{4,19}$/;
+
+/** 解析消息发送者的名片目标；脱敏转发、占位身份、本地克隆或系统消息返回 undefined（头像保持非交互）。 */
+export function resolveMessageSenderProfileTarget({
+  message,
+  sender,
+  senderName,
+  conversation,
+  snapshot,
+  localRecord,
+}: {
+  message: Message;
+  sender?: User;
+  senderName?: string;
+  conversation?: Conversation;
+  snapshot?: ForwardRecordWire;
+  localRecord?: MessageRecordFields;
+}): ProfileTarget | undefined {
+  if (
+    snapshot &&
+    (Boolean(snapshot.senderSanitization) ||
+      isPlaceholderForwardSender(snapshot.senderUid, snapshot.senderUin))
+  ) {
+    return undefined;
+  }
+  if (sender?.clone) return undefined;
+
+  const colUid = localRecord?.columns['40020'];
+  const colUin = localRecord?.columns['40033'];
+  const uidCandidates = [
+    sender?.uid,
+    message.senderUid,
+    sender?.id,
+    message.senderId,
+    snapshot?.senderUid,
+    typeof colUid === 'string' ? colUid : undefined,
+  ];
+  const uinCandidates = [
+    sender?.uin,
+    sender?.identityLabel === 'QQ' ? sender.identityValue : undefined,
+    message.senderId,
+    snapshot?.senderUin != null ? String(snapshot.senderUin) : undefined,
+    typeof colUin === 'string' || typeof colUin === 'number' ? String(colUin) : undefined,
+  ];
+
+  const uid = uidCandidates
+    .find((candidate) => typeof candidate === 'string' && PROFILE_UID_RE.test(candidate.trim()))
+    ?.trim();
+  const uin = uinCandidates
+    .find((candidate) => typeof candidate === 'string' && PROFILE_UIN_RE.test(candidate.trim()))
+    ?.trim();
+
+  if (isPlaceholderForwardSender(uid, uin)) return undefined;
+  const identity = uid ?? uin;
+  if (!identity) return undefined;
+
+  const group =
+    conversation?.type === 'group' && !conversation.generated
+      ? {
+          code: conversation.group.identityValue || conversation.id,
+          name: conversation.group.remark?.trim() || conversation.group.name,
+        }
+      : undefined;
+  const member =
+    conversation?.type === 'group'
+      ? conversation.members.find(
+          (item) =>
+            (uid && (item.uid === uid || item.id === uid)) ||
+            (uin &&
+              (item.uin === uin || (item.identityLabel === 'QQ' && item.identityValue === uin))),
+        )
+      : undefined;
+
+  return {
+    identity,
+    ...(uin ? { uin } : {}),
+    name: senderName || uin || uid || '',
+    avatarUrl: sender?.avatarUrl,
+    ...(group ? { group } : {}),
+    ...(member ? { member } : {}),
+  };
+}
+
+export type MetadataGroupId = 'summary' | 'identity' | 'sender' | 'status' | 'payload' | 'other';
+
+export const METADATA_GROUPS: readonly { id: MetadataGroupId; label: string }[] = [
+  { id: 'summary', label: '摘要与识别' },
+  { id: 'identity', label: '标识与序号' },
+  { id: 'sender', label: '发送者与会话' },
+  { id: 'status', label: '时间与状态' },
+  { id: 'payload', label: '载荷与扩展' },
+  { id: 'other', label: '其他原始列' },
+];
+
+const metadataGroupByColumn: Record<string, MetadataGroupId> = {
+  // 摘要与识别（快照专有识别字段）
+  senderSanitization: 'summary',
+  sourceFormat: 'summary',
+  senderAvatarKey: 'summary',
+  // 标识与序号
+  '40001': 'identity',
+  '40002': 'identity',
+  '40003': 'identity',
+  '40005': 'identity',
+  '40006': 'identity',
+  '40008': 'identity',
+  '40009': 'identity',
+  '40016': 'identity',
+  '40850': 'identity',
+  // 发送者与会话
+  '40010': 'sender',
+  '40020': 'sender',
+  '40021': 'sender',
+  '40027': 'sender',
+  '40030': 'sender',
+  '40033': 'sender',
+  '40035': 'sender',
+  '40090': 'sender',
+  '40093': 'sender',
+  '40094': 'sender',
+  sendNick: 'sender',
+  // 时间与状态
+  '40050': 'status',
+  '40058': 'status',
+  '40851': 'status',
+  '40011': 'status',
+  '40012': 'status',
+  '40013': 'status',
+  '40040': 'status',
+  '40041': 'status',
+  // 载荷与扩展
+  '40800': 'payload',
+  '40801': 'payload',
+  '40900': 'payload',
+  '40062': 'payload',
+  '40083': 'payload',
+  '40084': 'payload',
+  '40722': 'payload',
+};
+
+export function isNumericMetadataValue(value: string | number): boolean {
+  return typeof value === 'number' || /^[+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(value);
+}
+
+export function isEmptyMetadataValue(value: MessageFieldValue): boolean {
+  return value === null || value === '';
+}
 
 export type MessageFieldValue =
   | string
@@ -275,6 +477,11 @@ const identifierFields = new Set([
 
 export function isMessageRecordIdentifier(field: string) {
   return identifierFields.has(snapshotFields[field] ?? field);
+}
+
+export function metadataFieldGroup(field: string): MetadataGroupId {
+  const canonical = snapshotFields[field] ?? field;
+  return metadataGroupByColumn[field] ?? metadataGroupByColumn[canonical] ?? 'other';
 }
 
 export function snapshotRecordFields(snapshot: object): MessageRecordFields {

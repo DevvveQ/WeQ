@@ -1,5 +1,16 @@
-import { lazy, Suspense, useEffect, useMemo, useState, type ComponentProps } from 'react';
-import { Braces, Copy, Database, FileJson, ListTree, Pencil, X } from 'lucide-react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type KeyboardEvent,
+} from 'react';
+import { Copy, Pencil, X } from 'lucide-react';
 import { formatDateTime } from '@weq/time';
 import { recordDisplayName } from '@weq/codec';
 import type { ForwardSourceResolution } from '@weq/service';
@@ -12,31 +23,31 @@ import { renderDefaultMessageContent } from '../im-template/template/messageRend
 import { resolveMessageSender } from '../im-template/template/conversationDisplay';
 import { Avatar } from '../im-template/template/primitives';
 import { messageContentText } from '../lib/messageClipboard';
-import { messageCardJson } from '../lib/messageCardJson';
 import { useRenderDocument } from '../lib/renderDocument';
+import { useAppDialog } from '../lib/dialogUtils';
 import type { ForwardRecordWire } from '../state/forwardWindow';
-import { BlobHexModal } from '../views/cache/BlobHexModal';
 import { MessageDecorationCard } from './MessageDecorationCard';
-import { MsgElementEditor } from './MsgElementEditor';
 import { NumericText } from './NumericText';
+import { ProfileAvatar } from './ProfileAvatar';
 import { QqMessageContent } from './QqMessageContent';
-import { SegmentedControl } from './SegmentedControl';
 import { EmptyState } from './EmptyState';
 import { WindowSurface } from './WindowSurface';
 import { useToastApi } from './Toast.shared';
 import { usePreferenceValue } from '../lib/clientPreferences';
 import { isArkMultiMsg } from './ForwardWindow.shared';
 import {
-  forwardSourceMetadataRows,
-  isMessageRecordIdentifier,
-  messageRecordField,
-  messageRecordSyncHint,
-  messageSnapshotField,
-  messageSnapshotSanitizationHint,
+  getRememberedMessageDetailsBox,
+  isClearlyNonLocalMessage,
+  MESSAGE_DETAILS_TABS,
+  messageDecorationCount,
+  resolveMessageSenderProfileTarget,
+  setRememberedMessageDetailsBox,
   snapshotRecordFields,
-  type MessageRecordFields,
+  type MessageDetailsTab,
 } from './MessageDetails.shared';
 import { MessageDeviceTab } from './MessageDeviceTab';
+import { MessageMetadataPanel } from './MessageMetadataPanel';
+import { MessageStructurePanel, type MessageStructureSection } from './MessageStructurePanel';
 import '../styles/message-details.css';
 
 type Target = Parameters<typeof client.account.messageRecordDetails.query>[0];
@@ -44,26 +55,9 @@ type Elements = NonNullable<Message['qqElements']>;
 type RecordResult = Awaited<ReturnType<typeof client.account.messageRecordDetails.query>>;
 type LocalRecordElements = Extract<RecordResult, { kind: 'local' }>['elements'];
 export type MessageRecordEdited = (id: string, elements: Elements) => void;
+export type { MessageDetailsTab };
 
 const LocalMessageEditor = lazy(() => import('./LocalMessageEditor'));
-
-const tabs = [
-  { value: 'body', label: '正文' },
-  { value: 'dress', label: '装扮' },
-  { value: 'metadata', label: '元数据' },
-  { value: 'device', label: '设备来源' },
-  { value: 'structure', label: '结构化数据' },
-] as const;
-type Tab = (typeof tabs)[number]['value'];
-export type MessageDetailsTab = Tab;
-const sections = [
-  ['elements', '消息元素', ListTree],
-  ['card', '卡片载荷', Braces],
-  ['cache', '引用与转发快照', FileJson],
-  ['row', '原始记录', Database],
-] as const;
-type Section = (typeof sections)[number][0];
-const maxJsonPreview = 64_000;
 
 const emptyTarget: Target = {
   kind: 'c2c',
@@ -72,131 +66,6 @@ const emptyTarget: Target = {
   expectedAccountUin: '',
   expectedAccountConfigId: '',
 };
-
-function encodeJson(value: unknown) {
-  return JSON.stringify(
-    value,
-    (_key, item) => {
-      if (typeof item === 'bigint') return item.toString();
-      if (item?.type === 'Buffer' && Array.isArray(item.data))
-        return item.data.map((byte: number) => byte.toString(16).padStart(2, '0')).join('');
-      return item;
-    },
-    2,
-  );
-}
-
-function isNumericValue(value: string | number) {
-  return typeof value === 'number' || /^[+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(value);
-}
-
-function RecordValue({ value, numberFont }: { value: string | number; numberFont: boolean }) {
-  return numberFont ? <span className="weq-number weq-number-inherit">{value}</span> : value;
-}
-
-function Metadata({
-  record,
-  snapshot,
-  forwardSource,
-}: {
-  record: MessageRecordFields;
-  snapshot?: boolean;
-  forwardSource?: ForwardSourceResolution | null;
-}) {
-  const describe = snapshot ? messageSnapshotField : messageRecordField;
-  const syncHint = snapshot
-    ? messageSnapshotSanitizationHint(record)
-    : messageRecordSyncHint(record);
-  const sourceRows = useMemo(() => forwardSourceMetadataRows(forwardSource), [forwardSource]);
-  const [blob, setBlob] = useState<{ hex: string; columnName: string }>();
-  return (
-    <>
-      <table className="weq-message-detail-table">
-        <thead>
-          <tr>
-            <th>字段</th>
-            <th>可读值</th>
-            <th>原始值</th>
-          </tr>
-        </thead>
-        <tbody>
-          {syncHint ? (
-            <tr>
-              <th scope="row">
-                <span>{syncHint.name}</span>
-              </th>
-              <td>{syncHint.display}</td>
-              <td>
-                <NumericText>{syncHint.basis}</NumericText>
-              </td>
-            </tr>
-          ) : null}
-          {sourceRows.map((row) => (
-            <tr key={row.key} data-forward-source-metadata-row={row.key}>
-              <th scope="row">
-                <span>{row.name}</span>
-              </th>
-              <td>{row.display}</td>
-              <td>
-                <NumericText>{row.raw}</NumericText>
-              </td>
-            </tr>
-          ))}
-          {Object.entries(record.columns).map(([field, value]) => {
-            const { name, display } = describe(field, value, record);
-            const isScalar = typeof value === 'string' || typeof value === 'number';
-            const isNickname =
-              snapshot === true &&
-              (field === 'sendNick' || field === 'sendMemberName' || field === 'peerName');
-            const numberFont =
-              isScalar &&
-              value !== '' &&
-              !isNickname &&
-              (isMessageRecordIdentifier(field) || isNumericValue(value));
-            const directDisplay = isScalar && display === String(value);
-            return (
-              <tr key={field}>
-                <th scope="row">
-                  {name ? <span>{name}</span> : null}
-                  <span className={name ? 'weq-message-detail-field-id' : undefined}>
-                    <RecordValue value={field} numberFont={isNumericValue(field)} />
-                  </span>
-                </th>
-                <td>
-                  {display === undefined ? (
-                    '—'
-                  ) : directDisplay ? (
-                    <RecordValue value={display} numberFont={numberFont} />
-                  ) : (
-                    <NumericText>{display}</NumericText>
-                  )}
-                </td>
-                <td>
-                  {value === null ? (
-                    'NULL'
-                  ) : typeof value === 'object' ? (
-                    <button
-                      type="button"
-                      className="weq-message-detail-blob"
-                      aria-haspopup="dialog"
-                      onClick={() => setBlob({ hex: value.data, columnName: name ?? field })}
-                    >
-                      <NumericText>{value.bytes.toLocaleString('zh-CN')}</NumericText> 字节（查看
-                      Hex）
-                    </button>
-                  ) : (
-                    <RecordValue value={value === '' ? '""' : value} numberFont={numberFont} />
-                  )}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-      {blob ? <BlobHexModal {...blob} editable={false} onClose={() => setBlob(undefined)} /> : null}
-    </>
-  );
-}
 
 export function MessageDetails({
   selection,
@@ -224,6 +93,7 @@ export function MessageDetails({
   onClose: () => void;
 }) {
   const { message, cardElements } = selection;
+  const baseId = useId();
   const sender =
     message.sender ??
     (conversation && user ? resolveMessageSender(message, conversation, user) : undefined);
@@ -231,9 +101,12 @@ export function MessageDetails({
     message.sender?.displayName ||
     (snapshot ? recordDisplayName(snapshot) : '') ||
     sender?.displayName;
-  const [tab, setTab] = useState<Tab>(initialTab);
-  const [selectedSection, setSection] = useState<Section>('elements');
-  const [editing, setEditing] = useState(false);
+  const [tab, setTab] = useState<MessageDetailsTab>(initialTab);
+  const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<MessageDetailsTab>>(
+    () => new Set([initialTab]),
+  );
+  const [structureSection, setStructureSection] = useState<MessageStructureSection>('elements');
+  const [structureEditMode, setStructureEditMode] = useState(false);
   const [visualRecord, setVisualRecord] = useState<{
     elements: LocalRecordElements;
     revision: string;
@@ -241,13 +114,23 @@ export function MessageDetails({
   const [openingEditor, setOpeningEditor] = useState(false);
   const [saving, setSaving] = useState(false);
   const [updated, setUpdated] = useState<Elements>();
+  const [visualDirty, setVisualDirty] = useState(false);
+  const [structureDirty, setStructureDirty] = useState(false);
+  const [deviceDirty, setDeviceDirty] = useState(false);
+  const [deviceResetKey, setDeviceResetKey] = useState(0);
+  const confirmingRef = useRef(false);
+  const tablistRef = useRef<HTMLDivElement>(null);
+  const initialBox = useMemo(() => getRememberedMessageDetailsBox(), []);
   const document = useRenderDocument();
   const toast = useToastApi();
+  const dialog = useAppDialog();
   const showDeletedMessages = usePreferenceValue('showDeletedInRegularView');
   const [resolvedForwardSource, setResolvedForwardSource] =
     useState<ForwardSourceResolution | null>(null);
+
+  const needsRecord = visitedTabs.has('metadata') || visitedTabs.has('structure');
   const query = trpc.account.messageRecordDetails.useQuery(target ?? emptyTarget, {
-    enabled: Boolean(target) && (tab === 'metadata' || tab === 'structure'),
+    enabled: Boolean(target) && needsRecord,
     refetchOnWindowFocus: false,
     retry: false,
     staleTime: 30_000,
@@ -258,6 +141,53 @@ export function MessageDetails({
   const editTarget = target?.kind === 'aiAssistant' ? undefined : target;
   const sourceSnapshot = snapshot ?? (record?.kind === 'cache' ? record.snapshot : undefined);
   const elements = updated ?? message.qqElements ?? [];
+  const decorationCount = messageDecorationCount(message.decoration);
+  const clearlyNonLocal = isClearlyNonLocalMessage(message, snapshot);
+
+  const effectiveSeq = useMemo(() => {
+    const rawCol = localRecord?.columns['40003'];
+    const candidates = [
+      message.msgSeq,
+      snapshot?.msgSeq,
+      typeof rawCol === 'number' || typeof rawCol === 'string' ? String(rawCol) : undefined,
+    ];
+    for (const candidate of candidates) {
+      const value = candidate != null ? String(candidate).trim() : '';
+      if (value && value !== '0') return value;
+    }
+    return undefined;
+  }, [message.msgSeq, snapshot?.msgSeq, localRecord]);
+
+  const effectiveMsgId = useMemo(() => {
+    const candidates = [
+      message.msgId,
+      snapshot?.msgId,
+      target?.msgId && target.msgId !== '0' ? target.msgId : undefined,
+      message.id,
+    ];
+    for (const candidate of candidates) {
+      const value = candidate != null ? String(candidate).trim() : '';
+      if (value && value !== '0') return value;
+    }
+    return undefined;
+  }, [message.msgId, message.id, snapshot?.msgId, target?.msgId]);
+
+  const numericMsgSeq =
+    effectiveSeq && /^\d+$/.test(effectiveSeq) ? Number(effectiveSeq) : undefined;
+
+  const senderProfileTarget = useMemo(
+    () =>
+      resolveMessageSenderProfileTarget({
+        message,
+        sender,
+        senderName,
+        conversation,
+        snapshot: sourceSnapshot,
+        localRecord,
+      }),
+    [message, sender, senderName, conversation, sourceSnapshot, localRecord],
+  );
+
   const isMergedForwardMessage = useMemo(() => {
     if (Number(localRecord?.columns['40011']) === 8) return true;
     return elements.some(
@@ -266,6 +196,7 @@ export function MessageDetails({
         (element.type === 'ark' && isArkMultiMsg(element.data?.arkData)),
     );
   }, [localRecord, elements]);
+
   const forwardResId = useMemo(() => {
     for (const element of elements) {
       const data = element.data;
@@ -294,9 +225,10 @@ export function MessageDetails({
     }
     return undefined;
   }, [elements]);
+
   useEffect(() => {
     if (forwardSource !== undefined) return;
-    if (tab !== 'metadata' || !isMergedForwardMessage || !target) return;
+    if (!visitedTabs.has('metadata') || !isMergedForwardMessage || !target) return;
     if (target.kind !== 'group' && target.kind !== 'c2c' && target.kind !== 'aiAssistant') return;
     const resolveFn = client.forwardSource?.resolve?.query;
     if (!resolveFn) return;
@@ -320,14 +252,24 @@ export function MessageDetails({
         /* 来源识别失败不阻塞详情元数据展示 */
       });
     return () => controller.abort();
-  }, [forwardSource, tab, isMergedForwardMessage, target, forwardResId, showDeletedMessages]);
+  }, [
+    forwardSource,
+    visitedTabs,
+    isMergedForwardMessage,
+    target,
+    forwardResId,
+    showDeletedMessages,
+  ]);
+
   const effectiveForwardSource =
     forwardSource !== undefined ? forwardSource : resolvedForwardSource;
+
   const displayMessage = useMemo(
     () =>
       updated ? { ...message, body: messageContentText(updated), qqElements: updated } : message,
     [message, updated],
   );
+
   const cards = useMemo(() => {
     if (!updated) return cardElements;
     const selected = cardElements.flatMap((card) => {
@@ -338,32 +280,16 @@ export function MessageDetails({
     });
     return selected.length ? selected : messageCardElements({ message: displayMessage });
   }, [updated, displayMessage, cardElements]);
-  const section = selectedSection === 'card' && !cards.length ? 'elements' : selectedSection;
-  const canEdit = Boolean(editTarget && onEdited && revision);
+
+  const canEdit = Boolean(!clearlyNonLocal && editTarget && onEdited && revision);
   const canOpenEditor = Boolean(
-    editTarget && !editTarget.cache && onEdited && user && (record === undefined || revision),
+    !clearlyNonLocal &&
+      editTarget &&
+      !editTarget.cache &&
+      onEdited &&
+      user &&
+      (record === undefined || revision),
   );
-  const formatted = useMemo(() => {
-    if (tab !== 'structure') return '';
-    switch (section) {
-      case 'elements':
-        return encodeJson(record?.elements ?? elements);
-      case 'card':
-        return cards.length ? messageCardJson(cards) : '';
-      case 'cache':
-        return encodeJson(snapshot?.subMsgs ?? localRecord?.cache ?? []);
-      case 'row':
-        return localRecord
-          ? encodeJson({
-              table: localRecord.table,
-              rowId: localRecord.rowId,
-              columns: localRecord.columns,
-            })
-          : sourceSnapshot
-            ? encodeJson(sourceSnapshot)
-            : '';
-    }
-  }, [tab, section, record, localRecord, elements, cards, snapshot, sourceSnapshot]);
 
   const missingRecord =
     snapshot || message.forwardSnapshot
@@ -378,14 +304,83 @@ export function MessageDetails({
               ? '找不到这条消息的数据库记录'
               : '此来源没有可查看的 QQ 数据库记录';
 
-  const copy = async (value: string) => {
-    try {
-      if (!(await copyTextToClipboard(value, document))) throw new Error('剪贴板写入失败');
-      toast.push({ tone: 'success', title: '已复制' });
-    } catch {
-      toast.push({ tone: 'error', title: '复制失败' });
-    }
+  const copy = useCallback(
+    async (value: string, successTitle = '已复制') => {
+      try {
+        if (!(await copyTextToClipboard(value, document))) throw new Error('剪贴板写入失败');
+        toast.push({ tone: 'success', title: successTitle });
+      } catch {
+        toast.push({ tone: 'error', title: '复制失败' });
+      }
+    },
+    [document, toast],
+  );
+
+  const confirmDiscard = useCallback(
+    async (reason: 'close' | 'tab' | 'editor'): Promise<boolean> => {
+      if (confirmingRef.current || saving) return false;
+      confirmingRef.current = true;
+      try {
+        const messageText =
+          reason === 'close'
+            ? '当前有尚未保存的编辑内容，关闭后将丢失。'
+            : reason === 'editor'
+              ? '当前编辑器有尚未保存的修改，切换编辑模式将放弃这些修改。'
+              : '当前标签页有尚未保存的编辑内容，切换后将放弃这些修改。';
+        return await dialog.confirm('放弃未保存的修改？', messageText, {
+          danger: 'outline',
+          okLabel: reason === 'close' ? '放弃修改' : '放弃并切换',
+          cancelLabel: '继续编辑',
+          tone: 'warning',
+        });
+      } finally {
+        confirmingRef.current = false;
+      }
+    },
+    [dialog, saving],
+  );
+
+  const isTabDirty = (targetTab: MessageDetailsTab) => {
+    if (targetTab === 'body') return visualDirty;
+    if (targetTab === 'structure') return structureDirty;
+    if (targetTab === 'device') return deviceDirty;
+    return false;
   };
+
+  const anyDirty = visualDirty || structureDirty || deviceDirty;
+
+  const activateTab = (next: MessageDetailsTab) => {
+    setVisitedTabs((prev) => (prev.has(next) ? prev : new Set([...prev, next])));
+    setTab(next);
+  };
+
+  async function requestTabChange(next: MessageDetailsTab) {
+    if (next === tab || saving || openingEditor) return;
+    if (isTabDirty(tab)) {
+      const ok = await confirmDiscard('tab');
+      if (!ok) return;
+      if (tab === 'body') {
+        setVisualRecord(undefined);
+        setVisualDirty(false);
+      } else if (tab === 'structure') {
+        setStructureEditMode(false);
+        setStructureDirty(false);
+      } else if (tab === 'device') {
+        setDeviceResetKey((current) => current + 1);
+        setDeviceDirty(false);
+      }
+    }
+    activateTab(next);
+  }
+
+  async function requestClose() {
+    if (saving || openingEditor) return;
+    if (anyDirty) {
+      const ok = await confirmDiscard('close');
+      if (!ok) return;
+    }
+    onClose();
+  }
 
   async function openEditor() {
     setOpeningEditor(true);
@@ -394,6 +389,7 @@ export function MessageDetails({
       if (error) throw error;
       if (data?.kind !== 'local' || !data.revision) throw new Error(missingRecord);
       setVisualRecord({ elements: data.elements, revision: data.revision });
+      setVisualDirty(false);
     } catch (reason) {
       toast.push({
         tone: 'error',
@@ -405,13 +401,43 @@ export function MessageDetails({
     }
   }
 
-  async function saveRecord(revision: string, next: unknown[]) {
+  async function switchToRawEdit() {
+    if (saving || openingEditor) return;
+    if (visualDirty) {
+      const ok = await confirmDiscard('editor');
+      if (!ok) return;
+    }
+    setVisualRecord(undefined);
+    setVisualDirty(false);
+    setStructureSection('elements');
+    setStructureEditMode(true);
+    activateTab('structure');
+  }
+
+  async function switchToVisualEdit() {
+    if (saving || openingEditor) return;
+    if (structureDirty) {
+      const ok = await confirmDiscard('editor');
+      if (!ok) return;
+    }
+    setStructureEditMode(false);
+    setStructureDirty(false);
+    activateTab('body');
+    if (localRecord?.revision) {
+      setVisualRecord({ elements: localRecord.elements, revision: localRecord.revision });
+      setVisualDirty(false);
+    } else if (canOpenEditor) {
+      void openEditor();
+    }
+  }
+
+  async function saveRecord(activeRevision: string, next: unknown[]) {
     if (!editTarget || !onEdited) throw new Error('当前记录不可编辑。');
     setSaving(true);
     try {
       const result = await client.account.editMessageRecord.mutate({
         ...editTarget,
-        revision,
+        revision: activeRevision,
         elements: next,
       });
       setUpdated(result);
@@ -420,6 +446,27 @@ export function MessageDetails({
     } finally {
       setSaving(false);
     }
+  }
+
+  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+    const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+    if (!keys.includes(event.key)) return;
+    const buttons = [
+      ...(tablistRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? []),
+    ].filter((button) => !button.disabled);
+    if (!buttons.length) return;
+    event.preventDefault();
+    const current = buttons.indexOf(event.currentTarget);
+    const nextIndex =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? buttons.length - 1
+          : (current + (event.key === 'ArrowLeft' ? -1 : 1) + buttons.length) % buttons.length;
+    const nextButton = buttons[nextIndex];
+    const nextTab = nextButton?.dataset.tabValue as MessageDetailsTab | undefined;
+    nextButton?.focus();
+    if (nextTab) void requestTabChange(nextTab);
   }
 
   const failed =
@@ -436,11 +483,23 @@ export function MessageDetails({
     ) : null;
   const reading = Boolean(target) && query.isInitialLoading;
   const unavailable = reading ? (
-    <p role="status">正在读取记录…</p>
+    <p className="weq-message-detail-status" role="status">
+      正在读取记录…
+    </p>
   ) : (
     (failed ?? <EmptyState compact title={missingRecord} />)
   );
-  const copyLabel = section === 'card' ? '复制卡片 JSON' : '复制 JSON';
+
+  const deviceTarget =
+    target && (target.kind === 'group' || target.kind === 'c2c')
+      ? {
+          kind: target.kind,
+          conv: target.conv,
+          msgId: target.msgId,
+          expectedAccountUin: target.expectedAccountUin,
+          expectedAccountConfigId: target.expectedAccountConfigId,
+        }
+      : undefined;
 
   return (
     <WindowSurface
@@ -448,10 +507,12 @@ export function MessageDetails({
       centered
       resizeEdges
       width={720}
+      initialBox={initialBox}
+      onGeometryChange={setRememberedMessageDetailsBox}
       title="消息详情"
       className="weq-message-detail"
       dismissOnOutside={false}
-      onClose={saving ? undefined : onClose}
+      onClose={saving ? undefined : () => void requestClose()}
     >
       <div className="weq-message-detail-layout">
         <header className="weq-message-detail-header" data-window-drag-handle>
@@ -462,216 +523,306 @@ export function MessageDetails({
             aria-label="关闭"
             title="关闭"
             disabled={saving}
-            onClick={onClose}
+            onClick={() => void requestClose()}
           >
-            <X size={17} />
+            <X size={16} />
           </button>
         </header>
-        <div className="weq-message-detail-tabs">
-          <SegmentedControl
-            label="消息详情"
-            options={tabs}
-            value={tab}
-            disabled={saving || openingEditor}
-            onChange={(next) => {
-              if (next !== tab) {
-                setEditing(false);
-                setVisualRecord(undefined);
-                if (next === 'structure') setSection('elements');
-              }
-              setTab(next);
-            }}
-          />
+
+        <div className="weq-message-detail-identity">
+          <div className="weq-message-detail-sender">
+            <ProfileAvatar
+              target={senderProfileTarget}
+              className="weq-message-detail-avatar-trigger"
+            >
+              <Avatar
+                name={senderName || message.senderId}
+                avatarUrl={sender?.avatarUrl}
+                seed={message.senderId}
+                resolution="small"
+              />
+            </ProfileAvatar>
+            <div className="weq-message-detail-sender-meta">
+              <div
+                className="weq-message-detail-sender-name"
+                title={senderName || message.senderId}
+              >
+                {senderName || (
+                  <span className="weq-number weq-number-inherit">{message.senderId}</span>
+                )}
+              </div>
+              {message.createdAt ? (
+                <time dateTime={message.createdAt}>
+                  <NumericText>{formatDateTime(message.createdAt, 'second')}</NumericText>
+                </time>
+              ) : null}
+            </div>
+          </div>
+          {effectiveSeq || effectiveMsgId ? (
+            <div className="weq-message-detail-ids">
+              {effectiveSeq ? (
+                <button
+                  type="button"
+                  className="weq-message-detail-id-pill"
+                  title={`点击复制序号：${effectiveSeq}`}
+                  aria-label={`复制序号 ${effectiveSeq}`}
+                  onClick={() => void copy(effectiveSeq, '已复制序号')}
+                >
+                  <span className="weq-message-detail-id-key">#</span>
+                  <span className="weq-message-detail-id-value weq-number weq-number-inherit">
+                    {effectiveSeq}
+                  </span>
+                  <Copy size={11} className="weq-message-detail-id-icon" aria-hidden="true" />
+                </button>
+              ) : null}
+              {effectiveMsgId ? (
+                <button
+                  type="button"
+                  className="weq-message-detail-id-pill"
+                  title={`点击复制消息 ID：${effectiveMsgId}`}
+                  aria-label={`复制消息 ID ${effectiveMsgId}`}
+                  onClick={() => void copy(effectiveMsgId, '已复制消息 ID')}
+                >
+                  <span className="weq-message-detail-id-key">ID</span>
+                  <span className="weq-message-detail-id-value weq-number weq-number-inherit">
+                    {effectiveMsgId}
+                  </span>
+                  <Copy size={11} className="weq-message-detail-id-icon" aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
-        <div className="weq-message-detail-content" key={tab}>
-          {tab === 'body' ? (
-            <div className="weq-message-detail-body">
-              <div className="weq-message-detail-body-header">
-                <div className="weq-message-detail-sender">
-                  <Avatar
-                    name={senderName || message.senderId}
-                    avatarUrl={sender?.avatarUrl}
-                    seed={message.senderId}
-                    resolution="small"
+
+        <div
+          ref={tablistRef}
+          className="weq-message-detail-tabs"
+          role="tablist"
+          aria-label="消息详情"
+        >
+          {MESSAGE_DETAILS_TABS.map((item) => {
+            const active = tab === item.value;
+            const mutedDress = item.value === 'dress' && decorationCount === 0;
+            const dirtyDot = isTabDirty(item.value);
+            return (
+              <button
+                key={item.value}
+                id={`${baseId}-tab-${item.value}`}
+                type="button"
+                role="tab"
+                data-tab-value={item.value}
+                aria-selected={active}
+                aria-controls={`${baseId}-panel-${item.value}`}
+                tabIndex={active ? 0 : -1}
+                disabled={saving || openingEditor}
+                className={`weq-message-detail-tab${active ? ' is-active' : ''}${mutedDress ? ' is-muted' : ''}`}
+                onClick={() => void requestTabChange(item.value)}
+                onKeyDown={handleTabKeyDown}
+              >
+                <span>{item.label}</span>
+                {item.value === 'dress' && decorationCount > 0 ? (
+                  <span
+                    className="weq-message-detail-tab-badge weq-number weq-number-inherit"
+                    aria-hidden="true"
+                  >
+                    {decorationCount}
+                  </span>
+                ) : null}
+                {dirtyDot ? (
+                  <span
+                    className="weq-message-detail-tab-dirty"
+                    title="有未保存的修改"
+                    aria-hidden="true"
                   />
-                  <div className="weq-message-detail-sender-meta">
-                    <div className="weq-message-detail-sender-name">
-                      {senderName || <RecordValue value={message.senderId} numberFont />}
-                    </div>
-                    {message.createdAt ? (
-                      <time dateTime={message.createdAt}>
-                        <NumericText>{formatDateTime(message.createdAt, 'second')}</NumericText>
-                      </time>
-                    ) : null}
-                  </div>
-                </div>
-                <div className="weq-message-detail-toolbar">
-                  {canOpenEditor && !visualRecord ? (
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="weq-message-detail-content">
+          {visitedTabs.has('body') ? (
+            <div
+              role="tabpanel"
+              id={`${baseId}-panel-body`}
+              aria-labelledby={`${baseId}-tab-body`}
+              hidden={tab !== 'body'}
+              className="weq-message-detail-panel weq-message-detail-panel--body"
+            >
+              <div className="weq-message-detail-body">
+                <div className="weq-message-detail-body-bar">
+                  <div className="weq-message-detail-toolbar">
                     <button
                       className="weq-set-btn"
                       type="button"
-                      disabled={openingEditor}
-                      onClick={() => void openEditor()}
+                      onClick={() => void copy(messageContentText(elements, displayMessage.body))}
                     >
-                      <Pencil size={15} /> {openingEditor ? '读取记录中…' : '编辑本地记录'}
+                      <Copy size={14} /> 复制正文
                     </button>
-                  ) : null}
-                  <button
-                    className="weq-set-btn"
-                    type="button"
-                    onClick={() => void copy(messageContentText(elements, displayMessage.body))}
-                  >
-                    <Copy size={15} /> 复制正文
-                  </button>
-                </div>
-              </div>
-              {visualRecord && user && onEdited ? (
-                <Suspense fallback={<p role="status">正在打开编辑器…</p>}>
-                  <LocalMessageEditor
-                    elements={visualRecord.elements}
-                    group={editTarget?.kind === 'group'}
-                    conversation={conversation}
-                    user={user}
-                    saving={saving}
-                    onCancel={() => setVisualRecord(undefined)}
-                    onSave={async (next) => {
-                      await saveRecord(visualRecord.revision, next);
-                      setVisualRecord(undefined);
-                    }}
-                  />
-                </Suspense>
-              ) : elements.some(
-                  (element) =>
-                    element.type &&
-                    !element.type.startsWith('grayTip') &&
-                    element.type !== 'unknown',
-                ) ? (
-                <QqMessageContent
-                  elements={elements}
-                  sendTimeMs={Date.parse(message.createdAt) || 0}
-                  msgId={message.msgId ?? message.id}
-                  msgSeq={message.msgSeq}
-                  galleryKey={message.id}
-                  conversation={conversation}
-                  forwardRecord={forwardRecord}
-                  isSender={isSender}
-                  preserveOrder
-                />
-              ) : (
-                renderDefaultMessageContent(displayMessage)
-              )}
-            </div>
-          ) : null}
-          {tab === 'dress' ? (
-            <MessageDecorationCard decoration={message.decoration ?? null} />
-          ) : null}
-          {tab === 'metadata' ? (
-            localRecord ? (
-              <Metadata record={localRecord} forwardSource={effectiveForwardSource} />
-            ) : sourceSnapshot ? (
-              <Metadata
-                record={snapshotRecordFields(sourceSnapshot)}
-                snapshot
-                forwardSource={effectiveForwardSource}
-              />
-            ) : (
-              unavailable
-            )
-          ) : null}
-          {tab === 'device' ? (
-            <MessageDeviceTab
-              message={message}
-              offlineClusterHint={snapshot?.offlineDeviceHint ?? null}
-              isForwardSnapshot={Boolean(snapshot || message.forwardSnapshot)}
-              target={
-                target && (target.kind === 'group' || target.kind === 'c2c')
-                  ? {
-                      kind: target.kind,
-                      conv: target.conv,
-                      msgId: target.msgId,
-                      expectedAccountUin: target.expectedAccountUin,
-                      expectedAccountConfigId: target.expectedAccountConfigId,
-                    }
-                  : undefined
-              }
-            />
-          ) : null}
-          {tab === 'structure' ? (
-            <div className="weq-message-detail-structure">
-              <nav className="weq-message-detail-nav" aria-label="结构化数据">
-                {sections
-                  .filter(([id]) => id !== 'card' || cards.length > 0)
-                  .filter(
-                    ([id]) =>
-                      id !== 'cache' || Boolean(snapshot?.subMsgs?.length || record?.cache.length),
-                  )
-                  .map(([id, name, Icon]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className={`weq-cvs-nav-item${section === id ? ' is-on' : ''}`}
-                      aria-current={section === id ? 'true' : undefined}
-                      disabled={saving}
-                      onClick={() => {
-                        setEditing(false);
-                        setSection(id);
-                      }}
-                    >
-                      <span className="weq-cvs-nav-icon" aria-hidden="true">
-                        <Icon size={16} />
-                      </span>
-                      <span>
-                        {id === 'row' && sourceSnapshot
-                          ? snapshot
-                            ? '转发快照'
-                            : '缓存记录'
-                          : name}
-                      </span>
-                    </button>
-                  ))}
-              </nav>
-              <div className="weq-message-detail-data">
-                {formatted || canEdit ? (
-                  <div className="weq-message-detail-toolbar">
-                    {formatted ? (
+                    {canOpenEditor && !visualRecord ? (
                       <button
                         className="weq-set-btn"
                         type="button"
-                        onClick={() => void copy(formatted)}
+                        disabled={openingEditor}
+                        onClick={() => void openEditor()}
                       >
-                        <Copy size={15} /> {copyLabel}
-                      </button>
-                    ) : null}
-                    {section === 'elements' && canEdit && !editing ? (
-                      <button
-                        className="weq-set-btn"
-                        type="button"
-                        onClick={() => setEditing(true)}
-                      >
-                        <Pencil size={15} /> 修改本地记录
+                        <Pencil size={14} /> {openingEditor ? '读取记录中…' : '编辑本地记录'}
                       </button>
                     ) : null}
                   </div>
-                ) : null}
-                {editing && canEdit && target && localRecord && revision ? (
-                  <MsgElementEditor
-                    embedded
-                    msgId={target.msgId}
-                    elements={localRecord.elements}
-                    onClose={() => setEditing(false)}
-                    onSave={(next) => saveRecord(revision, next)}
-                  />
-                ) : formatted ? (
-                  <>
-                    <pre>{formatted.slice(0, maxJsonPreview)}</pre>
-                    {formatted.length > maxJsonPreview ? (
-                      <p>预览已截短，可复制完整 JSON。</p>
-                    ) : null}
-                  </>
+                </div>
+                {visualRecord && user && onEdited ? (
+                  <Suspense
+                    fallback={
+                      <p className="weq-message-detail-status" role="status">
+                        正在打开编辑器…
+                      </p>
+                    }
+                  >
+                    <LocalMessageEditor
+                      elements={visualRecord.elements}
+                      group={editTarget?.kind === 'group'}
+                      conversation={conversation}
+                      user={user}
+                      saving={saving}
+                      onDirtyChange={setVisualDirty}
+                      onSwitchToRawEdit={() => void switchToRawEdit()}
+                      onCancel={() => {
+                        setVisualRecord(undefined);
+                        setVisualDirty(false);
+                      }}
+                      onSave={async (next) => {
+                        await saveRecord(visualRecord.revision, next);
+                        setVisualRecord(undefined);
+                        setVisualDirty(false);
+                      }}
+                    />
+                  </Suspense>
                 ) : (
-                  unavailable
+                  <div className="weq-message-detail-body-content">
+                    {elements.some(
+                      (element) =>
+                        element.type &&
+                        !element.type.startsWith('grayTip') &&
+                        element.type !== 'unknown',
+                    ) ? (
+                      <QqMessageContent
+                        elements={elements}
+                        sendTimeMs={Date.parse(message.createdAt) || 0}
+                        msgId={message.msgId ?? message.id}
+                        msgSeq={message.msgSeq}
+                        galleryKey={message.id}
+                        conversation={conversation}
+                        forwardRecord={forwardRecord}
+                        isSender={isSender}
+                        preserveOrder
+                      />
+                    ) : (
+                      renderDefaultMessageContent(displayMessage)
+                    )}
+                  </div>
                 )}
               </div>
+            </div>
+          ) : null}
+
+          {visitedTabs.has('device') ? (
+            <div
+              role="tabpanel"
+              id={`${baseId}-panel-device`}
+              aria-labelledby={`${baseId}-tab-device`}
+              hidden={tab !== 'device'}
+              className="weq-message-detail-panel weq-message-detail-panel--device"
+            >
+              <MessageDeviceTab
+                key={deviceResetKey}
+                message={message}
+                offlineClusterHint={snapshot?.offlineDeviceHint ?? null}
+                isForwardSnapshot={Boolean(snapshot || message.forwardSnapshot)}
+                target={deviceTarget}
+                onDirtyChange={setDeviceDirty}
+              />
+            </div>
+          ) : null}
+
+          {visitedTabs.has('dress') ? (
+            <div
+              role="tabpanel"
+              id={`${baseId}-panel-dress`}
+              aria-labelledby={`${baseId}-tab-dress`}
+              hidden={tab !== 'dress'}
+              className="weq-message-detail-panel weq-message-detail-panel--dress"
+            >
+              <MessageDecorationCard decoration={message.decoration ?? null} />
+            </div>
+          ) : null}
+
+          {visitedTabs.has('metadata') ? (
+            <div
+              role="tabpanel"
+              id={`${baseId}-panel-metadata`}
+              aria-labelledby={`${baseId}-tab-metadata`}
+              hidden={tab !== 'metadata'}
+              className="weq-message-detail-panel weq-message-detail-panel--metadata"
+            >
+              {localRecord ? (
+                <MessageMetadataPanel
+                  record={localRecord}
+                  forwardSource={effectiveForwardSource}
+                  onCopy={(value, title) => void copy(value, title)}
+                />
+              ) : sourceSnapshot ? (
+                <MessageMetadataPanel
+                  record={snapshotRecordFields(sourceSnapshot)}
+                  snapshot
+                  forwardSource={effectiveForwardSource}
+                  onCopy={(value, title) => void copy(value, title)}
+                />
+              ) : (
+                <div className="weq-message-detail-panel-pad">{unavailable}</div>
+              )}
+            </div>
+          ) : null}
+
+          {visitedTabs.has('structure') ? (
+            <div
+              role="tabpanel"
+              id={`${baseId}-panel-structure`}
+              aria-labelledby={`${baseId}-tab-structure`}
+              hidden={tab !== 'structure'}
+              className="weq-message-detail-panel weq-message-detail-panel--structure"
+            >
+              <MessageStructurePanel
+                elements={record?.elements ?? elements}
+                editableElements={localRecord?.elements}
+                cards={cards}
+                cacheData={snapshot?.subMsgs ?? localRecord?.cache}
+                rowData={
+                  localRecord
+                    ? {
+                        table: localRecord.table,
+                        rowId: localRecord.rowId,
+                        columns: localRecord.columns,
+                      }
+                    : sourceSnapshot
+                }
+                rowLabel={sourceSnapshot ? (snapshot ? '转发快照' : '缓存记录') : '原始记录'}
+                canEdit={canEdit}
+                msgId={target?.msgId}
+                msgSeq={numericMsgSeq}
+                saving={saving}
+                onSave={async (next) => {
+                  if (!revision) throw new Error('当前记录不可编辑。');
+                  await saveRecord(revision, next);
+                }}
+                unavailable={unavailable}
+                section={structureSection}
+                onSectionChange={setStructureSection}
+                initialEditMode={structureEditMode}
+                onEditModeChange={setStructureEditMode}
+                onDirtyChange={setStructureDirty}
+                onSwitchToVisualEdit={canOpenEditor ? () => void switchToVisualEdit() : undefined}
+              />
             </div>
           ) : null}
         </div>
