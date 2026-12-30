@@ -52,11 +52,11 @@ test('非法 id 返回 null', () => {
 
 // ── 展柜（个性装扮 → 红包封面）用到的两个导出 ──────────────────────────────
 
-test('展柜目录按 id 升序，且记录总数', () => {
+test('展柜目录按 id 降序（新的在前），且记录总数', () => {
   const { skins, total, generatedAt } = listRedPackSkins();
   assert.ok(total > 0, 'skins.json 应当有条目');
   assert.equal(skins.length, total);
-  for (let i = 1; i < skins.length; i++) assert.ok(skins[i - 1]!.id < skins[i]!.id);
+  for (let i = 1; i < skins.length; i++) assert.ok(skins[i - 1]!.id > skins[i]!.id);
   assert.ok(generatedAt > 0, '目录应当带抓取时间');
 });
 

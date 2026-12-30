@@ -141,12 +141,14 @@ export function listRedPackSkins(keyword = ''): {
   const loaded = loadCatalog();
   const needle = keyword.replace(/\s+/g, '').toLowerCase();
   const pinyin = createPinyinMatcher(needle);
-  const skins = needle
+  const matched = needle
     ? loaded.skins.filter(
         (skin) =>
           skin.name.replace(/\s+/g, '').toLowerCase().includes(needle) || pinyin?.test(skin.name),
       )
     : loaded.skins;
+  // 新封面 id 更大，放在前面。
+  const skins = [...matched].sort((left, right) => right.id - left.id);
   return { skins, total: loaded.skins.length, generatedAt: loaded.generatedAt };
 }
 

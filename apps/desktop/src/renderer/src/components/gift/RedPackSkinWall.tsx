@@ -18,6 +18,7 @@ import { useMemo, useState, type ReactElement } from 'react';
 import { Check, Gift as GiftIcon, Loader2, Plus, UserRound, Wallet, RefreshCw } from 'lucide-react';
 import { trpc } from '../../trpc/client';
 import { filterByName } from '../../lib/nameSearch';
+import { sortRedPackSkinsNewestFirst } from '../../lib/redPackSkin';
 import { redPackSkinUrl } from '../../lib/resourceUrl';
 import { useAddRedPackSkin } from '../../hooks/useAddRedPackSkin';
 import { ShimmerImage } from '../ShimmerImage';
@@ -68,11 +69,19 @@ export function RedPackSkinWall(): ReactElement {
   });
   const { add, pendingIds, addedIds } = useAddRedPackSkin();
 
-  const catalogSkins = (query.data?.skins ?? []) as SkinCard[];
-  const ownedSkins = (ownedQuery.data?.skins ?? []) as SkinCard[];
+  const catalogSkins = useMemo(
+    () => sortRedPackSkinsNewestFirst((query.data?.skins ?? []) as SkinCard[]),
+    [query.data?.skins],
+  );
+  const ownedSkins = useMemo(
+    () => sortRedPackSkinsNewestFirst((ownedQuery.data?.skins ?? []) as SkinCard[]),
+    [ownedQuery.data?.skins],
+  );
   const skins = useMemo(
     () =>
-      scope === 'owned' ? filterByName(ownedSkins, keyword, (skin) => [skin.name]) : catalogSkins,
+      sortRedPackSkinsNewestFirst(
+        scope === 'owned' ? filterByName(ownedSkins, keyword, (skin) => [skin.name]) : catalogSkins,
+      ),
     [scope, ownedSkins, catalogSkins, keyword],
   );
   const total = scope === 'owned' ? ownedSkins.length : (query.data?.total ?? 0);

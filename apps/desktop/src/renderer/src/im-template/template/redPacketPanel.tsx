@@ -46,6 +46,7 @@ import {
   X,
 } from 'lucide-react';
 import { filterByName } from '../../lib/nameSearch';
+import { sortRedPackSkinsNewestFirst } from '../../lib/redPackSkin';
 import { resourceUrl, redPackSkinUrl } from '../../lib/resourceUrl';
 import { useAddRedPackSkin } from '../../hooks/useAddRedPackSkin';
 import { trpc } from '../../trpc/client';
@@ -288,13 +289,21 @@ export function RedPacketPanel({
     pendingIds: addingCoverIds,
     addedIds: addedCoverIds,
   } = useAddRedPackSkin();
-  const catalogSkins = (coverQuery.data?.skins ?? []) as RedPackCoverSkin[];
-  const ownedSkins = (ownedCoverQuery.data?.skins ?? []) as RedPackCoverSkin[];
+  const catalogSkins = useMemo(
+    () => sortRedPackSkinsNewestFirst((coverQuery.data?.skins ?? []) as RedPackCoverSkin[]),
+    [coverQuery.data?.skins],
+  );
+  const ownedSkins = useMemo(
+    () => sortRedPackSkinsNewestFirst((ownedCoverQuery.data?.skins ?? []) as RedPackCoverSkin[]),
+    [ownedCoverQuery.data?.skins],
+  );
   const coverSkins = useMemo(
     () =>
-      coverMineOnly
-        ? filterByName(ownedSkins, coverKeyword.trim(), (skin) => [skin.name])
-        : catalogSkins,
+      sortRedPackSkinsNewestFirst(
+        coverMineOnly
+          ? filterByName(ownedSkins, coverKeyword.trim(), (skin) => [skin.name])
+          : catalogSkins,
+      ),
     [coverMineOnly, ownedSkins, catalogSkins, coverKeyword],
   );
   const coverLoading = coverMineOnly

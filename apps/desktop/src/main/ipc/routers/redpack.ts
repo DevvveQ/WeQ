@@ -88,16 +88,18 @@ export const redpackRouter = router({
     const pid = services.accountConfig.getRecord()?.qqPid;
     if (!pid) throw new OperationError('需要先登录该账号的 QQ 客户端。', 'expected');
     const result = await services.redbag.ownedSkins(pid);
-    const skins: RedPackSkinCard[] = result.skins.map((skin) => ({
-      id: skin.id,
-      name: skin.name,
-      variants: VARIANTS.filter((variant) => Boolean(skin[variant])),
-      jumpText: skin.jump.label,
-      jumpUrl: skin.jump.url,
-      validity: skin.validity,
-      expiresAt: skin.expiresAt,
-      active: skin.active,
-    }));
+    const skins: RedPackSkinCard[] = [...result.skins]
+      .sort((left, right) => right.id - left.id)
+      .map((skin) => ({
+        id: skin.id,
+        name: skin.name,
+        variants: VARIANTS.filter((variant) => Boolean(skin[variant])),
+        jumpText: skin.jump.label,
+        jumpUrl: skin.jump.url,
+        validity: skin.validity,
+        expiresAt: skin.expiresAt,
+        active: skin.active,
+      }));
     return {
       code: result.code,
       currentSkinId: result.currentSkinId,

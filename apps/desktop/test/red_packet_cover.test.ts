@@ -207,12 +207,15 @@ describe('RedPacketPanel 封面选择', () => {
       catalog.calls.some((call) => (call.options as { enabled?: boolean }).enabled === true),
     ).toBe(true);
     const cards = [...host.querySelectorAll<HTMLButtonElement>('.redpacket-cover-card')];
+    // 红包封面按 id 降序：新封面在前、旧封面在后。
     expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual([
       '默认封面',
-      '生日快乐祝福',
       '招财进宝',
+      '生日快乐祝福',
     ]);
     expect(cards[0]!.getAttribute('aria-pressed')).toBe('true');
+    expect(cards[1]!.getAttribute('aria-label')).toBe('招财进宝');
+    expect(cards[2]!.getAttribute('aria-label')).toBe('生日快乐祝福');
     // 2:3 竖图，alt 用封面名。
     const cardImg = host.querySelector<HTMLImageElement>(
       '.redpacket-cover-card[aria-label="生日快乐祝福"] img',
