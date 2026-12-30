@@ -493,7 +493,7 @@ describe('透明悬停面与全站同心胶囊边距一致性', () => {
     expectConcentricPill(titleSelf!.decls, '顶栏我的名片', '--weq-pill-lg-pad');
     expect(titleSelf!.decls.get('height')).toBe('auto');
 
-    // 顶栏可点击在线状态具备对称胶囊悬停态。
+    // 顶栏可点击在线状态与个性签名胶囊具备一致的对称悬停态与圆角。
     const selfProfileRules = parseCssRules('src/renderer/src/styles/self-profile.css');
     const titleStatus = selfProfileRules.find(
       (rule) =>
@@ -503,6 +503,18 @@ describe('透明悬停面与全站同心胶囊边距一致性', () => {
     expect(titleStatus).toBeDefined();
     expectSymmetricPadding(titleStatus!.decls, '顶栏在线状态胶囊');
     expect(titleStatus!.decls.get('border-radius')).toContain('--weq-radius-pill');
+
+    const titleSignature = selfProfileRules.find(
+      (rule) =>
+        rule.selector === '.app-title-bar-user > .app-title-bar-signature:not(.is-readonly)',
+    );
+    expect(titleSignature).toBeDefined();
+    expectSymmetricPadding(titleSignature!.decls, '顶栏个性签名胶囊');
+    expect(titleSignature!.decls.get('min-height')).toBe(titleStatus!.decls.get('min-height'));
+    expect(titleSignature!.decls.get('padding')).toBe(titleStatus!.decls.get('padding'));
+    expect(titleSignature!.decls.get('border-radius')).toBe(
+      titleStatus!.decls.get('border-radius'),
+    );
 
     // 窄屏持久搜索与非持久展开搜索在隐藏昵称时均同步恢复 36×36 同心纯头像。
     for (const [file, marker] of [

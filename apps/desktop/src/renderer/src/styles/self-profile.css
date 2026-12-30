@@ -53,6 +53,25 @@
   border-radius: var(--weq-radius-pill, 999px);
 }
 
+.app-title-bar-user > .app-title-bar-signature:not(.is-readonly) {
+  min-height: 28px;
+  padding: var(--weq-ghost-pad-pill-y, 4px) var(--weq-ghost-pad-pill-x, 8px);
+  margin-inline: -1px;
+  border-radius: var(--weq-radius-pill, 999px);
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.app-title-bar-user > .app-title-bar-signature:not(.is-readonly):hover {
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+}
+
+.app-title-bar-user > .app-title-bar-signature:not(.is-readonly):focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 1px;
+  border-radius: var(--weq-radius-pill, 999px);
+}
+
 .weq-title-online-status > svg,
 .weq-title-online-status > img {
   flex-shrink: 0;
@@ -86,6 +105,14 @@
 html[data-theme='dark'] .weq-title-profile-avatar:hover,
 html[data-theme='dark']
   .app-title-bar-user
-  > .weq-self-online-status.weq-title-online-status:not(.is-readonly):hover {
+  > .weq-self-online-status.weq-title-online-status:not(.is-readonly):hover,
+html[data-theme='dark'] .app-title-bar-user > .app-title-bar-signature:not(.is-readonly):hover {
   background: color-mix(in srgb, var(--weq-accent-effective) 20%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-title-bar-user > .weq-self-online-status.weq-title-online-status:not(.is-readonly),
+  .app-title-bar-user > .app-title-bar-signature:not(.is-readonly) {
+    transition: none;
+  }
 }

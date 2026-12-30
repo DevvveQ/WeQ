@@ -3880,20 +3880,33 @@ html[data-theme='dark']:where(:not([data-component-style='yunli'])) .app-title-b
 }
 
 .app-title-bar-signature {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
   font-size: 12.5px;
   font-weight: 400;
   font-style: normal;
   font-family: var(--font-sans, inherit);
   color: var(--weq-fg-secondary, #5c7c99);
-  max-width: 280px;
-  padding-block: 11px;
   line-height: 18px;
+  text-align: start;
+  overflow: hidden;
+  white-space: nowrap;
+  letter-spacing: 0;
+  -webkit-app-region: no-drag;
+}
+
+.app-title-bar-signature-text {
+  display: block;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  letter-spacing: 0;
   opacity: 0.85;
-  -webkit-app-region: drag;
 }
 
 html[data-theme='dark'] .app-title-bar-nick {

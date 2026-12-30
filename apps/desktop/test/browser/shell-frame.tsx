@@ -6,6 +6,7 @@ import { SidebarResizeHandle } from '../../src/renderer/src/im-template/template
 import { AppRail } from '../../src/renderer/src/im-template/template/rail';
 import { TitleBar } from '../../src/renderer/src/im-template/template/TitleBar';
 import { TitleBarSearch } from '../../src/renderer/src/components/TitleBarSearch';
+import { HoverTooltip } from '../../src/renderer/src/components/HoverTooltip';
 import { ChatHome } from '../../src/renderer/src/views/ChatHome';
 import { ensureThemeInitialized, useThemeStore } from '../../src/renderer/src/state/theme';
 import { useViewState } from '../../src/renderer/src/state/view';
@@ -18,8 +19,9 @@ import '../../src/renderer/src/styles/home-layout.css';
 import '../../src/renderer/src/styles/settings-controls.css';
 import '../../src/renderer/src/styles/group-sidebar-sections.css';
 
-const user = {
+const baseUser = {
   id: 'fixture',
+  uid: 'u_self',
   identityValue: '10001',
   username: '合成账号',
   displayName: '合成账号',
@@ -64,6 +66,7 @@ const qa = {
   widths: [] as number[],
   setGroupChat: (_enabled: boolean) => {},
   setStatusBadges: (_enabled: boolean) => {},
+  setSignature: (_signature: string) => {},
   setWindowControls: (controls: 'native' | 'windows') => {
     chromeState = { ...chromeState, controls };
     for (const listener of chromeListeners) listener(chromeState);
@@ -77,8 +80,11 @@ const view = 'messages' as const;
 function ShellFrameHarness() {
   const [groupChat, setGroupChat] = useState(false);
   const [statusBadges, setStatusBadges] = useState(false);
+  const [signature, setSignature] = useState(baseUser.signature);
+  const user = { ...baseUser, signature };
   qa.setGroupChat = setGroupChat;
   qa.setStatusBadges = setStatusBadges;
+  qa.setSignature = setSignature;
   const statusIndicators = statusBadges ? (
     <>
       <button
@@ -175,6 +181,7 @@ function ShellFrameHarness() {
           </main>
         </div>
       </div>
+      <HoverTooltip />
     </QueryClientProvider>
   );
 }

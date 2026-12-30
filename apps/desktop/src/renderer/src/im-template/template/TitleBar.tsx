@@ -1,5 +1,5 @@
 import { Copy, Minimize2, Minus, Square, X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { SelfProfileAvatar } from '../../components/SelfProfileAvatar';
 import { OnlineStatus } from '../../components/OnlineStatus';
 import { VipBadge } from '../../components/VipBadge';
@@ -16,6 +16,15 @@ import { DesktopOnly } from '../../lib/target';
 import { useWindowControls, useWindowFrameState } from '../../hooks/useWindowControls';
 import type { ProfileGroup } from '../../lib/profileNavigation';
 import { APP_NAVIGATION } from '../../lib/appNavigation';
+
+const LazyProfileExtraDialog = lazy(() =>
+  import('../../components/ProfileExtras').then((mod) => ({ default: mod.ProfileExtraDialog })),
+);
+
+function formatTitleBarSignature(signature?: string | null): string {
+  if (!signature) return '';
+  return signature.replace(/\s*(?:\r\n|\r|\n|\u2028|\u2029)+\s*/g, ' ').trim();
+}
 
 export function TitleBar({
   user,
@@ -40,6 +49,12 @@ export function TitleBar({
 }) {
   const controls = useWindowControls();
   const frameState = useWindowFrameState();
+  const [signatureAnchor, setSignatureAnchor] = useState<HTMLButtonElement | null>(null);
+  const signatureText = formatTitleBarSignature(user.signature);
+  const canOpenSignatureHistory = /^[1-9]\d{0,19}$/.test(user.identityValue);
+  useEffect(() => {
+    setSignatureAnchor(null);
+  }, [user.identityValue, windowOnly]);
   const maximizeLabel = frameState.fullscreen
     ? '退出全屏'
     : frameState.maximized
@@ -90,11 +105,44 @@ export function TitleBar({
               refetchInterval={15_000}
             />
           )}
-          {user.signature && (
-            <span className="app-title-bar-signature" title={user.signature}>
-              {user.signature}
-            </span>
-          )}
+          {signatureText &&
+            (canOpenSignatureHistory ? (
+              <button
+                type="button"
+                className="app-title-bar-signature"
+                title={user.signature ?? undefined}
+                aria-label="查看个性签名"
+                aria-haspopup="dialog"
+                aria-expanded={Boolean(signatureAnchor)}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  const button = event.currentTarget;
+                  const selection = button.ownerDocument.getSelection();
+                  if (selection?.toString() && button.contains(selection.anchorNode)) return;
+                  setSignatureAnchor((previous) => (previous ? null : button));
+                }}
+              >
+                <span className="app-title-bar-signature-text">{signatureText}</span>
+              </button>
+            ) : (
+              <span
+                className="app-title-bar-signature is-readonly"
+                title={user.signature ?? undefined}
+              >
+                <span className="app-title-bar-signature-text">{signatureText}</span>
+              </span>
+            ))}
+          {canOpenSignatureHistory && signatureAnchor ? (
+            <Suspense fallback={null}>
+              <LazyProfileExtraDialog
+                uin={user.identityValue}
+                view="signatures"
+                anchor={signatureAnchor}
+                anchorPlacement="below"
+                onClose={() => setSignatureAnchor(null)}
+              />
+            </Suspense>
+          ) : null}
         </div>
       )}
       <div className="app-title-bar-drag" />

@@ -44,12 +44,12 @@ html[data-theme][data-component-style='yunli']:not(
 }
 
 .app-title-bar-user {
-  flex: 0 1 auto;
+  flex: 0 100 auto;
   min-width: 0;
 }
 
 .app-title-bar-signature {
-  flex: 0 3 auto;
+  flex: 0 1000 auto;
   min-width: 0;
   letter-spacing: 0;
 }
@@ -59,7 +59,7 @@ html[data-theme][data-component-style='yunli']:not(
 }
 
 .app-title-bar .weq-titlebar-search.is-persistent {
-  flex: 0 1 var(--weq-titlebar-search-width, 240px);
+  flex: 0 0 var(--weq-titlebar-search-width, 240px);
   width: var(--weq-titlebar-search-width, 240px);
   min-width: 140px;
   max-width: 280px;
@@ -219,7 +219,7 @@ html[data-theme='dark']
 
 @media (max-width: 600px) {
   .app-title-bar .weq-titlebar-search.is-persistent {
-    flex-basis: 160px;
+    flex: 0 1 160px;
     width: 160px;
     min-width: 120px;
   }
@@ -230,7 +230,7 @@ html[data-theme='dark']
   }
 
   .app-title-bar:has(.weq-titlebar-search.is-persistent) .app-title-bar-signature {
-    display: block;
+    display: inline-flex;
   }
 
   .app-title-bar:has(.weq-titlebar-search.is-persistent) .weq-title-online-status {

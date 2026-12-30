@@ -13,6 +13,7 @@ const server = await createServer({
   root,
   cacheDir: resolve(root, 'node_modules/.cache/shell-frame-vite'),
   plugins: [react(), tailwind()],
+  optimizeDeps: { entries: ['test/browser/shell-frame.html'] },
   resolve: {
     alias: [
       {
@@ -235,6 +236,10 @@ try {
                 .getBoundingClientRect();
         const sig = document.querySelector('.app-title-bar-signature');
         const sigRect = sig.getBoundingClientRect();
+        const sigStyle = getComputedStyle(sig);
+        const status = document.querySelector('.weq-title-online-status');
+        const statusRect = status.getBoundingClientRect();
+        const statusStyle = getComputedStyle(status);
         const railButtons = [...document.querySelectorAll('.app-rail .weq-rail-button')]
           .map((button) => {
             const rect = button.getBoundingClientRect();
@@ -254,8 +259,13 @@ try {
           leftDelta: +(search.left - target.left).toFixed(2),
           rightDelta: +(search.right - target.right).toFixed(2),
           widthDelta: +(search.width - target.width).toFixed(2),
-          sigDrag: getComputedStyle(sig).getPropertyValue('-webkit-app-region').trim(),
+          sigDrag: sigStyle.getPropertyValue('-webkit-app-region').trim(),
           sigHeight: Math.round(sigRect.height),
+          statusHeight: Math.round(statusRect.height),
+          sigRadius: sigStyle.borderRadius,
+          statusRadius: statusStyle.borderRadius,
+          sigPadding: sigStyle.padding,
+          statusPadding: statusStyle.padding,
           railButtons,
         };
       }, skin);
@@ -285,14 +295,111 @@ try {
           Math.abs(check.widthDelta) <= 0.5,
         `${skin}@${width}: 全局搜索与群聊侧栏未对齐 ${JSON.stringify(check)}`,
       );
-      assert.equal(check.sigDrag, 'drag', `${skin}@${width}: 签名区域应支持拖拽`);
-      assert.equal(check.sigHeight, 40, `${skin}@${width}: 签名拖拽热区应占满顶栏高度`);
+      assert.equal(check.sigDrag, 'no-drag', `${skin}@${width}: 签名胶囊应可点击`);
+      assert.equal(
+        check.sigHeight,
+        check.statusHeight,
+        `${skin}@${width}: 签名胶囊高度应与在线状态胶囊一致 ${JSON.stringify(check)}`,
+      );
+      assert.equal(check.sigHeight, 28, `${skin}@${width}: 签名胶囊高度应为 28px`);
+      assert.equal(
+        check.sigRadius,
+        check.statusRadius,
+        `${skin}@${width}: 签名胶囊圆角应与在线状态胶囊一致`,
+      );
+      assert.equal(
+        check.sigPadding,
+        check.statusPadding,
+        `${skin}@${width}: 签名胶囊内边距应与在线状态胶囊一致`,
+      );
     }
   }
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.evaluate(() => {
     window.shellQa.theme.getState().setComponentStyle('yunli');
   });
+  // 验证空间足够时不限制签名长度、多行压成单行、空间不足时省略并悬停提示完整签名，以及点击打开签名历史浮窗。
+  const longUnclippedSignature =
+    '第一行空间足够时不要截断这段超过两百八十像素的个性签名\n第二行用空格衔接';
+  await page.evaluate((value) => window.shellQa.setSignature(value), longUnclippedSignature);
+  await page.waitForTimeout(30);
+  const unclippedCheck = await page.evaluate(() => {
+    const sig = document.querySelector('.app-title-bar-signature');
+    const text = sig.querySelector('.app-title-bar-signature-text');
+    const rect = sig.getBoundingClientRect();
+    return {
+      textContent: sig.textContent,
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+      truncated: text.scrollWidth > text.clientWidth + 1,
+    };
+  });
+  assert.equal(
+    unclippedCheck.textContent,
+    '第一行空间足够时不要截断这段超过两百八十像素的个性签名 第二行用空格衔接',
+    '多行签名应以空格替换换行并压成单行',
+  );
+  assert.equal(unclippedCheck.height, 28, '多行签名压平后仍保持 28px 胶囊高度');
+  assert.ok(
+    unclippedCheck.width > 300,
+    `空间足够时不应被 280px 截断 ${JSON.stringify(unclippedCheck)}`,
+  );
+  assert.equal(
+    unclippedCheck.truncated,
+    false,
+    `空间足够时不应出现省略 ${JSON.stringify(unclippedCheck)}`,
+  );
+
+  const overflowSignature =
+    '这是一段非常非常长、用来验证顶栏剩余空间不足时能够自然省略且悬停显示全文、同时不挤压在线状态和搜索框对齐的合成个性签名。'.repeat(
+      2,
+    );
+  await page.evaluate((value) => window.shellQa.setSignature(value), overflowSignature);
+  await page.waitForTimeout(30);
+  const overflowCheck = await page.evaluate(() => {
+    const sig = document.querySelector('.app-title-bar-signature');
+    const text = sig.querySelector('.app-title-bar-signature-text');
+    const statusText = document.querySelector('.weq-title-online-status .weq-online-status-text');
+    const search = document
+      .querySelector('.app-title-bar .weq-titlebar-search')
+      .getBoundingClientRect();
+    const target = document
+      .querySelector('.group-info-panel.weq-group-sections')
+      .getBoundingClientRect();
+    return {
+      truncated: text.scrollWidth > text.clientWidth + 1,
+      statusTruncated: statusText.scrollWidth > statusText.clientWidth + 1,
+      searchWidthDelta: +(search.width - target.width).toFixed(2),
+    };
+  });
+  assert.equal(overflowCheck.truncated, true, '超长签名空间不足时应自然省略');
+  assert.equal(overflowCheck.statusTruncated, false, '超长签名不应先挤压在线状态');
+  assert.ok(
+    Math.abs(overflowCheck.searchWidthDelta) <= 0.5,
+    `超长签名不应挤压全局搜索对齐 ${JSON.stringify(overflowCheck)}`,
+  );
+  await page.locator('.app-title-bar-signature').hover();
+  await page.waitForSelector('.weq-hover-tooltip', { timeout: 2000 });
+  const tooltipText = await page.locator('.weq-hover-tooltip').textContent();
+  assert.equal(tooltipText, overflowSignature, '省略态悬停应提示完整签名');
+
+  await page.locator('.app-title-bar-signature').click();
+  await page.waitForSelector('.weq-signature-history-dialog', { timeout: 15000 });
+  const sigDialogCheck = await page.evaluate(() => {
+    const sig = document.querySelector('.app-title-bar-signature').getBoundingClientRect();
+    const dialog = document.querySelector('.weq-signature-history-dialog').getBoundingClientRect();
+    return { sigBottom: Math.round(sig.bottom), dialogTop: Math.round(dialog.top) };
+  });
+  assert.ok(
+    sigDialogCheck.dialogTop >= sigDialogCheck.sigBottom,
+    `签名历史浮窗应从标题栏签名胶囊下方展开 ${JSON.stringify(sigDialogCheck)}`,
+  );
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.weq-signature-history-dialog', { state: 'detached', timeout: 2000 });
+  await page.evaluate(() =>
+    window.shellQa.setSignature('一段用于检查标题栏省略效果的合成个性签名'),
+  );
+  await page.waitForTimeout(20);
   const searchBefore = await page
     .locator('.app-title-bar .weq-titlebar-search')
     .evaluate((node) => {
