@@ -137,4 +137,56 @@ describe('真实后台状态接入', () => {
     expect(await archive.remove({ ...binding, task: completed })).toBe(true);
     expect(backgroundTasks.snapshot()).toEqual([]);
   });
+
+  it('后台任务变更订阅按账号过滤、忽略高频进度并合并同轮新建与动作', async () => {
+    const { scope } = fixture;
+    const caller = backgroundTasksRouter.createCaller({});
+    const events: number[] = [];
+    const stream = await caller.changes(scope);
+    const subscription = stream.subscribe({ next: (revision) => events.push(revision) });
+    const flush = () => new Promise<void>((resolve) => queueMicrotask(() => resolve()));
+    try {
+      // 其他账号或前台任务不触发当前账号通知。
+      backgroundTasks.start({
+        kind: 'contacts',
+        name: '其他账号',
+        scope: { ...scope, configId: 'other' },
+      });
+      const fg = backgroundTasks.start({
+        kind: 'contacts',
+        name: '前台任务',
+        scope,
+        foreground: true,
+      });
+      await flush();
+      expect(events).toEqual([]);
+
+      // 同一同步轮内创建任务并挂载操作只推送一次。
+      const id = backgroundTasks.start({ kind: 'contacts', name: '更新好友/群信息缓存', scope });
+      backgroundTasks.setActions(id, [{ id: 'pause', label: '暂停', run: () => {} }]);
+      await flush();
+      expect(events).toEqual([1]);
+
+      // 高频进度与日志更新不触发额外推送，仍由活跃轮询跟进。
+      backgroundTasks.update(id, { progress: 25, note: '已处理 10/40 项' });
+      backgroundTasks.update(id, { progress: 50, note: '已处理 20/40 项' });
+      await flush();
+      expect(events).toEqual([1]);
+
+      // 前台任务转后台、任务结束与移除均立即推送。
+      backgroundTasks.setForeground(fg, false);
+      await flush();
+      expect(events).toEqual([1, 2]);
+
+      backgroundTasks.finish(id, 'completed');
+      await flush();
+      expect(events).toEqual([1, 2, 3]);
+
+      backgroundTasks.remove(id);
+      await flush();
+      expect(events).toEqual([1, 2, 3, 4]);
+    } finally {
+      subscription.unsubscribe();
+    }
+  });
 });

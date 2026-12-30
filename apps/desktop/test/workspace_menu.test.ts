@@ -72,7 +72,10 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       },
       changes: { useSubscription: () => {} },
     },
-    backgroundTasks: { list: { useQuery: () => ({ data: [] }) } },
+    backgroundTasks: {
+      list: { useQuery: () => ({ data: [] }) },
+      changes: { useSubscription: () => {} },
+    },
     useUtils: () => ({}),
     account: {
       getAccountConfig: { useQuery: () => ({ data: { uin: 'fixture', configId: 'fixture' } }) },

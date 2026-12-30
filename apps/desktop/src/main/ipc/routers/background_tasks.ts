@@ -1,3 +1,4 @@
+import { observable } from '@trpc/server/observable';
 import { z } from 'zod/v3';
 import { backgroundTasks } from '../../background_tasks';
 import { backgroundTaskVisible, type BackgroundTask } from '../../../shared/background_task';
@@ -24,8 +25,44 @@ import {
 const scope = z.object({ uin: z.string(), configId: z.string().optional() }).nullable();
 const ref = z.object({ id: z.string().uuid(), scope });
 
+function visibleTaskSignature(input: z.infer<typeof scope>) {
+  return backgroundTasks
+    .snapshot()
+    .filter((task) => !task.foreground && backgroundTaskVisible(task, input))
+    .map(
+      (task) =>
+        `${task.id}\0${task.status}\0${Number(Boolean(task.needsConfirmation))}\0${task.actions.map((action) => action.id).join(',')}`,
+    )
+    .join('\n');
+}
+
 export const backgroundTasksRouter = router({
   onTaskPage: procedure.subscription(watchTaskPage),
+  changes: procedure.input(scope).subscription(({ input }) =>
+    observable<number>((emit) => {
+      let closed = false;
+      let scheduled = false;
+      let revision = 0;
+      let signature = visibleTaskSignature(input);
+      const flush = () => {
+        scheduled = false;
+        if (closed) return;
+        const next = visibleTaskSignature(input);
+        if (next === signature) return;
+        signature = next;
+        emit.next(++revision);
+      };
+      const unsubscribe = backgroundTasks.subscribe(() => {
+        if (closed || scheduled) return;
+        scheduled = true;
+        queueMicrotask(flush);
+      });
+      return () => {
+        closed = true;
+        unsubscribe();
+      };
+    }),
+  ),
   list: procedure.input(scope).query(async ({ input }) => {
     restoreDirectIntentDownload();
     if (input?.configId) {

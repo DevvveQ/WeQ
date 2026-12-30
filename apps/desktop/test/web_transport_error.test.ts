@@ -101,6 +101,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       },
     },
     backgroundTasks: {
+      changes: { useSubscription: () => {} },
       list: {
         useQuery: () => ({
           data: fixture.backgroundData,
