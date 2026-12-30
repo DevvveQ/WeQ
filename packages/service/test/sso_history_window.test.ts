@@ -594,9 +594,9 @@ describe('shared SSO physical windows', () => {
     const f = fixture();
     f.sendPacket.mockImplementationOnce(async (_pid, _command, body) => {
       const response = decode(GetGroupHistory.respSchema, f.response(body)) as {
-        body: { messages: { responseHead: { toUin?: number } }[] };
+        body: { messages: { responseHead: { toUin?: number; fromAppId?: number } }[] };
       };
-      response.body.messages[0]!.responseHead.toUin = toUin;
+      Object.assign(response.body.messages[0]!.responseHead, { toUin, fromAppId: 3091 });
       return Buffer.from(encode(GetGroupHistory.respSchema, response));
     });
     const page = await f.fetch(1, 30);
@@ -604,7 +604,11 @@ describe('shared SSO physical windows', () => {
     expect(page.messages).toHaveLength(30);
     expect(page.messages.every((row) => Boolean(row.protocolRaw))).toBe(true);
     expect(f.steps).toHaveLength(1);
-    expect(await f.history.cachedForExport('group', group.conv)).toHaveLength(30);
+    const cached = await f.history.cachedForExport('group', group.conv);
+    expect(cached).toHaveLength(30);
+    expect(
+      cached.filter((row) => row.deviceSource?.fromAppId === 3091).map((row) => row.msgSeq),
+    ).toEqual(['1']);
   });
   it('counts and checkpoints every physical read without enforcing the legacy budget', async () => {
     const f = fixture();

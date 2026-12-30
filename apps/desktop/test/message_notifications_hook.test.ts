@@ -1887,7 +1887,11 @@ it('屏蔽只静默本群普通提醒，未知标记保留消息，@我与恢复
   const member = { kind: 'group', conv: '10003', senderUid: 'u_member' };
   Object.assign(f.scopes, { 'member:10003:u_member': 'shield', 'member:10003:u_other': 2 });
   try {
-    await act(async () => root.render(createElement(Probe)));
+    const group = {
+      ...conversations[1]!,
+      highlights: [{ kind: 'atMe' as const, rawKind: 0, senderUid: 'u_member', msgSeq: '53' }],
+    };
+    await act(async () => root.render(createElement(Probe, { conversations: [group] })));
     await act(async () => f.receive?.(batch('51', member)));
     expect(f.notify).not.toHaveBeenCalled();
     await act(async () => f.receive?.(batch('52', { ...member, senderUid: 'u_other' })));
@@ -1896,12 +1900,18 @@ it('屏蔽只静默本群普通提醒，未知标记保留消息，@我与恢复
       title: '测试群',
       reasons: ['groupMessage'],
     });
+    // 实时正文尚无 @ 元素，但同一条的会话高亮已确认。落库后不重复通知。
+    const mention = { ...member, msgSeq: '53', noticeIdentity: 'proxy:53:7:u_member' };
     await act(async () =>
-      f.receive?.(
-        batch('53', { ...member, elements: [{ type: 'at', data: { atTargetUid: 'self' } }] }),
-      ),
+      f.receive?.(batch('7', { ...mention, live: true, keywordChecked: true })),
     );
     expect(f.notify.mock.calls[1]?.[0]).toMatchObject({ title: '@你：测试群（共 2 条新消息）' });
+    await act(async () =>
+      f.receive?.(
+        batch('53', { ...mention, elements: [{ type: 'at', data: { atTargetUid: 'self' } }] }),
+      ),
+    );
+    expect(f.notify).toHaveBeenCalledTimes(2);
     f.scopes = {};
     await act(async () => f.receive?.(batch('54', member)));
     expect(f.notify.mock.calls[2]?.[0]).toMatchObject({ title: '@你：测试群（共 3 条新消息）' });
