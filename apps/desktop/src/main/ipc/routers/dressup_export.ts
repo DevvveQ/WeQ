@@ -12,7 +12,7 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { buildZip, type ResolvedMsgDecoration, type ZipWriteEntry } from '@weq/service';
+import { buildZipAsync, type ResolvedMsgDecoration, type ZipWriteEntry } from '@weq/service';
 import type { AccountServices } from '../../context/app_context';
 
 export type DressExportKind = 'font' | 'bubble' | 'widget';
@@ -180,7 +180,7 @@ export async function buildDecorationFile(
     }
     return {
       fileName: `WeQ-气泡-${itemId}.zip`,
-      bytes: buildZip(entries),
+      bytes: await buildZipAsync(entries),
       kind,
     };
   }
@@ -197,7 +197,7 @@ export async function buildDecorationFile(
     : null;
   return {
     fileName: `WeQ-挂件-${itemId}.zip`,
-    bytes: buildZip(
+    bytes: await buildZipAsync(
       manifest ? [...widget.entries, { name: 'widget.json', data: manifest }] : widget.entries,
     ),
     kind,
@@ -272,7 +272,7 @@ export async function buildDecorationBundle(
 
   return {
     fileName: `WeQ-消息装扮-${included.map((kind) => idOf(ids, kind)).join('-')}.zip`,
-    bytes: buildZip(entries),
+    bytes: await buildZipAsync(entries),
     included,
   };
 }

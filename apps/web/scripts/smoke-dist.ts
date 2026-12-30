@@ -36,6 +36,7 @@ for (const entry of [
   'attachWorker.mjs',
   'clientMetadataWorker.mjs',
   'dbDecryptWorker.mjs',
+  'computeWorker.mjs',
   'imageWorker.mjs',
   'coverWorker.mjs',
   'analysisReportsWorker.mjs',

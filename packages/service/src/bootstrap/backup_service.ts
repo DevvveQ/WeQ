@@ -10,7 +10,9 @@ import { DEFAULT_APP_SETTINGS } from './user_config';
 import { snapshotWeqSettings, snapshotWeqApiSettings, snapshotWeqAccount } from './backup_settings';
 import {
   buildWeqBackup,
+  buildWeqBackupAsync,
   readWeqBackup,
+  readWeqBackupAsync,
   summarizeWeqBackup,
   isWeqBackupConfigId,
   WEQ_BACKUP_PARTS,
@@ -34,7 +36,9 @@ import { preferenceDefaults } from '../common/client_preferences';
 import { weqDefaultsPaths, type WeqDefaultsChoice } from './backup_defaults';
 import {
   previewWeqBackupRestore,
+  previewWeqBackupRestoreAsync,
   stageWeqBackupRestore,
+  stageWeqBackupRestoreAsync,
   weqBackupRestoreStatus,
   cancelWeqBackupRestore,
   type WeqRestoreChoice,
@@ -89,7 +93,7 @@ export class WeqBackupService {
     };
   }
 
-  snapshot(selection: WeqBackupSelection, client: unknown) {
+  private collectSnapshotFiles(selection: WeqBackupSelection, client: unknown) {
     if (!selection.parts.length || selection.parts.some((part) => !WEQ_BACKUP_PARTS.includes(part)))
       throw new Error('请选择要备份的数据');
     const accounts = selection.parts.includes('accounts') ? this.config.listAccountConfigs() : [];
@@ -159,6 +163,11 @@ export class WeqBackupService {
       if (selection.cloneConfigIds?.length && !clones.files.length)
         warnings.push('所选数据域没有可备份的克隆或助手数据。');
     }
+    return { files, warnings };
+  }
+
+  snapshot(selection: WeqBackupSelection, client: unknown) {
+    const { files, warnings } = this.collectSnapshotFiles(selection, client);
     const archive = buildWeqBackup(files);
     const bundle = readWeqBackup(archive);
     validateWeqBackupData(bundle);
@@ -169,7 +178,23 @@ export class WeqBackupService {
     };
   }
 
-  snapshotSelected(selection: WeqSelectiveBackup, client: unknown, host: WeqBackupHost = {}) {
+  async snapshotAsync(selection: WeqBackupSelection, client: unknown) {
+    const { files, warnings } = this.collectSnapshotFiles(selection, client);
+    const archive = await buildWeqBackupAsync(files);
+    const bundle = await readWeqBackupAsync(archive);
+    validateWeqBackupData(bundle);
+    const summary = summarizeWeqBackup(bundle);
+    return {
+      archive,
+      summary: { ...summary, warnings: [...new Set([...summary.warnings, ...warnings])] },
+    };
+  }
+
+  private collectSelectedSnapshotFiles(
+    selection: WeqSelectiveBackup,
+    client: unknown,
+    host: WeqBackupHost = {},
+  ) {
     validateSelectiveSelection(selection);
     const { sections } = selection;
     const accounts = this.config.listAccountConfigs();
@@ -273,8 +298,29 @@ export class WeqBackupService {
         warnings.push(
           section === 'layout' ? '当前设备没有可备份的布局调整。' : '所选账号没有已保存的草稿。',
         );
+    return { files, warnings, actual };
+  }
+
+  snapshotSelected(selection: WeqSelectiveBackup, client: unknown, host: WeqBackupHost = {}) {
+    const { files, warnings, actual } = this.collectSelectedSnapshotFiles(selection, client, host);
     const archive = buildWeqBackup(files, undefined, actual);
     const bundle = readWeqBackup(archive);
+    validateWeqBackupData(bundle);
+    const summary = summarizeWeqBackup(bundle);
+    return {
+      archive,
+      summary: { ...summary, warnings: [...new Set([...summary.warnings, ...warnings])] },
+    };
+  }
+
+  async snapshotSelectedAsync(
+    selection: WeqSelectiveBackup,
+    client: unknown,
+    host: WeqBackupHost = {},
+  ) {
+    const { files, warnings, actual } = this.collectSelectedSnapshotFiles(selection, client, host);
+    const archive = await buildWeqBackupAsync(files, undefined, actual);
+    const bundle = await readWeqBackupAsync(archive);
     validateWeqBackupData(bundle);
     const summary = summarizeWeqBackup(bundle);
     return {
@@ -286,6 +332,16 @@ export class WeqBackupService {
   inspect(archive: Buffer, name: string) {
     this.upload = null;
     return this.inspectOwned(Buffer.from(archive), name);
+  }
+
+  async inspectAsync(archive: Buffer, name: string) {
+    this.upload = null;
+    const owned = Buffer.from(archive);
+    this.source = null;
+    this.preview = null;
+    const bundle = await readWeqBackupAsync(owned);
+    this.source = { id: randomUUID(), archive: owned, name };
+    return { id: this.source.id, name, summary: summarizeWeqBackup(bundle) };
   }
 
   private inspectOwned(archive: Buffer, name: string) {
@@ -309,6 +365,19 @@ export class WeqBackupService {
     return { id: this.preview.id, ...result };
   }
 
+  async prepareAsync(sourceId: string, choice: WeqRestoreChoice) {
+    if (!this.source || this.source.id !== sourceId)
+      throw new Error('备份预览已经失效，请重新选择文件');
+    const result = await previewWeqBackupRestoreAsync(
+      this.root,
+      this.config.cacheBaseDir(),
+      this.source.archive,
+      choice,
+    );
+    this.preview = { id: randomUUID(), sourceId, choice: structuredClone(choice) };
+    return { id: this.preview.id, ...result };
+  }
+
   stage(previewId: string) {
     if (
       !this.source ||
@@ -318,6 +387,24 @@ export class WeqBackupService {
     )
       throw new Error('恢复确认已经失效，请重新预览');
     const result = stageWeqBackupRestore(this.root, this.source.archive, this.preview.choice);
+    this.source = null;
+    this.preview = null;
+    return result;
+  }
+
+  async stageAsync(previewId: string) {
+    if (
+      !this.source ||
+      !this.preview ||
+      this.preview.id !== previewId ||
+      this.preview.sourceId !== this.source.id
+    )
+      throw new Error('恢复确认已经失效，请重新预览');
+    const result = await stageWeqBackupRestoreAsync(
+      this.root,
+      this.source.archive,
+      this.preview.choice,
+    );
     this.source = null;
     this.preview = null;
     return result;

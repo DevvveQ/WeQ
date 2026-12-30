@@ -84,7 +84,11 @@ import { probeQqProtocolHandler } from './context/qq_protocol';
 import { appRouter } from './ipc/router';
 import { beginStartupRecovery, isStartupSafeMode } from './startup_recovery';
 import { desktopStartupAccount, openStartupAccount, startupWindowLayout } from './startup_account';
+import { configureComputeWorkerPath, disposeComputeWorker } from '@weq/service/compute-worker';
+import { resolveComputeWorkerPath } from './worker_path';
 import { guardTrpcReply } from './ipc/reply_guard';
+
+configureComputeWorkerPath(() => resolveComputeWorkerPath(dirname(fileURLToPath(import.meta.url))));
 import { resolveResource } from './resource';
 import { RESOURCE_PRIVILEGED_SCHEME } from './resource_protocol';
 import { AVATAR_PRIVILEGED_SCHEME } from './avatar_protocol';
@@ -2312,4 +2316,6 @@ app.on('will-quit', (event) => {
   disposeElevatedCaptures();
   // UDP 抓包用的是同一套提权子进程，但会话表是独立的，得单独收。
   disposeUdpCaptures();
+  // 退出时立即终止按需主计算线程，避免残余句柄拖延退出。
+  void disposeComputeWorker();
 });

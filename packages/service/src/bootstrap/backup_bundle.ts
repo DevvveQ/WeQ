@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import { buildZip, readZipEntries, type ZipEntry } from '../common/zip';
+import {
+  buildZip,
+  buildZipAsync,
+  readZipEntries,
+  readZipEntriesAsync,
+  type ZipEntry,
+} from '../common/zip';
 import { sniffImageExt } from '../account/export/emoji_export';
 import { isWindowsReservedName } from '../common/path_sanitize';
 import { DRAFT_MEDIA_DIR, isDraftImageName } from '../common/draft_media';
@@ -302,12 +308,11 @@ function digest(data: Buffer): string {
   return createHash('sha256').update(data).digest('hex');
 }
 
-/** 清单与负载一一对应；CRC 和 SHA-256 用于损坏检测，不是来源认证。 */
-export function buildWeqBackup(
+function prepareWeqBackupEntries(
   files: readonly WeqBackupFile[],
-  createdAt = new Date().toISOString(),
+  createdAt: string,
   sections?: WeqBackupSection[],
-): Buffer {
+): Array<{ name: string; data: Buffer }> {
   if (!files.length) throw new Error('没有选择可备份的数据');
   if (files.length + 1 > WEQ_BACKUP_LIMITS.maxEntries) throw new Error('备份文件数量超过限制');
   if (!Number.isFinite(Date.parse(createdAt))) throw new Error('备份时间无效');
@@ -337,17 +342,13 @@ export function buildWeqBackup(
   const metadata = Buffer.from(JSON.stringify(manifest));
   if (total + metadata.length > WEQ_BACKUP_LIMITS.maxTotalBytes)
     throw new Error('备份清单与数据的总体积超过限制');
-  const output = buildZip([
+  return [
     { name: 'manifest.json', data: metadata },
     ...sorted.map((file) => ({ name: file.path, data: file.data })),
-  ]);
-  if (output.length > WEQ_BACKUP_LIMITS.maxArchiveBytes) throw new Error('备份包体积超过限制');
-  return output;
+  ];
 }
 
-export function readWeqBackup(data: Buffer): WeqBackupBundle {
-  if (data.length > WEQ_BACKUP_LIMITS.maxArchiveBytes) throw new Error('备份包体积超过限制');
-  const entries = readZipEntries(data, WEQ_BACKUP_LIMITS);
+function parseWeqBackupEntries(entries: readonly ZipEntry[]): WeqBackupBundle {
   const metadata = entries.find((entry) => entry.name === 'manifest.json');
   if (!metadata) throw new Error('不是 WeQ 备份包：缺少清单');
   const raw = parseWeqBackupJson(metadata.data);
@@ -417,6 +418,46 @@ export function readWeqBackup(data: Buffer): WeqBackupBundle {
     },
     files,
   };
+}
+
+/** 清单与负载一一对应；CRC 和 SHA-256 用于损坏检测，不是来源认证。 */
+export function buildWeqBackup(
+  files: readonly WeqBackupFile[],
+  createdAt = new Date().toISOString(),
+  sections?: WeqBackupSection[],
+): Buffer {
+  const output = buildZip(prepareWeqBackupEntries(files, createdAt, sections));
+  if (output.length > WEQ_BACKUP_LIMITS.maxArchiveBytes) throw new Error('备份包体积超过限制');
+  return output;
+}
+
+/** 异步生成 WeQ 备份包：ZIP 压缩卸载至主计算线程。 */
+export async function buildWeqBackupAsync(
+  files: readonly WeqBackupFile[],
+  createdAt = new Date().toISOString(),
+  sections?: WeqBackupSection[],
+  signal?: AbortSignal,
+): Promise<Buffer> {
+  const output = await buildZipAsync(prepareWeqBackupEntries(files, createdAt, sections), {
+    signal,
+  });
+  if (output.length > WEQ_BACKUP_LIMITS.maxArchiveBytes) throw new Error('备份包体积超过限制');
+  return output;
+}
+
+export function readWeqBackup(data: Buffer): WeqBackupBundle {
+  if (data.length > WEQ_BACKUP_LIMITS.maxArchiveBytes) throw new Error('备份包体积超过限制');
+  return parseWeqBackupEntries(readZipEntries(data, WEQ_BACKUP_LIMITS));
+}
+
+/** 异步解包 WeQ 备份包：ZIP 解压卸载至主计算线程。 */
+export async function readWeqBackupAsync(
+  data: Buffer,
+  signal?: AbortSignal,
+): Promise<WeqBackupBundle> {
+  if (data.length > WEQ_BACKUP_LIMITS.maxArchiveBytes) throw new Error('备份包体积超过限制');
+  const entries = await readZipEntriesAsync(data, WEQ_BACKUP_LIMITS, { signal });
+  return parseWeqBackupEntries(entries);
 }
 
 export function summarizeWeqBackup(bundle: WeqBackupBundle): WeqBackupSummary {

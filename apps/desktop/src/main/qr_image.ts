@@ -73,8 +73,12 @@ export async function decodeQrFromImageBytes(
     );
     return await decodeQrFromRgba(rgba, decoded.width, decoded.height, {
       signal: options.signal,
+      transferRgba: true,
     });
   } catch (error) {
+    if (options.signal?.aborted) {
+      throw options.signal.reason instanceof Error ? options.signal.reason : error;
+    }
     throw new Error(`图片解码失败：${error instanceof Error ? error.message : String(error)}`);
   }
 }

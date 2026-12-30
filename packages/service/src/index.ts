@@ -682,6 +682,9 @@ export {
 export {
   createFavoriteEmojiBundle,
   readFavoriteEmojiBundle,
+  readFavoriteEmojiBundleAsync,
+  readEmojiImportArchive,
+  readEmojiImportArchiveAsync,
   planFavoriteEmojiImport,
   FAVORITE_EMOJI_BUNDLE_FORMAT,
   FAVORITE_EMOJI_BUNDLE_VERSION,
@@ -1827,8 +1830,25 @@ export {
   safeRelSegments,
   type SanitizeSegmentOpts,
 } from './common/path_sanitize';
-export { buildZip, extractFromZip, readZipEntries, writeZipFile } from './common/zip';
-export type { ZipEntry, ZipWriteEntry } from './common/zip';
+export {
+  buildZip,
+  buildZipAsync,
+  crc32,
+  extractFromZip,
+  readZipEntries,
+  readZipEntriesAsync,
+  writeZipFile,
+} from './common/zip';
+export type { ZipEntry, ZipReadLimits, ZipWriteEntry } from './common/zip';
+export {
+  ComputeWorkerClient,
+  COMPUTE_WORKER_FILENAME,
+  DEFAULT_COMPUTE_WORKER_IDLE_MS,
+  configureComputeWorkerPath,
+  disposeComputeWorker,
+  getComputeWorkerClient,
+  type ComputeWorkerPathResolver,
+} from './common/compute_worker';
 export {
   TtsService,
   TTS_VENDOR_CATALOG,

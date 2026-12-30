@@ -45,6 +45,7 @@ for (const entry of [
   'backupProbeWorker.mjs',
   'clientMetadataWorker.mjs',
   'dbDecryptWorker.mjs',
+  'computeWorker.mjs',
   'imageWorker.mjs',
   'coverWorker.mjs',
   'transcribeWorker.mjs',

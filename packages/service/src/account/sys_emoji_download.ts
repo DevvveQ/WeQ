@@ -34,7 +34,7 @@ import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, normalize, sep } from 'node:path';
 import type { Platform } from '@weq/platform';
 import { BaseSysEmojiDb } from '@weq/db';
-import { readZipEntries } from '../common/zip';
+import { readZipEntriesAsync } from '../common/zip';
 import { scopedNetworkAllowed } from '../common/network_scope';
 import { resolveUnicodeFaceGlyph } from '../common/unicodeFaceMap';
 import type { EmojiService } from './emoji';
@@ -314,7 +314,7 @@ export class SysEmojiDownloadService {
 
     try {
       const zip = await downloadBuffer(url);
-      const entries = readZipEntries(zip);
+      const entries = await readZipEntriesAsync(zip);
       if (entries.length === 0) return 'failed';
 
       // 先解到 `<id>.part`，成品目录整体改名换上——半个目录会让协议层拿到

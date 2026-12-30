@@ -61,8 +61,11 @@ import { performanceDatabaseDetails } from '@weq/desktop/main/performance_databa
 import { getBackupContext } from '@weq/desktop/main/context/backup_context';
 import { startOverviewStatistics } from '@weq/desktop/main/overview_statistics';
 import { storageOptimizationTasks } from '@weq/desktop/main/storage_optimization_tasks';
+import { resolveComputeWorkerPath } from '@weq/desktop/main/worker_path';
+import { configureComputeWorkerPath, disposeComputeWorker } from '@weq/service/compute-worker';
 
 const here = dirname(fileURLToPath(import.meta.url));
+configureComputeWorkerPath(() => resolveComputeWorkerPath(here));
 
 const HOST = process.env.WEQ_HOST || '127.0.0.1';
 const PORT = Number(process.env.WEQ_PORT || DEFAULT_SERVICE_PORTS.web);
@@ -261,6 +264,7 @@ async function main(): Promise<void> {
       performanceMonitor.dispose(),
       intentEngine.stop(),
       qqSyncStopped,
+      disposeComputeWorker(),
     ]);
     server.close(() => {
       void servicesStopped.finally(async () => {

@@ -49,6 +49,8 @@ extraResources:
     to: out/main/contactHistoryWorker.mjs
   - from: out/main/annualReportWorker.mjs
     to: out/main/annualReportWorker.mjs
+  - from: out/main/computeWorker.mjs
+    to: out/main/computeWorker.mjs
   - from: out/main/imageWorker.mjs
     to: out/main/imageWorker.mjs
   - from: out/main/coverWorker.mjs

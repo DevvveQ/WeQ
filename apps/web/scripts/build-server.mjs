@@ -64,6 +64,7 @@ const NATIVE_DEPS = runtimeSource.manifest.dependencies;
  */
 const ENTRIES = {
   server: join(appRoot, 'src/server/index.ts'),
+  computeWorker: join(desktopMain, 'compute_worker.ts'),
   imageWorker: join(desktopMain, 'image_worker.ts'),
   qqSyncWorker: join(desktopMain, 'qq_sync/worker.ts'),
   coverWorker: join(desktopMain, 'cover_worker.ts'),

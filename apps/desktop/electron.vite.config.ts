@@ -51,6 +51,9 @@ const EXCLUDE_FROM_EXTERNAL = [
   '@weq/service/bad-pages',
   '@weq/service/owned-child',
   '@weq/service/search-index-retirement',
+  '@weq/service/compute-worker',
+  '@weq/service/compute-worker-runtime',
+  '@weq/service/compute-worker-handlers',
   '@weq/types',
   '@weq/time',
   'satori',
@@ -127,6 +130,7 @@ export default defineConfig({
         // package.json (and its `"type":"module"`) is no longer in scope.
         input: {
           index: resolve(import.meta.dirname, 'src/main/index.ts'),
+          computeWorker: resolve(import.meta.dirname, 'src/main/compute_worker.ts'),
           imageWorker: resolve(import.meta.dirname, 'src/main/image_worker.ts'),
           coverWorker: resolve(import.meta.dirname, 'src/main/cover_worker.ts'),
           analysisReportsWorker: resolve(
@@ -183,6 +187,7 @@ export default defineConfig({
                 ? `const __WEQ_QQ_SYNC_BUILD_ID__ = "${QQ_SYNC_BUILD_ID_PLACEHOLDER}";`
                 : '',
           entryFileNames: (chunk) =>
+            chunk.name === 'computeWorker' ||
             chunk.name === 'imageWorker' ||
             chunk.name === 'coverWorker' ||
             chunk.name === 'analysisReportsWorker' ||

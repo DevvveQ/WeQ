@@ -97,7 +97,10 @@
     "./settings-catalog/navigation": "./src/common/settings_catalog/navigation.ts",
     "./settings-catalog/ai": "./src/common/settings_catalog/ai.ts",
     "./settings-catalog/reset": "./src/common/settings_catalog/reset.ts",
-    "./debug-packet": "./src/common/debug_packet.ts"
+    "./debug-packet": "./src/common/debug_packet.ts",
+    "./compute-worker": "./src/common/compute_worker.ts",
+    "./compute-worker-runtime": "./src/common/compute_worker_runtime.ts",
+    "./compute-worker-handlers": "./src/common/compute_worker_service_handlers.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

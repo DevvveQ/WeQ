@@ -8,12 +8,15 @@ import {
   actor,
   object,
   pointer,
+  recordRevision,
+  stableId,
   typedValue,
   type ArchiveEntry,
   type Json,
   type JsonObject,
 } from './archive';
 import { nativeValue, sourceValue, unixTime } from './archive_value';
+import { getComputeWorkerClient } from '../../common/compute_worker';
 
 export interface NativeCell {
   path: string;
@@ -26,6 +29,8 @@ interface Extraction {
   residuals: JsonObject[];
 }
 const indexes = new WeakMap<ProtoMessageType, raw.SchemaIndex>();
+const codecs = new WeakMap<ProtoMessageType, ProtoMsg<ProtoMessageType>>();
+
 function indexFor(schema: ProtoMessageType) {
   let index = indexes.get(schema);
   if (!index) {
@@ -33,6 +38,24 @@ function indexFor(schema: ProtoMessageType) {
     indexes.set(schema, index);
   }
   return index;
+}
+
+/** 按 schema 缓存 ProtoMsg 实例，避免在每个标量字段循环中重复编译定义。 */
+export function protoCodecFor(schema: ProtoMessageType): ProtoMsg<ProtoMessageType> {
+  let codec = codecs.get(schema);
+  if (!codec) {
+    codec = new ProtoMsg(schema);
+    codecs.set(schema, codec);
+  }
+  return codec;
+}
+
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
 }
 
 /** 逐字段复用现有 wire/schema 解码；不经 sanitizer，未知字节和损坏尾部各归其位。 */
@@ -74,7 +97,8 @@ export function extractNativeProto(
     }
     const tree: Record<string, unknown> = {},
       occurrence = new Map<number, number>(),
-      repeat = new Map<number, number>();
+      repeat = new Map<number, number>(),
+      schemaIndex = indexFor(definition);
     let offset = 0;
     while (offset < data.length) {
       let field: raw.WireField;
@@ -90,7 +114,7 @@ export function extractNativeProto(
       const count = occurrence.get(field.tag) ?? 0;
       occurrence.set(field.tag, count + 1);
       const fieldPath = `${path}/${field.tag}/${count}`,
-        info = indexFor(definition).byTag.get(field.tag);
+        info = schemaIndex.byTag.get(field.tag);
       const encoded = data.subarray(field.start, field.start + field.size);
       if (!info) {
         keep(encoded, fieldPath, base + field.start, 'unknown-field', field.wireType);
@@ -114,7 +138,7 @@ export function extractNativeProto(
         );
       } else {
         try {
-          const codec = new ProtoMsg(definition);
+          const codec = protoCodecFor(definition);
           const decoded = codec.decode(encoded) as Record<string, unknown>;
           value = decoded[info.name];
           if (info.repeat) value = (value as unknown[])[0];
@@ -137,7 +161,7 @@ export function extractNativeProto(
               throw new Error('字段数值被截断');
           } else if (
             field.wireType === roundtrip.wireType &&
-            !Buffer.from(field.payload).equals(Buffer.from(roundtrip.payload))
+            !bytesEqual(field.payload, roundtrip.payload)
           )
             throw new Error('字段不能无损规范化');
           sourceValue(value);
@@ -526,4 +550,66 @@ export function attachNativeMessageSource(
     entry.record.native = { attributes, residuals };
     if (mappings.length) entry.observation.mappings = mappings;
   }
+}
+
+export interface NativeMessageBatchItem {
+  entry: ArchiveEntry;
+  source: {
+    table: string;
+    rowId: string;
+    columns: Record<string, unknown>;
+    quoteCacheOffsets?: Record<number, number>;
+  };
+  full: boolean;
+  sourceId: string;
+  targets: Array<[number, number]>;
+  fieldTargets: Array<[string, string]>;
+  extraAttributes: JsonObject[];
+  extraResiduals: JsonObject[];
+  scanId: string;
+}
+
+/** 批量在工作线程或本进程执行原生 Proto 提取 + 修订哈希计算。 */
+export function attachNativeMessageBatchLocal(
+  items: readonly NativeMessageBatchItem[],
+): ArchiveEntry[] {
+  const results: ArchiveEntry[] = [];
+  for (const item of items) {
+    attachNativeMessageSource(
+      item.entry,
+      item.source,
+      item.full,
+      item.sourceId,
+      new Map(item.targets),
+      new Map(item.fieldTargets),
+    );
+    if (item.full) {
+      (object(item.entry.record.native).attributes as JsonObject[]).push(...item.extraAttributes);
+      (object(item.entry.record.native).residuals as JsonObject[]).push(...item.extraResiduals);
+    }
+    item.entry.record.revision = recordRevision(item.entry.record);
+    item.entry.observation.revision = item.entry.record.revision;
+    item.entry.observation.id = stableId('observation', [
+      item.scanId,
+      item.entry.record.id,
+      item.sourceId,
+      item.entry.record.revision,
+    ]);
+    results.push(item.entry);
+  }
+  return results;
+}
+
+/** 批量卸载原生 Proto 字段提取与修订哈希至按需主计算线程。 */
+export async function attachNativeMessageBatchAsync(
+  items: readonly NativeMessageBatchItem[],
+  signal?: AbortSignal,
+): Promise<ArchiveEntry[]> {
+  if (!items.length) return [];
+  signal?.throwIfAborted();
+  const client = getComputeWorkerClient();
+  if (client.isAvailable()) {
+    return client.call<ArchiveEntry[]>('export:archive:attachNativeBatch', { items }, { signal });
+  }
+  return attachNativeMessageBatchLocal(items);
 }

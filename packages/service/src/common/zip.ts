@@ -12,10 +12,21 @@ import { OperationError } from './operation_error';
  * 规范要求的正确读法。只支持 store(0) 与 deflate(8)，够用且没有加密分支。
  */
 
-import { deflateRawSync, inflateRawSync } from 'node:zlib';
+import {
+  crc32 as zlibCrc32,
+  deflateRaw,
+  deflateRawSync,
+  inflateRaw,
+  inflateRawSync,
+} from 'node:zlib';
 import { closeSync, openSync, readSync } from 'node:fs';
 import { link, open, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+import { promisify } from 'node:util';
+import { getComputeWorkerClient } from './compute_worker';
+
+const deflateRawAsync = promisify(deflateRaw);
+const inflateRawAsync = promisify(inflateRaw);
 
 /** zip 里的一个文件条目（已解压）。 */
 export interface ZipEntry {
@@ -52,8 +63,11 @@ const FLAG_UTF8 = 0x0800;
 
 let crcTable: Uint32Array | null = null;
 
-/** RFC 1952 CRC-32。首次调用时建表，后续复用。 */
-function crc32(data: Buffer, previous = 0): number {
+/** RFC 1952 CRC-32。优先走 `node:zlib` 原生实现，极端环境下回退查表。 */
+export function crc32(data: Buffer | Uint8Array, previous = 0): number {
+  if (typeof zlibCrc32 === 'function') {
+    return zlibCrc32(data, previous >>> 0) >>> 0;
+  }
   if (!crcTable) {
     crcTable = new Uint32Array(256);
     for (let n = 0; n < 256; n += 1) {
@@ -172,6 +186,113 @@ export function buildZip(
     u16(0), // comment length
   ]);
   return Buffer.concat([...locals, central, eocd]);
+}
+
+async function buildZipLocalAsync(
+  entries: readonly ZipWriteEntry[],
+  opts: { compress?: boolean; signal?: AbortSignal } = {},
+): Promise<Buffer> {
+  opts.signal?.throwIfAborted();
+  if (entries.length > 0xffff) throw new Error('zip 条目数超过 65535');
+  const compress = opts.compress ?? true;
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    opts.signal?.throwIfAborted();
+    const name = Buffer.from(zipEntryName(entry.name), 'utf-8');
+    const raw = entry.data;
+    const deflated = compress ? await deflateRawAsync(raw) : raw;
+    opts.signal?.throwIfAborted();
+    const useDeflate = compress && deflated.length < raw.length;
+    const stored = useDeflate ? deflated : raw;
+    const method = useDeflate ? METHOD_DEFLATE : METHOD_STORE;
+    const crc = crc32(raw);
+
+    const local = Buffer.concat([
+      u32(SIG_LOCAL),
+      u16(20),
+      u16(FLAG_UTF8),
+      u16(method),
+      u16(0),
+      u16(0),
+      u32(crc),
+      u32(stored.length),
+      u32(raw.length),
+      u16(name.length),
+      u16(0),
+      name,
+      stored,
+    ]);
+    locals.push(local);
+
+    centrals.push(
+      Buffer.concat([
+        u32(SIG_CENTRAL),
+        u16(20),
+        u16(20),
+        u16(FLAG_UTF8),
+        u16(method),
+        u16(0),
+        u16(0),
+        u32(crc),
+        u32(stored.length),
+        u32(raw.length),
+        u16(name.length),
+        u16(0),
+        u16(0),
+        u16(0),
+        u16(0),
+        u32(0),
+        u32(offset),
+        name,
+      ]),
+    );
+
+    offset += local.length;
+  }
+
+  const central = Buffer.concat(centrals);
+  const eocd = Buffer.concat([
+    u32(SIG_EOCD),
+    u16(0),
+    u16(0),
+    u16(entries.length),
+    u16(entries.length),
+    u32(central.length),
+    u32(offset),
+    u16(0),
+  ]);
+  return Buffer.concat([...locals, central, eocd]);
+}
+
+/**
+ * 异步构建 ZIP：优先卸载到按需主计算线程（零阻塞主线程事件循环），
+ * 未构建 worker 产物（如直接跑 Vitest）时回退 libuv 线程池异步 deflate。
+ */
+export async function buildZipAsync(
+  entries: readonly ZipWriteEntry[],
+  opts: { compress?: boolean; signal?: AbortSignal } = {},
+): Promise<Buffer> {
+  opts.signal?.throwIfAborted();
+  const client = getComputeWorkerClient();
+  if (client.isAvailable()) {
+    const transferList: ArrayBuffer[] = [];
+    const wireEntries = entries.map((entry) => {
+      const copy = new Uint8Array(entry.data.byteLength);
+      copy.set(entry.data);
+      transferList.push(copy.buffer);
+      return { name: entry.name, data: copy };
+    });
+    const out = await client.call<Uint8Array>(
+      'zip:build',
+      { entries: wireEntries, compress: opts.compress },
+      { signal: opts.signal, transferList },
+    );
+    return Buffer.from(out.buffer, out.byteOffset, out.byteLength);
+  }
+  return buildZipLocalAsync(entries, opts);
 }
 
 /** 复用 ZIP 中央目录与 CRC 规则，逐块写入已生成的文件，不把整包图片堆进内存。 */
@@ -294,6 +415,174 @@ export async function writeZipFile(
  */
 export function readZipEntries(zip: Buffer, limits?: ZipReadLimits): ZipEntry[] {
   return decodeZipEntries(zip, limits);
+}
+
+async function decodeZipEntriesLocalAsync(
+  zip: Buffer,
+  limits?: ZipReadLimits,
+  signal?: AbortSignal,
+): Promise<ZipEntry[]> {
+  signal?.throwIfAborted();
+  if (
+    limits &&
+    [limits.maxEntries, limits.maxEntryBytes, limits.maxTotalBytes].some(
+      (value) => !Number.isSafeInteger(value) || value < 1,
+    )
+  )
+    throw new Error('ZIP 读取限制无效');
+  const eocd = findEocd(zip);
+  if (eocd < 0) {
+    if (limits) throw new OperationError('ZIP 目录缺失或已截断', 'expected');
+    return [];
+  }
+
+  const count = zip.readUInt16LE(eocd + 10);
+  let offset = zip.readUInt32LE(eocd + 16);
+  const centralStart = offset;
+  const centralEnd = centralStart + zip.readUInt32LE(eocd + 12);
+  if (limits) {
+    if (count > limits.maxEntries) throw new Error('ZIP 条目数超限');
+    if (
+      zip.readUInt16LE(eocd + 4) !== 0 ||
+      zip.readUInt16LE(eocd + 6) !== 0 ||
+      zip.readUInt16LE(eocd + 8) !== count ||
+      eocd + EOCD_MIN_SIZE + zip.readUInt16LE(eocd + 20) !== zip.length ||
+      centralEnd !== eocd
+    )
+      throw new Error('ZIP 目录结构不受支持或已损坏');
+  }
+  const entries: ZipEntry[] = [];
+  const names = new Set<string>();
+  let total = 0;
+
+  for (let i = 0; i < count; i += 1) {
+    signal?.throwIfAborted();
+    if (offset + 46 > zip.length || zip.readUInt32LE(offset) !== SIG_CENTRAL) {
+      if (limits) throw new Error('ZIP 中央目录已损坏');
+      break;
+    }
+
+    const flags = zip.readUInt16LE(offset + 8);
+    const method = zip.readUInt16LE(offset + 10);
+    const crc = zip.readUInt32LE(offset + 16);
+    const compressedSize = zip.readUInt32LE(offset + 20);
+    const uncompressedSize = zip.readUInt32LE(offset + 24);
+    const nameLen = zip.readUInt16LE(offset + 28);
+    const extraLen = zip.readUInt16LE(offset + 30);
+    const commentLen = zip.readUInt16LE(offset + 32);
+    const localOffset = zip.readUInt32LE(offset + 42);
+    if (limits) {
+      if (offset + 46 + nameLen + extraLen + commentLen > centralEnd)
+        throw new Error('ZIP 中央目录已截断');
+      if (flags & 0x41) throw new Error('不支持加密 ZIP');
+      if (
+        zip.readUInt16LE(offset + 34) !== 0 ||
+        (method === METHOD_STORE && compressedSize !== uncompressedSize)
+      )
+        throw new Error('ZIP 条目结构不受支持或已损坏');
+      if (((zip.readUInt32LE(offset + 38) >>> 16) & 0xf000) === 0xa000)
+        throw new Error('不支持 ZIP 链接条目');
+      if (
+        uncompressedSize > limits.maxEntryBytes ||
+        total + uncompressedSize > limits.maxTotalBytes
+      )
+        throw new Error('ZIP 解压体积超限');
+    }
+    const name = zip.toString('utf-8', offset + 46, offset + 46 + nameLen);
+    offset += 46 + nameLen + extraLen + commentLen;
+
+    if (limits) {
+      const checked = zipEntryName(name.endsWith('/') ? name.slice(0, -1) : name);
+      if (names.has(checked)) throw new Error('ZIP 条目路径重复');
+      names.add(checked);
+    }
+    if (name.endsWith('/')) continue;
+    const normalizedName = name.replace(/\\/g, '/');
+    if (localOffset + 30 > zip.length) {
+      if (limits) throw new Error('ZIP 本地头已截断');
+      continue;
+    }
+
+    const localNameLen = zip.readUInt16LE(localOffset + 26);
+    const localExtraLen = zip.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    const dataEnd = dataStart + compressedSize;
+    if (
+      limits &&
+      (zip.readUInt32LE(localOffset) !== SIG_LOCAL ||
+        zip.readUInt16LE(localOffset + 8) !== method ||
+        zip.readUInt16LE(localOffset + 6) !== flags ||
+        dataEnd > centralStart ||
+        zip.toString('utf-8', localOffset + 30, localOffset + 30 + localNameLen) !== name)
+    )
+      throw new Error('ZIP 本地头与中央目录不一致');
+    if (dataEnd > zip.length) continue;
+
+    const raw = zip.subarray(dataStart, dataEnd);
+    let data: Buffer;
+    if (method === METHOD_STORE) {
+      data = Buffer.from(raw);
+    } else if (method === METHOD_DEFLATE) {
+      try {
+        data = await inflateRawAsync(
+          raw,
+          limits
+            ? {
+                maxOutputLength: Math.max(
+                  1,
+                  Math.min(limits.maxEntryBytes, limits.maxTotalBytes - total),
+                ),
+              }
+            : undefined,
+        );
+      } catch {
+        if (limits) throw new Error('ZIP 条目无法在体积限制内解压');
+        continue;
+      }
+      signal?.throwIfAborted();
+    } else {
+      if (limits) throw new Error('ZIP 压缩方法不受支持');
+      continue;
+    }
+    if (data.length !== uncompressedSize) {
+      if (limits) throw new Error('ZIP 条目体积不匹配');
+      continue;
+    }
+    if (limits && crc32(data) !== crc) throw new Error('ZIP 条目校验失败');
+    total += data.length;
+
+    entries.push({ name: normalizedName, data });
+  }
+
+  if (limits && offset !== centralEnd) throw new Error('ZIP 中央目录条目数不匹配');
+
+  return entries;
+}
+
+/**
+ * 异步解压 ZIP 条目：优先卸载到按需主计算线程，未构建 worker 时回退 libuv 异步 inflate。
+ */
+export async function readZipEntriesAsync(
+  zip: Buffer,
+  limits?: ZipReadLimits,
+  opts: { signal?: AbortSignal } = {},
+): Promise<ZipEntry[]> {
+  opts.signal?.throwIfAborted();
+  const client = getComputeWorkerClient();
+  if (client.isAvailable()) {
+    const copy = new Uint8Array(zip.byteLength);
+    copy.set(zip);
+    const wire = await client.call<Array<{ name: string; data: Uint8Array }>>(
+      'zip:readEntries',
+      { zip: copy, limits },
+      { signal: opts.signal, transferList: [copy.buffer] },
+    );
+    return wire.map((entry) => ({
+      name: entry.name,
+      data: Buffer.from(entry.data.buffer, entry.data.byteOffset, entry.data.byteLength),
+    }));
+  }
+  return decodeZipEntriesLocalAsync(zip, limits, opts.signal);
 }
 
 function decodeZipEntries(

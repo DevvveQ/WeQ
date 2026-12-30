@@ -7,12 +7,16 @@ import { deflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
   buildZip as makeZip,
+  buildZipAsync,
+  crc32,
   extractAllFromZip,
   extractFirstTtf,
   extractFromZip,
   isRenderableSfnt,
   readZipEntries,
+  readZipEntriesAsync,
 } from '../src/common/zip';
+import { OperationError } from '../src/common/operation_error';
 
 // ---- 手工 zip 构造（store + deflate，含中央目录） ----
 
@@ -314,5 +318,56 @@ describe('导入用的有界 ZIP 校验', () => {
     const link = makeZip([{ name: 'a', data: Buffer.from('a') }]);
     link.writeUInt32LE(0xa0000000, central(link) + 38);
     expect(() => readZipEntries(link, limits)).toThrow('链接');
+  });
+});
+
+describe('native crc32 与异步 ZIP API', () => {
+  it('crc32 符合 IEEE RFC 1952 标准测试向量、支持增量续算与 0xFFFFFFFF / 有符号 int32 边界', () => {
+    expect(crc32(Buffer.alloc(0))).toBe(0);
+    expect(crc32(Buffer.from('123456789', 'ascii'))).toBe(0xcbf43926);
+    const part1 = Buffer.from('12345', 'ascii');
+    const part2 = Buffer.from('6789', 'ascii');
+    expect(crc32(part2, crc32(part1))).toBe(0xcbf43926);
+    // 高位（> 0x7fffffff）续算与有符号 -1 / 0xffffffff 边界不抛 ERR_OUT_OF_RANGE
+    const highBitFirst = crc32(Buffer.from('123456789', 'ascii'));
+    expect(highBitFirst).toBeGreaterThan(0x7fffffff);
+    const tail = Buffer.from('abcdef', 'ascii');
+    expect(crc32(tail, highBitFirst)).toBe(crc32(Buffer.from('123456789abcdef', 'ascii')));
+    expect(crc32(tail, -1)).toBe(crc32(tail, 0xffffffff));
+    expect(crc32(Buffer.alloc(0), 0xffffffff)).toBe(0xffffffff);
+    expect(crc32(Buffer.alloc(0), -1)).toBe(0xffffffff);
+  });
+
+  it('buildZipAsync 与 readZipEntriesAsync 往返一致并遵守限制与取消信号', async () => {
+    const repeated = Buffer.from('异步ZIP载荷'.repeat(300));
+    const zip = await buildZipAsync([
+      { name: '中文/data.txt', data: repeated },
+      { name: 'small.bin', data: Buffer.from([1, 2, 3, 4]) },
+    ]);
+    const entries = await readZipEntriesAsync(zip, {
+      maxEntries: 4,
+      maxEntryBytes: 64 * 1024,
+      maxTotalBytes: 128 * 1024,
+    });
+    expect(entries.map((e) => e.name)).toEqual(['中文/data.txt', 'small.bin']);
+    expect(entries[0]?.data.equals(repeated)).toBe(true);
+    expect(entries[1]?.data).toEqual(Buffer.from([1, 2, 3, 4]));
+
+    await expect(
+      readZipEntriesAsync(Buffer.from('not a zip'), {
+        maxEntries: 2,
+        maxEntryBytes: 1024,
+        maxTotalBytes: 2048,
+      }),
+    ).rejects.toBeInstanceOf(OperationError);
+
+    const abort = new AbortController();
+    abort.abort(new Error('用户取消'));
+    await expect(
+      buildZipAsync([{ name: 'a.txt', data: Buffer.from('x') }], { signal: abort.signal }),
+    ).rejects.toThrow('用户取消');
+    await expect(readZipEntriesAsync(zip, undefined, { signal: abort.signal })).rejects.toThrow(
+      '用户取消',
+    );
   });
 });
