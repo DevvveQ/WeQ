@@ -260,19 +260,20 @@ export function CallWindowContent({
   });
 
   /**
-   * 布局切换时换窗口尺寸。
+   * 布局切换时换窗口尺寸与标题。
    *
-   * 语音 400×620（竖屏），视频 720×480（横屏 3:2，容得下 16:9 画面 + 底部控件）。
+   * 语音 400×620（竖屏），视频 720×540（与 tool_window 的 minHeight=540 对齐）。
    * 只在「有没有视频」这件事真的变化时跑，避免每次状态推送都 resize。
    */
   const sizedForVideo = useRef(false);
   useEffect(() => {
     const popup = tool.popup;
     if (!popup || popup.closed) return;
+    popup.document.title = videoLayout ? 'WeQ - 视频通话' : 'WeQ - 语音通话';
     if (sizedForVideo.current === videoLayout) return;
     sizedForVideo.current = videoLayout;
     try {
-      popup.resizeTo(videoLayout ? 720 : 400, videoLayout ? 480 : 620);
+      popup.resizeTo(videoLayout ? 720 : 400, videoLayout ? 540 : 620);
     } catch {
       // 某些窗口管理器会拒绝 resizeTo，退化成让 CSS 自己适配即可。
     }
@@ -496,6 +497,7 @@ export function CallWindowContent({
           ) : null}
 
           <CallControls
+            layout={videoLayout ? 'bar' : 'arc'}
             muted={muted}
             speakerOff={speakerOff}
             cameraOn={info.videoSending}

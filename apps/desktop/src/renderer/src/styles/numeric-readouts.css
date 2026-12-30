@@ -118,7 +118,7 @@
   .weq-ra-mlabel,
   .weq-ra-tr,
   .weq-call-status,
-  .weq-call-details dd,
+  .weq-call-drawer-meta dd,
   .composer-send[data-muted] strong,
   .composer-send-expanded[data-muted] strong,
   .weq-contact-number .weq-number,

@@ -15,7 +15,7 @@
 import { NumericText } from '../NumericText';
 import { useId, useState } from 'react';
 import { AnimatedDisclosure } from '../AnimatedDisclosure';
-import { ChevronDown, Settings2 } from 'lucide-react';
+import { ChevronRight, Settings2 } from 'lucide-react';
 
 export interface CallSettingsDrawerProps {
   roomId: string | null;
@@ -54,8 +54,8 @@ export function CallSettingsDrawer({
         aria-expanded={open}
         aria-controls={bodyId}
       >
-        <ChevronDown size={14} className="weq-call-drawer-chevron" aria-hidden />
-        <span>通话信息</span>
+        <ChevronRight size={14} className="weq-call-drawer-chevron" aria-hidden />
+        <span>通话信息与设置</span>
       </button>
 
       <AnimatedDisclosure id={bodyId} open={open}>

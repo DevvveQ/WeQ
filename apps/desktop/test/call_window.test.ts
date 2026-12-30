@@ -711,3 +711,24 @@ it('未接通时共享按钮不可点', async () => {
     for (const popup of popups) popup.close();
   }
 });
+
+it('语音态操作栏使用半圆弧布局，切入视频态后收平为横栏并更新窗口标题', async () => {
+  const { app, popups } = await mountWithState({});
+  try {
+    const doc = popups.at(-1)!.document;
+    expect(doc.title).toBe('WeQ - 语音通话');
+    expect(doc.querySelector('.weq-call-actions')?.getAttribute('data-layout')).toBe('arc');
+    expect(doc.querySelectorAll('.weq-call-arc-slot')).toHaveLength(5);
+    expect(doc.querySelector('.weq-call-arc-center .is-hangup')).not.toBeNull();
+
+    await act(async () => {
+      mocks.state?.onData({ ...initial, state: 'connected', videoReceiving: true });
+    });
+    expect(doc.title).toBe('WeQ - 视频通话');
+    expect(doc.querySelector('.weq-call-actions')?.getAttribute('data-layout')).toBe('bar');
+    expect(doc.querySelectorAll('.weq-call-arc-slot')).toHaveLength(0);
+  } finally {
+    await app.dispose();
+    for (const popup of popups) popup.close();
+  }
+});

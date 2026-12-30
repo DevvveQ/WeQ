@@ -219,7 +219,7 @@
 }
 
 .weq-call-drawer.is-open .weq-call-drawer-chevron {
-  transform: rotate(180deg);
+  transform: rotate(90deg);
 }
 
 .weq-call-drawer-body {
@@ -239,11 +239,9 @@
   gap: 6px;
 }
 
-.weq-call-drawer-label {
-  display: block;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--weq-fg-primary);
+.weq-call-drawer-group + .weq-call-drawer-group {
+  padding-top: 10px;
+  border-top: 1px solid var(--weq-border-subtle);
 }
 
 .weq-call-drawer-hint {
@@ -253,172 +251,11 @@
   color: var(--weq-fg-muted);
 }
 
-/* 三段式选择器（仅本端 / 仅对方 / 双方） */
-.weq-call-seg {
-  display: flex;
-  padding: 2px;
-  border-radius: 9px;
-  border: 1px solid var(--weq-border-subtle);
-  background: color-mix(in srgb, var(--weq-accent-effective) 7%, transparent);
-}
-
-.weq-call-seg-item {
-  flex: 1 1 0;
-  min-width: 0;
-  padding: 5px 4px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  font-size: 12px;
-  color: var(--weq-fg-secondary);
-  cursor: pointer;
-  transition:
-    background 150ms ease,
-    color 150ms ease;
-}
-
-.weq-call-seg-item:hover:not(:disabled):not(.is-on) {
-  background: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
-}
-
-.weq-call-seg-item.is-on {
-  background: var(--weq-accent-effective);
-  color: var(--weq-bg-surface);
-  font-weight: 600;
-}
-
-.weq-call-seg-item:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-.weq-call-seg-item:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 1px;
-}
-
-/* 开关行 */
-.weq-call-drawer-switch {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  cursor: pointer;
-}
-
-.weq-call-drawer-switch > span {
-  min-width: 0;
-}
-
-/* 原生 checkbox 改造成拨动开关 */
-.weq-call-switch {
-  appearance: none;
-  flex-shrink: 0;
-  width: 38px;
-  height: 22px;
-  margin: 0;
-  border-radius: 999px;
-  border: 1px solid var(--weq-border-subtle);
-  background: color-mix(in srgb, var(--weq-fg-primary) 12%, transparent);
-  cursor: pointer;
-  position: relative;
-  transition:
-    background 180ms ease,
-    border-color 180ms ease;
-}
-
-.weq-call-switch::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 999px;
-  background: var(--weq-bg-surface);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
-  transition: transform 180ms ease;
-}
-
-.weq-call-switch:checked {
-  background: var(--weq-accent-effective);
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 60%, transparent);
-}
-
-.weq-call-switch:checked::after {
-  transform: translateX(16px);
-}
-
-.weq-call-switch:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.weq-call-switch:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-
-/* 保存位置 */
-.weq-call-drawer-path {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 10px;
-  border-radius: 9px;
-  border: 1px solid var(--weq-border-subtle);
-  background: color-mix(in srgb, var(--weq-bg-surface) 70%, transparent);
-}
-
-.weq-call-drawer-path > span {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: 11px;
-  color: var(--weq-fg-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  direction: rtl;
-  text-align: left;
-}
-
-.weq-call-drawer-pick {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  margin-inline-end: calc(var(--weq-icon-btn-optical-inset, 4px) * -1);
-  flex-shrink: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--weq-fg-secondary);
-  cursor: pointer;
-  transition:
-    background 140ms ease,
-    color 140ms ease;
-}
-
-.weq-call-drawer-pick:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--weq-fg-primary) 10%, transparent);
-  color: var(--weq-fg-primary);
-}
-
-.weq-call-drawer-pick:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-/* 只读的通话信息 */
-.weq-call-drawer-group.is-meta {
-  padding-top: 10px;
-  border-top: 1px solid var(--weq-border-subtle);
-}
-
+/* 只读的通话信息（语音 2 项 / 视频 4 项，固定两列排布不留空列） */
 .weq-call-drawer-meta {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px 12px;
   margin: 0;
 }
 
@@ -466,31 +303,6 @@ html[data-theme='dark'] .weq-call-drawer-body {
   border-color: color-mix(in srgb, #fff 10%, transparent);
 }
 
-html[data-theme='dark'] .weq-call-switch {
-  background: color-mix(in srgb, #fff 16%, transparent);
-  border-color: color-mix(in srgb, #fff 14%, transparent);
-}
-
-html[data-theme='dark'] .weq-call-switch::after {
-  background: #f2f4f8;
-}
-
-html[data-theme='dark'] .weq-call-drawer-path {
-  background: color-mix(in srgb, #000 22%, transparent);
-  border-color: color-mix(in srgb, #fff 10%, transparent);
-}
-
-html[data-theme='dark'] .weq-call-seg {
-  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
-  border-color: color-mix(in srgb, #fff 10%, transparent);
-}
-
-html[data-theme='dark'] .weq-call-seg-item.is-on {
-  /* 深色下强调色块上用深字太脏，改成亮字压在深色强调底上。 */
-  background: color-mix(in srgb, var(--weq-accent-solid) 78%, #000);
-  color: var(--weq-accent-solid-foreground, #ffffff);
-}
-
 /* ── 减少动态效果 ── */
 @media (prefers-reduced-motion: reduce) {
   .weq-call-recording-dot {
@@ -499,9 +311,7 @@ html[data-theme='dark'] .weq-call-seg-item.is-on {
   .weq-call-recording-card {
     animation: none;
   }
-  .weq-call-drawer-chevron,
-  .weq-call-switch,
-  .weq-call-switch::after {
+  .weq-call-drawer-chevron {
     transition: none;
   }
 }
