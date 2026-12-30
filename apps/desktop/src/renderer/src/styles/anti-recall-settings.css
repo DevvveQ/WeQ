@@ -116,9 +116,3 @@ html[data-theme='dark'] .weq-ar-tool {
 .weq-ar-trigger-warning > button {
   margin-inline-start: auto;
 }
-
-@media (max-width: 720px) {
-  .weq-mobile-header .weq-ar-trigger-indicator span {
-    display: none;
-  }
-}

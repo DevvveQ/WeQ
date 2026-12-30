@@ -74,6 +74,131 @@ html[data-weq-mobile-client='true'][data-weq-layout='wide']
   min-width: 44px;
 }
 
+/* 移动端横屏多栏的状态组与搜索键同样保持 44px 触控盒，视觉芯片内缩以免撑满标题栏。 */
+html[data-weq-mobile-client='true'][data-weq-layout='wide']
+  .app-title-bar-status-group
+  :is(.weq-data-saver-indicator, .weq-title-status-indicator, .weq-restricted-indicator) {
+  position: relative;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  touch-action: manipulation;
+}
+
+html[data-weq-mobile-client='true'][data-weq-layout='wide']
+  .app-title-bar-status-group
+  :is(.weq-data-saver-indicator, .weq-restricted-indicator.is-entering) {
+  border-radius: 6px;
+}
+
+html[data-weq-mobile-client='true'][data-weq-layout='wide']
+  .app-title-bar-status-group
+  .weq-data-saver-indicator {
+  width: 44px;
+}
+
+html[data-weq-mobile-client='true'][data-weq-layout='wide']
+  .app-title-bar-status-group
+  :is(.weq-data-saver-indicator, .weq-restricted-indicator.is-entering):is(:hover, :active) {
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+}
+
+html[data-weq-mobile-client='true'][data-weq-layout='wide'][data-theme='dark']
+  .app-title-bar-status-group
+  :is(.weq-data-saver-indicator, .weq-restricted-indicator.is-entering):is(:hover, :active) {
+  background: color-mix(in srgb, var(--weq-accent-effective) 20%, transparent);
+}
+
+html[data-weq-mobile-client='true'][data-weq-layout='wide']
+  .app-title-bar-status-group
+  :is(
+    .weq-data-saver-indicator,
+    .weq-title-status-indicator,
+    .weq-restricted-indicator
+  ):focus-visible {
+  outline-offset: -3px;
+}
+
+html[data-weq-mobile-client='true'][data-weq-layout='wide']
+  .app-title-bar-status-group
+  .weq-data-saver-indicator
+  > svg {
+  width: 18px;
+  height: 18px;
+}
+
+html[data-weq-mobile-client='true'][data-weq-layout='wide']
+  .app-title-bar-status-group
+  :is(.weq-title-status-indicator, .weq-restricted-indicator:not(.is-entering))::before {
+  content: '';
+  position: absolute;
+  inset: 7px 0;
+  border: 1px solid transparent;
+  border-radius: var(--weq-radius-pill, 999px);
+  pointer-events: none;
+}
+
+html[data-weq-mobile-client='true'][data-weq-layout='wide']
+  .app-title-bar-status-group
+  :is(.weq-title-status-indicator, .weq-restricted-indicator:not(.is-entering))
+  > :is(svg, span) {
+  position: relative;
+  z-index: 1;
+}
+
+html[data-weq-mobile-client='true'][data-weq-layout='wide']
+  .app-title-bar-status-group
+  .weq-title-status-indicator[data-tone='warning']:hover,
+html[data-weq-mobile-client='true'][data-weq-layout='wide']
+  .app-title-bar-status-group
+  .weq-restricted-indicator:not(.is-entering):hover {
+  background: transparent;
+}
+
+html[data-weq-mobile-client='true'][data-weq-layout='wide']
+  .app-title-bar-status-group
+  .weq-title-status-indicator[data-tone='warning']::before {
+  background: color-mix(in srgb, var(--weq-warn-fg) 10%, transparent);
+  border-color: var(--weq-warn-border);
+}
+
+html[data-weq-mobile-client='true'][data-weq-layout='wide']
+  .app-title-bar-status-group
+  .weq-title-status-indicator[data-tone='warning']:is(:hover, :active)::before {
+  background: color-mix(in srgb, var(--weq-warn-fg) 18%, transparent);
+}
+
+html[data-weq-mobile-client='true'][data-weq-layout='wide']
+  .app-title-bar-status-group
+  .weq-restricted-indicator:not(.is-entering)::before {
+  background: color-mix(in srgb, var(--destructive) 10%, transparent);
+  border-color: color-mix(in srgb, var(--destructive) 36%, transparent);
+}
+
+html[data-weq-mobile-client='true'][data-weq-layout='wide']
+  .app-title-bar-status-group
+  .weq-restricted-indicator:not(.is-entering):is(:hover, :active)::before {
+  background: color-mix(in srgb, var(--destructive) 18%, transparent);
+}
+
+@media (max-width: 760px) {
+  html[data-weq-mobile-client='true'][data-weq-layout='wide']
+    .app-title-bar-status-group
+    :is(.weq-title-status-indicator, .weq-restricted-indicator) {
+    width: 44px;
+    padding: 0;
+    gap: 0;
+  }
+
+  html[data-weq-mobile-client='true'][data-weq-layout='wide']
+    .app-title-bar-status-group
+    :is(.weq-title-status-indicator, .weq-restricted-indicator:not(.is-entering))::before {
+    inset: 6px;
+  }
+}
+
 html[data-weq-input='touch'] .app-shell .composer-tools button {
   flex-shrink: 0;
 }
