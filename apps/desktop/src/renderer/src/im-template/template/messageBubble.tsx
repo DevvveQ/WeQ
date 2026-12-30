@@ -79,6 +79,8 @@ import '../../styles/unsent-message.css';
 import {
   COLLAPSE_LONG_MESSAGE_HEIGHT_PX,
   COLLAPSE_LONG_MESSAGE_THRESHOLD_PX,
+  mayExceedLongMessageThreshold,
+  observeLongMessageElement,
 } from './messageBubble.shared';
 
 const swipeReplySlop = 10;
@@ -405,45 +407,8 @@ function MessageBubbleBody({
   const effectiveSurface: MessageDisplaySurface =
     surface ?? (alwaysShowTime || alwaysShowDate ? 'independent' : 'timeline');
   const collapseLongMessages = usePreferenceValue('collapseLongMessages');
-  const collapseEligible =
-    collapseLongMessages &&
-    variant !== 'plain' &&
-    (effectiveSurface === 'timeline' || effectiveSurface === 'forward');
   const [longMessageOverflow, setLongMessageOverflow] = useState(false);
   const [longMessageExpanded, setLongMessageExpanded] = useState(false);
-  useLayoutEffect(() => {
-    setLongMessageExpanded(false);
-  }, [message.id, collapseEligible]);
-  useLayoutEffect(() => {
-    if (!collapseEligible) {
-      setLongMessageOverflow(false);
-      return;
-    }
-    const el = collapsibleContentRef.current;
-    if (!el) return;
-    let observedChild: Element | null = null;
-    let ro: ResizeObserver | null = null;
-    const syncChildObserver = () => {
-      if (!ro) return;
-      const nextChild = el.firstElementChild;
-      if (nextChild === observedChild) return;
-      if (observedChild) ro.unobserve(observedChild);
-      observedChild = nextChild;
-      if (observedChild) ro.observe(observedChild);
-    };
-    const measure = () => {
-      syncChildObserver();
-      const next = el.scrollHeight > COLLAPSE_LONG_MESSAGE_THRESHOLD_PX;
-      setLongMessageOverflow((prev) => (prev === next ? prev : next));
-    };
-    if (typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(measure);
-      ro.observe(el);
-    }
-    measure();
-    return () => ro?.disconnect();
-  }, [collapseEligible, message.id, message.body, message.qqElements]);
-  const isLongMessageCollapsed = collapseEligible && longMessageOverflow && !longMessageExpanded;
   const [pendingActionId, setPendingActionId] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [removingSupplement, setRemovingSupplement] = useState(false);
@@ -470,6 +435,37 @@ function MessageBubbleBody({
     pending: outgoingMetadata,
     fallbackPendant: pendantUrl,
   });
+  const renderContext = { message, conversation, sender, mine, fontSize: dress.fontSize };
+  const renderer = (renderers ?? defaultMessageRenderers).find((item) => item.match(renderContext));
+  const isCustomRenderer = Boolean(
+    renderer && renderer.id !== 'plain-text' && renderer.id !== 'qq-elements',
+  );
+  const collapseEligible =
+    collapseLongMessages &&
+    variant !== 'plain' &&
+    (effectiveSurface === 'timeline' || effectiveSurface === 'forward') &&
+    (isCustomRenderer || Boolean(dress.fontSize) || mayExceedLongMessageThreshold(message));
+  useLayoutEffect(() => {
+    setLongMessageExpanded(false);
+  }, [message.id, collapseEligible]);
+  useLayoutEffect(() => {
+    if (!collapseEligible) {
+      setLongMessageOverflow(false);
+      return;
+    }
+    const el = collapsibleContentRef.current;
+    if (!el) return;
+    let handle: ReturnType<typeof observeLongMessageElement> | null = null;
+    const measure = () => {
+      handle?.syncChild();
+      const next = el.scrollHeight > COLLAPSE_LONG_MESSAGE_THRESHOLD_PX;
+      setLongMessageOverflow((prev) => (prev === next ? prev : next));
+    };
+    handle = observeLongMessageElement(el, measure);
+    measure();
+    return () => handle?.disconnect();
+  }, [collapseEligible, message.id, message.body, message.qqElements]);
+  const isLongMessageCollapsed = collapseEligible && longMessageOverflow && !longMessageExpanded;
   // Deleted origin — prefer the explicit kind; fall back to the legacy boolean
   // (which always meant a WeQ delete). `qq` = QQ-native recall, not restorable.
   const resolvedKind: 'weq' | 'qq' | null = deletedKind ?? (deleted ? 'weq' : null);
@@ -929,8 +925,6 @@ function MessageBubbleBody({
         ) : null}
       </>
     ) : null;
-  const renderContext = { message, conversation, sender, mine, fontSize: dress.fontSize };
-  const renderer = (renderers ?? defaultMessageRenderers).find((item) => item.match(renderContext));
   const content =
     renderer?.render(renderContext) ?? renderDefaultMessageContent(message, dress.fontSize);
   const metaPlacement =

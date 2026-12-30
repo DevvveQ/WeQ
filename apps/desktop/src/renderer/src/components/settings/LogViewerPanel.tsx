@@ -595,7 +595,7 @@ export function LogViewerPanel(): ReactElement {
     getScrollElement: () => scrollRef.current,
     getItemKey: (index) => visibleLines[index]!.id,
     estimateSize: () => 22,
-    overscan: 16,
+    overscan: 48,
     initialRect: { width: 0, height: 600 },
     observeElementRect: (instance, update) =>
       observeElementRect(instance, (rect) => {

@@ -4,6 +4,9 @@ import {
   isForwardSupplementSenderProtected,
 } from '../../lib/forwardSupplementUi';
 import { calendarParts, timeDate } from '@weq/time';
+import { messageMediaSize } from '../../lib/chatMediaSize';
+import { deletionIdentity } from '../../lib/messageDeletion';
+import type { TimelineDisplayRow } from './grayTipFold';
 import type { Message, UnreadDock } from './types';
 import { grayTipOf, isAntiRecallInterceptTip } from './messageRow.shared';
 import { shouldShowMessageTime } from './messageTime.shared';
@@ -441,4 +444,270 @@ export function selectedMessageLayout(
         shouldShowMessageTime(previous.createdAt, message.createdAt),
     };
   });
+}
+
+export type ScrollPreviewRow =
+  | {
+      kind: 'system';
+      index: number;
+      key: string | number | bigint;
+      top: number;
+      maxHeight: number;
+      text: string;
+    }
+  | {
+      kind: 'bubble';
+      index: number;
+      key: string | number | bigint;
+      top: number;
+      maxHeight: number;
+      self: boolean;
+      grouped: boolean;
+      muted: boolean;
+      text: string;
+      media?: {
+        width: number;
+        height: number;
+        label: string;
+      };
+    };
+
+export type ScrollPreviewPlan = {
+  startIndex: number;
+  endIndex: number;
+  top: number;
+  height: number;
+  rows: ScrollPreviewRow[];
+};
+
+const SCROLL_PREVIEW_AHEAD_VIEWPORTS = 6;
+const SCROLL_PREVIEW_BEHIND_VIEWPORTS = 2;
+const SCROLL_PREVIEW_SYMMETRIC_VIEWPORTS = 4;
+const SCROLL_PREVIEW_AHEAD_ROWS = 256;
+const SCROLL_PREVIEW_BEHIND_ROWS = 64;
+const SCROLL_PREVIEW_SYMMETRIC_ROWS = 128;
+const IDLE_PREVIEW_VIEWPORTS = 2;
+const IDLE_PREVIEW_ROWS_PER_SIDE = 32;
+
+const GENERIC_MEDIA_BODY = /^\[(?:图片|视频|动画表情|表情|文件|卡片消息|聊天记录|语音)\]$/;
+
+function resolvePreviewMedia(
+  message: Message,
+  availHeight: number,
+  hasText: boolean,
+): { width: number; height: number; label: string } | undefined {
+  const elements = message.qqElements;
+  if (!elements?.length) return undefined;
+  const maxMediaHeight = Math.max(40, Math.min(260, availHeight - (hasText ? 30 : 4)));
+  for (const { type, data } of elements) {
+    if (type === 'pic' || type === 'video' || type === 'mface') {
+      const size = messageMediaSize(type, data ?? {});
+      const scale = Math.min(
+        1,
+        260 / Math.max(1, size.width),
+        maxMediaHeight / Math.max(1, size.height),
+      );
+      return {
+        width: Math.max(56, Math.round(size.width * scale)),
+        height: Math.max(40, Math.round(size.height * scale)),
+        label: type === 'video' ? '视频' : type === 'mface' ? '表情' : '图片',
+      };
+    }
+    if (type === 'ark' || type === 'multiMsg' || type === 'file') {
+      return {
+        width: 220,
+        height: Math.max(48, Math.min(96, maxMediaHeight)),
+        label: type === 'multiMsg' ? '聊天记录' : type === 'file' ? '文件' : '卡片消息',
+      };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 为尚未挂载的时间线行构建主题一致、几何贴近原消息的轻量滚动兜底计划。
+ *
+ * - 静止时仅在已挂载缓冲外保留紧凑待命带（最多前后各 2 屏 / 32 行），保证突然快滚或拖拽滚动条的首帧不闪白；
+ * - 滚动中扩展至前后各 6 屏（上限 256 行），覆盖超快滚轮与拖拽跳转，且始终避开已挂载的真实行。
+ */
+export function buildScrollPreviewPlan({
+  range,
+  viewportHeight,
+  isScrolling,
+  scrollDirection = null,
+  geometry,
+  mountedIndexes,
+  firstMounted,
+  margin,
+  indexForOffset,
+  messages,
+  displayRows,
+  groupPositions,
+  rowSpacing,
+  deleted,
+  ownSenderId,
+}: {
+  range: { startIndex: number; endIndex: number };
+  viewportHeight: number;
+  isScrolling: boolean;
+  scrollDirection?: 'forward' | 'backward' | null;
+  geometry: readonly { key: string | number | bigint; start: number; end: number; size: number }[];
+  mountedIndexes: ReadonlySet<number>;
+  firstMounted: { index: number; start: number };
+  margin: number;
+  indexForOffset: (offset: number) => number | undefined;
+  messages: readonly Message[];
+  displayRows?: readonly TimelineDisplayRow[];
+  groupPositions?: readonly (MessageGroupPosition | undefined)[];
+  rowSpacing: (index: number) => number;
+  deleted: ReadonlySet<string>;
+  ownSenderId: string;
+}): ScrollPreviewPlan | null {
+  if (!(viewportHeight > 0) || !geometry.length) return null;
+  const origin = geometry[firstMounted.index];
+  const rangeStartRow = geometry[range.startIndex];
+  const rangeEndRow = geometry[range.endIndex];
+  if (!origin || !rangeStartRow || !rangeEndRow) return null;
+
+  const totalCount = displayRows ? displayRows.length : messages.length;
+  if (!totalCount) return null;
+  const beforeViewports = !isScrolling
+    ? IDLE_PREVIEW_VIEWPORTS
+    : scrollDirection === 'backward'
+      ? SCROLL_PREVIEW_AHEAD_VIEWPORTS
+      : scrollDirection === 'forward'
+        ? SCROLL_PREVIEW_BEHIND_VIEWPORTS
+        : SCROLL_PREVIEW_SYMMETRIC_VIEWPORTS;
+  const afterViewports = !isScrolling
+    ? IDLE_PREVIEW_VIEWPORTS
+    : scrollDirection === 'forward'
+      ? SCROLL_PREVIEW_AHEAD_VIEWPORTS
+      : scrollDirection === 'backward'
+        ? SCROLL_PREVIEW_BEHIND_VIEWPORTS
+        : SCROLL_PREVIEW_SYMMETRIC_VIEWPORTS;
+  const beforeRows = !isScrolling
+    ? IDLE_PREVIEW_ROWS_PER_SIDE
+    : scrollDirection === 'backward'
+      ? SCROLL_PREVIEW_AHEAD_ROWS
+      : scrollDirection === 'forward'
+        ? SCROLL_PREVIEW_BEHIND_ROWS
+        : SCROLL_PREVIEW_SYMMETRIC_ROWS;
+  const afterRows = !isScrolling
+    ? IDLE_PREVIEW_ROWS_PER_SIDE
+    : scrollDirection === 'forward'
+      ? SCROLL_PREVIEW_AHEAD_ROWS
+      : scrollDirection === 'backward'
+        ? SCROLL_PREVIEW_BEHIND_ROWS
+        : SCROLL_PREVIEW_SYMMETRIC_ROWS;
+
+  const start = Math.max(
+    0,
+    Math.max(
+      range.startIndex - beforeRows,
+      indexForOffset(rangeStartRow.start - viewportHeight * beforeViewports) ?? 0,
+    ),
+  );
+  const end = Math.min(
+    totalCount - 1,
+    Math.min(
+      range.endIndex + afterRows,
+      indexForOffset(rangeEndRow.end + viewportHeight * afterViewports) ?? totalCount - 1,
+    ),
+  );
+  const firstPreview = geometry[start];
+  const lastPreview = geometry[end];
+  if (!firstPreview || !lastPreview) return null;
+
+  const rows: ScrollPreviewRow[] = [];
+  for (let index = start; index <= end; index++) {
+    if (mountedIndexes.has(index)) continue;
+    const row = geometry[index];
+    if (!row) continue;
+    const availHeight = Math.max(24, row.size - rowSpacing(index));
+    const displayRow = displayRows?.[index];
+    if (displayRow && displayRow.kind === 'fold-collapsed') {
+      rows.push({
+        kind: 'system',
+        index,
+        key: row.key,
+        top: row.start - firstPreview.start,
+        maxHeight: Math.min(36, availHeight),
+        text: displayRow.group.summary.text,
+      });
+      continue;
+    }
+    if (displayRow && displayRow.kind !== 'message') continue;
+    const messageIndex = displayRow ? displayRow.messageIndex : index;
+    const message = displayRow ? displayRow.message : messages[index];
+    if (!message) continue;
+
+    if (
+      isAntiRecallInterceptTip(message) ||
+      grayTipOf(message) ||
+      message.emptyKind === 'syncPlaceholder'
+    ) {
+      rows.push({
+        kind: 'system',
+        index,
+        key: row.key,
+        top: row.start - firstPreview.start,
+        maxHeight: Math.min(36, availHeight),
+        text: message.body.slice(0, 120).trim() || '系统提示',
+      });
+      continue;
+    }
+
+    const groupPos = groupPositions?.[messageIndex];
+    const grouped = groupPos === 'middle' || groupPos === 'last';
+    const self = message.senderId === ownSenderId;
+    const isDeleted = Boolean(message.deletedKind || deleted.has(deletionIdentity(message.id)));
+    const isRecalled = Boolean(message.recall);
+    if (isDeleted || isRecalled) {
+      rows.push({
+        kind: 'bubble',
+        index,
+        key: row.key,
+        top: row.start - firstPreview.start,
+        maxHeight: Math.min(44, availHeight),
+        self,
+        grouped,
+        muted: true,
+        text: isDeleted ? '已删除消息' : '已撤回消息',
+      });
+      continue;
+    }
+
+    const rawText = message.body.slice(0, 240).trim();
+    const hasMeaningfulText = Boolean(rawText && !GENERIC_MEDIA_BODY.test(rawText));
+    const media = resolvePreviewMedia(message, availHeight, hasMeaningfulText);
+    const hasVoice = !media && message.qqElements?.some(({ type }) => type === 'ptt');
+    const text = hasMeaningfulText
+      ? rawText
+      : media
+        ? ''
+        : hasVoice
+          ? '语音消息'
+          : rawText || '媒体消息';
+    rows.push({
+      kind: 'bubble',
+      index,
+      key: row.key,
+      top: row.start - firstPreview.start,
+      maxHeight: availHeight,
+      self,
+      grouped,
+      muted: false,
+      text,
+      media,
+    });
+  }
+  if (!rows.length) return null;
+  const shift = firstMounted.start - origin.start - margin;
+  return {
+    startIndex: start,
+    endIndex: end,
+    top: firstPreview.start + shift,
+    height: lastPreview.end - firstPreview.start,
+    rows,
+  };
 }

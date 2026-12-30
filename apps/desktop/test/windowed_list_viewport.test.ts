@@ -212,3 +212,43 @@ it('滑动只渲染新进入缓冲区的行，父层更新仍替换点击回调'
     vi.unstubAllGlobals();
   }
 });
+
+it('在缓冲区内先下滚再反向回滚时仍准确识别向上方向并把额外缓冲移至上方', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const items = Array.from({ length: 1000 }, (_, index) => String(index));
+  try {
+    act(() =>
+      root.render(
+        createElement(WindowedList<string>, {
+          items,
+          rowHeight: 50,
+          height: 400,
+          bufferScreens: 1,
+          itemKey: (id) => id,
+          renderItem: (id) => createElement('button', null, id),
+        }),
+      ),
+    );
+    const list = host.querySelector<HTMLDivElement>('[data-weq-windowed-list]')!;
+    Object.defineProperty(list, 'clientHeight', { value: 400 });
+    const scrollTo = (top: number) => {
+      act(() => {
+        list.scrollTop = top;
+        list.dispatchEvent(new Event('scroll', { bubbles: true }));
+      });
+    };
+    // 先跳到第 100 行（start=92, end=124, top state=5000）
+    scrollTo(5000);
+    // 向下微滚到 104 行（仍在缓冲内，未触发 commit，top state 仍为 5000）
+    scrollTo(5200);
+    // 此时反向回滚到第 97 行（first=97 < 92+6=98），真实方向为向上而非向下
+    scrollTo(4850);
+    const expected = visibleListRange(items.length, 50, 400, 4850, 1, true);
+    expect(host.querySelector('button')?.textContent).toBe(String(expected.start));
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

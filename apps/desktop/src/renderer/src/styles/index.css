@@ -15099,7 +15099,7 @@ html[data-theme='dark'] .essence-unknown {
   gap: 10px;
   width: 100%;
   content-visibility: auto;
-  contain-intrinsic-size: auto 72px;
+  contain-intrinsic-block-size: auto 72px;
   text-align: left;
   padding: 10px 12px;
   border: 0;

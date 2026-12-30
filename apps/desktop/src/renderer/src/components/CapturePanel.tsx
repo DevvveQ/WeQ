@@ -1280,7 +1280,7 @@ export function CapturePanel({
     getScrollElement: () => scrollRef.current,
     getItemKey: (index) => visible[index]!.key,
     estimateSize: () => 25,
-    overscan: 16,
+    overscan: 48,
     initialRect: { width: 0, height: 600 },
     observeElementRect: (instance, update) =>
       observeElementRect(instance, (rect) => {

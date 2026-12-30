@@ -76,6 +76,7 @@ function mountBubble(
     variant?: 'timeline' | 'compact' | 'plain';
     surface?: MessageDisplaySurface;
     scrollHeight?: () => number;
+    rendererId?: string;
   } = {},
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -111,7 +112,7 @@ function mountBubble(
         onContextMenu: vi.fn(),
         renderers: [
           {
-            id: 'test-content',
+            id: options.rendererId ?? 'qq-elements',
             match: () => true,
             render: ({ message: msg }) =>
               h('div', { className: 'message-content' }, msg.body || '[媒体内容]'),
@@ -288,6 +289,112 @@ describe('超长消息按渲染高度自动折叠', () => {
       expect(plainView.host.querySelector('.weq-collapsible-wrap')).toBeNull();
     } finally {
       plainView.restoreHeight();
+    }
+  });
+
+  it('短纯文本跳过折叠测量与 ResizeObserver；多条图文消息复用同一个共享 ResizeObserver', () => {
+    setCollapsePreference(true);
+    const records: ObserverRecord[] = [];
+    stubResizeObserver(records);
+    const readScrollHeight = vi.fn(() => 36);
+    const { user } = createTemplateDemoData();
+    const shortText: Message = {
+      id: 'short-plain-4',
+      conversationId: 'c1',
+      senderId: user.id,
+      sender: user,
+      body: '好的，马上到',
+      qqElements: [{ type: 'text', data: { content: '好的，马上到' } }] as Message['qqElements'],
+      createdAt: '2026-12-26T00:00:00Z',
+    };
+
+    const shortView = mountBubble(shortText, { scrollHeight: readScrollHeight });
+    try {
+      expect(shortView.host.querySelector('.weq-collapsible-wrap')).toBeNull();
+      expect(readScrollHeight).not.toHaveBeenCalled();
+      expect(records).toHaveLength(0);
+    } finally {
+      shortView.restoreHeight();
+    }
+
+    const longText: Message = {
+      id: 'long-plain-5',
+      conversationId: 'c1',
+      senderId: user.id,
+      sender: user,
+      body: '这是一段很长的纯文本内容。'.repeat(20),
+      createdAt: '2026-12-26T00:00:01Z',
+    };
+    const imgMsg: Message = {
+      id: 'img-shared-6',
+      conversationId: 'c1',
+      senderId: user.id,
+      sender: user,
+      body: '',
+      qqElements: [{ type: 'pic', data: { fileName: 'b.png' } }] as Message['qqElements'],
+      createdAt: '2026-12-26T00:00:02Z',
+    };
+
+    const tallHeight = COLLAPSE_LONG_MESSAGE_THRESHOLD_PX + 100;
+    const viewA = mountBubble(longText, { scrollHeight: () => tallHeight });
+    const viewB = mountBubble(imgMsg, { scrollHeight: () => tallHeight });
+    try {
+      expect(viewA.host.querySelector('.weq-collapsible-body.is-collapsed')).toBeTruthy();
+      expect(viewB.host.querySelector('.weq-collapsible-body.is-collapsed')).toBeTruthy();
+      // 同窗口两条需测高的消息共享同一个 ResizeObserver 实例，各自监听容器与首子节点（共 4 个目标）。
+      expect(records).toHaveLength(1);
+      expect(records[0]?.targets.size).toBe(4);
+    } finally {
+      viewB.restoreHeight();
+      viewA.restoreHeight();
+    }
+  });
+
+  it('自定义渲染器（如 AI 助手/自定义卡片）与非内联超级表情组合不跳过自动折叠测高', () => {
+    setCollapsePreference(true);
+    const records: ObserverRecord[] = [];
+    stubResizeObserver(records);
+    const { user } = createTemplateDemoData();
+    const tallHeight = COLLAPSE_LONG_MESSAGE_THRESHOLD_PX + 120;
+
+    // body 为空的自定义渲染器消息（如 AI 助手 payload 挂在扩展字段上）仍应参与自动折叠。
+    const aiMsg: Message = {
+      id: 'ai-custom-7',
+      conversationId: 'c1',
+      senderId: user.id,
+      sender: user,
+      body: '',
+      createdAt: '2026-12-26T00:00:03Z',
+    };
+    const aiView = mountBubble(aiMsg, {
+      scrollHeight: () => tallHeight,
+      rendererId: 'ai-assistant',
+    });
+    try {
+      expect(aiView.host.querySelector('.weq-collapsible-body.is-collapsed')).toBeTruthy();
+    } finally {
+      aiView.restoreHeight();
+    }
+
+    // 多枚非内联大表情（subType: 3）组合可能超 520px，不得跳过测高。
+    const superFaceMsg: Message = {
+      id: 'super-face-8',
+      conversationId: 'c1',
+      senderId: user.id,
+      sender: user,
+      body: '[表情][表情][表情]',
+      qqElements: [
+        { type: 'face', data: { faceId: 285, subType: 3 } },
+        { type: 'face', data: { faceId: 286, subType: 3 } },
+        { type: 'face', data: { faceId: 287, subType: 3 } },
+      ] as Message['qqElements'],
+      createdAt: '2026-12-26T00:00:04Z',
+    };
+    const faceView = mountBubble(superFaceMsg, { scrollHeight: () => tallHeight });
+    try {
+      expect(faceView.host.querySelector('.weq-collapsible-body.is-collapsed')).toBeTruthy();
+    } finally {
+      faceView.restoreHeight();
     }
   });
 });

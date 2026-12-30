@@ -101,10 +101,16 @@ export function timelineViewportRange(
     const measured = sizeAt(index);
     if (measured && measured > 0) estimate = Math.min(estimate, measured);
   }
-  const extend = (step: -1 | 1, pixels: number) => {
+  const extend = (step: -1 | 1, pixels: number, viewports: number) => {
+    // 快滚扩大前瞻屏数时同步放宽单侧预挂载行上限，避免短气泡列表被固定 48 行截断到不足两屏。
+    const rowLimit = Math.max(
+      MAX_PRELOAD_ROWS,
+      Math.round(MAX_PRELOAD_ROWS * Math.max(1, viewports / 2)),
+      range.overscan,
+    );
     let covered = 0,
       count = 0;
-    while (count < Math.max(MAX_PRELOAD_ROWS, range.overscan)) {
+    while (count < rowLimit) {
       const index = step < 0 ? start - 1 : end + 1;
       if (index < 0 || index >= range.count || (count >= range.overscan && covered >= pixels))
         break;
@@ -114,12 +120,14 @@ export function timelineViewportRange(
       else end = index;
     }
   };
+  const backwardViewports = direction === 'backward' ? aheadViewports : 1;
+  const forwardViewports = direction === 'forward' ? aheadViewports : 1;
   extend(
     -1,
-    viewportHeight * (direction === 'backward' ? aheadViewports : 1) +
-      Math.max(0, extraBackwardPixels),
+    viewportHeight * backwardViewports + Math.max(0, extraBackwardPixels),
+    backwardViewports,
   );
-  extend(1, viewportHeight * (direction === 'forward' ? aheadViewports : 1));
+  extend(1, viewportHeight * forwardViewports, forwardViewports);
   return defaultRangeExtractor({ ...range, startIndex: start, endIndex: end, overscan: 0 });
 }
 

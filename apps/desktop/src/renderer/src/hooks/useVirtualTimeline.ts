@@ -212,10 +212,11 @@ export function useVirtualTimeline({
   const nearRows = useCallback(
     (range: Range, instance: Virtualizer<HTMLDivElement, HTMLDivElement> | null) => {
       const height = instance?.scrollRect?.height ?? 0;
-      // 快滚时把方向上的完整消息提前覆盖，额外最多两屏，仍受预挂载行数限制。
+      // 快滚时按速度把前进方向的完整消息缓冲拉宽（桌面最多额外 2 屏、移动端 1 屏），仍受预挂载行上限约束。
+      const maxExtraAhead = mobileWeb ? 1 : 2;
       const ahead =
-        canPrewarm && instance?.isScrolling && height > 0
-          ? 2 + Math.min(2, Math.floor((motion.current.velocity * 80) / height))
+        instance?.isScrolling && height > 0
+          ? 2 + Math.min(maxExtraAhead, Math.floor((motion.current.velocity * 80) / height))
           : 2;
       // 移动端底部面板通过 padding-bottom 抬升最新消息时，视口下沿越过内容末尾，
       // 把尾部留白折算回向上缓冲，保持已挂载的顶部消息行稳定、不因开合面板反复卸装。
@@ -246,7 +247,7 @@ export function useVirtualTimeline({
         extraBackwardPixels,
       );
     },
-    [canPrewarm, estimateSize, key, scrollRef],
+    [estimateSize, key, mobileWeb, scrollRef],
   );
   const rangeExtractor = useCallback(
     (range: Range) => {
@@ -335,9 +336,27 @@ export function useVirtualTimeline({
       }
       if (!enabled || !sync || !deliveringOffset.current || !instance.range) return;
       const { startIndex, endIndex } = instance.range;
-      for (let index = startIndex; index <= endIndex; index++) {
+      const count = instance.options.count;
+      const lead = Math.max(
+        2,
+        Math.min(TIMELINE_OVERSCAN, Math.ceil((endIndex - startIndex + 1) * 0.5)),
+      );
+      const direction = instance.scrollDirection;
+      const checkStart =
+        direction === 'backward'
+          ? Math.max(0, startIndex - lead)
+          : direction === 'forward'
+            ? startIndex
+            : Math.max(0, startIndex - 2);
+      const checkEnd =
+        direction === 'forward'
+          ? Math.min(count - 1, endIndex + lead)
+          : direction === 'backward'
+            ? endIndex
+            : Math.min(count - 1, endIndex + 2);
+      for (let index = checkStart; index <= checkEnd; index++) {
         if (mountedIndexes.current.has(index)) continue;
-        // 跨出缓冲时以同步优先级补齐范围，但让原生滚动回调先返回。
+        // 临近已挂载缓冲边缘时提前以同步优先级补齐范围，避免等可视行已漏空才补挂，同时仍让原生滚动回调先返回。
         scrollRange.requestCommit();
         break;
       }
@@ -824,6 +843,19 @@ export function useVirtualTimeline({
         } finally {
           resizedAnchorIndex.current = -1;
         }
+      },
+      syncScrollOffset: () => {
+        if (!context.current.active || !context.current.windowed) return;
+        const offset = scroll.scrollTop;
+        const instance = instanceRef.current;
+        if (
+          instance &&
+          instance.scrollOffset !== null &&
+          offset + instance.getHoldOffset() === instance.scrollOffset
+        ) {
+          return;
+        }
+        reportTimelineOffset.current?.(offset, true);
       },
       cancelScroll: interrupt,
       capture: () => (context.current.active ? undefined : suspendedAnchor.current),

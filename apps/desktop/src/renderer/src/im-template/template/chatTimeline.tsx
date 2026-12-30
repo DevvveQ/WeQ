@@ -17,17 +17,17 @@ import { useChatImagePredownload } from '../../hooks/useChatImagePredownload';
 import { usePreferenceValue } from '../../lib/clientPreferences';
 import { estimateTimelineCharsPerLine, estimateTimelineRowHeight } from '../../lib/timelinePreload';
 import { estimateTimelinePrewarmBytes } from '../../lib/timelinePrewarm';
-import { IS_ELECTRON } from '../../lib/target.shared';
-import { deletionIdentity } from '../../lib/messageDeletion';
 import type { Message } from './types';
 import type { TimelineDisplayRow } from './grayTipFold';
 import {
+  buildScrollPreviewPlan,
   messageTimelineSpacing,
   stickyAvatarSpans,
   stickyAvatarTrackBounds,
   visibleMessageGroupSpans,
   type MessageGroupPosition,
   type MessageGroupSpan,
+  type ScrollPreviewPlan,
 } from './chatTimelineModel';
 import {
   messageElement,
@@ -651,9 +651,6 @@ export function ChatTimeline(props: ChatTimelineProps) {
   return <ChatTimelineTransition {...props} />;
 }
 
-// 预览覆盖范围限制在当前视口前后各 6 屏：足够兜底快速滚动时未挂载的行，
-// 又不让模糊文本层在滚动期间铺满整段历史。
-const PREVIEW_VIEWPORTS = 6;
 const EMPTY_GROUP_SPANS: readonly MessageGroupSpan[] = [];
 
 function resolveFirstLineOffset(rowEl: HTMLElement): number {
@@ -666,87 +663,115 @@ function resolveFirstLineOffset(rowEl: HTMLElement): number {
   return firstLineEl ? firstLineEl.offsetTop : 0;
 }
 
-const PREVIEW_ROWS_PER_SIDE = 256;
-
-function renderScrollPreview(
+function computeScrollPreviewPlan(
   timeline: ReturnType<typeof useVirtualTimeline>,
   messages: readonly Message[],
   displayRows: readonly TimelineDisplayRow[] | undefined,
+  groupPositions: readonly (MessageGroupPosition | undefined)[] | undefined,
+  rowSpacing: (index: number) => number,
   deleted: ReadonlySet<string>,
   ownSenderId: string,
-) {
+): ScrollPreviewPlan | null {
   const { virtualizer, items, margin } = timeline;
   const range = virtualizer.range;
   const height = virtualizer.scrollRect?.height;
   const first = items[0];
   if (!range || !height || !first || !('size' in first)) return null;
-  const geometry = virtualizer.measurementsCache;
-  const origin = geometry[first.index];
-  if (!origin) return null;
-  const shift = first.start - origin.start - margin;
-  const distance = height * PREVIEW_VIEWPORTS;
-  const totalCount = displayRows ? displayRows.length : messages.length;
-  const start = Math.max(
-    range.startIndex - PREVIEW_ROWS_PER_SIDE,
-    virtualizer.getVirtualItemForOffset(geometry[range.startIndex]!.start - distance)?.index ?? 0,
-  );
-  const end = Math.min(
-    range.endIndex + PREVIEW_ROWS_PER_SIDE,
-    virtualizer.getVirtualItemForOffset(geometry[range.endIndex]!.end + distance)?.index ??
-      totalCount - 1,
-  );
-  const firstPreview = geometry[start];
-  const lastPreview = geometry[end];
-  if (!firstPreview || !lastPreview) return null;
-  const mounted = new Set(items.map(({ index }) => index));
-  const previews: ReactNode[] = [];
-  for (let index = start; index <= end; index++) {
-    if (mounted.has(index)) continue;
-    const row = geometry[index];
-    if (!row) continue;
-    const displayRow = displayRows?.[index];
-    if (displayRow && displayRow.kind === 'fold-collapsed') {
-      previews.push(
-        <div
-          key={row.key}
-          className="weq-timeline-scroll-preview-row"
-          data-privacy-sensitive
-          style={{ top: row.start - firstPreview.start, maxHeight: Math.min(32, row.size) }}
-        >
-          {displayRow.group.summary.text}
-        </div>,
-      );
-      continue;
-    }
-    if (displayRow && displayRow.kind !== 'message') continue;
-    const message = displayRow ? displayRow.message : messages[index];
-    if (!message) continue;
-    const text =
-      message.deletedKind || deleted.has(deletionIdentity(message.id))
-        ? '已删除消息'
-        : message.recall
-          ? '已撤回消息'
-          : message.body.slice(0, 200).trim() || '媒体消息';
-    previews.push(
-      <div
-        key={row.key}
-        className="weq-timeline-scroll-preview-row"
-        data-self={message.senderId === ownSenderId || undefined}
-        data-privacy-sensitive
-        style={{ top: row.start - firstPreview.start, maxHeight: Math.min(32, row.size) }}
-      >
-        {text}
-      </div>,
-    );
-  }
-  if (!previews.length) return null;
+  const mountedIndexes = new Set(items.map(({ index }) => index));
+  return buildScrollPreviewPlan({
+    range,
+    viewportHeight: height,
+    isScrolling: virtualizer.isScrolling,
+    scrollDirection: virtualizer.scrollDirection,
+    geometry: virtualizer.measurementsCache,
+    mountedIndexes,
+    firstMounted: first,
+    margin,
+    indexForOffset: (offset) => virtualizer.getVirtualItemForOffset(offset)?.index,
+    messages,
+    displayRows,
+    groupPositions,
+    rowSpacing,
+    deleted,
+    ownSenderId,
+  });
+}
+
+function renderScrollPreview(
+  plan: ScrollPreviewPlan,
+  selectionMode: boolean,
+  previewLayerRef: RefObject<HTMLDivElement | null>,
+  previewRowRefs: RefObject<Map<Key, { el: HTMLDivElement; index: number }>>,
+) {
   return (
-    <div className="weq-timeline-scroll-preview-clip" aria-hidden="true" inert>
+    <div
+      className="weq-timeline-scroll-preview-clip"
+      data-selection-mode={selectionMode || undefined}
+      aria-hidden="true"
+      inert
+    >
       <div
+        ref={previewLayerRef}
         className="weq-timeline-scroll-preview"
-        style={{ top: firstPreview.start + shift, height: lastPreview.end - firstPreview.start }}
+        style={{ top: plan.top, height: plan.height }}
       >
-        {previews}
+        {plan.rows.map((row) => {
+          const bindRow = (node: HTMLDivElement | null) => {
+            if (node) previewRowRefs.current.set(row.key, { el: node, index: row.index });
+            else previewRowRefs.current.delete(row.key);
+          };
+          return row.kind === 'system' ? (
+            <div
+              key={row.key}
+              ref={bindRow}
+              className="weq-timeline-scroll-preview-row"
+              data-kind="system"
+              data-privacy-sensitive
+              style={{ top: row.top, maxHeight: row.maxHeight }}
+            >
+              <span className="weq-timeline-scroll-preview-system">{row.text}</span>
+            </div>
+          ) : (
+            <div
+              key={row.key}
+              ref={bindRow}
+              className="weq-timeline-scroll-preview-row"
+              data-self={row.self || undefined}
+              data-grouped={row.grouped || undefined}
+              data-muted={row.muted || undefined}
+              style={{ top: row.top, maxHeight: row.maxHeight }}
+            >
+              {!row.grouped ? (
+                <span className="weq-timeline-scroll-preview-avatar" />
+              ) : (
+                <span className="weq-timeline-scroll-preview-avatar-spacer" />
+              )}
+              <div className="weq-timeline-scroll-preview-body">
+                {row.media ? (
+                  <div
+                    className="weq-timeline-scroll-preview-media"
+                    style={{ width: row.media.width, height: row.media.height }}
+                  >
+                    <span>{row.media.label}</span>
+                  </div>
+                ) : null}
+                {row.text ? (
+                  <div
+                    className="weq-timeline-scroll-preview-bubble"
+                    data-privacy-sensitive
+                    style={{
+                      maxHeight: row.media
+                        ? Math.max(28, row.maxHeight - row.media.height - 6)
+                        : row.maxHeight,
+                    }}
+                  >
+                    {row.text}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -867,9 +892,11 @@ function ChatTimelineContent({
     };
   }, [displayRows, messages, pixelRatio]);
   const syncStickyTracksRef = useRef<(allowDomMeasure?: boolean) => void>(() => {});
+  const syncPreviewLayoutRef = useRef<() => void>(() => {});
   const handleMeasurementsChange = useCallback(() => {
-    // 刚由 applyDirectStyles 写完行高与位置：只用缓存偏移同步轨道，不在此处读 offsetTop 触发回流。
+    // 刚由 applyDirectStyles 写完行高与位置：只用缓存偏移同步吸顶头像轨道与滚动预览层，不在此处读 offsetTop 触发回流。
     syncStickyTracksRef.current(false);
+    syncPreviewLayoutRef.current();
   }, []);
   const timeline = useVirtualTimeline({
     ids,
@@ -1112,13 +1139,52 @@ function ChatTimelineContent({
       </div>
     ) : null;
 
-  // 完整行尚未挂载的位置用简化正文兜底。预览层只在滚动期间挂载：静止时可见行都已挂载，
-  // 常驻数百行模糊文本只会白占光栅层；virtualizer.isScrolling 变化会触发重渲染
-  // （见 virtual-core maybeNotify 的依赖），滚动一开始预览就就位，Chromium 依旧能提前
-  // 记录这段有界滤镜层中的正文，快速滚动时不至于来不及绘制。
-  const preview =
-    IS_ELECTRON && active && timeline.enabled && timeline.virtualizer.isScrolling
-      ? renderScrollPreview(timeline, messages, displayRows, deleted, ownSenderId)
+  const previewLayerRef = useRef<HTMLDivElement | null>(null);
+  const previewRowRefs = useRef(new Map<Key, { el: HTMLDivElement; index: number }>());
+  const previewPlan =
+    active && timeline.enabled
+      ? computeScrollPreviewPlan(
+          timeline,
+          messages,
+          displayRows,
+          groupPositions,
+          rowSpacing,
+          deleted,
+          ownSenderId,
+        )
       : null;
+  const previewPlanRef = useRef<ScrollPreviewPlan | null>(previewPlan);
+  previewPlanRef.current = previewPlan;
+  const syncPreviewLayout = useCallback(() => {
+    const layerEl = previewLayerRef.current;
+    const plan = previewPlanRef.current;
+    if (!active || !timeline.enabled || !layerEl || !plan) return;
+    const virtualizer = timeline.virtualizer;
+    const cache = virtualizer.measurementsCache;
+    const firstRow = cache[plan.startIndex];
+    const lastRow = cache[plan.endIndex];
+    if (!firstRow || !lastRow) return;
+    const originOffset = virtualizer.options.scrollMargin + virtualizer.getHoldOffset();
+    const nextTop = `${firstRow.start - originOffset}px`;
+    const nextHeight = `${Math.max(0, lastRow.end - firstRow.start)}px`;
+    if (layerEl.style.top !== nextTop) layerEl.style.top = nextTop;
+    if (layerEl.style.height !== nextHeight) layerEl.style.height = nextHeight;
+    for (const { el, index } of previewRowRefs.current.values()) {
+      const row = cache[index];
+      if (!row) continue;
+      const rowTop = `${row.start - firstRow.start}px`;
+      if (el.style.top !== rowTop) el.style.top = rowTop;
+    }
+  }, [active, timeline.enabled, timeline.virtualizer]);
+  syncPreviewLayoutRef.current = syncPreviewLayout;
+  useLayoutEffect(() => {
+    syncPreviewLayout();
+  }, [syncPreviewLayout, previewPlan, timeline.margin]);
+
+  // 完整行尚未挂载的位置用主题一致的轻量气泡兜底：静止时仅在缓冲区外保留紧凑待命带
+  // （避免突然快滚或拖拽滚动条的首帧闪白），滚动中再按视口方向扩展覆盖范围，不挂滤镜层。
+  const preview = previewPlan
+    ? renderScrollPreview(previewPlan, Boolean(selectionMode), previewLayerRef, previewRowRefs)
+    : null;
   return children(timeline, captureContent, rowSpacing, preview, rowCache, stickyAvatar);
 }

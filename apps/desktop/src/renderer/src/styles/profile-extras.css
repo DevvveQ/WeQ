@@ -113,7 +113,7 @@
   padding: 15px 0;
   border-bottom: 1px solid var(--weq-border-subtle);
   content-visibility: auto;
-  contain-intrinsic-size: auto 110px;
+  contain-intrinsic-block-size: auto 110px;
 }
 .weq-extras-list article:last-child {
   border-bottom: 0;

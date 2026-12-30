@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import { allowsLayoutMotion, RowLayoutMotion, visibleLayoutRows } from '../lib/layoutMotion';
-import { visibleListRange } from './WindowedList.shared';
+import { registerWindowedListSync, visibleListRange } from './WindowedList.shared';
 
 const motionRowSelector = '[data-weq-layout-row]';
 const motionRowKey = (row: HTMLElement) => row.dataset.weqLayoutRow;
@@ -114,7 +114,14 @@ function WindowedRowContent<T>({
   return (
     <div
       data-weq-layout-row={motionKey}
-      style={{ position: 'absolute', top: index * rowHeight, height: rowHeight, left: 0, right: 0 }}
+      style={{
+        position: 'absolute',
+        top: index * rowHeight,
+        height: rowHeight,
+        left: 0,
+        right: 0,
+        contain: 'layout style',
+      }}
     >
       {renderItem(item, index)}
     </div>
@@ -172,6 +179,9 @@ export function WindowedList<T>({
 }) {
   const [top, setTop] = useState(0);
   const [backward, setBackward] = useState(false);
+  const lastScrollTopRef = useRef(0);
+  const backwardRef = useRef(false);
+  backwardRef.current = backward;
   const root = useRef<HTMLDivElement>(null);
   const applied = useRef<string | null>(null);
   const restoredKey = useRef<string | undefined>(undefined);
@@ -183,7 +193,9 @@ export function WindowedList<T>({
     if (changed && resetKey !== undefined && root.current) {
       const next = Math.max(0, restoreScrollTop);
       root.current.scrollTop = next;
-      setTop(root.current.clientHeight ? Math.max(0, root.current.scrollTop) : next);
+      const synced = root.current.clientHeight ? Math.max(0, root.current.scrollTop) : next;
+      lastScrollTopRef.current = synced;
+      setTop(synced);
     }
   }, [resetKey, restoreScrollTop]);
   useLayoutEffect(() => {
@@ -202,7 +214,9 @@ export function WindowedList<T>({
       if (scrollAlign === 'nearest')
         next = Math.max(rowTop + rowHeight - viewportHeight, Math.min(viewport.scrollTop, rowTop));
       viewport.scrollTop = next;
-      setTop(viewport.clientHeight ? Math.max(0, viewport.scrollTop) : next);
+      const synced = viewport.clientHeight ? Math.max(0, viewport.scrollTop) : next;
+      lastScrollTopRef.current = synced;
+      setTop(synced);
       if (!viewport.clientHeight) return false;
       applied.current = request;
       return true;
@@ -274,7 +288,10 @@ export function WindowedList<T>({
     const sync = () => {
       const viewportHeight = viewport.clientHeight;
       const offset = Math.max(0, viewport.scrollTop);
-      if (viewportHeight) setTop(offset);
+      if (viewportHeight) {
+        lastScrollTopRef.current = offset;
+        setTop(offset);
+      }
       publishRef.current(offset, viewportHeight);
     };
     const observer = new ResizeObserver(sync);
@@ -283,13 +300,60 @@ export function WindowedList<T>({
   }, []);
   useLayoutEffect(() => {
     const viewport = root.current;
-    // 数据缩短会钳制原生滚动位置，在绘制前同步窗口。
-    if (viewport?.clientHeight) setTop(Math.max(0, viewport.scrollTop));
+    // 数据缩短会钳制原生滚动位置，在绘制前同步窗口与上次滚动基线。
+    if (viewport?.clientHeight) {
+      const offset = Math.max(0, viewport.scrollTop);
+      lastScrollTopRef.current = offset;
+      setTop(offset);
+    }
   }, [items.length, rowHeight, height]);
   useEffect(() => {
     const viewport = root.current;
     if (viewport) publishRef.current(Math.max(0, viewport.scrollTop), viewport.clientHeight);
   }, [items, rowHeight, onVisibleItems, scrollToKey, scrollRevision, resetKey]);
+  const syncScrollOffset = (element: HTMLDivElement) => {
+    motion.current?.stop();
+    // Safari 顶部回弹的负值不属于内容坐标；保留原生回弹，只归一化窗口和记录。
+    const offset = Math.max(0, element.scrollTop);
+    const previousOffset = lastScrollTopRef.current;
+    lastScrollTopRef.current = offset;
+    onScrollTopChange?.(offset);
+    const viewportHeight = element.clientHeight;
+    const first = Math.floor(offset / rowHeight);
+    const last = Math.ceil((offset + viewportHeight) / rowHeight);
+    const current = renderedRangeRef.current;
+    const movingUp =
+      bufferScreens > 0
+        ? offset < previousOffset
+          ? true
+          : offset > previousOffset
+            ? false
+            : backwardRef.current
+        : false;
+    const next = visibleListRange(items.length, rowHeight, height, offset, bufferScreens, movingUp);
+    const threshold =
+      bufferScreens > 0 ? Math.max(4, Math.ceil((viewportHeight / rowHeight) * 0.75)) : 7;
+    // 临近缓冲边缘时提前在滚动事件内同步交付新行，不能等缓冲耗尽或普通状态更新补画。
+    if (
+      ((current.start > 0 && first < current.start + threshold) ||
+        (current.end < items.length && last > current.end - threshold)) &&
+      (next.start !== current.start || next.end !== current.end)
+    )
+      flushSync(() => {
+        setBackward(movingUp);
+        setTop(offset);
+      });
+    if (viewportHeight) publishVisible(offset, viewportHeight);
+    if (onNearEnd && offset + viewportHeight >= items.length * rowHeight - nearEndOffset)
+      onNearEnd();
+  };
+  const syncScrollRef = useRef(syncScrollOffset);
+  syncScrollRef.current = syncScrollOffset;
+  useLayoutEffect(() => {
+    const viewport = root.current;
+    if (!viewport) return;
+    return registerWindowedListSync(viewport, () => syncScrollRef.current(viewport));
+  }, []);
   const content = (
     <div
       ref={root}
@@ -297,41 +361,7 @@ export function WindowedList<T>({
       className={className}
       aria-label={label}
       style={{ height: Math.min(height, items.length * rowHeight), overflowY: 'auto' }}
-      onScroll={(event) => {
-        motion.current?.stop();
-        const element = event.currentTarget;
-        // Safari 顶部回弹的负值不属于内容坐标；保留原生回弹，只归一化窗口和记录。
-        const offset = Math.max(0, element.scrollTop);
-        onScrollTopChange?.(offset);
-        const viewportHeight = element.clientHeight;
-        const first = Math.floor(offset / rowHeight);
-        const last = Math.ceil((offset + viewportHeight) / rowHeight);
-        const current = renderedRangeRef.current;
-        const movingUp = bufferScreens > 0 && offset < top;
-        const next = visibleListRange(
-          items.length,
-          rowHeight,
-          height,
-          offset,
-          bufferScreens,
-          movingUp,
-        );
-        const threshold =
-          bufferScreens > 0 ? Math.max(4, Math.ceil(viewportHeight / rowHeight / 2)) : 4;
-        // 仅在消耗缓冲时移动窗口；滚动事件内交付新行，不能等普通状态更新补画。
-        if (
-          ((current.start > 0 && first < current.start + threshold) ||
-            (current.end < items.length && last > current.end - threshold)) &&
-          (next.start !== current.start || next.end !== current.end)
-        )
-          flushSync(() => {
-            setBackward(movingUp);
-            setTop(offset);
-          });
-        if (viewportHeight) publishVisible(offset, viewportHeight);
-        if (onNearEnd && offset + viewportHeight >= items.length * rowHeight - nearEndOffset)
-          onNearEnd();
-      }}
+      onScroll={(event) => syncScrollOffset(event.currentTarget)}
     >
       <div style={{ height: items.length * rowHeight, position: 'relative' }}>
         {items.slice(range.start, range.end).map((item, offset) => {

@@ -24,6 +24,8 @@ export interface TimelineViewport {
   isProgrammaticScroll?(): boolean;
   isScrollingToBottom?(): boolean;
   measureRows?(rows: Iterable<HTMLDivElement>, anchor?: HTMLDivElement | null): void;
+  /** 拖拽自定义滚动条等在 rAF 内改写 scrollTop 后，同帧同步虚拟范围避免延后一帧白屏。 */
+  syncScrollOffset?(): void;
   cancelScroll?(): void;
   capture?(): ConversationReadingPosition | undefined;
   hasMessage?(id: string): boolean;

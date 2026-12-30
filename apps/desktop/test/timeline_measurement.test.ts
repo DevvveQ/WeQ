@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { Virtualizer, _resetIOSDetectionForTests } from '@tanstack/react-virtual';
 import { expect, it, vi } from 'vitest';
 import { useVirtualTimeline } from '../src/renderer/src/hooks/useVirtualTimeline';
+import { timelineViewport } from '../src/renderer/src/lib/timelineViewport';
 
 it('桌面长聊天保留 Chromium 的原生纵向滚轮', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -365,5 +366,86 @@ it('iOS 惯性或越界回弹期间调用 scrollToEnd 会先刹停惯性、清�
     if (originalUA) Object.defineProperty(navigator, 'userAgent', originalUA);
     _resetIOSDetectionForTests();
     vi.useRealTimers();
+  }
+});
+
+it('syncScrollOffset 立即推进虚拟偏移，临近已挂载缓冲边缘前提前补挂新行', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const messages = Array.from({ length: 300 }, (_, index) => `m-${index}`);
+  let latestItems: ReadonlyArray<{ index: number }> = [];
+  let scrollNode: HTMLDivElement | null = null;
+  let currentScrollTop = 0;
+
+  function Fixture() {
+    const scrollRef = useRef<HTMLDivElement>(null);
+    const timeline = useVirtualTimeline({
+      ids: messages,
+      orderedIds: messages,
+      scope: 'early-commit',
+      scrollRef,
+      estimateSize: () => 50,
+    });
+    latestItems = timeline.items;
+    return createElement('div', {
+      ref: (node: HTMLDivElement | null) => {
+        scrollRef.current = node;
+        if (node && node !== scrollNode) {
+          scrollNode = node;
+          Object.defineProperties(node, {
+            clientWidth: { configurable: true, value: 600 },
+            clientHeight: { configurable: true, value: 400 },
+            scrollHeight: { configurable: true, value: 15000 },
+            scrollTop: {
+              configurable: true,
+              get: () => currentScrollTop,
+              set: (value: number) => {
+                currentScrollTop = value;
+              },
+            },
+          });
+        }
+      },
+    });
+  }
+
+  try {
+    act(() => root.render(createElement(Fixture)));
+    const viewport = timelineViewport(scrollNode!);
+    expect(viewport?.syncScrollOffset).toBeTypeOf('function');
+
+    // 通过 syncScrollOffset 直接跳到中段（模拟拖拽滚动条在 rAF 内写入 scrollTop），无需等待原生 scroll 事件
+    act(() => {
+      currentScrollTop = 7500; // 第 150 行
+      viewport!.syncScrollOffset!();
+    });
+    const mountedAfterJump = new Set(latestItems.map((item) => item.index));
+    expect(mountedAfterJump.has(150)).toBe(true);
+    expect(mountedAfterJump.has(157)).toBe(true);
+
+    // 逼近已挂载缓冲底沿（可视行仍全部在缓冲内，但前瞻 lead 已超出缓冲）时应提前扩展挂载范围
+    const maxMounted = Math.max(...mountedAfterJump);
+    act(() => {
+      // 将视口底部推进到 maxMounted - 1，此时可视行均已挂载，但前瞻 lead 触及未挂载行
+      currentScrollTop = (maxMounted - 8) * 50;
+      viewport!.syncScrollOffset!();
+    });
+    const maxMountedAfterAdvance = Math.max(...latestItems.map((item) => item.index));
+    expect(maxMountedAfterAdvance).toBeGreaterThan(maxMounted);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   }
 });
