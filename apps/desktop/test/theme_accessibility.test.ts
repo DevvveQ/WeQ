@@ -116,6 +116,82 @@ describe('主题可读色', () => {
       else Reflect.deleteProperty(document, 'startViewTransition');
     }
   });
+  it('连续切主题抢占旧过渡导致 ready / updateCallbackDone / finished reject 时不产生未处理拒绝', async () => {
+    const store = useThemeStore.getState();
+    store.setPreference('light');
+    vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false } as MediaQueryList);
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    const original = Object.getOwnPropertyDescriptor(document, 'startViewTransition');
+    type Deferred = { resolve: () => void; reject: (err: Error) => void };
+    const deferred = () => {
+      let resolve!: () => void;
+      let reject!: (err: Error) => void;
+      const promise = new Promise<void>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject } as Deferred & { promise: Promise<void> };
+    };
+    const transitions: Array<{
+      ready: ReturnType<typeof deferred>;
+      updateCallbackDone: ReturnType<typeof deferred>;
+      finished: ReturnType<typeof deferred>;
+      commit: () => void;
+    }> = [];
+    Object.defineProperty(document, 'startViewTransition', {
+      configurable: true,
+      value: (callback: () => void) => {
+        const entry = {
+          ready: deferred(),
+          updateCallbackDone: deferred(),
+          finished: deferred(),
+          commit: callback,
+        };
+        transitions.push(entry);
+        return {
+          ready: entry.ready.promise,
+          updateCallbackDone: entry.updateCallbackDone.promise,
+          finished: entry.finished.promise,
+        };
+      },
+    });
+    try {
+      store.setPreference('dark');
+      expect(transitions).toHaveLength(1);
+      // 首次过渡已提交暗色，但动画仍未结束时用户立刻切回浅色，触发第二次 startViewTransition。
+      transitions[0]!.commit();
+      store.setPreference('light');
+      expect(transitions).toHaveLength(2);
+      expect(document.documentElement.classList.contains('weq-theme-ripple')).toBe(true);
+
+      // 模拟 Chromium 156 抢占旧过渡：旧过渡三个 Promise 均 reject，随后新过渡也 reject ready/updateCallbackDone。
+      const [first, second] = transitions;
+      first!.ready.reject(new DOMException('Transition was skipped', 'AbortError'));
+      first!.updateCallbackDone.reject(new DOMException('Transition was skipped', 'AbortError'));
+      first!.finished.reject(new DOMException('Transition was skipped', 'AbortError'));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      // 旧过渡结算不能提前移除仍在进行的最新过渡的 ripple class。
+      expect(document.documentElement.classList.contains('weq-theme-ripple')).toBe(true);
+
+      second!.commit();
+      second!.ready.reject(new DOMException('Transition aborted', 'AbortError'));
+      second!.updateCallbackDone.reject(new DOMException('Transition aborted', 'AbortError'));
+      second!.finished.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(unhandled).toEqual([]);
+      expect(document.documentElement.classList.contains('weq-theme-ripple')).toBe(false);
+      expect(document.documentElement.dataset.theme).toBe('light');
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      if (original) Object.defineProperty(document, 'startViewTransition', original);
+      else Reflect.deleteProperty(document, 'startViewTransition');
+    }
+  });
   it('对比度采用标准亮度而非 RGB 通道均值', () => {
     expect(contrastRatio('#000000', '#ffffff')).toBe(21);
     expect(contrastRatio('#ffffff', '#777777')).toBeCloseTo(4.478, 3);

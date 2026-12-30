@@ -5,7 +5,7 @@ import { resolve, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { SiQzone } from 'react-icons/si';
+import { SiGithub, SiQzone } from 'react-icons/si';
 import { AiOutlineRedEnvelope } from 'react-icons/ai';
 import { createServer } from 'vite';
 import { expect, it } from 'vitest';
@@ -32,12 +32,13 @@ it('开发 Web 只交付选用的图标，保持原库的图形和属性', async
     await writeFile(join(root, 'index.html'), '<script type="module" src="/main.js"></script>');
     await writeFile(
       join(root, 'main.js'),
-      `import {SiQzone,AiOutlineRedEnvelope} from ${JSON.stringify(selected)};console.log(SiQzone,AiOutlineRedEnvelope);`,
+      `import {Github,SiQzone,AiOutlineRedEnvelope} from ${JSON.stringify(selected)};console.log(Github,SiQzone,AiOutlineRedEnvelope);`,
     );
     await server.listen();
     const address = server.httpServer!.address();
     if (!address || typeof address === 'string') throw new Error('缺少开发监听地址');
     const body = await (await fetch(`http://127.0.0.1:${address.port}/@fs/${selected}`)).text();
+    expect(body).toContain('Github');
     expect(body).toContain('SiQzone');
     expect(body).toContain('AiOutlineRedEnvelope');
     expect(body).not.toMatch(/(?:from|import)\s*["'][^"']*react-icons/);
@@ -45,7 +46,11 @@ it('开发 Web 只交付选用的图标，保持原库的图形和属性', async
     expect(gzipSync(body).length).toBeLessThan(5000);
     const icons = await server.ssrLoadModule(selected);
     const props = { size: 24, color: '#123456', strokeWidth: 0, 'aria-hidden': true as const };
-    for (const [name, original] of Object.entries({ SiQzone, AiOutlineRedEnvelope })) {
+    for (const [name, original] of Object.entries({
+      Github: SiGithub,
+      SiQzone,
+      AiOutlineRedEnvelope,
+    })) {
       expect(renderToStaticMarkup(createElement(icons[name], props))).toBe(
         renderToStaticMarkup(createElement(original, props)),
       );

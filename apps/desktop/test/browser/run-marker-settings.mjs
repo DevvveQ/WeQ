@@ -75,7 +75,7 @@ try {
       assert.equal(await page.locator('.weq-current-tasks-head .weq-set-iconbtn').count(), 0);
       assert.equal(await page.locator('.weq-current-tasks-results').count(), 0);
       assert.equal(await page.locator('.weq-directory-notice').count(), 1);
-      assert.equal(await page.locator('button .lucide-settings2').count(), 0);
+      assert.equal(await page.locator('button .lucide-settings-2').count(), 0);
       for (const [label, settingId] of [
         ['邮件通知设置', 'mail-banner'],
         ['邮箱红点设置', 'mail-unread-badge'],

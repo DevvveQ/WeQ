@@ -4,7 +4,7 @@ import {
   accountSession,
   bindAccountSession,
 } from './window_account_runtime';
-import { controlCompositionWindow } from './composition_window';
+import { controlCompositionWindow, MAIN_WINDOW_SANDBOX } from './composition_window';
 import { flushConversationCalendarResults } from './ipc/routers/conversation_calendar';
 import {
   applicationToolPopupOptions,
@@ -1104,10 +1104,6 @@ function createWindow(
   recovery.load();
   return win;
 }
-
-// 主窗（含启动前设置窗）当前因 ESM preload 使用 `sandbox: false`；所有经 `window.open`
-// 挂载 React portal 的空白工具窗必须与发起窗保持一致，见 `toolPopupWebPreferences`。
-const MAIN_WINDOW_SANDBOX = false;
 
 function registerApplicationToolWindows(win: BrowserWindow, runtime: AccountRuntime): void {
   const ownerId = win.webContents.id;

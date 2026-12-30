@@ -6,6 +6,8 @@ import { build } from 'esbuild';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { createImageProcessor } from '../src/main/image_processor';
 import type { CardSpec } from '../src/main/weq_assistant/cover';
+import { renderCardSvgInWorker } from '../src/main/weq_assistant/cover_renderer';
+import { buildPalette } from '../src/main/weq_assistant/theme';
 
 let root: string;
 let processor: ReturnType<typeof createImageProcessor<{ operation: string; spec: CardSpec }>>;
@@ -66,4 +68,36 @@ it('独立封面进程在解包目录完成中文 PNG，父进程在渲染完成
   expect(
     Buffer.isBuffer(await processor.run({ operation: 'cover', spec: { title: '再次渲染' } })),
   ).toBe(true);
+}, 20_000);
+
+it('窄卡片与长文案下，品牌 logo 芯片与页脚圆点不被 flexShrink 挤压变形', async () => {
+  const theme = { mode: 'light' as const, accent: '#00a389' };
+  const palette = buildPalette(theme);
+  const svg = await renderCardSvgInWorker({
+    title: '合成封面',
+    tag: '这是一段很长且足以挤压品牌行图标芯片的标签文案',
+    footer: '2026-12-30 · 这是一段很长且足以挤压页脚胶囊装饰圆点的摘要脚注文案',
+    theme,
+    width: 420,
+    height: 360,
+  });
+
+  const escapeAttr = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const chipMatch = svg.match(
+    new RegExp(
+      `<path[^>]*width="([^"]+)"[^>]*height="([^"]+)"[^>]*fill="${escapeAttr(palette.chipBg)}"`,
+    ),
+  );
+  expect(chipMatch?.[1]).toBe('46');
+  expect(chipMatch?.[2]).toBe('46');
+
+  const dotMatch = svg.match(
+    new RegExp(
+      `<path[^>]*width="([^"]+)"[^>]*height="([^"]+)"[^>]*fill="${escapeAttr(palette.accentInk)}"`,
+    ),
+  );
+  expect(dotMatch?.[1]).toBe('7');
+  expect(dotMatch?.[2]).toBe('7');
+
+  expect(svg).toMatch(/<image[^>]*width="34"[^>]*height="35"/);
 }, 20_000);

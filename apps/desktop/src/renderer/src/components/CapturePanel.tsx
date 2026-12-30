@@ -913,8 +913,10 @@ export function CapturePanel({
           .mutate({ pid: owned.pid, sessionId: owned.sessionId })
           .catch(() => undefined);
     };
+    view.addEventListener('pagehide', release);
     view.addEventListener('unload', release);
     return () => {
+      view.removeEventListener('pagehide', release);
       view.removeEventListener('unload', release);
       release();
     };

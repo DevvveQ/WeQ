@@ -4,12 +4,18 @@ import { supportsWindowsStyleControls } from '../shared/window_controls';
 import { windowDecorationOptions } from './window_controls_events';
 
 /**
+ * 主窗（含启动前设置窗）当前因 ESM preload 使用 `sandbox: false`；所有经 `window.open`
+ * 挂载 React portal 的空白工具窗必须与发起窗保持一致，见 `toolPopupWebPreferences`。
+ */
+export const MAIN_WINDOW_SANDBOX = false;
+
+/**
  * 空白工具窗由主窗 `window.open('about:blank', ...)` 打开并经 React portal 直接挂载 DOM，
  * 不加载远程页也不注入 preload。Electron 45 起 `window.open` 子窗的 `sandbox` 必须与
  * 发起窗一致，否则 Electron 会把子窗隔离到独立进程并让 `window.open` 返回 `null`
  * （原生白窗照样弹出，主窗同时回退成内嵌浮层）。
  */
-export function toolPopupWebPreferences(sandbox = false) {
+export function toolPopupWebPreferences(sandbox = MAIN_WINDOW_SANDBOX) {
   return {
     preload: undefined,
     nodeIntegration: false,

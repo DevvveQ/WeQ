@@ -159,6 +159,19 @@ it('关闭与卸载只停止自己持有的抓包会话，停止请求带回会�
   expect(f.stop).toHaveBeenCalledOnce();
 });
 
+it('pagehide 同样释放抓包会话，后续 unload 与卸载不重复停止', async () => {
+  const page = mount();
+  const removeSpy = vi.spyOn(page.popup, 'removeEventListener');
+  await page.start();
+  act(() => page.popup.dispatchEvent(new page.popup.Event('pagehide')));
+  expect(f.stop).toHaveBeenCalledWith({ pid: f.handle.pid, sessionId: f.handle.sessionId });
+  act(() => page.popup.dispatchEvent(new page.popup.Event('unload')));
+  page.close();
+  expect(f.stop).toHaveBeenCalledOnce();
+  expect(removeSpy).toHaveBeenCalledWith('pagehide', expect.any(Function));
+  expect(removeSpy).toHaveBeenCalledWith('unload', expect.any(Function));
+});
+
 it('窄子窗口使用上下分栏，拖动与键盘均按高度调整而不读取主窗口宽度', async () => {
   const page = mount(320);
   await act(async () => {});

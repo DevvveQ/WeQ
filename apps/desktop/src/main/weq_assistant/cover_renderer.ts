@@ -92,6 +92,7 @@ function buildCardTree(spec: CardSpec, width: number, height: number): El {
         'div',
         {
           display: 'flex',
+          flexShrink: 0,
           width: 46,
           height: 46,
           borderRadius: 12,
@@ -100,7 +101,7 @@ function buildCardTree(spec: CardSpec, width: number, height: number): El {
           justifyContent: 'center',
           boxShadow: `0 6px 16px -6px ${p.chipShadow}`,
         },
-        [img(logo, { width: 34, height: 35 })],
+        [img(logo, { width: 34, height: 35, flexShrink: 0 })],
       ),
     );
   }
@@ -187,6 +188,7 @@ function buildCardTree(spec: CardSpec, width: number, height: number): El {
           [
             el('div', {
               display: 'flex',
+              flexShrink: 0,
               width: 7,
               height: 7,
               borderRadius: 999,
@@ -274,18 +276,24 @@ function buildCardTree(spec: CardSpec, width: number, height: number): El {
   );
 }
 
-/** Render a card spec to a PNG buffer. */
-export async function renderCardPngInWorker(spec: CardSpec): Promise<Buffer> {
+/** Render a card spec to an SVG string. */
+export async function renderCardSvgInWorker(spec: CardSpec): Promise<string> {
   const width = spec.width ?? DEFAULT_W;
   const height = spec.height ?? DEFAULT_H;
 
   const root = buildCardTree(spec, width, height);
 
-  const svg = await satori(root as unknown as import('react').ReactNode, {
+  return satori(root as unknown as import('react').ReactNode, {
     width,
     height,
     fonts: [{ name: 'Cover', data: loadCjkFont(), weight: 400, style: 'normal' }],
   });
+}
+
+/** Render a card spec to a PNG buffer. */
+export async function renderCardPngInWorker(spec: CardSpec): Promise<Buffer> {
+  const width = spec.width ?? DEFAULT_W;
+  const svg = await renderCardSvgInWorker(spec);
 
   // Supersample: render the SVG at SCALE× device width, downscaled by the viewer,
   // for crisp CJK glyphs and clean gradient/edge anti-aliasing.
