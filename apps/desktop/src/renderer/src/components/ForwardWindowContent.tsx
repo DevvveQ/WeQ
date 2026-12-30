@@ -52,18 +52,16 @@ import {
   type ForwardActions,
   type ForwardQ4ContextProps,
 } from './ForwardRecordList';
-import { ForwardSourceBar, locateForwardSourceMessage } from './ForwardSourceBar';
+import { ForwardSourceBar } from './ForwardSourceBar';
+import { locateForwardSourceMessage } from './ForwardSourceBar.shared';
+import { ForwardOmittedContextDivider } from './ForwardOmittedContextDivider';
 import {
-  ForwardOmittedContextDivider,
   INITIAL_OMITTED_GAP_STATE,
   mergeOmittedContextPage,
   type OmittedGapUiState,
-} from './ForwardOmittedContextDivider';
-import {
-  ForwardLocalDiffModal,
-  forwardDiffRowBadgeLabel,
-  forwardSyntheticNotice,
-} from './ForwardLocalDiffModal';
+} from './ForwardOmittedContextDivider.shared';
+import { ForwardLocalDiffModal } from './ForwardLocalDiffModal';
+import { forwardDiffRowBadgeLabel, forwardSyntheticNotice } from './ForwardLocalDiffModal.shared';
 import { ForwardSupplementDialog } from './ForwardSupplementDialog';
 import {
   FORWARD_SUPPLEMENT_CHANGED_EVENT,

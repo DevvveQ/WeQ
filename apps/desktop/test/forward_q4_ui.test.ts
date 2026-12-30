@@ -16,27 +16,25 @@ import {
   PLACEHOLDER_FORWARD_SENDER_UID,
   PLACEHOLDER_FORWARD_SENDER_UIN,
 } from '@weq/codec';
-import {
-  describeForwardSourceBar,
-  ForwardSourceBar,
-} from '../src/renderer/src/components/ForwardSourceBar';
+import { ForwardSourceBar } from '../src/renderer/src/components/ForwardSourceBar';
+import { describeForwardSourceBar } from '../src/renderer/src/components/ForwardSourceBar.shared';
 import {
   INITIAL_OMITTED_GAP_STATE,
   mergeOmittedContextPage,
   omittedGapCollapsedLabel,
-} from '../src/renderer/src/components/ForwardOmittedContextDivider';
+} from '../src/renderer/src/components/ForwardOmittedContextDivider.shared';
+import { ForwardLocalDiffModal } from '../src/renderer/src/components/ForwardLocalDiffModal';
 import {
-  ForwardLocalDiffModal,
   forwardDiffLocalColumnTitle,
   forwardDiffReasonLabel,
   forwardDiffRowBadgeLabel,
   forwardSyntheticNotice,
-} from '../src/renderer/src/components/ForwardLocalDiffModal';
+} from '../src/renderer/src/components/ForwardLocalDiffModal.shared';
+import { ForwardSupplementDialog } from '../src/renderer/src/components/ForwardSupplementDialog';
 import {
   buildForwardSupplementItems,
   FORWARD_SUPPLEMENT_CHANGED_EVENT,
-  ForwardSupplementDialog,
-} from '../src/renderer/src/components/ForwardSupplementDialog';
+} from '../src/renderer/src/lib/forwardSupplementUi';
 import {
   forwardSourceMetadataRows,
   messageSnapshotSanitizationHint,

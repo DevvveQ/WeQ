@@ -101,12 +101,12 @@ import {
 } from './intentSense/context.shared';
 import { useRestrictedMode } from '../state/restrictedMode';
 import { restrictedActionTitle } from '../lib/restrictedMode';
+import { ForwardOmittedContextDivider } from './ForwardOmittedContextDivider';
 import {
-  ForwardOmittedContextDivider,
   INITIAL_OMITTED_GAP_STATE,
   type OmittedGapUiState,
-} from './ForwardOmittedContextDivider';
-import { forwardDiffRowBadgeLabel } from './ForwardLocalDiffModal';
+} from './ForwardOmittedContextDivider.shared';
+import { forwardDiffRowBadgeLabel } from './ForwardLocalDiffModal.shared';
 
 export interface ForwardQ4ContextProps {
   sourceResolution: ForwardSourceResolution | null;

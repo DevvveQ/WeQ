@@ -18,7 +18,8 @@ import { locationPoint } from '@weq/service/location-ark';
 import { cn } from './classNames';
 import { DEFAULT_CENTER, DEFAULT_ZOOM, project, formatCoordinate } from './locationPicker.shared';
 import { type MapView, MIN_ZOOM, MAX_ZOOM, clampView } from './locationShareMap.shared';
-import { SlippyMapTiles, useSlippyMapInteraction } from './slippyMap';
+import { SlippyMapTiles } from './slippyMap';
+import { useSlippyMapInteraction } from './slippyMap.shared';
 
 export function LocationPicker({
   latitude,

@@ -2,7 +2,8 @@ import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Window as HappyWindow } from 'happy-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { QqCall, resolveCallActionMedia } from '../src/renderer/src/components/QqCall';
+import { QqCall } from '../src/renderer/src/components/QqCall';
+import { resolveCallActionMedia } from '../src/renderer/src/components/QqCall.shared';
 import { CallActionContext, ForwardCarrierContext } from '../src/renderer/src/state/messageContext';
 
 const mocks = vi.hoisted(() => ({

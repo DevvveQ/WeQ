@@ -814,7 +814,9 @@ html[data-weq-layout='single']
   .weq-message-side
   > .qq-voice-transcribe-btn.is-hover-only,
 .weq-message-side:hover > .qq-voice-transcribe-btn.is-hover-only,
-.weq-message-side > .qq-voice-transcribe-btn.is-hover-only:focus-visible,
+:where(:root:not([data-weq-input-modality='pointer']))
+  .weq-message-side
+  > .qq-voice-transcribe-btn.is-hover-only:focus-visible,
 :where(:root:not([data-weq-input-modality='pointer']))
   .message-line:focus-visible
   .weq-message-side

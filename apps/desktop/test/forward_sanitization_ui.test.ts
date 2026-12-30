@@ -21,10 +21,8 @@ import {
   usableForwardAvatarKey,
 } from '../src/renderer/src/lib/forwardRecordActions';
 import { chooseReplySource, origSenderDisplay } from '../src/renderer/src/lib/replyPreview';
-import {
-  ForwardSelectionAnalysis,
-  summarizeForwardSelection,
-} from '../src/renderer/src/components/ForwardSelectionAnalysis';
+import { ForwardSelectionAnalysis } from '../src/renderer/src/components/ForwardSelectionAnalysis';
+import { summarizeForwardSelection } from '../src/renderer/src/components/ForwardSelectionAnalysis.shared';
 import {
   messageRecordField,
   messageSnapshotField,

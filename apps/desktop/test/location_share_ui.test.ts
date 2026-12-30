@@ -7,7 +7,7 @@ import { LocationShareMap, type MapView } from '@renderer/im-template/template/l
 import { LocationPicker } from '@renderer/im-template/template/locationPicker';
 import { LocationSharePanel } from '@renderer/im-template/template/locationSharePanel';
 import { QqMessageContent } from '@renderer/components/QqMessageContent';
-import { isLegacyShareLocationText } from '@renderer/components/QqShareLocation';
+import { isLegacyShareLocationText } from '@renderer/components/QqShareLocation.shared';
 import {
   ForwardCarrierContext,
   LocationShareEntryContext,

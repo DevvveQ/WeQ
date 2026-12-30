@@ -30,7 +30,8 @@ import {
   formatDistance,
   formatReportAge,
 } from './locationShareMap.shared';
-import { SlippyMapTiles, useSlippyMapInteraction } from './slippyMap';
+import { SlippyMapTiles } from './slippyMap';
+import { useSlippyMapInteraction } from './slippyMap.shared';
 
 /** 触摸双击放大窗口（毫秒 / 像素）。 */
 const DOUBLE_TAP_MS = 300;

@@ -1,5 +1,4 @@
 import { useContext, useEffect, useMemo, useState, type ReactElement } from 'react';
-import type { QueryClient } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, DatabaseBackup, Info, Loader2, Undo2, X } from 'lucide-react';
 import type {
   ForwardMissingLocalNode,
@@ -8,92 +7,19 @@ import type {
   ForwardSupplementRoamingHint,
 } from '@weq/service';
 import type { AccountStateBinding } from '../lib/clientPreferences';
+import {
+  buildForwardSupplementItems,
+  dispatchForwardSupplementChanged,
+  invalidateForwardSupplementQueries,
+  summarizeSupplementCandidates,
+  type ForwardSupplementApplyItemPayload,
+} from '../lib/forwardSupplementUi';
 import { WebStartupCache } from '../lib/webStartupCache';
 import { client } from '../trpc/client';
 import { Modal } from './Dialog';
 import { useToastApi } from './Toast.shared';
 
-export const FORWARD_SUPPLEMENT_CHANGED_EVENT = 'weq:forward-supplement-changed';
-
-export interface ForwardSupplementApplyItemPayload {
-  msgSeq?: string;
-  clientSeq?: string;
-  sendTime: number;
-  sanitizationLevel: ForwardMissingLocalNode['sanitizationLevel'];
-  senderUid?: string;
-  senderUin?: string;
-  sendNick?: string;
-  sendMemberName?: string;
-  msgType?: number;
-  record: {
-    elements: unknown[];
-    avatarEncryptedUin?: string;
-    avatarUrl?: string;
-  };
-}
-
-/** 将 `omittedSummary.missingLocalNodes` 转换为 `forwardSupplement.applySupplements` 入参条目。 */
-export function buildForwardSupplementItems(
-  nodes: readonly ForwardMissingLocalNode[],
-): ForwardSupplementApplyItemPayload[] {
-  return nodes.map((node) => ({
-    ...(node.msgSeq && node.msgSeq !== '0' ? { msgSeq: node.msgSeq } : {}),
-    ...(node.clientSeq && node.clientSeq !== '0' ? { clientSeq: node.clientSeq } : {}),
-    sendTime: node.sendTime,
-    sanitizationLevel: node.sanitizationLevel,
-    ...(node.senderUid ? { senderUid: node.senderUid } : {}),
-    ...(node.senderUin ? { senderUin: node.senderUin } : {}),
-    ...(node.sendNick ? { sendNick: node.sendNick } : {}),
-    ...(node.sendMemberName ? { sendMemberName: node.sendMemberName } : {}),
-    msgType: node.msgType,
-    record: {
-      elements: node.elements,
-      ...(node.avatarEncryptedUin ? { avatarEncryptedUin: node.avatarEncryptedUin } : {}),
-      ...(node.avatarUrl ? { avatarUrl: node.avatarUrl } : {}),
-    },
-  }));
-}
-
-export function summarizeSupplementCandidates(nodes: readonly ForwardMissingLocalNode[]): {
-  total: number;
-  sanitizedCount: number;
-  fullSanitizedCount: number;
-} {
-  let sanitizedCount = 0;
-  let fullSanitizedCount = 0;
-  for (const node of nodes) {
-    if (node.sanitizationLevel !== 'none') sanitizedCount++;
-    if (node.sanitizationLevel === 'full') fullSanitizedCount++;
-  }
-  return { total: nodes.length, sanitizedCount, fullSanitizedCount };
-}
-
-export function invalidateForwardSupplementQueries(
-  queryClient: QueryClient | null | undefined,
-): void {
-  if (!queryClient) return;
-  const targets = [
-    ['account', 'listLatest'],
-    ['account', 'listBefore'],
-    ['account', 'listAfter'],
-    ['forwardSupplement', 'list'],
-    ['forwardSource', 'omittedSummary'],
-    ['forwardSource', 'compareLocal'],
-  ];
-  for (const key of targets) {
-    void queryClient.invalidateQueries({ queryKey: [key] });
-  }
-}
-
-export function dispatchForwardSupplementChanged(detail: {
-  kind: ForwardSourceConvKind;
-  convId: string;
-  sourceForwardMsgId: string;
-}): void {
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent(FORWARD_SUPPLEMENT_CHANGED_EVENT, { detail }));
-  }
-}
+export type { ForwardSupplementApplyItemPayload };
 
 export interface ForwardSupplementDialogProps {
   binding?: AccountStateBinding | null;

@@ -209,9 +209,10 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 8px 2px 3px;
+  padding: var(--weq-pill-sm-pad) var(--weq-pill-sm-end) var(--weq-pill-sm-pad)
+    var(--weq-pill-sm-pad);
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill);
   background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 10%, transparent);
   color: var(--weq-fg-primary, #111111);
   font-family: inherit;
@@ -1017,9 +1018,10 @@ html[data-theme='dark'] .lbs-map {
   align-items: center;
   gap: 6px;
   max-width: 170px;
-  padding: 4px 9px 4px 5px;
+  padding: var(--weq-pill-md-pad) var(--weq-pill-md-end) var(--weq-pill-md-pad)
+    var(--weq-pill-md-pad);
   border: 1px solid color-mix(in srgb, var(--im-color-line, #dedede) 78%, transparent);
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill);
   background: color-mix(in srgb, var(--weq-fg-muted, #858585) 5%, transparent);
   color: var(--weq-fg-primary, #111111);
   font-family: inherit;
