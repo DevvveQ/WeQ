@@ -1,3 +1,5 @@
+import { remoteWorkspaceCheckPending, subscribeRemoteWorkspaceCheck } from './remoteWorkspaceCheck';
+
 export type RemoteConnectionState = 'connected' | 'network' | 'connection';
 
 declare global {
@@ -7,16 +9,17 @@ declare global {
 }
 
 export function watchRemoteForeground(resume: (verified: boolean) => void) {
-  let wasHidden = false;
+  let needsProbe = false;
   let delivered = 0;
   const check = () => {
     if (document.visibilityState === 'hidden') {
-      wasHidden = true;
+      needsProbe = true;
       return;
     }
+    if (remoteWorkspaceCheckPending()) return;
     const snapshot = window.weqRemoteConnection;
-    const shown = wasHidden;
-    wasHidden = false;
+    const shown = needsProbe;
+    needsProbe = false;
     if (typeof snapshot?.foreground !== 'number') {
       if (shown) resume(false);
       return;
@@ -25,10 +28,18 @@ export function watchRemoteForeground(resume: (verified: boolean) => void) {
     delivered = snapshot.foreground;
     resume(true);
   };
+  const online = () => {
+    needsProbe = true;
+    check();
+  };
+  const stop = subscribeRemoteWorkspaceCheck(check);
+  window.addEventListener('online', online);
   document.addEventListener('visibilitychange', check);
   window.addEventListener('weq-remote-connection', check);
   check();
   return () => {
+    stop();
+    window.removeEventListener('online', online);
     document.removeEventListener('visibilitychange', check);
     window.removeEventListener('weq-remote-connection', check);
   };

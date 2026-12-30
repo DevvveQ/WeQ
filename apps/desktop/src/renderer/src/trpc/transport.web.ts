@@ -8,7 +8,6 @@
  */
 
 import {
-  createWSClient,
   httpLink,
   splitLink,
   wsLink,
@@ -73,14 +72,13 @@ const wsOptions = {
   onOpen: () => useWebConnection.getState().connected(),
   onClose: () => useWebConnection.getState().disconnected(),
 };
-const remoteWs = isRemoteClient() ? createRemoteSubscriptionClient(wsOptions) : undefined;
-const wsClient = remoteWs ?? createWSClient(wsOptions);
-if (remoteWs) {
+const wsClient = createRemoteSubscriptionClient(wsOptions);
+if (typeof document !== 'undefined') {
   const canCheck = () => !remoteWorkspaceCheckPending() && document.visibilityState !== 'hidden';
   watchRemoteForeground((verified) => {
     if (!canCheck()) return;
     if (verified) useWebConnection.getState().foregroundVerified();
-    void remoteWs.check(canCheck).then((replied) => {
+    void wsClient.check(canCheck).then((replied) => {
       if (!verified && replied && canCheck()) useWebConnection.getState().foregroundVerified();
     });
   });

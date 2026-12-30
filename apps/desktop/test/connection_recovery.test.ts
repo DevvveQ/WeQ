@@ -87,6 +87,19 @@ it('新版手机壳只在回前台且验证成功后交付一次，旧壳沿用�
   expect(resume.mock.calls).toEqual([[true], [true], [false]]);
 });
 
+it('网页回前台时等待工作区验证，断网恢复时重新探测订阅', () => {
+  const resume = vi.fn();
+  cleanup.push(watchRemoteForeground(resume));
+  show('hidden');
+  setRemoteWorkspaceCheckPending(true);
+  show('visible');
+  expect(resume).not.toHaveBeenCalled();
+  setRemoteWorkspaceCheckPending(false);
+  expect(resume.mock.calls).toEqual([[false]]);
+  window.dispatchEvent(new Event('online'));
+  expect(resume.mock.calls).toEqual([[false], [false]]);
+});
+
 it('仅回前台时补查任务，不重复读取其他面板或主动拉取不活跃任务', async () => {
   const client = new QueryClient({ defaultOptions: { queries: { refetchOnMount: false } } });
   cleanup.push(() => client.clear());
@@ -190,6 +203,18 @@ it('探测正常保留原订阅，旧连接无响应时无需等待关闭就能�
   expect(useWebConnection.getState().status).toBe('connected');
   replacement.respond(liveId, 'new');
   expect(onData.mock.calls).toEqual([['new']]);
+
+  // 浏览器网络故障先 error 后 close，tRPC v10 此时会跳过 onClose 回调。
+  const before = useWebConnection.getState().recovery;
+  replacement.dispatchEvent(new Event('error'));
+  replacement.dispatchEvent(new Event('close'));
+  await vi.advanceTimersByTimeAsync(1000);
+  sockets[2]!.open();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(useWebConnection.getState().recovery).toBe(before + 1);
+  expect(sockets[2]!.sent.map((item) => item.params?.path)).toEqual(['account.onDbChanged']);
+  sockets[2]!.respond(liveId, 'reconnected');
+  expect(onData.mock.calls).toEqual([['new'], ['reconnected']]);
 });
 
 it('目录独立校准，优先查询先取空位，隐藏后暂停余下读取', async () => {

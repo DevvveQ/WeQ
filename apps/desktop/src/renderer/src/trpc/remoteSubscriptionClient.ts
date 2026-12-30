@@ -15,7 +15,18 @@ export function createRemoteSubscriptionClient(opts: WebSocketClientOptions) {
     const instance = createWSClient({
       ...opts,
       onOpen: () => {
-        if (client === instance && !closed) opts.onOpen?.();
+        if (client !== instance || closed) return;
+        // v10 在 error 时先进入 connecting，随后 close 不再通知上层。保留断线信号供重连补查。
+        const socket = instance.getConnection();
+        socket.addEventListener(
+          'error',
+          () => {
+            if (!closed && client === instance && socket === instance.getConnection())
+              opts.onClose?.();
+          },
+          { once: true },
+        );
+        opts.onOpen?.();
       },
       onClose: (cause) => {
         if (client === instance && !closed) opts.onClose?.(cause);

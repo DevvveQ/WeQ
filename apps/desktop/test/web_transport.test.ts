@@ -11,7 +11,7 @@ import { isWebTransportError } from '../src/renderer/src/lib/webTransportError';
 import { useWebConnection } from '../src/renderer/src/state/webConnection';
 import { createTrpcHandler } from '../src/main/web/trpc_adapter';
 
-const socket = vi.hoisted(() => vi.fn(() => ({})));
+const socket = vi.hoisted(() => vi.fn(() => ({ getConnection: () => new EventTarget() })));
 vi.mock('@trpc/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@trpc/client')>()),
   createWSClient: socket,
