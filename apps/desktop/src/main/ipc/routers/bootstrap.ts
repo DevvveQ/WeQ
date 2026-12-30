@@ -3989,7 +3989,7 @@ export const bootstrapRouter = router({
   /** 仅桌面首屏领走启动页与失败信息，重载不重设栏目、不重复弹错。 */
   desktopStartup: procedure.query(async (): Promise<StartupResult> => {
     const config = requireBootstrap().userConfig;
-    if (!getAppContext().account && !getHost().startupReadOnly && !isStartupSafeMode()) {
+    if (!getHost().startupReadOnly && !isStartupSafeMode() && !getAppContext().account) {
       // 正常启动已由主进程调度；文件恢复曾失败时，在恢复成功后补上未开始的任务。
       void desktopStartupAccount().start(() =>
         openStartupAccount(config, bootstrapRouter.createCaller({}), process.platform === 'darwin'),

@@ -48,11 +48,11 @@ describe('闪传卡片转发', () => {
     ).toEqual({ kind: 'flashTransfer', fileSetId: flash.data.flashTransferInfo.fileSetId });
   });
 
-  it('普通 Markdown 仍走元素发送，闪传不与其它内容混发或静默丢字', () => {
+  it('普通 Markdown 仍走元素发送（降级纯文本），闪传不与其它内容混发或静默丢字', () => {
     const plain = { type: 'markdown', data: { markdownContent: '**hello**' } };
     expect(repeatSendPlan([plain], new Map(), false)).toEqual({
       kind: 'elements',
-      elements: [{ kind: 'markdown', markdownContent: '**hello**' }],
+      elements: [{ kind: 'text', textContent: 'hello' }],
     });
     expect(forwardUnsupportedReason([flash, plain])).toMatch(/闪传.*混合/);
     const token = elementToToken({ kind: 'markdown', ...flash.data });

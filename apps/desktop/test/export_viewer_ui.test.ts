@@ -271,7 +271,7 @@ it('目录尚未扫完即显示来源和消息，继续显示扫描动画；追�
   expect(host.textContent).toContain('合成归档');
   expect(host.textContent).toContain('嵌套正文');
   expect(host.querySelector('[role=status]')?.textContent).toContain('扫描中');
-  expect(host.querySelector('[role=status] svg.weq-spin')).not.toBeNull();
+  expect(host.querySelector('[role=status] .weq-loading-indicator-spinner svg')).not.toBeNull();
   await act(async () =>
     f.event({
       kind: 'source',

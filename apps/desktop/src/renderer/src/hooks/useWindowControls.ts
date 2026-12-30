@@ -54,7 +54,7 @@ export function useWindowControls(): WindowControlsStyle {
       };
     }
     const ipc = window.electron?.ipcRenderer;
-    if (!ipc) return;
+    if (!ipc || typeof ipc.on !== 'function' || typeof ipc.invoke !== 'function') return;
     const off = ipc.on('window:controls-changed', (_event, value: unknown) => update(value));
     void ipc
       .invoke('window:get-controls')
