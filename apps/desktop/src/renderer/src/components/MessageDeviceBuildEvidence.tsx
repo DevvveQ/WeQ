@@ -4,8 +4,10 @@ import { NumericText } from './NumericText';
 
 export function MessageDeviceBuildEvidence({
   evidence,
+  hideInferenceLabel = false,
 }: {
   evidence: ReturnType<typeof deviceBuildEvidence>;
+  hideInferenceLabel?: boolean;
 }) {
   if (!evidence) return null;
   const { inference } = evidence;
@@ -14,7 +16,9 @@ export function MessageDeviceBuildEvidence({
       {evidence.versions.length ? (
         <tr>
           <th scope="row">已知版本</th>
-          <td>{evidence.versions.join(' / ')}</td>
+          <td>
+            <NumericText>{evidence.versions.join(' / ')}</NumericText>
+          </td>
         </tr>
       ) : evidence.versionRange?.min ? (
         <tr>
@@ -22,18 +26,22 @@ export function MessageDeviceBuildEvidence({
             {evidence.versionRange.max === evidence.versionRange.min ? '推测版本' : '推测版本范围'}
           </th>
           <td>
-            {evidence.versionRange.max
-              ? evidence.versionRange.max === evidence.versionRange.min
-                ? evidence.versionRange.min
-                : `${evidence.versionRange.min}–${evidence.versionRange.max}`
-              : `不早于 ${evidence.versionRange.min}`}
+            <NumericText>
+              {evidence.versionRange.max
+                ? evidence.versionRange.max === evidence.versionRange.min
+                  ? evidence.versionRange.min
+                  : `${evidence.versionRange.min}–${evidence.versionRange.max}`
+                : `不早于 ${evidence.versionRange.min}`}
+            </NumericText>
           </td>
         </tr>
       ) : null}
       {evidence.releaseDates.length ? (
         <tr>
           <th scope="row">公开发布日期</th>
-          <td>{evidence.releaseDates.join(' / ')}</td>
+          <td>
+            <NumericText>{evidence.releaseDates.join(' / ')}</NumericText>
+          </td>
         </tr>
       ) : null}
       {evidence.beta ? (
@@ -76,7 +84,7 @@ export function MessageDeviceBuildEvidence({
           </td>
         </tr>
       ) : null}
-      {inference ? (
+      {inference && !hideInferenceLabel ? (
         <tr>
           <th scope="row">推断依据</th>
           <td>{inference.label}</td>
@@ -87,7 +95,8 @@ export function MessageDeviceBuildEvidence({
           <tr>
             <th scope="row">同批次锚点</th>
             <td>
-              <NumericText>{inference.anchorId}</NumericText>（{inference.anchorVersion}）
+              <NumericText>{inference.anchorId}</NumericText>（
+              <NumericText>{inference.anchorVersion}</NumericText>）
             </td>
           </tr>
           <tr>
@@ -96,8 +105,16 @@ export function MessageDeviceBuildEvidence({
               <NumericText>
                 {inference.offset > 0 ? `+${inference.offset}` : String(inference.offset)}
               </NumericText>
-              {inference.channelSlot !== undefined ? `，渠道槽 ${inference.channelSlot}` : ''}
-              {inference.batchSlot !== undefined ? `，批次槽 ${inference.batchSlot}` : ''}
+              {inference.channelSlot !== undefined ? (
+                <>
+                  ，渠道槽 <NumericText>{inference.channelSlot}</NumericText>
+                </>
+              ) : null}
+              {inference.batchSlot !== undefined ? (
+                <>
+                  ，批次槽 <NumericText>{inference.batchSlot}</NumericText>
+                </>
+              ) : null}
             </td>
           </tr>
         </>
