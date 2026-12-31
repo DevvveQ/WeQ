@@ -123,6 +123,10 @@ export function retainDevelopmentMainChunks(): Plugin {
   return {
     name: 'weq-retain-development-main-chunks',
     apply: 'build',
+    configResolved(config) {
+      // 显式声明首次构建清空输出，避免 Vite 按根目录包含关系判断时因 Windows 短路径漏清理。
+      if (config.build.watch) config.build.emptyOutDir = true;
+    },
     writeBundle() {
       const { build } = this.environment.config;
       if (build.watch) build.emptyOutDir = false;
