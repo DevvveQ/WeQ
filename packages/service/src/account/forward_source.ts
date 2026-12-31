@@ -597,6 +597,13 @@ export interface CandidateVerificationResult {
 export interface VerifyLocalCandidateOptions {
   /** 仅在节点序号缺失（`msgSeq=0` / 私聊 `clientSeq=0 && msgSeq=0`）时，允许按高熵内容指纹兜底核验。 */
   allowMissingSeqContentFallback?: boolean;
+  /**
+   * 群临时会话（`c2c_msg_table` 中 `40010=100` 等）被 QQ 序列化为 `chatType=2` 节点时，
+   * 仅保留 `msgSeq (40003)` 且 `msgRandom (40002)` 可能被重写；允许在 `convKind === 'c2c'`
+   * 且 `node.chatType === 2 && node.clientSeq === 0n && node.msgSeq > 0n` 时放宽 `msgRandom` 冲突，
+   * 但要求必须命中实质内容指纹且非占位发送者不冲突（拒绝撤回灰条与仅 elemType 弱匹配）。
+   */
+  allowGroupSerializedC2cFallback?: boolean;
 }
 
 function setsIntersect(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
@@ -781,17 +788,33 @@ export function verifyLocalCandidate(
     }
   }
 
-  // 非零 40002 (msgRandom) 冲突则直接拒判
+  // 非零 40002 (msgRandom) 冲突则直接拒判；仅在群临时会话伪装群聊兜底时允许放宽。
+  // 在该跨表兜底模式下，除非非零 msgRandom 明确一致（randMatched === true），否则一律要求
+  // 实质内容指纹匹配且非占位发送者不冲突（同时覆盖在线 FetchedForwardRecord 的 msgRandom=0n）。
   const localRandom = localRow.msgRandom ?? 0n;
+  const allowRewrittenTempC2cRandom =
+    opts?.allowGroupSerializedC2cFallback === true &&
+    convKind === 'c2c' &&
+    node.chatType === 2 &&
+    node.clientSeq === 0n &&
+    node.msgSeq > 0n;
   let randMatched: boolean | null = null;
   if (node.msgRandom > 0n && localRandom > 0n) {
     if (node.msgRandom !== localRandom) {
-      return { matched: false, strength: 'none', dtSeconds, randMatched: false };
+      if (!allowRewrittenTempC2cRandom) {
+        return { matched: false, strength: 'none', dtSeconds, randMatched: false };
+      }
+      randMatched = false;
+    } else {
+      randMatched = true;
     }
-    randMatched = true;
   }
+  const requireStrictTempC2cProof = allowRewrittenTempC2cRandom && randMatched !== true;
 
   const senderMatched = matchSenderIdentity(node, localRow);
+  if (requireStrictTempC2cProof && senderMatched === false) {
+    return { matched: false, strength: 'none', dtSeconds, randMatched };
+  }
 
   // 缺序号内容兜底模式：严禁匹配撤回灰条、弱文本或仅类型相同，必须命中高熵内容指纹
   if (!seqVerified) {
@@ -814,6 +837,9 @@ export function verifyLocalCandidate(
 
   // 原生撤回灰条边界
   if (isNativeRecalledRow(localRow)) {
+    if (requireStrictTempC2cProof) {
+      return { matched: false, strength: 'none', dtSeconds, randMatched };
+    }
     return {
       matched: true,
       strength: randMatched === true ? 'strong' : 'recalled_weak',
@@ -857,8 +883,9 @@ export function verifyLocalCandidate(
 
   // 降级占位文案宽容（如转发侧为「该消息类型暂不支持查看」，本地为非文本元素）
   if (
-    (nodeFp.isDegradedPlaceholderText && localFp.elemTypes.size > 0) ||
-    (localFp.isDegradedPlaceholderText && nodeFp.elemTypes.size > 0)
+    !requireStrictTempC2cProof &&
+    ((nodeFp.isDegradedPlaceholderText && localFp.elemTypes.size > 0) ||
+      (localFp.isDegradedPlaceholderText && nodeFp.elemTypes.size > 0))
   ) {
     return {
       matched: true,
@@ -876,6 +903,7 @@ export function verifyLocalCandidate(
   const localHasSubstantiveText =
     localFp.normalizedText.length > 0 && !localFp.isDegradedPlaceholderText;
   if (
+    !requireStrictTempC2cProof &&
     !nodeHasSubstantiveText &&
     !localHasSubstantiveText &&
     areEquivalentForwardMsgTypes(node.msgType, localRow.msgType) &&
@@ -1768,6 +1796,34 @@ export class ForwardSourceService {
         if (res.tier) chosenTier = chosenTier ?? res.tier;
         if (res.usedDriftFallback) usedDriftFallback = true;
       }
+
+      // 2e. 群临时会话伪装群聊兜底：QQ 转发群临时会话（c2c_msg_table 中 40010=100 等）时，
+      //     40900 会写成 chatType=2 + 284840486 + msgSeq(40003) + clientSeq=0 且可能重写 msgRandom(40002)。
+      //     仅在群聊反查无强命中（忽略孤立撤回弱命中）且无显式真实群号时，按 (40050, 40003) 回查私聊表。
+      const groupHasStrongMatch = [...accumulators.values()].some(
+        (a) => a.kind === 'group' && a.strongHits >= 1,
+      );
+      if (!groupHasStrongMatch && meta.directGroupCodes.length === 0 && groupAnchors.length > 0) {
+        const groupAsC2cAnchors = groupAnchors.filter(
+          (a) => a.clientSeq === 0n && a.msgSeq > 0n && !extractDirectGroupCode(a),
+        );
+        if (groupAsC2cAnchors.length > 0) {
+          const hadStrongC2cMatch = [...accumulators.values()].some(
+            (a) => a.kind === 'c2c' && a.strongHits >= 1,
+          );
+          const res = await this.searchGroupSerializedC2cAnchors(
+            groupAsC2cAnchors,
+            input.signal,
+            (anchor, row, strength, tier, seqVerified) => {
+              recordHit('c2c', row.targetUid, anchor, row, strength, tier, seqVerified);
+            },
+          );
+          if (res.tier) {
+            chosenTier = hadStrongC2cMatch ? (chosenTier ?? res.tier) : res.tier;
+          }
+          if (res.usedDriftFallback) usedDriftFallback = true;
+        }
+      }
     };
 
     await runWithSignal(input.signal, matchAnchors);
@@ -1920,10 +1976,41 @@ export class ForwardSourceService {
     });
     let result: ForwardSourceResolution;
 
+    // 仅当全部 chatType=2 与 chatType=1 抽样锚点均收敛到唯一的同一私聊会话（且无 C3 第三方私聊或
+    // 冲突的 C1 对端）时，才取消 M1 混合标记，避免把「临时会话 + 异人私聊/第三方私聊」误收敛为单源。
+    const singleVerifiedC2c =
+      verifiedAccs.length === 1 && verifiedAccs[0]!.kind === 'c2c' ? verifiedAccs[0]! : undefined;
+    const resolvedC1PeerUid =
+      meta.directC1Peer?.uid ||
+      (meta.directC1Peer?.uin
+        ? (this.session.uidMap.uidByUin(BigInt(meta.directC1Peer.uin)) ?? '')
+        : '');
+    const c1PeerAgrees =
+      !meta.directC1Peer ||
+      Boolean(resolvedC1PeerUid && resolvedC1PeerUid === singleVerifiedC2c?.convId);
+    const c2cSideAgrees = Boolean(
+      singleVerifiedC2c &&
+        !meta.thirdPartyC3Participants &&
+        c1PeerAgrees &&
+        (c2cAnchors.length > 0
+          ? c2cAnchors.every((a) => singleVerifiedC2c.strongAnchorIndices.has(a.index))
+          : missingSeqC2cAnchors.length > 0
+            ? missingSeqC2cAnchors.every((a) => singleVerifiedC2c.strongAnchorIndices.has(a.index))
+            : Boolean(resolvedC1PeerUid && resolvedC1PeerUid === singleVerifiedC2c.convId)),
+    );
+    const allGroupAnchorsResolvedToSingleC2c = Boolean(
+      singleVerifiedC2c &&
+        meta.directGroupCodes.length === 0 &&
+        groupAnchors.length > 0 &&
+        groupAnchors.every((a) => singleVerifiedC2c.strongAnchorIndices.has(a.index)) &&
+        c2cSideAgrees,
+    );
+    const effectiveMixedChatTypes = meta.mixedChatTypes && !allGroupAnchorsResolvedToSingleC2c;
+
     // 3. 四档结构化裁决
-    if (meta.mixedChatTypes || allMultiCandidates.length >= 2) {
+    if (effectiveMixedChatTypes || allMultiCandidates.length >= 2) {
       const multiReason: ForwardSourceMultiReason =
-        meta.mixedChatTypes || extraDirectGroupEntries.length > 0
+        effectiveMixedChatTypes || extraDirectGroupEntries.length > 0
           ? 'mixed'
           : (inferredMultiReason ?? 'mixed');
       const nodeAnchorTargets = allMultiCandidates
@@ -1939,7 +2026,7 @@ export class ForwardSourceService {
         status: 'multi-source',
         sources: allMultiCandidates,
         multiReason,
-        mixedChatTypes: meta.mixedChatTypes || undefined,
+        mixedChatTypes: effectiveMixedChatTypes || undefined,
         ...(nodeAnchors && Object.keys(nodeAnchors).length > 0 ? { nodeAnchors } : {}),
         ...(chosenTier ? { matchTier: chosenTier } : {}),
         ...(usedDriftFallback ? { usedDriftFallback: true } : {}),
@@ -2168,7 +2255,12 @@ export class ForwardSourceService {
       } else {
         const c2cNodes = nodes.filter(
           (n) =>
-            (n.chatType === 1 || n.chatType === 0) &&
+            (n.chatType === 1 ||
+              n.chatType === 0 ||
+              (n.chatType === 2 &&
+                !extractDirectGroupCode(n) &&
+                n.clientSeq === 0n &&
+                n.msgSeq > 0n)) &&
             n.sendTime > 0n &&
             (n.clientSeq > 0n || n.msgSeq > 0n || hasHighEntropyContentPotential(n.fingerprint)),
         );
@@ -2186,6 +2278,11 @@ export class ForwardSourceService {
         for (const node of lookupNodes) {
           throwIfAborted(signal);
           const hasSeq = node.clientSeq > 0n || node.msgSeq > 0n;
+          const isGroupSerializedC2c =
+            node.chatType === 2 &&
+            !extractDirectGroupCode(node) &&
+            node.clientSeq === 0n &&
+            node.msgSeq > 0n;
           const rows = await this.session.c2cMsgs.findInPartitionBySendTime(
             part,
             node.sendTime - 1n,
@@ -2197,7 +2294,11 @@ export class ForwardSourceService {
             node,
             rows,
             'c2c',
-            hasSeq ? undefined : { allowMissingSeqContentFallback: true },
+            hasSeq
+              ? isGroupSerializedC2c
+                ? { allowGroupSerializedC2cFallback: true }
+                : undefined
+              : { allowMissingSeqContentFallback: true },
           );
           if (match && isLocalRowVisibleForJump(match.row, this.deletedMsgs, showDeletedMessages)) {
             addAnchor(node.index, {
@@ -2568,6 +2669,127 @@ export class ForwardSourceService {
     return { usedDriftFallback: false };
   }
 
+  /**
+   * 群临时会话伪装群聊二级索引反查（Fast Path A → Fast Path B，无索引绝不退化全表扫描）。
+   * 针对 QQ 将群临时会话（`c2c_msg_table` 中 `40010=100` 等）序列化为 `chatType=2` + `msgSeq(40003)`
+   * + `clientSeq=0`（且可能重写 `msgRandom`）的合并转发节点，按 `(40050, 40003)` 回查私聊表。
+   */
+  private async searchGroupSerializedC2cAnchors(
+    anchors: readonly NormalizedForwardNode[],
+    signal: AbortSignal | undefined,
+    onMatch: (
+      anchor: NormalizedForwardNode,
+      row: C2cMsg,
+      strength: 'strong' | 'recalled_weak',
+      tier: ForwardSourceMatchTier,
+      seqVerified: boolean,
+    ) => void,
+  ): Promise<{ tier?: ForwardSourceMatchTier; usedDriftFallback: boolean }> {
+    const opts: VerifyLocalCandidateOptions = { allowGroupSerializedC2cFallback: true };
+
+    if (await this.hasC2cSendTimeIndex()) {
+      let strongHits = 0;
+      for (const anchor of anchors) {
+        throwIfAborted(signal);
+        const rows = await this.session.c2cMsgs.findBySendTimeAndMsgSeq(
+          anchor.sendTime,
+          anchor.sendTime,
+          anchor.msgSeq,
+          FAST_PATH_A_LIMIT,
+        );
+        const matches = pickBestLocalCandidates(anchor, rows, 'c2c', (r) => r.targetUid, opts);
+        for (const match of matches) {
+          if (match.verification.strength === 'strong') strongHits++;
+          onMatch(
+            anchor,
+            match.row,
+            match.verification.strength as 'strong' | 'recalled_weak',
+            'fast_path_a',
+            match.verification.seqVerified !== false,
+          );
+        }
+      }
+      if (strongHits > 0) return { tier: 'fast_path_a', usedDriftFallback: false };
+
+      let driftHits = 0;
+      for (const anchor of anchors) {
+        throwIfAborted(signal);
+        const rows = await this.session.c2cMsgs.findBySendTimeAndMsgSeq(
+          anchor.sendTime - 1n,
+          anchor.sendTime + 1n,
+          anchor.msgSeq,
+          FAST_PATH_A_LIMIT,
+        );
+        const matches = pickBestLocalCandidates(anchor, rows, 'c2c', (r) => r.targetUid, opts);
+        for (const match of matches) {
+          driftHits++;
+          onMatch(
+            anchor,
+            match.row,
+            match.verification.strength as 'strong' | 'recalled_weak',
+            'fast_path_a',
+            match.verification.seqVerified !== false,
+          );
+        }
+      }
+      return { tier: driftHits > 0 ? 'fast_path_a' : undefined, usedDriftFallback: driftHits > 0 };
+    }
+
+    if (await this.hasBuddyFtsSendTimeIndex()) {
+      let strongHits = 0;
+      for (const anchor of anchors) {
+        throwIfAborted(signal);
+        const msgIds = await this.session.buddyMsgFts.findMsgIdsBySendTime(
+          anchor.sendTime,
+          anchor.sendTime,
+          FAST_PATH_B_LIMIT,
+          { msgSeq: anchor.msgSeq, directOnly: true },
+        );
+        if (msgIds.length === 0) continue;
+        const rows = await this.session.c2cMsgs.listByMsgIds(msgIds, { directOnly: true });
+        const matches = pickBestLocalCandidates(anchor, rows, 'c2c', (r) => r.targetUid, opts);
+        for (const match of matches) {
+          if (match.verification.strength === 'strong') strongHits++;
+          onMatch(
+            anchor,
+            match.row,
+            match.verification.strength as 'strong' | 'recalled_weak',
+            'fast_path_b',
+            match.verification.seqVerified !== false,
+          );
+        }
+      }
+      if (strongHits > 0) return { tier: 'fast_path_b', usedDriftFallback: false };
+
+      let driftHits = 0;
+      for (const anchor of anchors) {
+        throwIfAborted(signal);
+        const msgIds = await this.session.buddyMsgFts.findMsgIdsBySendTime(
+          anchor.sendTime - 1n,
+          anchor.sendTime + 1n,
+          FAST_PATH_B_LIMIT,
+          { msgSeq: anchor.msgSeq, directOnly: true },
+        );
+        if (msgIds.length === 0) continue;
+        const rows = await this.session.c2cMsgs.listByMsgIds(msgIds, { directOnly: true });
+        const matches = pickBestLocalCandidates(anchor, rows, 'c2c', (r) => r.targetUid, opts);
+        for (const match of matches) {
+          driftHits++;
+          onMatch(
+            anchor,
+            match.row,
+            match.verification.strength as 'strong' | 'recalled_weak',
+            'fast_path_b',
+            match.verification.seqVerified !== false,
+          );
+        }
+      }
+      return { tier: driftHits > 0 ? 'fast_path_b' : undefined, usedDriftFallback: driftHits > 0 };
+    }
+
+    return { usedDriftFallback: false };
+  }
+
   /** 缺序号私聊高熵内容兜底：已知 C1 对端走分区 (40027,40050) 索引；否则仅在 40050 索引存在时反查。 */
   private async searchMissingSeqC2cAnchors(
     anchors: readonly NormalizedForwardNode[],
@@ -2862,8 +3084,17 @@ export async function alignForwardNodesToLocal(
     });
   }
 
-  // 私聊：走 (40027, 40050) 索引逐条对齐，先 ±0s 未命中补 ±1s
+  // 私聊：走 (40027, 40050) 索引逐条对齐，先 ±0s 未命中补 ±1s；
+  // 若对端未收录进 uidMap（无 sortNo 分区键）且无 40050 前导索引，则跳过避免全表扫描。
   const part: C2cPartition = await resolveC2cPartition(session.uidMap, sourceConvId);
+  if (!('sortNo' in part) && !(await session.c2cMsgs.hasLeadingSendTimeIndex())) {
+    return nodes.map((node) => ({
+      node,
+      localRow: null,
+      verification: null,
+      contentVerified: false,
+    }));
+  }
   const results: AlignedForwardNode[] = [];
 
   for (const node of nodes) {
@@ -2873,6 +3104,14 @@ export async function alignForwardNodesToLocal(
       continue;
     }
     const clientSeqFilter = node.clientSeq > 0n ? node.clientSeq : undefined;
+    const isGroupSerializedC2c =
+      node.chatType === 2 &&
+      !extractDirectGroupCode(node) &&
+      node.clientSeq === 0n &&
+      node.msgSeq > 0n;
+    const verifyOpts: VerifyLocalCandidateOptions | undefined = isGroupSerializedC2c
+      ? { allowGroupSerializedC2cFallback: true }
+      : undefined;
     const exactRows = await runWithSignal(signal, () =>
       session.c2cMsgs.findInPartitionBySendTime(
         part,
@@ -2882,7 +3121,7 @@ export async function alignForwardNodesToLocal(
         16,
       ),
     );
-    const exact = pickBestLocalCandidate(node, exactRows, 'c2c');
+    const exact = pickBestLocalCandidate(node, exactRows, 'c2c', verifyOpts);
     if (exact) {
       results.push({
         node,
@@ -2901,7 +3140,7 @@ export async function alignForwardNodesToLocal(
         16,
       ),
     );
-    const drift = pickBestLocalCandidate(node, driftRows, 'c2c');
+    const drift = pickBestLocalCandidate(node, driftRows, 'c2c', verifyOpts);
     if (drift) {
       results.push({
         node,

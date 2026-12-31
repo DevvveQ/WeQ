@@ -24,7 +24,7 @@
  *   41701  content    (the searchable flattened text)
  */
 
-import type { DatabaseAlgorithms, NtHelperBinding } from '@weq/native';
+import type { DatabaseAlgorithms, NtHelperBinding, SqlValue } from '@weq/native';
 import type { BuddyMsgFtsHit } from './types';
 import { toBigint } from './util';
 import type { C2cPartition } from './c2c';
@@ -371,23 +371,39 @@ export class BuddyMsgFtsDb {
   /**
    * Q4 Fast Path B：仅当 `buddy_msg_fts` 存在前导 `40050` 索引时按时间查候选 `40001` (msgId)，
    * 无索引时直接返回空数组，绝不退化为全表扫描。
+   * 可选下推 `msgSeq (40003)` 与 `directOnly (40010)` 过滤条件，避免同秒突发消息挤占 LIMIT 窗口。
    */
   async findMsgIdsBySendTime(
     sendTimeMin: bigint,
     sendTimeMax: bigint,
     limit = 32,
+    opts?: { msgSeq?: bigint; directOnly?: boolean },
   ): Promise<bigint[]> {
     if (!(await this.hasLeadingSendTimeIndex())) return [];
-    const rows =
-      sendTimeMin === sendTimeMax
-        ? await this.qq.query(`SELECT "40001" FROM buddy_msg_fts WHERE "40050" = ? LIMIT ?`, [
-            sendTimeMin,
-            BigInt(limit),
-          ])
-        : await this.qq.query(
-            `SELECT "40001" FROM buddy_msg_fts WHERE "40050" BETWEEN ? AND ? LIMIT ?`,
-            [sendTimeMin, sendTimeMax, BigInt(limit)],
-          );
+    const conds: string[] = [];
+    const params: SqlValue[] = [];
+    if (sendTimeMin === sendTimeMax) {
+      conds.push(`"40050" = ?`);
+      params.push(sendTimeMin);
+    } else {
+      conds.push(`"40050" BETWEEN ? AND ?`);
+      params.push(sendTimeMin, sendTimeMax);
+    }
+    if (opts?.msgSeq !== undefined) {
+      conds.push(`"40003" = ?`);
+      params.push(opts.msgSeq);
+    }
+    if (opts?.directOnly) {
+      const cols = await this.qq.tableColumns('buddy_msg_fts').catch(() => new Set<string>());
+      if (cols.has('40010')) {
+        conds.push(`("40010" IS NULL OR "40010" IN (1, 10, 99, 100, 101))`);
+      }
+    }
+    params.push(BigInt(limit));
+    const rows = await this.qq.query(
+      `SELECT "40001" FROM buddy_msg_fts WHERE ${conds.join(' AND ')} LIMIT ?`,
+      params,
+    );
     return rows.map((row) => toBigint(row[0])).filter((id) => id > 0n);
   }
 

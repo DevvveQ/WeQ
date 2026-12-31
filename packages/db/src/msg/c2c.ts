@@ -798,12 +798,14 @@ export class C2cMsgDb {
    * (only 40011/40012 change), so the deleted set is addressed by msgId, not a
    * hidden partition key. Empty input short-circuits to [].
    */
-  async listByMsgIds(msgIds: bigint[]): Promise<C2cMsg[]> {
+  async listByMsgIds(msgIds: bigint[], opts?: { directOnly?: boolean }): Promise<C2cMsg[]> {
     if (msgIds.length === 0) return [];
     const placeholders = msgIds.map(() => '?').join(',');
+    const directCond = opts?.directOnly ? await this.directChatTypeCondition() : null;
+    const chatTypeClause = directCond ? ` AND ${directCond}` : '';
     const rows = await this.qq.query(
       `SELECT ${SELECT_COLUMNS} FROM ${this.table}
-        WHERE "40001" IN (${placeholders})
+        WHERE "40001" IN (${placeholders})${chatTypeClause}
         ${ORDER_NEWEST_FIRST}`,
       msgIds,
     );
@@ -1538,6 +1540,34 @@ export class C2cMsgDb {
     const rows = await this.qq.query(
       `SELECT ${SELECT_COLUMNS} FROM ${this.table}
         WHERE ${timeClause} AND "40005" = ? AND ${syncExclude}
+        LIMIT ?`,
+      params,
+    );
+    return rows.map(rowToC2cMsg);
+  }
+
+  /**
+   * 按 sendTime (40050) + msgSeq (40003) 只读查找私聊/群临时会话合并转发来源候选行。
+   * 用于群临时会话（`40010=100` 等）被 QQ 序列化为群聊形态（`40010=2, 40003=msgSeq, 40005=0`）
+   * 时的兜底反查；调用方必须先验证 `hasLeadingSendTimeIndex()` 为真，避免全表扫描。
+   */
+  async findBySendTimeAndMsgSeq(
+    sendTimeMin: bigint,
+    sendTimeMax: bigint,
+    msgSeq: bigint,
+    limit = 8,
+  ): Promise<C2cMsg[]> {
+    const syncExclude = await this.nonSyncPlaceholderClause();
+    const timeClause = sendTimeMin === sendTimeMax ? `"40050" = ?` : `"40050" BETWEEN ? AND ?`;
+    const directCond = await this.directChatTypeCondition();
+    const chatTypeClause = directCond ? ` AND ${directCond}` : '';
+    const params: SqlValue[] =
+      sendTimeMin === sendTimeMax
+        ? [sendTimeMin, msgSeq, BigInt(limit)]
+        : [sendTimeMin, sendTimeMax, msgSeq, BigInt(limit)];
+    const rows = await this.qq.query(
+      `SELECT ${SELECT_COLUMNS} FROM ${this.table}
+        WHERE ${timeClause} AND "40003" = ?${chatTypeClause} AND ${syncExclude}
         LIMIT ?`,
       params,
     );

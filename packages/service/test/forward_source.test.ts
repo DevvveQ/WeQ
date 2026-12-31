@@ -2703,6 +2703,388 @@ describe('Q4 Ambiguous Multi-Match, Missing-Seq Fallback & Node Anchors', () => 
     expect(metaUnknown.status).toBe('metadata');
     expect(metaUnknown.metadata?.canOpenConversation).toBeUndefined();
   });
+
+  it('resolves group-serialized temp-c2c (40010=100) forwards via (sendTime, msgSeq) across Fast Path A/B, ±1s drift, context & diff, while enforcing anti-false-positive guards', async () => {
+    // 1. Fast Path A + 40010 列（验证 40010=100 命中、40010=103 公众号被排除、重写 msgRandom 放宽及防误判）
+    const fx = createFixture({ withMainSendTimeIndex: true });
+    fx.ntSql.exec(`ALTER TABLE c2c_msg_table ADD COLUMN "40010" INTEGER;`);
+    const peerTemp = 'u_peer_alice_00000000000001';
+    const peerOther = 'u_peer_bob_000000000000002';
+    fx.insertRecent.run(100, peerTemp, 'kate');
+    fx.insertRecent.run(1, peerOther, 'bob');
+
+    // 真实群临时会话原消息（seq=43, clientSeq=46262, msgRandom=1611840471）+ 前后上下文消息
+    fx.insertC2cMsg.run(
+      7100,
+      1611840400,
+      42,
+      46261,
+      42,
+      0,
+      2,
+      1,
+      0,
+      peerTemp,
+      peerTemp,
+      7,
+      10001,
+      10001,
+      0,
+      1740001190,
+      encodeBody([textWire('上一条上下文消息')]),
+      null,
+    );
+    fx.insertC2cMsg.run(
+      7101,
+      1611840471,
+      43,
+      46262,
+      43,
+      0,
+      2,
+      1,
+      0,
+      peerTemp,
+      peerTemp,
+      7,
+      10001,
+      10001,
+      0,
+      1740001201,
+      encodeBody([textWire('你的成绩是84')]),
+      null,
+    );
+    fx.insertC2cMsg.run(
+      7102,
+      1611840500,
+      44,
+      46263,
+      44,
+      0,
+      2,
+      1,
+      0,
+      peerTemp,
+      peerTemp,
+      7,
+      10001,
+      10001,
+      0,
+      1740001206,
+      encodeBody([textWire('后续补充消息')]),
+      null,
+    );
+    // 撤回灰条行（用于验证 msgRandom 冲突时绝不匹配撤回灰条）
+    fx.insertC2cMsg.run(
+      7103,
+      1611840999,
+      45,
+      46264,
+      45,
+      0,
+      5,
+      4,
+      0,
+      peerTemp,
+      peerTemp,
+      7,
+      10001,
+      10001,
+      0,
+      1740001250,
+      encodeBody([textWire('[撤回了一条消息]')]),
+      null,
+    );
+    // 公众号行（40010=103，应被 directChatTypeCondition 排除）
+    fx.insertC2cMsg.run(
+      7104,
+      1611840888,
+      46,
+      46265,
+      46,
+      0,
+      2,
+      1,
+      0,
+      peerOther,
+      peerOther,
+      8,
+      10002,
+      10002,
+      0,
+      1740001260,
+      encodeBody([textWire('公众号推送内容')]),
+      null,
+    );
+    fx.ntSql.exec(
+      `UPDATE c2c_msg_table SET "40010" = 100 WHERE "40001" IN (7100, 7101, 7102, 7103);`,
+    );
+    fx.ntSql.exec(`UPDATE c2c_msg_table SET "40010" = 103 WHERE "40001" = 7104;`);
+
+    const svc = new ForwardSourceService(fx.session, fx.deletedMsgs);
+    const tempForwardNode: MsgCacheRecord = {
+      chatType: 2,
+      msgType: 2,
+      msgSeq: 43,
+      msgRandom: 1387853377, // 与本地 1611840471 不同（QQ 转发群临时会话重写）
+      sendTime: 1740001201,
+      senderUid: PLACEHOLDER_FORWARD_SENDER_UID,
+      senderUin: BigInt(PLACEHOLDER_FORWARD_SENDER_UIN),
+      peerUid: PLACEHOLDER_FORWARD_GROUP_PEER,
+      targetUin: BigInt(PLACEHOLDER_FORWARD_GROUP_PEER),
+      sendNick: PLACEHOLDER_FORWARD_NICK,
+      elements: [textWire('你的成绩是84')],
+    };
+
+    const res = await svc.resolveRecords({
+      outerKind: 'group',
+      outerConvId: '938162139',
+      records: [tempForwardNode],
+    });
+    expect(res.status).toBe('verified');
+    expect(res.matchTier).toBe('fast_path_a');
+    expect(res.usedDriftFallback).toBeUndefined();
+    expect(res.source?.kind).toBe('c2c');
+    expect(res.source?.convId).toBe(peerTemp);
+    expect(res.source?.displayName).toBe('kate');
+    expect(res.source?.seqVerified).toBe(true);
+    expect(res.source?.canJump).toBe(true);
+    expect(res.source?.anchor?.msgId).toBe('7101');
+    expect(res.source?.anchor?.msgSeq).toBe('43');
+    expect(res.nodeAnchors?.[0]?.[0]?.msgId).toBe('7101');
+    expect(res.nodeAnchors?.[0]?.[0]?.convId).toBe(peerTemp);
+
+    // ±1s 漂移回退
+    const driftRes = await svc.resolveRecords({
+      outerKind: 'group',
+      records: [{ ...tempForwardNode, sendTime: 1740001202 }],
+    });
+    expect(driftRes.status).toBe('verified');
+    expect(driftRes.usedDriftFallback).toBe(true);
+    expect(driftRes.source?.convId).toBe(peerTemp);
+
+    // 下游省略上下文与差异比对均能正常对齐该节点
+    const ctxSvc = new ForwardContextService(fx.session, fx.deletedMsgs);
+    const omitted = await ctxSvc.getOmittedContextSummary({
+      sourceKind: 'c2c',
+      sourceConvId: peerTemp,
+      records: [tempForwardNode],
+    });
+    expect(omitted.alignedNodes).toHaveLength(1);
+    expect(omitted.alignedNodes[0]?.localMsgId).toBe('7101');
+    expect(omitted.alignedNodes[0]?.contentVerified).toBe(true);
+    expect(omitted.gaps.some((g) => g.position === 'before-head' && g.count === 1)).toBe(true);
+    expect(omitted.gaps.some((g) => g.position === 'after-tail' && g.count === 1)).toBe(true);
+
+    const diffSvc = new ForwardDiffService(fx.session, undefined, fx.deletedMsgs);
+    const diff = await diffSvc.compareWithLocal({
+      sourceKind: 'c2c',
+      sourceConvId: peerTemp,
+      records: [tempForwardNode],
+    });
+    expect(diff.matchedCount).toBe(1);
+    expect(diff.diffCount).toBe(0);
+
+    // 混装：群临时会话（Alice）+ 未命中本地的他人私聊（Bob）必须保持 M1 multi-source，绝不误收敛为 Alice 单源
+    const mixedWithForeignC2c = await svc.resolveRecords({
+      outerKind: 'group',
+      records: [
+        tempForwardNode,
+        {
+          chatType: 1,
+          msgType: 2,
+          msgSeq: 0,
+          flag40005: 99999,
+          sendTime: 1740001300,
+          senderUid: peerOther,
+          senderUin: 10002n,
+          peerUid: peerOther,
+          elements: [textWire('另一段不在本地的私聊')],
+        },
+      ],
+    });
+    expect(mixedWithForeignC2c.status).toBe('multi-source');
+    expect(mixedWithForeignC2c.mixedChatTypes).toBe(true);
+
+    // 同一对端混装普通私聊（chatType=1）与群临时会话（chatType=2）时收敛为单一 verified 来源
+    const mergedSamePeer = await svc.resolveRecords({
+      outerKind: 'group',
+      records: [
+        tempForwardNode,
+        {
+          chatType: 1,
+          msgType: 2,
+          msgSeq: 44,
+          flag40005: 46263,
+          msgRandom: 1611840500,
+          sendTime: 1740001206,
+          senderUid: peerTemp,
+          senderUin: 10001n,
+          peerUid: peerTemp,
+          elements: [textWire('后续补充消息')],
+        },
+      ],
+    });
+    expect(mergedSamePeer.status).toBe('verified');
+    expect(mergedSamePeer.source?.kind).toBe('c2c');
+    expect(mergedSamePeer.source?.convId).toBe(peerTemp);
+
+    // 防误判 1：msgRandom 冲突且文本不匹配 -> unmatched
+    const mismatchText = await svc.resolveRecords({
+      outerKind: 'group',
+      records: [{ ...tempForwardNode, elements: [textWire('完全不同的正文')] }],
+    });
+    expect(mismatchText.status).toBe('unmatched');
+
+    // 防误判 2：msgRandom 冲突或 msgRandom=0（在线拉取）时的降级占位文案（如 [图片]）均拒判 -> unmatched
+    const degradedPlaceholder = await svc.resolveRecords({
+      outerKind: 'group',
+      records: [{ ...tempForwardNode, elements: [textWire('[图片]')] }],
+    });
+    expect(degradedPlaceholder.status).toBe('unmatched');
+    const onlineZeroRandomDegraded = await svc.resolveRecords({
+      outerKind: 'group',
+      records: [{ ...tempForwardNode, msgRandom: 0, elements: [textWire('[图片]')] }],
+    });
+    expect(onlineZeroRandomDegraded.status).toBe('unmatched');
+
+    // 防误判 3：msgRandom 冲突或为 0 时命中原生撤回灰条 -> unmatched
+    const recalledConflict = await svc.resolveRecords({
+      outerKind: 'group',
+      records: [
+        {
+          ...tempForwardNode,
+          msgSeq: 45,
+          sendTime: 1740001250,
+          msgRandom: 0,
+          elements: [textWire('已撤回内容')],
+        },
+      ],
+    });
+    expect(recalledConflict.status).toBe('unmatched');
+
+    // 防误判 4：msgRandom 冲突或为 0 且携带未脱敏真实发送者但与本地发送者矛盾 -> unmatched
+    const senderConflict = await svc.resolveRecords({
+      outerKind: 'group',
+      records: [
+        {
+          ...tempForwardNode,
+          msgRandom: 0,
+          senderUid: peerOther,
+          senderUin: 10002n,
+        },
+      ],
+    });
+    expect(senderConflict.status).toBe('unmatched');
+
+    // 防误判 5：非直接私聊（40010=103 公众号）被排除 -> unmatched
+    const officialAccount = await svc.resolveRecords({
+      outerKind: 'group',
+      records: [
+        {
+          ...tempForwardNode,
+          msgSeq: 46,
+          sendTime: 1740001260,
+          elements: [textWire('公众号推送内容')],
+        },
+      ],
+    });
+    expect(officialAccount.status).toBe('unmatched');
+
+    // 2. Fast Path B（无主表 40050 索引，有 buddy_msg_fts 40050 索引；同时验证非直接 40010=103 被排除）
+    const fxFts = createFixture({ withMainSendTimeIndex: false, withFtsSendTimeIndex: true });
+    fxFts.ntSql.exec(`ALTER TABLE c2c_msg_table ADD COLUMN "40010" INTEGER;`);
+    fxFts.insertRecent.run(100, peerTemp, 'kate');
+    fxFts.insertC2cMsg.run(
+      7201,
+      1611840471,
+      43,
+      46262,
+      43,
+      0,
+      2,
+      1,
+      0,
+      peerTemp,
+      peerTemp,
+      7,
+      10001,
+      10001,
+      0,
+      1740001201,
+      encodeBody([textWire('你的成绩是84')]),
+      null,
+    );
+    fxFts.insertC2cMsg.run(
+      7202,
+      1611840888,
+      46,
+      46265,
+      46,
+      0,
+      2,
+      1,
+      0,
+      peerOther,
+      peerOther,
+      8,
+      10002,
+      10002,
+      0,
+      1740001260,
+      encodeBody([textWire('公众号推送内容')]),
+      null,
+    );
+    fxFts.ntSql.exec(`UPDATE c2c_msg_table SET "40010" = 100 WHERE "40001" = 7201;`);
+    fxFts.ntSql.exec(`UPDATE c2c_msg_table SET "40010" = 103 WHERE "40001" = 7202;`);
+    fxFts.insertBuddyFts.run(7201, 100, peerTemp, peerTemp, 7, '你的成绩是84', 1740001201, '', 43);
+    fxFts.insertBuddyFts.run(
+      7202,
+      103,
+      peerOther,
+      peerOther,
+      8,
+      '公众号推送内容',
+      1740001260,
+      '',
+      46,
+    );
+
+    const svcFts = new ForwardSourceService(fxFts.session, fxFts.deletedMsgs);
+    const ftsRes = await svcFts.resolveRecords({
+      outerKind: 'group',
+      records: [tempForwardNode],
+    });
+    expect(ftsRes.status).toBe('verified');
+    expect(ftsRes.matchTier).toBe('fast_path_b');
+    expect(ftsRes.source?.kind).toBe('c2c');
+    expect(ftsRes.source?.convId).toBe(peerTemp);
+    expect(ftsRes.source?.anchor?.msgId).toBe('7201');
+
+    const ftsOfficial = await svcFts.resolveRecords({
+      outerKind: 'group',
+      records: [
+        {
+          ...tempForwardNode,
+          msgSeq: 46,
+          sendTime: 1740001260,
+          elements: [textWire('公众号推送内容')],
+        },
+      ],
+    });
+    expect(ftsOfficial.status).toBe('unmatched');
+
+    // 3. 均无 40050 索引时不退化全表扫描
+    const fxNoIdx = createFixture({ withMainSendTimeIndex: false, withFtsSendTimeIndex: false });
+    const spy = vi.spyOn(fxNoIdx.session.c2cMsgs, 'findBySendTimeAndMsgSeq');
+    const svcNoIdx = new ForwardSourceService(fxNoIdx.session, fxNoIdx.deletedMsgs);
+    const noIdxRes = await svcNoIdx.resolveRecords({
+      outerKind: 'group',
+      records: [tempForwardNode],
+    });
+    expect(noIdxRes.status).toBe('unmatched');
+    expect(spy).not.toHaveBeenCalled();
+  });
 });
 
 describe('Q4 Preference Setting', () => {
