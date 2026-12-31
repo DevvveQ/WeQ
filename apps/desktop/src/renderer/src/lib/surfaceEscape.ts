@@ -4,8 +4,8 @@ import { getInputModality, setInputModality } from './inputModality';
 import { hasOverlayDescendant } from './overlayStack';
 import { compareSurfaceLayers } from './surfaceOrder';
 
-function captureFocusReturn(document: Document) {
-  const previous = document.activeElement;
+function captureFocusReturn(document: Document, overridePrevious?: Element | null) {
+  const previous = overridePrevious ?? document.activeElement;
   const previousModality = getInputModality(document);
   return {
     previous,
@@ -32,7 +32,7 @@ function captureFocusReturn(document: Document) {
 const ESCAPE_SURFACE = '[data-weq-escape-surface]';
 const SURFACES =
   '[aria-modal="true"], [role="dialog"], [role="menu"], [role="listbox"], .weq-dialog-layer, .weq-overlay-layer, .weq-window-layer, .weq-forward-window, [data-weq-surface], .weq-lightbox-layer, .weq-redbag-detail-layer, .weq-redbag-qr-layer';
-const SHELLS = '.weq-dialog-layer, .weq-overlay-layer, .weq-window-layer';
+const SHELLS = '.weq-dialog-layer, .weq-overlay-layer, .weq-window-layer, .weq-forward-window';
 const POPUP_FRAMES =
   '.weq-dialog-layer, .weq-overlay-layer, .weq-window-surface, .weq-forward-window';
 const CONFIRM_BUTTON = 'button[data-weq-dialog-confirm]';
@@ -170,9 +170,16 @@ export function useSurfaceEscape(
   mobilePriority: number | false = 100,
   layerScope?: symbol,
   focusContainerOnOpen = false,
+  focusHandoff?: {
+    shouldRestore?: () => boolean;
+    onDeferRestore?: (previous: Element | null) => void;
+    initialReturnFocus?: () => Element | null | undefined;
+  },
 ) {
   useSurfaceConfirm(ref, active);
   const returnFocus = useRef<Element | null>(null);
+  const focusHandoffRef = useRef(focusHandoff);
+  focusHandoffRef.current = focusHandoff;
   useMobileBack(
     active && Boolean(onClose) && mobilePriority !== false,
     () => onClose?.(),
@@ -185,21 +192,29 @@ export function useSurfaceEscape(
     const element = ref.current;
     if (!active || !element) return;
     const document = element.ownerDocument;
-    const focusReturn = captureFocusReturn(document);
+    const currentActive = document.activeElement;
+    const focusReturn = captureFocusReturn(
+      document,
+      focusHandoffRef.current?.initialReturnFocus?.(),
+    );
     const { previous } = focusReturn;
     returnFocus.current = previous;
     // 同次挂载时子层已领号但 DOM 层号尚未提交，父窗不能夺走子窗刚取得的焦点。
     const focusedAbove =
       (layerScope !== undefined && hasOverlayDescendant(layerScope, document)) ||
       ((layerScope === undefined || element.style.zIndex !== '') &&
-        previous instanceof HTMLElement &&
+        currentActive instanceof HTMLElement &&
         Boolean(
-          previous.closest(
+          currentActive.closest(
             '[aria-modal="true"], .weq-dialog-layer, .weq-overlay-layer, .weq-window-layer, .weq-forward-window',
           ),
         ) &&
-        compareSurfaceLayers(previous, element) > 0);
-    if (!focusedAbove && !element.contains(previous) && !previous?.closest('[role="tablist"]')) {
+        compareSurfaceLayers(currentActive, element) > 0);
+    if (
+      !focusedAbove &&
+      !element.contains(currentActive) &&
+      !currentActive?.closest('[role="tablist"]')
+    ) {
       const focusable =
         element.querySelector<HTMLElement>(`${CONFIRM_BUTTON}:not(:disabled)`) ??
         element.querySelector<HTMLElement>('[data-weq-autofocus]:not(:disabled)') ??
@@ -221,7 +236,9 @@ export function useSurfaceEscape(
     }
     return () => {
       // 常驻宿主关闭 Portal 时，节点可能先移除，浏览器已将焦点放回 body。
-      focusReturn.restore(element);
+      if (focusHandoffRef.current?.shouldRestore?.() === false)
+        focusHandoffRef.current.onDeferRestore?.(previous);
+      else focusReturn.restore(element);
     };
   }, [active, modal, ref, layerScope, focusContainerOnOpen]);
 

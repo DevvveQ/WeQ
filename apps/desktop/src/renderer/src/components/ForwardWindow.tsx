@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type ReactElement,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -15,7 +16,10 @@ import { ForwardCarrierContext, ConvContext } from '../state/messageContext';
 import {
   useForwardStore,
   openForwardWindow,
+  closeForwardWindows,
   ForwardParentContext,
+  ForwardLayerRevisionContext,
+  stashForwardReturnFocus,
   forwardWindowStyle,
   type ForwardWindowState,
   type ForwardRecordWire,
@@ -44,7 +48,14 @@ function PendingWindow({ win }: { win: ForwardWindowState }) {
   useSurfaceRemovalFade(surface, { pinToViewport: true, canShow: canShowExit });
   const close = useForwardStore((s) => s.close);
   const raise = useForwardStore((s) => s.bringToFront);
-  useSurfaceEscape(surface, () => close(win.id), true, false);
+  const scope = useContext(OverlayLayerContext);
+  const syncedRevision = useContext(ForwardLayerRevisionContext);
+  const initialZ = useRef(win.z).current;
+  const layerReady = syncedRevision === undefined || syncedRevision >= initialZ;
+  useSurfaceEscape(surface, () => close(win.id), layerReady, false, 100, scope, false, {
+    shouldRestore: canShowExit,
+    onDeferRestore: (previous) => stashForwardReturnFocus(win.id, previous),
+  });
   return (
     <section
       ref={surface}
@@ -367,14 +378,24 @@ export function ForwardWindowHost({
     revision,
     elementRef: layerRef,
   });
-  useLayoutEffect(() => () => useForwardStore.setState({ windows: [] }), []);
+  const [syncedRevision, setSyncedRevision] = useState(0);
+  useLayoutEffect(() => {
+    if (windows.length === 0) {
+      if (syncedRevision !== 0) setSyncedRevision(0);
+      return;
+    }
+    if (layer !== undefined && syncedRevision !== revision) setSyncedRevision(revision);
+  }, [windows.length, layer, revision, syncedRevision]);
+  useLayoutEffect(() => () => closeForwardWindows(), []);
   if (typeof document === 'undefined' || windows.length === 0) return null;
   return createPortal(
     <div ref={layerRef} className="weq-forward-layer" style={{ zIndex: layer }} aria-live="polite">
       <OverlayLayerContext.Provider value={scope}>
-        <Suspense fallback={windows.map((win) => <PendingWindow key={win.id} win={win} />)}>
-          <Content windows={windows} actions={actions} viewer={viewer} />
-        </Suspense>
+        <ForwardLayerRevisionContext.Provider value={layer !== undefined ? syncedRevision : 0}>
+          <Suspense fallback={windows.map((win) => <PendingWindow key={win.id} win={win} />)}>
+            <Content windows={windows} actions={actions} viewer={viewer} />
+          </Suspense>
+        </ForwardLayerRevisionContext.Provider>
       </OverlayLayerContext.Provider>
     </div>,
     document.body,

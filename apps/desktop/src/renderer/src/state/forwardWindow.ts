@@ -184,6 +184,7 @@ export const useForwardStore = create<ForwardStore>((set, get) => ({
     });
   },
   close(id) {
+    forwardHandoffFocus.delete(id);
     set({ windows: get().windows.filter((w) => w.id !== id) });
   },
   bringToFront(id) {
@@ -237,10 +238,28 @@ export function openForwardWindow(opts: OpenForwardOptions): void {
 }
 
 export function closeForwardWindows(): void {
+  forwardHandoffFocus.clear();
   if (useForwardStore.getState().windows.length) useForwardStore.setState({ windows: [] });
 }
 
+/** 懒加载占位窗切到正文窗时暂存原始触发焦点，避免中途退回底层浮窗触发抢层。 */
+const forwardHandoffFocus = new Map<number, Element | null>();
+
+export function stashForwardReturnFocus(id: number, previous: Element | null): void {
+  if (previous) forwardHandoffFocus.set(id, previous);
+  else forwardHandoffFocus.delete(id);
+}
+
+export function takeForwardReturnFocus(id: number): Element | null | undefined {
+  if (!forwardHandoffFocus.has(id)) return undefined;
+  const previous = forwardHandoffFocus.get(id);
+  forwardHandoffFocus.delete(id);
+  return previous;
+}
+
 export const ForwardParentContext = createContext<number | undefined>(undefined);
+/** 转发层 DOM z-index 已同步到 overlayStack 的最新 zTop 序号；子窗待层号落盘后再抢焦点。 */
+export const ForwardLayerRevisionContext = createContext<number | undefined>(undefined);
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.min(Math.max(v, lo), hi);

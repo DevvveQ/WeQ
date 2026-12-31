@@ -2,6 +2,7 @@ import {
   Fragment,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -42,7 +43,7 @@ import {
   useClientPreferences,
   usePreferenceValue,
 } from '../lib/clientPreferences';
-import { hasActiveModal } from '../lib/overlayStack';
+import { hasActiveModal, OverlayLayerContext } from '../lib/overlayStack';
 import { useSurfaceEscape } from '../lib/surfaceEscape';
 import type { Conversation, Message, User } from '../im-template/template/types';
 import { visibleViewport } from '../lib/visibleViewport';
@@ -87,6 +88,8 @@ import { revealTimelineMessage } from '../lib/timelineViewport';
 import {
   useForwardStore,
   ForwardParentContext,
+  ForwardLayerRevisionContext,
+  takeForwardReturnFocus,
   WINDOW_WIDTH,
   WINDOW_HEIGHT,
   forwardWindowStyle,
@@ -194,13 +197,21 @@ function ForwardWindowFrame({
       window.visualViewport?.removeEventListener('scroll', update);
     };
   }, []);
+  const scope = useContext(OverlayLayerContext);
+  const syncedRevision = useContext(ForwardLayerRevisionContext);
+  const initialZ = useRef(win.z).current;
+  const layerReady = syncedRevision === undefined || syncedRevision >= initialZ;
   useSurfaceEscape(
     surface,
     () => {
       if (!dismissBody.current?.()) close(win.id);
     },
-    true,
+    layerReady,
     false,
+    100,
+    scope,
+    false,
+    { initialReturnFocus: () => takeForwardReturnFocus(win.id) },
   );
 
   // Initial fetch — only when no payload was injected up-front.
