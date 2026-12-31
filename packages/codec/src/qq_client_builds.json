@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-30T11:58:01Z",
+  "updatedAt": "2026-12-31T12:26:34Z",
   "sources": {
     "qqdecoder": "https://github.com/CattaFish/qqDecoder/blob/main/data/qq_subid_map.json",
     "weq": "https://github.com/DevvveQ/WeQ/blob/dev/scripts/refresh-qq-client-builds.mjs",
@@ -808,6 +808,7 @@
     "537414271": {"platform":"windows","versions":["9.9.39-56224"],"architectures":["arm64"],"channels":["official"],"releaseDates":["2026-12-29"],"sources":["qqdecoder"]},
     "537414283": {"platform":"macos","versions":["7.0.7-56224"],"architectures":["universal"],"channels":["official"],"releaseDates":["2026-12-29"],"sources":["qqdecoder"]},
     "537414295": {"platform":"linux","versions":["3.2.38-56224"],"architectures":["x64"],"channels":["official"],"releaseDates":["2026-12-29"],"sources":["qqdecoder"]},
+    "537414296": {"platform":"linux","versions":["3.2.38-56224"],"architectures":["arm64"],"channels":["official"],"releaseDates":["2026-12-29"],"sources":["qqdecoder"]},
     "537414297": {"platform":"linux","versions":["3.2.38-56224"],"architectures":["loongarch64"],"channels":["official"],"releaseDates":["2026-12-29"],"sources":["qqdecoder"]},
     "537415280": {"platform":"android","versions":["9.5.5.44795"],"forms":["phone"],"channels":["GrayOne","official"],"beta":true,"releaseDates":["2026-12-24"],"sources":["qq-subid-supplement","qqdecoder","qqnt-patcher-android"]},
     "537415291": {"platform":"android","versions":["9.5.5.44795"],"forms":["pad"],"channels":["GrayOne","official"],"beta":true,"releaseDates":["2026-12-24"],"sources":["qq-subid-supplement","qqdecoder","qqnt-patcher-android"]},
