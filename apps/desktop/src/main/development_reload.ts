@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { rmSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { HotPayload, Plugin } from 'vite';
 import {
   DEVELOPMENT_RELOAD_APPLY,
@@ -120,12 +122,16 @@ export function createDevelopmentReload() {
 
 /** 旧进程仍会按需导入带哈希的分块；只在监听器首次构建时清理旧产物。 */
 export function retainDevelopmentMainChunks(): Plugin {
+  let cleaned = false;
   return {
     name: 'weq-retain-development-main-chunks',
     apply: 'build',
-    configResolved(config) {
-      // 显式声明首次构建清空输出，避免 Vite 按根目录包含关系判断时因 Windows 短路径漏清理。
-      if (config.build.watch) config.build.emptyOutDir = true;
+    buildStart() {
+      const { build, root } = this.environment.config;
+      if (!build.watch || cleaned) return;
+      cleaned = true;
+      rmSync(resolve(root, build.outDir), { recursive: true, force: true });
+      build.emptyOutDir = false;
     },
     writeBundle() {
       const { build } = this.environment.config;
