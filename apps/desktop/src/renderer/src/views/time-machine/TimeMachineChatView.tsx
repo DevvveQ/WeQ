@@ -137,7 +137,7 @@ function toSyntheticWireFromEvent(ev: TimeMachineDayEvent): MessageWire {
     sendTime: String(ev.sendTime),
     sendType: ev.isSelf ? '1' : '0',
     elements: [
-      { type: 'text', data: { content: ev.previewText || '' } },
+      { type: 'text', data: { textContent: ev.previewText || '' } },
     ] as MessageWire['elements'],
   };
 }

@@ -484,7 +484,7 @@ describe('TimeMachineShell、只读聊天交接与诚实降级视图', () => {
           senderUin: '10003',
           senderName: 'Bob',
           isSelf: false,
-          elements: [{ type: 'text', data: { content: '早安各位' } }],
+          elements: [{ type: 'text', data: { textContent: '早安各位' } }],
           previewText: '早安各位',
         },
         {
@@ -499,7 +499,7 @@ describe('TimeMachineShell、只读聊天交接与诚实降级视图', () => {
           senderUin: '10003',
           senderName: 'Bob',
           isSelf: false,
-          elements: [{ type: 'text', data: { content: '未来剧透消息' } }],
+          elements: [{ type: 'text', data: { textContent: '未来剧透消息' } }],
           previewText: '未来剧透消息',
         },
       ],
@@ -795,6 +795,58 @@ describe('TimeMachineShell、只读聊天交接与诚实降级视图', () => {
         await new Promise((r) => setTimeout(r, 120));
       });
       expect(mockApi.getCollectionsAsOf.mock.calls.length).toBe(1);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('24h 回放推进到新事件时，内存合成消息用 data.textContent 立即呈现正文而非「暂未解析的消息」', async () => {
+    const timeline = buildSampleTimeline('2025-03-14');
+    const at0800 = clockToAsOfSec('2025-03-14', 8 * 3600);
+    const at1500 = clockToAsOfSec('2025-03-14', 15 * 3600);
+    mockApi.getDayTimeline.mockResolvedValue(timeline);
+    mockApi.getMessagesAsOf.mockResolvedValue({
+      kind: 'c2c',
+      conv: 'u_alice',
+      asOfSec: at0800,
+      messages: [],
+      hasMore: false,
+      nextBeforeSendTime: null,
+      nextBeforeMsgId: null,
+    });
+
+    useTimeMachineStore.getState().enter('2025-03-14', at0800);
+    useTimeMachineStore.getState().setSelectedConvKey('c2c:u_alice');
+    useTimeMachineStore.getState().setPlaying(true);
+
+    const demo = createTemplateDemoData();
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+
+    try {
+      await act(async () => {
+        root.render(
+          h(TimeMachineShell, {
+            view: 'messages',
+            onNavigateView: vi.fn(),
+            user: demo.user,
+            contacts: demo.contacts,
+          }),
+        );
+        await new Promise((r) => setTimeout(r, 80));
+      });
+
+      // 推进时钟至 15:00（播放防抖窗口 450ms 内尚未重新查询 getMessagesAsOf），
+      // 14:30 的当日事件应立即以合成消息呈现在时间线里且正文正确。
+      await act(async () => {
+        useTimeMachineStore.getState().setAsOfSec(at1500);
+        await new Promise((r) => setTimeout(r, 40));
+      });
+
+      expect(host.textContent).toContain('下午喝咖啡吗');
+      expect(host.textContent).not.toContain('暂未解析的消息');
     } finally {
       act(() => root.unmount());
       host.remove();
