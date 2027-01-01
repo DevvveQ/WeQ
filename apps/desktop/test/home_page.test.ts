@@ -21,6 +21,13 @@ import {
   findSettingElement,
   revealSetting,
 } from '../src/renderer/src/components/settings/searchTarget';
+import { MAIN_VIEW_NAVIGATE_EVENT } from '../src/renderer/src/views/FeatureExperiencesHost.shared';
+import {
+  clearPendingOnThisDayAnchor,
+  consumePendingOnThisDayAnchor,
+  type OnThisDayCalendarNavigationPayload,
+} from '../src/renderer/src/views/on-this-day/navigationAnchor';
+import type { OnThisDayCapsuleSummaryPayload } from '../src/renderer/src/views/on-this-day/ChatHomeOnThisDayCapsule';
 
 const fixture = vi.hoisted(() => ({
   home: {
@@ -42,6 +49,7 @@ const fixture = vi.hoisted(() => ({
     isFetching: false,
     isFetchedAfterMount: true,
   },
+  onThisDaySummary: undefined as OnThisDayCapsuleSummaryPayload | undefined,
 }));
 vi.mock('../src/renderer/src/hooks/useContactCard', () => ({
   useContactQqShow: (_: string, enabled: boolean) => {
@@ -107,6 +115,11 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
           return fixture.hitokoto;
         },
       },
+      onThisDay: {
+        summary: {
+          useQuery: () => ({ data: fixture.onThisDaySummary, isLoading: false }),
+        },
+      },
     },
   },
 }));
@@ -125,6 +138,8 @@ beforeEach(async () => {
     isFetching: false,
     isFetchedAfterMount: true,
   };
+  fixture.onThisDaySummary = undefined;
+  clearPendingOnThisDayAnchor();
   fixture.save.mockReset().mockImplementation(async (patch) => {
     fixture.home = { ...fixture.home, ...patch };
     return fixture.home;
@@ -564,5 +579,125 @@ describe('主页显示与偏好', () => {
     const dusk = computeSolarRingGeometry(18, 0);
     expect(dusk.beadX).toBeCloseTo(216, 1);
     expect(dusk.beadY).toBeCloseTo(120, 1);
+  });
+  it('主页那年今日胶囊支持原地换一条并携带精确锚点跳入时光日历', async () => {
+    fixture.onThisDaySummary = {
+      hasData: true,
+      month: 5,
+      day: 1,
+      todayDateKey: '2026-05-01',
+      yearCount: 3,
+      featuredYear: 2024,
+      yearsAgo: 2,
+      eraLabel: '2 年前的今天',
+      convKind: 'c2c',
+      conv: 'u_friend_1',
+      convName: '阿狸',
+      convUin: '10002',
+      convAvatarUrl: null,
+      excerpt: '今晚风很舒服',
+      candidates: [
+        {
+          id: 'cand-1',
+          source: 'friend_birthday',
+          year: 2026,
+          month: 5,
+          day: 1,
+          eraLabel: '今天',
+          anchorId: 'birthday:10002',
+          convKind: 'c2c',
+          conv: 'u_friend_1',
+          convUin: '10002',
+          convName: '阿狸',
+          excerpt: '今天是阿狸的生日',
+          badge: '好友生日',
+        },
+        {
+          id: 'cand-blocked',
+          source: 'anti_recall',
+          year: 2025,
+          month: 5,
+          day: 1,
+          eraLabel: '1 年前',
+          anchorId: 'recall:1',
+          excerpt: '绝不应展示在主页胶囊',
+        },
+        {
+          id: 'cand-2',
+          source: 'chat_highlight',
+          year: 2024,
+          month: 5,
+          day: 1,
+          eraLabel: '2 年前',
+          anchorId: 'highlight:m-2024',
+          convKind: 'group',
+          conv: '888888',
+          convUin: '888888',
+          convName: '周五饭搭子',
+          msgId: 'm-2024',
+          msgSeq: '42',
+          excerpt: '下班去吃寿喜烧',
+          badge: '聊过',
+        },
+      ],
+    };
+
+    const navEvents: OnThisDayCalendarNavigationPayload[] = [];
+    const onNav = (event: Event) => {
+      navEvents.push((event as CustomEvent<OnThisDayCalendarNavigationPayload>).detail);
+    };
+    window.addEventListener(MAIN_VIEW_NAVIGATE_EVENT, onNav);
+
+    const view = mount(ChatHome);
+    try {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 320));
+      });
+
+      const capsule = view.host.querySelector('.weq-otd-capsule');
+      expect(capsule).not.toBeNull();
+      // 不允许嵌套按钮
+      expect(capsule!.querySelectorAll('button button')).toHaveLength(0);
+      expect(capsule!.textContent).toContain('好友生日');
+      expect(capsule!.textContent).toContain('今天是阿狸的生日');
+
+      const cycleBtn = capsule!.querySelector<HTMLButtonElement>(
+        'button[aria-label="换一条回忆"]',
+      )!;
+      expect(cycleBtn).not.toBeNull();
+
+      // 点击「换一条」跳过 anti_recall 切到下一条且不触发页面跳转
+      act(() => cycleBtn.click());
+      expect(navEvents).toHaveLength(0);
+      expect(capsule!.textContent).toContain('周五饭搭子');
+      expect(capsule!.textContent).toContain('下班去吃寿喜烧');
+      expect(capsule!.textContent).not.toContain('绝不应展示在主页胶囊');
+
+      // 点击胶囊主体派发携带当前条目锚点的时光日历导航事件
+      const mainBtn = capsule!.querySelector<HTMLButtonElement>('.weq-otd-capsule-main')!;
+      act(() => mainBtn.click());
+
+      expect(navEvents).toHaveLength(1);
+      expect(navEvents[0]).toEqual({
+        view: 'calendar',
+        calendarMode: 'on-this-day',
+        anchor: {
+          year: 2024,
+          month: 5,
+          day: 1,
+          source: 'chat_highlight',
+          anchorId: 'highlight:m-2024',
+          convKind: 'group',
+          conv: '888888',
+          msgId: 'm-2024',
+          msgSeq: '42',
+          collapseCalendar: true,
+        },
+      });
+      expect(consumePendingOnThisDayAnchor()).toEqual(navEvents[0]!.anchor);
+    } finally {
+      window.removeEventListener(MAIN_VIEW_NAVIGATE_EVENT, onNav);
+      view.close();
+    }
   });
 });
