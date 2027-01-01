@@ -131,7 +131,7 @@ export function buildOfflineTheaterHtml(
     messages: embeddedMessages,
   };
 
-  const docTitle = `${payload.title} · 聊天实况剧场`;
+  const docTitle = `${payload.title} - 聊天实况剧场`;
   const privacyBadge =
     options.privacyMode === 'original'
       ? '原样导出'
@@ -148,10 +148,8 @@ export function buildOfflineTheaterHtml(
 <style>
 :root, html[data-theme="light"] {
   --bg: #f4f7fb;
-  --stage-bg: radial-gradient(86% 72% at 8% -12%, rgba(0,153,255,.12), transparent 54%),
-              radial-gradient(72% 62% at 92% 8%, rgba(255,220,83,.20), transparent 48%),
-              linear-gradient(135deg, #fdfeff 0%, #f7fbff 50%, #fbfffc 100%);
-  --surface: rgba(255,255,255,.88);
+  --stage-bg: #f5f7fa;
+  --surface: #ffffff;
   --surface-solid: #ffffff;
   --border: rgba(15,23,42,.12);
   --fg: #182230;
@@ -166,9 +164,8 @@ export function buildOfflineTheaterHtml(
 }
 html[data-theme="dark"] {
   --bg: #0f141b;
-  --stage-bg: radial-gradient(80% 70% at 10% -10%, rgba(56,152,255,.16), transparent 55%),
-              linear-gradient(160deg, #121822 0%, #0e131a 100%);
-  --surface: rgba(24,31,42,.88);
+  --stage-bg: #12161e;
+  --surface: #18202c;
   --surface-solid: #18202c;
   --border: rgba(255,255,255,.11);
   --fg: #edf2f7;
@@ -184,7 +181,7 @@ html[data-theme="dark"] {
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; height: 100%; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--fg); }
 .app { max-width: 820px; height: 100vh; margin: 0 auto; display: flex; flex-direction: column; background: var(--stage-bg); box-shadow: var(--shadow); }
-.topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; background: var(--surface); backdrop-filter: blur(14px); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; background: var(--surface-solid); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 .title-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .title { font-weight: 700; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 320px; }
 .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--pill-bg); color: var(--fg-muted); font-weight: 600; }
@@ -206,10 +203,10 @@ html, body { margin: 0; padding: 0; height: 100%; font-family: -apple-system, Bl
 .recall-tag { display: inline-block; margin-top: 6px; font-size: 11px; opacity: .78; }
 .reply { font-size: 12px; padding: 5px 8px; border-radius: 8px; margin-bottom: 6px; background: rgba(127,127,127,.14); border-left: 2px solid currentColor; opacity: .9; }
 .reactions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
-.reaction-chip { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--surface-solid); border: 1px solid var(--border); color: var(--fg); animation: popIn .28s cubic-bezier(.2,1.4,.4,1) both; }
+.reaction-chip { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--surface-solid); border: 1px solid var(--border); color: var(--fg); animation: popIn 200ms cubic-bezier(.22,1,.36,1) both; }
 .gray-tip, .cold-gap { align-self: center; font-size: 12px; color: var(--fg-muted); background: var(--pill-bg); padding: 4px 12px; border-radius: 999px; text-align: center; animation: fadeIn .28s ease both; }
 .cold-gap { border: 1px dashed var(--border); font-weight: 500; }
-.controls { padding: 10px 16px 14px; background: var(--surface); backdrop-filter: blur(14px); border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
+.controls { padding: 10px 16px 14px; background: var(--surface-solid); border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
 .progress-row { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--fg-muted); }
 .progress-row input[type="range"] { flex: 1; accent-color: var(--accent); cursor: pointer; }
 .btn-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
@@ -231,7 +228,7 @@ button.active { background: color-mix(in srgb, var(--accent) 16%, var(--surface-
     <div class="title-wrap">
       <span class="title" id="theater-title">${escapeHtml(payload.title)}</span>
       <span class="badge">${escapeHtml(privacyBadge)}</span>
-      <span class="badge" id="theater-stats">${payload.stats.totalMessages} 条 · ${payload.stats.participantCount} 人</span>
+      <span class="badge" id="theater-stats">${payload.stats.totalMessages} 条消息 ${payload.stats.participantCount} 人参与</span>
     </div>
     <div class="top-tools">
       <button type="button" class="toggle" id="btn-recall">防撤回彩蛋</button>
@@ -316,9 +313,9 @@ button.active { background: color-mix(in srgb, var(--accent) 16%, var(--surface-
   }
   function syncToggles() {
     btnRecall.classList.toggle('on', easterEgg);
-    btnRecall.textContent = easterEgg ? '防撤回彩蛋 · 开' : '防撤回彩蛋 · 关';
+    btnRecall.textContent = easterEgg ? '防撤回彩蛋（开）' : '防撤回彩蛋（关）';
     btnColdGap.classList.toggle('on', compressColdGaps);
-    btnColdGap.textContent = compressColdGaps ? '压缩冷场 · 开' : '压缩冷场 · 关';
+    btnColdGap.textContent = compressColdGaps ? '压缩冷场（开）' : '压缩冷场（关）';
     btnPlay.textContent = playing ? '暂停' : (cursor >= msgs.length ? '重播' : '播放');
   }
   function makeGrayTip(text) {
@@ -402,7 +399,7 @@ button.active { background: color-mix(in srgb, var(--accent) 16%, var(--surface-
           bubble.classList.add('recall-flash');
           const tag = document.createElement('div');
           tag.className = 'recall-tag';
-          tag.textContent = '防撤回彩蛋 · 原文即将撤回…';
+          tag.textContent = '撤回前原文（1.2 秒后变为撤回提示）';
           bubble.appendChild(tag);
           const t1 = setTimeout(() => {
             activeRecallTimers.delete(t1);

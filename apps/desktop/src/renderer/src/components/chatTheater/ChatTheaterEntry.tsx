@@ -48,7 +48,7 @@ export function ChatTheaterEntry({
               <Clapperboard size={18} />
             </span>
             <div>
-              <h2>{isStage ? '聊天实况剧场' : '高能刷屏探测 · 实况剧场'}</h2>
+              <h2>{isStage ? '聊天实况剧场' : '刷屏片段检测'}</h2>
               <p>
                 {controller.privacyMode === 'original'
                   ? controller.target.title
@@ -83,8 +83,7 @@ export function ChatTheaterEntry({
           ) : controller.packetQuery.isLoading ? (
             <div className="weq-ct-state" role="status">
               <Loader2 size={24} className="weq-ct-spin" />
-              <strong>正在搭建实况剧场舞台…</strong>
-              <p>正在装载气泡装扮、贴表情与防撤回时间线。</p>
+              <strong>正在加载回放数据…</strong>
             </div>
           ) : controller.packetQuery.error ? (
             <div className="weq-ct-state is-error" role="alert">

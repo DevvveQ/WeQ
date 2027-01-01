@@ -388,7 +388,7 @@ function drawStageFrame(
       if (msg.recall?.hasOriginal && antiRecallEasterEgg) {
         ctx.font = '11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
         ctx.fillStyle = mine ? 'rgba(255,255,255,0.85)' : palette.accent;
-        ctx.fillText('防撤回彩蛋 · 原文即将撤回', bubbleX + 14, textY + 12);
+        ctx.fillText('撤回前原文（即将撤回）', bubbleX + 14, textY + 12);
       }
 
       // Reactions
@@ -437,7 +437,7 @@ function drawStageFrame(
   ctx.font = '12px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
   ctx.fillStyle = palette.fgMuted;
   ctx.textAlign = 'right';
-  ctx.fillText(`${badgeText} · ${progressIndex}/${packet.messages.length} 条`, width - 24, 37);
+  ctx.fillText(`${badgeText}  ${progressIndex}/${packet.messages.length} 条`, width - 24, 37);
   ctx.textAlign = 'left';
 
   // Footer progress bar

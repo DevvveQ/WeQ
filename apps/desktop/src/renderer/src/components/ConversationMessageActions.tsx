@@ -229,7 +229,7 @@ export function ConversationMessageActions({
     onChatTheater
       ? [
           {
-            label: '高能剧场 / 刷屏探测',
+            label: '实况剧场',
             icon: <Clapperboard size={16} />,
             action: onChatTheater,
           },

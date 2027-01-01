@@ -8,8 +8,7 @@
   align-items: center;
   justify-content: center;
   padding: 20px;
-  background: color-mix(in srgb, var(--weq-fg-primary) 34%, transparent);
-  backdrop-filter: blur(8px);
+  background: var(--weq-overlay);
   animation: weq-ct-fade-in 180ms ease both;
 }
 
@@ -161,7 +160,10 @@
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: all 140ms ease;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    color 140ms ease;
 }
 
 .weq-ct-toggle-btn.is-active {
@@ -239,7 +241,10 @@
   color: var(--weq-fg-secondary);
   font-size: 12px;
   cursor: pointer;
-  transition: all 140ms ease;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    color 140ms ease;
 }
 
 .weq-ct-pill:hover {
@@ -256,7 +261,7 @@
 .weq-ct-summary-meta {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 12px;
   font-size: 12px;
   color: var(--weq-fg-muted);
 }
@@ -474,6 +479,9 @@
 }
 
 .weq-ct-stage-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font-size: 11px;
   color: var(--weq-fg-muted);
 }
@@ -508,7 +516,10 @@
   font-size: 12px;
   cursor: pointer;
   white-space: nowrap;
-  transition: all 140ms ease;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    color 140ms ease;
 }
 
 .weq-ct-seg.is-active {
@@ -773,8 +784,9 @@
 
 .weq-ct-msg-line.mine .weq-ct-mention {
   color: inherit;
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  background: rgba(255, 255, 255, 0.16);
+  padding: 0 4px;
+  border-radius: 4px;
 }
 
 .weq-ct-inline-face {
@@ -808,7 +820,7 @@
 }
 
 .weq-ct-reactions-pop.is-popping {
-  animation: weq-ct-pop-in 320ms cubic-bezier(0.2, 1.4, 0.4, 1) 120ms both;
+  animation: weq-ct-pop-in 200ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both;
 }
 
 .weq-ct-gray-tip-row {

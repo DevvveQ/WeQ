@@ -129,21 +129,17 @@ export function ChatTheaterHighlightsView({
               <span>
                 已扫描 <strong className="weq-number">{data.totalMessages}</strong> 条消息
               </span>
-              <span aria-hidden="true">·</span>
               <span>
                 活跃 <strong className="weq-number">{data.activeMinutes}</strong> 分钟
               </span>
               {data.baselinePerMinute > 0 ? (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    日常均速 <strong className="weq-number">{data.baselinePerMinute}</strong> 条/分
-                  </span>
-                </>
+                <span>
+                  日常均速 <strong className="weq-number">{data.baselinePerMinute}</strong> 条/分
+                </span>
               ) : null}
             </>
           ) : (
-            <span>正在定位「{title}」的高能刷屏瞬间…</span>
+            <span>正在扫描「{title}」的密集聊天片段…</span>
           )}
           {fetching && !loading ? (
             <Loader2 size={14} className="weq-ct-spin" aria-label="正在刷新" />
@@ -154,22 +150,22 @@ export function ChatTheaterHighlightsView({
       {loading ? (
         <div className="weq-ct-state" role="status">
           <Loader2 size={24} className="weq-ct-spin" />
-          <strong>正在按分钟密度探测高能刷屏片段…</strong>
+          <strong>正在按消息密度查找刷屏片段…</strong>
           <p>仅只读扫描当前会话索引列，不会写入或修改 QQ 数据库。</p>
         </div>
       ) : error ? (
         <div className="weq-ct-state is-error" role="alert">
-          <strong>高能片段探测失败</strong>
+          <strong>扫描失败</strong>
           <p>{error}</p>
           <button type="button" className="weq-ct-btn" onClick={onRetry}>
             <RefreshCw size={14} />
-            重试探测
+            重试
           </button>
         </div>
       ) : clips.length === 0 ? (
         <div className="weq-ct-state">
           <Clapperboard size={28} />
-          <strong>该时间窗内还没有检测到密集刷屏名场面</strong>
+          <strong>这个时间段没有检测到密集刷屏片段</strong>
           <p>
             可以切换更长时间范围（如「近 1 年 / 全历史」），或在聊天里多选任意消息直接开启实况剧场。
           </p>
@@ -201,7 +197,7 @@ export function ChatTheaterHighlightsView({
                     {clip.sampleQuote}
                   </p>
                   {clip.keywords.length > 0 ? (
-                    <div className="weq-ct-keywords" aria-label="高能摘要词">
+                    <div className="weq-ct-keywords" aria-label="片段关键词">
                       {clip.keywords.map((kw) => (
                         <span key={kw} className="weq-ct-keyword-chip">
                           #{kw}

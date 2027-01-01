@@ -15,7 +15,6 @@ import {
   ShieldAlert,
   ShieldCheck,
   SkipForward,
-  Sparkles,
   Timer,
   X,
 } from 'lucide-react';
@@ -270,12 +269,7 @@ const TheaterStageRow = memo(function TheaterStageRow({
       <div className="weq-ct-gray-tip-row">
         <span className="weq-ct-gray-tip">{grayTipLabel}</span>
         {msg.recall && hasRecallOriginal && antiRecallEasterEgg ? (
-          <button
-            type="button"
-            className="weq-ct-peek-btn"
-            onClick={() => setPeekOriginal(true)}
-            title="再次查看防撤回留存原文"
-          >
+          <button type="button" className="weq-ct-peek-btn" onClick={() => setPeekOriginal(true)}>
             <Eye size={12} />
             偷看原文
           </button>
@@ -338,8 +332,8 @@ const TheaterStageRow = memo(function TheaterStageRow({
           <TheaterMessageBody msg={msg} />
           {msg.recall && hasRecallOriginal ? (
             <div className="weq-ct-recall-egg-bar">
-              <Sparkles size={12} />
-              <span>{peekOriginal ? '防撤回留存原文' : '防撤回彩蛋 · 原文停留 1.2 秒后撤回…'}</span>
+              <RotateCcw size={12} />
+              <span>{peekOriginal ? '防撤回留存原文' : '撤回前原文（1.2 秒后变为撤回提示）'}</span>
               {peekOriginal ? (
                 <button
                   type="button"
@@ -766,16 +760,17 @@ export function ChatTheaterStage({
           {canBackToHighlights ? (
             <button type="button" className="weq-ct-btn is-ghost" onClick={onBackToHighlights}>
               <ChevronLeft size={15} />
-              名场面列表
+              片段列表
             </button>
           ) : null}
           <div className="weq-ct-stage-meta">
             <span className="weq-ct-stage-title">{activePacket.title}</span>
             <span className="weq-ct-stage-sub weq-number">
-              {activePacket.stats.totalMessages} 条 · {activePacket.stats.participantCount} 人
-              {activePacket.stats.recallCount > 0
-                ? ` · ${activePacket.stats.recallCount} 撤回`
-                : ''}
+              <span>{activePacket.stats.totalMessages} 条</span>
+              <span>{activePacket.stats.participantCount} 人</span>
+              {activePacket.stats.recallCount > 0 ? (
+                <span>{activePacket.stats.recallCount} 撤回</span>
+              ) : null}
             </span>
           </div>
         </div>
@@ -811,7 +806,7 @@ export function ChatTheaterStage({
             onClick={() => onChangeAntiRecallEasterEgg(!antiRecallEasterEgg)}
             title="开启后，有防撤回留存原文的消息会先闪烁展示约 1.2 秒再淡出变为撤回灰条"
           >
-            <Sparkles size={13} />
+            <RotateCcw size={13} />
             防撤回彩蛋
           </button>
 
@@ -823,9 +818,7 @@ export function ChatTheaterStage({
               disabled={Boolean(exportState?.busy) || total === 0}
               onClick={() => setPendingExport('webm')}
               title={
-                webmSupport.supported
-                  ? '录制高清 WebM 视频'
-                  : webmSupport.reason || '当前环境不支持 WebM 录制'
+                webmSupport.supported ? undefined : webmSupport.reason || '当前环境不支持 WebM 录制'
               }
             >
               <Film size={14} />
@@ -836,7 +829,6 @@ export function ChatTheaterStage({
               className="weq-ct-btn is-primary"
               disabled={Boolean(exportState?.busy) || total === 0}
               onClick={() => setPendingExport('html')}
-              title="导出单文件自包含离线互动 HTML（双击即播）"
             >
               <FileCode2 size={14} />
               离线 HTML
@@ -846,7 +838,7 @@ export function ChatTheaterStage({
               className="weq-ct-btn is-icon"
               disabled={Boolean(exportState?.busy) || total === 0}
               onClick={() => setPendingExport('png')}
-              title="导出当前舞台高清 PNG 截图"
+              title="导出当前舞台 PNG 截图"
               aria-label="导出舞台 PNG 截图"
             >
               <Camera size={14} />
@@ -873,7 +865,7 @@ export function ChatTheaterStage({
             <div className="weq-ct-export-confirm-title">
               {privacyMode === 'original' ? <ShieldAlert size={16} /> : <ShieldCheck size={16} />}
               <strong>
-                准备导出{exportLabel} · 当前隐私状态：{privacyModeLabel(privacyMode)}
+                导出{exportLabel}（当前：{privacyModeLabel(privacyMode)}）
               </strong>
             </div>
             {pendingExport === 'webm' && !webmSupport.supported ? (
@@ -882,7 +874,7 @@ export function ChatTheaterStage({
               </p>
             ) : privacyMode === 'original' ? (
               <p className="weq-ct-export-confirm-desc">
-                当前为原样回放，导出物会保留真实昵称、头像与正文。是否先一键切换脱敏再导出？也可以直接按原样继续。
+                当前为原样回放，导出物会保留真实昵称、头像与正文。是否先切换脱敏再导出？也可以直接按原样继续。
               </p>
             ) : (
               <p className="weq-ct-export-confirm-desc">
@@ -1000,7 +992,7 @@ export function ChatTheaterStage({
           {total === 0 ? (
             <div className="weq-ct-state">
               <strong>当前片段没有可回放的消息</strong>
-              <p>请返回挑选其他名场面，或在聊天记录中重新选择消息。</p>
+              <p>请返回挑选其他片段，或在聊天记录中重新选择消息。</p>
             </div>
           ) : (
             activePacket.messages.slice(0, visibleCount).map((msg, idx) => {
@@ -1085,7 +1077,6 @@ export function ChatTheaterStage({
               className="weq-ct-btn"
               disabled={total === 0}
               onClick={handleRestart}
-              title="从头重播"
             >
               <RotateCcw size={14} />
               重播
@@ -1095,7 +1086,6 @@ export function ChatTheaterStage({
               className="weq-ct-btn"
               disabled={visibleCount >= total}
               onClick={handleStepForward}
-              title="单步推进一条消息"
             >
               <SkipForward size={14} />
               下一条

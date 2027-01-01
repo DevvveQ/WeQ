@@ -522,7 +522,7 @@ export function extractClipSummary(
 
   return {
     keywords,
-    sampleQuote: bestQuote || '（多媒体高能刷屏片段）',
+    sampleQuote: bestQuote || '（多媒体刷屏片段）',
     sampleSenderName: bestSender,
   };
 }
