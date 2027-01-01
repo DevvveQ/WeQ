@@ -60,7 +60,10 @@ import { beijingDay, type MessageDay } from '../../lib/messageCalendar';
 import { filterByName } from '../../lib/nameSearch';
 import { client, trpc } from '../../trpc/client';
 import { DayMemorySlice, availableModulesForSlice } from '../on-this-day/DayMemorySlice';
-import { consumePendingOnThisDayAnchor } from '../on-this-day/navigationAnchor';
+import {
+  consumePendingOnThisDayAnchor,
+  preferencesForAnchor,
+} from '../on-this-day/navigationAnchor';
 import { OnThisDayDatePicker } from '../on-this-day/OnThisDayDatePicker';
 import { SourceFilterPopover } from '../on-this-day/SourceFilterPopover';
 import {
@@ -88,6 +91,7 @@ import {
   isDirectQqSearchQuery,
   mergeCalendarContactOptions,
   mergeCalendarGroupOptions,
+  previewGroupModeForSharedMessage,
   type CalendarContactOption,
   type CalendarGroupOption,
   type CalendarObjectScopeKind,
@@ -255,8 +259,6 @@ function clampDateForYear(year: number, month: number, day: number, maxDay: stri
   return candidate > maxDay ? maxDay : candidate;
 }
 
-const ANCHOR_SOURCE_NEEDS_MAIL = new Set(['mail']);
-
 export function CalendarWorkspacePage({
   targets = [],
   knownTargets,
@@ -287,7 +289,28 @@ export function CalendarWorkspacePage({
   utilsRef.current = utils;
 
   const today = beijingDay();
-  const todayParts = useMemo(() => beijingCalendarParts(Date.now()), []);
+  const todayParts = beijingCalendarParts(Date.now());
+  // 保活跨过北京时间午夜时，年份条的“今天”也要随之更新；不能只算一次。
+  const [, setTodayTick] = useState(0);
+  const todayKeyRef = useRef(`${todayParts.year}-${todayParts.month}-${todayParts.day}`);
+  todayKeyRef.current = `${todayParts.year}-${todayParts.month}-${todayParts.day}`;
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const timer = window.setInterval(() => {
+      const nextToday = beijingCalendarParts(Date.now());
+      const nextKey = `${nextToday.year}-${nextToday.month}-${nextToday.day}`;
+      if (nextKey !== todayKeyRef.current) {
+        todayKeyRef.current = nextKey;
+        setCrossDate((prev) =>
+          prev.month === todayParts.month && prev.day === todayParts.day
+            ? { month: nextToday.month, day: nextToday.day }
+            : prev,
+        );
+        setTodayTick((value) => value + 1);
+      }
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [todayParts.month, todayParts.day]);
   const currentMonth = today.slice(0, 7);
   const currentYear = Number(today.slice(0, 4));
   const minDay = `${CALENDAR_MIN_YEAR}-01-01`;
@@ -313,10 +336,10 @@ export function CalendarWorkspacePage({
 
   const [activeTask, setActiveTask] = useState<CalendarTaskOpening | null>(() => task ?? null);
   const [scopeKind, setScopeKind] = useState<CalendarObjectScopeKind>(() =>
-    person ? 'person' : initialMode === 'group' ? 'group' : 'all',
+    initialAnchor ? 'all' : person ? 'person' : initialMode === 'group' ? 'group' : 'all',
   );
-  const [selectedPerson, setSelectedPerson] = useState<PersonCalendarOpening | null>(
-    () => person ?? null,
+  const [selectedPerson, setSelectedPerson] = useState<PersonCalendarOpening | null>(() =>
+    initialAnchor ? null : (person ?? null),
   );
   const [selectedGroup, setSelectedGroup] = useState<GroupCalendarOpening | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -358,10 +381,7 @@ export function CalendarWorkspacePage({
   // 来源偏好 & 模块过滤
   const [preferences, setPreferences] = useState<OnThisDayPreferences>(() => {
     const loaded = loadOnThisDayPreferences();
-    if (initialAnchor && initialAnchor.year === todayParts.year && !loaded.includeCurrentYear) {
-      return { ...loaded, includeCurrentYear: true };
-    }
-    return loaded;
+    return initialAnchor ? preferencesForAnchor(initialAnchor, loaded, todayParts.year) : loaded;
   });
   const [activeModule, setActiveModule] = useState<OnThisDayModuleKey | 'all'>('all');
 
@@ -377,6 +397,7 @@ export function CalendarWorkspacePage({
   const activeAnchorRef = useRef(activeAnchor);
   activeAnchorRef.current = activeAnchor;
   const pendingAnchorIgnoreRef = useRef(false);
+  const pendingAnchorIgnoreTimerRef = useRef<number | null>(null);
 
   // 单日会话扫描状态（与原 ConversationOverviewCalendar 完全等价，零回归）
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
@@ -437,23 +458,7 @@ export function CalendarWorkspacePage({
       setHighlightAnchorId(payload.anchorId);
       // 锚点到达时临时放行被关掉的来源，并把筛选切回全部；不改写用户保存的偏好。
       setActiveModule('all');
-      setPreferences((prev) => {
-        let next = prev;
-        if (payload.year === todayParts.year && !prev.includeCurrentYear) {
-          next = { ...next, includeCurrentYear: true };
-        }
-        if (payload.convKind === 'c2c' || payload.convKind === 'group') {
-          if (next.chatScope !== 'all') next = { ...next, chatScope: 'all' };
-        }
-        // 记忆可能与来源偏好相反，全部来源在本次锚点跳转里临时放行。
-        if (!next.showQzone || !next.showCollections || !next.showFilesAndEggs) {
-          next = { ...next, showQzone: true, showCollections: true, showFilesAndEggs: true };
-        }
-        if (ANCHOR_SOURCE_NEEDS_MAIL.has(payload.source) && !next.includeMail) {
-          next = { ...next, includeMail: true };
-        }
-        return next;
-      });
+      setPreferences((prev) => preferencesForAnchor(payload, prev, todayParts.year));
     },
     [today, todayParts.year],
   );
@@ -466,13 +471,23 @@ export function CalendarWorkspacePage({
       consumePendingOnThisDayAnchor();
       pendingAnchorIgnoreRef.current = true;
       // 只吸收同一次导航跟随而来的外部参数变更；稍后用户自己的操作照常生效。
-      window.setTimeout(() => {
+      if (pendingAnchorIgnoreTimerRef.current !== null) {
+        window.clearTimeout(pendingAnchorIgnoreTimerRef.current);
+      }
+      pendingAnchorIgnoreTimerRef.current = window.setTimeout(() => {
         pendingAnchorIgnoreRef.current = false;
+        pendingAnchorIgnoreTimerRef.current = null;
       }, 200);
       applyAnchorPayload(detail);
     };
     window.addEventListener(ON_THIS_DAY_ANCHOR_EVENT, onAnchorEvent);
-    return () => window.removeEventListener(ON_THIS_DAY_ANCHOR_EVENT, onAnchorEvent);
+    return () => {
+      window.removeEventListener(ON_THIS_DAY_ANCHOR_EVENT, onAnchorEvent);
+      if (pendingAnchorIgnoreTimerRef.current !== null) {
+        window.clearTimeout(pendingAnchorIgnoreTimerRef.current);
+        pendingAnchorIgnoreTimerRef.current = null;
+      }
+    };
   }, [applyAnchorPayload]);
 
   // 切换账号时重置
@@ -515,6 +530,10 @@ export function CalendarWorkspacePage({
     const settledAnchor = activeAnchorRef.current;
     const anchorAbsorbsChange = pendingAnchorIgnoreRef.current && Boolean(settledAnchor);
     pendingAnchorIgnoreRef.current = false;
+    if (pendingAnchorIgnoreTimerRef.current !== null) {
+      window.clearTimeout(pendingAnchorIgnoreTimerRef.current);
+      pendingAnchorIgnoreTimerRef.current = null;
+    }
     setBlindBoxData(null);
     setBlindBoxError(null);
 
@@ -1696,6 +1715,9 @@ export function CalendarWorkspacePage({
   const openSharedPreview = useCallback(
     (req: SharedDayPreviewRequest) => {
       if (preview && binding) {
+        if (req.kind === 'group') {
+          setPreviewGroupMode(previewGroupModeForSharedMessage(req, senderFilter));
+        }
         const targetKey = `${req.kind}:${req.conv}`;
         const existing = knownByKey.get(targetKey);
         const target: CalendarTarget = existing ?? {
@@ -1749,7 +1771,15 @@ export function CalendarWorkspacePage({
         onOpenConversation?.({ kind: req.kind, conv: req.conv });
       }
     },
-    [preview, binding, knownByKey, onOpenGapPreview, onLocateMessage, onOpenConversation],
+    [
+      preview,
+      binding,
+      knownByKey,
+      senderFilter,
+      onOpenGapPreview,
+      onLocateMessage,
+      onOpenConversation,
+    ],
   );
 
   const selectConversationFromStats = useCallback(

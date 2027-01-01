@@ -12,7 +12,10 @@ import {
   buildPersonCalendarTargets,
   mergeCalendarContactOptions,
   mergeCalendarGroupOptions,
+  previewGroupModeForSharedMessage,
 } from '../src/renderer/src/views/calendar/CalendarWorkspacePage.shared';
+import { preferencesForAnchor } from '../src/renderer/src/views/on-this-day/navigationAnchor';
+import { DEFAULT_ON_THIS_DAY_PREFERENCES } from '../src/renderer/src/views/on-this-day/types';
 import {
   ON_THIS_DAY_ANCHOR_EVENT,
   ON_THIS_DAY_PENDING_ANCHOR_STORAGE_KEY,
@@ -926,4 +929,115 @@ it('辅助函数正确合并去重联系人、群聊并复用已知会话构建�
     'group:777:测试群',
     'group:888:新共同群',
   ]);
+});
+
+it('主页冷启动带联系人参数时仍按锚点范围落位，并临时放行关掉的来源', async () => {
+  localStorage.setItem(
+    'weq.timeCalendar.sourcePrefs.v1',
+    JSON.stringify({
+      chatScope: 'c2c',
+      includeCurrentYear: false,
+      includeMail: false,
+      showQzone: false,
+      showCollections: false,
+      showFilesAndEggs: false,
+    }),
+  );
+  const anchor = {
+    year: 2025,
+    month: 5,
+    day: 20,
+    source: 'meme_first_seen',
+    anchorId: 'meme-2025-1',
+    convKind: 'group' as const,
+    conv: '777',
+    collapseCalendar: true,
+  };
+  expect(
+    preferencesForAnchor(
+      { year: 2027, month: 1, day: 2, source: 'mail', convKind: 'group' },
+      { ...DEFAULT_ON_THIS_DAY_PREFERENCES, includeMail: false },
+      2027,
+    ).includeMail,
+  ).toBe(true);
+  sessionStorage.setItem(ON_THIS_DAY_PENDING_ANCHOR_STORAGE_KEY, JSON.stringify(anchor));
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(CalendarWorkspacePage, {
+          targets: overviewTargets,
+          scope: 'regular',
+          ready: true,
+          binding,
+          person: { uid: 'u_lin', uin: '10002', name: '林同学' },
+          initialMode: 'person',
+          onLocate: () => {},
+        }),
+      ),
+    );
+    await flush();
+
+    expect(f.availableYearsCalls.at(-1)).toEqual(
+      expect.objectContaining({ scope: { kind: 'all' } }),
+    );
+    expect(host.querySelector('.weq-calendar-workspace')?.getAttribute('data-calendar-span')).toBe(
+      'cross-year',
+    );
+    expect(host.textContent).toContain('这个新表情第一次在聊天里出现');
+    expect(host.querySelector('[data-anchor-id="meme-2025-1"]')?.classList).toContain(
+      'is-anchor-pulse',
+    );
+    // 只临时放行，不改写用户保存的偏好。
+    expect(JSON.parse(localStorage.getItem('weq.timeCalendar.sourcePrefs.v1')!)).toMatchObject({
+      showFilesAndEggs: false,
+      includeMail: false,
+    });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it('保活跨过北京时间午夜后，历年同日的默认日期跟着更新', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2027-01-01T15:59:00.000Z'));
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(CalendarWorkspacePage, {
+          targets: overviewTargets,
+          scope: 'regular',
+          ready: true,
+          binding,
+          initialMode: 'on-this-day',
+          onLocate: () => {},
+        }),
+      ),
+    );
+    await flush();
+    expect(f.getDayCalls.at(-1)).toEqual(expect.objectContaining({ month: 1, day: 1 }));
+    await act(async () => {
+      vi.advanceTimersByTime(2 * 60_000);
+    });
+    await flush();
+    expect(f.getDayCalls.at(-1)).toEqual(expect.objectContaining({ month: 1, day: 2 }));
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+  }
+});
+
+it('指定联系人状态下从共享入口打开他人的群消息时不沿用旧 senderFilter', () => {
+  const contact = { uid: 'u_lin', uin: '10002' };
+  expect(previewGroupModeForSharedMessage({ senderUid: 'u_other' }, contact)).toBe('all');
+  expect(previewGroupModeForSharedMessage({}, contact)).toBe('all');
+  expect(previewGroupModeForSharedMessage({ senderUid: 'u_lin' }, contact)).toBe('sender');
+  expect(previewGroupModeForSharedMessage({ senderUid: 'u_lin' }, undefined)).toBe('all');
 });

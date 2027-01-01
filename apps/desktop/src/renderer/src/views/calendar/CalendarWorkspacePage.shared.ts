@@ -18,6 +18,19 @@ export type CalendarWorkspaceMode = 'overview' | 'person' | 'group' | 'on-this-d
 
 export type CalendarObjectScopeKind = 'all' | 'person' | 'group';
 
+/** 共享入口打开群消息时，只有目标确实属于当前指定的发送者才沿用旧筛选。 */
+export function previewGroupModeForSharedMessage(
+  sender: { senderUid?: string; senderUin?: string },
+  senderFilter: { uid?: string; uin?: string } | undefined,
+): 'sender' | 'all' {
+  const hasTargetSender = Boolean(sender.senderUid || sender.senderUin);
+  const sameSender =
+    hasTargetSender &&
+    (!sender.senderUid || sender.senderUid === senderFilter?.uid) &&
+    (!sender.senderUin || sender.senderUin === senderFilter?.uin);
+  return sameSender ? 'sender' : 'all';
+}
+
 export const CALENDAR_OBJECT_SCOPES: readonly {
   value: CalendarObjectScopeKind;
   label: string;

@@ -1005,14 +1005,18 @@ export class OnThisDayService {
     const dbIdentity = reportDatabaseIdentity(this.session.msgDbPath);
     const uin = String(this.session.context.uin ?? '');
     const onlineKey = this.onlineCacheKey(today.month, today.day, undefined, 'all', false);
-    const onlineStamp = this.readOnlineCacheStamp(onlineKey);
+    // 只缓存了带 QQ 邮箱的版本时，也要让摘要缓存随对应文件更新。
+    const onlineStamp = Math.max(
+      this.readOnlineCacheStamp(onlineKey) ?? 0,
+      this.readOnlineCacheStamp(`${onlineKey}-mail`) ?? 0,
+    );
 
     if (
       !options.forceRefresh &&
       this.summaryMemoryCache &&
       this.summaryMemoryCache.todayDateKey === todayDateKey &&
       this.summaryMemoryCache.dbIdentity === dbIdentity &&
-      this.summaryMemoryCache.onlineCacheStamp === onlineStamp
+      (this.summaryMemoryCache.onlineCacheStamp ?? 0) === onlineStamp
     ) {
       return this.summaryMemoryCache.summary;
     }
@@ -2983,7 +2987,7 @@ export class OnThisDayService {
     day: number,
     singleYear: number | undefined,
     scopeKey: string,
-    includeMail = true,
+    includeMail = false,
   ): string {
     const mm = String(month).padStart(2, '0');
     const dd = String(day).padStart(2, '0');

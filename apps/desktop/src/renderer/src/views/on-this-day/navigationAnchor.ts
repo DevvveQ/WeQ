@@ -1,4 +1,30 @@
 import { MAIN_VIEW_NAVIGATE_EVENT } from '../FeatureExperiencesHost.shared';
+import type { OnThisDayPreferences } from './types';
+
+/** 回忆只含当前年份和 QQ 邮箱里时，锚点跳转要临时放行对应来源。 */
+export const ANCHOR_SOURCE_NEEDS_MAIL = new Set(['mail']);
+
+/** 本次锚点跳转的来源放行规则；不改写用户保存的偏好。 */
+export function preferencesForAnchor(
+  payload: Pick<OnThisDayNavigationAnchor, 'year' | 'month' | 'day' | 'source' | 'convKind'>,
+  previous: OnThisDayPreferences,
+  todayYear: number,
+): OnThisDayPreferences {
+  let next = previous;
+  if (payload.year === todayYear && !previous.includeCurrentYear) {
+    next = { ...next, includeCurrentYear: true };
+  }
+  if (payload.convKind === 'c2c' || payload.convKind === 'group') {
+    if (next.chatScope !== 'all') next = { ...next, chatScope: 'all' };
+  }
+  if (!next.showQzone || !next.showCollections || !next.showFilesAndEggs) {
+    next = { ...next, showQzone: true, showCollections: true, showFilesAndEggs: true };
+  }
+  if (ANCHOR_SOURCE_NEEDS_MAIL.has(payload.source) && !next.includeMail) {
+    next = { ...next, includeMail: true };
+  }
+  return next;
+}
 
 export type OnThisDayAnchorConvKind = 'c2c' | 'group' | 'dataline' | 'guild';
 

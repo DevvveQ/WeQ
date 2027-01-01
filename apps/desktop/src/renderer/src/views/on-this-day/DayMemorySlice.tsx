@@ -493,6 +493,7 @@ function CollectionsAndGroupModule({
                           msgId: item.msgId,
                           msgSeq: item.msgSeq,
                           sendTime,
+                          senderUin: item.senderUin,
                         });
                       } else {
                         onOpenGapPreview?.({
@@ -640,6 +641,7 @@ function FilesAndEggsModule({
                         msgId: file.msgId,
                         msgSeq: file.msgSeq,
                         sendTime: file.sendTime,
+                        senderUid: file.senderUid,
                       })
                     }
                   >
@@ -741,6 +743,8 @@ function FilesAndEggsModule({
                             msgId: egg.msgId,
                             msgSeq: egg.msgSeq,
                             sendTime: egg.sendTime,
+                            senderUid: egg.senderUid,
+                            senderUin: egg.senderUin,
                           })
                         }
                       >

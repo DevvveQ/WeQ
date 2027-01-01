@@ -390,6 +390,7 @@ export interface OnThisDayFileItem {
   conv?: string;
   convName?: string;
   senderName?: string;
+  senderUid?: string;
   msgId?: string;
   msgSeq?: string;
   sendTime?: number;
@@ -405,6 +406,7 @@ export interface OnThisDayRecalledRawItem {
   msgId?: string;
   msgSeq?: string;
   senderUid?: string;
+  senderUin?: string;
   senderName?: string;
   revokeUid?: string;
   revokeName?: string;
@@ -472,6 +474,8 @@ export interface OnThisDayEasterEggItem {
   text: string;
   meta?: string;
   senderName?: string;
+  senderUid?: string;
+  senderUin?: string;
   convKind?: 'c2c' | 'group' | 'dataline';
   conv?: string;
   convName?: string;
@@ -878,6 +882,7 @@ export function collectSliceFiles(slice: OnThisDayYearSliceExt): OnThisDayFileIt
       conv,
       convName: f.convName || f.peerName || f.senderName,
       senderName: f.senderName,
+      senderUid: f.senderUid,
       msgId: f.msgId,
       msgSeq: f.msgSeq,
       sendTime: f.timestamp ?? f.sendTime,
@@ -949,6 +954,8 @@ export function collectSliceEasterEggs(slice: OnThisDayYearSliceExt): OnThisDayE
         r.meta ||
         (r.revokeName && r.revokeName !== r.senderName ? `由 ${r.revokeName} 撤回` : undefined),
       senderName: r.senderName,
+      senderUid: r.senderUid,
+      senderUin: r.senderUin,
       convKind: r.kind,
       conv: r.conv,
       convName: r.convName,
