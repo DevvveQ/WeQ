@@ -10,6 +10,7 @@ import {
   Users,
 } from 'lucide-react';
 import { QqAvatar } from '../../components/QqAvatar';
+import { avatarFromGroupCode } from '../../lib/avatarResolver';
 import type { MainView, User } from '../../im-template/template/types';
 import {
   asOfSecToClock,
@@ -173,8 +174,7 @@ export function TimeMachineHomeView({
           </svg>
           <div className="weq-tm-home-avatar-wrap">
             <QqAvatar
-              name={displayName}
-              src={displayAvatar}
+              url={displayAvatar}
               uin={user.identityValue}
               size={112}
               className="weq-tm-home-avatar"
@@ -258,10 +258,11 @@ export function TimeMachineHomeView({
                     }}
                   >
                     <QqAvatar
-                      name={item.name}
-                      src={item.avatarUrl ?? undefined}
-                      uin={item.kind === 'c2c' ? item.uin : undefined}
-                      groupCode={item.kind === 'group' ? item.conv : undefined}
+                      url={
+                        item.avatarUrl ??
+                        (item.kind === 'group' ? avatarFromGroupCode(item.conv, 100) : null)
+                      }
+                      uin={item.kind === 'c2c' ? item.uin || undefined : undefined}
                       size={36}
                     />
                     <div className="weq-tm-home-conv-meta">

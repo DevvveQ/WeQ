@@ -214,8 +214,7 @@ export function TimeMachineContactsView({
                   onClick={() => setSelectedKey(contact.key)}
                 >
                   <QqAvatar
-                    name={contact.name}
-                    src={contact.avatarUrl ?? undefined}
+                    url={contact.avatarUrl ?? undefined}
                     uin={contact.uin || undefined}
                     size={36}
                   />
@@ -245,8 +244,7 @@ export function TimeMachineContactsView({
           <div className="weq-tm-contact-card">
             <header className="weq-tm-contact-hero">
               <QqAvatar
-                name={snapshot?.nick.value || activeContact.name}
-                src={snapshot?.avatarUrl.value || activeContact.avatarUrl || undefined}
+                url={snapshot?.avatarUrl.value || activeContact.avatarUrl || undefined}
                 uin={activeContact.uin || undefined}
                 size={64}
               />

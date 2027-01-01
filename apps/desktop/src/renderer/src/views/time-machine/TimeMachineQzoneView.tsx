@@ -119,11 +119,7 @@ export function TimeMachineQzoneView({ binding }: TimeMachineQzoneViewProps) {
               return (
                 <article key={post.tid} className="weq-tm-qzone-card">
                   <header className="weq-tm-qzone-head">
-                    <QqAvatar
-                      name={post.authorName || post.authorUin || '空间'}
-                      uin={post.authorUin}
-                      size={36}
-                    />
+                    <QqAvatar uin={post.authorUin} size={36} />
                     <div className="weq-tm-qzone-author">
                       <strong>{post.authorName || post.authorUin || '我'}</strong>
                       <time>{displayTime}</time>

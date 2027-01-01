@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, Clock, History, Loader2, MessageSquare, Search, Users } from 'lucide-react';
-import { formatChatTime, formatConversationTime, unixDate } from '@weq/time';
+import { formatConversationTime, unixDate } from '@weq/time';
 import { QqAvatar } from '../../components/QqAvatar';
 import { EmptyState } from '../../components/EmptyState';
 import { useRecordedSenderNameProjection } from '../../hooks/useRecordedSenderNames';
@@ -64,12 +64,15 @@ function buildFrozenConversation(
       id: item.conv,
       type: 'group',
       directoryKind: 'qq',
-      chatType: 'group',
       otherUser: null,
       group: {
         id: item.conv,
         name: item.name || item.conv,
+        identityLabel: '群号',
+        identityValue: item.conv,
         avatarUrl: item.avatarUrl ?? avatarFromGroupCode(item.conv, 100) ?? null,
+        announcement: null,
+        role: 'member',
         memberCount: members?.size ?? 0,
       },
       members: members ? [...members.values()] : [],
@@ -390,7 +393,8 @@ export function TimeMachineChatView({
     () =>
       messageGroups(renderedMessages, {
         standalone: () => false,
-        breakBefore: (previous, message) => shouldShowMessageTime(message, previous),
+        breakBefore: (previous, message) =>
+          shouldShowMessageTime(previous?.createdAt, message.createdAt),
       }),
     [renderedMessages],
   );
@@ -457,10 +461,11 @@ export function TimeMachineChatView({
                   onClick={() => setSelectedConvKey(key)}
                 >
                   <QqAvatar
-                    name={item.name}
-                    src={item.avatarUrl ?? undefined}
-                    uin={item.kind === 'c2c' ? item.uin : undefined}
-                    groupCode={item.kind === 'group' ? item.conv : undefined}
+                    url={
+                      item.avatarUrl ??
+                      (item.kind === 'group' ? avatarFromGroupCode(item.conv, 100) : null)
+                    }
+                    uin={item.kind === 'c2c' ? item.uin || undefined : undefined}
                     size={40}
                   />
                   <div className="weq-tm-conv-body">
@@ -497,10 +502,13 @@ export function TimeMachineChatView({
             <header className="weq-tm-chat-header">
               <div className="weq-tm-chat-header-info">
                 <QqAvatar
-                  name={activeConvItem.name}
-                  src={activeConvItem.avatarUrl ?? undefined}
-                  uin={activeConvItem.kind === 'c2c' ? activeConvItem.uin : undefined}
-                  groupCode={activeConvItem.kind === 'group' ? activeConvItem.conv : undefined}
+                  url={
+                    activeConvItem.avatarUrl ??
+                    (activeConvItem.kind === 'group'
+                      ? avatarFromGroupCode(activeConvItem.conv, 100)
+                      : null)
+                  }
+                  uin={activeConvItem.kind === 'c2c' ? activeConvItem.uin || undefined : undefined}
                   size={34}
                 />
                 <div className="weq-tm-chat-header-text">
@@ -563,13 +571,11 @@ export function TimeMachineChatView({
                 <div className="weq-tm-messages-stack">
                   {renderedMessages.map((message, index) => {
                     const prev = index > 0 ? renderedMessages[index - 1] : undefined;
-                    const showTime = shouldShowMessageTime(message, prev);
+                    const showTime = shouldShowMessageTime(prev?.createdAt, message.createdAt);
                     return (
                       <div key={message.id || `${index}-${message.createdAt}`}>
                         {showTime && message.createdAt ? (
-                          <MessageTimeDivider
-                            label={formatChatTime(message.createdAt, frozenNowDate)}
-                          />
+                          <MessageTimeDivider value={message.createdAt} />
                         ) : null}
                         <MessageRow
                           message={message}
