@@ -1024,11 +1024,12 @@ export function GroupRadioTab({
               const amp = playing
                 ? 22 + Math.round(((Math.sin(phase) + Math.cos(phase * 1.7) + 2) / 4) * 74)
                 : 18 + ((idx * 17) % 24);
+              const barPx = Math.max(5, Math.round((amp / 100) * 26));
               return (
                 <span
                   key={barKey}
                   className={cn('weq-ge-radio-wave-bar', activeSpeaker === 'B' && 'is-b')}
-                  style={{ height: `${amp}%` }}
+                  style={{ height: `${barPx}px` }}
                 />
               );
             })}

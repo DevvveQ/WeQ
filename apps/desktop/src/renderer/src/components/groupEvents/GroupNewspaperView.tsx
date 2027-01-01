@@ -137,7 +137,7 @@ export function GroupNewspaperView({
             <strong>{photos.length}</strong>
             <span>精选群图</span>
           </div>
-          <div className="weq-ge-mag-kpi">
+          <div className="weq-ge-mag-kpi is-period">
             <strong>{draft.triviaCorner.peakPeriodLabel}</strong>
             <span>讨论高峰</span>
           </div>
