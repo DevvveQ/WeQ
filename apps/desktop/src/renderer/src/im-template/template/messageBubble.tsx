@@ -1,5 +1,12 @@
 import { isOfficialBotTitleDisplay, resolveGroupBotPresentation } from '@weq/codec';
+import { clockFormatter, timeDate } from '@weq/time';
 import { formatGroupBotTooltip } from '../../lib/groupTitleDisplay';
+import {
+  shouldShowBubbleAvatar,
+  useBubbleLayoutPreference,
+  useBubbleLayoutPreferences,
+} from '../../lib/bubbleLayoutPreferences';
+import { resolveSenderColorIndex } from '../../lib/senderColor';
 import { MOBILE_EDGE_SWIPE_INSET } from '../../lib/mobileNavigation';
 import {
   ChatAvatarMenuContext,
@@ -56,10 +63,14 @@ import { MessageSelectionMark } from '../../components/MessageSelectionMark';
 import { OutgoingSendProgress } from '../../components/OutgoingSendProgress';
 import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import {
+  BubbleInsideSlotsContext,
   defaultMessageRenderers,
   renderDefaultMessageContent,
+  type BubbleInsideSlots,
+  type BubbleInsideTimeSlot,
   type MessageRenderer,
 } from './messageRenderers';
+import { TimeLabel } from '../../components/TimeLabel';
 import { SenderAvatar } from '../../components/SenderAvatar';
 import { ProfileAvatar } from '../../components/ProfileAvatar';
 import type { ProfileTarget } from '../../lib/profileNavigation';
@@ -74,6 +85,9 @@ import { MessageProvenance, MessageSideSlot } from '../../components/MessageProv
 import {
   MESSAGE_META_SURFACE_POLICY,
   MessageSideVoiceActionContext,
+  ShowMessageTimeContext,
+  ShowMessageTimeSecondsContext,
+  resolveEffectiveMetaMode,
   type MessageDisplaySurface,
   type MessageSideVoiceAction,
 } from '../../components/MessageProvenance.shared';
@@ -94,12 +108,15 @@ import '../../styles/chat-interactions.css';
 import '../../styles/message-repeat.css';
 import '../../styles/composer-reedit.css';
 import '../../styles/unsent-message.css';
+import '../../styles/bubble-layout.css';
 
 import {
   COLLAPSE_LONG_MESSAGE_HEIGHT_PX,
   COLLAPSE_LONG_MESSAGE_THRESHOLD_PX,
+  classifyBubbleContentKind,
   mayExceedLongMessageThreshold,
   observeLongMessageElement,
+  resolveBubbleLayoutState,
 } from './messageBubble.shared';
 
 const swipeReplySlop = 10;
@@ -131,6 +148,7 @@ export const MessageStickyAvatar = memo(function MessageStickyAvatar({
   getAvatarChatShortcut?: (sender: User) => ProfileShortcut | undefined;
   onAvatarContextMenu?: (event: ReactMouseEvent, sender: User) => void;
 }) {
+  const bubbleAvatarScope = useBubbleLayoutPreference('bubbleAvatarScope');
   const pendantUrl = useSelfPendant();
   const avatarRef = useRef<HTMLElement | null>(null);
   const outgoingMetadata = Boolean(message.optimistic || message.outgoingId);
@@ -198,6 +216,15 @@ export const MessageStickyAvatar = memo(function MessageStickyAvatar({
     </>
   );
   const AvatarContainer = effectiveOnAvatarClick ? 'button' : 'span';
+  if (
+    !shouldShowBubbleAvatar({
+      scope: bubbleAvatarScope,
+      mine,
+      conversationType: conversation.type,
+    })
+  ) {
+    return null;
+  }
   return (
     <AvatarContainer
       ref={(node: HTMLElement | null) => {
@@ -404,6 +431,9 @@ function MessageBubbleBody({
   /** 本地克隆等展示标识，不改变发送者或 QQ 消息能力。 */
   avatarBadge?: import('react').ReactNode;
 }) {
+  const bubbleLayout = useBubbleLayoutPreferences();
+  const timeModeContext = useContext(ShowMessageTimeContext);
+  const showTimeSeconds = useContext(ShowMessageTimeSecondsContext);
   const notificationToast = useToastApi();
   // 只订阅名称、等级与头衔的组合，其他共享偏好变化不重绘消息。
   const groupDisplay = useClientPreferences(() =>
@@ -856,8 +886,69 @@ function MessageBubbleBody({
       {!mine ? avatarBadge : null}
     </>
   );
+  const senderUin =
+    sender.uin ?? (sender.identityLabel === 'QQ' ? sender.identityValue : undefined);
+  const botPresentation =
+    conversation.type === 'group' &&
+    (senderKind === 'bot' || isOfficialBotTitleDisplay(sender.titleDisplay))
+      ? resolveGroupBotPresentation({
+          profileType: sender.botProfileType,
+          titleDisplay: sender.titleDisplay,
+          markedBot: senderKind === 'bot',
+          ...(senderUin ? { uin: senderUin } : {}),
+        })
+      : undefined;
+  const botLabel = botPresentation?.source ? formatGroupBotTooltip(botPresentation) : '机器人';
+  const badgeMember =
+    senderUin && sender.uin !== senderUin ? { ...sender, uin: senderUin } : sender;
+  const content =
+    renderer?.render(renderContext) ?? renderDefaultMessageContent(message, dress.fontSize);
+  const metaPlacement =
+    variant === 'plain' ? 'heading' : MESSAGE_META_SURFACE_POLICY[effectiveSurface].placement;
+  const provenancePrecision =
+    conversation.generated || message.optimistic ? 'millisecond' : 'second';
+  const intentSense = useMessageIntentSense({
+    msgId: String(message.id),
+    bubbleRef,
+    enabled: intentEnabled ?? variant !== 'plain',
+    analyzable: intentAnalyzable ?? messageHasIntentText(message),
+    inlineChip: true,
+  });
+  const hasReactions = Boolean(
+    message.setEmojiList?.length ||
+      reactionInteraction?.pending?.isSet ||
+      reactionInteraction?.pending?.snapshot?.length,
+  );
+  const contentKind = useMemo(() => classifyBubbleContentKind(message), [message]);
+  const layoutState = resolveBubbleLayoutState({
+    preferences: bubbleLayout,
+    conversationType: conversation.type,
+    mine,
+    visualMine,
+    align,
+    variant,
+    metaPlacement,
+    dressed: dress.dressed,
+    isCustomRenderer,
+    contentKind,
+    groupPosition,
+    senderNameVisible,
+    hasGroupBadge: conversation.type === 'group' && Boolean(groupDisplay & 6),
+    alwaysShowSenderName,
+    isLongMessageCollapsed,
+    hasReactions,
+  });
+  const senderColorIndex =
+    bubbleLayout.coloredGroupSenderName && conversation.type === 'group'
+      ? resolveSenderColorIndex({
+          uid: senderProtected ? undefined : (message.senderUid ?? sender.uid),
+          uin: senderProtected ? undefined : senderUin,
+          senderId: senderProtected ? undefined : message.senderId || sender.id,
+          name: senderName,
+        })
+      : null;
   const AvatarContainer = effectiveOnAvatarClick ? 'button' : 'span';
-  const avatar = groupContinuation ? null : avatarOverride ? (
+  const avatar = !layoutState.renderAvatarOnRow ? null : avatarOverride ? (
     avatarOverride
   ) : effectiveProfileTarget && !effectiveOnAvatarClick ? (
     <ProfileAvatar
@@ -890,29 +981,50 @@ function MessageBubbleBody({
       {avatarContent}
     </AvatarContainer>
   );
-  const avatarSlot = groupPosition ? (
-    <span className="message-avatar-slot" aria-hidden={groupContinuation || undefined}>
+  const avatarSlot = !layoutState.showAvatar ? null : groupPosition ? (
+    <span className="message-avatar-slot" aria-hidden={!layoutState.renderAvatarOnRow || undefined}>
       {avatar}
     </span>
   ) : (
     avatar
   );
-  // 官方机器人（64022=310）的来源或冲突已经由文字头衔说明，不再额外贴一个暗示已确认的机器人图标。
-  const senderUin =
-    sender.uin ?? (sender.identityLabel === 'QQ' ? sender.identityValue : undefined);
-  const botPresentation =
-    conversation.type === 'group' &&
-    (senderKind === 'bot' || isOfficialBotTitleDisplay(sender.titleDisplay))
-      ? resolveGroupBotPresentation({
-          profileType: sender.botProfileType,
-          titleDisplay: sender.titleDisplay,
-          markedBot: senderKind === 'bot',
-          ...(senderUin ? { uin: senderUin } : {}),
-        })
-      : undefined;
-  const botLabel = botPresentation?.source ? formatGroupBotTooltip(botPresentation) : '机器人';
-  const badgeMember =
-    senderUin && sender.uin !== senderUin ? { ...sender, uin: senderUin } : sender;
+  const senderNameNode =
+    senderNameVisible &&
+    effectiveOnAvatarClick &&
+    (conversation.generated || message.historicalSenderName) ? (
+      <button
+        type="button"
+        className={cn(
+          'weq-message-name-profile',
+          senderColorIndex !== null && 'weq-sender-name-colored',
+        )}
+        data-sender-color={senderColorIndex !== null ? String(senderColorIndex) : undefined}
+        data-weq-force-click="profile"
+        aria-label={`查看 ${senderName} 的名片`}
+        onClick={(event) => {
+          event.stopPropagation();
+          handleAvatarClick(event);
+        }}
+        onContextMenu={openAvatarMenu ? (event) => openAvatarMenu(event, sender) : undefined}
+      >
+        <span data-privacy-sensitive>{senderName}</span>
+      </button>
+    ) : senderNameVisible ? (
+      <span
+        className={senderColorIndex !== null ? 'weq-sender-name-colored' : undefined}
+        data-sender-color={senderColorIndex !== null ? String(senderColorIndex) : undefined}
+        data-privacy-sensitive
+      >
+        {senderName}
+      </span>
+    ) : null;
+  const botIconNode =
+    senderKind === 'bot' &&
+    (!botPresentation || (!botPresentation.isOfficialBotTitle && !botPresentation.conflict)) ? (
+      <small className="bot-badge" aria-label={botLabel} title={botLabel}>
+        <Bot size={12} strokeWidth={2.4} />
+      </small>
+    ) : null;
   const senderHeading =
     !groupContinuation &&
     (senderNameVisible || (conversation.type === 'group' && Boolean(groupDisplay & 6))) ? (
@@ -925,52 +1037,38 @@ function MessageBubbleBody({
             showTitle={Boolean(groupDisplay & 4)}
           />
         ) : null}
-        {senderNameVisible &&
-        effectiveOnAvatarClick &&
-        (conversation.generated || message.historicalSenderName) ? (
-          <button
-            type="button"
-            className="weq-message-name-profile"
-            data-weq-force-click="profile"
-            aria-label={`查看 ${senderName} 的名片`}
-            onClick={(event) => {
-              event.stopPropagation();
-              handleAvatarClick(event);
-            }}
-            onContextMenu={openAvatarMenu ? (event) => openAvatarMenu(event, sender) : undefined}
-          >
-            <span data-privacy-sensitive>{senderName}</span>
-          </button>
-        ) : senderNameVisible ? (
-          <span data-privacy-sensitive>{senderName}</span>
-        ) : null}
-        {senderKind === 'bot' &&
-        (!botPresentation || (!botPresentation.isOfficialBotTitle && !botPresentation.conflict)) ? (
-          <small className="bot-badge" aria-label={botLabel} title={botLabel}>
-            <Bot size={12} strokeWidth={2.4} />
-          </small>
-        ) : null}
+        {senderNameNode}
+        {botIconNode}
       </>
     ) : null;
-  const content =
-    renderer?.render(renderContext) ?? renderDefaultMessageContent(message, dress.fontSize);
-  const metaPlacement =
-    variant === 'plain' ? 'heading' : MESSAGE_META_SURFACE_POLICY[effectiveSurface].placement;
-  const provenancePrecision =
-    conversation.generated || message.optimistic ? 'millisecond' : 'second';
-  const intentSense = useMessageIntentSense({
-    msgId: String(message.id),
-    bubbleRef,
-    enabled: intentEnabled ?? variant !== 'plain',
-    analyzable: intentAnalyzable ?? messageHasIntentText(message),
-    inlineChip: true,
-  });
-  const hasReactions = Boolean(
-    message.setEmojiList?.length ||
-      reactionInteraction?.pending?.isSet ||
-      reactionInteraction?.pending?.snapshot?.length,
+  const insideHeaderNode = layoutState.senderNameInside ? (
+    <div className="weq-bubble-inside-header">
+      <span
+        className={cn(
+          'weq-bubble-inside-sender',
+          senderColorIndex !== null && 'weq-sender-name-colored',
+        )}
+        data-sender-color={senderColorIndex !== null ? String(senderColorIndex) : undefined}
+      >
+        {senderNameNode}
+        {botIconNode}
+      </span>
+      {groupDisplay & 6 ? (
+        <span className="weq-bubble-inside-badge">
+          <GroupMessageBadge
+            member={badgeMember}
+            botPresentation={botPresentation}
+            showLevel={Boolean(groupDisplay & 2)}
+            showTitle={Boolean(groupDisplay & 4)}
+          />
+        </span>
+      ) : null}
+    </div>
+  ) : null;
+  const hasOutsideReactions = hasReactions && !layoutState.reactionsInside;
+  const hasAttributeRow = Boolean(
+    isEssence || todoState || intentSense.showChips || hasOutsideReactions,
   );
-  const hasAttributeRow = Boolean(isEssence || todoState || intentSense.showChips || hasReactions);
   const forwardSupplement = message.forwardSupplement;
   const showForwardSupplementTag = Boolean(forwardSupplement);
   const showRecallTag = Boolean(recallText && !hideRecallTag);
@@ -1011,8 +1109,87 @@ function MessageBubbleBody({
           outgoingToHost: message.outgoingToHost,
         }
       : null;
+  const insideTimeSlot: BubbleInsideTimeSlot | null = (() => {
+    if (!layoutState.timeInside) return null;
+    const policy = MESSAGE_META_SURFACE_POLICY[effectiveSurface];
+    const effectiveTimeMode = resolveEffectiveMetaMode(
+      policy.time,
+      timeModeContext,
+      Boolean(alwaysShowTime),
+      true,
+    );
+    const date = effectiveTimeMode !== 'off' ? timeDate(message.createdAt) : null;
+    const clock = date ? clockFormatter.format(date, showTimeSeconds ? 'second' : 'minute') : null;
+    const statusNode = sendingState ? (
+      <OutgoingSendProgress
+        transferId={sendingState.transferId}
+        outgoingToHost={sendingState.outgoingToHost}
+        inline
+      />
+    ) : optimistic === 'failed' ? (
+      <TriangleAlert
+        size={11}
+        className="weq-bubble-time-status is-failed"
+        aria-label={message.optimisticError || '发送失败'}
+      />
+    ) : optimistic === 'queued' ? (
+      <Clock size={11} className="weq-bubble-time-status is-queued" aria-label="排队中" />
+    ) : null;
+    if (!clock && !statusNode) return null;
+    const timeHoverOnly = effectiveTimeMode === 'hover';
+    const wholeHoverOnly = timeHoverOnly && !statusNode;
+    const timeNode = clock ? (
+      timeHoverOnly && statusNode ? (
+        <span className="weq-bubble-time-hover-part">
+          <TimeLabel value={message.createdAt} precision={provenancePrecision} tabbable={false}>
+            {clock}
+          </TimeLabel>
+        </span>
+      ) : (
+        <TimeLabel value={message.createdAt} precision={provenancePrecision} tabbable={false}>
+          {clock}
+        </TimeLabel>
+      )
+    ) : null;
+    return {
+      node: (
+        <>
+          {timeNode}
+          {statusNode}
+        </>
+      ),
+      spacerText: clock ?? '',
+      hasStatusIcon: Boolean(statusNode),
+      hoverOnly: wholeHoverOnly,
+    };
+  })();
+  const insideReactionsNode = layoutState.reactionsInside ? (
+    <SetEmojiReactions
+      list={message.setEmojiList}
+      groupId={conversation.type === 'group' ? conversation.group.identityValue : null}
+      sequence={Number((message as { msgSeq?: unknown }).msgSeq) || 0}
+      interaction={selectionMode ? undefined : reactionInteraction}
+      placement="inside"
+    />
+  ) : null;
+  const bubbleTimeSlot = layoutState.timeInsideMode === 'bubble' ? insideTimeSlot : null;
+  const mediaTimeOverlayNode =
+    layoutState.timeInsideMode === 'media' && insideTimeSlot ? (
+      <span className={cn('weq-bubble-time-media', insideTimeSlot.hoverOnly && 'is-hover-only')}>
+        <span className="weq-bubble-inside-time">{insideTimeSlot.node}</span>
+      </span>
+    ) : null;
+  const insideSlots: BubbleInsideSlots | null =
+    insideHeaderNode || bubbleTimeSlot || mediaTimeOverlayNode || insideReactionsNode
+      ? {
+          header: insideHeaderNode,
+          time: bubbleTimeSlot,
+          mediaTimeOverlay: mediaTimeOverlayNode,
+          reactions: insideReactionsNode,
+        }
+      : null;
   const [voiceSideAction, setVoiceSideAction] = useState<MessageSideVoiceAction | null>(null);
-  const sideAction = sendingState ? null : repeatAction;
+  const sideAction = sendingState && !layoutState.timeInside ? null : repeatAction;
   const baseHoverActionCount =
     effectiveSurface === 'timeline' &&
     !selectionMode &&
@@ -1029,7 +1206,9 @@ function MessageBubbleBody({
     <MessageSideVoiceActionContext.Provider
       value={baseHoverActionCount > 0 ? setVoiceSideAction : null}
     >
-      {content}
+      <BubbleInsideSlotsContext.Provider value={insideSlots}>
+        {content}
+      </BubbleInsideSlotsContext.Provider>
     </MessageSideVoiceActionContext.Provider>
   );
   const hoverActionCount = baseHoverActionCount + Number(Boolean(toolbarVoiceAction));
@@ -1150,6 +1329,10 @@ function MessageBubbleBody({
       data-hover-actions={hasHoverActions ? '' : undefined}
       data-message-group={dress.dressed ? undefined : groupPosition}
       data-grouped-dress-bubble={dress.dressed ? groupPosition : undefined}
+      data-avatar-align={layoutState.avatarAlign === 'bottom' ? 'bottom' : undefined}
+      data-avatar-hidden={!layoutState.showAvatar ? 'true' : undefined}
+      data-sender-name-inside={layoutState.senderNameInside ? 'true' : undefined}
+      data-time-inside={layoutState.timeInside ? 'true' : undefined}
       data-generated-message-id={
         conversation.generated && !message.generatedPending ? message.id : undefined
       }
@@ -1206,6 +1389,12 @@ function MessageBubbleBody({
             sender.levelName,
             sender.titleDisplay,
             sender.role,
+            layoutState.senderNameInside,
+            layoutState.hideOutsideOwnGroupName,
+            layoutState.timeInsideMode,
+            layoutState.reactionsInside,
+            layoutState.showAvatar,
+            layoutState.avatarAlign,
           ],
         ]}
       />
@@ -1232,16 +1421,34 @@ function MessageBubbleBody({
             ) : null}
           </>
         ) : (
-          <div className="weq-message-heading">
-            {senderHeading &&
-              (mine && conversation.type === 'group' && outgoingMetadata ? (
-                <OutgoingMessageName sequence={message.msgSeq}>{senderHeading}</OutgoingMessageName>
-              ) : (
-                <span className="message-name">{senderHeading}</span>
-              ))}
-            {headingProvenance}
-            {headingExtra}
-          </div>
+          <>
+            {layoutState.hideOutsideOwnGroupName ? (
+              <span className="sr-only" data-privacy-sensitive>
+                {senderName}
+              </span>
+            ) : null}
+            {(!layoutState.senderNameInside &&
+              !layoutState.hideOutsideOwnGroupName &&
+              senderHeading) ||
+            headingProvenance ||
+            headingExtra ? (
+              <div className="weq-message-heading">
+                {!layoutState.senderNameInside &&
+                !layoutState.hideOutsideOwnGroupName &&
+                senderHeading ? (
+                  mine && conversation.type === 'group' && outgoingMetadata ? (
+                    <OutgoingMessageName sequence={message.msgSeq}>
+                      {senderHeading}
+                    </OutgoingMessageName>
+                  ) : (
+                    <span className="message-name">{senderHeading}</span>
+                  )
+                ) : null}
+                {headingProvenance}
+                {headingExtra}
+              </div>
+            ) : null}
+          </>
         )}
         <div
           className="weq-repeat-content"
@@ -1301,6 +1508,23 @@ function MessageBubbleBody({
                   </button>
                 )
               ) : null}
+              {layoutState.timeInsideMode === 'collapsed' && insideTimeSlot ? (
+                <div
+                  className={cn(
+                    'weq-collapsible-inside-time',
+                    contentKind === 'borderless-media' && 'is-media',
+                    insideTimeSlot.hoverOnly && 'is-hover-only',
+                  )}
+                >
+                  {contentKind === 'borderless-media' ? (
+                    <span className="weq-bubble-time-media">
+                      <span className="weq-bubble-inside-time">{insideTimeSlot.node}</span>
+                    </span>
+                  ) : (
+                    <span className="weq-bubble-inside-time">{insideTimeSlot.node}</span>
+                  )}
+                </div>
+              ) : null}
             </div>
           ) : (
             renderedContent
@@ -1315,6 +1539,8 @@ function MessageBubbleBody({
               surface={effectiveSurface}
               precision={provenancePrecision}
               animate={outgoingMetadata}
+              hideTime={layoutState.timeInside}
+              hideSending={layoutState.timeInside}
               onOpenDeviceDetails={
                 onOpenDeviceDetails && !selectionMode
                   ? () => onOpenDeviceDetails(message)
@@ -1365,7 +1591,7 @@ function MessageBubbleBody({
               </span>
             ) : null}
             {intentSense.chipsNode}
-            {hasReactions ? (
+            {hasOutsideReactions ? (
               <SetEmojiReactions
                 list={message.setEmojiList}
                 groupId={conversation.type === 'group' ? conversation.group.identityValue : null}

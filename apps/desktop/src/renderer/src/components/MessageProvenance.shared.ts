@@ -86,6 +86,18 @@ export type MessageDisplaySurface =
 
 export type MessageMetaFieldPolicy = 'follow' | 'always' | 'off';
 
+/** 元信息字段生效模式解析单源，供 MessageProvenance 与气泡内时间共用。 */
+export function resolveEffectiveMetaMode(
+  policy: MessageMetaFieldPolicy,
+  contextMode: 'off' | 'hover' | 'always',
+  forced: boolean,
+  allowHoverFade: boolean,
+): 'off' | 'hover' | 'always' {
+  if (forced || policy === 'always') return 'always';
+  if (policy === 'off') return 'off';
+  return allowHoverFade ? contextMode : contextMode === 'always' ? 'always' : 'off';
+}
+
 export interface MessageMetaSurfacePolicy {
   placement: 'side' | 'heading';
   date: MessageMetaFieldPolicy;

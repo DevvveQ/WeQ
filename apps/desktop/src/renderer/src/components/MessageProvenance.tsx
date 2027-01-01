@@ -31,10 +31,10 @@ import {
   chooseSideMetaLayout,
   messageSequence,
   messageLocatorText,
+  resolveEffectiveMetaMode,
   resolveMessageDeviceView,
   showsRoamingSource,
   type MessageDisplaySurface,
-  type MessageMetaFieldPolicy,
   type MessageProvenanceSource,
 } from './MessageProvenance.shared';
 
@@ -151,16 +151,7 @@ function useSendingSlotTransition(
   };
 }
 
-function effectiveMode(
-  policy: MessageMetaFieldPolicy,
-  contextMode: 'off' | 'hover' | 'always',
-  forced: boolean,
-  allowHoverFade: boolean,
-): 'off' | 'hover' | 'always' {
-  if (forced || policy === 'always') return 'always';
-  if (policy === 'off') return 'off';
-  return allowHoverFade ? contextMode : contextMode === 'always' ? 'always' : 'off';
-}
+const effectiveMode = resolveEffectiveMetaMode;
 
 export function MessageSequenceLabel({
   seq,
@@ -337,6 +328,8 @@ export function MessageSideSlot({
   animate = false,
   showSequence = true,
   allowHoverFade = true,
+  hideTime = false,
+  hideSending = false,
   onOpenDeviceDetails,
 }: {
   action?: ReactNode;
@@ -350,8 +343,13 @@ export function MessageSideSlot({
   animate?: boolean;
   showSequence?: boolean;
   allowHoverFade?: boolean;
+  /** 气泡内时间模式接管时间时，仅隐藏侧栏时间，保留 seq/漫游/设备/+1/快捷栏。 */
+  hideTime?: boolean;
+  /** 气泡内时间模式接管发送中转圈时，隐藏侧栏发送中指示。 */
+  hideSending?: boolean;
   onOpenDeviceDetails?: () => void;
 }) {
+  const sideSendingState = hideSending ? null : sendingState;
   const {
     node: provenance,
     hasAlwaysMeta,
@@ -367,14 +365,15 @@ export function MessageSideSlot({
     animate,
     showSequence,
     allowHoverFade,
+    hideTime,
     onOpenDeviceDetails,
-    sendingState,
+    sendingState: sideSendingState,
   });
   const effectiveAction =
-    sendingState && !inlineSendingActive ? (
+    sideSendingState && !inlineSendingActive ? (
       <OutgoingSendProgress
-        transferId={sendingState.transferId}
-        outgoingToHost={sendingState.outgoingToHost}
+        transferId={sideSendingState.transferId}
+        outgoingToHost={sideSendingState.outgoingToHost}
       />
     ) : (
       action
@@ -471,6 +470,7 @@ export function MessageProvenance(props: {
   showSequence?: boolean;
   showDevice?: boolean;
   allowHoverFade?: boolean;
+  hideTime?: boolean;
   onOpenDeviceDetails?: () => void;
 }) {
   return useMessageProvenanceNode(props).node;
@@ -489,6 +489,7 @@ function useMessageProvenanceNode({
   showSequence = true,
   showDevice = true,
   allowHoverFade = true,
+  hideTime = false,
   onOpenDeviceDetails,
   sendingState = null,
 }: {
@@ -504,6 +505,7 @@ function useMessageProvenanceNode({
   showSequence?: boolean;
   showDevice?: boolean;
   allowHoverFade?: boolean;
+  hideTime?: boolean;
   onOpenDeviceDetails?: () => void;
   sendingState?: OutgoingSendProgressState | null;
 }) {
@@ -528,11 +530,13 @@ function useMessageProvenanceNode({
         ? effectiveMode('follow', dateMode, false, allowHoverFade)
         : 'off'
     : effectiveMode(policy.date, dateMode, alwaysShowDate, allowHoverFade);
-  const effectiveTimeMode = system
-    ? alwaysShowTime
-      ? 'always'
-      : 'off'
-    : effectiveMode(policy.time, timeMode, alwaysShowTime, allowHoverFade);
+  const effectiveTimeMode = hideTime
+    ? 'off'
+    : system
+      ? alwaysShowTime
+        ? 'always'
+        : 'off'
+      : effectiveMode(policy.time, timeMode, alwaysShowTime, allowHoverFade);
   const effectiveRoamingMode = showsRoamingSource(message)
     ? effectiveMode(policy.roaming, roamingMode, false, allowHoverFade)
     : 'off';
