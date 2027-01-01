@@ -121,4 +121,40 @@ export const NAVIGATION_FEATURES = {
       docs: ['guide/relation-graph.md#feature-groups.intersection'],
     },
   ),
+  'star-orbit': defineFeature(
+    'analysis.star-orbit',
+    'analysis',
+    '社交星轨',
+    ['星轨', '关系星轨', '互动星轨', '延时摄影'],
+    {
+      summary: '按月回看好友与群聊互动轨迹的深空星盘延时摄影。',
+      context: ['account'],
+      navigation: 'search',
+      docs: ['guide/analytics.md'],
+    },
+  ),
+  'meme-museum': defineFeature(
+    'analysis.meme-museum',
+    'analysis',
+    '表情包博物馆',
+    ['梗图博物馆', '斗图考古', '梗起源', '表情包考古'],
+    {
+      summary: '增量收录表情与高频复用梗图，追踪首发起源与跨群扩散链。',
+      context: ['account'],
+      navigation: 'search',
+      docs: ['guide/emoji-resources.md'],
+    },
+  ),
+  'on-this-day': defineFeature(
+    'analysis.on-this-day',
+    'analysis',
+    '那年今日',
+    ['历史今日', '时光胶囊', '随机穿越一天', '回忆胶囊'],
+    {
+      summary: '按北京时间跨年回看历史上的今天，支持随机穿越一天盲盒。',
+      context: ['account'],
+      navigation: 'search',
+      docs: ['guide/homepage.md'],
+    },
+  ),
 };

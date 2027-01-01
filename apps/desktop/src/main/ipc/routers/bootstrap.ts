@@ -1102,6 +1102,7 @@ export const bootstrapRouter = router({
         showTags: z.boolean().optional(),
         showGreeting: z.boolean().optional(),
         showHitokoto: z.boolean().optional(),
+        showOnThisDay: z.boolean().optional(),
         blockedWords: z.array(z.string().trim().min(1).max(200)).max(1000).optional(),
       }),
     )

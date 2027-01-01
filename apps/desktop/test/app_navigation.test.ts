@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { findFeature } from '@weq/service/feature-catalog';
 import {
+  DEFAULT_MAIN_NAVIGATION_LAYOUT,
+  moveMainNavigationItem,
+  toggleMainNavigationZone,
+} from '@weq/service/main-navigation';
+import {
   APP_NAVIGATION,
   activateNavigation,
   navigationEntries,
@@ -12,15 +17,69 @@ import {
 } from '../src/renderer/src/components/search/appSearchCatalog';
 
 describe('共用功能导航', () => {
-  it('装扮导航和搜索在默认普通模式下可见', () => {
-    for (const surface of ['rail', 'mobile-more', 'search'] as const) {
+  it('默认左栏保持精干，低频项与 3 个新独立页默认收进菜单工具区与搜索，并支持自定义固定回左栏', () => {
+    const defaultRailIds = navigationEntries('rail').map((entry) => entry.id);
+    expect(defaultRailIds).toEqual([
+      'messages',
+      'contacts',
+      'qzone',
+      'channel',
+      'mail',
+      'collections',
+      'settings',
+      'tools',
+    ]);
+    const defaultWorkspaceIds = navigationEntries('workspace').map((entry) => entry.id);
+    expect(defaultWorkspaceIds).toEqual([
+      'analysis',
+      'export',
+      'composition',
+      'dressup',
+      'group-intersection',
+      'annual',
+      'star-orbit',
+      'meme-museum',
+      'on-this-day',
+    ]);
+    for (const surface of ['workspace', 'mobile-more', 'search'] as const) {
       expect(navigationEntries(surface).some((entry) => entry.target.kind === 'dressup')).toBe(
         true,
       );
+      for (const view of ['star-orbit', 'meme-museum', 'on-this-day'] as const) {
+        expect(
+          navigationEntries(surface).some(
+            (entry) => entry.target.kind === 'view' && entry.target.view === view,
+          ),
+          `${surface}:${view}`,
+        ).toBe(true);
+      }
     }
-    for (const query of ['个性装扮', '商城表情', '聊天背景']) {
-      expect(searchAppEntries(query).some((entry) => entry.target.kind === 'dressup')).toBe(true);
+    for (const query of [
+      '个性装扮',
+      '商城表情',
+      '聊天背景',
+      '社交星轨',
+      '表情包博物馆',
+      '那年今日',
+    ]) {
+      expect(searchAppEntries(query).length, query).toBeGreaterThan(0);
     }
+
+    // 自定义固定回左栏与取消固定回菜单，同时锁定消息/设置/菜单
+    const pinned = toggleMainNavigationZone(DEFAULT_MAIN_NAVIGATION_LAYOUT, 'star-orbit');
+    const customRail = navigationEntries('rail', true, true, pinned).map((e) => e.id);
+    const customWorkspace = navigationEntries('workspace', true, true, pinned).map((e) => e.id);
+    expect(customRail[0]).toBe('messages');
+    expect(customRail.slice(-2)).toEqual(['settings', 'tools']);
+    expect(customRail).toContain('star-orbit');
+    expect(customWorkspace).not.toContain('star-orbit');
+
+    const reordered = moveMainNavigationItem(pinned, 'star-orbit', 'rail', 0);
+    expect(
+      navigationEntries('rail', true, true, reordered)
+        .slice(0, 2)
+        .map((e) => e.id),
+    ).toEqual(['messages', 'star-orbit']);
   });
   it('各导航位置使用同一份名称、图标、目标和预加载配置', () => {
     for (const surface of ['rail', 'mobile-tabs', 'mobile-more', 'workspace'] as const) {
@@ -91,6 +150,9 @@ describe('共用功能导航', () => {
       'guild-direct',
       'group-intersection',
       'annual',
+      'star-orbit',
+      'meme-museum',
+      'on-this-day',
       'tools',
       'more',
     ])

@@ -11,6 +11,7 @@ import { usePreferenceValue } from '../../lib/clientPreferences';
 import { Card, Row, SectionHeader } from './controls';
 import { SharedDisplayToggle } from './SharedDisplayToggle';
 import { MailNotificationSettings } from './MailNotificationSettings';
+import { MainNavigationLayoutCard } from './MainNavigationLayoutCard';
 import { SETTINGS_PAGE_LABELS } from './navigation';
 
 export function BadgeSettingRow(
@@ -89,6 +90,7 @@ export function MainNavigationSettings() {
   return (
     <div className="weq-set">
       <SectionHeader title={SETTINGS_PAGE_LABELS['main-navigation']} page="main-navigation" />
+      <MainNavigationLayoutCard />
       <Card icon={<PanelLeft size={15} strokeWidth={1.8} />} resetId="navigation-badges">
         <BadgeSettingRow
           name="showMessageUnreadBadge"

@@ -21,7 +21,11 @@ import type {
   ToolSearchRequest,
 } from './search/appSearchCatalog';
 import type { TaskPanelTab } from '@weq/service/feature-catalog';
-import { ShieldAlert, X, Maximize2, Minimize2 } from 'lucide-react';
+import { ShieldAlert, X, Maximize2, Minimize2, Pin, SlidersHorizontal } from 'lucide-react';
+import {
+  isCustomizableMainNavigationId,
+  toggleMainNavigationZone,
+} from '@weq/service/main-navigation';
 import type { ExportAuthorizationIndicatorState } from '../views/export/authorization';
 import { Modal } from './Dialog';
 import { SegmentedControl } from './SegmentedControl';
@@ -51,12 +55,13 @@ import { initialExportMode } from '../views/export/exportScope';
 import { useQQReadActivity } from '../hooks/useQQAutoRefresh';
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import { APP_NAVIGATION, navigationEntries } from '../lib/appNavigation';
+import { changePreference, usePreferenceValue } from '../lib/clientPreferences';
 import type {
   AnalysisReportRequest,
   AnalysisTarget,
   AnalysisToolRequest,
 } from '../views/analysis/model';
-import type { Conversation, Message } from '../im-template/template/types';
+import type { Conversation, MainView, Message } from '../im-template/template/types';
 import type { RoamingTarget } from '@weq/service';
 import { conversationAnalysisTarget } from '../lib/conversationActions';
 import { useTaskArchive, useTaskArchiveChanges } from '../hooks/useTaskArchive';
@@ -99,8 +104,13 @@ function TaskToolbarAction({ onExpand }: { onExpand: () => void }) {
 export function WorkspaceTools({
   accountScope,
   footerControls,
+  activeView,
   onOpenAnalysis,
   onOpenComposition,
+  onNavigateView,
+  onOpenDressUp,
+  onOpenCollection,
+  onOpenMainNavSettings,
   assistantSearchTarget,
   searchRequest,
   hidden = false,
@@ -117,8 +127,13 @@ export function WorkspaceTools({
 }: {
   accountScope: string;
   footerControls: ReactNode;
+  activeView?: MainView;
   onOpenAnalysis: (report: AnalysisReportRequest) => void;
   onOpenComposition?: () => void;
+  onNavigateView?: (view: MainView) => void;
+  onOpenDressUp?: () => void;
+  onOpenCollection?: () => void;
+  onOpenMainNavSettings?: () => void;
   assistantSearchTarget?: GeneratedSearchHit | null;
   searchRequest?: ToolSearchRequest | null;
   hidden?: boolean;
@@ -656,15 +671,31 @@ export function WorkspaceTools({
     };
   }
   const compactFallbackPreview = lockedCompactPreviewRef.current?.preview ?? latestCompactPreview;
-  const items = navigationEntries('workspace')
-    .filter(({ target }) => target.kind !== 'composition' || onOpenComposition)
-    .map(({ id, label, icon: Icon, target }) => ({
+  const mainNavigationLayout = usePreferenceValue('mainNavigationLayout');
+  const items = navigationEntries('workspace', true, true, mainNavigationLayout)
+    .filter(({ target }) => {
+      if (target.kind === 'composition') return Boolean(onOpenComposition);
+      if (target.kind === 'dressup') return Boolean(onOpenDressUp);
+      if (target.kind === 'view')
+        return target.view === 'collections' ? Boolean(onOpenCollection) : Boolean(onNavigateView);
+      return true;
+    })
+    .map(({ id, label, icon: Icon, target, workspace: preloadId }) => ({
       id,
       label,
+      preloadId,
+      active:
+        (target.kind === 'view' && activeView === target.view) ||
+        (target.kind === 'dressup' && activeView === 'dressup'),
+      pinnable: isCustomizableMainNavigationId(id),
       icon: <Icon size={20} aria-hidden />,
       action: () => {
         if (target.kind === 'composition' && onOpenComposition) leave(onOpenComposition);
-        else if (
+        else if (target.kind === 'dressup' && onOpenDressUp) leave(onOpenDressUp);
+        else if (target.kind === 'view') {
+          if (target.view === 'collections' && onOpenCollection) leave(onOpenCollection);
+          else if (onNavigateView) leave(() => onNavigateView(target.view));
+        } else if (
           target.kind === 'tool' &&
           (target.tool === 'export' || target.tool === 'analysis' || target.tool === 'backfill')
         )
@@ -793,22 +824,64 @@ export function WorkspaceTools({
               beforeOpen={closeWorkspace}
               unreadCount={announcementBadge?.count ?? 0}
             />
-            <nav className="weq-workspace-actions" aria-label="内容工具">
-              {items.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  title={item.id === 'export' ? entry.label : item.label}
-                  aria-label={item.label}
-                  onPointerEnter={() => preloadWorkspace(item.id)}
-                  onFocus={() => preloadWorkspace(item.id)}
-                  onClick={item.action}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                </button>
-              ))}
-            </nav>
+            <div className="weq-workspace-actions-wrap">
+              <div className="weq-workspace-actions-head">
+                <span>工具区</span>
+                {onOpenMainNavSettings ? (
+                  <button
+                    type="button"
+                    className="weq-workspace-customize-btn"
+                    title="自定义左栏与菜单工具区"
+                    onClick={() => leave(onOpenMainNavSettings)}
+                  >
+                    <SlidersHorizontal size={12} aria-hidden />
+                    <span>自定义</span>
+                  </button>
+                ) : null}
+              </div>
+              {items.length > 0 ? (
+                <nav className="weq-workspace-actions" aria-label="内容工具">
+                  {items.map((item) => (
+                    <div key={item.id} className="weq-workspace-action-cell">
+                      <button
+                        type="button"
+                        className={`weq-workspace-action-btn${item.active ? ' is-active' : ''}`}
+                        title={item.id === 'export' ? entry.label : item.label}
+                        aria-label={item.label}
+                        aria-current={item.active ? 'page' : undefined}
+                        onPointerEnter={() => preloadWorkspace(item.preloadId ?? item.id)}
+                        onFocus={() => preloadWorkspace(item.preloadId ?? item.id)}
+                        onClick={item.action}
+                      >
+                        {item.icon}
+                        <span>{item.label}</span>
+                      </button>
+                      {item.pinnable ? (
+                        <button
+                          type="button"
+                          className="weq-workspace-pin-btn"
+                          title={`将${item.label}固定到左栏`}
+                          aria-label={`将${item.label}固定到左栏`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            if (isCustomizableMainNavigationId(item.id)) {
+                              void changePreference(
+                                'mainNavigationLayout',
+                                toggleMainNavigationZone(mainNavigationLayout, item.id),
+                              );
+                            }
+                          }}
+                        >
+                          <Pin size={11} aria-hidden />
+                        </button>
+                      ) : null}
+                    </div>
+                  ))}
+                </nav>
+              ) : (
+                <div className="weq-workspace-actions-empty">全部工具已固定到左栏</div>
+              )}
+            </div>
             {footerControls}
           </>
         ) : null}

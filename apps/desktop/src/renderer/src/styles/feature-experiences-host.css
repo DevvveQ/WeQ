@@ -1,0 +1,117 @@
+.weq-experience-host {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--weq-bg-canvas, var(--weq-bg-surface));
+  color: var(--weq-fg-primary);
+}
+
+.weq-experience-loading,
+.weq-experience-fallback {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(16px, 4vw, 32px);
+}
+
+.weq-experience-loading {
+  gap: 10px;
+  color: var(--weq-fg-secondary);
+  font-size: 13px;
+}
+
+.weq-experience-loading-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--weq-accent-effective);
+  animation: weq-experience-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes weq-experience-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.88);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+
+.weq-experience-fallback-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: min(440px, 100%);
+  padding: clamp(20px, 4vw, 28px);
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: var(--weq-pane-radius, 14px);
+  background: color-mix(in srgb, var(--weq-bg-surface) 92%, transparent);
+  box-shadow: var(--weq-shadow-card);
+  text-align: center;
+}
+
+.weq-experience-fallback-badge {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+}
+
+.weq-experience-fallback-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.weq-experience-fallback-eyebrow {
+  margin: 0;
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.weq-experience-fallback-copy h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--weq-fg-primary);
+}
+
+.weq-experience-fallback-desc {
+  margin: 0;
+  color: var(--weq-fg-secondary);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.weq-experience-fallback-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-experience-loading-dot {
+    animation: none;
+  }
+}

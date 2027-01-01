@@ -491,6 +491,7 @@ export function describeSettingsReset(
       showTags: '个性标签',
       showGreeting: '问候语',
       showHitokoto: '一言',
+      showOnThisDay: '那年今日回忆胶囊',
       blockedWords: '一言屏蔽词',
     };
     const format = (value: unknown) =>
@@ -506,6 +507,18 @@ export function describeSettingsReset(
         text: `${format(current[key])} → ${format(defaults[key])}`,
       }));
     return lines.length ? lines : [{ label: '已是默认', text: '主页设置均为默认值' }];
+  }
+  if (item.id === 'main-navigation-layout:mainNavigationLayout') {
+    const current = item.current as { rail?: string[]; workspace?: string[] } | undefined;
+    const defaults = item.defaultValue as { rail?: string[]; workspace?: string[] } | undefined;
+    const formatLayout = (value?: { rail?: string[]; workspace?: string[] }) =>
+      `左栏 ${value?.rail?.length ?? 0} 项 · 菜单工具区 ${value?.workspace?.length ?? 0} 项`;
+    return [
+      {
+        label: item.label,
+        text: `${formatLayout(current)} → ${formatLayout(defaults)}`,
+      },
+    ];
   }
   if (item.id === 'assistant-config:config') {
     const current = item.current as Record<string, unknown>;

@@ -32,18 +32,21 @@ function selectionContext(
   };
 }
 
-it('个性装扮排在群交集上方，群交集排在个性装扮与年度报告之间', () => {
-  for (const surface of ['rail', 'mobile-more'] as const) {
+it('个性装扮、群交集与年度报告保持相邻顺序，默认收进菜单工具区与移动端更多', () => {
+  for (const surface of ['workspace', 'mobile-more'] as const) {
     const ids = navigationEntries(surface).map((entry) => entry.id);
-    const collectionsIndex = ids.indexOf('collections');
     const dressupIndex = ids.indexOf('dressup');
     const graphIndex = ids.indexOf('group-intersection');
     const annualIndex = ids.indexOf('annual');
-    expect(collectionsIndex).toBeGreaterThanOrEqual(0);
-    expect(dressupIndex).toBe(collectionsIndex + 1);
+    expect(dressupIndex).toBeGreaterThanOrEqual(0);
     expect(graphIndex).toBe(dressupIndex + 1);
     expect(annualIndex).toBe(graphIndex + 1);
   }
+  const railIds = navigationEntries('rail').map((entry) => entry.id);
+  expect(railIds).toContain('collections');
+  expect(railIds).not.toContain('dressup');
+  expect(railIds).not.toContain('group-intersection');
+  expect(railIds).not.toContain('annual');
   expect(APP_NAVIGATION['group-intersection'].target).toEqual({
     kind: 'view',
     view: 'group-intersection',

@@ -11,9 +11,10 @@ export async function readProfilePreviewPage(input: {
   senderUin?: string;
   cursor?: ProfilePreviewCursor;
   beforeSeq?: string;
+  aroundSeq?: string;
   binding?: QQWriteBinding;
 }) {
-  const { kind, conv, sender, senderUin, cursor, beforeSeq, binding } = input;
+  const { kind, conv, sender, senderUin, cursor, beforeSeq, aroundSeq, binding } = input;
   if (sender) {
     const page = await client.account.browseConversation.query({
       ...binding,
@@ -28,6 +29,20 @@ export async function readProfilePreviewPage(input: {
       hasMore: page.hasMore,
       cursor: page.cursor ?? undefined,
     };
+  }
+  if (aroundSeq && /^\d+$/.test(aroundSeq)) {
+    const [older, newer] = await Promise.all([
+      client.account.listBefore.query({ ...binding, kind, conv, beforeSeq: aroundSeq, limit: 25 }),
+      client.account.listFrom.query({ ...binding, kind, conv, sinceSeq: aroundSeq, limit: 26 }),
+    ]);
+    const seen = new Set<string>();
+    const rows = [...[...older].reverse(), ...newer].filter((row) => {
+      const key = `${row.msgId}:${row.msgSeq}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    return { rows, hasMore: older.length === 25, cursor: undefined };
   }
   const rows = beforeSeq
     ? await client.account.listBefore.query({ ...binding, kind, conv, beforeSeq, limit: 50 })

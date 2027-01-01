@@ -23,6 +23,7 @@ const fixture = vi.hoisted(() => ({
     showTags: true,
     showGreeting: true,
     showHitokoto: true,
+    showOnThisDay: true,
     blockedWords: [] as string[],
   },
   qqShow: { hasShow: false, url: '', displayStatus: 0 as number | null | undefined, expiresAt: 1 },
@@ -219,6 +220,10 @@ describe('主页显示与偏好', () => {
       section: 'home',
       settingId: 'home-show',
     });
+    expect(searchAppEntries('那年今日回忆胶囊')[0]?.target).toMatchObject({
+      section: 'home',
+      settingId: 'home-on-this-day',
+    });
   });
   it('关闭显示主页禁用子开关并收起屏蔽词浮层，同时联动搜索、移动更多与顶栏图标', async () => {
     const view = mount(HomeSettingsSection);
@@ -236,7 +241,7 @@ describe('主页显示与偏好', () => {
       )!;
       expect(showSwitch.disabled).toBe(false);
       expect(showSwitch.getAttribute('aria-checked')).toBe('false');
-      for (const label of ['优先展示 QQ 秀', '个性标签', '问候语', '一言']) {
+      for (const label of ['优先展示 QQ 秀', '个性标签', '问候语', '一言', '那年今日回忆胶囊']) {
         expect(
           view.host.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)
             ?.disabled,
@@ -359,6 +364,21 @@ describe('主页显示与偏好', () => {
       view.render();
       expect(view.host.querySelector<HTMLImageElement>('.weq-chathome-qqshow')!.hidden).toBe(true);
       expect(view.host.querySelector('[data-avatar]')).not.toBeNull();
+    } finally {
+      view.close();
+    }
+  });
+  it('那年今日回忆胶囊开关默认开启并按单字段即时保存', async () => {
+    const view = mount(HomeSettingsSection);
+    try {
+      const toggle = view.host.querySelector<HTMLButtonElement>(
+        '[role="switch"][aria-label="那年今日回忆胶囊"]',
+      )!;
+      expect(toggle.getAttribute('aria-checked')).toBe('true');
+      await act(async () => toggle.click());
+      expect(fixture.save).toHaveBeenLastCalledWith({ showOnThisDay: false });
+      view.render();
+      expect(toggle.getAttribute('aria-checked')).toBe('false');
     } finally {
       view.close();
     }

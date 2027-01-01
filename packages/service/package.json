@@ -32,6 +32,7 @@
     "./contact-card": "./src/common/contact_card.ts",
     "./contact-metric-meta": "./src/common/contact_metric_meta.ts",
     "./client-preferences": "./src/common/client_preferences.ts",
+    "./main-navigation": "./src/common/main_navigation.ts",
     "./live-message": "./src/common/live_message.ts",
     "./client-state": "./src/bootstrap/client_state.ts",
     "./settings-changes": "./src/common/settings_changes.ts",

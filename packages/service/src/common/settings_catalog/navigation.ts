@@ -334,6 +334,13 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       'version',
     ],
   },
+  {
+    id: 'main-navigation-layout',
+    section: 'main-navigation',
+    label: '主导航与菜单布局',
+    aliases: ['左栏自定义', '菜单工具区', '固定到左栏', '取消固定', '主导航排序'],
+    from: ['main-navigation'],
+  },
   ...[...SETTINGS_BADGE_SETTINGS, ...MENU_BADGE_SETTINGS].map(
     ([, id, label]): ItemRedirect => ({
       id,
@@ -798,6 +805,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['home-prefer-qqshow', '优先展示 QQ 秀'],
       ['home-greeting', '问候语'],
       ['home-hitokoto', '一言'],
+      ['home-on-this-day', '那年今日回忆胶囊'],
       ['home-blocked-words', '一言屏蔽词'],
     ] as const
   ).map(([id, label]): ItemRedirect => ({ id, label, section: 'home', from: ['home', 'startup'] })),

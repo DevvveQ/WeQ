@@ -443,6 +443,13 @@ import {
   RelationGraphView,
   AnnualReportView,
 } from '../components/lazyWorkspaces';
+import {
+  FeatureExperiencesHost,
+  MAIN_VIEW_NAVIGATE_EVENT,
+  isFeatureExperienceView,
+  type FeatureGapPreviewTarget,
+  type FeatureMessageLocateTarget,
+} from './FeatureExperiencesHost';
 import type { CloneCreationRequest } from './agentlab/CloneCreationDialog';
 import { RenameCloneDialog, type RenameCloneTarget } from './agentlab/RenameCloneDialog';
 import { useSettingsMaintenance } from '../hooks/useSettingsMaintenance';
@@ -687,6 +694,7 @@ import type {
   ConversationPreferences,
   UnreadDock,
   GroupMember,
+  MainView as TemplateMainView,
   Message,
   User,
 } from '../im-template/template/types';
@@ -11982,7 +11990,8 @@ function MainWorkspace(): ReactElement {
     shell.view === 'mail' ||
     shell.view === 'channel' ||
     shell.view === 'group-intersection' ||
-    shell.view === 'annual';
+    shell.view === 'annual' ||
+    isFeatureExperienceView(shell.view);
   const generatedDirectoryOptions = IS_WEB ? regularDirectoryOptions : onlineOptions;
   const directoryPersonas = trpc.account.listAgentLabPersonas.useQuery(
     undefined,
@@ -12943,6 +12952,7 @@ function MainWorkspace(): ReactElement {
     conversation: Conversation;
     sender?: string;
     senderUin?: string;
+    focusMessageId?: string;
     cursor?: ProfilePreviewCursor;
     rows: MessageWire[];
     deletedIds?: ReadonlySet<string>;
@@ -13065,6 +13075,7 @@ function MainWorkspace(): ReactElement {
     sender?: string,
     anchor?: HTMLElement,
     senderUin?: string,
+    options?: { aroundSeq?: string; focusMessageId?: string },
   ) {
     // 小Q 不在 c2c_msg_table 里，预览读不到消息；不弹空预览。
     if (conversation.type === 'direct' && conversation.directoryKind === 'aiAssistant') {
@@ -13092,6 +13103,7 @@ function MainWorkspace(): ReactElement {
       conversation,
       sender,
       senderUin,
+      focusMessageId: options?.focusMessageId,
       rows: [],
       loading: true,
       loadingMore: false,
@@ -13128,7 +13140,13 @@ function MainWorkspace(): ReactElement {
       if (!isCurrent()) return;
       const target = convFetchKey(conversation);
       const [page, deleted, hidden] = await Promise.all([
-        readProfilePreviewPage({ ...target, binding, sender, senderUin }),
+        readProfilePreviewPage({
+          ...target,
+          binding,
+          sender,
+          senderUin,
+          aroundSeq: options?.aroundSeq,
+        }),
         client.account.deletedMsgIds.query(target),
         client.account.hiddenDeletedMsgIds.query(target),
       ]);
@@ -13142,6 +13160,7 @@ function MainWorkspace(): ReactElement {
         conversation,
         sender,
         senderUin,
+        focusMessageId: options?.focusMessageId,
         cursor: page.cursor,
         rows: page.rows.map(toMessageWire),
         deletedIds: new Set(deleted.map(deletionIdentity)),
@@ -13478,6 +13497,7 @@ function MainWorkspace(): ReactElement {
           )
         }
         onClose={closePrivatePreview}
+        focusMessageId={privatePreview.focusMessageId}
         onLocateMessage={(target) => {
           locatePreviewMessage(target);
         }}
@@ -13549,6 +13569,110 @@ function MainWorkspace(): ReactElement {
   ) : recalls.origin === 'conversation' && recalledConv?.id === selectedUid ? (
     recalledView
   ) : null;
+
+  const openMainNavSettings = useStableCallback(() => {
+    settingsNavigation.navigate(() => {
+      if (shell.view === 'messages') flushAllDirtyDrafts();
+      setMaintenanceTool(null);
+      setSettingsSection('main-navigation');
+      setSettingsSearchTarget({
+        section: 'main-navigation',
+        settingId: 'main-navigation-layout',
+        revision: Date.now(),
+      });
+      shell.openPage('settings');
+    });
+  });
+
+  const navigateExperienceView = useStableCallback((nextView: TemplateMainView) => {
+    if (nextView === 'home' && !showHome) {
+      shell.switchView('messages');
+      return;
+    }
+    if (shell.view === 'messages' && nextView !== 'messages') flushAllDirtyDrafts();
+    shell.switchView(nextView, 'open');
+  });
+
+  useEffect(() => {
+    const onNavigate = (event: Event) => {
+      const nextView = (event as CustomEvent<{ view?: TemplateMainView }>).detail?.view;
+      if (nextView) navigateExperienceView(nextView);
+    };
+    window.addEventListener(MAIN_VIEW_NAVIGATE_EVENT, onNavigate);
+    return () => window.removeEventListener(MAIN_VIEW_NAVIGATE_EVENT, onNavigate);
+  }, [navigateExperienceView]);
+
+  const handleFeatureLocateMessage = useStableCallback((target: FeatureMessageLocateTarget) => {
+    jumpToConvSeq(target.kind, target.conv, target.msgSeq, false, undefined, target.msgId);
+  });
+
+  const handleFeatureOpenConversation = useStableCallback(
+    (target: { kind: 'group' | 'c2c'; conv: string }) => {
+      jumpToConvSeq(target.kind, target.conv);
+    },
+  );
+
+  const handleFeatureOpenGapPreview = useStableCallback((target: FeatureGapPreviewTarget) => {
+    const existing = conversations.find((item) => item.id === target.conv);
+    let conversation: Conversation;
+    if (existing && existing.type !== 'merged') {
+      conversation = existing;
+    } else if (target.kind === 'group') {
+      const name = target.title || groupNameByCode.get(target.conv) || target.conv;
+      conversation = {
+        id: target.conv,
+        type: 'group',
+        otherUser: null,
+        group: {
+          id: target.conv,
+          name,
+          identityLabel: '群号',
+          identityValue: target.conv,
+          avatarUrl: null,
+          announcement: null,
+          memberCount: 0,
+          role: 'member',
+        },
+        members: [],
+        updatedAt: new Date(0).toISOString(),
+        preference: fallbackPreference,
+        unreadCount: 0,
+        lastMessage: null,
+      };
+    } else {
+      const profile = profileByUid.get(target.conv);
+      const displayName = target.title || profile?.remark || profile?.nick || target.conv;
+      conversation = {
+        id: target.conv,
+        type: 'direct',
+        otherUser: {
+          id: target.conv,
+          uid: target.conv.startsWith('u_') ? target.conv : undefined,
+          identityLabel: 'QQ',
+          identityValue: profile?.uin || target.conv,
+          username: target.conv,
+          displayName,
+          avatarUrl: null,
+        },
+        group: null,
+        members: [],
+        updatedAt: new Date(0).toISOString(),
+        preference: fallbackPreference,
+        unreadCount: 0,
+        lastMessage: null,
+      };
+    }
+    void previewConversation(
+      conversation,
+      'menu',
+      target.senderUid,
+      undefined,
+      target.senderUin,
+      target.msgSeq || target.msgId
+        ? { aroundSeq: target.msgSeq, focusMessageId: target.msgId }
+        : undefined,
+    );
+  });
 
   const openAnnouncements = useOpenAnnouncement();
   const openAppSearchEntryNow = (entry: AppSearchEntry) => {
@@ -14394,6 +14518,11 @@ function MainWorkspace(): ReactElement {
                 shell.openPage('settings');
               });
             }}
+            onOpenMainNavSettings={openMainNavSettings}
+            onOpenTool={(tool) => {
+              if (tool === 'composition') compositionWindow.open();
+              else useWorkspaceMenu.getState().openMobileTool(tool);
+            }}
             onOpenCollection={() =>
               settingsNavigation.navigate(() => shell.switchView('collections', 'open'))
             }
@@ -14980,6 +15109,14 @@ function MainWorkspace(): ReactElement {
                         <Suspense fallback={workspaceLoading}>
                           <AnnualReportView />
                         </Suspense>
+                      ) : isFeatureExperienceView(shell.view) ? (
+                        <FeatureExperiencesHost
+                          view={shell.view}
+                          onLocateMessage={handleFeatureLocateMessage}
+                          onOpenGapPreview={handleFeatureOpenGapPreview}
+                          onOpenConversation={handleFeatureOpenConversation}
+                          onNavigateView={navigateExperienceView}
+                        />
                       ) : (
                         <div className="weq-template-main-wrap">
                           <div
@@ -15425,6 +15562,19 @@ function MainWorkspace(): ReactElement {
                 key={messageScope}
                 accountScope={messageScope}
                 footerControls={controls}
+                activeView={shell.view}
+                onNavigateView={navigateExperienceView}
+                onOpenDressUp={() =>
+                  settingsNavigation.navigate(() => {
+                    if (shell.view === 'messages') flushAllDirtyDrafts();
+                    setDressUpTarget(null);
+                    shell.openPage('dressup');
+                  })
+                }
+                onOpenCollection={() =>
+                  settingsNavigation.navigate(() => shell.switchView('collections', 'open'))
+                }
+                onOpenMainNavSettings={openMainNavSettings}
                 onOpenCalendarTask={openCalendarTask}
                 onOpenAnalysisReport={openAnalysisReport}
                 onOpenAssistant={(target) => {

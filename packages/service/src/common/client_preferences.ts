@@ -13,7 +13,28 @@ import {
 import { isDirectoryPreference } from './contact_directory_preferences';
 import { dataSaverBehaviorDefaults } from './data_saver';
 import { DEFAULT_TOAST_DIRECTION, isToastDirection, type ToastDirection } from './toast_settings';
+import {
+  DEFAULT_MAIN_NAVIGATION_LAYOUT,
+  isValidMainNavigationLayout,
+  type MainNavigationLayout,
+} from './main_navigation';
 import type { SettingsChange } from './settings_changes';
+export {
+  CUSTOMIZABLE_MAIN_NAVIGATION_IDS,
+  DEFAULT_MAIN_NAVIGATION_LAYOUT,
+  LOCKED_MAIN_NAVIGATION_IDS,
+  isCustomizableMainNavigationId,
+  isValidMainNavigationLayout,
+  mainNavigationZoneOf,
+  moveMainNavigationItem,
+  normalizeMainNavigationLayout,
+  reorderMainNavigationItem,
+  toggleMainNavigationZone,
+  type CustomizableMainNavigationId,
+  type LockedMainNavigationId,
+  type MainNavigationLayout,
+  type MainNavigationZone,
+} from './main_navigation';
 export {
   accountOrderDefaults,
   FRIEND_SORTS,
@@ -67,6 +88,7 @@ export const preferenceDefaults = {
   ...dataSaverBehaviorDefaults,
   ...menuPreferenceDefaults,
   dataSaverMode: 'auto' as import('./data_saver').DataSaverMode,
+  mainNavigationLayout: DEFAULT_MAIN_NAVIGATION_LAYOUT as MainNavigationLayout,
   autoDownloadPreviewOriginal: true,
   autoDownloadPreviewOriginalMaxMiB: 5,
   contactOrder: {} as Record<string, unknown>,
@@ -269,6 +291,7 @@ export function validatePreferencePatch(value: unknown): asserts value is Prefer
       );
     else if (key === 'density') valid = entry === 'comfortable' || entry === 'compact';
     else if (key === 'toastDirection') valid = isToastDirection(entry);
+    else if (key === 'mainNavigationLayout') valid = isValidMainNavigationLayout(entry);
     else if (key === 'mailListWidth')
       valid = typeof entry === 'number' && Number.isFinite(entry) && entry >= 280 && entry <= 560;
     else if (key === 'missingMessageContextCount')

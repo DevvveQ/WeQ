@@ -7,10 +7,22 @@ import { BookmarkSimpleIcon } from '@phosphor-icons/react/dist/csr/BookmarkSimpl
 import { GraphIcon } from '@phosphor-icons/react/dist/csr/Graph';
 import { BookOpenTextIcon } from '@phosphor-icons/react/dist/csr/BookOpenText';
 import { PaletteIcon } from '@phosphor-icons/react/dist/csr/Palette';
+import { PlanetIcon } from '@phosphor-icons/react/dist/csr/Planet';
+import { SmileyStickerIcon } from '@phosphor-icons/react/dist/csr/SmileySticker';
+import { CalendarHeartIcon } from '@phosphor-icons/react/dist/csr/CalendarHeart';
+import { ChartBarIcon } from '@phosphor-icons/react/dist/csr/ChartBar';
+import { ExportIcon } from '@phosphor-icons/react/dist/csr/Export';
+import { StackIcon } from '@phosphor-icons/react/dist/csr/Stack';
 import { SquaresFourIcon } from '@phosphor-icons/react/dist/csr/SquaresFour';
 import { GearSixIcon } from '@phosphor-icons/react/dist/csr/GearSix';
+import { PinOff, SlidersHorizontal } from 'lucide-react';
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import {
+  isCustomizableMainNavigationId,
+  toggleMainNavigationZone,
+  type CustomizableMainNavigationId,
+} from '@weq/service/main-navigation';
 import { useThemeStore } from '../../state/theme';
 import { cn } from './classNames';
 import { Avatar } from './primitives';
@@ -21,7 +33,13 @@ import { useWorkspaceMainPageOpen } from '../../components/WorkspacePages.shared
 import { preloadWorkspace } from '../../components/lazyWorkspaces.shared';
 import { ReminderCount, ReminderDot } from '../../components/ReminderBadge';
 import { useWorkspaceSettingsBadge } from '../../hooks/useWorkspaceEntryBadges';
-import { APP_NAVIGATION, activateNavigation, navigationEntries } from '../../lib/appNavigation';
+import {
+  APP_NAVIGATION,
+  activateNavigation,
+  navigationEntries,
+  type NavigationTool,
+} from '../../lib/appNavigation';
+import { changePreference, usePreferenceValue } from '../../lib/clientPreferences';
 
 const QZONE_STAR_PATH =
   'M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z';
@@ -97,6 +115,12 @@ const railGlyphs = {
   'group-intersection': GraphIcon,
   annual: BookOpenTextIcon,
   dressup: PaletteIcon,
+  'star-orbit': PlanetIcon,
+  'meme-museum': SmileyStickerIcon,
+  'on-this-day': CalendarHeartIcon,
+  analysis: ChartBarIcon,
+  export: ExportIcon,
+  composition: StackIcon,
   tools: SquaresFourIcon,
 };
 
@@ -105,8 +129,10 @@ export function AppRail({
   view,
   onViewChange,
   onOpenSettings,
+  onOpenMainNavSettings,
   onOpenCollection,
   onOpenDressUp,
+  onOpenTool,
   onOpenProfile,
   onOpenAbout: _onOpenAbout,
   onOpenInvite,
@@ -124,8 +150,10 @@ export function AppRail({
   view: MainView;
   onViewChange: (view: MainView) => void;
   onOpenSettings: (tab?: SettingsTab) => void;
+  onOpenMainNavSettings?: () => void;
   onOpenCollection: () => void;
   onOpenDressUp: () => void;
+  onOpenTool?: (tool: NavigationTool | 'composition') => void;
   onOpenProfile: () => void;
   onOpenAbout: () => void;
   onOpenInvite: () => void;
@@ -145,8 +173,16 @@ export function AppRail({
   hideAvatar?: boolean;
 }) {
   const [profileOpen, setProfileOpen] = useState(false);
+  const [contextMenu, setContextMenu] = useState<{
+    id: CustomizableMainNavigationId;
+    label: string;
+    x: number;
+    y: number;
+  } | null>(null);
   const railRef = useRef<HTMLElement | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const yunli = useThemeStore((state) => state.componentStyle === 'yunli');
+  const mainNavigationLayout = usePreferenceValue('mainNavigationLayout');
   const Settings = APP_NAVIGATION.settings.icon;
   const mainPageOpen = useWorkspaceMainPageOpen();
   const activeView = view;
@@ -227,6 +263,26 @@ export function AppRail({
     };
   }, [profileOpen]);
 
+  useEffect(() => {
+    if (!contextMenu) return;
+    const closeOnPointer = (event: globalThis.PointerEvent) => {
+      if (event.target instanceof Node && contextMenuRef.current?.contains(event.target)) return;
+      setContextMenu(null);
+    };
+    const closeOnKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') setContextMenu(null);
+    };
+    const closeOnScroll = () => setContextMenu(null);
+    document.addEventListener('pointerdown', closeOnPointer, true);
+    document.addEventListener('keydown', closeOnKey);
+    window.addEventListener('resize', closeOnScroll);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnPointer, true);
+      document.removeEventListener('keydown', closeOnKey);
+      window.removeEventListener('resize', closeOnScroll);
+    };
+  }, [contextMenu]);
+
   function selectView(nextView: MainView) {
     setProfileOpen(false);
     // 导航与高亮一起提交，避免后台刷新反复抢占低优先级的页面切换。
@@ -277,109 +333,166 @@ export function AppRail({
           aria-label="主导航"
           onMouseDown={(event) => event.stopPropagation()}
         >
-          {navigationEntries('rail').map(({ id, label, icon: Icon, target, workspace }) => {
-            if (id === 'settings') return <Fragment key={id}>{settingsButton(true)}</Fragment>;
-            const Glyph = yunli && railGlyphs[id];
-            const weight = activeView === id ? 'fill' : 'regular';
-            const button = (
-              <button
-                key={id}
-                type="button"
-                className={cn(
-                  railButtonClass(activeView === id),
-                  'rail-tab',
-                  `rail-tab-${id === 'collections' ? 'collection' : id}`,
-                  id === 'tools' && 'rail-mobile-tool',
-                  id === 'tools' && !showTools && 'rail-desktop-hidden',
-                )}
-                title={label}
-                aria-label={label}
-                aria-current={activeView === id ? 'page' : undefined}
-                onPointerEnter={() => {
-                  if (workspace) preloadWorkspace(workspace);
-                }}
-                onPointerDown={() => {
-                  if (workspace) preloadWorkspace(workspace);
-                }}
-                onFocus={() => {
-                  if (workspace) preloadWorkspace(workspace);
-                }}
-                onClick={() => {
-                  if (id === 'messages') return selectMessages();
-                  setProfileOpen(false);
-                  activateNavigation(target, {
-                    onViewChange: selectView,
-                    onOpenCollection,
-                    onOpenDressUp,
-                    onOpenSettings,
-                    onOpenTool: () => {},
-                    onOpenNotice: () => {},
-                  });
-                }}
-              >
-                <span className="rail-tab-icon">
-                  {Glyph ? (
-                    <Glyph size={24} weight={weight} data-rail-weight={weight} aria-hidden />
-                  ) : id === 'qzone' ? (
-                    <QzoneRailIcon size={22} weight="regular" strokeWidth={1.75} aria-hidden />
-                  ) : (
-                    <Icon size={yunli ? 24 : 22} strokeWidth={1.5} aria-hidden />
+          {navigationEntries('rail', true, true, mainNavigationLayout).map(
+            ({ id, label, icon: Icon, target, workspace }) => {
+              if (id === 'settings') return <Fragment key={id}>{settingsButton(true)}</Fragment>;
+              const Glyph = yunli && railGlyphs[id];
+              const weight = activeView === id ? 'fill' : 'regular';
+              const customizable = isCustomizableMainNavigationId(id);
+              const button = (
+                <button
+                  key={id}
+                  type="button"
+                  className={cn(
+                    railButtonClass(activeView === id),
+                    'rail-tab',
+                    `rail-tab-${id === 'collections' ? 'collection' : id}`,
+                    id === 'tools' && 'rail-mobile-tool',
+                    id === 'tools' && !showTools && 'rail-desktop-hidden',
                   )}
-                </span>
-                <span className="rail-label">{label}</span>
-                {id === 'contacts' && contactBadgeCount > 0 && (
-                  <ReminderDot
-                    overlay
-                    className="rail-badge rail-badge-dot"
-                    role="status"
-                    aria-label="有新的好友或群通知"
-                  />
-                )}
-                {id === 'mail' && mailBadgeCount > 0 && (
-                  <ReminderCount
-                    count={mailBadgeCount}
-                    overlay
-                    className="rail-badge rail-badge-mail"
-                    role="status"
-                    aria-label={`${mailBadgeCount} 封未读邮件`}
-                    title={`${mailBadgeCount} 封未读邮件`}
-                  />
-                )}
-                {id === 'mail' && mailBadgeCount === 0 && mailBadgePending && (
-                  <ReminderDot
-                    overlay
-                    className="rail-badge rail-badge-dot"
-                    role="status"
-                    aria-label="有新邮件"
-                  />
-                )}
-              </button>
-            );
-            return id === 'messages' ? (
-              <div key={id} className="rail-message-entry">
-                {button}
-                {messageBadgeCount > 0 && (
-                  <ReminderCount
-                    as="button"
-                    count={messageBadgeCount}
-                    overlay
-                    className="rail-badge rail-message-badge"
-                    title={reselectMessages ? messageBadgeActionLabel : label}
-                    aria-label={`${reselectMessages ? messageBadgeActionLabel : label}，共 ${messageBadgeCount} 条未读消息`}
-                    onClick={selectMessages}
-                  />
-                )}
-              </div>
-            ) : (
-              <Fragment key={id}>{button}</Fragment>
-            );
-          })}
+                  title={customizable ? `${label}（右键可取消固定）` : label}
+                  aria-label={label}
+                  aria-current={activeView === id ? 'page' : undefined}
+                  onPointerEnter={() => {
+                    if (workspace) preloadWorkspace(workspace);
+                  }}
+                  onPointerDown={() => {
+                    if (workspace) preloadWorkspace(workspace);
+                  }}
+                  onFocus={() => {
+                    if (workspace) preloadWorkspace(workspace);
+                  }}
+                  onContextMenu={
+                    customizable
+                      ? (event) => {
+                          event.preventDefault();
+                          setProfileOpen(false);
+                          const maxX = Math.max(8, window.innerWidth - 196);
+                          const maxY = Math.max(8, window.innerHeight - 96);
+                          setContextMenu({
+                            id,
+                            label,
+                            x: Math.min(event.clientX, maxX),
+                            y: Math.min(event.clientY, maxY),
+                          });
+                        }
+                      : undefined
+                  }
+                  onClick={() => {
+                    setContextMenu(null);
+                    if (id === 'messages') return selectMessages();
+                    setProfileOpen(false);
+                    activateNavigation(target, {
+                      onViewChange: selectView,
+                      onOpenCollection,
+                      onOpenDressUp,
+                      onOpenSettings,
+                      onOpenTool: (tool) => onOpenTool?.(tool),
+                      onOpenNotice: () => {},
+                    });
+                  }}
+                >
+                  <span className="rail-tab-icon">
+                    {Glyph ? (
+                      <Glyph size={24} weight={weight} data-rail-weight={weight} aria-hidden />
+                    ) : id === 'qzone' ? (
+                      <QzoneRailIcon size={22} weight="regular" strokeWidth={1.75} aria-hidden />
+                    ) : (
+                      <Icon size={yunli ? 24 : 22} strokeWidth={1.5} aria-hidden />
+                    )}
+                  </span>
+                  <span className="rail-label">{label}</span>
+                  {id === 'contacts' && contactBadgeCount > 0 && (
+                    <ReminderDot
+                      overlay
+                      className="rail-badge rail-badge-dot"
+                      role="status"
+                      aria-label="有新的好友或群通知"
+                    />
+                  )}
+                  {id === 'mail' && mailBadgeCount > 0 && (
+                    <ReminderCount
+                      count={mailBadgeCount}
+                      overlay
+                      className="rail-badge rail-badge-mail"
+                      role="status"
+                      aria-label={`${mailBadgeCount} 封未读邮件`}
+                      title={`${mailBadgeCount} 封未读邮件`}
+                    />
+                  )}
+                  {id === 'mail' && mailBadgeCount === 0 && mailBadgePending && (
+                    <ReminderDot
+                      overlay
+                      className="rail-badge rail-badge-dot"
+                      role="status"
+                      aria-label="有新邮件"
+                    />
+                  )}
+                </button>
+              );
+              return id === 'messages' ? (
+                <div key={id} className="rail-message-entry">
+                  {button}
+                  {messageBadgeCount > 0 && (
+                    <ReminderCount
+                      as="button"
+                      count={messageBadgeCount}
+                      overlay
+                      className="rail-badge rail-message-badge"
+                      title={reselectMessages ? messageBadgeActionLabel : label}
+                      aria-label={`${reselectMessages ? messageBadgeActionLabel : label}，共 ${messageBadgeCount} 条未读消息`}
+                      onClick={selectMessages}
+                    />
+                  )}
+                </div>
+              ) : (
+                <Fragment key={id}>{button}</Fragment>
+              );
+            },
+          )}
         </nav>
       </div>
       <div className={cn('rail-footer')}>
         {settingsButton()}
         {footerContent}
       </div>
+      {contextMenu ? (
+        <div
+          ref={contextMenuRef}
+          role="menu"
+          aria-label={`${contextMenu.label}导航操作`}
+          className="weq-rail-context-menu"
+          style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              void changePreference(
+                'mainNavigationLayout',
+                toggleMainNavigationZone(mainNavigationLayout, contextMenu.id),
+              );
+              setContextMenu(null);
+            }}
+          >
+            <PinOff size={14} aria-hidden />
+            <span>取消固定（移回菜单）</span>
+          </button>
+          {onOpenMainNavSettings ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setContextMenu(null);
+                onOpenMainNavSettings();
+              }}
+            >
+              <SlidersHorizontal size={14} aria-hidden />
+              <span>自定义主导航…</span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </aside>
   );
 }

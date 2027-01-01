@@ -16,6 +16,7 @@ export const SETTINGS_RESET_CARDS = [
   ['global', 'notification-events', '事件通知'],
   ['global', 'notification-scopes', '事件提醒会话'],
   ['global', 'application-badge', '系统应用图标'],
+  ['main-navigation', 'main-navigation-layout', '主导航布局'],
   ['main-navigation', 'navigation-badges', '导航角标'],
   ['main-navigation', 'settings-badges', '设置角标'],
   ['main-navigation', 'menu-badges', '菜单角标'],

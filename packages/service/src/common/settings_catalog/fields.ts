@@ -252,6 +252,12 @@ export const CLIENT_SETTING_FIELDS = (
     ['emoji-shortcuts', 'stickerClickModeWide', 'sticker-click-wide', '宽屏点击收藏与商城表情'],
     ['emoji-shortcuts', 'stickerClickModeNarrow', 'sticker-click-narrow', '窄屏点击收藏与商城表情'],
     ['application-badge', 'applicationBadge', 'application-unread-badge', '应用图标未读角标'],
+    [
+      'main-navigation-layout',
+      'mainNavigationLayout',
+      'main-navigation-layout',
+      '主导航与菜单布局',
+    ],
     ['navigation-badges', ...CONTACT_NAVIGATION_BADGE_SETTING],
     ['contact-badges', ...CONTACT_REQUEST_BADGE_SETTING],
     ...SETTINGS_BADGE_SETTINGS.map(

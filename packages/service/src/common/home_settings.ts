@@ -4,6 +4,7 @@ export interface HomeSettings {
   showTags: boolean;
   showGreeting: boolean;
   showHitokoto: boolean;
+  showOnThisDay: boolean;
   blockedWords: string[];
 }
 
@@ -13,6 +14,7 @@ export const DEFAULT_HOME_SETTINGS: HomeSettings = {
   showTags: true,
   showGreeting: true,
   showHitokoto: true,
+  showOnThisDay: true,
   blockedWords: [],
 };
 
@@ -45,6 +47,7 @@ export function normalizeHomeSettings(value: unknown): HomeSettings {
     showTags: typeof input.showTags === 'boolean' ? input.showTags : true,
     showGreeting: typeof input.showGreeting === 'boolean' ? input.showGreeting : true,
     showHitokoto: typeof input.showHitokoto === 'boolean' ? input.showHitokoto : true,
+    showOnThisDay: typeof input.showOnThisDay === 'boolean' ? input.showOnThisDay : true,
     blockedWords,
   };
 }

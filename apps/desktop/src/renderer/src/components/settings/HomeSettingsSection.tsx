@@ -179,6 +179,20 @@ export function HomeSettingsSection() {
             </div>
           }
         />
+        <Row
+          settingId="home-on-this-day"
+          label="那年今日回忆胶囊"
+          desc="在主页底部展示历史同日回忆摘录，当日无历史记录时自动隐藏。"
+          indent
+          control={
+            <Toggle
+              label="那年今日回忆胶囊"
+              checked={(home ?? DEFAULT_HOME_SETTINGS).showOnThisDay}
+              disabled={contentDisabled}
+              onChange={(enabled) => void update({ showOnThisDay: enabled })}
+            />
+          }
+        />
         <Modal
           open={editorOpen}
           presentation="popover"

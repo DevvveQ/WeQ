@@ -11,6 +11,7 @@ import {
   useWorkspaceMobilePage,
 } from '../../components/WorkspacePages.shared';
 import { cn } from './classNames';
+import type { NavigationTool } from '../../lib/appNavigation';
 import { AppRail } from './rail';
 import { SidebarHeader, SidebarResizeHandle } from './sidebar';
 import { TitleBar } from './TitleBar';
@@ -57,8 +58,10 @@ export function ChatShell({
   children,
   onViewChange,
   onOpenSettings,
+  onOpenMainNavSettings,
   onOpenCollection,
   onOpenDressUp,
+  onOpenTool,
   onOpenProfile,
   onOpenAbout,
   onOpenInvite,
@@ -110,8 +113,10 @@ export function ChatShell({
   children?: ReactNode;
   onViewChange: (view: MainView, navigation?: ShellNavigation) => void;
   onOpenSettings: (tab?: SettingsTab) => void;
+  onOpenMainNavSettings?: () => void;
   onOpenCollection: () => void;
   onOpenDressUp: () => void;
+  onOpenTool?: (tool: NavigationTool | 'composition') => void;
   onOpenProfile: () => void;
   onOpenAbout: () => void;
   onOpenInvite: () => void;
@@ -362,8 +367,10 @@ export function ChatShell({
           view={view}
           onViewChange={onViewChange}
           onOpenSettings={onOpenSettings}
+          onOpenMainNavSettings={onOpenMainNavSettings}
           onOpenCollection={onOpenCollection}
           onOpenDressUp={onOpenDressUp}
+          onOpenTool={onOpenTool}
           onOpenProfile={onOpenProfile}
           onOpenAbout={onOpenAbout}
           onOpenInvite={onOpenInvite}

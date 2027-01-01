@@ -1,5 +1,11 @@
 import { NAVIGATION_FEATURES } from '@weq/service/feature-catalog/navigation';
 import {
+  DEFAULT_MAIN_NAVIGATION_LAYOUT,
+  normalizeMainNavigationLayout,
+  type CustomizableMainNavigationId,
+  type MainNavigationLayout,
+} from '@weq/service/main-navigation';
+import {
   BarChart3,
   FileStack,
   Grid2X2,
@@ -108,20 +114,20 @@ export const APP_NAVIGATION = {
     icon: FEATURE_ICONS.annual,
     target: { kind: 'view', view: 'annual' },
     workspace: 'annual',
-    placements: { rail: 8, 'mobile-more': 7, search: 8 },
+    placements: { 'mobile-more': 7, workspace: 5, search: 8 },
   },
   dressup: {
     ...navigationMetadata('dressup'),
     icon: FEATURE_ICONS.dressup,
     target: { kind: 'dressup' },
     workspace: 'dressup',
-    placements: { rail: 6, 'mobile-more': 5, search: 9 },
+    placements: { 'mobile-more': 5, workspace: 3, search: 9 },
   },
   tasks: {
     ...navigationMetadata('tasks'),
     icon: ListTodo,
     target: { kind: 'tool', tool: 'tasks' },
-    placements: { 'mobile-more': 8, search: 10 },
+    placements: { 'mobile-more': 11, search: 10 },
   },
   assistant: {
     ...navigationMetadata('assistant'),
@@ -134,20 +140,20 @@ export const APP_NAVIGATION = {
     icon: BarChart3,
     target: { kind: 'tool', tool: 'analysis' },
     workspace: 'analysis',
-    placements: { 'mobile-more': 10, workspace: 0, search: 12 },
+    placements: { 'mobile-more': 12, workspace: 0, search: 12 },
   },
   export: {
     ...navigationMetadata('export'),
     icon: FEATURE_ICONS.export,
     target: { kind: 'tool', tool: 'export' },
     workspace: 'export',
-    placements: { 'mobile-more': 11, workspace: 1, search: 13 },
+    placements: { 'mobile-more': 13, workspace: 1, search: 13 },
   },
   composition: {
     ...navigationMetadata('composition'),
     icon: FileStack,
     target: { kind: 'composition' },
-    placements: { 'mobile-more': 12, workspace: 2, search: 14 },
+    placements: { 'mobile-more': 14, workspace: 2, search: 14 },
   },
   backfill: {
     ...navigationMetadata('backfill'),
@@ -161,7 +167,7 @@ export const APP_NAVIGATION = {
     icon: Settings,
     target: { kind: 'setting', section: 'startup' },
     workspace: 'settings',
-    placements: { rail: 9, 'mobile-more': 13 },
+    placements: { rail: 9, 'mobile-more': 15 },
   },
   tools: {
     ...navigationMetadata('tools'),
@@ -192,16 +198,56 @@ export const APP_NAVIGATION = {
     icon: Waypoints,
     target: { kind: 'view', view: 'group-intersection' },
     workspace: 'group-intersection',
-    placements: { rail: 7, 'mobile-more': 6, search: 21 },
+    placements: { 'mobile-more': 6, workspace: 4, search: 21 },
+  },
+  'star-orbit': {
+    ...navigationMetadata('star-orbit'),
+    icon: FEATURE_ICONS.starOrbit,
+    target: { kind: 'view', view: 'star-orbit' },
+    workspace: 'star-orbit',
+    placements: { 'mobile-more': 8, workspace: 6, search: 22 },
+  },
+  'meme-museum': {
+    ...navigationMetadata('meme-museum'),
+    icon: FEATURE_ICONS.memeMuseum,
+    target: { kind: 'view', view: 'meme-museum' },
+    workspace: 'meme-museum',
+    placements: { 'mobile-more': 9, workspace: 7, search: 23 },
+  },
+  'on-this-day': {
+    ...navigationMetadata('on-this-day'),
+    icon: FEATURE_ICONS.onThisDay,
+    target: { kind: 'view', view: 'on-this-day' },
+    workspace: 'on-this-day',
+    placements: { 'mobile-more': 10, workspace: 8, search: 24 },
   },
 } satisfies Record<string, Omit<AppNavigationEntry, 'id'>>;
 
 export type AppNavigationId = keyof typeof APP_NAVIGATION;
+
+function navigationEntryById(id: AppNavigationId): AppNavigationEntry {
+  return { id, ...APP_NAVIGATION[id] };
+}
+
 export function navigationEntries(
   surface: NavigationSurface,
   _developmentDressTools = true,
   showHome = true,
+  layout?: MainNavigationLayout | null,
 ): AppNavigationEntry[] {
+  if (surface === 'rail') {
+    const resolved = layout
+      ? normalizeMainNavigationLayout(layout)
+      : DEFAULT_MAIN_NAVIGATION_LAYOUT;
+    const ids: AppNavigationId[] = ['messages', ...resolved.rail, 'settings', 'tools'];
+    return ids.map(navigationEntryById);
+  }
+  if (surface === 'workspace') {
+    const resolved = layout
+      ? normalizeMainNavigationLayout(layout)
+      : DEFAULT_MAIN_NAVIGATION_LAYOUT;
+    return resolved.workspace.map((id: CustomizableMainNavigationId) => navigationEntryById(id));
+  }
   return Object.entries(APP_NAVIGATION)
     .map(([id, entry]): AppNavigationEntry => ({ id, ...entry }))
     .filter((entry) => entry.placements[surface] !== undefined)

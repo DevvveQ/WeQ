@@ -1195,7 +1195,9 @@ describe('分级恢复默认', () => {
       ]),
     );
     expect(
-      navigation.items.every((item) => /^(navigation|menu|settings)-badges:/.test(item.id)),
+      navigation.items.every((item) =>
+        /^(main-navigation-layout|(navigation|menu|settings)-badges):/.test(item.id),
+      ),
     ).toBe(true);
     const menu = await caller().preview({ page: 'main-navigation', card: 'menu-badges' });
     expect(menu.items.map((item) => item.id)).toEqual([
