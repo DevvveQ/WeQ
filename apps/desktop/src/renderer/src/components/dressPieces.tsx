@@ -333,13 +333,29 @@ export function TagRing({
  * 名片背景层。视频优先（QQ 的沉浸式名片本体就是那段 mp4），无视频用静图。
  * 两者皆无则返回 null —— 整层不渲染，透出宿主自己的底色。
  */
-export function CardBackdrop({ imageUrl, videoUrl }: { imageUrl: string; videoUrl: string }) {
-  const [videoFailed, setVideoFailed] = useState(false);
+export function CardBackdrop({
+  imageUrl,
+  videoUrl,
+  onVisibilityChange,
+}: {
+  imageUrl: string;
+  videoUrl: string;
+  onVisibilityChange?: (visible: boolean) => void;
+}) {
+  const [failedVideoUrl, setFailedVideoUrl] = useState<string>();
+  const [readyVideoUrl, setReadyVideoUrl] = useState<string>();
   const [failedImageUrl, setFailedImageUrl] = useState<string>();
   const [loadedImageUrl, setLoadedImageUrl] = useState<string>();
   const failImage = () => setFailedImageUrl(imageUrl);
 
-  const useVideo = Boolean(videoUrl) && !videoFailed;
+  const useVideo = Boolean(videoUrl) && failedVideoUrl !== videoUrl;
+  const mediaReady = useVideo
+    ? readyVideoUrl === videoUrl
+    : Boolean(imageUrl) && failedImageUrl !== imageUrl && loadedImageUrl === imageUrl;
+  useEffect(() => {
+    onVisibilityChange?.(mediaReady);
+  }, [mediaReady, onVisibilityChange]);
+
   // 图/视频都取不到时整块不渲染：否则会留下破图占位和一层压暗，把首页变成灰底。
   if (!useVideo && (!imageUrl || failedImageUrl === imageUrl)) return null;
 
@@ -353,7 +369,8 @@ export function CardBackdrop({ imageUrl, videoUrl }: { imageUrl: string; videoUr
           loop
           muted
           playsInline
-          onError={() => setVideoFailed(true)}
+          onLoadedData={() => setReadyVideoUrl(videoUrl)}
+          onError={() => setFailedVideoUrl(videoUrl)}
         />
       ) : (
         <DressImage
@@ -367,7 +384,7 @@ export function CardBackdrop({ imageUrl, videoUrl }: { imageUrl: string; videoUr
         />
       )}
       {/* 压暗一层，保证文字在任何名片上都读得清 */}
-      {(useVideo || loadedImageUrl === imageUrl) && <div className="weq-chathome-backdrop-scrim" />}
+      {mediaReady && <div className="weq-chathome-backdrop-scrim" />}
     </div>
   );
 }

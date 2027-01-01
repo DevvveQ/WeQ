@@ -483,13 +483,17 @@ export function ChatHome({
   const cardUrl = dressUrl(dress?.cardUrl ?? '');
   const cardVideoUrl = dressUrl(dress?.cardVideoUrl ?? '');
   const screenUrl = dressUrl(dress?.screenUrl ?? '');
-  const hasBackdrop = Boolean(cardUrl || cardVideoUrl);
+  const [backdropVisible, setBackdropVisible] = useState(false);
 
   return (
     <section
-      className={`weq-chathome${hasBackdrop ? ' is-onphoto' : ''}${!yunli && tags.length ? ' has-tag-ring' : ''}`}
+      className={`weq-chathome${backdropVisible ? ' is-onphoto' : ''}${!yunli && tags.length ? ' has-tag-ring' : ''}`}
     >
-      <CardBackdrop imageUrl={cardUrl} videoUrl={cardVideoUrl} />
+      <CardBackdrop
+        imageUrl={cardUrl}
+        videoUrl={cardVideoUrl}
+        onVisibilityChange={setBackdropVisible}
+      />
       {screenUrl && <ScreenRain src={screenUrl} />}
 
       <div className="weq-chathome-content">
