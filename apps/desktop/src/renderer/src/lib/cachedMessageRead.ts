@@ -7,6 +7,7 @@ import {
 import type { MessageReadWindow } from '../../../shared/message_read';
 import type { QQWriteBinding } from '../hooks/useQQWriteSession';
 import { client } from '../trpc/client';
+import { isTimeMachineReadOnly } from '../state/timeMachine';
 import { toMessageWire } from '../views/workspace/messageProjection';
 import type { MessageWire } from '../views/workspace/types';
 import { cacheProcedureUnsupported } from './conditionalCache';
@@ -25,6 +26,7 @@ export async function readCachedMessageWindow(
 ): Promise<MessageWire[] | undefined> {
   if (
     !IS_WEB ||
+    isTimeMachineReadOnly() ||
     !previous.length ||
     previous.length > input.limit ||
     !/^[1-9]\d{0,19}$/.test(input.sinceSeq)

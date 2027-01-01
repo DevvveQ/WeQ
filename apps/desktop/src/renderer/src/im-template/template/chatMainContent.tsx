@@ -74,6 +74,8 @@ export function ChatMainContent({
   onGroupMemberSearchChange,
   mapGroupRosterMember,
   profileLoading,
+  readOnly,
+  composerVisible,
   sendAvailable,
   sendBlockedReason,
   onSend,
@@ -190,6 +192,8 @@ export function ChatMainContent({
   | 'onGroupMemberSearchChange'
   | 'mapGroupRosterMember'
   | 'profileLoading'
+  | 'readOnly'
+  | 'composerVisible'
   | 'sendAvailable'
   | 'sendBlockedReason'
   | 'onSend'
@@ -404,6 +408,8 @@ export function ChatMainContent({
       onGroupMemberSearchChange={onGroupMemberSearchChange}
       mapGroupRosterMember={mapGroupRosterMember}
       profileLoading={profileLoading}
+      readOnly={readOnly}
+      composerVisible={composerVisible}
       sendAvailable={sendAvailable}
       sendBlockedReason={sendBlockedReason}
       onSend={onSend}

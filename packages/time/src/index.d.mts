@@ -1,4 +1,6 @@
 export const TIME_ZONE: 'Asia/Shanghai';
+export function getNow(): number;
+export function setNowProvider(fn: (() => number) | null): void;
 export type TimeValue = Date | number | string | null | undefined;
 export type TimePrecision = 'day' | 'minute' | 'second' | 'millisecond';
 export interface CalendarParts {

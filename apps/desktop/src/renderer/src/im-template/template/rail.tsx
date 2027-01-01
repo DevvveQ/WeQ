@@ -47,11 +47,6 @@ import {
 } from '../../lib/appNavigation';
 import { changePreference, usePreferenceValue } from '../../lib/clientPreferences';
 import { client } from '../../trpc/client';
-import {
-  TIME_MACHINE_ALLOWED_VIEWS,
-  isTimeMachineAllowedView,
-  useTimeMachineStore,
-} from '../../state/timeMachine';
 
 const QZONE_STAR_PATH =
   'M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z';
@@ -153,7 +148,6 @@ export function AppRail({
   mailBadgePending = false,
   showTools = true,
   footerContent,
-  timeMachineTrigger,
   hideAvatar = false,
 }: {
   user: User;
@@ -181,14 +175,8 @@ export function AppRail({
   mailBadgePending?: boolean;
   showTools?: boolean;
   footerContent?: ReactNode;
-  timeMachineTrigger?: ReactNode;
   hideAvatar?: boolean;
 }) {
-  const timeMachineActive = useTimeMachineStore((state) => state.active);
-  const effectiveMessageBadgeCount = timeMachineActive ? 0 : messageBadgeCount;
-  const effectiveContactBadgeCount = timeMachineActive ? 0 : contactBadgeCount;
-  const effectiveMailBadgeCount = timeMachineActive ? 0 : mailBadgeCount;
-  const effectiveMailBadgePending = timeMachineActive ? false : mailBadgePending;
   const [profileOpen, setProfileOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<{
     id: MainNavigationItemId;
@@ -205,11 +193,8 @@ export function AppRail({
   const mainPageOpen = useWorkspaceMainPageOpen();
   const activeView = view;
   const reselectMessages =
-    !timeMachineActive && activeView === 'messages' && !mainPageOpen
-      ? onMessageBadgeClick
-      : undefined;
-  const rawSettingsBadge = useWorkspaceSettingsBadge();
-  const settingsBadge = timeMachineActive ? null : rawSettingsBadge;
+    activeView === 'messages' && !mainPageOpen ? onMessageBadgeClick : undefined;
+  const settingsBadge = useWorkspaceSettingsBadge();
 
   useEffect(() => {
     if (!profileOpen) return;
@@ -321,55 +306,44 @@ export function AppRail({
   ) => {
     const { id, label, icon: Icon, target, workspace } = entry;
     const Glyph = yunli && railGlyphs[id];
-    const tmDisabled = timeMachineActive && !isTimeMachineAllowedView(id);
-    const isActive = !tmDisabled && activeView === id;
+    const isActive = activeView === id;
     const weight = isActive ? 'fill' : 'regular';
-    const customizable = !timeMachineActive && isMainNavigationItemId(id);
+    const customizable = isMainNavigationItemId(id);
     const isSettings = id === 'settings';
     const button = (
       <button
         key={id}
         type="button"
-        disabled={tmDisabled}
         className={cn(
           railButtonClass(isActive),
           footerStyle
             ? cn('weq-rail-control', isSettings && 'weq-rail-settings')
             : cn('rail-tab', `rail-tab-${id === 'collections' ? 'collection' : id}`),
-          tmDisabled && 'is-tm-disabled',
         )}
         title={
-          tmDisabled
-            ? `${label}（退出时光机后可用）`
-            : isSettings && settingsBadge
-              ? `${label}（${settingsBadge.description}）`
-              : customizable
-                ? `${label}（右键可调整位置）`
-                : label
+          isSettings && settingsBadge
+            ? `${label}（${settingsBadge.description}）`
+            : customizable
+              ? `${label}（右键可调整位置）`
+              : label
         }
-        aria-label={tmDisabled ? `${label}（退出时光机后可用）` : label}
+        aria-label={label}
         aria-description={isSettings ? settingsBadge?.description : undefined}
         aria-current={isActive ? 'page' : undefined}
         onPointerEnter={() => {
-          if (!tmDisabled && workspace) preloadWorkspace(workspace);
+          if (workspace) preloadWorkspace(workspace);
         }}
         onPointerDown={() => {
-          if (!tmDisabled && workspace) preloadWorkspace(workspace);
+          if (workspace) preloadWorkspace(workspace);
         }}
         onFocus={() => {
-          if (!tmDisabled && workspace) preloadWorkspace(workspace);
+          if (workspace) preloadWorkspace(workspace);
         }}
         onContextMenu={
           customizable ? (event) => openContextMenu(event, id, zone, label) : undefined
         }
         onClick={() => {
-          if (tmDisabled) return;
           setContextMenu(null);
-          if (timeMachineActive) {
-            setProfileOpen(false);
-            selectView(id as MainView);
-            return;
-          }
           if (id === 'messages') return selectMessages();
           setProfileOpen(false);
           activateNavigation(target, {
@@ -392,7 +366,7 @@ export function AppRail({
           )}
         </span>
         {!footerStyle ? <span className="rail-label">{label}</span> : null}
-        {id === 'contacts' && effectiveContactBadgeCount > 0 && (
+        {id === 'contacts' && contactBadgeCount > 0 && (
           <ReminderDot
             overlay
             className="rail-badge rail-badge-dot"
@@ -400,17 +374,17 @@ export function AppRail({
             aria-label="有新的好友或群通知"
           />
         )}
-        {id === 'mail' && effectiveMailBadgeCount > 0 && (
+        {id === 'mail' && mailBadgeCount > 0 && (
           <ReminderCount
-            count={effectiveMailBadgeCount}
+            count={mailBadgeCount}
             overlay
             className="rail-badge rail-badge-mail"
             role="status"
-            aria-label={`${effectiveMailBadgeCount} 封未读邮件`}
-            title={`${effectiveMailBadgeCount} 封未读邮件`}
+            aria-label={`${mailBadgeCount} 封未读邮件`}
+            title={`${mailBadgeCount} 封未读邮件`}
           />
         )}
-        {id === 'mail' && effectiveMailBadgeCount === 0 && effectiveMailBadgePending && (
+        {id === 'mail' && mailBadgeCount === 0 && mailBadgePending && (
           <ReminderDot
             overlay
             className="rail-badge rail-badge-dot"
@@ -430,14 +404,14 @@ export function AppRail({
     return id === 'messages' ? (
       <div key={id} className="rail-message-entry">
         {button}
-        {effectiveMessageBadgeCount > 0 && (
+        {messageBadgeCount > 0 && (
           <ReminderCount
             as="button"
-            count={effectiveMessageBadgeCount}
+            count={messageBadgeCount}
             overlay
             className="rail-badge rail-message-badge"
             title={reselectMessages ? messageBadgeActionLabel : label}
-            aria-label={`${reselectMessages ? messageBadgeActionLabel : label}，共 ${effectiveMessageBadgeCount} 条未读消息`}
+            aria-label={`${reselectMessages ? messageBadgeActionLabel : label}，共 ${messageBadgeCount} 条未读消息`}
             onClick={selectMessages}
           />
         )}
@@ -447,12 +421,8 @@ export function AppRail({
     );
   };
 
-  const topEntries = timeMachineActive
-    ? TIME_MACHINE_ALLOWED_VIEWS.map((id) => ({ id, ...APP_NAVIGATION[id] }))
-    : railTopEntries(mainNavigationLayout, showHome);
-  const bottomEntries = timeMachineActive
-    ? [{ id: 'settings', ...APP_NAVIGATION.settings }]
-    : railBottomEntries(mainNavigationLayout, showHome);
+  const topEntries = railTopEntries(mainNavigationLayout, showHome);
+  const bottomEntries = railBottomEntries(mainNavigationLayout, showHome);
   const ToolsIcon = APP_NAVIGATION.tools.icon;
 
   const moveContextItem = (nextZone: MainNavigationZone) => {
@@ -506,41 +476,38 @@ export function AppRail({
           onMouseDown={(event) => event.stopPropagation()}
         >
           {topEntries.map((entry) => renderRailEntry(entry, 'top', false))}
-          {!timeMachineActive ? (
-            <button
-              type="button"
-              className={cn(
-                railButtonClass(activeView === 'tools'),
-                'rail-tab',
-                'rail-tab-tools',
-                'rail-mobile-tool',
-                !showTools && 'rail-desktop-hidden',
+          <button
+            type="button"
+            className={cn(
+              railButtonClass(activeView === 'tools'),
+              'rail-tab',
+              'rail-tab-tools',
+              'rail-mobile-tool',
+              !showTools && 'rail-desktop-hidden',
+            )}
+            title={APP_NAVIGATION.tools.label}
+            aria-label={APP_NAVIGATION.tools.label}
+            aria-current={activeView === 'tools' ? 'page' : undefined}
+            onClick={() => selectView('tools')}
+          >
+            <span className="rail-tab-icon">
+              {yunli ? (
+                <SquaresFourIcon
+                  size={24}
+                  weight={activeView === 'tools' ? 'fill' : 'regular'}
+                  aria-hidden
+                />
+              ) : (
+                <ToolsIcon size={22} strokeWidth={1.5} aria-hidden />
               )}
-              title={APP_NAVIGATION.tools.label}
-              aria-label={APP_NAVIGATION.tools.label}
-              aria-current={activeView === 'tools' ? 'page' : undefined}
-              onClick={() => selectView('tools')}
-            >
-              <span className="rail-tab-icon">
-                {yunli ? (
-                  <SquaresFourIcon
-                    size={24}
-                    weight={activeView === 'tools' ? 'fill' : 'regular'}
-                    aria-hidden
-                  />
-                ) : (
-                  <ToolsIcon size={22} strokeWidth={1.5} aria-hidden />
-                )}
-              </span>
-              <span className="rail-label">{APP_NAVIGATION.tools.label}</span>
-            </button>
-          ) : null}
+            </span>
+            <span className="rail-label">{APP_NAVIGATION.tools.label}</span>
+          </button>
         </nav>
       </div>
       <div className={cn('rail-footer')}>
         {bottomEntries.map((entry) => renderRailEntry(entry, 'bottom', true))}
-        {!timeMachineActive ? timeMachineTrigger : null}
-        {!timeMachineActive ? footerContent : null}
+        {footerContent}
       </div>
       {contextMenu ? (
         <OverlayLayer

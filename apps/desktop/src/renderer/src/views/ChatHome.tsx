@@ -34,6 +34,7 @@ import { useQQWriteSession } from '../hooks/useQQWriteSession';
 import { PROFILE_QUERY_OPTIONS } from '../lib/profileQuery';
 import { useViewState } from '../state/view';
 import { useThemeStore } from '../state/theme';
+import { useTimeMachineStore } from '../state/timeMachine';
 import { trpc } from '../trpc/client';
 import {
   MOBILE_TAG_INITIAL_LIMIT,
@@ -66,11 +67,14 @@ function greetWord(nowMs: number): string {
   return '夜深了';
 }
 
-/** 按分钟低频推进时刻，供 24 小时日光环与问候语跟随当前时间。 */
+/** 按当前时刻推进，供 24 小时日光环与问候语跟随当前时间（时光机下同步至冻结时刻）。 */
 function useNowMinute(): number {
+  const tmActive = useTimeMachineStore((s) => s.active);
+  const tmAsOfSec = useTimeMachineStore((s) => s.asOfSec);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
+    if (tmActive) return;
     const sync = () => {
       if (document.visibilityState !== 'hidden') {
         setNowMs(Date.now());
@@ -82,9 +86,9 @@ function useNowMinute(): number {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', sync);
     };
-  }, []);
+  }, [tmActive]);
 
-  return nowMs;
+  return tmActive ? tmAsOfSec * 1000 : nowMs;
 }
 
 /** 顶部极轻「此刻坐标」天头（无边框无胶囊）。 */
@@ -369,6 +373,7 @@ export function ChatHome({
   // 订阅深浅色:被拦截的会员广告占位图按主题换图,主题切换时 URL 要重建重拉。
   useThemeStore((s) => s.resolved);
   const yunli = useThemeStore((s) => s.componentStyle === 'yunli');
+  const tmActive = useTimeMachineStore((s) => s.active);
   const nowMs = useNowMinute();
   const moment = useMemo(() => formatHomeMoment(nowMs), [nowMs]);
   const settings = trpc.bootstrap.getSettings.useQuery(undefined, { refetchOnWindowFocus: false });
@@ -527,7 +532,7 @@ export function ChatHome({
           )}
 
           <ChatHomeOnThisDayCapsule
-            enabled={isOnThisDayHomeEnabled(home)}
+            enabled={!tmActive && isOnThisDayHomeEnabled(home)}
             revealReady={hitokotoSettled}
           />
         </div>

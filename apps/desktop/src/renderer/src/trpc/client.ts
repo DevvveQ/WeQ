@@ -28,6 +28,7 @@ import { createTRPCReact, type CreateTRPCReact } from '@trpc/react-query';
 import { createTRPCClientProxy, type CreateTRPCProxyClient, type TRPCClient } from '@trpc/client';
 import superjson from 'superjson';
 import { createLinks } from '@transport';
+import { createTimeMachineLink } from './timeMachineLink';
 import type { AppRouter } from '../../../shared/router';
 
 export const trpc: CreateTRPCReact<AppRouter, unknown, null> = createTRPCReact<AppRouter>();
@@ -41,7 +42,7 @@ export const trpc: CreateTRPCReact<AppRouter, unknown, null> = createTRPCReact<A
  * the browser (see each app's vite alias).
  */
 export const trpcClient: TRPCClient<AppRouter> = trpc.createClient({
-  links: createLinks(),
+  links: [createTimeMachineLink(() => client), ...createLinks()],
   transformer: superjson,
 });
 

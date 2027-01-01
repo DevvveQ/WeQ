@@ -81,6 +81,8 @@ import { setWindowLayout } from './lib/windowLayout';
 import { ensureThemeInitialized } from './state/theme';
 import { usePrivacyStore } from './state/privacy';
 import { useAccountSwitch } from './state/accountSwitch';
+import { useTimeMachineStore } from './state/timeMachine';
+import { TimeMachineDock } from './views/time-machine/TimeMachineDock';
 import {
   ShowMessageDateContext,
   ShowMessageDeviceContext,
@@ -358,6 +360,17 @@ function WorkspaceApp(): ReactElement {
   const switching = useAccountSwitch((s) => s.active);
   const switchHint = useAccountSwitch((s) => s.hint);
   const switchProgress = useAccountSwitch((s) => s.progress);
+  const timeMachineActive = useTimeMachineStore((s) => s.active);
+  const timeMachineDateKey = useTimeMachineStore((s) => s.targetDateKey);
+  const lastAccountRef = useRef<string | null>(openedUin);
+
+  useEffect(() => {
+    const accountChanged = lastAccountRef.current !== openedUin;
+    lastAccountRef.current = openedUin;
+    if ((accountChanged || view !== 'main' || switching) && useTimeMachineStore.getState().active) {
+      useTimeMachineStore.getState().exit(null);
+    }
+  }, [openedUin, view, switching]);
 
   useEffect(() => {
     // 启动探测或切号过渡期间由各自事务控制窗口尺寸，不提前缩回或抢跑。
@@ -387,7 +400,13 @@ function WorkspaceApp(): ReactElement {
               ) : view === 'bootstrap' ? (
                 <BootstrapView />
               ) : (
-                <ContentSelectionProvider key={openedUin ?? ''}>
+                <ContentSelectionProvider
+                  key={
+                    timeMachineActive
+                      ? `${openedUin ?? ''}:tm:${timeMachineDateKey}`
+                      : (openedUin ?? '')
+                  }
+                >
                   <MainViewHost />
                 </ContentSelectionProvider>
               )}
@@ -414,6 +433,7 @@ function WorkspaceApp(): ReactElement {
                 <CloseConfirmDialog />
               </DesktopOnly>
               <RestrictedModeHost />
+              <TimeMachineDock />
               <DesktopOnly>
                 <AppLockOverlay />
               </DesktopOnly>

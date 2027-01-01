@@ -4,6 +4,7 @@ import type { MessageWire } from '../views/workspace/types';
 import { conversationWindowKey, type ConversationWindow } from './conversationWindowCache';
 import { IS_WEB } from './target.shared';
 import { isRemoteClient } from './remoteClient';
+import { isTimeMachineReadOnly } from '../state/timeMachine';
 import {
   currentRemoteDataCacheStatus,
   getRemoteCacheRecord,
@@ -94,7 +95,7 @@ export function readRecentMessageCache(
   scope: string,
   key: string,
 ): ConversationWindow<MessageWire> | undefined {
-  if (!IS_WEB) return undefined;
+  if (!IS_WEB || isTimeMachineReadOnly()) return undefined;
   const index = client.getQueryData<string[]>(indexKey(scope));
   const legacy = client.getQueryData<Entry[]>(queryKey(scope));
   const entry = Array.isArray(index)
@@ -127,6 +128,7 @@ function toWindow(entry: Entry): ConversationWindow<MessageWire> | undefined {
 const remoteWindowKey = (key: string) => JSON.stringify(['message-window', key]);
 
 export async function readRemoteRecentMessageWindow(key: string) {
+  if (isTimeMachineReadOnly()) return undefined;
   const entry = await getRemoteCacheRecord<Entry>(remoteWindowKey(key));
   return validEntry(entry) ? toWindow(entry) : undefined;
 }
@@ -136,6 +138,7 @@ export function saveRemoteRecentMessageWindow(
   rows: MessageWire[],
   hasOlder: boolean,
 ): boolean {
+  if (isTimeMachineReadOnly()) return false;
   const status = currentRemoteDataCacheStatus();
   if (!status) return false;
   if (rows.length)
@@ -156,7 +159,7 @@ export function rememberRecentMessageCache(
   rows: MessageWire[],
   hasOlder: boolean,
 ) {
-  if (!IS_WEB || !scope) return;
+  if (!IS_WEB || !scope || isTimeMachineReadOnly()) return;
   const key = conversationWindowKey(scope, kind, conv);
   if (saveRemoteRecentMessageWindow(key, rows, hasOlder)) return;
   const index = client.getQueryData<string[]>(indexKey(scope));

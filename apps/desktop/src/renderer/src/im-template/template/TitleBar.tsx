@@ -14,6 +14,7 @@ import { cn } from './classNames';
 import { DesktopOnly } from '../../lib/target';
 import { useWindowControls, useWindowFrameState } from '../../hooks/useWindowControls';
 import type { ProfileGroup } from '../../lib/profileNavigation';
+import { useTimeMachineStore } from '../../state/timeMachine';
 
 const LazyProfileExtraDialog = lazy(() =>
   import('../../components/ProfileExtras').then((mod) => ({ default: mod.ProfileExtraDialog })),
@@ -43,6 +44,7 @@ export function TitleBar({
 }) {
   const controls = useWindowControls();
   const frameState = useWindowFrameState();
+  const timeMachineActive = useTimeMachineStore((s) => s.active);
   const [signatureAnchor, setSignatureAnchor] = useState<HTMLButtonElement | null>(null);
   const signatureText = formatTitleBarSignature(user.signature);
   const canOpenSignatureHistory = /^[1-9]\d{0,19}$/.test(user.identityValue);
@@ -80,7 +82,7 @@ export function TitleBar({
             <span className="app-title-bar-nick">{displayUserName(user)}</span>
           </SelfProfileAvatar>
           <VipBadge key={user.identityValue} />
-          {user.uid && (
+          {user.uid && !timeMachineActive && (
             <OnlineStatus
               key={user.uid}
               uid={user.uid}

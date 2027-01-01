@@ -3,6 +3,11 @@ function createTimeRuntime() {
   const TIME_ZONE = 'Asia/Shanghai';
   const OFFSET = 8 * 3600_000;
   const DAY = 86400_000;
+  let nowProvider = () => Date.now();
+  const getNow = () => nowProvider();
+  const setNowProvider = (fn) => {
+    nowProvider = typeof fn === 'function' ? fn : () => Date.now();
+  };
   const pad = (value, width = 2) => String(value).padStart(width, '0');
   const weekdays = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 
@@ -112,7 +117,7 @@ function createTimeRuntime() {
     return p ? `${p.year} 年 ${p.month} 月` : '';
   }
 
-  function formatChatTime(value, now = Date.now()) {
+  function formatChatTime(value, now = getNow()) {
     const p = calendarParts(value),
       today = calendarParts(now);
     if (!p || !today) return '';
@@ -124,7 +129,7 @@ function createTimeRuntime() {
     return formatDateTime(value, 'minute');
   }
 
-  function formatConversationTime(value, now = Date.now(), mode = 'conversation') {
+  function formatConversationTime(value, now = getNow(), mode = 'conversation') {
     const p = calendarParts(value),
       today = calendarParts(now);
     if (!p || !today) return '';
@@ -136,14 +141,14 @@ function createTimeRuntime() {
     return mode === 'conversation' || p.year !== today.year ? date : date.slice(5);
   }
 
-  function formatListTimestamp(value, now = Date.now()) {
+  function formatListTimestamp(value, now = getNow()) {
     const p = calendarParts(value),
       today = calendarParts(now);
     if (!p || !today) return '';
     return `${p.year === today.year ? formatDate(value).slice(5) : formatDate(value)} ${formatClock(value, 'minute')}`;
   }
 
-  function formatTimeRange(start, end, now = Date.now()) {
+  function formatTimeRange(start, end, now = getNow()) {
     const a = calendarParts(start),
       b = calendarParts(end),
       today = calendarParts(now);
@@ -153,7 +158,7 @@ function createTimeRuntime() {
     return `${date(start, a)} ${formatClock(start)} — ${a.dayIndex === b.dayIndex ? '' : `${date(end, b)} `}${formatClock(end)}`;
   }
 
-  function formatRelativeTime(value, now = Date.now(), fallbackDays = 30) {
+  function formatRelativeTime(value, now = getNow(), fallbackDays = 30) {
     const date = timeDate(value),
       current = timeDate(now);
     if (!date || !current) return '';
@@ -229,7 +234,7 @@ function createTimeRuntime() {
       : null;
   }
 
-  function calendarDayWindow(value, now = Date.now()) {
+  function calendarDayWindow(value, now = getNow()) {
     let label;
     const raw = value?.trim() ?? '';
     if (raw) {
@@ -249,6 +254,8 @@ function createTimeRuntime() {
 
   return {
     TIME_ZONE,
+    getNow,
+    setNowProvider,
     timeDate,
     unixDate,
     calendarParts,
@@ -279,6 +286,8 @@ function createTimeRuntime() {
 
 export const {
   TIME_ZONE,
+  getNow,
+  setNowProvider,
   timeDate,
   unixDate,
   calendarParts,
