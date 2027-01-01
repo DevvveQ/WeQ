@@ -6,7 +6,7 @@
  */
 
 import { useMemo, useState, type ReactElement } from 'react';
-import { Crown, ImageOff, Repeat2, Sparkles, Trophy } from 'lucide-react';
+import { Award, Crown, ImageOff, Repeat2, Trophy } from 'lucide-react';
 import type { MemeItemSummary, MemeLeaderboardsResult, MemeRankEntry } from '@weq/service';
 import { FaceEmoji } from '../../components/FaceEmoji';
 import { QqAvatar } from '../../components/QqAvatar';
@@ -38,7 +38,7 @@ function RepMemeThumb({
       type="button"
       className="mm-rep-thumb"
       onClick={onClick}
-      title={`${title}（×${item.msgCount}）— 点击查看考古卡`}
+      aria-label={`查看 ${title} 详情`}
     >
       {item.kind === 'superface' ? (
         <FaceEmoji
@@ -131,9 +131,9 @@ export function MemeLeaderboards({
           className={`mm-board-tab${board === 'suppliers' ? ' is-active' : ''}`}
           onClick={() => setBoard('suppliers')}
         >
-          <Sparkles size={15} />
+          <Award size={15} />
           <span>头号供货商榜</span>
-          <small>首发新梗 & 首发表情最多</small>
+          <small>首发新梗与表情最多</small>
         </button>
         <button
           type="button"
@@ -159,8 +159,8 @@ export function MemeLeaderboards({
           <h3>{board === 'suppliers' ? '暂无供货商上榜记录' : '暂无跨群偷图 / 二传记录'}</h3>
           <p>
             {board === 'suppliers'
-              ? '请先在顶部启动建馆扫描，系统将自动考据每张梗图的首次发掘人。'
-              : '当有表情或梗图被多人复用、或被搬运至其他群聊后，二传手战绩就会呈现在此。'}
+              ? '请先在顶部开始扫描，系统会统计每张表情的首发人。'
+              : '当有表情或梗图被多人复用、或被搬运至其他群聊后，二传记录就会显示在这里。'}
           </p>
         </div>
       ) : (

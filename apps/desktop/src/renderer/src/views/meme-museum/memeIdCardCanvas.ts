@@ -83,7 +83,7 @@ export async function renderMemeIdCardCanvasPng(data: MemeIdCardExportData): Pro
   // 页眉
   ctx.fillStyle = accent;
   ctx.font = '600 12px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-  ctx.fillText('WEQ MEME MUSEUM · 馆藏文物身份证', 48, 66);
+  ctx.fillText('WeQ 表情包博物馆', 48, 66);
 
   ctx.fillStyle = fg;
   ctx.font = '700 26px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
@@ -171,8 +171,8 @@ export async function renderMemeIdCardCanvasPng(data: MemeIdCardExportData): Pro
   ctx.fill();
   const originRows = [
     ['首次现身', formatBeijingDateTime(item.firstTime)],
-    ['首发考据人', item.firstSenderName],
-    ['首发起源地', item.firstConvName],
+    ['首发人', item.firstSenderName],
+    ['首发会话', item.firstConvName],
   ];
   originRows.forEach(([k, v], i) => {
     const ry = 304 + i * 44;
@@ -184,12 +184,12 @@ export async function renderMemeIdCardCanvasPng(data: MemeIdCardExportData): Pro
     ctx.fillText((v ?? '').slice(0, 26), rightX + 108, ry);
   });
 
-  // 跨群扩散链
+  // 跨群传播记录
   if (trailRows.length > 0) {
     const secY = 472;
     ctx.fillStyle = fgSec;
     ctx.font = '700 12px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-    ctx.fillText('跨群扩散考古链 · DIFFUSION TRAIL', 48, secY);
+    ctx.fillText('跨群传播记录', 48, secY);
 
     trailRows.forEach((node, idx) => {
       const ny = secY + 24 + idx * 62;
@@ -208,7 +208,7 @@ export async function renderMemeIdCardCanvasPng(data: MemeIdCardExportData): Pro
       ctx.fillStyle = fgSec;
       ctx.font = '400 12px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
       ctx.fillText(
-        `${node.senderName} · ${formatBeijingDateTime(node.firstTime)} · ${node.useCount} 次`,
+        `${node.senderName}  ${formatBeijingDateTime(node.firstTime)}  ${node.useCount} 次`,
         116,
         ny + 42,
       );
@@ -236,7 +236,7 @@ export async function renderMemeIdCardCanvasPng(data: MemeIdCardExportData): Pro
   ctx.fillText(fp, 48, height - 42);
   ctx.textAlign = 'right';
   ctx.fillText(
-    `建档日期 ${formatBeijingDateShort(Math.floor(data.exportedAt / 1000))} · WeQ 表情包博物馆`,
+    `建档日期 ${formatBeijingDateShort(Math.floor(data.exportedAt / 1000))}  WeQ 表情包博物馆`,
     width - 48,
     height - 42,
   );

@@ -7,7 +7,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
-import { Loader2, Play, Sparkles } from 'lucide-react';
+import { Image, Loader2, Play } from 'lucide-react';
 import type {
   MemeFavoriteResult,
   MemeFilterCategory,
@@ -534,40 +534,33 @@ export function MemeMuseumView({
         {activeTab === 'gallery' ? (
           showWelcomeEmpty ? (
             <section className="mm-hero-empty">
-              <div className="mm-hero-badge">
-                <Sparkles size={22} />
-              </div>
-              <h2>开启你的聊天表情包考古之旅</h2>
+              <h2>扫描本地表情包</h2>
               <p>
-                后台低优先级流式扫描本地历史聊天，自动收录 QQ 自定义表情、热图、商城表情、超级表情，
-                以及普通图片中跨消息复用 ≥ 2 次的同 MD5 经典梗图，同时智能过滤单次生活照与截图。
+                从本地历史聊天中收录自定义表情、热图、商城表情、超级表情，以及跨消息复用至少 2
+                次的同 MD5 图片，自动过滤单次普通照片。索引保存在独立本地缓存，不修改 QQ
+                原始数据库，支持随时暂停与增量更新。
               </p>
-              <ul className="mm-hero-features">
-                <li>独立派生索引库，绝不写入 QQ 原始数据库</li>
-                <li>支持随时暂停与断点续扫，活库增量更新秒级补齐</li>
-                <li>考据首发时间、首发人与跨群扩散链，一键生成表情包身份证长图</li>
-              </ul>
               <button
                 type="button"
                 className="mm-btn is-primary is-lg"
                 onClick={() => void handleStartScan('resume')}
               >
                 <Play size={16} />
-                <span>开始建馆扫描</span>
+                <span>开始扫描</span>
               </button>
             </section>
           ) : loadingList && items.length === 0 ? (
             <div className="mm-empty-state">
               <Loader2 size={24} className="mm-spin" />
-              <p>正在陈列馆藏表情…</p>
+              <p>正在加载表情…</p>
             </div>
           ) : items.length === 0 ? (
             <div className="mm-empty-state">
-              <Sparkles size={26} strokeWidth={1.4} />
-              <h3>{status?.running ? '正在挖掘首批馆藏表情…' : '当前筛选下暂无匹配的馆藏'}</h3>
+              <Image size={26} strokeWidth={1.4} />
+              <h3>{status?.running ? '正在扫描第一批表情…' : '当前筛选下暂无匹配的表情'}</h3>
               <p>
                 {status?.running
-                  ? '扫描命中首批藏品后展厅会自动陈列，你可以先浏览其他页面或随时暂停。'
+                  ? '扫到第一批表情后列表会自动更新，扫描期间可以切换页面或随时暂停。'
                   : '试试切换分类筛选或清空搜索关键词。'}
               </p>
             </div>

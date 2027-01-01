@@ -5,7 +5,7 @@
  */
 
 import { useState, type ReactElement } from 'react';
-import { Award, Clock, Compass, Fingerprint, Flame, ImageOff, Sparkles, Users } from 'lucide-react';
+import { Award, Clock, Compass, Fingerprint, Flame, ImageOff, Users } from 'lucide-react';
 import { FaceEmoji } from '../../components/FaceEmoji';
 import { QqAvatar } from '../../components/QqAvatar';
 import { buildMemeImageUrls } from './memeMedia';
@@ -33,24 +33,21 @@ export function MemeIdCard({
   const broken = item.kind !== 'superface' && !currentUrl;
 
   const title = memeDisplayTitle(item);
-  const subtypeLabel = MEME_SUBTYPE_LABELS[item.subtype] ?? '馆藏藏品';
+  const subtypeLabel = MEME_SUBTYPE_LABELS[item.subtype] ?? '收录表情';
   const tierBadge =
     item.spreadConvCount >= 3 || item.msgCount >= 20
-      ? '镇馆传奇'
+      ? '高频热梗'
       : item.spreadConvCount >= 2 || item.msgCount >= 8
-        ? '跨群热梗'
-        : '珍藏样本';
+        ? '跨群传播'
+        : '普通收录';
 
   return (
     <article className={`mm-idcard${exportMode ? ' is-export' : ''}`} data-meme-idcard="true">
       <div className="mm-idcard-frame">
         <header className="mm-idcard-header">
           <div className="mm-idcard-brand">
-            <span className="mm-idcard-seal" aria-hidden="true">
-              <Sparkles size={15} />
-            </span>
             <div>
-              <div className="mm-idcard-kicker">WEQ MEME MUSEUM · 馆藏文物身份证</div>
+              <div className="mm-idcard-kicker">WeQ 表情包博物馆</div>
               <h2 className="mm-idcard-title">{title}</h2>
             </div>
           </div>
@@ -124,7 +121,7 @@ export function MemeIdCard({
               </div>
               <div className="mm-idcard-origin-row">
                 <Award size={14} />
-                <span className="mm-idcard-origin-k">首发考据人</span>
+                <span className="mm-idcard-origin-k">首发人</span>
                 <span className="mm-idcard-origin-person">
                   <QqAvatar uin={item.firstSenderUin || null} size={20} />
                   <span>{item.firstSenderName}</span>
@@ -132,7 +129,7 @@ export function MemeIdCard({
               </div>
               <div className="mm-idcard-origin-row">
                 <Compass size={14} />
-                <span className="mm-idcard-origin-k">首发起源地</span>
+                <span className="mm-idcard-origin-k">首发会话</span>
                 <span className="mm-idcard-origin-v">{item.firstConvName}</span>
               </div>
             </div>
@@ -141,7 +138,7 @@ export function MemeIdCard({
 
         {spreadChain.length > 0 && (
           <section className="mm-idcard-chain">
-            <div className="mm-idcard-section-title">跨群扩散考古链 · DIFFUSION TRAIL</div>
+            <div className="mm-idcard-section-title">跨群传播记录</div>
             <ol className="mm-idcard-trail-list">
               {spreadChain.map((node, index) => (
                 <li
@@ -162,9 +159,7 @@ export function MemeIdCard({
                     </div>
                     <div className="mm-idcard-trail-sub">
                       <span>{node.senderName}</span>
-                      <span>·</span>
                       <span className="weq-number">{formatBeijingDateTime(node.firstTime)}</span>
-                      <span>·</span>
                       <span className="weq-number">本处 {node.useCount} 次</span>
                     </div>
                   </div>
@@ -186,7 +181,7 @@ export function MemeIdCard({
             </span>
           </span>
           <span className="weq-number">
-            建档日期 {formatBeijingDateShort(Math.floor(data.exportedAt / 1000))} · WeQ 表情包博物馆
+            建档日期 {formatBeijingDateShort(Math.floor(data.exportedAt / 1000))} WeQ 表情包博物馆
           </span>
         </footer>
       </div>

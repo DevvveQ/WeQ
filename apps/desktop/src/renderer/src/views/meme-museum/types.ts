@@ -51,7 +51,7 @@ export function memeDisplayTitle(
 ): string {
   const trimmed = item.label?.trim();
   if (trimmed) return trimmed;
-  return `${MEME_SUBTYPE_LABELS[item.subtype] ?? '馆藏表情'} · ${item.archiveCode.slice(-6)}`;
+  return `${MEME_SUBTYPE_LABELS[item.subtype] ?? '表情'} #${item.archiveCode.slice(-6)}`;
 }
 
 /** 北京时间（UTC+8）日期时间格式化。 */

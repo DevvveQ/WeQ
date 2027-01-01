@@ -129,7 +129,7 @@ export function MemeArchaeologyDrawer({
     });
   };
 
-  const title = item ? memeDisplayTitle(item) : '正在考据文物档案…';
+  const title = item ? memeDisplayTitle(item) : '正在加载档案…';
   const idCardData = useMemo(
     () => (detail ? buildMemeIdCardData(detail, accountUin) : null),
     [detail, accountUin],
@@ -148,7 +148,6 @@ export function MemeArchaeologyDrawer({
       <aside className="mm-drawer">
         <header className="mm-drawer-header">
           <div className="mm-drawer-head-left">
-            <span className="mm-drawer-kicker">文物考据档案 · ARCHAEOLOGY DOSSIER</span>
             <h2 className="mm-drawer-title">{title}</h2>
           </div>
           <div className="mm-drawer-head-right">
@@ -177,7 +176,6 @@ export function MemeArchaeologyDrawer({
                 <div
                   className={`mm-exhibit-stage${checkerboard ? ' is-checker' : ''}`}
                   onClick={() => setCheckerboard((v) => !v)}
-                  title="点击切换背景衬底"
                 >
                   {item.kind === 'superface' ? (
                     <FaceEmoji
@@ -214,7 +212,7 @@ export function MemeArchaeologyDrawer({
                     type="button"
                     className="mm-pill mm-pill-btn"
                     onClick={handleCopyFingerprint}
-                    title="复制数字指纹"
+                    aria-label="复制数字指纹"
                   >
                     {copiedHash ? <Check size={12} /> : <Copy size={12} />}
                     <Fingerprint size={12} />
@@ -239,11 +237,11 @@ export function MemeArchaeologyDrawer({
                   title={
                     item.kind === 'superface'
                       ? '超级表情为内置贴纸，不支持添加到自定义图片收藏'
-                      : '一键添加到 QQ 收藏表情'
+                      : undefined
                   }
                 >
                   {favoriting ? <Loader2 size={14} className="mm-spin" /> : <Star size={14} />}
-                  <span>一键收藏</span>
+                  <span>收藏到 QQ</span>
                 </button>
                 <button
                   type="button"
@@ -317,7 +315,7 @@ export function MemeArchaeologyDrawer({
 
               {/* 首发起源档案 */}
               <section className="mm-section">
-                <h3 className="mm-section-title">首发考据记录</h3>
+                <h3 className="mm-section-title">首发信息</h3>
                 <div className="mm-origin-card">
                   <div className="mm-origin-item">
                     <span className="mm-origin-label">
@@ -329,7 +327,7 @@ export function MemeArchaeologyDrawer({
                   </div>
                   <div className="mm-origin-item">
                     <span className="mm-origin-label">
-                      <Award size={13} /> 首发供货商
+                      <Award size={13} /> 首发人
                     </span>
                     <span className="mm-origin-person">
                       <QqAvatar uin={item.firstSenderUin || null} size={22} />
@@ -338,7 +336,7 @@ export function MemeArchaeologyDrawer({
                   </div>
                   <div className="mm-origin-item">
                     <span className="mm-origin-label">
-                      <Compass size={13} /> 首发起源会话
+                      <Compass size={13} /> 首发会话
                     </span>
                     <strong className="mm-origin-val">{item.firstConvName}</strong>
                   </div>
@@ -385,11 +383,9 @@ export function MemeArchaeologyDrawer({
                             <QqAvatar uin={node.senderUin || null} size={18} />
                             <span>{node.senderName}</span>
                           </span>
-                          <span className="mm-timeline-sep">·</span>
                           <span className="weq-number">
                             {formatBeijingDateTime(node.firstTime)}
                           </span>
-                          <span className="mm-timeline-sep">·</span>
                           <span className="weq-number">本处出现 {node.useCount} 次</span>
                         </div>
 

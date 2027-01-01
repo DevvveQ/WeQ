@@ -16,7 +16,6 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
-  Sparkles,
   Trophy,
   X,
   LayoutGrid,
@@ -61,13 +60,13 @@ const SORTS: ReadonlyArray<{ value: MemeSortBy; label: string }> = [
 ];
 
 function phaseLabel(status: MemeScanProgress | null): string {
-  if (!status) return '准备就绪';
-  if (status.phase === 'scanning_group') return '后台流式扫描群聊消息…';
-  if (status.phase === 'scanning_c2c') return '后台流式扫描私聊消息…';
-  if (status.phase === 'paused') return '已暂停（游标断点已持久化，可随时续扫）';
-  if (status.phase === 'completed') return '全历史索引已完成';
+  if (!status) return '尚未扫描';
+  if (status.phase === 'scanning_group') return '正在扫描群聊消息…';
+  if (status.phase === 'scanning_c2c') return '正在扫描私聊消息…';
+  if (status.phase === 'paused') return '已暂停，可随时继续';
+  if (status.phase === 'completed') return '扫描完成';
   if (status.phase === 'error') return status.error || '扫描遇到异常，可重试或续扫';
-  return '尚未开始扫描（按需启动，不占用日常内存）';
+  return '尚未扫描';
 }
 
 export function MemeMuseumHeader({
@@ -99,13 +98,7 @@ export function MemeMuseumHeader({
     <header className="mm-header">
       <div className="mm-masthead">
         <div className="mm-brand">
-          <div className="mm-brand-emblem" aria-hidden="true">
-            <Sparkles size={18} />
-          </div>
-          <div className="mm-brand-copy">
-            <div className="mm-brand-eyebrow">MEME ARCHAEOLOGY · CURATED GALLERY</div>
-            <h1 className="mm-brand-title">表情包博物馆</h1>
-          </div>
+          <h1 className="mm-brand-title">表情包博物馆</h1>
         </div>
 
         <nav className="mm-mode-tabs" aria-label="展馆分区">
@@ -115,7 +108,7 @@ export function MemeMuseumHeader({
             onClick={() => onTabChange('gallery')}
           >
             <LayoutGrid size={15} />
-            <span>镇店之宝展厅</span>
+            <span>表情展厅</span>
           </button>
           <button
             type="button"
@@ -149,7 +142,7 @@ export function MemeMuseumHeader({
               {(stats?.reusedMemeCount ?? 0).toLocaleString()}
             </strong>
           </div>
-          <div className="mm-stat-chip is-muted" title="自动过滤仅出现 1 次的普通生活照与截图">
+          <div className="mm-stat-chip is-muted">
             <span className="mm-stat-label">已滤除单次普通图</span>
             <strong className="mm-stat-value weq-number">
               {(stats?.filteredSinglePhotoCount ?? 0).toLocaleString()}
@@ -168,15 +161,10 @@ export function MemeMuseumHeader({
             </div>
             <div className="mm-scan-metrics weq-number">
               <span>已扫 {status?.scannedBatches ?? 0} 批</span>
-              <span>·</span>
               <span>{(status?.scannedMessages ?? 0).toLocaleString()} 条消息</span>
-              <span>·</span>
-              <span>捕获 {(status?.matchedEvents ?? 0).toLocaleString()} 次表情事件</span>
+              <span>命中 {(status?.matchedEvents ?? 0).toLocaleString()} 次表情</span>
               {status?.lastSendTime ? (
-                <>
-                  <span>·</span>
-                  <span>覆盖至 {formatBeijingDateShort(status.lastSendTime)}</span>
-                </>
+                <span>覆盖至 {formatBeijingDateShort(status.lastSendTime)}</span>
               ) : null}
             </div>
             <div
@@ -208,7 +196,6 @@ export function MemeMuseumHeader({
                   type="button"
                   className="mm-btn is-ghost"
                   onClick={() => onStartScan('rebuild')}
-                  title="清空缓存并重新全量扫描"
                 >
                   <RotateCcw size={14} />
                   <span>重建</span>
@@ -228,7 +215,6 @@ export function MemeMuseumHeader({
                   type="button"
                   className="mm-btn is-ghost"
                   onClick={() => onStartScan('rebuild')}
-                  title="清空缓存并重新全量扫描"
                 >
                   <RotateCcw size={14} />
                   <span>重建索引</span>
@@ -241,7 +227,7 @@ export function MemeMuseumHeader({
                 onClick={() => onStartScan('resume')}
               >
                 <Play size={14} />
-                <span>{hasData ? '继续扫描' : '开始建馆扫描'}</span>
+                <span>{hasData ? '继续扫描' : '开始扫描'}</span>
               </button>
             )}
           </div>
@@ -317,7 +303,6 @@ export function MemeMuseumHeader({
                 className="mm-btn"
                 disabled={exportingPack}
                 onClick={() => onExportPack('zip')}
-                title="将当前筛选下前 50 张藏品打包为高清原图 ZIP"
               >
                 <Download size={14} />
                 <span>{exportingPack ? '打包中…' : '打包 Top 50'}</span>

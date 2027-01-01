@@ -156,8 +156,7 @@ function MemeCard({
               className={`mm-icon-btn${favorited ? ' is-favorited' : ''}`}
               onClick={handleFavClick}
               disabled={favoriting}
-              title={favorited ? '已在收藏列表' : '一键收藏到 QQ 表情'}
-              aria-label="一键收藏到 QQ 表情"
+              aria-label={favorited ? '已在收藏列表' : '收藏到 QQ'}
             >
               {favoriting ? <Loader2 size={13} className="mm-spin" /> : <Star size={13} />}
             </button>
@@ -166,19 +165,14 @@ function MemeCard({
       </div>
 
       <div className="mm-card-body">
-        <div className="mm-card-title" title={title}>
-          {title}
-        </div>
+        <div className="mm-card-title">{title}</div>
         <div className="mm-card-meta weq-number">
-          <span className="mm-meta-pill is-hot" title={`累计出场 ${item.msgCount} 次`}>
+          <span className="mm-meta-pill is-hot">
             <Flame size={12} />
             <span>×{item.msgCount}</span>
           </span>
           {item.spreadConvCount >= 2 && (
-            <span
-              className="mm-meta-pill is-spread"
-              title={`跨 ${item.spreadConvCount} 个会话传播`}
-            >
+            <span className="mm-meta-pill is-spread">
               <Compass size={12} />
               <span>{item.spreadConvCount} 处</span>
             </span>
@@ -285,7 +279,7 @@ export function MemeMasonryGrid({
             {loadingMore ? (
               <>
                 <Loader2 size={14} className="mm-spin" />
-                <span>正在加载更多藏品…</span>
+                <span>正在加载…</span>
               </>
             ) : (
               <span className="weq-number">
@@ -294,9 +288,7 @@ export function MemeMasonryGrid({
             )}
           </button>
         ) : items.length > 0 ? (
-          <span className="mm-load-done weq-number">
-            已呈现全部 {total.toLocaleString()} 件符合条件的馆藏表情
-          </span>
+          <span className="mm-load-done weq-number">共 {total.toLocaleString()} 个表情</span>
         ) : null}
       </div>
     </div>
