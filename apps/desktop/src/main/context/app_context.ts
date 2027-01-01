@@ -236,6 +236,7 @@ import {
   wrapNativeWithAutoCircuitBreaker,
   AnnualReportService,
   OnThisDayService,
+  TimeMachineService,
   MemeMuseumService,
   ChatImagePredownloadScheduler,
   resolveChatpicFile,
@@ -1833,6 +1834,8 @@ export interface AccountServices {
   annualReport: AnnualReportService;
   /** 全历史「那年今日」时光胶囊与盲盒穿越服务（严格只读 nt_msg.db）。 */
   onThisDay: OnThisDayService;
+  /** 全局只读「时光机」历史模拟服务（严格截断 asOfSec，零写 QQ 原库）。 */
+  timeMachine: TimeMachineService;
   /** 表情包博物馆 & 梗起源考古（按需懒加载 + 后台增量 Worker + 独立派生 SQLite）。 */
   memeMuseum: MemeMuseumService;
   forwardMsgs: ForwardMsgService;
@@ -2612,6 +2615,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
     target.services?.mail.dispose();
     target.services?.annualReport.dispose();
     target.services?.onThisDay.dispose();
+    target.services?.timeMachine.dispose();
     target.services?.memeMuseum.dispose();
     target.services?.unifiedSearch.dispose();
     target.services?.mediaResource?.dispose();
@@ -3492,6 +3496,41 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           algo: algoFor(session.context, session.msgDbPath),
         }),
         cacheDirectory: userConfig.cacheDir(join('on-this-day', exportConfigId)),
+      }),
+      timeMachine: new TimeMachineService(session, {
+        msgDb: new QqDb(guardedNt, {
+          dbPath: session.msgDbPath,
+          key: session.context.dbKey,
+          algo: algoFor(session.context, session.msgDbPath),
+        }),
+        cacheDirectory: userConfig.cacheDir(join('time-machine', exportConfigId)),
+        isOnline: () => {
+          const record = accountConfig.getRecord();
+          return Boolean(record?.qqOnline && record.qqPid);
+        },
+        profileExtras: {
+          avatarHistory: (before) =>
+            target.services?.profileExtras.avatarHistory(before) ??
+            Promise.resolve({ items: [], hasMore: false, nextCursor: null }),
+          signatureHistory: (uin, before) =>
+            target.services?.profileExtras.signatureHistory(uin, before) ??
+            Promise.resolve({ items: [], hasMore: false, nextCursor: null }),
+        },
+        contactHistory: {
+          fieldVersions: (entity, field, memberUid, before, limit) =>
+            target.services?.contactDirectory?.history.fieldVersions(
+              entity,
+              field,
+              memberUid,
+              before,
+              limit,
+            ) ?? Promise.resolve({ rows: [], nextBefore: null }),
+        },
+        qzone: {
+          getQzoneMemories: (year, signal) => webQuery.getQzoneMemories(year, signal),
+          getQzoneMsgList: (uin, pos, num, captureRaw, signal) =>
+            webQuery.getQzoneMsgList(uin, pos, num, captureRaw, signal),
+        },
       }),
       forwardMsgs,
       forwardSource,

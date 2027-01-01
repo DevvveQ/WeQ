@@ -5,8 +5,7 @@
  * 全部为严格只读 `.query` 过程，绝不触发任何写库、已读同步、草稿写入或发送行为。
  */
 
-import { OperationError } from '@weq/service';
-import type { TimeMachineService } from '../../../../../../packages/service/src/account/time_machine';
+import { OperationError, type TimeMachineService } from '@weq/service';
 import { z } from 'zod/v3';
 import { getAppContext, type AccountServices } from '../../context/app_context';
 import { procedure, router } from '../trpc';

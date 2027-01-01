@@ -32,6 +32,7 @@ export {
   type OnThisDaySummary,
   type OnThisDayYearSlice,
 } from './account/on_this_day';
+export * from './account/time_machine';
 export type {
   ForwardCardTarget,
   ForwardExportTarget,
