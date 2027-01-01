@@ -72,6 +72,10 @@
 }
 
 .chat-pane[data-composer-layout='compact'] .compact-composer-tool {
+  --weq-control-bg: transparent;
+  --weq-control-border-width: 0px;
+  --weq-control-radius: 50%;
+  --weq-control-shadow: none;
   display: grid;
   width: 36px;
   height: 36px;
@@ -83,6 +87,7 @@
   border: 0;
   border-radius: 50%;
   background: transparent;
+  box-shadow: none;
   color: var(--weq-fg-secondary);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
@@ -92,14 +97,42 @@
     opacity 140ms ease;
 }
 
+/* 覆盖 component-appearance.css 对 button[class*='-tool'] 的通用方框描边与圆角。 */
+html[data-theme][data-component-style]
+  body
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  .compact-composer-tool {
+  --weq-control-bg: transparent;
+  --weq-control-border-width: 0px;
+  --weq-control-radius: 50%;
+  --weq-control-shadow: none;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+}
+
 @media (hover: hover) {
-  .chat-pane[data-composer-layout='compact'] .compact-composer-tool:hover:not(:disabled) {
+  .chat-pane[data-composer-layout='compact'] .compact-composer-tool:hover:not(:disabled),
+  html[data-theme][data-component-style]
+    body
+    .chat-pane[data-composer-layout='compact']
+    > .composer:not(.selection-mode)
+    .compact-composer-tool:hover:not(:disabled):not(.active) {
+    --weq-control-bg: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
     background: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
     color: var(--weq-fg-primary);
   }
 }
 
-.chat-pane[data-composer-layout='compact'] .compact-composer-tool.active {
+.chat-pane[data-composer-layout='compact'] .compact-composer-tool.active,
+html[data-theme][data-component-style]
+  body
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  .compact-composer-tool.active {
+  --weq-control-bg: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
   background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
   color: var(--weq-accent-ink, var(--weq-accent-effective));
 }
@@ -116,6 +149,9 @@
 }
 
 .chat-pane[data-composer-layout='compact'] .composer-compact-send {
+  --weq-control-border-width: 0px;
+  --weq-control-radius: 50%;
+  --weq-control-shadow: none;
   display: inline-flex;
   width: 36px;
   min-width: 36px;
@@ -126,6 +162,7 @@
   border: 0;
   border-radius: 50%;
   background: var(--weq-accent-solid, #0099ff);
+  box-shadow: none;
   color: var(--weq-accent-solid-foreground, var(--primary-foreground, #ffffff));
   align-items: center;
   justify-content: center;
@@ -136,25 +173,59 @@
     opacity 140ms ease;
 }
 
+/* 覆盖各皮肤对 .composer-send 的方形圆角与主按钮描边，保持紧凑圆形发送键。 */
+html[data-theme][data-component-style]
+  body
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-send-controls
+  > .composer-compact-send:not([data-muted]) {
+  --weq-control-border-width: 0px;
+  --weq-control-radius: 50%;
+  --weq-control-shadow: none;
+  border: 0;
+  border-radius: 50%;
+  box-shadow: none;
+}
+
 @media (hover: hover) {
-  .chat-pane[data-composer-layout='compact'] .composer-compact-send:hover:not(:disabled) {
+  .chat-pane[data-composer-layout='compact'] .composer-compact-send:hover:not(:disabled),
+  html[data-theme][data-component-style]
+    body
+    .chat-pane[data-composer-layout='compact']
+    > .composer:not(.selection-mode)
+    > .composer-send-controls
+    > .composer-compact-send:hover:not(:disabled) {
     background: color-mix(in srgb, var(--weq-accent-solid, #0099ff) 88%, #000000);
   }
 }
 
-.chat-pane[data-composer-layout='compact'] .composer-compact-send:disabled {
+.chat-pane[data-composer-layout='compact'] .composer-compact-send:disabled,
+html[data-theme][data-component-style]
+  body
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-send-controls
+  > .composer-compact-send:disabled {
   background: color-mix(in srgb, var(--weq-fg-muted, #858585) 20%, transparent);
   color: var(--weq-fg-muted, #858585);
   cursor: not-allowed;
   opacity: 1;
 }
 
-html[data-theme='dark'] .chat-pane[data-composer-layout='compact'] .composer-compact-send:disabled {
+html[data-theme='dark'] .chat-pane[data-composer-layout='compact'] .composer-compact-send:disabled,
+html[data-theme='dark'][data-component-style]
+  body
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-send-controls
+  > .composer-compact-send:disabled {
   background: color-mix(in srgb, var(--weq-fg-muted, #9ea3ad) 22%, transparent);
   color: var(--weq-fg-muted, #9ea3ad);
 }
 
 .chat-pane[data-composer-layout='compact'] .composer-compact-send[data-muted] {
+  --weq-control-radius: 999px;
   width: auto;
   min-width: 0;
   max-width: 152px;
@@ -162,6 +233,20 @@ html[data-theme='dark'] .chat-pane[data-composer-layout='compact'] .composer-com
   padding: 0 11px;
   border-radius: 999px;
   font-size: 12.5px;
+}
+
+html[data-theme][data-component-style]
+  body
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-send-controls
+  > .composer-compact-send[data-muted] {
+  --weq-control-border-width: 0px;
+  --weq-control-radius: 999px;
+  --weq-control-shadow: none;
+  border: 0;
+  border-radius: 999px;
+  box-shadow: none;
 }
 
 .chat-pane[data-composer-layout='compact'] .composer-compact-send[data-muted] strong {

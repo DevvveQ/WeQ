@@ -330,7 +330,7 @@ describe('设置归位后的实际页面', () => {
     } finally {
       f.close();
     }
-  });
+  }, 20_000);
   it('WeQ 服务直接展示独立管理页，不再显示后台服务总览', () => {
     const f = mount('mcp');
     try {

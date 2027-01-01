@@ -640,6 +640,17 @@ html[data-theme][data-component-style='telegram']
   opacity: 1;
 }
 
+/* 媒体右下角深色半透胶囊内的时间保持纯白高对比，不被气泡底色文本时间规则覆盖。 */
+html[data-theme][data-component-style='telegram']
+  body
+  .message-line
+  .message-bubble
+  .weq-bubble-time-media
+  .weq-bubble-inside-time:not(.is-hover-only) {
+  color: #ffffff;
+  opacity: 1;
+}
+
 html[data-theme][data-component-style='telegram']
   body
   .message-line:not(.mine)
@@ -763,7 +774,7 @@ html[data-theme][data-component-style='telegram'] body .composer-tools button.ac
 
 html[data-theme][data-component-style='telegram']
   body
-  :is(.composer-send, .composer-send-expanded) {
+  :is(.composer-send:not(.composer-compact-send), .composer-send-expanded) {
   border-radius: var(--weq-radius-control);
 }
 
@@ -814,15 +825,24 @@ html[data-theme][data-component-style='telegram']
 
 html[data-theme][data-component-style='telegram']
   body
+  .app-shell
   .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
   .compact-composer-tool {
+  --weq-control-bg: transparent;
+  --weq-control-border-width: 0px;
+  --weq-control-radius: 50%;
+  --weq-control-shadow: none;
   color: var(--weq-tg-fg-secondary);
 }
 
 html[data-theme][data-component-style='telegram']
   body
+  .app-shell
   .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
   .compact-composer-tool.active {
+  --weq-control-bg: var(--weq-tg-accent-soft);
   background: var(--weq-tg-accent-soft);
   color: var(--weq-tg-link);
 }
@@ -830,8 +850,11 @@ html[data-theme][data-component-style='telegram']
 @media (hover: hover) {
   html[data-theme][data-component-style='telegram']
     body
+    .app-shell
     .chat-pane[data-composer-layout='compact']
+    > .composer:not(.selection-mode)
     .compact-composer-tool:hover:not(:disabled):not(.active) {
+    --weq-control-bg: var(--weq-tg-hover);
     background: var(--weq-tg-hover);
     color: var(--weq-tg-fg-primary);
   }
