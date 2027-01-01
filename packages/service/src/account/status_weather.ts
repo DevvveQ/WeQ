@@ -6,6 +6,13 @@ interface WeatherLocation {
   district: string;
 }
 
+export interface StatusWeatherPlace {
+  province: string;
+  city: string;
+  district: string;
+  adcode: string;
+}
+
 function object(value: unknown): Record<string, unknown> | undefined {
   if (value && typeof value === 'object' && !Array.isArray(value))
     return value as Record<string, unknown>;
@@ -64,4 +71,43 @@ export async function fetchStatusWeather(location: WeatherLocation) {
     tip,
     observedAt: observationTime(observe?.update_time),
   };
+}
+
+function chineseRegion(entry: Record<string, unknown> | undefined, level: string) {
+  if (entry?.country_code !== 'CN' || entry.level !== level) return;
+  const province = text(entry.province, 32);
+  const city = text(entry.city, 32);
+  const district = level === 'district' ? text(entry.district, 32) : '';
+  const adcode = text(entry.adcode, 6);
+  if (!province || !city || (level === 'district' && !district) || !/^\d{6}$/.test(adcode)) return;
+  return { province, city, district, adcode };
+}
+
+/** 用坐标反查大陆省市区名称，供天气地区选择器匹配随包区划数据。 */
+export async function reverseStatusWeatherLocation(
+  latitude: number,
+  longitude: number,
+): Promise<StatusWeatherPlace> {
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude))
+    throw new Error('定位坐标无效，请手动选择地区');
+  const url = new URL('https://uapis.cn/api/v1/misc/district');
+  url.search = new URLSearchParams({
+    lat: String(latitude),
+    lng: String(longitude),
+    limit: '20',
+  }).toString();
+  const response = await networkFetch(url, {
+    credentials: 'omit',
+    signal: AbortSignal.timeout(8000),
+  }).catch(() => {
+    throw new Error('定位服务暂时无法连接，请手动选择地区');
+  });
+  if (!response.ok) throw new Error('定位服务加载失败，请手动选择地区');
+  const payload = object(await response.json().catch(() => null));
+  const results = Array.isArray(payload?.results) ? payload.results.map(object) : [];
+  const place =
+    results.map((entry) => chineseRegion(entry, 'district')).find(Boolean) ??
+    results.map((entry) => chineseRegion(entry, 'city')).find(Boolean);
+  if (!place) throw new Error('当前位置暂不支持自动填写，请手动选择地区');
+  return place;
 }

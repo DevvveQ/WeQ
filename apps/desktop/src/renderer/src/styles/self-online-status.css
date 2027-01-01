@@ -255,6 +255,9 @@
   justify-content: center;
   min-height: 30px;
 }
+.weq-status-weather-locate {
+  grid-column: 1 / -1;
+}
 .weq-status-details textarea.weq-qq-write-input {
   min-height: 44px;
 }

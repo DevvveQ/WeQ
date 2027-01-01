@@ -6,7 +6,7 @@ import { messageReadWindowInput, messageWindowsFor } from '../message_reads';
 import { groupMemberToWire, userProfileToWire } from '../serde';
 import { QQ_REGIONS, QQ_PROFESSIONS } from '@weqbot/protocol';
 import { BATTERY_STATUS, PROFILE_DISPLAY_KEYS, WEATHER_STATUS } from '@weqbot/protocol';
-import { fetchStatusWeather } from '@weq/service';
+import { fetchStatusWeather, reverseStatusWeatherLocation } from '@weq/service';
 import { invalidateContactSpecialCare } from './contact_special_care';
 
 const binding = z.object({
@@ -721,6 +721,19 @@ export function createQQWriteRouter(
         const weather = await fetchStatusWeather(input);
         if (read(input) !== services) throw new Error('账号已切换，请重新查询天气');
         return weather;
+      }),
+    statusWeatherLocation: procedure
+      .input(
+        binding.extend({
+          latitude: z.number().finite().min(-90).max(90),
+          longitude: z.number().finite().min(-180).max(180),
+        }),
+      )
+      .query(async ({ input }) => {
+        const services = read(input);
+        const place = await reverseStatusWeatherLocation(input.latitude, input.longitude);
+        if (read(input) !== services) throw new Error('账号已切换，请重新定位');
+        return place;
       }),
     selfStatusReadback: procedure.input(onlineStatusInput).query(async ({ input }) => {
       const services = resolve(input);
