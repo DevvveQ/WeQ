@@ -44,7 +44,7 @@ describe('bounded macOS account online probe', () => {
     expect(launch.mock.calls[0]).toEqual(['/usr/bin/pgrep', ['-x', 'QQ']]);
     expect(launch.mock.calls[1]).toEqual([
       '/usr/sbin/lsof',
-      ['-nP', '-a', '-p', '123,456', '-F0pcn', '--', path],
+      ['-b', '-w', '-nP', '-a', '-p', '123,456', '-d', '^txt,^cwd,^rtd', '-F0pcn'],
     ]);
     const output = Buffer.from(`p123\0cQQ\0\nn${path}\0\n`);
     for (const byte of output) files.stdout.write(Buffer.from([byte]));
@@ -97,7 +97,7 @@ describe('bounded macOS account online probe', () => {
       () => large,
       (x) => x,
     )(path);
-    large.stdout.write(Buffer.alloc(300000));
+    large.stdout.write(Buffer.alloc(2 * 1024 * 1024 + 1024));
     large.emit('close', null);
     await expect(tooMuch).rejects.toThrow('输出');
     expect(large.kill).toHaveBeenCalledWith('SIGKILL');
@@ -148,6 +148,20 @@ describe('bounded macOS account online probe', () => {
     proc.stderr.write('permission denied');
     proc.emit('close', 1);
     await expect(result).rejects.toThrow('失败');
+  });
+  it('lsof 多候选 PID 之一提前退出时（退出码 1、无 stderr、有有效输出）仍解析存活持有者', async () => {
+    const pg = child(),
+      files = child();
+    const probe = createQqOnlineProbe(
+      vi.fn().mockReturnValueOnce(pg).mockReturnValueOnce(files),
+      (x) => x,
+    );
+    const result = probe(path);
+    pg.stdout.write('123\n456\n');
+    pg.emit('close', 0);
+    files.stdout.write(`p123\0cQQ\0\nn${path}\0\n`);
+    files.emit('close', 1);
+    expect(await result).toBe(123);
   });
   it('lsof 运行错误不等同于正常查无持有者', async () => {
     const pg = child(),
