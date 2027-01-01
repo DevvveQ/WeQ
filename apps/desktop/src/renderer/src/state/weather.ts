@@ -34,6 +34,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function isOptionalNumber(value: unknown) {
+  return value === undefined || (typeof value === 'number' && Number.isFinite(value));
+}
+
+function isOptionalString(value: unknown) {
+  return value === undefined || typeof value === 'string';
+}
+
 function isWeatherSnapshot(value: unknown): value is WeatherSnapshot {
   if (!isRecord(value) || !isRecord(value.place)) return false;
   return (
@@ -46,6 +54,13 @@ function isWeatherSnapshot(value: unknown): value is WeatherSnapshot {
     Number.isFinite(value.fetchedAt) &&
     (value.observedAt === undefined ||
       (typeof value.observedAt === 'number' && Number.isFinite(value.observedAt))) &&
+    isOptionalNumber(value.humidity) &&
+    isOptionalNumber(value.airLevel) &&
+    isOptionalNumber(value.high) &&
+    isOptionalNumber(value.low) &&
+    isOptionalString(value.windDirection) &&
+    isOptionalString(value.windPower) &&
+    isOptionalString(value.airQuality) &&
     typeof value.place.province === 'string' &&
     typeof value.place.city === 'string' &&
     typeof value.place.district === 'string' &&
@@ -131,6 +146,13 @@ export const useWeatherStore = create<WeatherState>((set, get) => ({
         temperature: result.temperature,
         tip: result.tip,
         ...(result.observedAt !== undefined ? { observedAt: result.observedAt } : {}),
+        ...(result.humidity !== undefined ? { humidity: result.humidity } : {}),
+        ...(result.windDirection ? { windDirection: result.windDirection } : {}),
+        ...(result.windPower ? { windPower: result.windPower } : {}),
+        ...(result.airQuality ? { airQuality: result.airQuality } : {}),
+        ...(result.airLevel !== undefined ? { airLevel: result.airLevel } : {}),
+        ...(result.high !== undefined ? { high: result.high } : {}),
+        ...(result.low !== undefined ? { low: result.low } : {}),
         place: {
           province: result.place.province,
           city: result.place.city,

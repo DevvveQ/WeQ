@@ -22,6 +22,13 @@ function text(value: unknown, maxLength: number) {
   return typeof value === 'string' ? value.trim().slice(0, maxLength) : '';
 }
 
+function boundedInteger(value: unknown, min: number, max: number) {
+  const raw = typeof value === 'number' ? String(value) : text(value, 8);
+  if (!/^-?\d+$/.test(raw)) return;
+  const parsed = Number(raw);
+  return parsed >= min && parsed <= max ? parsed : undefined;
+}
+
 /** 腾讯天气的 YYYYMMDDHHmm 为北京时间，转换时不依赖宿主时区。 */
 function observationTime(value: unknown): number | undefined {
   if (typeof value !== 'string') return;
@@ -32,12 +39,35 @@ function observationTime(value: unknown): number | undefined {
   if (Number.isInteger(time) && time > 0 && time <= 0xffffffff) return time;
 }
 
+function windPowerText(value: unknown) {
+  const raw = text(value, 16);
+  if (!raw) return;
+  return /^\d+(?:-\d+)?$/.test(raw) ? `${raw}级` : raw;
+}
+
+/** 取观测当日对应预报的最高／最低温；接口偶有前一日条目，按日期匹配并回退首条。 */
+function forecastRange(data: Record<string, unknown> | undefined, observedDate: string) {
+  const entries = Array.isArray(data?.forecast_24h)
+    ? data.forecast_24h
+        .map((entry) => object(entry))
+        .filter((entry): entry is Record<string, unknown> => Boolean(entry))
+    : [];
+  const entry =
+    (observedDate ? entries.find((item) => text(item.time, 10) === observedDate) : undefined) ??
+    entries[0];
+  if (!entry) return {};
+  const high = boundedInteger(entry.max_degree, -99, 99);
+  const low = boundedInteger(entry.min_degree, -99, 99);
+  if (high === undefined || low === undefined) return {};
+  return { high, low };
+}
+
 /** 只发送用户所选的地区名称。桌面和 Web 共用同一服务端请求。 */
 export async function fetchStatusWeather(location: WeatherLocation) {
   const url = new URL('https://i.news.qq.com/weather/common');
   url.search = new URLSearchParams({
     source: 'pc',
-    weather_type: 'observe|tips|index',
+    weather_type: 'observe|tips|index|air|forecast_24h',
     province: location.province,
     city: location.city,
     county: location.district,
@@ -64,12 +94,27 @@ export async function fetchStatusWeather(location: WeatherLocation) {
     Object.values(tips ?? {})
       .map((value) => text(value, 120))
       .find(Boolean) ?? text(clothes?.detail, 120);
+  const observedAt = observationTime(observe?.update_time);
+  const updateMatch = /^(\d{4})(\d{2})(\d{2})/.exec(text(observe?.update_time, 12));
+  const observedDate = updateMatch ? `${updateMatch[1]}-${updateMatch[2]}-${updateMatch[3]}` : '';
+  const humidity = boundedInteger(observe?.humidity, 0, 100);
+  const windDirection = text(observe?.wind_direction_name, 16);
+  const windPower = windPowerText(observe?.wind_power);
+  const air = object(data?.air);
+  const airQuality = text(air?.aqi_name, 16);
+  const airLevel = boundedInteger(air?.aqi_level, 1, 6);
   return {
     condition,
     conditionCode,
     temperature: Number(degree),
     tip,
-    observedAt: observationTime(observe?.update_time),
+    observedAt,
+    ...(humidity !== undefined ? { humidity } : {}),
+    ...(windDirection ? { windDirection } : {}),
+    ...(windPower ? { windPower } : {}),
+    ...(airQuality ? { airQuality } : {}),
+    ...(airLevel !== undefined ? { airLevel } : {}),
+    ...forecastRange(data, observedDate),
   };
 }
 

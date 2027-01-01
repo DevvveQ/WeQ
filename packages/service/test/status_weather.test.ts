@@ -149,8 +149,16 @@ describe('status weather location', () => {
                 weather: '晴',
                 weather_code: '01',
                 degree: '18',
+                humidity: '46',
+                wind_direction_name: '西北风',
+                wind_power: '3-4',
                 update_time: '202612021010',
               },
+              air: { aqi_name: '良', aqi_level: 2 },
+              forecast_24h: [
+                { time: '2026-12-01', min_degree: '2', max_degree: '10' },
+                { time: '2026-12-02', min_degree: '-3', max_degree: '8' },
+              ],
               tips: { observe: { tip: '昼夜温差较大' } },
             },
           }),
@@ -162,6 +170,8 @@ describe('status weather location', () => {
     expect(requested).toHaveLength(2);
     const weatherUrl = new URL(requested[1]!);
     expect(weatherUrl.origin + weatherUrl.pathname).toBe('https://i.news.qq.com/weather/common');
+    expect(weatherUrl.searchParams.get('weather_type')).toContain('air');
+    expect(weatherUrl.searchParams.get('weather_type')).toContain('forecast_24h');
     expect(weatherUrl.searchParams.get('city')).toBe('北京市');
     expect(weatherUrl.searchParams.get('county')).toBe('东城区');
     expect(weather).toEqual({
@@ -170,6 +180,13 @@ describe('status weather location', () => {
       temperature: 18,
       tip: '昼夜温差较大',
       observedAt: Date.parse('2026-12-02T10:10:00+08:00') / 1000,
+      humidity: 46,
+      windDirection: '西北风',
+      windPower: '3-4级',
+      airQuality: '良',
+      airLevel: 2,
+      high: 8,
+      low: -3,
       place: {
         province: '北京市',
         city: '北京市',

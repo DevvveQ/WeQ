@@ -5,7 +5,7 @@ import { DEFAULT_HOME_SETTINGS } from '@weq/service/home-settings';
 import { TitleBar } from '../src/renderer/src/im-template/template/TitleBar';
 import { WeatherMenu } from '../src/renderer/src/components/WeatherMenu';
 import { ChatHome } from '../src/renderer/src/views/ChatHome';
-import { weatherVisual } from '../src/renderer/src/lib/weather';
+import { weatherTone, weatherVisual } from '../src/renderer/src/lib/weather';
 import { useWeatherStore, WEATHER_STORAGE_KEY } from '../src/renderer/src/state/weather';
 import type { User } from '../src/renderer/src/im-template/template/types';
 
@@ -130,6 +130,13 @@ const WEATHER_RESULT = {
   temperature: 16,
   tip: '出门记得带伞',
   observedAt: 1_800_000_000,
+  humidity: 62,
+  windDirection: '东北风',
+  windPower: '2级',
+  airQuality: '优',
+  airLevel: 1,
+  high: 20,
+  low: 10,
   place: { province: '北京市', city: '北京市', district: '东城区', adcode: '110101' },
 };
 
@@ -164,6 +171,13 @@ describe('天气展示与定位授权', () => {
     expect(weatherVisual('雾')).toMatchObject({ label: '雾' });
     expect(weatherVisual('沙尘暴')).toMatchObject({ label: '沙尘' });
     expect(weatherVisual('浮尘')).toMatchObject({ label: '沙尘' });
+    expect(weatherTone('晴')).toBe('clear');
+    expect(weatherTone('多云转晴')).toBe('cloudy');
+    expect(weatherTone('雷阵雨')).toBe('storm');
+    expect(weatherTone('小雪')).toBe('snow');
+    expect(weatherTone('中雨')).toBe('rain');
+    expect(weatherTone('霾')).toBe('fog');
+    expect(weatherTone('沙尘暴')).toBe('wind');
   });
 
   it('顶栏天气位于搜索框左侧，未授权显示天气且点击卡片前不定位', async () => {
@@ -232,6 +246,12 @@ describe('天气展示与定位授权', () => {
       expect(host.querySelector('.weq-weather-trigger')?.textContent).toBe('小雨');
       expect(document.querySelector('.weq-weather-card')?.textContent).toContain('当前天气');
       expect(document.querySelector('.weq-weather-card')?.textContent).toContain('北京市 东城区');
+      const card = document.querySelector('.weq-weather-card');
+      expect(card?.getAttribute('data-tone')).toBe('rain');
+      expect(card?.textContent).toContain('东北风 2级');
+      expect(card?.textContent).toContain('湿度 62%');
+      expect(card?.textContent).toContain('空气优');
+      expect(card?.textContent).toContain('20/10°C');
     } finally {
       act(() => root.unmount());
       host.remove();

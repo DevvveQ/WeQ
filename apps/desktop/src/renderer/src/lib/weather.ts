@@ -27,6 +27,13 @@ export interface WeatherNow {
   tip: string;
   observedAt?: number;
   place: WeatherPlace;
+  humidity?: number;
+  windDirection?: string;
+  windPower?: string;
+  airQuality?: string;
+  airLevel?: number;
+  high?: number;
+  low?: number;
 }
 
 export interface WeatherSnapshot extends WeatherNow {
@@ -37,6 +44,8 @@ export interface WeatherVisual {
   icon: LucideIcon;
   label: string;
 }
+
+export type WeatherTone = 'clear' | 'cloudy' | 'rain' | 'snow' | 'storm' | 'fog' | 'wind';
 
 function precipitationLabel(value: string, fallback: string) {
   if (/阵/.test(value)) return `阵${fallback}`;
@@ -71,12 +80,39 @@ export function weatherVisual(condition: string): WeatherVisual {
   return { icon: Cloud, label: Array.from(primary).slice(0, 2).join('') };
 }
 
+/** 卡片背景按天气现象分色，营造对应的天空氛围。 */
+export function weatherTone(condition: string): WeatherTone {
+  const value = condition.trim();
+  if (!value) return 'cloudy';
+  const primary = value.split(/转/)[0]?.trim() || value;
+  if (/雷/.test(primary)) return 'storm';
+  if (/雨夹雪|雨雪|雪|冰雹/.test(primary)) return 'snow';
+  if (/雨/.test(primary)) return 'rain';
+  if (/雾|霾/.test(primary)) return 'fog';
+  if (/沙尘|浮尘|扬沙|台风|大风|风/.test(primary)) return 'wind';
+  if (/晴/.test(primary)) return 'clear';
+  return 'cloudy';
+}
+
 export function weatherPlaceLabel(place: WeatherPlace) {
   const city = place.city.trim() || place.province.trim();
   const district = place.district.trim();
   if (!city) return district;
   if (!district || district === city) return city;
   return `${city} ${district}`;
+}
+
+export function weatherWindText(weather: Pick<WeatherNow, 'windDirection' | 'windPower'>) {
+  const direction = weather.windDirection?.trim();
+  const power = weather.windPower?.trim();
+  if (!direction && !power) return '';
+  if (!direction) return `风力 ${power}`;
+  return power ? `${direction} ${power}` : direction;
+}
+
+export function weatherRangeText(weather: Pick<WeatherNow, 'high' | 'low'>) {
+  if (typeof weather.high !== 'number' || typeof weather.low !== 'number') return '';
+  return `${weather.high}/${weather.low}°C`;
 }
 
 export function weatherUpdatedText(snapshot: WeatherSnapshot) {

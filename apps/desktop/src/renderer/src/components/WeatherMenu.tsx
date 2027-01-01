@@ -1,15 +1,27 @@
 import { useCallback, useId, useRef, useState } from 'react';
 import {
   CloudSun,
+  Droplets,
+  Leaf,
+  Lightbulb,
   LoaderCircle,
   LocateFixed,
   MapPin,
   RefreshCw,
   ShieldCheck,
+  Wind,
   X,
+  type LucideIcon,
 } from 'lucide-react';
 import { OverlayLayer } from './OverlayLayer';
-import { weatherPlaceLabel, weatherUpdatedText, weatherVisual } from '../lib/weather';
+import {
+  weatherPlaceLabel,
+  weatherRangeText,
+  weatherTone,
+  weatherUpdatedText,
+  weatherVisual,
+  weatherWindText,
+} from '../lib/weather';
 import { useWeatherStore } from '../state/weather';
 import '../styles/weather-menu.css';
 
@@ -29,6 +41,17 @@ export function WeatherMenu() {
   const label = current ? visual.label : '天气';
   const place = current ? weatherPlaceLabel(current.place) : '';
   const updated = current ? weatherUpdatedText(current) : '';
+  const tone = weatherTone(current?.condition ?? '');
+  const range = current ? weatherRangeText(current) : '';
+  const details: Array<{ key: string; icon: LucideIcon; text: string }> = [];
+  if (current) {
+    const wind = weatherWindText(current);
+    if (wind) details.push({ key: 'wind', icon: Wind, text: wind });
+    if (typeof current.humidity === 'number')
+      details.push({ key: 'humidity', icon: Droplets, text: `湿度 ${current.humidity}%` });
+    if (current.airQuality)
+      details.push({ key: 'air', icon: Leaf, text: `空气${current.airQuality}` });
+  }
   const close = useCallback(() => {
     setOpen(false);
     clearError();
@@ -64,64 +87,93 @@ export function WeatherMenu() {
         >
           <section
             className="weq-weather-card"
+            data-tone={tone}
             role="dialog"
             aria-modal="false"
             aria-labelledby={titleId}
             tabIndex={-1}
           >
+            {current ? (
+              <span className="weq-weather-art" aria-hidden>
+                <Icon size={152} strokeWidth={1.1} />
+              </span>
+            ) : null}
             <header className="weq-weather-card-head">
               <h2 id={titleId}>
-                <span className="weq-weather-card-head-icon" aria-hidden>
-                  <Icon size={15} strokeWidth={2} />
-                </span>
-                {current ? '当前天气' : '天气'}
+                {current ? (
+                  <>
+                    <MapPin size={14} strokeWidth={2.1} aria-hidden />
+                    <span className="weq-weather-place-name">{place || '当前位置'}</span>
+                    <span className="sr-only">当前天气</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="weq-weather-head-icon" aria-hidden>
+                      <Icon size={15} strokeWidth={2} />
+                    </span>
+                    <span>天气</span>
+                  </>
+                )}
               </h2>
-              <button
-                type="button"
-                className="weq-weather-close"
-                title="关闭天气卡片"
-                aria-label="关闭天气卡片"
-                onClick={close}
-              >
-                <X size={15} aria-hidden />
-              </button>
+              <div className="weq-weather-head-right">
+                {current && updated ? (
+                  <span className="weq-weather-updated">更新于 {updated}</span>
+                ) : null}
+                <button
+                  type="button"
+                  className="weq-weather-close"
+                  title="关闭天气卡片"
+                  aria-label="关闭天气卡片"
+                  onClick={close}
+                >
+                  <X size={15} aria-hidden />
+                </button>
+              </div>
             </header>
 
             {current ? (
               <>
-                <div className="weq-weather-now">
-                  <span className="weq-weather-now-icon" aria-hidden>
-                    <Icon size={34} strokeWidth={1.7} />
-                  </span>
-                  <div className="weq-weather-now-main">
+                <div className="weq-weather-hero">
+                  <div className="weq-weather-hero-main">
                     <div className="weq-weather-now-temperature">
                       <strong>{current.temperature}</strong>
                       <span>°C</span>
                     </div>
-                    <div className="weq-weather-now-condition">{current.condition}</div>
+                    <div className="weq-weather-condition-pill">
+                      <Icon size={15} strokeWidth={2} aria-hidden />
+                      <span>{current.condition}</span>
+                      {range ? <span className="weq-weather-range">· {range}</span> : null}
+                    </div>
                   </div>
+                  {details.length ? (
+                    <ul className="weq-weather-details">
+                      {details.map((item) => {
+                        const DetailIcon = item.icon;
+                        return (
+                          <li key={item.key} className="weq-weather-detail">
+                            <DetailIcon size={14} strokeWidth={2} aria-hidden />
+                            <span>{item.text}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : null}
                 </div>
-                <div className="weq-weather-place">
-                  <MapPin size={13} strokeWidth={2} aria-hidden />
-                  <span>{place || '当前位置'}</span>
-                </div>
-                {current.tip ? <p className="weq-weather-tip">{current.tip}</p> : null}
-                <div className="weq-weather-meta">
-                  <span>
-                    <ShieldCheck size={12} strokeWidth={2} aria-hidden />
-                    已授权读取位置
-                  </span>
-                  {updated ? <span>更新于 {updated}</span> : null}
-                </div>
+                {current.tip ? (
+                  <p className="weq-weather-tip">
+                    <Lightbulb size={13} strokeWidth={2} aria-hidden />
+                    <span>{current.tip}</span>
+                  </p>
+                ) : null}
                 {error ? (
                   <p className="weq-weather-error" role="alert">
                     {error}
                   </p>
                 ) : null}
-                <div className="weq-weather-actions">
+                <footer className="weq-weather-foot">
                   <button
                     type="button"
-                    className="weq-set-btn weq-set-btn-soft weq-weather-refresh"
+                    className="weq-weather-refresh"
                     disabled={loading}
                     aria-busy={loading}
                     onClick={() => void refresh()}
@@ -133,15 +185,18 @@ export function WeatherMenu() {
                     )}
                     {loading ? '正在更新…' : '更新天气'}
                   </button>
-                </div>
-                <p className="weq-weather-footnote">位置仅用于查询天气，可在设置中取消授权。</p>
+                  <p className="weq-weather-footnote">
+                    <ShieldCheck size={12} strokeWidth={2} aria-hidden />
+                    <span>已授权读取位置 · 仅用于查询天气，可在设置中取消授权</span>
+                  </p>
+                </footer>
               </>
             ) : (
               <>
                 <div className="weq-weather-auth">
                   <div className="weq-weather-auth-art" aria-hidden>
                     <span className="weq-weather-auth-art-main">
-                      <CloudSun size={30} strokeWidth={1.7} />
+                      <CloudSun size={32} strokeWidth={1.6} />
                     </span>
                     <span className="weq-weather-auth-art-badge">
                       <LocateFixed size={13} strokeWidth={2.2} />
@@ -161,7 +216,7 @@ export function WeatherMenu() {
                 <div className="weq-weather-actions">
                   <button
                     type="button"
-                    className="weq-set-btn weq-set-btn-primary weq-weather-authorize"
+                    className="weq-weather-authorize"
                     disabled={loading}
                     aria-busy={loading}
                     onClick={() => void refresh()}
