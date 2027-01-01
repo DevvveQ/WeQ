@@ -50,6 +50,8 @@ import { HoverTooltip } from '../HoverTooltip';
 import { TOOL_WINDOW_DISPOSE } from '../../../../shared/tool_window_close';
 import { useToolWindowCloseRequest } from '../../hooks/useCompositionWindow';
 import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
+import { PageShell } from '../PageShell';
 import { WorkspacePage } from '../WorkspacePages';
 import {
   backupComposition,
@@ -86,6 +88,7 @@ import {
   compositionRecords,
   insertCompositionEntry,
   compositionInsertionError,
+  prepareCompositionMaterialDraft,
   readCompositionEntries,
   sameDraftContent,
   type CompositionBinding,
@@ -93,7 +96,95 @@ import {
 } from './workspaceModel';
 import '../../styles/composition-workspace.css';
 
-type ArchiveKind = 'material' | 'history';
+export { prepareCompositionMaterialDraft } from './workspaceModel';
+export type { CompositionBinding, CompositionRequest } from './workspaceModel';
+
+export type CompositionPresentation = 'popup' | 'page' | 'fallback';
+export type CompositionArchiveTab = 'material' | 'history';
+type ArchiveKind = CompositionArchiveTab;
+
+export interface CompositionSilentMaterialResult {
+  requestId?: string;
+  draft: MfDraft;
+  saved: MfDraft;
+  nodeCount: number;
+}
+
+export interface CompositionSilentMaterialError {
+  requestId: string;
+  error: string;
+}
+
+export interface CompositionWorkspaceProps {
+  /**
+   * 展示形态：
+   * - `'page'`：主壳独立主页面（桌面端与 Web/Remote 统一融入内容区，无弹窗遮罩与强制关闭按钮）
+   * - `'popup'`：Electron 独立子窗口（保留标题栏控制与关闭保护）
+   * - `'fallback'`：兼容旧版浮动回退面板
+   * 省略时按 `popup ? 'popup' : fallback ? 'fallback' : null` 兼容旧调用方。
+   */
+  presentation?: CompositionPresentation;
+  /** 当作为独立页保活挂载但当前未处于该页时传 `false`，此时不渲染界面但仍可静默消费入箱请求。 */
+  active?: boolean;
+  popup?: Window | null;
+  fallback?: boolean;
+  initialTab?: CompositionArchiveTab;
+  materialTabRequest?: number;
+  onClose: () => void;
+  onPopOut?: () => void;
+  self: MfPerson;
+  targets: MfTarget[];
+  sendAvailable: boolean;
+  arkContext?: ArkSegEditorContext;
+  incoming?: readonly CompositionRequest[];
+  onRequestsHandled?: (ids: string[]) => void;
+  /** 聊天内静默加入素材箱完成后的回调，便于外层弹出带「查看」直达合成页的轻提示 Toast。 */
+  onMaterialIngested?: (result: CompositionSilentMaterialResult) => void;
+  /** 聊天内静默加入素材箱失败后的回调。 */
+  onMaterialIngestError?: (failure: CompositionSilentMaterialError) => void;
+  onForward: SendMergeForward;
+  onSend: (
+    message: Message,
+    target: MfTarget,
+    signal: AbortSignal,
+    binding: CompositionBinding,
+  ) => Promise<void>;
+  onOpenTarget?: (target: MfTarget) => void;
+}
+
+const CompositionFeatureIcon = FEATURE_ICONS.composition;
+const noopOpenTarget = (_target: MfTarget) => {};
+
+/**
+ * 聊天内静默加入素材箱的独立辅助函数：
+ * 即使合成页当前未挂载，外层也可直接调用本函数把消息稳妥写入素材库，
+ * 不覆盖或清理任何已有的合成工作区草稿与本机恢复备份。
+ */
+export async function ingestCompositionMaterial(options: {
+  binding: CompositionBinding;
+  draft: MfDraft;
+  requestId?: string;
+  appendMaterial?: (
+    input: CompositionBinding & { kind: 'material'; draft: MfDraft },
+  ) => Promise<unknown>;
+}): Promise<CompositionSilentMaterialResult> {
+  const prepared = prepareCompositionMaterialDraft(options.draft);
+  const append =
+    options.appendMaterial ?? ((input) => client.mergeForward.archiveAppend.mutate(input));
+  const rawSaved = await append({
+    ...options.binding,
+    kind: 'material',
+    draft: prepared,
+  });
+  const saved = coerceDraft(rawSaved as Parameters<typeof coerceDraft>[0]);
+  return {
+    ...(options.requestId !== undefined ? { requestId: options.requestId } : {}),
+    draft: prepared,
+    saved,
+    nodeCount: prepared.nodes.length,
+  };
+}
+
 interface SendRequest {
   draft: MfDraft;
   mode: 'merged' | 'sequential';
@@ -101,7 +192,7 @@ interface SendRequest {
   unexpandedCardCount?: number;
 }
 
-export function CompositionWorkspace(props: Parameters<typeof CompositionWorkspaceBody>[0]) {
+export function CompositionWorkspace(props: CompositionWorkspaceProps) {
   return (
     <NotificationSourceProvider
       source={notificationSource({ kind: 'app', target: { kind: 'composition' } })}
@@ -112,8 +203,11 @@ export function CompositionWorkspace(props: Parameters<typeof CompositionWorkspa
 }
 
 function CompositionWorkspaceBody({
-  popup,
-  fallback,
+  presentation,
+  active = true,
+  popup = null,
+  fallback = false,
+  initialTab = 'history',
   materialTabRequest = 0,
   onClose,
   onPopOut,
@@ -123,43 +217,34 @@ function CompositionWorkspaceBody({
   arkContext,
   incoming,
   onRequestsHandled,
+  onMaterialIngested,
+  onMaterialIngestError,
   onForward,
   onSend,
   onOpenTarget,
-}: {
-  popup: Window | null;
-  fallback: boolean;
-  materialTabRequest?: number;
-  onClose: () => void;
-  onPopOut: () => void;
-  self: MfPerson;
-  targets: MfTarget[];
-  sendAvailable: boolean;
-  arkContext?: ArkSegEditorContext;
-  incoming?: readonly CompositionRequest[];
-  onRequestsHandled?: (ids: string[]) => void;
-  onForward: SendMergeForward;
-  onSend: (
-    message: Message,
-    target: MfTarget,
-    signal: AbortSignal,
-    binding: CompositionBinding,
-  ) => Promise<void>;
-  onOpenTarget: (target: MfTarget) => void;
-}) {
+}: CompositionWorkspaceProps) {
   const mobile = useMobileWebLayout();
   const exportSave = useExportSavePolicy();
   const exportingComposition = useRef(false);
   const locked = useAppLock((state) => state.locked);
-  const visible = Boolean(popup || fallback) && !locked;
+  const mode: CompositionPresentation | null =
+    presentation ?? (popup ? 'popup' : fallback ? 'fallback' : null);
+  const popupWindow = mode === 'popup' ? (popup ?? null) : null;
+  const isPage = mode === 'page';
+  const isFallback = mode === 'fallback';
+  const isPopup = mode === 'popup' && Boolean(popupWindow);
+  const visible = active && (isPopup || isPage || isFallback) && !locked;
   useEffect(() => {
-    if (locked && (popup || fallback)) onClose();
-  }, [locked, popup, fallback, onClose]);
-  const ownerDocument = popup?.document ?? document;
+    if (locked && (isPopup || isFallback)) onClose();
+  }, [locked, isPopup, isFallback, onClose]);
+  const ownerDocument = popupWindow?.document ?? document;
   const NodeClass = ownerDocument.defaultView?.Node ?? Node;
   const ElementClass = ownerDocument.defaultView?.Element ?? Element;
+  const hasIncoming = Boolean(incoming?.length);
+  const [dirty, setDirty] = useState(false);
+  const configEnabled = (visible || hasIncoming || dirty) && !locked;
   const config = trpc.account.getAccountConfig.useQuery(undefined, {
-    enabled: visible,
+    enabled: configEnabled,
     refetchOnMount: 'always',
     refetchOnWindowFocus: false,
   });
@@ -168,17 +253,17 @@ function CompositionWorkspaceBody({
   const [binding, setBinding] = useState<CompositionBinding | null>(null);
   useEffect(() => {
     if (
-      visible &&
+      configEnabled &&
       !binding &&
       !config.isFetching &&
       config.data?.uin === self.uin &&
       config.data.configId
     )
       setBinding({ expectedAccountUin: self.uin, expectedAccountConfigId: config.data.configId });
-  }, [visible, binding, config.data, config.isFetching, self.uin]);
+  }, [configEnabled, binding, config.data, config.isFetching, self.uin]);
   const bound = binding ?? { expectedAccountUin: self.uin, expectedAccountConfigId: '' };
   const [tab, setTab] = useState<{ kind: ArchiveKind; request: number }>({
-    kind: 'history',
+    kind: initialTab,
     request: 0,
   });
   const kind = tab.request === materialTabRequest ? tab.kind : 'material';
@@ -247,7 +332,7 @@ function CompositionWorkspaceBody({
   const [maximized, setMaximized] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   useEffect(() => {
-    if (!IS_ELECTRON || !window.electron) return;
+    if (!IS_ELECTRON || !window.electron || !isPopup) return;
     return window.electron.ipcRenderer.on('composition:state', (_event, value: unknown) => {
       if (!value || typeof value !== 'object') return;
       if ('maximized' in value && typeof value.maximized === 'boolean')
@@ -255,8 +340,7 @@ function CompositionWorkspaceBody({
       if ('fullscreen' in value && typeof value.fullscreen === 'boolean')
         setFullscreen(value.fullscreen);
     });
-  }, []);
-  const [dirty, setDirty] = useState(false);
+  }, [isPopup]);
   const [persisted, setPersisted] = useState(false);
   const [editorVersion, setEditorVersion] = useState(0);
   const [dragged, setDragged] = useState<{ id: string; kind: ArchiveKind } | null>(null);
@@ -266,6 +350,23 @@ function CompositionWorkspaceBody({
   const accepted = useRef(new Set<string>());
   const seenRequests = useRef(new Set<string>());
   const serial = useRef(Promise.resolve());
+  const materialSerial = useRef(Promise.resolve());
+  const materialDirtyRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const onRequestsHandledRef = useRef(onRequestsHandled);
+  onRequestsHandledRef.current = onRequestsHandled;
+  const onMaterialIngestedRef = useRef(onMaterialIngested);
+  onMaterialIngestedRef.current = onMaterialIngested;
+  const onMaterialIngestErrorRef = useRef(onMaterialIngestError);
+  onMaterialIngestErrorRef.current = onMaterialIngestError;
+  const entriesRefetchRef = useRef(entries.refetch);
+  entriesRefetchRef.current = entries.refetch;
   const version = useRef(0);
   const dirtyRef = useRef(false);
   useEffect(() => {
@@ -341,19 +442,63 @@ function CompositionWorkspaceBody({
     setError('');
   };
   useEffect(() => {
+    if (!visible || !binding || !materialDirtyRef.current) return;
+    materialDirtyRef.current = false;
+    void entriesRefetchRef.current();
+  }, [visible, binding, kind]);
+  useEffect(() => {
+    if (locked) return;
     const handled: string[] = [];
     for (const request of incoming ?? []) {
       if (seenRequests.current.has(request.id)) continue;
-      seenRequests.current.add(request.id);
-      handled.push(request.id);
       if (request.pending) {
+        seenRequests.current.add(request.id);
+        handled.push(request.id);
         setStatus('正在读取所选消息…');
         continue;
       }
       if (request.error) {
+        seenRequests.current.add(request.id);
+        handled.push(request.id);
         setError(request.error);
+        onMaterialIngestErrorRef.current?.({ requestId: request.id, error: request.error });
         continue;
       }
+      const toMaterial =
+        request.destination === 'material' || (!visible && request.destination !== 'draft');
+      if (toMaterial) {
+        // 静默加入素材箱必须等待有效账号绑定，避免未绑定前丢失或写入错误数据源。
+        if (!binding) continue;
+        seenRequests.current.add(request.id);
+        const targetBinding = binding;
+        materialSerial.current = materialSerial.current
+          .catch(() => {})
+          .then(async () => {
+            try {
+              const result = await ingestCompositionMaterial({
+                binding: targetBinding,
+                draft: request.draft,
+                requestId: request.id,
+              });
+              onRequestsHandledRef.current?.([request.id]);
+              onMaterialIngestedRef.current?.(result);
+              if (mountedRef.current) {
+                setError('');
+                setStatus(`已静默加入素材箱（${result.nodeCount} 条消息）`);
+                if (visibleRef.current) void entriesRefetchRef.current();
+                else materialDirtyRef.current = true;
+              }
+            } catch (cause) {
+              const message = cause instanceof Error ? cause.message : String(cause);
+              onRequestsHandledRef.current?.([request.id]);
+              onMaterialIngestErrorRef.current?.({ requestId: request.id, error: message });
+              if (mountedRef.current) setError(`未加入素材箱：${message}`);
+            }
+          });
+        continue;
+      }
+      seenRequests.current.add(request.id);
+      handled.push(request.id);
       try {
         const prepared = appendCompositionNodes(createEmptyDraft(), request.draft.nodes).nodes;
         setError('');
@@ -370,8 +515,8 @@ function CompositionWorkspaceBody({
         setError(`未添加损坏内容：${cause instanceof Error ? cause.message : String(cause)}`);
       }
     }
-    if (handled.length) onRequestsHandled?.(handled);
-  }, [incoming, onRequestsHandled]);
+    if (handled.length) onRequestsHandledRef.current?.(handled);
+  }, [incoming, visible, binding, locked]);
 
   const persist = async (snapshot: MfDraft, identity: CompositionBinding) => {
     const revision = version.current;
@@ -432,23 +577,23 @@ function CompositionWorkspaceBody({
     return () => window.clearTimeout(timer);
   }, [working, dirty, binding, pushToast]);
   useEffect(() => {
-    if (!popup) return;
+    if (!popupWindow) return;
     disposing.current = false;
     const guard = (event: BeforeUnloadEvent) => {
       if (disposing.current || !dirtyRef.current) return;
       event.preventDefault();
       event.returnValue = '';
     };
-    popup.addEventListener('beforeunload', guard);
+    popupWindow.addEventListener('beforeunload', guard);
     const dispose = () => {
       disposing.current = true;
     };
-    popup.addEventListener(TOOL_WINDOW_DISPOSE, dispose);
+    popupWindow.addEventListener(TOOL_WINDOW_DISPOSE, dispose);
     return () => {
-      popup.removeEventListener('beforeunload', guard);
-      popup.removeEventListener(TOOL_WINDOW_DISPOSE, dispose);
+      popupWindow.removeEventListener('beforeunload', guard);
+      popupWindow.removeEventListener(TOOL_WINDOW_DISPOSE, dispose);
     };
-  }, [popup]);
+  }, [popupWindow]);
 
   const perform = async (action: () => Promise<void>) => {
     if (busy) return false;
@@ -476,7 +621,7 @@ function CompositionWorkspaceBody({
           `当前仍有 ${count} 条嵌套聊天记录未展开，直接${actionLabel}会保留其中的真实昵称和账号。建议先返回点「展开嵌套记录」。`,
           { okLabel: '仍然继续', cancelLabel: '返回处理', ownerDocument },
         );
-      return ok && visibleRef.current && !popup?.closed;
+      return ok && visibleRef.current && !popupWindow?.closed;
     } finally {
       confirmingUnexpandedRef.current = false;
     }
@@ -586,7 +731,7 @@ function CompositionWorkspaceBody({
       send: onForward,
       isCurrent: () =>
         visibleRef.current &&
-        !popup?.closed &&
+        !popupWindow?.closed &&
         latestConfig.current?.uin === binding.expectedAccountUin &&
         latestConfig.current.configId === binding.expectedAccountConfigId,
     });
@@ -595,8 +740,8 @@ function CompositionWorkspaceBody({
     if (result.sent.length === picked.length) {
       setSend(null);
       setStatus('已发送');
-      if (picked.length > 1 && visibleRef.current && popup?.document.hasFocus() !== false)
-        void acknowledgeForwardTask(result.taskId, popup?.document).catch(() => undefined);
+      if (picked.length > 1 && visibleRef.current && popupWindow?.document.hasFocus() !== false)
+        void acknowledgeForwardTask(result.taskId, popupWindow?.document).catch(() => undefined);
     } else {
       setStatus('请在任务列表查看转发结果');
     }
@@ -649,13 +794,633 @@ function CompositionWorkspaceBody({
       progressRef.current = null;
       setProgress(null);
     });
-  useToolWindowCloseRequest(popup, prepareClose);
+  useToolWindowCloseRequest(popupWindow, prepareClose);
   const close = () => {
     void prepareClose().then((allowed) => {
       if (allowed) onClose();
     });
   };
+  const popOut = () => {
+    if (dirtyRef.current && binding) {
+      void persistRef.current(structuredClone(latestWorking.current), binding).catch((cause) => {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        setError(`记录未保存：${message}`);
+        pushToast({ tone: 'error', title: '合成记录未保存', detail: message });
+      });
+    }
+    onPopOut?.();
+  };
   if (!visible) return null;
+  const showPagePopOut = isPage && IS_ELECTRON && Boolean(onPopOut);
+  const showFallbackPopOut = isFallback && !mobile && Boolean(onPopOut);
+  const workspaceMain = (
+    <>
+      {!binding || config.isError ? (
+        <div className="weq-composition-error" role={config.isError ? 'alert' : 'status'}>
+          {config.isError ? config.error.message : '正在读取当前账号…'}
+        </div>
+      ) : (
+        <div className="weq-composition-columns">
+          <aside className="weq-composition-library">
+            <div className="weq-composition-tabs" role="tablist" aria-label="合成资料">
+              {(['history', 'material'] as const).map((value) => (
+                <CompositionButton
+                  key={value}
+                  type="button"
+                  role="tab"
+                  aria-selected={kind === value}
+                  onClick={() => setTab({ kind: value, request: materialTabRequest })}
+                >
+                  {value === 'material' ? '素材库' : '合成记录'}
+                </CompositionButton>
+              ))}
+              <span className="weq-composition-spacer" />
+              <CompositionButton
+                type="button"
+                title="新建合成记录"
+                aria-label="新建合成记录"
+                disabled={busy}
+                disabledReason="正在处理当前操作，请稍后"
+                onClick={() => void perform(() => replace(createEmptyDraft()))}
+              >
+                <FilePlus2 size={17} />
+              </CompositionButton>
+            </div>
+            <div
+              ref={entriesPanel}
+              className="weq-composition-entries"
+              role="tabpanel"
+              aria-label={kind === 'material' ? '素材库' : '合成记录'}
+            >
+              {rejected.map((record) => (
+                <p role="alert" key={record.id}>
+                  {record.title}：内容不可用，原记录已保留。{record.error}
+                </p>
+              ))}
+              {entries.isError || (kind === 'history' && (saved.isError || history.isError)) ? (
+                <p role="alert">
+                  {entries.error?.message || saved.error?.message || history.error?.message}
+                  <CompositionButton
+                    type="button"
+                    onClick={() => {
+                      void entries.refetch();
+                      void saved.refetch();
+                      void history.refetch();
+                    }}
+                  >
+                    重试
+                  </CompositionButton>
+                </p>
+              ) : entries.isLoading ||
+                (kind === 'history' && (saved.isLoading || history.isLoading)) ? (
+                <p role="status">
+                  <LoadingIndicator />
+                </p>
+              ) : !library.length ? (
+                <EmptyState
+                  compact
+                  icon={<Layers />}
+                  title={
+                    kind === 'material'
+                      ? rejected.length
+                        ? '暂无可用素材'
+                        : '暂无素材'
+                      : rejected.length
+                        ? '暂无可用合成记录'
+                        : '暂无合成记录'
+                  }
+                />
+              ) : (
+                library.map((entry) => {
+                  return (
+                    <article
+                      key={entry.id}
+                      className={`weq-composition-entry${kind === 'history' && entry.id === draft.id ? ' is-selected' : ''}`}
+                      draggable={!busy}
+                      onDragStart={(event) => {
+                        event.dataTransfer.setData(
+                          COMPOSITION_DRAG_TYPE,
+                          JSON.stringify({ id: entry.id, kind }),
+                        );
+                        event.dataTransfer.effectAllowed = 'copy';
+                        setDragged({ id: entry.id, kind });
+                      }}
+                      onDragEnd={() => {
+                        setDragged(null);
+                        setDropAt(null);
+                      }}
+                    >
+                      <CompositionButton
+                        type="button"
+                        className="weq-composition-entry-open"
+                        aria-label={entry.title || draftTitle(entry.nodes)}
+                        aria-current={
+                          kind === 'history' && entry.id === draft.id ? 'true' : undefined
+                        }
+                        disabled={busy}
+                        disabledReason="正在处理当前操作，请稍后"
+                        onClick={() => {
+                          if (kind === 'history' && entry.id !== draft.id)
+                            void perform(() => replace(entry));
+                          else if (kind === 'material')
+                            void perform(async () => insert(entry, kind));
+                        }}
+                      >
+                        <span className="weq-composition-entry-title">
+                          {entry.title || draftTitle(entry.nodes)}
+                        </span>
+                        <span className="weq-composition-entry-meta">
+                          {
+                            <span className="weq-number weq-number-inherit">
+                              {entry.nodes.length}
+                            </span>
+                          }{' '}
+                          条，
+                          {
+                            <span className="weq-number weq-number-inherit">
+                              {eventTimeFormatter.format(new Date(entry.updatedAt * 1000))}
+                            </span>
+                          }
+                        </span>
+                        <span className="weq-composition-entry-preview" data-privacy-sensitive>
+                          {compositionText(entry)}
+                        </span>
+                      </CompositionButton>
+                      <div className="weq-composition-entry-actions">
+                        <CompositionButton
+                          type="button"
+                          title={kind === 'history' ? '嵌套插入当前合成' : '添加到当前合成'}
+                          aria-label={kind === 'history' ? '嵌套插入当前合成' : '添加到当前合成'}
+                          disabled={busy || entry.id === draft.id}
+                          disabledReason={
+                            busy ? '正在处理当前操作，请稍后' : '不能把当前合成插入自身'
+                          }
+                          onClick={() => void perform(async () => insert(entry, kind))}
+                        >
+                          <FolderPlus size={16} />
+                        </CompositionButton>
+                        {kind === 'history' ? (
+                          <CompositionButton
+                            type="button"
+                            title="展开插入当前合成"
+                            aria-label="展开插入当前合成"
+                            disabled={busy || entry.id === draft.id}
+                            disabledReason={
+                              busy ? '正在处理当前操作，请稍后' : '不能把当前合成插入自身'
+                            }
+                            onClick={() =>
+                              void perform(async () =>
+                                insert(entry, kind, working.nodes.length, true),
+                              )
+                            }
+                          >
+                            <ListPlus size={16} />
+                          </CompositionButton>
+                        ) : null}
+                        <CompositionButton
+                          type="button"
+                          title="创建副本"
+                          aria-label="创建副本"
+                          disabled={busy}
+                          disabledReason="正在处理当前操作，请稍后"
+                          onClick={() => void perform(() => replace(entry, true))}
+                        >
+                          <FilePlus2 size={16} />
+                        </CompositionButton>
+                        <CompositionButton
+                          type="button"
+                          title="复制文本"
+                          aria-label="复制文本"
+                          onClick={() => void perform(() => copy(entry))}
+                        >
+                          <Copy size={16} />
+                        </CompositionButton>
+                        <CompositionButton
+                          type="button"
+                          title="导出记录与媒体资源包"
+                          aria-label="导出资源包"
+                          onClick={() => void download(entry)}
+                        >
+                          <Download size={16} />
+                        </CompositionButton>
+                        <CompositionButton
+                          type="button"
+                          title="逐条发送"
+                          aria-label="逐条发送"
+                          disabled={!sendAvailable || busy}
+                          disabledReason={
+                            busy ? '正在发送，请稍后' : '在线能力受限，无法逐条发送消息'
+                          }
+                          onClick={() => void perform(() => requestSend(entry, 'sequential'))}
+                        >
+                          <Forward size={16} />
+                        </CompositionButton>
+                        <CompositionButton
+                          type="button"
+                          title="合并转发"
+                          aria-label="合并转发"
+                          disabled={!sendAvailable || busy}
+                          disabledReason={
+                            busy ? '正在发送，请稍后' : '在线能力受限，无法合并转发消息'
+                          }
+                          onClick={() => void perform(() => requestSend(entry, 'merged'))}
+                        >
+                          <Share2 size={16} />
+                        </CompositionButton>
+                        <CompositionButton
+                          data-danger="outline"
+                          type="button"
+                          title={kind === 'history' ? '删除合成记录' : '删除素材'}
+                          aria-label={kind === 'history' ? '删除合成记录' : '删除素材'}
+                          disabled={busy}
+                          disabledReason="正在处理当前操作，请稍后"
+                          onClick={() =>
+                            void perform(async () => {
+                              if (
+                                !(await useDialog
+                                  .getState()
+                                  .confirm(
+                                    kind === 'history' ? '删除合成记录' : '删除素材',
+                                    `将删除「${entry.title || draftTitle(entry.nodes)}」，此操作无法撤销。`,
+                                    { okLabel: '删除', danger: 'solid', ownerDocument },
+                                  ))
+                              )
+                                return;
+                              if (kind === 'history') {
+                                if (dirtyRef.current)
+                                  await persist(structuredClone(working), binding);
+                                if (dirtyRef.current) throw new Error('内容仍在更新，请稍后再删除');
+                                await serial.current.catch(() => {});
+                                const removed = await resolveDraftSave(
+                                  `composition:${entry.id}`,
+                                  null,
+                                  sharedVersions.current.get(entry.id) ?? null,
+                                  (expectedVersion) =>
+                                    client.mergeForward.workspaceRemove.mutate({
+                                      ...binding,
+                                      id: entry.id,
+                                      expectedVersion,
+                                    }),
+                                );
+                                sharedVersions.current.set(entry.id, removed.current.version);
+                                if (!removed.local) {
+                                  await saved.refetch();
+                                  return;
+                                }
+                                acknowledgeCompositionBackup(binding, entry);
+                                setRecoveries(readCompositionBackups(binding).drafts);
+                                if (entry.id === draft.id) {
+                                  progressRef.current = null;
+                                  setProgress(null);
+                                  setDraft(createEmptyDraft());
+                                  setPersisted(false);
+                                }
+                                await saved.refetch();
+                                await history.refetch();
+                              } else
+                                await client.mergeForward.archiveRemove.mutate({
+                                  ...binding,
+                                  kind,
+                                  id: entry.id,
+                                });
+                              await entries.refetch();
+                            })
+                          }
+                        >
+                          <Trash2 size={16} />
+                        </CompositionButton>
+                      </div>
+                    </article>
+                  );
+                })
+              )}
+            </div>
+          </aside>
+          <main
+            className={`weq-composition-editor${dragged ? (canDrop ? ' is-drop-target' : ' is-drop-forbidden') : ''}`}
+            onDragOver={(event) => {
+              event.preventDefault();
+              if (!event.dataTransfer) return;
+              if (event.dataTransfer.types.includes(COMPOSITION_DRAG_TYPE)) {
+                event.preventDefault();
+                event.dataTransfer.dropEffect = canDrop ? 'copy' : 'none';
+                if (!canDrop) {
+                  setDropAt(null);
+                  return;
+                }
+                const slot = (
+                  event.target instanceof ElementClass ? event.target : null
+                )?.closest<HTMLElement>('[data-composition-index]');
+                const rect = slot?.getBoundingClientRect();
+                setDropAt(
+                  slot && rect
+                    ? Number(slot.dataset.compositionIndex) +
+                        (event.clientY > rect.top + rect.height / 2 ? 1 : 0)
+                    : working.nodes.length,
+                );
+              }
+            }}
+            onDragLeave={(event) => {
+              if (
+                !(event.relatedTarget instanceof NodeClass) ||
+                !event.currentTarget.contains(event.relatedTarget)
+              )
+                setDropAt(null);
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              try {
+                const text = event.dataTransfer?.getData(COMPOSITION_DRAG_TYPE);
+                if (!text) throw new Error('拖入内容不属于当前素材列表，未改变合成内容');
+                const data: unknown = JSON.parse(text);
+                if (
+                  !data ||
+                  typeof data !== 'object' ||
+                  !('id' in data) ||
+                  !('kind' in data) ||
+                  data.kind !== kind
+                )
+                  throw new Error('素材来源已变化');
+                if (busy || anonActive) throw new Error('当前操作尚未完成');
+                const entry = library.find((item) => item.id === data.id);
+                if (!entry)
+                  throw new Error(
+                    rejected.some((record) => record.id === data.id)
+                      ? '素材内容损坏，未插入，原记录已保留'
+                      : '素材已不存在',
+                  );
+                insert(entry, kind, dropAt ?? working.nodes.length);
+              } catch (cause) {
+                setError(cause instanceof Error ? cause.message : String(cause));
+              } finally {
+                setDropAt(null);
+                setDragged(null);
+              }
+            }}
+          >
+            <input
+              className="weq-composition-title"
+              aria-label="聊天记录标题"
+              placeholder={draftTitle(anonymized ? anonymized.draft.nodes : draft.nodes)}
+              value={anonymized ? anonymized.draft.title : draft.title}
+              disabled={busy || anonActive}
+              title={
+                busy
+                  ? '正在处理当前操作，请稍后'
+                  : anonActive
+                    ? '脱敏预览中，还原后可修改标题'
+                    : '修改聊天记录标题'
+              }
+              onChange={(event) => change({ ...draft, title: event.target.value })}
+            />
+            {anonymized ? (
+              <ForwardAnonymizeBar
+                options={anonOptions}
+                warnings={anonymized.warnings}
+                textNameMatchCount={anonymized.textNameMatchCount}
+                onChangeOptions={setAnonOptions}
+                onRestore={exitAnonymize}
+                expandingCards={expandingCards}
+                expandDisabled={busy}
+                expandFeedback={expandFeedback}
+                onExpandExternalCards={() => {
+                  if (expandingCards || busy) return;
+                  const token = ++expandTokenRef.current;
+                  const sourceSnapshot = working;
+                  const baseSnapshot = anonBaseDraft;
+                  setExpandingCards(true);
+                  setExpandFeedback(null);
+                  void expandExternalCardsInDraft(baseSnapshot, {
+                    loadRecords: async ({ resId, sourceMsgId }) =>
+                      (await client.account.getForwardMessages.query({
+                        msgId: sourceMsgId || 'forward-card',
+                        resId,
+                      })) as ForwardRecordWire[],
+                    hydrateMedia: (elements, sendTimeMs) =>
+                      hydrateForwardCardMedia(
+                        (input) => client.account.mediaResource.findLocalFile.query(input),
+                        elements,
+                        sendTimeMs,
+                      ),
+                  })
+                    .then((result) => {
+                      if (
+                        expandTokenRef.current !== token ||
+                        !visibleRef.current ||
+                        latestWorking.current !== sourceSnapshot
+                      )
+                        return;
+                      if (result.expandedCount > 0) {
+                        setExpandedAnon({ source: sourceSnapshot, draft: result.draft });
+                      }
+                      if (result.remainingCount === 0 && result.failures.length === 0) {
+                        setExpandFeedback(null);
+                        pushToast({
+                          tone: 'success',
+                          durationKind: 'success',
+                          title: `已展开 ${result.expandedCount} 条嵌套聊天记录并脱敏`,
+                        });
+                      } else {
+                        const firstReason = result.failures[0]?.reason ?? '未能获取内容';
+                        const unexpandedCount = Math.max(
+                          result.remainingCount,
+                          result.failures.length,
+                        );
+                        const message =
+                          result.expandedCount > 0
+                            ? `已展开 ${result.expandedCount} 条，仍有 ${unexpandedCount} 条嵌套记录未展开：${firstReason}`
+                            : `未能展开嵌套聊天记录：${firstReason}`;
+                        setExpandFeedback(message);
+                        pushToast({ tone: 'warning', title: message });
+                      }
+                    })
+                    .catch((cause) => {
+                      if (
+                        expandTokenRef.current !== token ||
+                        !visibleRef.current ||
+                        latestWorking.current !== sourceSnapshot
+                      )
+                        return;
+                      const message = cause instanceof Error ? cause.message : String(cause);
+                      setExpandFeedback(`展开嵌套聊天记录失败：${message}`);
+                      pushToast({ tone: 'warning', title: `展开嵌套聊天记录失败：${message}` });
+                    })
+                    .finally(() => {
+                      if (expandTokenRef.current === token) setExpandingCards(false);
+                    });
+                }}
+              />
+            ) : null}
+            <div
+              className="weq-composition-canvas"
+              inert={busy}
+              title={busy ? '正在发送，完成后可继续编辑' : undefined}
+            >
+              <MergeForwardComposer
+                key={`${draft.id}:${editorVersion}:${anonActive ? 'anon' : 'edit'}`}
+                draft={anonymized ? anonymized.draft : draft}
+                onChange={change}
+                onProgress={anonActive ? undefined : onProgress}
+                self={self}
+                senderMode="global"
+                arkContext={arkContext}
+                dropAt={anonActive ? null : dropAt}
+                readOnly={anonActive}
+                forceShowTime={anonActive && Boolean(anonOptions.shiftTimestamps)}
+              />
+            </div>
+            <footer className="weq-composition-actions">
+              <span>
+                {<span className="weq-number weq-number-inherit">{displayDraft.nodes.length}</span>}{' '}
+                条，
+                {anonActive ? '脱敏预览' : dirty ? '未保存' : persisted ? '已保存' : '新记录'}
+              </span>
+              <CompositionButton
+                type="button"
+                className="weq-composition-anon-btn"
+                title={anonActive ? '还原脱敏前内容' : '脱敏预览（不修改已保存原稿）'}
+                aria-label="一键脱敏当前合成"
+                aria-pressed={anonActive}
+                disabled={busy || (!anonActive && !working.nodes.length)}
+                disabledReason={busy ? '正在处理当前操作，请稍后' : '当前合成还没有消息'}
+                onClick={() => {
+                  if (anonActive) {
+                    exitAnonymize();
+                    return;
+                  }
+                  if (progressRef.current) {
+                    const committed = progressRef.current;
+                    progressRef.current = null;
+                    setProgress(null);
+                    setDraft(committed);
+                  }
+                  setEditorVersion((value) => value + 1);
+                  setAnonDraftId(draft.id);
+                }}
+              >
+                <ShieldCheck size={16} /> 脱敏
+              </CompositionButton>
+              <CompositionButton
+                type="button"
+                title={anonActive ? '保存脱敏版到素材库' : '保存到素材库'}
+                aria-label="保存到素材库"
+                disabled={busy || expandingCards || !displayDraft.nodes.length}
+                disabledReason={
+                  expandingCards
+                    ? '正在展开嵌套聊天记录'
+                    : busy
+                      ? '正在处理当前操作，请稍后'
+                      : '当前合成还没有消息'
+                }
+                onClick={() =>
+                  void perform(async () => {
+                    await archive(displayDraft, anonActive ? unexpandedCardCount : 0);
+                  })
+                }
+              >
+                <FolderPlus size={17} />
+              </CompositionButton>
+              <CompositionButton
+                type="button"
+                title="复制文本"
+                aria-label="复制当前合成文本"
+                disabled={expandingCards || !displayDraft.nodes.length}
+                disabledReason={expandingCards ? '正在展开嵌套聊天记录' : '当前合成还没有消息'}
+                onClick={() => void perform(() => copy(displayDraft))}
+              >
+                <Copy size={17} />
+              </CompositionButton>
+              <CompositionButton
+                type="button"
+                title={anonActive ? '导出脱敏记录与媒体资源包' : '导出记录与媒体资源包'}
+                aria-label="导出当前合成资源包"
+                disabled={busy || expandingCards || !displayDraft.nodes.length}
+                disabledReason={
+                  expandingCards
+                    ? '正在展开嵌套聊天记录'
+                    : busy
+                      ? '正在处理当前操作，请稍后'
+                      : '当前合成还没有消息'
+                }
+                onClick={() => void download(displayDraft, anonActive ? unexpandedCardCount : 0)}
+              >
+                <Download size={17} />
+              </CompositionButton>
+              <CompositionButton
+                type="button"
+                title="逐条发送"
+                aria-label="逐条发送当前合成"
+                disabled={
+                  !sendAvailable ||
+                  busy ||
+                  expandingCards ||
+                  anonActive ||
+                  !displayDraft.nodes.length
+                }
+                disabledReason={
+                  anonActive
+                    ? '脱敏模式请使用合并转发、复制或导出'
+                    : expandingCards
+                      ? '正在展开嵌套聊天记录'
+                      : busy
+                        ? '正在发送，请稍后'
+                        : !displayDraft.nodes.length
+                          ? '当前合成还没有消息'
+                          : '在线能力受限，无法逐条发送消息'
+                }
+                onClick={() => void perform(() => requestSend(displayDraft, 'sequential'))}
+              >
+                <Forward size={17} />
+              </CompositionButton>
+              <CompositionButton
+                type="button"
+                title="合并转发"
+                aria-label="合并转发当前合成"
+                disabled={!sendAvailable || busy || expandingCards || !displayDraft.nodes.length}
+                disabledReason={
+                  expandingCards
+                    ? '正在展开嵌套聊天记录'
+                    : busy
+                      ? '正在发送，请稍后'
+                      : !displayDraft.nodes.length
+                        ? '当前合成还没有消息'
+                        : '在线能力受限，无法合并转发消息'
+                }
+                onClick={() =>
+                  void perform(() =>
+                    requestSend(
+                      displayDraft,
+                      'merged',
+                      anonActive ? { mode: anonOptions.mode, unexpandedCardCount } : undefined,
+                    ),
+                  )
+                }
+              >
+                <Share2 size={17} />
+              </CompositionButton>
+            </footer>
+          </main>
+        </div>
+      )}
+      <div className="weq-composition-status" role={error ? 'alert' : 'status'}>
+        {busy ? <Loader2 size={15} className="spin" /> : null}
+        {error || status}
+        {error && dirty && binding ? (
+          <CompositionButton
+            type="button"
+            title="重试保存"
+            aria-label="重试保存"
+            disabled={busy}
+            disabledReason="正在处理当前操作，请稍后"
+            onClick={() => void perform(() => persist(structuredClone(working), binding))}
+          >
+            <RefreshCw size={15} aria-hidden />
+          </CompositionButton>
+        ) : null}
+      </div>
+    </>
+  );
   const content = (
     <RenderDocumentContext.Provider value={ownerDocument}>
       {exportSave.serverLocation ? (
@@ -666,674 +1431,99 @@ function CompositionWorkspaceBody({
       ) : null}
       {ownerDocument !== document ? <HoverTooltip /> : null}
       <section
-        className={`weq-composition-workspace${fallback ? ' is-fallback' : ''}`}
+        className={`weq-composition-workspace${isPage ? ' is-page' : isFallback ? ' is-fallback' : ' is-popup'}`}
+        data-presentation={mode ?? undefined}
         aria-label="合成聊天记录"
       >
-        <header className="weq-composition-head">
-          <strong>合成聊天记录</strong>
-          <span>本地合成</span>
-          <span className="weq-composition-spacer" />
-          {IS_ELECTRON ? (
-            <>
-              <CompositionButton
-                className="weq-composition-window-control"
-                type="button"
-                title="最小化合成窗口"
-                aria-label="最小化合成窗口"
-                onClick={() => window.electron?.ipcRenderer.send('composition:control', 'minimize')}
-              >
-                <Minus size={16} />
-              </CompositionButton>
-              <CompositionButton
-                className="weq-composition-window-control"
-                type="button"
-                title={fullscreen ? '退出全屏' : maximized ? '还原合成窗口' : '最大化合成窗口'}
-                aria-label={fullscreen ? '退出全屏' : maximized ? '还原合成窗口' : '最大化合成窗口'}
-                onClick={() =>
-                  window.electron?.ipcRenderer.send('composition:control', 'toggle-maximize')
-                }
-              >
-                {fullscreen ? (
-                  <Minimize2 size={15} />
-                ) : maximized ? (
-                  <RestoreWindow size={15} />
-                ) : (
-                  <Square size={15} />
-                )}
-              </CompositionButton>
-            </>
-          ) : null}
-          {fallback && !mobile ? (
-            <CompositionButton
-              type="button"
-              title="打开独立窗口"
-              aria-label="打开独立窗口"
-              onClick={onPopOut}
-            >
-              <ExternalLink size={18} />
-            </CompositionButton>
-          ) : null}
-          <CompositionButton
-            className="weq-composition-window-control"
-            type="button"
-            title="关闭合成窗口"
-            aria-label="关闭合成窗口"
-            disabled={busy}
-            disabledReason="正在处理当前操作，请稍后"
-            onClick={close}
-          >
-            <X size={18} />
-          </CompositionButton>
-        </header>
-        {!binding || config.isError ? (
-          <div className="weq-composition-error" role={config.isError ? 'alert' : 'status'}>
-            {config.isError ? config.error.message : '正在读取当前账号…'}
-          </div>
-        ) : (
-          <div className="weq-composition-columns">
-            <aside className="weq-composition-library">
-              <div className="weq-composition-tabs" role="tablist" aria-label="合成资料">
-                {(['history', 'material'] as const).map((value) => (
-                  <CompositionButton
-                    key={value}
-                    type="button"
-                    role="tab"
-                    aria-selected={kind === value}
-                    onClick={() => setTab({ kind: value, request: materialTabRequest })}
-                  >
-                    {value === 'material' ? '素材库' : '合成记录'}
-                  </CompositionButton>
-                ))}
-                <span className="weq-composition-spacer" />
+        {isPage ? (
+          <PageShell
+            title="合成聊天记录"
+            icon={<CompositionFeatureIcon size={18} aria-hidden />}
+            meta="本地合成"
+            actions={
+              showPagePopOut ? (
                 <CompositionButton
                   type="button"
-                  title="新建合成记录"
-                  aria-label="新建合成记录"
+                  className="weq-composition-popout-btn"
+                  title="弹出独立窗口"
+                  aria-label="弹出独立窗口"
                   disabled={busy}
                   disabledReason="正在处理当前操作，请稍后"
-                  onClick={() => void perform(() => replace(createEmptyDraft()))}
+                  onClick={popOut}
                 >
-                  <FilePlus2 size={17} />
+                  <ExternalLink size={15} aria-hidden />
+                  <span>弹出独立窗口</span>
                 </CompositionButton>
-              </div>
-              <div
-                ref={entriesPanel}
-                className="weq-composition-entries"
-                role="tabpanel"
-                aria-label={kind === 'material' ? '素材库' : '合成记录'}
-              >
-                {rejected.map((record) => (
-                  <p role="alert" key={record.id}>
-                    {record.title}：内容不可用，原记录已保留。{record.error}
-                  </p>
-                ))}
-                {entries.isError || (kind === 'history' && (saved.isError || history.isError)) ? (
-                  <p role="alert">
-                    {entries.error?.message || saved.error?.message || history.error?.message}
-                    <CompositionButton
-                      type="button"
-                      onClick={() => {
-                        void entries.refetch();
-                        void saved.refetch();
-                        void history.refetch();
-                      }}
-                    >
-                      重试
-                    </CompositionButton>
-                  </p>
-                ) : entries.isLoading ||
-                  (kind === 'history' && (saved.isLoading || history.isLoading)) ? (
-                  <p role="status">
-                    <LoadingIndicator />
-                  </p>
-                ) : !library.length ? (
-                  <EmptyState
-                    compact
-                    icon={<Layers />}
-                    title={
-                      kind === 'material'
-                        ? rejected.length
-                          ? '暂无可用素材'
-                          : '暂无素材'
-                        : rejected.length
-                          ? '暂无可用合成记录'
-                          : '暂无合成记录'
+              ) : undefined
+            }
+          >
+            {workspaceMain}
+          </PageShell>
+        ) : (
+          <>
+            <header className="weq-composition-head">
+              <strong>合成聊天记录</strong>
+              <span>本地合成</span>
+              <span className="weq-composition-spacer" />
+              {IS_ELECTRON && isPopup ? (
+                <>
+                  <CompositionButton
+                    className="weq-composition-window-control"
+                    type="button"
+                    title="最小化合成窗口"
+                    aria-label="最小化合成窗口"
+                    onClick={() =>
+                      window.electron?.ipcRenderer.send('composition:control', 'minimize')
                     }
-                  />
-                ) : (
-                  library.map((entry) => {
-                    return (
-                      <article
-                        key={entry.id}
-                        className={`weq-composition-entry${kind === 'history' && entry.id === draft.id ? ' is-selected' : ''}`}
-                        draggable={!busy}
-                        onDragStart={(event) => {
-                          event.dataTransfer.setData(
-                            COMPOSITION_DRAG_TYPE,
-                            JSON.stringify({ id: entry.id, kind }),
-                          );
-                          event.dataTransfer.effectAllowed = 'copy';
-                          setDragged({ id: entry.id, kind });
-                        }}
-                        onDragEnd={() => {
-                          setDragged(null);
-                          setDropAt(null);
-                        }}
-                      >
-                        <CompositionButton
-                          type="button"
-                          className="weq-composition-entry-open"
-                          aria-label={entry.title || draftTitle(entry.nodes)}
-                          aria-current={
-                            kind === 'history' && entry.id === draft.id ? 'true' : undefined
-                          }
-                          disabled={busy}
-                          disabledReason="正在处理当前操作，请稍后"
-                          onClick={() => {
-                            if (kind === 'history' && entry.id !== draft.id)
-                              void perform(() => replace(entry));
-                            else if (kind === 'material')
-                              void perform(async () => insert(entry, kind));
-                          }}
-                        >
-                          <span className="weq-composition-entry-title">
-                            {entry.title || draftTitle(entry.nodes)}
-                          </span>
-                          <span className="weq-composition-entry-meta">
-                            {
-                              <span className="weq-number weq-number-inherit">
-                                {entry.nodes.length}
-                              </span>
-                            }{' '}
-                            条，
-                            {
-                              <span className="weq-number weq-number-inherit">
-                                {eventTimeFormatter.format(new Date(entry.updatedAt * 1000))}
-                              </span>
-                            }
-                          </span>
-                          <span className="weq-composition-entry-preview" data-privacy-sensitive>
-                            {compositionText(entry)}
-                          </span>
-                        </CompositionButton>
-                        <div className="weq-composition-entry-actions">
-                          <CompositionButton
-                            type="button"
-                            title={kind === 'history' ? '嵌套插入当前合成' : '添加到当前合成'}
-                            aria-label={kind === 'history' ? '嵌套插入当前合成' : '添加到当前合成'}
-                            disabled={busy || entry.id === draft.id}
-                            disabledReason={
-                              busy ? '正在处理当前操作，请稍后' : '不能把当前合成插入自身'
-                            }
-                            onClick={() => void perform(async () => insert(entry, kind))}
-                          >
-                            <FolderPlus size={16} />
-                          </CompositionButton>
-                          {kind === 'history' ? (
-                            <CompositionButton
-                              type="button"
-                              title="展开插入当前合成"
-                              aria-label="展开插入当前合成"
-                              disabled={busy || entry.id === draft.id}
-                              disabledReason={
-                                busy ? '正在处理当前操作，请稍后' : '不能把当前合成插入自身'
-                              }
-                              onClick={() =>
-                                void perform(async () =>
-                                  insert(entry, kind, working.nodes.length, true),
-                                )
-                              }
-                            >
-                              <ListPlus size={16} />
-                            </CompositionButton>
-                          ) : null}
-                          <CompositionButton
-                            type="button"
-                            title="创建副本"
-                            aria-label="创建副本"
-                            disabled={busy}
-                            disabledReason="正在处理当前操作，请稍后"
-                            onClick={() => void perform(() => replace(entry, true))}
-                          >
-                            <FilePlus2 size={16} />
-                          </CompositionButton>
-                          <CompositionButton
-                            type="button"
-                            title="复制文本"
-                            aria-label="复制文本"
-                            onClick={() => void perform(() => copy(entry))}
-                          >
-                            <Copy size={16} />
-                          </CompositionButton>
-                          <CompositionButton
-                            type="button"
-                            title="导出记录与媒体资源包"
-                            aria-label="导出资源包"
-                            onClick={() => void download(entry)}
-                          >
-                            <Download size={16} />
-                          </CompositionButton>
-                          <CompositionButton
-                            type="button"
-                            title="逐条发送"
-                            aria-label="逐条发送"
-                            disabled={!sendAvailable || busy}
-                            disabledReason={
-                              busy ? '正在发送，请稍后' : '在线能力受限，无法逐条发送消息'
-                            }
-                            onClick={() => void perform(() => requestSend(entry, 'sequential'))}
-                          >
-                            <Forward size={16} />
-                          </CompositionButton>
-                          <CompositionButton
-                            type="button"
-                            title="合并转发"
-                            aria-label="合并转发"
-                            disabled={!sendAvailable || busy}
-                            disabledReason={
-                              busy ? '正在发送，请稍后' : '在线能力受限，无法合并转发消息'
-                            }
-                            onClick={() => void perform(() => requestSend(entry, 'merged'))}
-                          >
-                            <Share2 size={16} />
-                          </CompositionButton>
-                          <CompositionButton
-                            data-danger="outline"
-                            type="button"
-                            title={kind === 'history' ? '删除合成记录' : '删除素材'}
-                            aria-label={kind === 'history' ? '删除合成记录' : '删除素材'}
-                            disabled={busy}
-                            disabledReason="正在处理当前操作，请稍后"
-                            onClick={() =>
-                              void perform(async () => {
-                                if (
-                                  !(await useDialog
-                                    .getState()
-                                    .confirm(
-                                      kind === 'history' ? '删除合成记录' : '删除素材',
-                                      `将删除「${entry.title || draftTitle(entry.nodes)}」，此操作无法撤销。`,
-                                      { okLabel: '删除', danger: 'solid', ownerDocument },
-                                    ))
-                                )
-                                  return;
-                                if (kind === 'history') {
-                                  if (dirtyRef.current)
-                                    await persist(structuredClone(working), binding);
-                                  if (dirtyRef.current)
-                                    throw new Error('内容仍在更新，请稍后再删除');
-                                  await serial.current.catch(() => {});
-                                  const removed = await resolveDraftSave(
-                                    `composition:${entry.id}`,
-                                    null,
-                                    sharedVersions.current.get(entry.id) ?? null,
-                                    (expectedVersion) =>
-                                      client.mergeForward.workspaceRemove.mutate({
-                                        ...binding,
-                                        id: entry.id,
-                                        expectedVersion,
-                                      }),
-                                  );
-                                  sharedVersions.current.set(entry.id, removed.current.version);
-                                  if (!removed.local) {
-                                    await saved.refetch();
-                                    return;
-                                  }
-                                  acknowledgeCompositionBackup(binding, entry);
-                                  setRecoveries(readCompositionBackups(binding).drafts);
-                                  if (entry.id === draft.id) {
-                                    progressRef.current = null;
-                                    setProgress(null);
-                                    setDraft(createEmptyDraft());
-                                    setPersisted(false);
-                                  }
-                                  await saved.refetch();
-                                  await history.refetch();
-                                } else
-                                  await client.mergeForward.archiveRemove.mutate({
-                                    ...binding,
-                                    kind,
-                                    id: entry.id,
-                                  });
-                                await entries.refetch();
-                              })
-                            }
-                          >
-                            <Trash2 size={16} />
-                          </CompositionButton>
-                        </div>
-                      </article>
-                    );
-                  })
-                )}
-              </div>
-            </aside>
-            <main
-              className={`weq-composition-editor${dragged ? (canDrop ? ' is-drop-target' : ' is-drop-forbidden') : ''}`}
-              onDragOver={(event) => {
-                event.preventDefault();
-                if (!event.dataTransfer) return;
-                if (event.dataTransfer.types.includes(COMPOSITION_DRAG_TYPE)) {
-                  event.preventDefault();
-                  event.dataTransfer.dropEffect = canDrop ? 'copy' : 'none';
-                  if (!canDrop) {
-                    setDropAt(null);
-                    return;
-                  }
-                  const slot = (
-                    event.target instanceof ElementClass ? event.target : null
-                  )?.closest<HTMLElement>('[data-composition-index]');
-                  const rect = slot?.getBoundingClientRect();
-                  setDropAt(
-                    slot && rect
-                      ? Number(slot.dataset.compositionIndex) +
-                          (event.clientY > rect.top + rect.height / 2 ? 1 : 0)
-                      : working.nodes.length,
-                  );
-                }
-              }}
-              onDragLeave={(event) => {
-                if (
-                  !(event.relatedTarget instanceof NodeClass) ||
-                  !event.currentTarget.contains(event.relatedTarget)
-                )
-                  setDropAt(null);
-              }}
-              onDrop={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                try {
-                  const text = event.dataTransfer?.getData(COMPOSITION_DRAG_TYPE);
-                  if (!text) throw new Error('拖入内容不属于当前素材列表，未改变合成内容');
-                  const data: unknown = JSON.parse(text);
-                  if (
-                    !data ||
-                    typeof data !== 'object' ||
-                    !('id' in data) ||
-                    !('kind' in data) ||
-                    data.kind !== kind
-                  )
-                    throw new Error('素材来源已变化');
-                  if (busy || anonActive) throw new Error('当前操作尚未完成');
-                  const entry = library.find((item) => item.id === data.id);
-                  if (!entry)
-                    throw new Error(
-                      rejected.some((record) => record.id === data.id)
-                        ? '素材内容损坏，未插入，原记录已保留'
-                        : '素材已不存在',
-                    );
-                  insert(entry, kind, dropAt ?? working.nodes.length);
-                } catch (cause) {
-                  setError(cause instanceof Error ? cause.message : String(cause));
-                } finally {
-                  setDropAt(null);
-                  setDragged(null);
-                }
-              }}
-            >
-              <input
-                className="weq-composition-title"
-                aria-label="聊天记录标题"
-                placeholder={draftTitle(anonymized ? anonymized.draft.nodes : draft.nodes)}
-                value={anonymized ? anonymized.draft.title : draft.title}
-                disabled={busy || anonActive}
-                title={
-                  busy
-                    ? '正在处理当前操作，请稍后'
-                    : anonActive
-                      ? '脱敏预览中，还原后可修改标题'
-                      : '修改聊天记录标题'
-                }
-                onChange={(event) => change({ ...draft, title: event.target.value })}
-              />
-              {anonymized ? (
-                <ForwardAnonymizeBar
-                  options={anonOptions}
-                  warnings={anonymized.warnings}
-                  textNameMatchCount={anonymized.textNameMatchCount}
-                  onChangeOptions={setAnonOptions}
-                  onRestore={exitAnonymize}
-                  expandingCards={expandingCards}
-                  expandDisabled={busy}
-                  expandFeedback={expandFeedback}
-                  onExpandExternalCards={() => {
-                    if (expandingCards || busy) return;
-                    const token = ++expandTokenRef.current;
-                    const sourceSnapshot = working;
-                    const baseSnapshot = anonBaseDraft;
-                    setExpandingCards(true);
-                    setExpandFeedback(null);
-                    void expandExternalCardsInDraft(baseSnapshot, {
-                      loadRecords: async ({ resId, sourceMsgId }) =>
-                        (await client.account.getForwardMessages.query({
-                          msgId: sourceMsgId || 'forward-card',
-                          resId,
-                        })) as ForwardRecordWire[],
-                      hydrateMedia: (elements, sendTimeMs) =>
-                        hydrateForwardCardMedia(
-                          (input) => client.account.mediaResource.findLocalFile.query(input),
-                          elements,
-                          sendTimeMs,
-                        ),
-                    })
-                      .then((result) => {
-                        if (
-                          expandTokenRef.current !== token ||
-                          !visibleRef.current ||
-                          latestWorking.current !== sourceSnapshot
-                        )
-                          return;
-                        if (result.expandedCount > 0) {
-                          setExpandedAnon({ source: sourceSnapshot, draft: result.draft });
-                        }
-                        if (result.remainingCount === 0 && result.failures.length === 0) {
-                          setExpandFeedback(null);
-                          pushToast({
-                            tone: 'success',
-                            durationKind: 'success',
-                            title: `已展开 ${result.expandedCount} 条嵌套聊天记录并脱敏`,
-                          });
-                        } else {
-                          const firstReason = result.failures[0]?.reason ?? '未能获取内容';
-                          const unexpandedCount = Math.max(
-                            result.remainingCount,
-                            result.failures.length,
-                          );
-                          const message =
-                            result.expandedCount > 0
-                              ? `已展开 ${result.expandedCount} 条，仍有 ${unexpandedCount} 条嵌套记录未展开：${firstReason}`
-                              : `未能展开嵌套聊天记录：${firstReason}`;
-                          setExpandFeedback(message);
-                          pushToast({ tone: 'warning', title: message });
-                        }
-                      })
-                      .catch((cause) => {
-                        if (
-                          expandTokenRef.current !== token ||
-                          !visibleRef.current ||
-                          latestWorking.current !== sourceSnapshot
-                        )
-                          return;
-                        const message = cause instanceof Error ? cause.message : String(cause);
-                        setExpandFeedback(`展开嵌套聊天记录失败：${message}`);
-                        pushToast({ tone: 'warning', title: `展开嵌套聊天记录失败：${message}` });
-                      })
-                      .finally(() => {
-                        if (expandTokenRef.current === token) setExpandingCards(false);
-                      });
-                  }}
-                />
+                  >
+                    <Minus size={16} />
+                  </CompositionButton>
+                  <CompositionButton
+                    className="weq-composition-window-control"
+                    type="button"
+                    title={fullscreen ? '退出全屏' : maximized ? '还原合成窗口' : '最大化合成窗口'}
+                    aria-label={
+                      fullscreen ? '退出全屏' : maximized ? '还原合成窗口' : '最大化合成窗口'
+                    }
+                    onClick={() =>
+                      window.electron?.ipcRenderer.send('composition:control', 'toggle-maximize')
+                    }
+                  >
+                    {fullscreen ? (
+                      <Minimize2 size={15} />
+                    ) : maximized ? (
+                      <RestoreWindow size={15} />
+                    ) : (
+                      <Square size={15} />
+                    )}
+                  </CompositionButton>
+                </>
               ) : null}
-              <div
-                className="weq-composition-canvas"
-                inert={busy}
-                title={busy ? '正在发送，完成后可继续编辑' : undefined}
+              {showFallbackPopOut ? (
+                <CompositionButton
+                  type="button"
+                  title="打开独立窗口"
+                  aria-label="打开独立窗口"
+                  onClick={popOut}
+                >
+                  <ExternalLink size={18} />
+                </CompositionButton>
+              ) : null}
+              <CompositionButton
+                className="weq-composition-window-control"
+                type="button"
+                title="关闭合成窗口"
+                aria-label="关闭合成窗口"
+                disabled={busy}
+                disabledReason="正在处理当前操作，请稍后"
+                onClick={close}
               >
-                <MergeForwardComposer
-                  key={`${draft.id}:${editorVersion}:${anonActive ? 'anon' : 'edit'}`}
-                  draft={anonymized ? anonymized.draft : draft}
-                  onChange={change}
-                  onProgress={anonActive ? undefined : onProgress}
-                  self={self}
-                  senderMode="global"
-                  arkContext={arkContext}
-                  dropAt={anonActive ? null : dropAt}
-                  readOnly={anonActive}
-                  forceShowTime={anonActive && Boolean(anonOptions.shiftTimestamps)}
-                />
-              </div>
-              <footer className="weq-composition-actions">
-                <span>
-                  {
-                    <span className="weq-number weq-number-inherit">
-                      {displayDraft.nodes.length}
-                    </span>
-                  }{' '}
-                  条，
-                  {anonActive ? '脱敏预览' : dirty ? '未保存' : persisted ? '已保存' : '新记录'}
-                </span>
-                <CompositionButton
-                  type="button"
-                  className="weq-composition-anon-btn"
-                  title={anonActive ? '还原脱敏前内容' : '脱敏预览（不修改已保存原稿）'}
-                  aria-label="一键脱敏当前合成"
-                  aria-pressed={anonActive}
-                  disabled={busy || (!anonActive && !working.nodes.length)}
-                  disabledReason={busy ? '正在处理当前操作，请稍后' : '当前合成还没有消息'}
-                  onClick={() => {
-                    if (anonActive) {
-                      exitAnonymize();
-                      return;
-                    }
-                    if (progressRef.current) {
-                      const committed = progressRef.current;
-                      progressRef.current = null;
-                      setProgress(null);
-                      setDraft(committed);
-                    }
-                    setEditorVersion((value) => value + 1);
-                    setAnonDraftId(draft.id);
-                  }}
-                >
-                  <ShieldCheck size={16} /> 脱敏
-                </CompositionButton>
-                <CompositionButton
-                  type="button"
-                  title={anonActive ? '保存脱敏版到素材库' : '保存到素材库'}
-                  aria-label="保存到素材库"
-                  disabled={busy || expandingCards || !displayDraft.nodes.length}
-                  disabledReason={
-                    expandingCards
-                      ? '正在展开嵌套聊天记录'
-                      : busy
-                        ? '正在处理当前操作，请稍后'
-                        : '当前合成还没有消息'
-                  }
-                  onClick={() =>
-                    void perform(async () => {
-                      await archive(displayDraft, anonActive ? unexpandedCardCount : 0);
-                    })
-                  }
-                >
-                  <FolderPlus size={17} />
-                </CompositionButton>
-                <CompositionButton
-                  type="button"
-                  title="复制文本"
-                  aria-label="复制当前合成文本"
-                  disabled={expandingCards || !displayDraft.nodes.length}
-                  disabledReason={expandingCards ? '正在展开嵌套聊天记录' : '当前合成还没有消息'}
-                  onClick={() => void perform(() => copy(displayDraft))}
-                >
-                  <Copy size={17} />
-                </CompositionButton>
-                <CompositionButton
-                  type="button"
-                  title={anonActive ? '导出脱敏记录与媒体资源包' : '导出记录与媒体资源包'}
-                  aria-label="导出当前合成资源包"
-                  disabled={busy || expandingCards || !displayDraft.nodes.length}
-                  disabledReason={
-                    expandingCards
-                      ? '正在展开嵌套聊天记录'
-                      : busy
-                        ? '正在处理当前操作，请稍后'
-                        : '当前合成还没有消息'
-                  }
-                  onClick={() => void download(displayDraft, anonActive ? unexpandedCardCount : 0)}
-                >
-                  <Download size={17} />
-                </CompositionButton>
-                <CompositionButton
-                  type="button"
-                  title="逐条发送"
-                  aria-label="逐条发送当前合成"
-                  disabled={
-                    !sendAvailable ||
-                    busy ||
-                    expandingCards ||
-                    anonActive ||
-                    !displayDraft.nodes.length
-                  }
-                  disabledReason={
-                    anonActive
-                      ? '脱敏模式请使用合并转发、复制或导出'
-                      : expandingCards
-                        ? '正在展开嵌套聊天记录'
-                        : busy
-                          ? '正在发送，请稍后'
-                          : !displayDraft.nodes.length
-                            ? '当前合成还没有消息'
-                            : '在线能力受限，无法逐条发送消息'
-                  }
-                  onClick={() => void perform(() => requestSend(displayDraft, 'sequential'))}
-                >
-                  <Forward size={17} />
-                </CompositionButton>
-                <CompositionButton
-                  type="button"
-                  title="合并转发"
-                  aria-label="合并转发当前合成"
-                  disabled={!sendAvailable || busy || expandingCards || !displayDraft.nodes.length}
-                  disabledReason={
-                    expandingCards
-                      ? '正在展开嵌套聊天记录'
-                      : busy
-                        ? '正在发送，请稍后'
-                        : !displayDraft.nodes.length
-                          ? '当前合成还没有消息'
-                          : '在线能力受限，无法合并转发消息'
-                  }
-                  onClick={() =>
-                    void perform(() =>
-                      requestSend(
-                        displayDraft,
-                        'merged',
-                        anonActive ? { mode: anonOptions.mode, unexpandedCardCount } : undefined,
-                      ),
-                    )
-                  }
-                >
-                  <Share2 size={17} />
-                </CompositionButton>
-              </footer>
-            </main>
-          </div>
+                <X size={18} />
+              </CompositionButton>
+            </header>
+            {workspaceMain}
+          </>
         )}
-        <div className="weq-composition-status" role={error ? 'alert' : 'status'}>
-          {busy ? <Loader2 size={15} className="spin" /> : null}
-          {error || status}
-          {error && dirty && binding ? (
-            <CompositionButton
-              type="button"
-              title="重试保存"
-              aria-label="重试保存"
-              disabled={busy}
-              disabledReason="正在处理当前操作，请稍后"
-              onClick={() => void perform(() => persist(structuredClone(working), binding))}
-            >
-              <RefreshCw size={15} aria-hidden />
-            </CompositionButton>
-          ) : null}
-        </div>
       </section>
       {send?.mode === 'sequential' ? (
         <SequentialForwardDialog
@@ -1348,7 +1538,7 @@ function CompositionWorkspaceBody({
             avatarUrl: senderAvatarUrl(self.uin),
           }}
           targets={targets}
-          onOpenTarget={onOpenTarget}
+          onOpenTarget={onOpenTarget ?? noopOpenTarget}
           onStarted={(task) => {
             setStatus('已加入逐条转发任务，可在任务列表查看进度');
             void task.done.then(() => {
@@ -1360,7 +1550,7 @@ function CompositionWorkspaceBody({
             const node = send.draft.nodes.find((item) => item.id === message.id);
             if (node && isNestedContent(node.segs)) {
               signal.throwIfAborted();
-              if (!visibleRef.current || popup?.closed) throw new Error('合成窗口已关闭');
+              if (!visibleRef.current || popupWindow?.closed) throw new Error('合成窗口已关闭');
               const sent = await onForward(
                 {
                   ...send.draft,
@@ -1444,9 +1634,9 @@ function CompositionWorkspaceBody({
       ) : null}
     </RenderDocumentContext.Provider>
   );
-  return popup ? (
-    createPortal(content, popup.document.body)
-  ) : mobile ? (
+  return popupWindow ? (
+    createPortal(content, popupWindow.document.body)
+  ) : isFallback && mobile ? (
     <WorkspacePage title="合成聊天记录" onClose={close} mobileChrome>
       {content}
     </WorkspacePage>
