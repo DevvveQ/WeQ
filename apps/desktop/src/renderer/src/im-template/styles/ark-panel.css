@@ -844,7 +844,6 @@ html[data-theme='dark'] .tuwen-domain-warning {
 .ark-locate-tools {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
 }
 
@@ -956,8 +955,13 @@ html[data-theme='dark'] .ark-map {
   transform: translate(-50%, -50%);
 }
 
-.ark-map-hint:hover {
+.ark-map-hint:hover:not(:disabled) {
   color: var(--weq-fg-primary, #111111);
+}
+
+.ark-map-hint:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
 }
 
 .ark-map-zoom {

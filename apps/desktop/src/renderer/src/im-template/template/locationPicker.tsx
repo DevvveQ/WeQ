@@ -13,7 +13,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Crosshair, Minus, Plus } from 'lucide-react';
+import { Loader2, LocateFixed, Minus, Plus } from 'lucide-react';
 import { locationPoint } from '@weq/service/location-ark';
 import { cn } from './classNames';
 import { DEFAULT_CENTER, DEFAULT_ZOOM, project, formatCoordinate } from './locationPicker.shared';
@@ -25,6 +25,8 @@ export function LocationPicker({
   latitude,
   longitude,
   onPick,
+  onLocate,
+  locating,
   disabled,
 }: {
   /** 纬度（十进制度字符串）。空 = 还没落点。 */
@@ -33,6 +35,9 @@ export function LocationPicker({
   longitude: string;
   /** 点选回调；`onPick(lat, lng)` 都是定长小数字符串。 */
   onPick: (latitude: string, longitude: string) => void;
+  /** 未落点时显示的「使用当前位置」回调；不传则不显示该入口。 */
+  onLocate?: () => void;
+  locating?: boolean;
   disabled?: boolean;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -138,18 +143,23 @@ export function LocationPicker({
             <circle cx="12" cy="9" r="2.6" fill="#ffffff" />
           </svg>
         </span>
-      ) : (
+      ) : onLocate ? (
         <button
           type="button"
-          className={cn('ark-map-hint')}
-          title="点一下地图落点"
-          disabled={disabled}
-          onClick={() => onPick(formatCoordinate(view.lat), formatCoordinate(view.lng))}
+          className={cn('ark-map-hint', 'ark-map-locate')}
+          title="通过设备定位使用当前位置"
+          disabled={disabled || locating}
+          aria-busy={locating}
+          onClick={() => onLocate()}
         >
-          <Crosshair size={13} strokeWidth={2.2} />
-          点地图落点
+          {locating ? (
+            <Loader2 size={13} strokeWidth={2.4} className={cn('ark-spin')} />
+          ) : (
+            <LocateFixed size={13} strokeWidth={2.2} />
+          )}
+          {locating ? '定位中…' : '使用当前位置'}
         </button>
-      )}
+      ) : null}
 
       <div className={cn('ark-map-zoom')}>
         <button

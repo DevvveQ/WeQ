@@ -122,9 +122,12 @@ describe('Geolocation 位置接入', () => {
       act(() => root.render(h(Host)));
       expect(getCurrentPosition).not.toHaveBeenCalled();
       expect(reverse).not.toHaveBeenCalled();
+      expect(host.querySelector('.ark-use-location')).toBeNull();
+      expect(host.textContent).not.toContain('点地图落点');
+      expect(host.querySelector('.ark-map-hint')?.textContent).toContain('使用当前位置');
 
       await act(async () => {
-        host.querySelector<HTMLButtonElement>('.ark-use-location')!.click();
+        host.querySelector<HTMLButtonElement>('.ark-map-hint')!.click();
         await flush();
       });
       expect(getCurrentPosition).toHaveBeenCalledTimes(1);
@@ -138,9 +141,8 @@ describe('Geolocation 位置接入', () => {
         address: '天安门广场，东长安街',
         region: '北京市东城区',
       });
-      expect(host.querySelector<HTMLButtonElement>('.ark-use-location')?.textContent).toContain(
-        '使用当前位置',
-      );
+      expect(host.querySelector('.ark-map-hint')).toBeNull();
+      expect(host.querySelector('.ark-map-pin')).toBeTruthy();
     } finally {
       act(() => root.unmount());
       host.remove();
@@ -162,18 +164,14 @@ describe('Geolocation 位置接入', () => {
       act(() =>
         root.render(
           h(ArkLocationTab, {
-            value: {
-              ...emptyLocationDraft(),
-              latitude: '39.909230',
-              longitude: '116.397428',
-            },
+            value: emptyLocationDraft(),
             onChange,
             provider: { suggest: vi.fn().mockResolvedValue([]), reverse },
           }),
         ),
       );
       await act(async () => {
-        host.querySelector<HTMLButtonElement>('.ark-use-location')!.click();
+        host.querySelector<HTMLButtonElement>('.ark-map-hint')!.click();
         await flush();
       });
       expect(getCurrentPosition).toHaveBeenCalledTimes(1);

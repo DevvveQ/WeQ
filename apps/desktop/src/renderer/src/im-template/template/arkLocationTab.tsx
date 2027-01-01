@@ -14,7 +14,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Loader2, Locate, LocateFixed, MapPin, Search, X } from 'lucide-react';
+import { Loader2, Locate, MapPin, Search, X } from 'lucide-react';
 import { locationPoint } from '@weq/service/location-ark';
 import { geolocationErrorMessage, getDeviceLocation } from '../../lib/geolocation';
 import { cn } from './classNames';
@@ -366,6 +366,8 @@ export function ArkLocationTab({
         latitude={value.latitude}
         longitude={value.longitude}
         onPick={handleMapPick}
+        onLocate={() => void locateDeviceLocation()}
+        locating={locating}
         disabled={disabled}
       />
 
@@ -437,20 +439,6 @@ export function ArkLocationTab({
       </div>
 
       <div className={cn('ark-locate-tools')}>
-        <button
-          type="button"
-          className={cn('link-card-btn', 'ghost', 'ark-use-location')}
-          disabled={disabled || locating || resolving}
-          title="通过设备定位使用当前位置"
-          onClick={() => void locateDeviceLocation()}
-        >
-          {locating ? (
-            <Loader2 size={13} strokeWidth={2.4} className={cn('ark-spin')} />
-          ) : (
-            <LocateFixed size={13} strokeWidth={2.2} />
-          )}
-          <span>{locating ? '定位中…' : '使用当前位置'}</span>
-        </button>
         <button
           type="button"
           className={cn('link-card-btn', 'ghost')}
