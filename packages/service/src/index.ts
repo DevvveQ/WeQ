@@ -1661,11 +1661,12 @@ export { FlashTransferService } from './account/flash_transfer';
 export {
   joinRegion,
   LbsService,
+  locateByIp,
   stripRegionPrefix,
   toLbsPlace,
   toLbsResolvedAddress,
 } from './account/lbs';
-export type { LbsPlace, LbsResolvedAddress } from './account/lbs';
+export type { LbsIpLocation, LbsPlace, LbsResolvedAddress } from './account/lbs';
 export {
   buildMediaElement,
   buildTextElements,

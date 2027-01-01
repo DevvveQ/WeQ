@@ -28,6 +28,7 @@ import {
   type WeatherDraft,
 } from '../lib/onlineStatusDetails';
 import type { QQWriteBinding } from '../hooks/useQQWriteSession';
+import { geolocationErrorMessage, getDeviceLocation } from '../lib/geolocation';
 import { client } from '../trpc/client';
 
 export function BatteryStatusFields({
@@ -99,16 +100,6 @@ function weatherIcon(condition: string) {
   return Cloud;
 }
 
-function locateErrorMessage(cause: unknown) {
-  const code =
-    cause && typeof cause === 'object' && 'code' in cause ? Number(cause.code) : undefined;
-  if (code === 1) return '未授予定位权限，请在系统或浏览器设置中允许定位';
-  if (code === 2) return '暂时无法获取当前位置，请检查定位服务或手动选择地区';
-  if (code === 3) return '定位超时，请重试或手动选择地区';
-  if (cause instanceof Error && cause.message) return cause.message;
-  return '定位失败，请手动选择地区';
-}
-
 export function WeatherStatusFields({
   binding,
   draft,
@@ -177,22 +168,12 @@ export function WeatherStatusFields({
 
   async function locateWeather() {
     if (pending.current || locating) return;
-    if (!('geolocation' in navigator) || !navigator.geolocation) {
-      setError('当前环境不支持定位，请手动选择地区');
-      return;
-    }
     const sequence = ++locateSequence.current;
     setLocating(true);
     setError('');
     let controller: AbortController | undefined;
     try {
-      const position = await new Promise<GeolocationPosition>((resolve, reject) => {
-        navigator.geolocation.getCurrentPosition(resolve, reject, {
-          enableHighAccuracy: false,
-          timeout: 10_000,
-          maximumAge: 300_000,
-        });
-      });
+      const position = await getDeviceLocation();
       if (sequence !== locateSequence.current) return;
       controller = new AbortController();
       pending.current = controller;
@@ -200,8 +181,8 @@ export function WeatherStatusFields({
       const located = await client.account.qqWrite.statusWeatherLocation.query(
         {
           ...binding,
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
+          latitude: position.wgs84.latitude,
+          longitude: position.wgs84.longitude,
         },
         { signal: controller.signal },
       );
@@ -224,7 +205,7 @@ export function WeatherStatusFields({
         observedAt: result.observedAt,
       });
     } catch (cause) {
-      if (sequence === locateSequence.current) setError(locateErrorMessage(cause));
+      if (sequence === locateSequence.current) setError(geolocationErrorMessage(cause));
     } finally {
       if (sequence === locateSequence.current) {
         if (pending.current === controller) pending.current = null;

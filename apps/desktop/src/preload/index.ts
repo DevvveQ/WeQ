@@ -39,6 +39,7 @@ import {
   type ForceClickRequest,
 } from '../shared/force_click';
 import type { AccountInstanceBridge } from '../shared/account_instances';
+import type { DeviceLocationBridge } from '../shared/device_location';
 import {
   MESSAGE_IMAGE_CHANNEL,
   type MessageImageAction,
@@ -95,6 +96,9 @@ const weqBridge = {
     newWindow: () => ipcRenderer.invoke('account-instances:new-window'),
   } satisfies AccountInstanceBridge,
   windowChrome: windowChromeBridge,
+  deviceLocation: {
+    getCurrent: () => ipcRenderer.invoke('deviceLocation:getCurrent'),
+  } satisfies DeviceLocationBridge,
   setWindowTheme: (mode: 'light' | 'dark', componentStyle?: string): void => {
     ipcRenderer.send('window:set-theme-mode', componentStyle ? { mode, componentStyle } : mode);
   },

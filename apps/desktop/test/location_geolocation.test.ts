@@ -7,7 +7,11 @@ import {
   type ArkLocationDraft,
 } from '../src/renderer/src/im-template/template/arkLocationTab.shared';
 import { LocationSharePanel } from '../src/renderer/src/im-template/template/locationSharePanel';
-import { wgs84ToGcj02 } from '../src/renderer/src/lib/geolocation';
+import {
+  getDeviceLocation,
+  wgs84ToGcj02,
+  type DeviceLocation,
+} from '../src/renderer/src/lib/geolocation';
 
 const start = vi.hoisted(() => vi.fn());
 const stop = vi.hoisted(() => vi.fn());
@@ -91,6 +95,67 @@ describe('Geolocation 位置接入', () => {
       latitude: 35.6762,
       longitude: 139.6503,
     });
+  });
+
+  it('浏览器定位不可用时回退到桌面端主进程网络定位', async () => {
+    stubGeolocation((_success, error) =>
+      error?.({
+        code: 2,
+        message: 'Failed to query location from network service.',
+      } as GeolocationPositionError),
+    );
+    const fallback: DeviceLocation = {
+      wgs84: WGS_BEIJING,
+      gcj02: GCJ_BEIJING,
+    };
+    const getCurrent = vi.fn().mockResolvedValue({ ok: true, location: fallback });
+    const originalWeq = Object.getOwnPropertyDescriptor(window, 'weq');
+    Object.defineProperty(window, 'weq', {
+      configurable: true,
+      value: { deviceLocation: { getCurrent } },
+    });
+    cleanups.push(() => {
+      if (originalWeq) Object.defineProperty(window, 'weq', originalWeq);
+      else delete (window as { weq?: unknown }).weq;
+    });
+    await expect(getDeviceLocation()).resolves.toEqual(fallback);
+    expect(getCurrent).toHaveBeenCalledTimes(1);
+  });
+
+  it('明确拒绝浏览器定位权限时不走桌面端回退', async () => {
+    stubGeolocation((_success, error) => error?.({ code: 1 } as GeolocationPositionError));
+    const getCurrent = vi.fn();
+    const originalWeq = Object.getOwnPropertyDescriptor(window, 'weq');
+    Object.defineProperty(window, 'weq', {
+      configurable: true,
+      value: { deviceLocation: { getCurrent } },
+    });
+    cleanups.push(() => {
+      if (originalWeq) Object.defineProperty(window, 'weq', originalWeq);
+      else delete (window as { weq?: unknown }).weq;
+    });
+    await expect(getDeviceLocation()).rejects.toMatchObject({ code: 1 });
+    expect(getCurrent).not.toHaveBeenCalled();
+  });
+
+  it('桌面端网络定位失败时把原因抛给界面', async () => {
+    stubGeolocation((_success, error) => error?.({ code: 2 } as GeolocationPositionError));
+    const getCurrent = vi.fn().mockResolvedValue({
+      ok: false,
+      error: '无法通过网络获取当前位置，请检查网络后重试或手动选择位置',
+    });
+    const originalWeq = Object.getOwnPropertyDescriptor(window, 'weq');
+    Object.defineProperty(window, 'weq', {
+      configurable: true,
+      value: { deviceLocation: { getCurrent } },
+    });
+    cleanups.push(() => {
+      if (originalWeq) Object.defineProperty(window, 'weq', originalWeq);
+      else delete (window as { weq?: unknown }).weq;
+    });
+    await expect(getDeviceLocation()).rejects.toThrow(
+      '无法通过网络获取当前位置，请检查网络后重试或手动选择位置',
+    );
   });
 
   it('发送位置面板打开时不静默获取定位，点击按钮后填入坐标和地址', async () => {
