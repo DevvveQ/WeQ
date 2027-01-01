@@ -76,7 +76,7 @@ export function GeneratedExportPane({
     output?: ExportOutputPlan,
   ) => Promise<ExportSavePolicy | null>;
   isCurrent: () => boolean;
-  onStarted: () => void;
+  onStarted: (taskId?: string) => void;
   disabled?: boolean;
 }) {
   const active = useTabActive();
@@ -233,12 +233,12 @@ export function GeneratedExportPane({
       if (includeIntegrityReport === null || !isCurrent()) return;
       const savePolicy = await prepareSave(intent, { kind: 'bundle', name: '生成对话' });
       if (!savePolicy || !isCurrent()) return;
-      await client.account.startGeneratedExport.mutate({
+      const taskId = await client.account.startGeneratedExport.mutate({
         ...frozen,
         savePolicy,
         includeIntegrityReport,
       });
-      if (isCurrent()) onStarted();
+      if (isCurrent()) onStarted(typeof taskId === 'string' && taskId ? taskId : undefined);
     } catch (reason) {
       if (isCurrent()) setError(reason instanceof Error ? reason.message : String(reason));
     } finally {

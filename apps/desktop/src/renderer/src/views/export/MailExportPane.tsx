@@ -27,7 +27,7 @@ export function MailExportPane({
     output?: ExportOutputPlan,
   ) => Promise<ExportSavePolicy | null>;
   isCurrent: () => boolean;
-  onStarted: () => void;
+  onStarted: (taskId?: string) => void;
   disabled?: boolean;
 }) {
   const account = trpc.account.getAccountConfig.useQuery();
@@ -127,13 +127,13 @@ export function MailExportPane({
         name: `邮件导出-${items.length}封`,
       });
       if (!savePolicy || !isCurrent()) return;
-      await client.mail.exportMessages.mutate({
+      const taskId = await client.mail.exportMessages.mutate({
         ...target,
         savePolicy,
         includeIntegrityReport,
       });
       if (isCurrent()) {
-        onStarted();
+        onStarted(typeof taskId === 'string' && taskId ? taskId : undefined);
       }
     } catch (reason) {
       if (isCurrent()) setError(reason instanceof Error ? reason.message : '邮件导出失败');

@@ -1,21 +1,44 @@
 import { usePreferenceState } from '../../lib/clientPreferences';
-import { useRef, useState } from 'react';
-import { Download, CheckCheck, FlipHorizontal2, X, Check, Loader2 } from 'lucide-react';
+import { useRef, useState, type ReactNode } from 'react';
+import {
+  Download,
+  CheckCheck,
+  ExternalLink,
+  FlipHorizontal2,
+  X,
+  Check,
+  Loader2,
+} from 'lucide-react';
 import { client } from '../../trpc/client';
 import { useExportSavePolicy } from '../../hooks/useExportSavePolicy';
 import { ServerSavePrompt } from '../../components/ServerSavePrompt';
 import { ExportReportControl } from './ExportReportControl';
 import { WindowedList } from '../../components/WindowedList';
-import { contentReferenceKey, type ContentReference } from '../../../../shared/content_selection';
+import {
+  contentReferenceKey,
+  type ContentOwner,
+  type ContentReference,
+} from '../../../../shared/content_selection';
+import type { ExportHandoffDraft } from './ArchiveExportPage.shared';
 import '../../styles/content-reference-selection.css';
 import '../../styles/export.css';
 
 export function ReferenceExportTool({
   initial,
+  owner,
+  presentation = 'modal',
   onClose,
+  onOpenInPage,
+  headerActions,
+  onTaskCreated,
 }: {
   initial: ContentReference[];
+  owner?: ContentOwner;
+  presentation?: 'modal' | 'page';
   onClose?: () => void;
+  onOpenInPage?: (draft: ExportHandoffDraft) => void;
+  headerActions?: ReactNode;
+  onTaskCreated?: (taskId: string) => void;
 }) {
   const [pool] = useState(() => [
     ...new Map(initial.map((item) => [contentReferenceKey(item), { ...item }])).values(),
@@ -49,6 +72,7 @@ export function ReferenceExportTool({
         includeIntegrityReport,
       });
       if (id && save.isCurrent()) {
+        if (typeof id === 'string') onTaskCreated?.(id);
         onClose?.();
       }
     } catch (reason) {
@@ -58,8 +82,31 @@ export function ReferenceExportTool({
       setBusy(false);
     }
   }
+  const handleOpenInPage = () => {
+    if (!onOpenInPage) return;
+    const selectedItems = pool
+      .filter((item) => selected.has(contentReferenceKey(item)))
+      .map((item) => ({ ...item }));
+    const first = selectedItems[0] ?? pool[0];
+    const resolvedOwner: ContentOwner = owner
+      ? { ...owner }
+      : first && 'groupCode' in first
+        ? { kind: 'group-albums', container: first.groupCode }
+        : { kind: 'qzone-albums', container: first && 'uin' in first ? first.uin : '' };
+    onOpenInPage({
+      mode: resolvedOwner.kind === 'group-albums' ? 'album' : 'qzone',
+      selection: {
+        owner: resolvedOwner,
+        scope: { type: 'references', items: selectedItems },
+      },
+      fixedScope: false,
+    });
+  };
   return (
-    <section className="weq-reference-export" aria-label="精确内容导出">
+    <section
+      className={`weq-reference-export${presentation === 'page' ? ' is-page' : ''}`}
+      aria-label="精确内容导出"
+    >
       {save.serverLocation ? (
         <ServerSavePrompt name={save.serverLocation.name} onChoose={save.chooseServerLocation} />
       ) : null}
@@ -103,6 +150,18 @@ export function ReferenceExportTool({
         >
           <X size={16} aria-hidden />
         </button>
+        {headerActions}
+        {onOpenInPage ? (
+          <button
+            type="button"
+            className="weq-exp-open-in-page"
+            disabled={busy}
+            onClick={handleOpenInPage}
+          >
+            <ExternalLink size={14} aria-hidden />
+            转到归档与导出页
+          </button>
+        ) : null}
       </header>
       <WindowedList
         items={pool}

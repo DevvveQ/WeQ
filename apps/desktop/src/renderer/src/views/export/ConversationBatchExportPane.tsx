@@ -1,10 +1,20 @@
-import { useEffect, useId, useMemo, useRef, useState, type ComponentProps } from 'react';
-import { Check, Download, MessagesSquare } from 'lucide-react';
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react';
+import { Check, Download, ExternalLink, MessagesSquare } from 'lucide-react';
 import {
   conversationBatchTargets,
+  createToolDraft,
   type ContentSelection,
   type ConversationBatchTarget,
 } from '../../../../shared/content_selection';
+import type { ExportHandoffDraft } from './ArchiveExportPage.shared';
 import { trpc, client } from '../../trpc/client';
 import { useAppDialog } from '../../lib/dialogUtils';
 import { useExportSavePolicy } from '../../hooks/useExportSavePolicy';
@@ -52,12 +62,20 @@ const LazyExportLightbox = lazyPanel<
 
 export function ConversationBatchExportPane({
   initialSelection,
+  presentation = 'modal',
   onClose,
   onAuthorizationChange,
+  onOpenInPage,
+  headerActions,
+  onTaskCreated,
 }: {
   initialSelection: ContentSelection;
+  presentation?: 'modal' | 'page';
   onClose?: () => void;
   onAuthorizationChange?: (state: ExportAuthorizationIndicatorState | null) => void;
+  onOpenInPage?: (draft: ExportHandoffDraft) => void;
+  headerActions?: ReactNode;
+  onTaskCreated?: (taskId: string) => void;
 }) {
   const parsed = useMemo(() => {
     try {
@@ -147,6 +165,8 @@ export function ConversationBatchExportPane({
       );
       setFailures(Object.fromEntries(outcome.failed.map((item) => [item.target.id, item.reason])));
       await utils.account.listExportTasks.invalidate();
+      const latestTaskId = outcome.created[outcome.created.length - 1]?.taskId;
+      if (latestTaskId) onTaskCreated?.(latestTaskId);
       if (!outcome.failed.length && outcome.created.length === pending.length) onClose?.();
     } catch (error) {
       if (isCurrent())
@@ -165,10 +185,41 @@ export function ConversationBatchExportPane({
       </div>
     );
 
+  const openInPageAction = onOpenInPage ? (
+    <button
+      type="button"
+      className="weq-exp-open-in-page"
+      disabled={busy}
+      onClick={() =>
+        onOpenInPage({
+          mode: 'full',
+          selection: createToolDraft('', initialSelection).selection,
+          fixedScope: false,
+        })
+      }
+    >
+      <ExternalLink size={14} aria-hidden />
+      转到归档与导出页
+    </button>
+  ) : null;
+  const combinedHeaderActions =
+    headerActions || openInPageAction ? (
+      <>
+        {headerActions}
+        {openInPageAction}
+      </>
+    ) : null;
+
   return (
-    <section className="weq-conversation-batch-export" aria-label="会话批量导出">
+    <section
+      className={`weq-conversation-batch-export${presentation === 'page' ? ' is-page' : ''}`}
+      aria-label="会话批量导出"
+    >
       {serverLocation ? (
         <ServerSavePrompt name={serverLocation.name} onChoose={chooseServerLocation} />
+      ) : null}
+      {generatedOnly && combinedHeaderActions ? (
+        <div className="weq-exp-inline-actions">{combinedHeaderActions}</div>
       ) : null}
       <ul className="weq-conversation-batch-targets" aria-label="本次导出会话">
         {parsed.targets.map((target) => (
@@ -257,6 +308,7 @@ export function ConversationBatchExportPane({
           onClose={() => onClose?.()}
           onConfirm={submit}
           onAuthorizationChange={onAuthorizationChange}
+          headerActions={combinedHeaderActions}
         />
       )}
     </section>

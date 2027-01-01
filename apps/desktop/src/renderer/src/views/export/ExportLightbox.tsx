@@ -266,6 +266,7 @@ export function ExportLightbox({
   onClose,
   onConfirm,
   onAuthorizationChange,
+  headerActions,
 }: {
   embedded?: boolean;
   hidden?: boolean;
@@ -303,6 +304,8 @@ export function ExportLightbox({
   onClose: () => void;
   onConfirm: (result: LightboxResult) => void;
   onAuthorizationChange?: (state: ExportAuthorizationIndicatorState | null) => void;
+  /** 头部附加动作（如轻弹窗中「转到归档与导出页」按钮）。 */
+  headerActions?: ReactNode;
 }): ReactElement {
   const remote = useRemoteClient();
   const [opts, setOpts] = usePageState<ExportOptions>(
@@ -631,6 +634,9 @@ export function ExportLightbox({
               <ListFilter size={15} />
               编辑列表
             </button>
+          ) : null}
+          {headerActions ? (
+            <div className="weq-exp-dialog-head-actions">{headerActions}</div>
           ) : null}
           <div className="weq-exp-default-actions">
             <button

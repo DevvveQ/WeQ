@@ -25,7 +25,7 @@ export function DatabasePlainExport({
   target,
 }: {
   accountUin: string;
-  onStarted?: () => void;
+  onStarted?: (taskId?: string) => void;
   target?: DatabaseExportTarget;
 }) {
   const tabActive = useTabActive();
@@ -135,7 +135,7 @@ export function DatabasePlainExport({
         targets.length === 1 ? { kind: 'file', name, format: 'db' } : { kind: 'bundle', name },
       );
       if (!savePolicy || !current()) return;
-      await client.account.startDatabasePlainExport.mutate({
+      const taskId = await client.account.startDatabasePlainExport.mutate({
         ...expected,
         mode,
         savePolicy,
@@ -144,7 +144,8 @@ export function DatabasePlainExport({
       });
       if (!sameSource()) return;
       setSelected(new Set());
-      if (tabActiveRef.current) onStarted?.();
+      if (tabActiveRef.current)
+        onStarted?.(typeof taskId === 'string' && taskId ? taskId : undefined);
       else refreshOnResume.current = true;
     } catch (cause) {
       if (current()) setError(cause instanceof Error ? cause.message : String(cause));
