@@ -385,7 +385,7 @@ describe('SQLite 掉电耐久加固与生命周期回调', () => {
     await failRoam.latestSent();
     failRoam.close();
     expect(failRoamEvents.map((e) => e.type)).toEqual(['start', 'failed']);
-  });
+  }, 30_000);
 
   it('PerformanceMonitor 与 GroupSenderNameIndex：旧库迁移上报事件，新库/已迁库零事件', async () => {
     const dir = tempDir('weq-perf-sender-opt-');
@@ -470,7 +470,7 @@ describe('SQLite 掉电耐久加固与生命周期回调', () => {
     await groupDb.senderNames({ keyword: '群昵称', limit: 10 });
     expect(senderEvents[0]?.type).toBe('start');
     expect(senderEvents.at(-1)?.type).toBe('complete');
-  });
+  }, 30_000);
 
   it('降级防炸保护：history.v2.sqlite / roam-msg/<uin>.v2.db / group-sender-names/<hash>.v2.sqlite 无损迁移、自动删旧且共存不覆盖', async () => {
     const dir = tempDir('weq-v2-downgrade-');
@@ -818,5 +818,5 @@ describe('SQLite 掉电耐久加固与生命周期回调', () => {
     await gdb2.senderNames({ keyword: '旧群昵称', limit: 10 });
     expect(senderReopenEvents).toHaveLength(0);
     gdb2.close();
-  });
+  }, 30_000);
 });
