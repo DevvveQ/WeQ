@@ -9,6 +9,8 @@ import {
 } from '../src/renderer/src/components/MessageProvenance.shared';
 import { MessageBubble } from '../src/renderer/src/im-template/template/messageBubble';
 import { acceptPreferences } from '../src/renderer/src/lib/clientPreferences';
+import { useDataSaver } from '../src/renderer/src/lib/dataSaver';
+import { networkCost, UNKNOWN_NETWORK } from '@weq/service/data-saver';
 import { MessageContextMenu } from '../src/renderer/src/im-template/template/messageContextMenu';
 import type { Conversation, Message } from '../src/renderer/src/im-template/template/types';
 import { useViewState } from '../src/renderer/src/state/view';
@@ -205,6 +207,7 @@ beforeEach(() => {
     },
   );
   useViewState.setState({ openedUin: '10001' });
+  useDataSaver.setState({ host: UNKNOWN_NETWORK, status: null, enabled: false });
   acceptPreferences({ revision: 1, values: { showMessageHoverActions: true }, records: {} }, false);
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   host = document.createElement('div');
@@ -372,6 +375,69 @@ describe('语音消息转换入口', () => {
     await settle();
     expect(state.transcribe).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'auto-online.silk', automatic: true }),
+    );
+  });
+
+  it('省流量模式下无本地模型时不空跑在线自动转写，手动触发与退出省流量后恢复自动转写均正常', async () => {
+    state.model = '';
+    state.voiceOnlineAvailable = true;
+    state.automatic = true;
+    useDataSaver.setState({ host: networkCost(true, true, 'system'), status: null, enabled: true });
+
+    render({ identity: 'saver-online.silk' });
+    act(() => state.intersection?.([{ isIntersecting: true }]));
+    await settle();
+    expect(state.transcribe).not.toHaveBeenCalled();
+    expect(transcript()).toBeNull();
+
+    // 手动触发不受省流量限制
+    const button = host.querySelector<HTMLButtonElement>(
+      '.weq-msg-hover-bar button[title="转文字"]',
+    );
+    expect(button).not.toBeNull();
+    await act(async () => button?.click());
+    await settle();
+    expect(state.transcribe).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'saver-online.silk', automatic: false }),
+    );
+    expect(transcript()?.textContent).toBe('合成语音文字');
+
+    // 新语音在省流量期间不发请求，退出省流量后自动补转
+    state.transcribe.mockClear();
+    render({ identity: 'saver-resume.silk' });
+    act(() => state.intersection?.([{ isIntersecting: true }]));
+    await settle();
+    expect(state.transcribe).not.toHaveBeenCalled();
+    expect(transcript()).toBeNull();
+
+    act(() => {
+      useDataSaver.setState({
+        host: networkCost(false, false, 'system'),
+        status: null,
+        enabled: false,
+      });
+    });
+    await settle();
+    expect(state.transcribe).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'saver-resume.silk', automatic: true }),
+    );
+    expect(transcript()?.textContent).toBe('合成语音文字');
+
+    // 有本地模型时省流量仍允许尝试离线自动识别
+    state.transcribe.mockClear();
+    state.model = 'synthetic-model';
+    act(() => {
+      useDataSaver.setState({
+        host: networkCost(true, true, 'system'),
+        status: null,
+        enabled: true,
+      });
+    });
+    render({ identity: 'saver-local.silk' });
+    act(() => state.intersection?.([{ isIntersecting: true }]));
+    await settle();
+    expect(state.transcribe).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'saver-local.silk', automatic: true }),
     );
   });
 

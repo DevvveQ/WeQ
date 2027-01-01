@@ -69,8 +69,13 @@ export function useVoiceTranscription(input: VoiceTranscriptionInput, automatic 
     source?.expectedAccountUin === binding?.expectedAccountUin &&
     source?.expectedAccountConfigId === binding?.expectedAccountConfigId;
   const available = messageReady && Boolean(modelId || onlineReady);
+  // 省流量模式下未安装本地语音模型时，在线自动转写必然被主进程暂缓；直接跳过自动触发，
+  // 避免先展开转圈再静默消失，退出省流量后随状态变化自动补转，手动触发不受影响。
   const shouldResume =
-    available && automatic && Boolean(settings.data?.voiceTranscribe.autoTranscribe);
+    available &&
+    automatic &&
+    Boolean(settings.data?.voiceTranscribe.autoTranscribe) &&
+    !(restricted && !modelId);
   const queryKey = [...getQueryKey(trpc.account), 'voiceTranscription', binding, modelId, input];
   const query = useQuery<VoiceTranscriptionState>({
     queryKey,
