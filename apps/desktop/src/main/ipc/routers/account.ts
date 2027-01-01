@@ -209,6 +209,7 @@ import {
 import { createQQActionsRouter } from './qq_actions';
 import { dbExplorerRouter } from './db_explorer';
 import { annualReportRouter } from './annual_report';
+import { onThisDayRouter } from './on_this_day';
 import { antiRecallRouter } from './anti_recall';
 import { intentSenseRouter } from './intent_sense';
 import { groupEventsRouter } from './group_events';
@@ -1882,6 +1883,8 @@ export const accountRouter = router({
   dbExplorer: dbExplorerRouter,
   // ---- 年度报告（manifest-first, account-scoped）----
   annualReport: annualReportRouter,
+  // ---- 那年今日（全历史 UTC+8 时光胶囊与盲盒穿越，严格只读 nt_msg.db）----
+  onThisDay: onThisDayRouter,
   // ---- 防撤回（拦截 QQ 撤回的 SQL 触发器 + 按会话选择）----
   antiRecall: antiRecallRouter,
   // ---- 意图感知（消息意图/情绪分析 + 对方画像 + 回复建议）----

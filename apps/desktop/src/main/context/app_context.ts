@@ -159,6 +159,7 @@ import {
   DatabaseReaderRefresh,
   GroupNotifyStatus,
   MessageReadIndexDb,
+  QqDb,
   configureQqDatabaseReadOnly,
   configureQqFileWriteRoots,
   databaseUnderMaintenance,
@@ -234,6 +235,7 @@ import {
   runWithOnlineRequestOrigin,
   wrapNativeWithAutoCircuitBreaker,
   AnnualReportService,
+  OnThisDayService,
   ChatImagePredownloadScheduler,
   resolveChatpicFile,
   type UserConfigService,
@@ -1827,6 +1829,8 @@ export interface AccountServices {
   accountConfig: AccountConfigService;
   /** Manifest-first, compile-time annual report page service. */
   annualReport: AnnualReportService;
+  /** 全历史「那年今日」时光胶囊与盲盒穿越服务（严格只读 nt_msg.db）。 */
+  onThisDay: OnThisDayService;
   forwardMsgs: ForwardMsgService;
   /** Q4 合并转发来源会话识别引擎（100% 离线只读 + 内存 LRU）。 */
   forwardSource: ForwardSourceService;
@@ -2601,6 +2605,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
     const favoriteImportClosed = target.services?.favoriteEmojiImport.dispose();
     target.services?.mail.dispose();
     target.services?.annualReport.dispose();
+    target.services?.onThisDay.dispose();
     target.services?.unifiedSearch.dispose();
     target.services?.mediaResource?.dispose();
     target.services?.mediaPredownload?.dispose();
@@ -3472,6 +3477,14 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           }
           return out;
         },
+      }),
+      onThisDay: new OnThisDayService(session, {
+        msgDb: new QqDb(guardedNt, {
+          dbPath: session.msgDbPath,
+          key: session.context.dbKey,
+          algo: algoFor(session.context, session.msgDbPath),
+        }),
+        cacheDirectory: userConfig.cacheDir(join('on-this-day', exportConfigId)),
       }),
       forwardMsgs,
       forwardSource,

@@ -89,6 +89,7 @@
     "./report-time": "./src/account/annual_report/time.ts",
     "./report-assets": "./src/account/annual_report/report-assets.ts",
     "./report-mate": "./src/account/annual_report/report-mate.ts",
+    "./on-this-day": "./src/account/on_this_day/shared.ts",
     "./search-index-retirement": "./src/common/search_index_retirement.ts",
     "./signer-cache": "./src/bootstrap/signer_cache.ts",
     "./settings-catalog": "./src/common/settings_catalog/index.ts",

@@ -19,6 +19,19 @@
 
 // ---- bootstrap ----
 export { AnalysisReportsService } from './account/analysis_reports';
+export {
+  OnThisDayService,
+  type OnThisDayServiceOptions,
+  type OnThisDayConvKind,
+  type OnThisDayConversation,
+  type OnThisDayHighlight,
+  type OnThisDayPhoto,
+  type OnThisDayQueryOptions,
+  type OnThisDayRandomOptions,
+  type OnThisDayResponse,
+  type OnThisDaySummary,
+  type OnThisDayYearSlice,
+} from './account/on_this_day';
 export type {
   ForwardCardTarget,
   ForwardExportTarget,

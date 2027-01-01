@@ -34,6 +34,10 @@ import { PROFILE_QUERY_OPTIONS } from '../lib/profileQuery';
 import { useViewState } from '../state/view';
 import { useThemeStore } from '../state/theme';
 import { trpc } from '../trpc/client';
+import {
+  ChatHomeOnThisDayCapsule,
+  isOnThisDayHomeEnabled,
+} from './on-this-day/ChatHomeOnThisDayCapsule';
 import '../styles/home-layout.css';
 
 interface Verse {
@@ -383,6 +387,8 @@ export function ChatHome({
               yunli={yunli}
             />
           )}
+
+          <ChatHomeOnThisDayCapsule enabled={isOnThisDayHomeEnabled(home)} />
         </div>
       </div>
       {activeAlbum && (
