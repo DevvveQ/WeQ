@@ -844,7 +844,13 @@ html[data-theme='dark'] .tuwen-domain-warning {
 .ark-locate-tools {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
+}
+
+.ark-locate-tools .link-card-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .ark-locate-note {

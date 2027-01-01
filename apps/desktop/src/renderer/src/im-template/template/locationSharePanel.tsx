@@ -26,6 +26,7 @@ import {
   LocateFixed,
   MapPin,
   Maximize2,
+  Navigation,
   Play,
   Search,
   Square,
@@ -58,6 +59,7 @@ import {
 } from './locationShareJoystick.shared';
 import { LocationShareJoystick } from './locationShareJoystick';
 import { DEFAULT_CENTER, DEFAULT_ZOOM } from './locationPicker.shared';
+import { geolocationErrorMessage, getDeviceLocation } from '../../lib/geolocation';
 
 /** 心跳兜底间隔（服务端没给 interval 时）。 */
 const DEFAULT_INTERVAL_SECONDS = 2;
@@ -305,6 +307,9 @@ export function LocationSharePanel({
   const [joinExpired, setJoinExpired] = useState(false);
   const [cardWarning, setCardWarning] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [locating, setLocating] = useState(false);
+  const [locateError, setLocateError] = useState<string | null>(null);
+  const locateSeqRef = useRef(0);
 
   // 地点搜索（idle 选初始点 + active 选点时快速跳转共用）
   const [searchKeyword, setSearchKeyword] = useState('');
@@ -332,6 +337,12 @@ export function LocationSharePanel({
   collapsedRef.current = collapsed;
   const disabledRef = useRef(disabled);
   disabledRef.current = disabled;
+  useEffect(
+    () => () => {
+      locateSeqRef.current += 1;
+    },
+    [],
+  );
 
   const clearSearch = useCallback(() => {
     setSearchKeyword('');
@@ -1122,7 +1133,11 @@ export function LocationSharePanel({
 
   const applySelfPoint = useCallback(
     (longitude: number, latitude: number, explicitLabel?: string, recenter = false) => {
-      setSession((current) => ({ ...current, self: { longitude, latitude } }));
+      setLocateError(null);
+      const nextSelf = { longitude, latitude };
+      // 同步更新引用，避免地址解析先于下一次渲染完成时误判位置已经变化。
+      sessionRef.current = { ...sessionRef.current, self: nextSelf };
+      setSession((current) => ({ ...current, self: nextSelf }));
       setHasCustomStart(true);
       if (explicitLabel !== undefined) {
         setSelfLabel(explicitLabel);
@@ -1157,6 +1172,29 @@ export function LocationSharePanel({
     },
     [resolveAddress],
   );
+
+  /** 显式点击按钮后获取设备当前位置，更新自己的坐标并立即上报。 */
+  const locateCurrentPosition = useCallback(async () => {
+    if (disabled || locating) return;
+    const seq = ++locateSeqRef.current;
+    setLocating(true);
+    setLocateError(null);
+    try {
+      const located = await getDeviceLocation();
+      if (seq !== locateSeqRef.current) return;
+      applySelfPoint(located.gcj02.longitude, located.gcj02.latitude, undefined, true);
+      if (phaseRef.current === 'active') {
+        setPickEnabled(false);
+        setFollowTarget('self');
+        setSelectedMemberId('self');
+        setWaitingTargetUin(null);
+      }
+    } catch (error) {
+      if (seq === locateSeqRef.current) setLocateError(geolocationErrorMessage(error));
+    } finally {
+      if (seq === locateSeqRef.current) setLocating(false);
+    }
+  }, [disabled, locating, applySelfPoint]);
 
   const handleJoystickMove = useCallback((dx: number, dy: number) => {
     moveRef.current = dx === 0 && dy === 0 ? null : { x: dx, y: dy };
@@ -1547,12 +1585,26 @@ export function LocationSharePanel({
                     `${session.self.latitude.toFixed(5)}, ${session.self.longitude.toFixed(5)}`}
                 </>
               ) : (
-                '当前为默认起点（北京天安门），建议先搜地点或点地图选初始位置'
+                '当前为默认起点（北京天安门），建议先搜地点、使用当前位置或点地图选初始位置'
               )}
             </span>
           </div>
 
           <div className={cn('lbs-idle-actions')}>
+            <button
+              type="button"
+              className={cn('lbs-idle-locate')}
+              disabled={disabled || phase === 'starting' || locating}
+              title="使用当前设备位置作为初始位置"
+              onClick={() => void locateCurrentPosition()}
+            >
+              {locating ? (
+                <Loader2 size={13} strokeWidth={2.4} className={cn('lbs-spin')} />
+              ) : (
+                <Navigation size={13} strokeWidth={2.2} />
+              )}
+              <span>{locating ? '定位中…' : '使用当前位置'}</span>
+            </button>
             <button
               type="button"
               className={cn('lbs-primary', primaryWillJoin && 'is-join')}
@@ -1583,6 +1635,11 @@ export function LocationSharePanel({
                 <X size={12} strokeWidth={2.4} />
               </button>
             </div>
+          ) : null}
+          {locateError ? (
+            <span className={cn('lbs-error')} role="alert">
+              {locateError}
+            </span>
           ) : null}
           {session.error ? <span className={cn('lbs-error')}>{session.error}</span> : null}
           {disabled && disabledHint ? <span className={cn('lbs-hint')}>{disabledHint}</span> : null}
@@ -1632,6 +1689,20 @@ export function LocationSharePanel({
               >
                 <LocateFixed size={13} strokeWidth={2.2} />
                 <span>回到我</span>
+              </button>
+              <button
+                type="button"
+                className={cn('lbs-map-action')}
+                disabled={disabled || locating}
+                title={locating ? '正在获取当前位置' : '使用设备当前位置'}
+                onClick={() => void locateCurrentPosition()}
+              >
+                {locating ? (
+                  <Loader2 size={13} strokeWidth={2.4} className={cn('lbs-spin')} />
+                ) : (
+                  <Navigation size={13} strokeWidth={2.2} />
+                )}
+                <span>{locating ? '定位中' : '当前位置'}</span>
               </button>
               <button
                 type="button"
@@ -1839,6 +1910,11 @@ export function LocationSharePanel({
                 <X size={12} strokeWidth={2.4} />
               </button>
             </div>
+          ) : null}
+          {locateError ? (
+            <span className={cn('lbs-error')} role="alert">
+              {locateError}
+            </span>
           ) : null}
           {session.error ? <span className={cn('lbs-error')}>{session.error}</span> : null}
         </>

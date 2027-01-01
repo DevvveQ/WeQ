@@ -370,7 +370,7 @@ describe('LocationSharePanel 初始选点、成员列表与收起保活', () => 
       // 默认提示用户尚未选择初始位置，且不再存在手动「查房间」按钮和双发起按钮
       expect(host.querySelector('.lbs-start-point')?.textContent).toContain('北京天安门');
       expect(host.querySelector('.lbs-probe-btn')).toBeNull();
-      expect(host.querySelectorAll('.lbs-idle-actions button')).toHaveLength(1);
+      expect(host.querySelectorAll('.lbs-idle-actions button')).toHaveLength(2);
 
       // 自动静默探查完成后，状态条与成员胶囊合一展示（不重复人名/人数），并把唯一主按钮切为「加入位置共享」
       expect(query).toHaveBeenCalledTimes(1);
