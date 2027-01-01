@@ -4,6 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_HOME_SETTINGS } from '@weq/service/home-settings';
 import { acceptPreferences, retryPreferences } from '../src/renderer/src/lib/clientPreferences';
 import { ChatHome } from '../src/renderer/src/views/ChatHome';
+import {
+  computeSolarRingGeometry,
+  formatHitokotoSource,
+  formatHomeMoment,
+} from '../src/renderer/src/views/chatHome.helpers';
 import { HomeSettingsSection } from '../src/renderer/src/components/settings/HomeSettingsSection';
 import { SETTINGS_GROUPS } from '../src/renderer/src/components/settings/navigation';
 import {
@@ -513,5 +518,51 @@ describe('主页显示与偏好', () => {
     } finally {
       view.close();
     }
+  });
+  it('一言自动隐藏泛出处，多条候选时点击句子可原地切换下一句', () => {
+    fixture.hitokoto = {
+      data: [
+        { text: '可以回头看，但不能回头走。', from: '网络' },
+        { text: '樱花下落的速度，依然是每秒五厘米。', from: '《秒速五厘米》' },
+      ],
+      isFetching: false,
+      isFetchedAfterMount: true,
+    };
+    const view = mount(ChatHome);
+    try {
+      expect(view.host.textContent).toContain('可以回头看，但不能回头走。');
+      expect(view.host.querySelector('.weq-chathome-from')).toBeNull();
+      const btn = view.host.querySelector<HTMLButtonElement>('.weq-chathome-verse-btn')!;
+      expect(btn).not.toBeNull();
+      act(() => btn.click());
+      expect(view.host.textContent).toContain('樱花下落的速度，依然是每秒五厘米。');
+      expect(view.host.querySelector('.weq-chathome-from')?.textContent).toBe('— 《秒速五厘米》');
+    } finally {
+      view.close();
+    }
+  });
+  it('主页此刻天头、24 小时日光环与泛出处过滤计算准确', () => {
+    expect(formatHitokotoSource('网络')).toBe('');
+    expect(formatHitokotoSource('佚名')).toBe('');
+    expect(formatHitokotoSource(' 《秒速五厘米》 ')).toBe('《秒速五厘米》');
+
+    // 2027-01-01 13:26 北京时间（周五 · 元旦）
+    const newYear = formatHomeMoment(Date.parse('2027-01-01T13:26:00+08:00'));
+    expect(newYear).toEqual({ dateText: '1 月 1 日', weekdayText: '周五', holiday: '元旦' });
+    // 2026-02-16 北京时间（农历腊月廿九 · 除夕）
+    const eve = formatHomeMoment(Date.parse('2026-02-16T12:00:00+08:00'));
+    expect(eve?.holiday).toBe('除夕');
+    // 2026-02-17 北京时间（农历正月初一 · 春节）
+    const springFestival = formatHomeMoment(Date.parse('2026-02-17T12:00:00+08:00'));
+    expect(springFestival?.holiday).toBe('春节');
+
+    // 12:00 光珠在正顶 (120, 24)，18:00 在正右 (216, 120)
+    const noon = computeSolarRingGeometry(12, 0);
+    expect(noon.clockLabel).toBe('12:00');
+    expect(noon.beadX).toBeCloseTo(120, 1);
+    expect(noon.beadY).toBeCloseTo(24, 1);
+    const dusk = computeSolarRingGeometry(18, 0);
+    expect(dusk.beadX).toBeCloseTo(216, 1);
+    expect(dusk.beadY).toBeCloseTo(120, 1);
   });
 });

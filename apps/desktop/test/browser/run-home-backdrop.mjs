@@ -163,6 +163,13 @@ try {
       }, theme);
       if (mode === 'ready') {
         await page.locator('.weq-chathome-qqshow').waitFor({ state: 'visible' });
+        const narrow = width <= 590 || height <= 460;
+        if (narrow) {
+          const more = page.locator('.weq-home-tags-more');
+          await more.waitFor({ state: 'visible' });
+          assert.equal(await more.textContent(), '+5');
+          await more.click();
+        }
         const layout = await page.evaluate(() => {
           const image = document.querySelector('.weq-chathome-qqshow');
           const stage = document.querySelector('.weq-chathome-stage');
@@ -181,6 +188,7 @@ try {
             readable: tags.every((tag, i) => {
               const a = tag.getBoundingClientRect();
               return (
+                a.width > 0 &&
                 tag.scrollWidth <= tag.clientWidth &&
                 a.left >= 0 &&
                 a.right <= innerWidth &&
@@ -248,7 +256,7 @@ try {
   const stage = page.locator('.weq-chathome-stage');
   await greeting.waitFor();
   const stageBaseline = await stage.boundingBox();
-  let greetingBaseline = await greeting.boundingBox();
+  const greetingBaseline = await greeting.boundingBox();
   for (const [phase, populated] of [
     [1, '.weq-chathome-qqshow'],
     [2, '.weq-home-tag'],
@@ -264,12 +272,7 @@ try {
       .waitFor({ state: phase === 2 ? 'attached' : 'visible' });
     const currentGreeting = await greeting.boundingBox();
     assert.deepEqual(await stage.boundingBox(), stageBaseline, `首页阶段 ${phase} 移动了舞台`);
-    if (phase === 2) {
-      assert.ok(currentGreeting.y > greetingBaseline.y, '标签出现后问候语应让出标签所需空间');
-      greetingBaseline = currentGreeting;
-    } else {
-      assert.deepEqual(currentGreeting, greetingBaseline, `首页阶段 ${phase} 移动了问候语`);
-    }
+    assert.deepEqual(currentGreeting, greetingBaseline, `首页阶段 ${phase} 移动了问候语`);
   }
   await page.setViewportSize({ width: 1000, height: 700 });
   for (const layout of ['yunli', 'ring']) {

@@ -1,6 +1,6 @@
 import { calendarParts } from '@weq/time';
 /**
- * 聊天页门面（无选中会话时的落地页）——「个性装扮」版。
+ * 聊天页门面（无选中会话时的落地页）——「此刻扉页」版。
  *
  * 素材全部取自 `settings.homeDress`（bootstrap 阶段写入的快照，见 user_config.ts），
  * 装扮快照只读；头像走本地优先链路并在主页重新聚焦时复核。四层自下而上（部件本体在 components/dressPieces，与他人的
@@ -8,8 +8,8 @@ import { calendarParts } from '@weq/time';
  *
  *   ① 背景：名片装扮。有视频就播视频、否则用静图；两者都无则整层不渲染，透出主题画布。
  *   ② 浮屏：方形小图从上方随机位置旋转下落，同一时刻 2–4 个。没有就不飘。
- *   ③ 头像和挂件，或用户开启的 QQ 秀。
- *   ④ 个性标签默认环绕头像。云离宽窗沿两侧排列，窄窗移到下方。标签、问候语与一言可独立开关。
+ *   ③ 头像和挂件（云离配 24 小时日光单环），或用户开启的 QQ 秀。
+ *   ④ 个性标签默认环绕头像。云离宽窗轻雾散落两侧，窄窗收于一言下方并按前 5 枚折叠展开。
  * 有背景时整页文字改用亮色 + 阴影（名片多是深色照片），故 `.is-onphoto` 一档。
  */
 
@@ -22,6 +22,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { DEFAULT_HOME_SETTINGS } from '@weq/service/home-settings';
 import { AvatarOrb, CardBackdrop, ScreenRain, TagRing } from '../components/dressPieces';
 import { useTagDrag } from '../components/dressPieces.shared';
@@ -34,6 +35,13 @@ import { PROFILE_QUERY_OPTIONS } from '../lib/profileQuery';
 import { useViewState } from '../state/view';
 import { useThemeStore } from '../state/theme';
 import { trpc } from '../trpc/client';
+import {
+  MOBILE_TAG_INITIAL_LIMIT,
+  computeSolarRingGeometry,
+  formatHitokotoSource,
+  formatHomeMoment,
+  type HomeMomentInfo,
+} from './chatHome.helpers';
 import {
   ChatHomeOnThisDayCapsule,
   isOnThisDayHomeEnabled,
@@ -48,8 +56,8 @@ interface Verse {
 const EMPTY_VERSES: Verse[] = [];
 
 /** 按当前时刻给中文问候语（全站界面文案用中文，不混英文招呼）。 */
-function greetWord(): string {
-  const h = calendarParts(Date.now())!.hour;
+function greetWord(nowMs: number): string {
+  const h = calendarParts(nowMs)!.hour;
   if (h < 5) return '夜深了';
   if (h < 11) return '早上好';
   if (h < 13) return '中午好';
@@ -58,13 +66,70 @@ function greetWord(): string {
   return '夜深了';
 }
 
+/** 按分钟低频推进时刻，供 24 小时日光环与问候语跟随当前时间。 */
+function useNowMinute(): number {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const sync = () => {
+      if (document.visibilityState !== 'hidden') {
+        setNowMs(Date.now());
+      }
+    };
+    const timer = window.setInterval(sync, 60_000);
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', sync);
+    };
+  }, []);
+
+  return nowMs;
+}
+
+/** 顶部极轻「此刻坐标」天头（无边框无胶囊）。 */
+function HomeMoment({ moment }: { moment: HomeMomentInfo }) {
+  return (
+    <div className="weq-chathome-moment">
+      <span>{moment.dateText}</span>
+      {moment.weekdayText && (
+        <>
+          <span className="weq-chathome-moment-sep" aria-hidden>
+            ·
+          </span>
+          <span>{moment.weekdayText}</span>
+        </>
+      )}
+      {moment.holiday && (
+        <>
+          <span className="weq-chathome-moment-sep" aria-hidden>
+            ·
+          </span>
+          <span className="weq-chathome-moment-holiday">{moment.holiday}</span>
+        </>
+      )}
+    </div>
+  );
+}
+
 /**
- * 一言打字机。取随机一句逐字打出，云离打完隐藏光标、
- * 句子不再切换。随机性来自后端每次进首页重新洗牌（verses[0] 即随机）。
+ * 一言打字机。取随机一句逐字打出，云离打完隐藏光标；
+ * 词库有多条候选时点击句子可原地柔滑切换到下一句，泛出处（网络/佚名等）自动省略。
  */
-function HitokotoTicker({ verse, yunli }: { verse: Verse; yunli: boolean }) {
+function HitokotoTicker({
+  verse,
+  yunli,
+  canCycle,
+  onCycle,
+}: {
+  verse: Verse;
+  yunli: boolean;
+  canCycle: boolean;
+  onCycle: () => void;
+}) {
   const [display, setDisplay] = useState('');
   const [showFrom, setShowFrom] = useState(false);
+  const source = formatHitokotoSource(verse.from);
 
   useEffect(() => {
     let cancelled = false;
@@ -98,39 +163,70 @@ function HitokotoTicker({ verse, yunli }: { verse: Verse; yunli: boolean }) {
     };
   }, [verse.text, verse.from]);
 
-  return (
-    <div className="weq-chathome-hitokoto">
-      <p className="weq-chathome-verse">
-        <span className="weq-chathome-verse-measure" aria-hidden>
-          {verse.text}
-          <span className="weq-chathome-caret" />
-        </span>
+  const verseContent = (
+    <>
+      <span className="weq-chathome-verse-measure" aria-hidden>
+        {verse.text}
+        <span className="weq-chathome-caret" />
+      </span>
+      <span className="weq-chathome-verse-live">
         <span>
           {display}
           {(!yunli || !showFrom) && <span className="weq-chathome-caret" aria-hidden />}
         </span>
-      </p>
-      <p className={`weq-chathome-from${showFrom && verse.from ? ' is-shown' : ''}`}>
-        {verse.from && !yunli ? `—— ${verse.from}` : verse.from}
-      </p>
+        {canCycle && (
+          <RefreshCw
+            size={13}
+            strokeWidth={1.9}
+            className="weq-chathome-verse-refresh"
+            aria-hidden
+          />
+        )}
+      </span>
+    </>
+  );
+
+  return (
+    <div className="weq-chathome-hitokoto">
+      {canCycle ? (
+        <button
+          type="button"
+          className="weq-chathome-verse weq-chathome-verse-btn"
+          title="点击换一句"
+          aria-label={`${verse.text}，点击换一句`}
+          onClick={onCycle}
+        >
+          {verseContent}
+        </button>
+      ) : (
+        <p className="weq-chathome-verse">{verseContent}</p>
+      )}
+      {source ? (
+        <p className={`weq-chathome-from${showFrom ? ' is-shown' : ''}`}>— {source}</p>
+      ) : null}
     </div>
   );
 }
 
-/** 标签按左右交替排列。每侧至多五项，越靠近两端越向头像收拢。 */
+/** 标签按左右交替排列。每侧至多五项，越靠近两端越向头像收拢；窄屏由 CSS 收于一言下方并按前 5 枚折叠。 */
 function HomeTags({
   tags,
   activeTag,
+  expanded,
+  onExpand,
   onTagClick,
 }: {
   tags: string[];
   activeTag?: string;
+  expanded: boolean;
+  onExpand: () => void;
   onTagClick: (tag: string, anchor: HTMLButtonElement) => void;
 }) {
   const dragHandlers = useTagDrag();
   if (!tags.length) return null;
+  const hiddenCount = Math.max(0, tags.length - MOBILE_TAG_INITIAL_LIMIT);
   return (
-    <div className="weq-home-tags">
+    <div className={`weq-home-tags${expanded ? ' is-expanded' : ''}`}>
       {tags.map((label, index) => {
         const side = index % 2;
         const count = Math.ceil((tags.length - side) / 2);
@@ -155,6 +251,16 @@ function HomeTags({
           </button>
         );
       })}
+      {hiddenCount > 0 && !expanded && (
+        <button
+          type="button"
+          className="weq-home-tags-more"
+          aria-label={`展开其余 ${hiddenCount} 个个性标签`}
+          onClick={onExpand}
+        >
+          +{hiddenCount}
+        </button>
+      )}
     </div>
   );
 }
@@ -222,22 +328,33 @@ function HomeTagAlbum({
   );
 }
 
-function HomeOrbit() {
+/** 24 小时日光单环：四时微刻度 + 今日已流经弧段 + 停在当前时刻的光珠。 */
+function HomeOrbit({ nowMs }: { nowMs: number }) {
+  const parts = calendarParts(nowMs);
+  const solar = computeSolarRingGeometry(parts?.hour ?? 12, parts?.minute ?? 0);
   return (
-    <svg className="weq-home-orbit" viewBox="0 0 360 240" fill="none" aria-hidden="true">
-      <g stroke="currentColor" strokeWidth="0.8">
-        <circle cx="180" cy="120" r="94" opacity=".26" />
-        <circle cx="180" cy="120" r="112" opacity=".36" strokeDasharray="1 6" />
-        <ellipse cx="180" cy="120" rx="163" ry="52" transform="rotate(-17 180 120)" opacity=".32" />
+    <svg
+      className="weq-home-orbit"
+      viewBox="0 0 240 240"
+      fill="none"
+      aria-hidden="true"
+      data-solar-clock={solar.clockLabel}
+    >
+      <circle className="weq-home-orbit-track" cx="120" cy="120" r="96" strokeWidth="1" />
+      <g className="weq-home-orbit-ticks" strokeWidth="1" strokeLinecap="round">
+        <line x1="120" y1="20" x2="120" y2="26" />
+        <line x1="220" y1="120" x2="214" y2="120" />
+        <line x1="120" y1="220" x2="120" y2="214" />
+        <line x1="20" y1="120" x2="26" y2="120" />
       </g>
-      <g fill="currentColor">
-        <circle cx="26" cy="168" r="3" />
-        <circle cx="318" cy="50" r="2" />
-        <circle cx="243" cy="190" r="3" />
-        <path d="M260 29Q261 40 271 41Q261 42 260 53Q259 42 249 41Q259 40 260 29Z" />
-        <path d="M93 58Q94 65 100 66Q94 67 93 74Q92 67 86 66Q92 65 93 58Z" opacity=".7" />
-        <path d="M118 192Q119 202 128 203Q119 204 118 214Q117 204 108 203Q117 202 118 192Z" />
-      </g>
+      <path
+        className="weq-home-orbit-elapsed"
+        d={solar.pathD}
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+      <circle className="weq-home-orbit-halo" cx={solar.beadX} cy={solar.beadY} r="7.5" />
+      <circle className="weq-home-orbit-bead" cx={solar.beadX} cy={solar.beadY} r="3.4" />
     </svg>
   );
 }
@@ -252,6 +369,8 @@ export function ChatHome({
   // 订阅深浅色:被拦截的会员广告占位图按主题换图,主题切换时 URL 要重建重拉。
   useThemeStore((s) => s.resolved);
   const yunli = useThemeStore((s) => s.componentStyle === 'yunli');
+  const nowMs = useNowMinute();
+  const moment = useMemo(() => formatHomeMoment(nowMs), [nowMs]);
   const settings = trpc.bootstrap.getSettings.useQuery(undefined, { refetchOnWindowFocus: false });
   const home = settings.data?.home ?? DEFAULT_HOME_SETTINGS;
   const uin = useViewState((s) => s.openedUin) ?? '';
@@ -281,6 +400,7 @@ export function ChatHome({
   });
   const dress = dressQuery.data;
   const tags = home.showTags ? [...new Set(dress?.tags)].slice(0, 10) : [];
+  const [tagsExpanded, setTagsExpanded] = useState(false);
   const [album, setAlbum] = useState<{
     tag: string;
     anchor: HTMLButtonElement;
@@ -319,6 +439,9 @@ export function ChatHome({
         !blocked.some((word) => `${verse.text}\n${verse.from}`.toLowerCase().includes(word)),
     );
   }, [verses, home.blockedWords]);
+  const [verseCursor, setVerseCursor] = useState(0);
+  const currentVerse =
+    visibleVerses.length > 0 ? visibleVerses[verseCursor % visibleVerses.length] : undefined;
   const name = nickname?.trim() || '';
 
   const widgetUrl = dressUrl(dress?.widgetUrl ?? '');
@@ -336,10 +459,11 @@ export function ChatHome({
 
       <div className="weq-chathome-content">
         <div className="weq-chathome-inner">
+          {yunli && moment && <HomeMoment moment={moment} />}
           <div className="weq-chathome-hero">
             <div className="weq-home-portrait">
               <div className="weq-chathome-stage">
-                {yunli && !hasBackdrop && <HomeOrbit />}
+                {yunli && !showReady && <HomeOrbit nowMs={nowMs} />}
                 {!showReady && (
                   <AvatarOrb
                     avatarUrl={selfAvatarUrl}
@@ -372,22 +496,33 @@ export function ChatHome({
                 )}
               </div>
               {yunli && (
-                <HomeTags tags={tags} activeTag={activeAlbum?.tag} onTagClick={openAlbum} />
+                <HomeTags
+                  tags={tags}
+                  activeTag={activeAlbum?.tag}
+                  expanded={tagsExpanded}
+                  onExpand={() => setTagsExpanded(true)}
+                  onTagClick={openAlbum}
+                />
               )}
             </div>
             {home.showGreeting && (
               <h1 className="weq-chathome-greet">
-                <span className="weq-chathome-greet-hi">{greetWord()}</span>
+                <span className="weq-chathome-greet-hi">
+                  {greetWord(nowMs)}
+                  {name ? '，' : ''}
+                </span>
                 {name ? <span className="weq-chathome-greet-name">{name}</span> : null}
               </h1>
             )}
           </div>
 
-          {wantHitokoto && visibleVerses[0] && (
+          {wantHitokoto && currentVerse && (
             <HitokotoTicker
-              key={`${visibleVerses[0].text}\n${visibleVerses[0].from}`}
-              verse={visibleVerses[0]}
+              key={`${currentVerse.text}\n${currentVerse.from}`}
+              verse={currentVerse}
               yunli={yunli}
+              canCycle={visibleVerses.length > 1}
+              onCycle={() => setVerseCursor((prev) => prev + 1)}
             />
           )}
 

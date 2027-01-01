@@ -139,9 +139,12 @@ function ChatHomeOnThisDayCapsuleInner({ revealReady }: { revealReady: boolean }
         <span className="weq-otd-capsule-body">
           <span className="weq-otd-capsule-meta">
             <span className="weq-otd-capsule-era">{summary.eraLabel}</span>
+            <span className="weq-otd-capsule-sep" aria-hidden>
+              ·
+            </span>
             <span className="weq-otd-capsule-conv">{summary.convName}</span>
             {summary.yearCount > 1 && (
-              <span className="weq-otd-capsule-years">等 {summary.yearCount} 年</span>
+              <span className="weq-otd-capsule-years">共 {summary.yearCount} 年</span>
             )}
           </span>
           <span className="weq-otd-capsule-excerpt">{summary.excerpt}</span>
