@@ -117,6 +117,7 @@ html[data-component-style][data-theme]:not([data-component-style='classic'])
   ):not(
     :where(
       html:is([data-component-style='qqnt'], [data-component-style='yunli']) button,
+      .weq-chathome-verse-btn,
       .weq-profile-data-action,
       .weq-profile-section-action,
       .weq-group-text-action,
@@ -159,6 +160,7 @@ html[data-component-style][data-theme]:not([data-component-style='classic'])
   ):not(
     :where(
       html:is([data-component-style='qqnt'], [data-component-style='yunli']) button,
+      .weq-chathome-verse-btn,
       .weq-profile-data-action,
       .weq-profile-section-action,
       .weq-group-text-action,
@@ -192,6 +194,7 @@ html[data-component-style][data-theme]:not([data-component-style='classic'])
   ):not(:disabled, [aria-disabled='true'], [data-danger]):not(
     :where(
       html:is([data-component-style='qqnt'], [data-component-style='yunli']) button,
+      .weq-chathome-verse-btn,
       .weq-rail-button,
       .primary,
       .danger,
