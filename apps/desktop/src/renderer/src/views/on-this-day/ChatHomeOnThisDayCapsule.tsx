@@ -67,7 +67,7 @@ function CapsuleThumb({
   return (
     <span className="weq-otd-capsule-media is-avatar" aria-hidden>
       {avatar.url || avatar.uin ? (
-        <QqAvatar url={avatar.url} uin={avatar.uin} size={34} />
+        <QqAvatar url={avatar.url} uin={avatar.uin} size={30} />
       ) : (
         <DefaultAvatar seed={conv || convName} />
       )}
@@ -75,7 +75,17 @@ function CapsuleThumb({
   );
 }
 
-function ChatHomeOnThisDayCapsuleInner() {
+const CAPSULE_REVEAL_DELAY_MS = 100;
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+function ChatHomeOnThisDayCapsuleInner({ revealReady }: { revealReady: boolean }) {
   const query = trpc.account.onThisDay.summary.useQuery(undefined, {
     staleTime: 10 * 60_000,
     refetchOnWindowFocus: false,
@@ -83,7 +93,27 @@ function ChatHomeOnThisDayCapsuleInner() {
   });
 
   const summary = query.data;
-  if (!summary?.hasData) return null;
+  const canShow = Boolean(revealReady && summary?.hasData);
+  const [shown, setShown] = useState(() => canShow && prefersReducedMotion());
+
+  useEffect(() => {
+    if (!canShow) {
+      setShown(false);
+      return undefined;
+    }
+    if (prefersReducedMotion()) {
+      setShown(true);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      setShown(true);
+    }, CAPSULE_REVEAL_DELAY_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [canShow]);
+
+  if (!summary?.hasData || !shown) return null;
 
   const openOnThisDay = () => {
     requestMainViewNavigation('on-this-day');
@@ -129,7 +159,14 @@ function ChatHomeOnThisDayCapsuleInner() {
  * - 开关关闭或今日无历史记录时彻底不渲染、不占位；
  * - 兼容单元测试里未 stub `trpc.account.onThisDay` 的场景。
  */
-export function ChatHomeOnThisDayCapsule({ enabled }: { enabled: boolean }) {
+export function ChatHomeOnThisDayCapsule({
+  enabled,
+  revealReady = true,
+}: {
+  enabled: boolean;
+  /** 是否允许显现（例如等待主页一言加载完成后再衔接柔和入场）；不影响数据并行预取。 */
+  revealReady?: boolean;
+}) {
   const [deferredReady, setDeferredReady] = useState(false);
 
   useEffect(() => {
@@ -151,5 +188,5 @@ export function ChatHomeOnThisDayCapsule({ enabled }: { enabled: boolean }) {
   );
   if (!enabled || !deferredReady || !hasEndpoint) return null;
 
-  return <ChatHomeOnThisDayCapsuleInner />;
+  return <ChatHomeOnThisDayCapsuleInner revealReady={revealReady} />;
 }

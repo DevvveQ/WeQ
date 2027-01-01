@@ -474,7 +474,7 @@ html[data-weq-layout='single']
   justify-content: flex-end;
 }
 
-/* 纯悬停模式：绝对定位淡入，不撑高气泡、不占空宽。 */
+/* 纯悬停模式：绝对定位淡入，不撑高气泡、不占空宽；过渡节奏与桌面悬停快捷条保持一致。 */
 .weq-message-provenance.is-side.is-hover-only {
   position: absolute;
   inset-block-end: 2px;
@@ -485,7 +485,8 @@ html[data-weq-layout='single']
   padding-inline-start: var(--weq-msg-meta-side-gap);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 140ms ease;
+  transition: opacity var(--weq-motion-enter, 150ms)
+    var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .message-line.mine .weq-message-provenance.is-side.is-hover-only {
@@ -521,7 +522,8 @@ html[data-weq-layout='single']
   padding-block-end: 4px;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 140ms ease;
+  transition: opacity var(--weq-motion-enter, 150ms)
+    var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .message-line.mine .weq-message-provenance.is-side:not(.is-hover-only) > .weq-meta-hover-group {
@@ -581,49 +583,81 @@ html[data-weq-layout='single']
   gap: 6px;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 140ms ease;
+  transition: opacity var(--weq-motion-enter, 150ms)
+    var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
-/* 悬停热区覆盖消息行与微信息位本身；聚焦态仅在非指针模式下视同悬停，避免重按/Esc 归还焦点或点击复制后常驻。 */
-.message-line:hover .weq-message-provenance.is-side.is-hover-only,
-.message-line:has(> .message-bubble.context-active) .weq-message-provenance.is-side.is-hover-only,
-.weq-message-side:hover > .weq-message-provenance.is-side.is-hover-only,
-.weq-message-provenance.is-side.is-hover-only:hover,
-.message-line:hover .weq-message-provenance.is-side:not(.is-hover-only) > .weq-meta-hover-group,
-.message-line:has(> .message-bubble.context-active)
-  .weq-message-provenance.is-side:not(.is-hover-only)
-  > .weq-meta-hover-group,
-.weq-message-side:hover
-  > .weq-message-provenance.is-side:not(.is-hover-only)
-  > .weq-meta-hover-group,
-.weq-message-provenance.is-side:not(.is-hover-only):hover > .weq-meta-hover-group,
-.message-line:hover .weq-message-provenance .weq-meta-hover-item,
-.weq-message-provenance:hover .weq-meta-hover-item,
-:where(:root:not([data-weq-input-modality='pointer']))
-  .message-line:focus-visible
-  .weq-message-provenance.is-side.is-hover-only,
-:where(:root:not([data-weq-input-modality='pointer']))
-  .weq-message-side:focus-within
+/* 侧边悬停元信息与消息悬停快捷条（.weq-msg-hover-bar）共用完全一致的触发条件、焦点态与过渡节奏：
+ * 仅在悬停气泡正文 / 外侧边栏 / 快捷条（或键盘聚焦）且未展开右键菜单时同步显现，
+ * 鼠标在气泡、元信息与工具栏之间移动时同步淡入淡出、不闪烁、不错拍；
+ * 非侧边 heading 场景保留标题区悬停与键盘聚焦显示。 */
+.message-line:not(.selection-mode)
+  > .message-bubble:not(.context-active)
+  > .weq-repeat-content:has(
+    > :is(.message-content, .weq-collapsible-wrap, .weq-message-side):hover,
+    > .weq-message-side > .weq-msg-hover-bar:is(:hover, :focus-within)
+  )
+  > .weq-message-side
   > .weq-message-provenance.is-side.is-hover-only,
-:where(:root:not([data-weq-input-modality='pointer']))
-  .weq-message-provenance.is-side.is-hover-only:focus-within,
-:where(:root:not([data-weq-input-modality='pointer']))
-  .message-line:focus-visible
-  .weq-message-provenance.is-side:not(.is-hover-only)
-  > .weq-meta-hover-group,
-:where(:root:not([data-weq-input-modality='pointer']))
-  .weq-message-side:focus-within
+.message-line:not(.selection-mode)
+  > .message-bubble:not(.context-active)
+  > .weq-repeat-content:has(
+    > :is(.message-content, .weq-collapsible-wrap, .weq-message-side):hover,
+    > .weq-message-side > .weq-msg-hover-bar:is(:hover, :focus-within)
+  )
+  > .weq-message-side
   > .weq-message-provenance.is-side:not(.is-hover-only)
   > .weq-meta-hover-group,
-:where(:root:not([data-weq-input-modality='pointer']))
-  .weq-message-provenance.is-side:not(.is-hover-only):focus-within
+.message-line:not(.selection-mode)
+  > .message-bubble:not(.context-active)
+  > .weq-repeat-content:has(
+    > :is(.message-content, .weq-collapsible-wrap, .weq-message-side):hover,
+    > .weq-message-side > .weq-msg-hover-bar:is(:hover, :focus-within)
+  )
+  > .weq-message-side
+  > .weq-message-provenance.is-side
+  .weq-meta-hover-item,
+.message-line:not(.selection-mode):focus-visible
+  > .message-bubble:not(.context-active)
+  > .weq-repeat-content
+  > .weq-message-side
+  > .weq-message-provenance.is-side.is-hover-only,
+.message-line:not(.selection-mode):focus-visible
+  > .message-bubble:not(.context-active)
+  > .weq-repeat-content
+  > .weq-message-side
+  > .weq-message-provenance.is-side:not(.is-hover-only)
   > .weq-meta-hover-group,
-:where(:root:not([data-weq-input-modality='pointer']))
-  .message-line:focus-visible
-  .weq-message-provenance
+.message-line:not(.selection-mode):focus-visible
+  > .message-bubble:not(.context-active)
+  > .weq-repeat-content
+  > .weq-message-side
+  > .weq-message-provenance.is-side
   .weq-meta-hover-item,
 :where(:root:not([data-weq-input-modality='pointer']))
-  .weq-message-provenance:focus-within
+  .message-line:not(.selection-mode)
+  > .message-bubble:not(.context-active)
+  > .weq-repeat-content
+  > .weq-message-side:focus-within
+  > .weq-message-provenance.is-side.is-hover-only,
+:where(:root:not([data-weq-input-modality='pointer']))
+  .message-line:not(.selection-mode)
+  > .message-bubble:not(.context-active)
+  > .weq-repeat-content
+  > .weq-message-side:focus-within
+  > .weq-message-provenance.is-side:not(.is-hover-only)
+  > .weq-meta-hover-group,
+:where(:root:not([data-weq-input-modality='pointer']))
+  .message-line:not(.selection-mode)
+  > .message-bubble:not(.context-active)
+  > .weq-repeat-content
+  > .weq-message-side:focus-within
+  > .weq-message-provenance.is-side
+  .weq-meta-hover-item,
+.weq-message-heading:hover > .weq-message-provenance .weq-meta-hover-item,
+:where(:root:not([data-weq-input-modality='pointer']))
+  .weq-message-heading
+  > .weq-message-provenance:focus-within
   .weq-meta-hover-item {
   opacity: 1;
   pointer-events: auto;

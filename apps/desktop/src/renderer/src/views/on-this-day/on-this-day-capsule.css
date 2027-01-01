@@ -1,16 +1,17 @@
 /* ==========================================================================
  * ChatHome 底部「那年今日」轻量入口样式
- * 独立于完整页 `on-this-day.css`，避免首屏 ChatHome 急切打包整份页面样式。
+ * 独立于完整页 `on-this-day.css`，避免首屏 ChatHome 急切打包整份页面样式；
+ * 视觉语言对齐主页个性标签与一言（轻通透表面、柔边框、轻投影、从容缓出入场）。
  * ========================================================================== */
 
 @keyframes weq-otd-capsule-in {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.985);
+    transform: translateY(5px);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
 }
 
@@ -20,24 +21,27 @@
   justify-content: center;
   padding-top: 2px;
   padding-bottom: 4px;
-  animation: weq-otd-capsule-in var(--weq-motion-page, 180ms)
-    var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)) backwards;
+  animation: weq-otd-capsule-in 300ms var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1))
+    backwards;
 }
 
 .weq-otd-capsule {
-  --weq-otd-capsule-pad: 6px;
+  --weq-otd-capsule-pad: 5px;
   --weq-otd-capsule-radius: var(--weq-radius-pill, 999px);
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  width: min(420px, 100%);
-  /* 左侧圆形媒体严格遵守同心几何：上 = 下 = 左 = pad */
+  gap: 9px;
+  width: fit-content;
+  max-width: min(380px, 100%);
+  /* 左侧媒体严格遵守同心几何：上 = 下 = 左 = pad */
   padding: var(--weq-otd-capsule-pad) 12px var(--weq-otd-capsule-pad) var(--weq-otd-capsule-pad);
   border-radius: var(--weq-radius-pill, 999px);
-  border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 22%, var(--weq-border-subtle));
-  background: var(--weq-skin-surface, var(--weq-bg-surface));
-  color: var(--weq-fg-primary);
-  box-shadow: var(--weq-skin-shadow, var(--weq-shadow-card));
+  border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 14%, var(--weq-border-subtle));
+  background: color-mix(in srgb, var(--weq-bg-surface) 74%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--weq-fg-secondary);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--weq-fg-primary) 4%, transparent);
   cursor: pointer;
   text-align: left;
   transition:
@@ -45,13 +49,16 @@
     var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)),
     background-color var(--weq-motion-enter, 150ms)
     var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+    color var(--weq-motion-enter, 150ms) var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)),
     box-shadow var(--weq-motion-enter, 150ms) var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)),
     transform var(--weq-motion-switch, 105ms) var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .weq-otd-capsule:hover {
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 46%, var(--weq-border-subtle));
-  background: var(--weq-bg-elevated, var(--weq-bg-surface));
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 32%, var(--weq-border-subtle));
+  background: color-mix(in srgb, var(--weq-bg-surface) 92%, transparent);
+  color: var(--weq-fg-primary);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
   transform: translateY(-1px);
 }
 
@@ -64,24 +71,72 @@
   outline-offset: 2px;
 }
 
-.weq-chathome.is-onphoto .weq-otd-capsule {
-  border-color: var(--weq-border-strong);
+html[data-theme='dark'] .weq-otd-capsule {
+  border-color: color-mix(in srgb, var(--weq-fg-primary) 10%, transparent);
+  background: color-mix(in srgb, var(--weq-bg-surface) 64%, transparent);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
+}
+
+html[data-theme='dark'] .weq-otd-capsule:hover {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 36%, var(--weq-border-subtle));
   background: color-mix(in srgb, var(--weq-bg-surface) 84%, transparent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  color: var(--weq-fg-primary);
-  box-shadow: var(--weq-shadow-card);
+}
+
+/* 云离主页：与 .weq-home-tag 保持同一轻量柔雾质感 */
+html[data-component-style='yunli'] .weq-otd-capsule {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 13%, transparent);
+  background: color-mix(in srgb, var(--weq-bg-surface) 78%, transparent);
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--weq-fg-primary) 3%, transparent);
+}
+
+html[data-component-style='yunli'] .weq-otd-capsule:hover {
+  background: var(--weq-bg-surface);
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 40%, transparent);
+}
+
+/* 琉璃主页：半透玻璃层对齐主舞台质感 */
+html[data-component-style='liuli'] .weq-otd-capsule {
+  background: color-mix(in srgb, var(--weq-bg-surface) 60%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+/* 照片/视频名片背景态：融入 .is-onphoto 轻透磨砂氛围，不生硬盖白卡 */
+.weq-chathome.is-onphoto .weq-otd-capsule {
+  border-color: rgba(255, 255, 255, 0.2);
+  background: rgba(12, 16, 24, 0.34);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
 }
 
 .weq-chathome.is-onphoto .weq-otd-capsule:hover {
-  background: color-mix(in srgb, var(--weq-bg-surface) 92%, transparent);
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 42%, var(--weq-border-strong));
+  background: rgba(12, 16, 24, 0.48);
+  border-color: rgba(255, 255, 255, 0.34);
+  color: #ffffff;
+}
+
+.weq-chathome.is-onphoto .weq-otd-capsule-meta,
+.weq-chathome.is-onphoto .weq-otd-capsule-years,
+.weq-chathome.is-onphoto .weq-otd-capsule-chevron {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.weq-chathome.is-onphoto .weq-otd-capsule-era,
+.weq-chathome.is-onphoto .weq-otd-capsule-excerpt {
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.weq-chathome.is-onphoto .weq-otd-capsule-media {
+  background: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.9);
 }
 
 .weq-otd-capsule-media {
   flex: none;
-  width: 34px;
-  height: 34px;
+  width: 30px;
+  height: 30px;
   overflow: hidden;
   /* 同心嵌套公式 R_inner = max(0px, R_outer - (pad + border))，兼顾圆胶囊与方角皮肤 */
   border-radius: min(
@@ -91,7 +146,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: color-mix(in srgb, var(--weq-accent-effective) 14%, var(--weq-bg-elevated));
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, var(--weq-bg-elevated));
   color: var(--weq-accent-ink, var(--weq-accent-effective));
 }
 
@@ -111,21 +166,22 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .weq-otd-capsule-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  font-size: 11.5px;
-  color: var(--weq-fg-secondary);
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--weq-fg-muted);
 }
 
 .weq-otd-capsule-era {
   flex: none;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--weq-accent-ink, var(--weq-accent-effective));
 }
 
@@ -142,12 +198,21 @@
 }
 
 .weq-otd-capsule-excerpt {
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.35;
-  color: var(--weq-fg-primary);
+  color: var(--weq-fg-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: color var(--weq-motion-enter, 150ms) ease;
+}
+
+.weq-otd-capsule:hover .weq-otd-capsule-excerpt {
+  color: var(--weq-fg-primary);
+}
+
+.weq-chathome.is-onphoto .weq-otd-capsule:hover .weq-otd-capsule-excerpt {
+  color: #ffffff;
 }
 
 .weq-otd-capsule-chevron {
@@ -163,6 +228,10 @@
   color: var(--weq-fg-secondary);
 }
 
+.weq-chathome.is-onphoto .weq-otd-capsule:hover .weq-otd-capsule-chevron {
+  color: #ffffff;
+}
+
 @media (max-width: 680px) {
   .weq-otd-capsule {
     --weq-otd-capsule-radius: min(var(--weq-radius-pill, 16px), 16px);
@@ -175,6 +244,7 @@
   .weq-otd-capsule,
   .weq-otd-capsule:hover,
   .weq-otd-capsule:active,
+  .weq-otd-capsule-excerpt,
   .weq-otd-capsule-chevron,
   .weq-otd-capsule:hover .weq-otd-capsule-chevron {
     animation: none;

@@ -215,6 +215,12 @@
     > .message-bubble:not(.context-active)
     > .weq-repeat-content
     > .weq-message-side
+    > .weq-msg-hover-bar,
+  :where(:root:not([data-weq-input-modality='pointer']))
+    .message-line[data-hover-actions]:not(.selection-mode):not(.is-deleted):not(.is-recalled)
+    > .message-bubble:not(.context-active)
+    > .weq-repeat-content
+    > .weq-message-side:focus-within
     > .weq-msg-hover-bar {
     opacity: 1;
     visibility: visible;
@@ -247,6 +253,17 @@
         > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always)
       ):not(:has(> .weq-message-provenance.is-side:not(.is-hover-only)))
     )
+    > .weq-msg-hover-bar:not([data-hover-bar-edge='above']),
+  :where(:root:not([data-weq-input-modality='pointer']))
+    .message-line[data-hover-actions]:not(.selection-mode):not(.is-deleted):not(.is-recalled)
+    > .message-bubble:not(.context-active)
+    > .weq-repeat-content
+    > .weq-message-side:focus-within:is(
+      .is-hover-bar-only,
+      :has(
+        > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always)
+      ):not(:has(> .weq-message-provenance.is-side:not(.is-hover-only)))
+    )
     > .weq-msg-hover-bar:not([data-hover-bar-edge='above']) {
     transform: translate(0, -50%) scale(1);
   }
@@ -265,6 +282,12 @@
     > .message-bubble:not(.context-active)
     > .weq-repeat-content
     > .weq-message-side
+    > .weq-msg-hover-bar[data-hover-bar-edge='above'],
+  :where(:root:not([data-weq-input-modality='pointer']))
+    .message-line[data-hover-actions]:not(.selection-mode):not(.is-deleted):not(.is-recalled)
+    > .message-bubble:not(.context-active)
+    > .weq-repeat-content
+    > .weq-message-side:focus-within
     > .weq-msg-hover-bar[data-hover-bar-edge='above'] {
     transform: translateY(0) scale(1);
   }

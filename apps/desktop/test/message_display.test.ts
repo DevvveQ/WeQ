@@ -580,16 +580,28 @@ describe('消息元信息', () => {
     ).toEqual({ mode: 'below' });
   });
 
-  it('悬停快捷条并排外置在 .weq-message-side 中与同侧元信息共存，不隐藏或替换悬停元信息', async () => {
+  it('悬停快捷条并排外置在 .weq-message-side 中与同侧元信息共存，且悬停元信息与快捷条共用同一触发与过渡节奏', async () => {
     const { readFileSync } = await import('node:fs');
     const { resolve } = await import('node:path');
-    const css = readFileSync(
+    const hoverCss = readFileSync(
       resolve(process.cwd(), 'src/renderer/src/styles/message-hover-actions.css'),
       'utf8',
     );
-    expect(css).not.toMatch(/\.weq-message-provenance\.is-side[\s\S]*?opacity:\s*0/);
-    expect(css).toContain('.weq-message-side > .weq-msg-hover-bar');
-    expect(css).toContain("data-hover-bar-edge='above'");
+    const metaCss = readFileSync(
+      resolve(process.cwd(), 'src/renderer/src/styles/message-metadata.css'),
+      'utf8',
+    );
+    expect(hoverCss).not.toMatch(/\.weq-message-provenance\.is-side[\s\S]*?opacity:\s*0/);
+    expect(hoverCss).toContain('.weq-message-side > .weq-msg-hover-bar');
+    expect(hoverCss).toContain("data-hover-bar-edge='above'");
+
+    // 侧边悬停元信息与悬停工具栏使用同一气泡/侧栏/工具栏触发条件与 --weq-motion-enter 过渡，不再裸绑 .message-line:hover
+    const sharedTrigger = '> :is(.message-content, .weq-collapsible-wrap, .weq-message-side):hover';
+    expect(hoverCss).toContain(sharedTrigger);
+    expect(metaCss).toContain(sharedTrigger);
+    expect(metaCss).toContain('> .weq-message-side > .weq-msg-hover-bar:is(:hover, :focus-within)');
+    expect(metaCss).toContain('opacity var(--weq-motion-enter');
+    expect(metaCss).not.toContain('.message-line:hover .weq-message-provenance.is-side');
 
     const html = renderToStaticMarkup(
       createElement(

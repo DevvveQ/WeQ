@@ -308,6 +308,9 @@ export function ChatHome({
   // 每次进入主页都会重新抽样一言；刷新期间先不展示上次访问的缓存句子，避免加载完毕后闪换。
   // 配置刚变更而新抽样尚未返回时，也不能短暂展示已屏蔽的缓存句子。
   const refreshingHitokoto = Boolean(hitokoto.isFetching && !hitokoto.isFetchedAfterMount);
+  // 一言关闭、失败或拉取完成后即放行「那年今日」胶囊显示；胶囊自身数据仍并行预取，不串行拖慢。
+  const hitokotoSettled =
+    !settings.isLoading && (!wantHitokoto || (!hitokoto.isLoading && !refreshingHitokoto));
   const verses = refreshingHitokoto ? EMPTY_VERSES : (hitokoto.data ?? EMPTY_VERSES);
   const visibleVerses = useMemo(() => {
     const blocked = home.blockedWords.map((word) => word.toLowerCase());
@@ -388,7 +391,10 @@ export function ChatHome({
             />
           )}
 
-          <ChatHomeOnThisDayCapsule enabled={isOnThisDayHomeEnabled(home)} />
+          <ChatHomeOnThisDayCapsule
+            enabled={isOnThisDayHomeEnabled(home)}
+            revealReady={hitokotoSettled}
+          />
         </div>
       </div>
       {activeAlbum && (

@@ -471,7 +471,39 @@ describe('OnThisDayView & ChatHomeOnThisDayCapsule', () => {
     host.remove();
   });
 
-  it('主页「那年今日」胶囊具备克制入场与悬停/按压微动效，并在 reduced-motion 下关闭', async () => {
+  it('主页「那年今日」胶囊等待 revealReady 就绪后再柔和入场，并统一主页轻透视觉与 reduced-motion 降级', async () => {
+    vi.spyOn(window, 'matchMedia').mockReturnValue({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    } as unknown as MediaQueryList);
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    // 一言尚未就绪时（revealReady=false），即便胶囊数据已拉取完成也不提前闪出
+    await act(async () => {
+      root.render(createElement(ChatHomeOnThisDayCapsule, { enabled: true, revealReady: false }));
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(host.querySelector('.weq-otd-capsule')).toBeNull();
+
+    // 一言就绪后经过轻衔接延迟再柔和显示
+    await act(async () => {
+      root.render(createElement(ChatHomeOnThisDayCapsule, { enabled: true, revealReady: true }));
+    });
+    expect(host.querySelector('.weq-otd-capsule')).toBeNull();
+    await act(async () => {
+      vi.advanceTimersByTime(120);
+    });
+    expect(host.querySelector('.weq-otd-capsule')).not.toBeNull();
+
+    await act(async () => root.unmount());
+    host.remove();
+
     const { readFileSync } = await import('node:fs');
     const { resolve } = await import('node:path');
     const css = readFileSync(
@@ -479,8 +511,9 @@ describe('OnThisDayView & ChatHomeOnThisDayCapsule', () => {
       'utf8',
     );
     expect(css).toContain('@keyframes weq-otd-capsule-in');
-    expect(css).toContain('var(--weq-motion-page');
-    expect(css).toContain('var(--weq-motion-ease');
+    expect(css).toContain('300ms var(--weq-motion-ease');
+    expect(css).toContain("html[data-component-style='yunli'] .weq-otd-capsule");
+    expect(css).toContain('.weq-chathome.is-onphoto .weq-otd-capsule');
     expect(css).toContain('.weq-otd-capsule:hover');
     expect(css).toContain('.weq-otd-capsule:active');
     expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*animation:\s*none/);
