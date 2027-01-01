@@ -1515,8 +1515,7 @@ html[data-theme='dark'] .qq-flash-cover {
 }
 
 /* Voice transcription: wrapper around the play strip and result bubble below it.
-   Standalone/inline voices fall back to a non-layout-shifting hover button; lone
-   voice bubbles route the button into MessageSideSlot so metadata stays flush. */
+   Transcribe/expand trigger lives in the message hover toolbar and context menu. */
 .qq-voice-wrap {
   --weq-voice-gap: 6px;
   display: inline-flex;
@@ -1530,101 +1529,14 @@ html[data-theme='dark'] .qq-flash-cover {
 }
 
 .qq-voice-row {
-  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
 }
 
-/* On my own (right-aligned) messages an inline always-visible button sits to the
-   LEFT of the strip so the play strip hugs the bubble edge. */
+/* On my own (right-aligned) messages, keep the play strip hugging the right edge
+   when a wider transcript bubble expands below it. */
 .message-line.mine .qq-voice-row {
   flex-direction: row-reverse;
-}
-
-.qq-voice-transcribe-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: 0 0 auto;
-  padding: 4px 10px;
-  border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 35%, transparent);
-  border-radius: 999px;
-  background: var(--weq-bg-elevated, var(--weq-bg-surface, #ffffff));
-  color: var(--weq-accent-effective, #0099ff);
-  font-size: 12px;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-  transition:
-    opacity 120ms ease,
-    transform 120ms ease,
-    background 120ms ease;
-}
-
-.qq-voice-transcribe-btn:hover {
-  background: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 12%,
-    var(--weq-bg-elevated, var(--weq-bg-surface, #ffffff))
-  );
-}
-
-.qq-voice-transcribe-btn:focus-visible {
-  outline: 2px solid var(--weq-accent-effective);
-  outline-offset: 2px;
-}
-
-/* Standalone/inline fallback hover button: absolutely positioned so it never
-   widens the voice row while hidden; pseudo-element bridges the 7px gap. */
-.qq-voice-row > .qq-voice-transcribe-btn.is-hover-only {
-  position: absolute;
-  inset-inline-start: calc(100% + 7px);
-  top: 50%;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-50%) scale(0.94);
-  z-index: 1;
-}
-
-.qq-voice-row > .qq-voice-transcribe-btn.is-hover-only::before {
-  content: '';
-  position: absolute;
-  inset-block: -4px;
-  inset-inline-start: -9px;
-  width: 9px;
-}
-
-.message-line.mine .qq-voice-row > .qq-voice-transcribe-btn.is-hover-only {
-  inset-inline-start: auto;
-  inset-inline-end: calc(100% + 7px);
-}
-
-.message-line.mine .qq-voice-row > .qq-voice-transcribe-btn.is-hover-only::before {
-  inset-inline-start: auto;
-  inset-inline-end: -9px;
-}
-
-.message-line:hover .qq-voice-row > .qq-voice-transcribe-btn.is-hover-only,
-.qq-voice-wrap:hover > .qq-voice-row > .qq-voice-transcribe-btn.is-hover-only,
-.qq-voice-row > .qq-voice-transcribe-btn.is-hover-only:hover,
-.qq-voice-row > .qq-voice-transcribe-btn.is-hover-only:focus-visible {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateY(-50%) scale(1);
-}
-
-@media (hover: none) {
-  .qq-voice-transcribe-btn.is-hover-only {
-    display: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .qq-voice-transcribe-btn {
-    transition: none;
-  }
 }
 
 .qq-message-text-result {

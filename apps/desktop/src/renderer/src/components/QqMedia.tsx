@@ -22,7 +22,6 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import {
-  Captions,
   Cloud,
   Download,
   Maximize,
@@ -72,7 +71,6 @@ import { sharedAccountScope } from '../lib/remoteCacheBridge';
 import { MessageTextResult } from './MessageTextResult';
 import { MessageExpansion, MessageLayoutChange } from './MessageExpansion';
 import { MessageSideVoiceActionContext } from './MessageProvenance.shared';
-import { usePreferenceValue } from '../lib/clientPreferences';
 import { useTabActive } from './RetainedTabs.shared';
 import { mediaRetryUrl } from '../lib/mediaRetryUrl';
 import { useTransferProgress } from '../lib/transferActivity';
@@ -1664,18 +1662,14 @@ export function QqVoice({
   // wave area also clips as a hard safety net; see .qq-media-voice-wave).
   const barCount = Math.max(12, Math.min(28, 8 + Math.round(seconds)));
   const bars = sampleBars(waveform, barCount);
-  const buttonMode = usePreferenceValue('voiceTranscribeButtonMode');
   const registerSideAction = useContext(MessageSideVoiceActionContext);
-  const useBubbleSideSlot = Boolean(useMessageSideSlot && registerSideAction);
   const shownTranscript = (result?.success ? (result.text ?? '') : null) ?? storedTranscript;
   const hasResult = shownTranscript !== null || transcribeError !== null;
   const showBusy = transcribe.busy;
   const showResult = !showBusy && hasResult && !transcribe.collapsed;
   const showExpansion = showBusy || showResult;
   const canExpand = !showBusy && transcribe.collapsed && hasResult;
-  const canShowSideButton =
-    !showBusy && buttonMode !== 'off' && (canExpand || (canTranscribe && !hasResult));
-  const transcribeLabel = canExpand ? '展开文字' : '转文字';
+  const canTriggerTranscribe = !showBusy && (canExpand || (canTranscribe && !hasResult));
   const transcribeTitle = canExpand ? '展开转文字结果' : '转文字';
   const activateTranscribeRef = useRef<() => void>(() => undefined);
   activateTranscribeRef.current = () => {
@@ -1684,26 +1678,17 @@ export function QqVoice({
   };
 
   useLayoutEffect(() => {
-    if (!useBubbleSideSlot || !registerSideAction) return;
-    if (!canShowSideButton) {
+    if (!useMessageSideSlot || !registerSideAction) return;
+    if (!canTriggerTranscribe) {
       registerSideAction(null);
       return;
     }
     registerSideAction({
-      mode: buttonMode,
-      label: transcribeLabel,
       title: transcribeTitle,
       onActivate: () => activateTranscribeRef.current(),
     });
     return () => registerSideAction(null);
-  }, [
-    useBubbleSideSlot,
-    registerSideAction,
-    canShowSideButton,
-    buttonMode,
-    transcribeLabel,
-    transcribeTitle,
-  ]);
+  }, [useMessageSideSlot, registerSideAction, canTriggerTranscribe, transcribeTitle]);
 
   return (
     <div className="qq-voice-wrap" ref={wrapRef}>
@@ -1759,24 +1744,6 @@ export function QqVoice({
             </span>
           ) : null}
         </button>
-        {!useBubbleSideSlot && canShowSideButton ? (
-          <button
-            type="button"
-            className={cn(
-              'qq-voice-transcribe-btn',
-              buttonMode === 'hover' ? 'is-hover-only' : 'is-always',
-            )}
-            title={transcribeTitle}
-            aria-label={transcribeTitle}
-            onClick={(event) => {
-              event.stopPropagation();
-              activateTranscribeRef.current();
-            }}
-          >
-            <Captions size={13} strokeWidth={2} aria-hidden />
-            <span>{transcribeLabel}</span>
-          </button>
-        ) : null}
       </div>
 
       {playError ? (

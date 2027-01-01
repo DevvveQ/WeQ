@@ -46,10 +46,7 @@ import type { MaintenanceTool } from './settings/DataMaintenanceSection';
 import { MissingMessageSettings } from './settings/MissingMessageSettings';
 import { ChatJumpSettings, ReadingPositionJumpSetting } from './settings/ChatJumpSettings';
 import { SlashEmojiSettings } from './settings/SlashEmojiSettings';
-import {
-  VoiceAutoTranscribeSetting,
-  VoiceTranscribeButtonSetting,
-} from './settings/VoiceAutoTranscribeSetting';
+import { VoiceAutoTranscribeSetting } from './settings/VoiceAutoTranscribeSetting';
 import { MessageDisplayOptions } from './settings/MessageDisplayOptions';
 import { Card, Row, SectionHeader, Toggle } from './settings/controls';
 import {
@@ -996,7 +993,6 @@ function AppearanceSection({
                   control={<SharedDisplayToggle name="animateInlineFaces" label="播放小表情动画" />}
                 />
                 <VoiceAutoTranscribeSetting />
-                <VoiceTranscribeButtonSetting />
                 <Row
                   settingId="text-markdown"
                   label="文本消息自动渲染为 Markdown"

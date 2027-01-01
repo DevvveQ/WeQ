@@ -235,6 +235,7 @@ function chatMessagePageFor(settingId: string): SettingsPageId {
       'message-time-seconds',
       'message-roaming',
       'message-device',
+      'message-hover-actions',
       'group-message-name',
       'group-message-level',
       'group-message-title',
@@ -248,7 +249,6 @@ function chatMessagePageFor(settingId: string): SettingsPageId {
       'link-preview-auto-fetch',
       'link-screenshot',
       'auto-transcribe-voice',
-      'voice-transcribe-button',
     ].includes(settingId)
   ) {
     return 'message-content';
@@ -1332,7 +1332,15 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['quote-backspace-remove', '按退格键移除引用', '退格取消引用', 'Backspace'],
       ['quote-bare-reply', '允许发送裸引用', '空引用', '单独引用', '裸 reply'],
       ['auto-transcribe-voice', '语音消息自动转文字', '语音自动识别'],
-      ['voice-transcribe-button', '语音转文字按钮', '显示转文字按钮', '转文字按钮'],
+      [
+        'message-hover-actions',
+        '消息悬停工具栏',
+        '消息快捷操作',
+        '悬停快捷条',
+        '悬停工具栏',
+        '气泡工具栏',
+        '语音转文字按钮',
+      ],
       ['custom-message-display', '消息样式与预览', '内容显示', '自定义消息显示'],
       ['group-consecutive-messages', '合并连续发言', '连续发言分组', '消息分组'],
       [
@@ -1783,9 +1791,11 @@ export function resolveSettingsTarget(target: SettingsTarget): ResolvedSettingsT
       ? 'qq-status-indicator'
       : target.settingId === 'message-decoration'
         ? 'message-bubble'
-        : target.settingId === 'enhancement-auto-install'
-          ? 'enhancement-management'
-          : target.settingId;
+        : target.settingId === 'voice-transcribe-button'
+          ? 'message-hover-actions'
+          : target.settingId === 'enhancement-auto-install'
+            ? 'enhancement-management'
+            : target.settingId;
   const redirect = targetId
     ? SETTINGS_ITEM_TARGETS.find((entry) => entry.id === targetId)
     : SETTINGS_ITEM_TARGETS.find(

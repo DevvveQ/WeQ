@@ -7,7 +7,16 @@ import {
   ProfileChatShortcutContext,
 } from '../../lib/chatNavigation';
 import { activateProfile, type ProfileShortcut } from '../../lib/profileClick';
-import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { IS_WEB } from '../../lib/target.shared';
 import {
   preferenceValue,
@@ -21,6 +30,7 @@ import type {
 } from 'react';
 import {
   Bot,
+  Captions,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -1003,13 +1013,7 @@ function MessageBubbleBody({
       : null;
   const [voiceSideAction, setVoiceSideAction] = useState<MessageSideVoiceAction | null>(null);
   const sideAction = sendingState ? null : repeatAction;
-  const sideVoiceAction = sendingState ? null : voiceSideAction;
-  const renderedContent = (
-    <MessageSideVoiceActionContext.Provider value={hasSideMetadata ? setVoiceSideAction : null}>
-      {content}
-    </MessageSideVoiceActionContext.Provider>
-  );
-  const hoverActionCount =
+  const baseHoverActionCount =
     effectiveSurface === 'timeline' &&
     !selectionMode &&
     !isDeleted &&
@@ -1020,9 +1024,18 @@ function MessageBubbleBody({
         Number(Boolean(onQuickCopy)) +
         Number(Boolean(onQuickMore))
       : 0;
+  const toolbarVoiceAction = baseHoverActionCount > 0 && !sendingState ? voiceSideAction : null;
+  const renderedContent = (
+    <MessageSideVoiceActionContext.Provider
+      value={baseHoverActionCount > 0 ? setVoiceSideAction : null}
+    >
+      {content}
+    </MessageSideVoiceActionContext.Provider>
+  );
+  const hoverActionCount = baseHoverActionCount + Number(Boolean(toolbarVoiceAction));
   const hasHoverActions = hoverActionCount > 0;
   const hoverBarRef = useRef<HTMLDivElement | null>(null);
-  const syncHoverBarEdge = () => {
+  const syncHoverBarEdge = useCallback(() => {
     const bar = hoverBarRef.current;
     const side = bar?.parentElement;
     if (!bar || !side) return;
@@ -1037,16 +1050,17 @@ function MessageBubbleBody({
       delete bar.dataset.hoverBarEdge;
       return;
     }
-    const hasHoverVoice = Boolean(
-      side.querySelector(':scope > .qq-voice-transcribe-btn.is-hover-only'),
-    );
-    const needed = (bar.offsetWidth || hoverActionCount * 26 + 4) + (hasHoverVoice ? 82 : 10);
+    const needed = (bar.offsetWidth || hoverActionCount * 26 + 4) + 10;
     const availableOuter = visualMine
       ? sideRect.left - scrollerRect.left
       : scrollerRect.right - sideRect.right;
     if (availableOuter < needed) bar.dataset.hoverBarEdge = 'above';
     else delete bar.dataset.hoverBarEdge;
-  };
+  }, [hoverActionCount, visualMine]);
+  useLayoutEffect(() => {
+    if (!hasHoverActions) return;
+    syncHoverBarEdge();
+  }, [hasHoverActions, syncHoverBarEdge]);
   const hoverActionsNode = hasHoverActions ? (
     <div
       ref={hoverBarRef}
@@ -1089,6 +1103,17 @@ function MessageBubbleBody({
           onClick={(event) => onQuickCopy(event, message)}
         >
           <Copy size={14} strokeWidth={2} aria-hidden />
+        </button>
+      ) : null}
+      {toolbarVoiceAction ? (
+        <button
+          type="button"
+          className="weq-msg-hover-btn"
+          aria-label={toolbarVoiceAction.title}
+          title={toolbarVoiceAction.title}
+          onClick={() => toolbarVoiceAction.onActivate()}
+        >
+          <Captions size={14} strokeWidth={2} aria-hidden />
         </button>
       ) : null}
       {onQuickMore ? (
@@ -1283,7 +1308,6 @@ function MessageBubbleBody({
           {hasSideMetadata ? (
             <MessageSideSlot
               action={sideAction}
-              voiceAction={sideVoiceAction}
               hoverActions={hoverActionsNode}
               sendingState={sendingState}
               message={message}

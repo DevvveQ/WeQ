@@ -294,6 +294,11 @@ export function MessageDisplayOptions() {
             ) : null}
           </Fragment>
         ))}
+        <Row
+          settingId="message-hover-actions"
+          desc="桌面端鼠标悬停消息气泡时，在气泡外侧显示引用、贴表情、复制、语音转文字与更多快捷入口。"
+          control={<SharedDisplayToggle name="showMessageHoverActions" label="消息悬停工具栏" />}
+        />
       </Card>
       <Card title="发送者与装扮" icon={<UsersRound size={15} />}>
         <QqShowSettings />

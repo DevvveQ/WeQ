@@ -1,4 +1,3 @@
-import { FileText } from 'lucide-react';
 import { TimeLabel } from './TimeLabel';
 import { clockFormatter, formatDateTime, timeDate } from '@weq/time';
 import {
@@ -37,7 +36,6 @@ import {
   type MessageDisplaySurface,
   type MessageMetaFieldPolicy,
   type MessageProvenanceSource,
-  type MessageSideVoiceAction,
 } from './MessageProvenance.shared';
 
 type MessageMetadataSource = Partial<
@@ -285,9 +283,7 @@ function measureAndApplySideMetaLayout(side: HTMLDivElement) {
   const rowStyle = getComputedStyle(row);
   const sideGap = Number.parseFloat(rowStyle.columnGap) || 6;
   const actionEls = Array.from(
-    side.querySelectorAll<HTMLElement>(
-      ':scope > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always)',
-    ),
+    side.querySelectorAll<HTMLElement>(':scope > :is(.weq-message-repeat, .weq-message-sending)'),
   );
   const actionGap =
     actionEls.length > 0 ? Number.parseFloat(getComputedStyle(side).columnGap) || 6 : 0;
@@ -331,7 +327,6 @@ function measureAndApplySideMetaLayout(side: HTMLDivElement) {
 
 export function MessageSideSlot({
   action,
-  voiceAction,
   hoverActions,
   sendingState,
   message,
@@ -345,7 +340,6 @@ export function MessageSideSlot({
   onOpenDeviceDetails,
 }: {
   action?: ReactNode;
-  voiceAction?: MessageSideVoiceAction | null;
   hoverActions?: ReactNode;
   sendingState?: OutgoingSendProgressState | null;
   message: MessageMetadataSource;
@@ -395,26 +389,6 @@ export function MessageSideSlot({
       typeof document !== 'undefined' && document.documentElement.dataset.weqLayout === 'single',
   );
   const hasAction = Boolean(effectiveAction);
-  const alwaysVoiceActionKey =
-    voiceAction?.mode === 'always' ? `${voiceAction.label}:${voiceAction.title}` : '';
-  const voiceActionNode = voiceAction ? (
-    <button
-      type="button"
-      className={cn(
-        'qq-voice-transcribe-btn',
-        voiceAction.mode === 'hover' ? 'is-hover-only' : 'is-always',
-      )}
-      title={voiceAction.title}
-      aria-label={voiceAction.title}
-      onClick={(event) => {
-        event.stopPropagation();
-        voiceAction.onActivate();
-      }}
-    >
-      <FileText size={13} strokeWidth={2} aria-hidden />
-      <span>{voiceAction.label}</span>
-    </button>
-  ) : null;
 
   useLayoutEffect(() => {
     const side = sideRef.current;
@@ -460,7 +434,7 @@ export function MessageSideSlot({
       unsubscribe();
       observer?.disconnect();
     };
-  }, [hasAlwaysMeta, hasAction, alwaysVoiceActionKey, layoutKey, singleLayout]);
+  }, [hasAlwaysMeta, hasAction, layoutKey, singleLayout]);
 
   useLayoutEffect(
     () => () => {
@@ -472,12 +446,11 @@ export function MessageSideSlot({
     [],
   );
 
-  if (!effectiveAction && !voiceActionNode && !provenance && !hoverActions) return null;
-  const hoverBarOnly = Boolean(hoverActions && !effectiveAction && !voiceActionNode && !provenance);
+  if (!effectiveAction && !provenance && !hoverActions) return null;
+  const hoverBarOnly = Boolean(hoverActions && !effectiveAction && !provenance);
   return (
     <div ref={sideRef} className={cn('weq-message-side', hoverBarOnly && 'is-hover-bar-only')}>
       {effectiveAction}
-      {voiceActionNode}
       {provenance}
       {hoverActions}
     </div>

@@ -1,4 +1,4 @@
-/* 桌面端消息气泡悬停快捷操作条（引用 / 贴表情 / 复制 / 更多）。
+/* 桌面端消息气泡悬停快捷操作条（引用 / 贴表情 / 复制 / 语音转文字 / 更多）。
  * 并排外置共存布局：
  * - .theirs：[头像] [气泡] [同侧元信息/+1] [快捷条]
  * - .mine：  [快捷条] [同侧元信息/+1] [气泡] [头像]
@@ -80,11 +80,11 @@
     -webkit-user-select: none;
   }
 
-  /* 无常驻元信息（仅快捷条，或仅 +1 / 发送圈 / 常驻语音转文字按钮）时，.weq-message-side 本身已垂直居中。 */
+  /* 无常驻元信息（仅快捷条，或仅 +1 / 发送圈）时，.weq-message-side 本身已垂直居中。 */
   .weq-message-side.is-hover-bar-only > .weq-msg-hover-bar,
-  .weq-message-side:has(
-      > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always)
-    ):not(:has(> .weq-message-provenance.is-side:not(.is-hover-only)))
+  .weq-message-side:has(> :is(.weq-message-repeat, .weq-message-sending)):not(
+      :has(> .weq-message-provenance.is-side:not(.is-hover-only))
+    )
     > .weq-msg-hover-bar {
     top: 50%;
     inset-block-end: auto;
@@ -111,24 +111,12 @@
     inset-inline-end: -8px;
   }
 
-  /* 存在悬停态语音转文字按钮（同样锚在 100%+6px）时，将快捷条继续外移避免重叠。 */
-  .weq-message-side:has(> .qq-voice-transcribe-btn.is-hover-only) > .weq-msg-hover-bar {
-    inset-inline-start: calc(100% + 78px);
-  }
-
-  .message-line.mine
-    .weq-message-side:has(> .qq-voice-transcribe-btn.is-hover-only)
-    > .weq-msg-hover-bar {
-    inset-inline-start: auto;
-    inset-inline-end: calc(100% + 78px);
-  }
-
   /* 极宽气泡 / 窄桌面窗外侧空间不足时，自动翻至外侧边栏正上方并贴合安全边界，绝不遮挡元信息也不裁切溢出。 */
   .weq-message-side > .weq-msg-hover-bar[data-hover-bar-edge='above'],
   .weq-message-side.is-hover-bar-only > .weq-msg-hover-bar[data-hover-bar-edge='above'],
-  .weq-message-side:has(
-      > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always)
-    ):not(:has(> .weq-message-provenance.is-side:not(.is-hover-only)))
+  .weq-message-side:has(> :is(.weq-message-repeat, .weq-message-sending)):not(
+      :has(> .weq-message-provenance.is-side:not(.is-hover-only))
+    )
     > .weq-msg-hover-bar[data-hover-bar-edge='above'] {
     top: auto;
     inset-block-end: calc(100% + 6px);
@@ -142,9 +130,9 @@
     .weq-message-side.is-hover-bar-only
     > .weq-msg-hover-bar[data-hover-bar-edge='above'],
   .message-line.mine
-    .weq-message-side:has(
-      > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always)
-    ):not(:has(> .weq-message-provenance.is-side:not(.is-hover-only)))
+    .weq-message-side:has(> :is(.weq-message-repeat, .weq-message-sending)):not(
+      :has(> .weq-message-provenance.is-side:not(.is-hover-only))
+    )
     > .weq-msg-hover-bar[data-hover-bar-edge='above'] {
     inset-inline-start: 0;
     inset-inline-end: auto;
@@ -179,18 +167,18 @@
     }
 
     .weq-message-side.is-hover-bar-only > .weq-msg-hover-bar,
-    .weq-message-side:has(
-        > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always)
-      ):not(:has(> .weq-message-provenance.is-side:not(.is-hover-only)))
+    .weq-message-side:has(> :is(.weq-message-repeat, .weq-message-sending)):not(
+        :has(> .weq-message-provenance.is-side:not(.is-hover-only))
+      )
       > .weq-msg-hover-bar {
       transform: translate(-3px, -50%) scale(0.96);
     }
 
     .message-line.mine .weq-message-side.is-hover-bar-only > .weq-msg-hover-bar,
     .message-line.mine
-      .weq-message-side:has(
-        > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always)
-      ):not(:has(> .weq-message-provenance.is-side:not(.is-hover-only)))
+      .weq-message-side:has(> :is(.weq-message-repeat, .weq-message-sending)):not(
+        :has(> .weq-message-provenance.is-side:not(.is-hover-only))
+      )
       > .weq-msg-hover-bar {
       transform: translate(3px, -50%) scale(0.96);
     }
@@ -237,9 +225,9 @@
     )
     > .weq-message-side:is(
       .is-hover-bar-only,
-      :has(
-        > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always)
-      ):not(:has(> .weq-message-provenance.is-side:not(.is-hover-only)))
+      :has(> :is(.weq-message-repeat, .weq-message-sending)):not(
+        :has(> .weq-message-provenance.is-side:not(.is-hover-only))
+      )
     )
     > .weq-msg-hover-bar:not([data-hover-bar-edge='above']),
   .message-line[data-hover-actions]:not(.selection-mode):not(.is-deleted):not(
@@ -249,9 +237,9 @@
     > .weq-repeat-content
     > .weq-message-side:is(
       .is-hover-bar-only,
-      :has(
-        > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always)
-      ):not(:has(> .weq-message-provenance.is-side:not(.is-hover-only)))
+      :has(> :is(.weq-message-repeat, .weq-message-sending)):not(
+        :has(> .weq-message-provenance.is-side:not(.is-hover-only))
+      )
     )
     > .weq-msg-hover-bar:not([data-hover-bar-edge='above']),
   :where(:root:not([data-weq-input-modality='pointer']))
@@ -260,9 +248,9 @@
     > .weq-repeat-content
     > .weq-message-side:focus-within:is(
       .is-hover-bar-only,
-      :has(
-        > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always)
-      ):not(:has(> .weq-message-provenance.is-side:not(.is-hover-only)))
+      :has(> :is(.weq-message-repeat, .weq-message-sending)):not(
+        :has(> .weq-message-provenance.is-side:not(.is-hover-only))
+      )
     )
     > .weq-msg-hover-bar:not([data-hover-bar-edge='above']) {
     transform: translate(0, -50%) scale(1);

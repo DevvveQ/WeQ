@@ -126,9 +126,9 @@ const optionalClientValues: {
     group: 'appearance',
     values: { balanced: 'dots', qq: 'plain', tg: 'telegram', dense: 'dots' },
   },
-  voiceTranscribeButtonMode: {
-    group: 'recognition',
-    values: { balanced: 'hover', qq: 'off', tg: 'off', dense: 'hover' },
+  showMessageHoverActions: {
+    group: 'interaction',
+    values: { balanced: true, qq: true, tg: true, dense: true },
   },
   keepConversationPositionOnHover: {
     group: 'interaction',

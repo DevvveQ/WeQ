@@ -1206,6 +1206,7 @@ function ChatPaneContent({
   const {
     autoFetchMissingMessages: autoFetchMissing,
     showUnreadDivider,
+    showMessageHoverActions,
     swipeToQuote,
     slashEmojiEnabled,
     memeSuggestEnabled,
@@ -1214,6 +1215,7 @@ function ChatPaneContent({
   } = usePreferenceValues([
     'autoFetchMissingMessages',
     'showUnreadDivider',
+    'showMessageHoverActions',
     'swipeToQuote',
     'slashEmojiEnabled',
     'memeSuggestEnabled',
@@ -8783,6 +8785,7 @@ function ChatPaneContent({
                             : undefined
                         }
                         onQuickReply={
+                          showMessageHoverActions &&
                           composerVisible &&
                           !readOnly &&
                           !currentPreference.blocked &&
@@ -8794,6 +8797,7 @@ function ChatPaneContent({
                             : undefined
                         }
                         onQuickReact={
+                          showMessageHoverActions &&
                           !selectionMode &&
                           !restrictedSource &&
                           reactionChoices.length > 0 &&
@@ -8803,9 +8807,13 @@ function ChatPaneContent({
                             : undefined
                         }
                         onQuickCopy={
-                          !selectionMode && !message.generatedPending ? rowQuickCopy : undefined
+                          showMessageHoverActions && !selectionMode && !message.generatedPending
+                            ? rowQuickCopy
+                            : undefined
                         }
-                        onQuickMore={!selectionMode ? rowQuickMore : undefined}
+                        onQuickMore={
+                          showMessageHoverActions && !selectionMode ? rowQuickMore : undefined
+                        }
                         onAction={rowAction}
                         onReedit={!readOnly && composerVisible ? rowReedit : undefined}
                         onDismissUnsent={rowDismiss}
@@ -9037,6 +9045,7 @@ function ChatPaneContent({
     sendAvailable,
     sendGateReason,
     sending,
+    showMessageHoverActions,
     showSenderNames,
     stableHandleMessageScroll,
     stableHandleTimelineKeyDown,

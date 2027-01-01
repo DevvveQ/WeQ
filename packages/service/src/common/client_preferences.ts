@@ -84,8 +84,7 @@ export const INPUT_STATUS_DISPLAY_MODES = ['off', 'unsent', 'all'] as const;
 export type InputStatusDisplayMode = (typeof INPUT_STATUS_DISPLAY_MODES)[number];
 export const MULTI_IMAGE_LAYOUTS = ['grid', 'sequence'] as const;
 export type MultiImageLayout = (typeof MULTI_IMAGE_LAYOUTS)[number];
-export const VOICE_TRANSCRIBE_BUTTON_MODES = ['off', 'hover', 'always'] as const;
-export type VoiceTranscribeButtonMode = (typeof VOICE_TRANSCRIBE_BUTTON_MODES)[number];
+const LEGACY_VOICE_TRANSCRIBE_BUTTON_MODES = ['off', 'hover', 'always'] as const;
 export const MESSAGE_META_DISPLAY_MODES = ['off', 'hover', 'always'] as const;
 export type MessageMetaDisplayMode = (typeof MESSAGE_META_DISPLAY_MODES)[number];
 export const MESSAGE_META_DISPLAY_KEYS = [
@@ -160,11 +159,11 @@ export const preferenceDefaults = {
   showMessageSeq: 'hover' as MessageMetaDisplayMode,
   showMessageRoaming: 'hover' as MessageMetaDisplayMode,
   showMessageDevice: 'hover' as MessageMetaDisplayMode,
+  showMessageHoverActions: true,
   showEmptyMessages: false,
   showReactionEvents: true,
   showInputStatusEvents: 'unsent' as InputStatusDisplayMode,
   animateInlineFaces: true,
-  voiceTranscribeButtonMode: 'hover' as VoiceTranscribeButtonMode,
   multiImageLayout: 'grid' as MultiImageLayout,
   collapseLongMessages: true,
   showForwardOmittedContext: false,
@@ -366,7 +365,8 @@ export function validatePreferencePatch(value: unknown): asserts value is Prefer
     else if (key === 'showInputStatusEvents')
       valid = INPUT_STATUS_DISPLAY_MODES.some((mode) => mode === entry);
     else if (key === 'voiceTranscribeButtonMode')
-      valid = VOICE_TRANSCRIBE_BUTTON_MODES.some((mode) => mode === entry);
+      // 兼容旧客户端及历史备份中已保存的语音转文字按钮偏好。
+      valid = LEGACY_VOICE_TRANSCRIBE_BUTTON_MODES.some((mode) => mode === entry);
     else if (key === 'multiImageLayout') valid = MULTI_IMAGE_LAYOUTS.some((mode) => mode === entry);
     else if (MESSAGE_META_DISPLAY_KEYS.some((modeKey) => modeKey === key)) {
       if (typeof entry === 'boolean') {

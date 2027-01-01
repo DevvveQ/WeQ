@@ -900,7 +900,7 @@ describe('透明悬停面与全站同心胶囊边距一致性', () => {
       "styles/liuli-appearance.css::html[data-theme][data-component-style='liuli']:not([data-weq-layout='single']) .app-shell-root > .app-shell",
       'styles/market-face-popover.css::.weq-mface-popover .weq-mface-lb-head',
       'styles/message-batch-action.css::.weq-message-batch-reply-excerpt',
-      "styles/message-metadata.css::html:not([data-weq-layout='single']) .message-line.mine .weq-message-side:has( > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always) ):not(:has(> .weq-message-provenance.is-side:not(.is-hover-only)))",
+      "styles/message-metadata.css::html:not([data-weq-layout='single']) .message-line.mine .weq-message-side:has(> :is(.weq-message-repeat, .weq-message-sending)):not( :has(> .weq-message-provenance.is-side:not(.is-hover-only)) )",
       'styles/message-structure.css::.weq-structure-search-input',
       'styles/page-chrome.css::html[data-theme] .weq-workspace-page .weq-wtools-brand',
       'styles/person-history.css::.weq-history-scroll',

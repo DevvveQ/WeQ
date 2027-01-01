@@ -36,8 +36,6 @@ export const ShowMessageDeviceContext = createContext<MessageMetaDisplayMode>(
 );
 
 export interface MessageSideVoiceAction {
-  mode: 'hover' | 'always';
-  label: string;
   title: string;
   onActivate: () => void;
 }

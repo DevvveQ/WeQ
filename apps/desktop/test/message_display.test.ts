@@ -594,6 +594,8 @@ describe('消息元信息', () => {
     expect(hoverCss).not.toMatch(/\.weq-message-provenance\.is-side[\s\S]*?opacity:\s*0/);
     expect(hoverCss).toContain('.weq-message-side > .weq-msg-hover-bar');
     expect(hoverCss).toContain("data-hover-bar-edge='above'");
+    expect(hoverCss).not.toContain('qq-voice-transcribe-btn');
+    expect(metaCss).not.toContain('qq-voice-transcribe-btn');
 
     // 侧边悬停元信息与悬停工具栏使用同一气泡/侧栏/工具栏触发条件与 --weq-motion-enter 过渡，不再裸绑 .message-line:hover
     const sharedTrigger = '> :is(.message-content, .weq-collapsible-wrap, .weq-message-side):hover';
