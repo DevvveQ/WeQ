@@ -79,12 +79,12 @@ try {
   const apiMetric = overview.getByRole('button', { name: /API 用量.*86,200 token/ });
   await apiMetric.waitFor({ timeout: 45000 });
   const presets = overview.getByRole('region', { name: '设置预设' });
-  const geek = presets.getByRole('button', { name: /极客/ });
-  const friendly = presets.getByRole('button', { name: /亲切/ });
-  assert.equal(await geek.getAttribute('aria-pressed'), 'true');
-  assert.equal(await friendly.getAttribute('aria-pressed'), 'false');
-  await friendly.click();
-  const preset = page.getByRole('dialog', { name: '应用「亲切」设置预设？' });
+  const balanced = presets.getByRole('button', { name: /实用平衡/ });
+  const qq = presets.getByRole('button', { name: /还原 QQ/ });
+  assert.equal(await balanced.getAttribute('aria-pressed'), 'true');
+  assert.equal(await qq.getAttribute('aria-pressed'), 'false');
+  await qq.click();
+  const preset = page.getByRole('dialog', { name: '应用「还原 QQ」设置预设？' });
   await preset.getByText('启动时进入', { exact: true }).waitFor();
   assert.match(await preset.innerText(), /当前\s*主页\s*应用后\s*消息/);
   await preset.getByRole('button', { name: '取消', exact: true }).click();
@@ -96,14 +96,14 @@ try {
     const stats = body.querySelector('.weq-overview-metrics');
     const cards = [...body.querySelectorAll('.weq-overview-card')];
     const presets = body.querySelector('.weq-overview-presets');
-    const [geek, friendly] = presets.querySelectorAll('button');
+    const [firstPreset, secondPreset] = presets.querySelectorAll('button');
     return {
       columns: cards.filter((card) => card.offsetTop === cards[0].offsetTop).length,
       metrics: getComputedStyle(stats).gridTemplateColumns.split(' ').length,
       presetsFit:
         stats.getBoundingClientRect().bottom <= presets.getBoundingClientRect().top &&
         presets.getBoundingClientRect().bottom <= cards[0].getBoundingClientRect().top &&
-        geek.getBoundingClientRect().right <= friendly.getBoundingClientRect().left,
+        firstPreset.getBoundingClientRect().right <= secondPreset.getBoundingClientRect().left,
       remaining: body.getBoundingClientRect().bottom - cards.at(-1).getBoundingClientRect().bottom,
     };
   });

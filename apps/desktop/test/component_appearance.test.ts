@@ -22,7 +22,7 @@ afterEach(() => {
 });
 
 describe('组件风格与独立密度', () => {
-  it('默认采用点阵背景与云离风格（与极客预设同步），并保留其他预设', () => {
+  it('默认采用点阵背景与云离风格（与实用平衡预设同步），并保留其他预设', () => {
     expect(componentStyles.map((style) => style.value)).toEqual([
       'qqnt',
       'yunli',
