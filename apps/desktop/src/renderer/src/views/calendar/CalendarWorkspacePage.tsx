@@ -60,13 +60,12 @@ import { beijingDay, type MessageDay } from '../../lib/messageCalendar';
 import { filterByName } from '../../lib/nameSearch';
 import { client, trpc } from '../../trpc/client';
 import { DayMemorySlice, availableModulesForSlice } from '../on-this-day/DayMemorySlice';
+import { consumePendingOnThisDayAnchor } from '../on-this-day/navigationAnchor';
 import { OnThisDayDatePicker } from '../on-this-day/OnThisDayDatePicker';
 import { SourceFilterPopover } from '../on-this-day/SourceFilterPopover';
 import {
   ON_THIS_DAY_ANCHOR_EVENT,
-  clearPendingAnchorStorage,
   loadOnThisDayPreferences,
-  readPendingAnchorFromStorage,
   saveOnThisDayPreferences,
   type OnThisDayAnchorPayload,
   type OnThisDayModuleKey,
@@ -256,6 +255,8 @@ function clampDateForYear(year: number, month: number, day: number, maxDay: stri
   return candidate > maxDay ? maxDay : candidate;
 }
 
+const ANCHOR_SOURCE_NEEDS_MAIL = new Set(['mail']);
+
 export function CalendarWorkspacePage({
   targets = [],
   knownTargets,
@@ -304,10 +305,11 @@ export function CalendarWorkspacePage({
     [expectedAccountUin, expectedAccountConfigId],
   );
 
-  // 启动时同步消费来自主页胶囊的待处理锚点
-  const [initialAnchor] = useState<OnThisDayAnchorPayload | null>(() =>
-    readPendingAnchorFromStorage(),
-  );
+  // 启动时同步消费来自主页胶囊的待处理锚点（唯一来源：navigationAnchor 契约）
+  const [initialAnchor] = useState<OnThisDayAnchorPayload | null>(() => {
+    const pending = consumePendingOnThisDayAnchor();
+    return task ? null : pending;
+  });
 
   const [activeTask, setActiveTask] = useState<CalendarTaskOpening | null>(() => task ?? null);
   const [scopeKind, setScopeKind] = useState<CalendarObjectScopeKind>(() =>
@@ -372,6 +374,9 @@ export function CalendarWorkspacePage({
   const [highlightAnchorId, setHighlightAnchorId] = useState<string | null>(
     () => initialAnchor?.anchorId ?? null,
   );
+  const activeAnchorRef = useRef(activeAnchor);
+  activeAnchorRef.current = activeAnchor;
+  const pendingAnchorIgnoreRef = useRef(false);
 
   // 单日会话扫描状态（与原 ConversationOverviewCalendar 完全等价，零回归）
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
@@ -430,14 +435,25 @@ export function CalendarWorkspacePage({
       setMonth(targetDay.slice(0, 7));
       setActiveAnchor(payload);
       setHighlightAnchorId(payload.anchorId);
-      if (payload.year === todayParts.year) {
-        setPreferences((prev) =>
-          prev.includeCurrentYear ? prev : { ...prev, includeCurrentYear: true },
-        );
-      }
-      if (payload.convKind === 'c2c' || payload.convKind === 'group') {
-        setPreferences((prev) => (prev.chatScope === 'all' ? prev : { ...prev, chatScope: 'all' }));
-      }
+      // 锚点到达时临时放行被关掉的来源，并把筛选切回全部；不改写用户保存的偏好。
+      setActiveModule('all');
+      setPreferences((prev) => {
+        let next = prev;
+        if (payload.year === todayParts.year && !prev.includeCurrentYear) {
+          next = { ...next, includeCurrentYear: true };
+        }
+        if (payload.convKind === 'c2c' || payload.convKind === 'group') {
+          if (next.chatScope !== 'all') next = { ...next, chatScope: 'all' };
+        }
+        // 记忆可能与来源偏好相反，全部来源在本次锚点跳转里临时放行。
+        if (!next.showQzone || !next.showCollections || !next.showFilesAndEggs) {
+          next = { ...next, showQzone: true, showCollections: true, showFilesAndEggs: true };
+        }
+        if (ANCHOR_SOURCE_NEEDS_MAIL.has(payload.source) && !next.includeMail) {
+          next = { ...next, includeMail: true };
+        }
+        return next;
+      });
     },
     [today, todayParts.year],
   );
@@ -447,7 +463,12 @@ export function CalendarWorkspacePage({
     const onAnchorEvent = (event: Event) => {
       const detail = (event as CustomEvent<OnThisDayAnchorPayload | undefined>).detail;
       if (!detail || typeof detail.month !== 'number' || typeof detail.day !== 'number') return;
-      clearPendingAnchorStorage();
+      consumePendingOnThisDayAnchor();
+      pendingAnchorIgnoreRef.current = true;
+      // 只吸收同一次导航跟随而来的外部参数变更；稍后用户自己的操作照常生效。
+      window.setTimeout(() => {
+        pendingAnchorIgnoreRef.current = false;
+      }, 200);
       applyAnchorPayload(detail);
     };
     window.addEventListener(ON_THIS_DAY_ANCHOR_EVENT, onAnchorEvent);
@@ -489,8 +510,18 @@ export function CalendarWorkspacePage({
     }
     if (appliedSignature.current === externalSignature) return;
     appliedSignature.current = externalSignature;
+    // 胶囊锚点刚落地时，同一次导航带来的外部 requestRevision / person / initialMode 变化
+    // 不得覆盖它；这次签名被锚点吸收后，后续用户操作仍正常生效。
+    const settledAnchor = activeAnchorRef.current;
+    const anchorAbsorbsChange = pendingAnchorIgnoreRef.current && Boolean(settledAnchor);
+    pendingAnchorIgnoreRef.current = false;
     setBlindBoxData(null);
     setBlindBoxError(null);
+
+    if (anchorAbsorbsChange && !task) {
+      applyAnchorPayload(settledAnchor!);
+      return;
+    }
 
     if (task) {
       setActiveTask(task);
@@ -503,7 +534,7 @@ export function CalendarWorkspacePage({
     }
     setActiveTask(null);
 
-    const pendingAnchor = readPendingAnchorFromStorage();
+    const pendingAnchor = consumePendingOnThisDayAnchor();
     if (pendingAnchor) {
       applyAnchorPayload(pendingAnchor);
       return;
@@ -1133,11 +1164,14 @@ export function CalendarWorkspacePage({
     },
   );
 
-  const availableYearsQuery = useOnThisDayAvailableYearsQuery(binding ?? undefined, {
-    enabled: memoryQueryEnabled,
-    staleTime: 10 * 60_000,
-    refetchOnWindowFocus: false,
-  });
+  const availableYearsQuery = useOnThisDayAvailableYearsQuery(
+    { ...(binding ?? {}), scope: objectScope },
+    {
+      enabled: memoryQueryEnabled,
+      staleTime: 10 * 60_000,
+      refetchOnWindowFocus: false,
+    },
+  );
 
   const memoryDayQuery = useOnThisDayDayQuery(
     {
@@ -1168,6 +1202,8 @@ export function CalendarWorkspacePage({
     activeMonthNum === (memoryData?.todayMonth ?? todayParts.month) &&
     activeDayNum === (memoryData?.todayDay ?? todayParts.day);
   const isViewingTodaySingle = day === today;
+  // 单日看某个历史年份的同月同日并不是「今天」；在线来源只在今天才值得拉。
+  const viewingToday = viewSpan === 'single-day' ? isViewingTodaySingle : isViewingTodayMmDd;
 
   const matchedYears = useMemo(
     () => (memoryData?.years ?? []).map((slice) => slice.year),
@@ -1190,7 +1226,12 @@ export function CalendarWorkspacePage({
     {
       enabled:
         memoryQueryEnabled &&
-        Boolean(memoryData && (memoryData.years.length > 0 || viewSpan === 'single-day')) &&
+        scopeKind !== 'group' &&
+        // 在线来源只有「今日」才有意义；翻看历史单日不做无效补全。
+        viewingToday &&
+        (viewSpan === 'cross-year'
+          ? Boolean(memoryData && memoryData.years.length > 0)
+          : Boolean(memoryData)) &&
         (preferences.showQzone || preferences.includeMail),
       staleTime: 10 * 60_000,
       refetchOnWindowFocus: false,
@@ -1199,16 +1240,18 @@ export function CalendarWorkspacePage({
   );
   const enrichment = onlineQuery.data ?? null;
 
-  // 合并年份条（Year-Strip Bridge）：历年同日 + 所有可用年份（降序）
+  // 合并年份条（Year-Strip Bridge）：历年同日 + 当前对象真实有记录的年份（降序）
+  const scopedToObject = scopeKind !== 'all';
   const yearStripYears = useMemo(() => {
     const set = new Set<number>();
-    set.add(parsedDayYear);
+    if (!scopedToObject) set.add(parsedDayYear);
     for (const y of availableYearsQuery.data ?? []) set.add(y);
     for (const y of memoryData?.availableYears ?? []) set.add(y);
     for (const slice of memoryData?.years ?? []) set.add(slice.year);
     if (blindBoxData?.blindBoxYear) set.add(blindBoxData.blindBoxYear);
     return [...set].filter((y) => y >= CALENDAR_MIN_YEAR && y <= currentYear).sort((a, b) => b - a);
   }, [
+    scopedToObject,
     availableYearsQuery.data,
     memoryData,
     blindBoxData?.blindBoxYear,
@@ -1296,6 +1339,7 @@ export function CalendarWorkspacePage({
   // 胶囊锚点滚动 + 轻高亮脉冲
   useEffect(() => {
     if (viewSpan !== 'cross-year' || !highlightAnchorId || !memoryData?.years.length) return;
+    if (activeAnchor && activeAnchor.anchorId !== highlightAnchorId) return;
     const container = stageScrollRef.current;
     if (!container) return;
     const escaped = highlightAnchorId.replace(/["\\]/g, '\\$&');
@@ -1309,7 +1353,7 @@ export function CalendarWorkspacePage({
     }
     const timer = window.setTimeout(() => setHighlightAnchorId(null), 2400);
     return () => window.clearTimeout(timer);
-  }, [viewSpan, highlightAnchorId, memoryData?.years.length, activeAnchor?.year]);
+  }, [viewSpan, highlightAnchorId, memoryData?.years.length, activeAnchor]);
 
   // =================== 交互事件处理 ===================
   const retryStart = useCallback(() => {
@@ -1372,14 +1416,31 @@ export function CalendarWorkspacePage({
     [day, month, todayParts.month, todayParts.day],
   );
 
-  const changeMonth = useCallback((value: string) => {
-    setPreviewSelection(null);
-    setPreviewGroupMode('sender');
-    setSnapshot(undefined);
-    setMonth(value);
-    setDay(`${value}-01`);
-    setRowLimit(50);
-  }, []);
+  const changeMonth = useCallback(
+    (value: string) => {
+      setPreviewSelection(null);
+      setPreviewGroupMode('sender');
+      setSnapshot(undefined);
+      setRowLimit(50);
+      if (viewSpan === 'cross-year') {
+        // 历年同日模式切月：保留原来的日号（超出当月天数时收到月末），主舞台与左栏同步。
+        const nextMonth = Number(value.slice(5, 7)) || todayParts.month;
+        const nextYear = Number(value.slice(0, 4)) || calendarYear;
+        const daysInMonth = new Date(Date.UTC(nextYear, nextMonth, 0)).getUTCDate();
+        const nextDay = Math.min(crossDate.day, daysInMonth);
+        setCrossDate({ month: nextMonth, day: nextDay });
+        setBlindBoxData(null);
+        setBlindBoxError(null);
+        setActiveModule('all');
+        setDay(`${value}-${String(nextDay).padStart(2, '0')}`);
+        setMonth(value);
+        return;
+      }
+      setMonth(value);
+      setDay(`${value}-01`);
+    },
+    [viewSpan, crossDate.day, calendarYear, todayParts.month],
+  );
 
   const handleScopeKindChange = useCallback(
     (next: CalendarObjectScopeKind) => {
@@ -1760,6 +1821,10 @@ export function CalendarWorkspacePage({
   }, [previewSelection, activePreviewKey, snapshot?.rows]);
 
   const previewOpen = Boolean(activePreviewTarget && previewSelection && preview && binding);
+  // 从单日会话列表打开预览时，目标消息同样要透传；否则大群锚点只能停在第一页。
+  const previewTargetMsgId =
+    previewSelection?.highlightMsgId ??
+    (previewSelection?.fromStats ? activePreviewAnchor?.id : undefined);
 
   const activeError = scanError ?? directoryError ?? null;
   const dayStatus = useMemo(
@@ -2608,10 +2673,10 @@ export function CalendarWorkspacePage({
                     binding={binding}
                     context={preview}
                     locating={busy || (previewSelection.fromStats && !id)}
-                    highlightMsgId={previewSelection.highlightMsgId}
+                    highlightMsgId={previewTargetMsgId}
                     highlightRevision={previewSelection.highlightRevision}
                     initialScrollTop={
-                      !previewSelection.highlightMsgId && savedPreviewScroll?.atBottom === false
+                      !previewTargetMsgId && savedPreviewScroll?.atBottom === false
                         ? savedPreviewScroll.scrollTop
                         : undefined
                     }

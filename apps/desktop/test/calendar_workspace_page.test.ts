@@ -30,6 +30,9 @@ const f = vi.hoisted(() => ({
   background: vi.fn(),
   personTargetsQuery: vi.fn(),
   getDayCalls: [] as unknown[],
+  onlineCalls: [] as unknown[],
+  lastOnlineKey: { current: '' },
+  availableYearsCalls: [] as unknown[],
   randomCalls: [] as unknown[],
   dayData: null as OnThisDayResponseExt | null,
   randomResult: null as OnThisDayResponseExt | null,
@@ -135,20 +138,33 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
           }),
         },
         getOnlineEnrichment: {
-          useQuery: () => ({
-            data: undefined,
-            isLoading: false,
-            error: null,
-            refetch: vi.fn(),
-          }),
+          // 模拟真实 react-query：同一请求不因重渲染重复发起。
+          useQuery: (input: unknown, options?: { enabled?: boolean }) => {
+            if (options?.enabled) {
+              const key = JSON.stringify(input);
+              if (f.lastOnlineKey.current !== key) {
+                f.lastOnlineKey.current = key;
+                f.onlineCalls.push(input);
+              }
+            }
+            return {
+              data: undefined,
+              isLoading: false,
+              error: null,
+              refetch: vi.fn(),
+            };
+          },
         },
         availableYears: {
-          useQuery: () => ({
-            data: f.availableYears,
-            isLoading: false,
-            error: null,
-            refetch: vi.fn(),
-          }),
+          useQuery: (input?: unknown) => {
+            f.availableYearsCalls.push(input);
+            return {
+              data: f.availableYears,
+              isLoading: false,
+              error: null,
+              refetch: vi.fn(),
+            };
+          },
         },
         randomDay: {
           useMutation: () => ({
@@ -252,6 +268,21 @@ function makeMemoryResponse(): OnThisDayResponseExt {
             contextAfter: [{ senderName: '我', isSelf: true, text: '好呀，六点见' }],
           },
         ],
+        firstSeenMemes: [
+          {
+            id: 'meme-2025-1',
+            label: '新表情第一次出现',
+            firstConvType: 'c2c',
+            firstConvId: 'u_lin',
+            firstConvName: '林同学',
+            firstSenderName: '我',
+            firstTime: 1747700000,
+            firstMsgId: '206',
+            firstMsgSeq: '26',
+            text: '这个新表情第一次在聊天里出现',
+            timeText: '18:32',
+          },
+        ],
         recalledMessages: [
           {
             id: 'egg-recall-1',
@@ -311,6 +342,9 @@ beforeEach(() => {
   });
   f.getDayCalls = [];
   f.randomCalls = [];
+  f.onlineCalls = [];
+  f.lastOnlineKey.current = '';
+  f.availableYearsCalls = [];
   f.dayData = makeMemoryResponse();
   f.randomResult = {
     ...makeMemoryResponse(),
@@ -721,6 +755,129 @@ it('Year-Strip Bridge 支持「历年同日 ↔ 单日」无双层顶栏无缝�
       );
     });
     expect(sessionStorage.getItem(ON_THIS_DAY_PENDING_ANCHOR_STORAGE_KEY)).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it('保活时接收主页锚点：外部 requestRevision 不覆盖跳转，首次表情彩蛋自动展开，关掉的来源临时放行', async () => {
+  localStorage.setItem(
+    'weq.timeCalendar.sourcePrefs.v1',
+    JSON.stringify({
+      showQzone: false,
+      showCollections: false,
+      showFilesAndEggs: false,
+      includeMail: false,
+    }),
+  );
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    const render = (revision: number, mode: 'overview' | 'on-this-day') =>
+      root.render(
+        createElement(CalendarWorkspacePage, {
+          targets: overviewTargets,
+          scope: 'regular',
+          ready: true,
+          binding,
+          initialMode: mode,
+          requestRevision: revision,
+          onLocate: () => {},
+        }),
+      );
+    await act(async () => render(1, 'overview'));
+    await flush();
+    expect(host.textContent).not.toContain('这个新表情第一次在聊天里出现');
+
+    // 模拟日历页已保活、外部同时递增参数并从主页点彩蛋
+    sessionStorage.setItem(
+      ON_THIS_DAY_PENDING_ANCHOR_STORAGE_KEY,
+      JSON.stringify({
+        year: 2025,
+        month: 5,
+        day: 20,
+        source: 'meme_first_seen',
+        anchorId: 'meme-2025-1',
+        convKind: 'c2c',
+        conv: 'u_lin',
+        collapseCalendar: true,
+      }),
+    );
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent(ON_THIS_DAY_ANCHOR_EVENT, {
+          detail: {
+            year: 2025,
+            month: 5,
+            day: 20,
+            source: 'meme_first_seen',
+            anchorId: 'meme-2025-1',
+            convKind: 'c2c',
+            conv: 'u_lin',
+            collapseCalendar: true,
+          },
+        }),
+      );
+    });
+    await act(async () => render(2, 'on-this-day'));
+    await flush();
+
+    expect(host.querySelector('.weq-calendar-workspace')?.getAttribute('data-calendar-span')).toBe(
+      'cross-year',
+    );
+    expect(host.querySelector('.weq-timecal-left')).toBeNull();
+    expect(host.textContent).toContain('这个新表情第一次在聊天里出现');
+    const egg = host.querySelector('[data-anchor-id="meme-2025-1"]');
+    expect(egg?.classList.contains('is-anchor-pulse')).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it('单日看历史日期不请求在线补全；年份条按对象范围取年份', async () => {
+  sessionStorage.setItem(
+    ON_THIS_DAY_PENDING_ANCHOR_STORAGE_KEY,
+    JSON.stringify({
+      year: 2025,
+      month: 5,
+      day: 20,
+      source: 'chat_highlight',
+      anchorId: 'hl-2025-205',
+      collapseCalendar: true,
+    }),
+  );
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(CalendarWorkspacePage, {
+          targets: overviewTargets,
+          scope: 'regular',
+          ready: true,
+          binding,
+          initialMode: 'on-this-day',
+          onLocate: () => {},
+        }),
+      ),
+    );
+    await flush();
+    expect(f.availableYearsCalls[0]).toEqual(expect.objectContaining({ scope: { kind: 'all' } }));
+    const initialOnlineCalls = f.onlineCalls.length;
+
+    // 切到历史年份（单日 2025-05-20），不应再发起在线补全
+    const yearStrip = host.querySelector('.weq-timecal-year-strip')!;
+    await act(async () => findButton(yearStrip, '2025').click());
+    await flush();
+    await flush();
+    expect(host.querySelector('.weq-calendar-workspace')?.getAttribute('data-calendar-span')).toBe(
+      'single-day',
+    );
+    expect(f.onlineCalls).toHaveLength(initialOnlineCalls);
   } finally {
     await act(async () => root.unmount());
     host.remove();

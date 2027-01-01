@@ -686,7 +686,16 @@ export class OnThisDayService {
   /**
    * 获取账号全历史存在消息的北京日历年份（严格基于 `"40050"`）。
    */
-  async getAvailableYears(): Promise<number[]> {
+  async getAvailableYears(scopeInput?: OnThisDayScope): Promise<number[]> {
+    const normalized = normalizeScopeInput(scopeInput);
+    if (normalized.kind !== 'all') {
+      const scope = await this.resolveScope(normalized);
+      const tables = await Promise.all([
+        this.readTableYears('c2c_msg_table', scope),
+        this.readTableYears('group_msg_table', scope),
+      ]);
+      return [...new Set(tables.flat())].sort((a, b) => a - b);
+    }
     const revision = reportDatabaseRevision(this.session.msgDbPath);
     const nowMs = this.now();
     if (
@@ -710,14 +719,29 @@ export class OnThisDayService {
     return sorted;
   }
 
-  private async readTableYears(table: 'c2c_msg_table' | 'group_msg_table'): Promise<number[]> {
+  private async readTableYears(
+    table: 'c2c_msg_table' | 'group_msg_table',
+    scope?: ResolvedScope,
+  ): Promise<number[]> {
     const caps = await this.tableCaps(table);
     if (!caps.exists) return [];
     const extra =
       table === 'group_msg_table'
         ? this.groupExtraWhere(caps.columns)
         : this.c2cExtraWhere(caps.columns);
-    const extraClause = extra ? ` AND (${extra})` : '';
+    let extraClause = extra ? ` AND (${extra})` : '';
+    let scopeParams: SqlValue[] = [];
+    if (scope) {
+      const scoped = this.buildScopeClause(table, caps.columns, scope, {
+        c2c: new Set(),
+        group: new Set(),
+      });
+      if (scoped.impossible) return [];
+      if (scoped.clause) {
+        extraClause += ` AND (${scoped.clause})`;
+        scopeParams = scoped.params;
+      }
+    }
     const indexed = await this.msgDb.hasLeadingIndex(table, '40050');
     const years = new Set<number>();
     const yearOf = (value: unknown): number | undefined => {
@@ -735,7 +759,7 @@ export class OnThisDayService {
           `SELECT "40050" FROM ${table}
            WHERE "40050" ${first ? '>' : '>='} ? AND "40050" < ?${extraClause}
            ORDER BY "40050" ASC LIMIT 1`,
-          [after, BigInt(MAX_VALID_SEND_TIME_SECONDS)],
+          [after, BigInt(MAX_VALID_SEND_TIME_SECONDS), ...scopeParams],
         );
         const year = yearOf(rows[0]?.[0]);
         if (year === undefined) break;
@@ -749,7 +773,7 @@ export class OnThisDayService {
         `SELECT DISTINCT CAST(strftime('%Y', "40050", 'unixepoch', '+8 hours') AS INTEGER)
          FROM ${table}
          WHERE "40050" > 0 AND "40050" < ?${extraClause}`,
-        [BigInt(MAX_VALID_SEND_TIME_SECONDS)],
+        [BigInt(MAX_VALID_SEND_TIME_SECONDS), ...scopeParams],
       );
       for (const row of rows) {
         const y = Number(row[0]);
@@ -980,7 +1004,7 @@ export class OnThisDayService {
     const todayDateKey = formatBeijingDateKey(today.year, today.month, today.day);
     const dbIdentity = reportDatabaseIdentity(this.session.msgDbPath);
     const uin = String(this.session.context.uin ?? '');
-    const onlineKey = this.onlineCacheKey(today.month, today.day, undefined, 'all');
+    const onlineKey = this.onlineCacheKey(today.month, today.day, undefined, 'all', false);
     const onlineStamp = this.readOnlineCacheStamp(onlineKey);
 
     if (
@@ -1188,6 +1212,24 @@ export class OnThisDayService {
     const providers = this.onlineProviders;
     const selfUin = String(this.session.context.uin ?? '');
     const targetPersonUin = resolvedScope.kind === 'person' ? resolvedScope.uin || '' : selfUin;
+    // 指定群聊没有可按人查询的在线来源（空间、签名、头像、步数和邮箱都属于账号或联系人）。
+    if (resolvedScope.kind === 'group') {
+      return {
+        month,
+        day,
+        ...(singleYear !== undefined ? { singleYear } : {}),
+        isToday,
+        fromCache: false,
+        fetchedAt: this.now(),
+        qzoneMemories: [],
+        qzonePhotos: [],
+        signatures: [],
+        avatars: [],
+        sportsSteps: [],
+        mails: [],
+        errors: {},
+      };
+    }
 
     const availableYears =
       options.years && options.years.length > 0
@@ -1215,7 +1257,7 @@ export class OnThisDayService {
       qzoneSkippedReason = 'disabled';
     } else if (!isToday) {
       qzoneSkippedReason = 'only_supported_for_today';
-    } else if (!providers?.getQzoneMemories || resolvedScope.kind === 'group') {
+    } else if (!providers?.getQzoneMemories) {
       qzoneSkippedReason = 'provider_unavailable';
     } else {
       const qzoneYears =
@@ -1302,12 +1344,7 @@ export class OnThisDayService {
 
     // 2. 历史个性签名
     const wantSignatures = options.includeSignatures ?? true;
-    if (
-      wantSignatures &&
-      providers?.getSignatureHistory &&
-      targetPersonUin &&
-      resolvedScope.kind !== 'group'
-    ) {
+    if (wantSignatures && providers?.getSignatureHistory && targetPersonUin) {
       try {
         let cursor: number | undefined;
         const seenSig = new Set<string>();
@@ -1411,12 +1448,7 @@ export class OnThisDayService {
 
     // 4. QQ 运动历史步数
     const wantSports = options.includeSports ?? true;
-    if (
-      wantSports &&
-      providers?.getYundongStepRecord &&
-      targetPersonUin &&
-      resolvedScope.kind !== 'group'
-    ) {
+    if (wantSports && providers?.getYundongStepRecord && targetPersonUin) {
       const sportsYears = (singleYear !== undefined ? [singleYear] : targetYears).slice(0, 5);
       for (const yr of sportsYears) {
         try {
@@ -1587,11 +1619,18 @@ export class OnThisDayService {
     const isTodayDay =
       month === beijingCalendarParts(this.now()).month &&
       day === beijingCalendarParts(this.now()).day;
-    const onlineCacheKey = this.onlineCacheKey(month, day, singleYear, scopeCacheKey(scope));
-    const fallbackOnlineCacheKey =
+    const scopeKey = scopeCacheKey(scope);
+    const directOnlineKeys = [
+      this.onlineCacheKey(month, day, singleYear, scopeKey, false),
+      this.onlineCacheKey(month, day, singleYear, scopeKey, true),
+    ];
+    const fallbackOnlineKeys =
       singleYear !== undefined
-        ? this.onlineCacheKey(month, day, undefined, scopeCacheKey(scope))
-        : null;
+        ? [
+            this.onlineCacheKey(month, day, undefined, scopeKey, false),
+            this.onlineCacheKey(month, day, undefined, scopeKey, true),
+          ]
+        : [];
     const [birthdays, collectionsByYear, cachedOnline] = await Promise.all([
       isEnabled('friend_birthday')
         ? readFriendBirthdaysForMonthDay(srcCtx, month, day, singleYear ?? todayYear)
@@ -1600,9 +1639,15 @@ export class OnThisDayService {
         ? readCollectionsForDay(srcCtx, matchTarget)
         : Promise.resolve(new Map<number, OnThisDayCollectionItem[]>()),
       (async () => {
-        const direct = await this.readOnlineEnrichmentDiskCache(onlineCacheKey, isTodayDay);
-        if (direct || !fallbackOnlineCacheKey) return direct;
-        return this.readOnlineEnrichmentDiskCache(fallbackOnlineCacheKey, isTodayDay);
+        for (const key of directOnlineKeys) {
+          const hit = await this.readOnlineEnrichmentDiskCache(key, isTodayDay);
+          if (hit) return hit;
+        }
+        for (const key of fallbackOnlineKeys) {
+          const hit = await this.readOnlineEnrichmentDiskCache(key, isTodayDay);
+          if (hit) return hit;
+        }
+        return null;
       })(),
     ]);
 
@@ -2938,7 +2983,7 @@ export class OnThisDayService {
     day: number,
     singleYear: number | undefined,
     scopeKey: string,
-    includeMail = false,
+    includeMail = true,
   ): string {
     const mm = String(month).padStart(2, '0');
     const dd = String(day).padStart(2, '0');

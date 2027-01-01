@@ -489,11 +489,18 @@ export function CalendarDayPreview({
     return byMsgId?.id;
   }, [highlightMsgId, messageById, presentation.messages]);
 
-  const MAX_HIGHLIGHT_AUTO_PAGES = 8;
+  // 活跃群一天可能有上千条消息：目标未出现且服务端还有更早的页时继续翻，直到找到或真正到顶。
+  const highlightSearchExhausted = Boolean(highlightMsgId?.trim()) && !query.hasNextPage;
+  const highlightMissing =
+    Boolean(highlightMsgId?.trim()) &&
+    !resolvedHighlightId &&
+    !query.isLoading &&
+    !query.isFetchingNextPage &&
+    !query.isError &&
+    highlightSearchExhausted;
   useEffect(() => {
     if (!highlightMsgId?.trim() || resolvedHighlightId) return;
     if (query.isLoading || query.isFetchingNextPage || query.isError || !query.hasNextPage) return;
-    if (pages.length >= MAX_HIGHLIGHT_AUTO_PAGES) return;
     void query.fetchNextPage();
   }, [
     highlightMsgId,
@@ -592,6 +599,9 @@ export function CalendarDayPreview({
         title={target.name || target.conv}
         titleContent={conversationTitle}
         subtitle={subtitle}
+        notice={
+          highlightMissing ? '当天记录里没找到这条目标消息，可能已被撤回或不在本地。' : undefined
+        }
         backLabel={history ? '返回统计' : '返回当天会话列表'}
         backButtonClassName="weq-calendar-preview-back"
         emptyText={

@@ -625,33 +625,12 @@ export interface OnThisDayAnchorPayload {
   collapseCalendar?: boolean;
 }
 
-export const ON_THIS_DAY_ANCHOR_EVENT = 'weq:on-this-day-anchor';
-export const ON_THIS_DAY_PENDING_ANCHOR_STORAGE_KEY = 'weq.onThisDay.pendingAnchor';
-
-export function clearPendingAnchorStorage(): void {
-  try {
-    if (typeof sessionStorage === 'undefined') return;
-    sessionStorage.removeItem(ON_THIS_DAY_PENDING_ANCHOR_STORAGE_KEY);
-  } catch {
-    // 忽略受限环境存储异常
-  }
-}
-
-export function readPendingAnchorFromStorage(): OnThisDayAnchorPayload | null {
-  try {
-    if (typeof sessionStorage === 'undefined') return null;
-    const raw = sessionStorage.getItem(ON_THIS_DAY_PENDING_ANCHOR_STORAGE_KEY);
-    if (!raw) return null;
-    sessionStorage.removeItem(ON_THIS_DAY_PENDING_ANCHOR_STORAGE_KEY);
-    const parsed = JSON.parse(raw) as OnThisDayAnchorPayload | null;
-    if (parsed && typeof parsed.month === 'number' && typeof parsed.day === 'number') {
-      return parsed;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
+export {
+  ON_THIS_DAY_ANCHOR_EVENT,
+  ON_THIS_DAY_PENDING_ANCHOR_STORAGE_KEY,
+  clearPendingAnchorStorage,
+  readPendingAnchorFromStorage,
+} from './navigationAnchor';
 
 export type OnThisDayViewProps = Pick<
   FeatureExperienceViewProps,

@@ -97,6 +97,13 @@ export function consumePendingOnThisDayAnchor(): OnThisDayNavigationAnchor | nul
   return current;
 }
 
+/** 兼容旧调用名，读写同一份待处理锚点。 */
+export const ON_THIS_DAY_PENDING_ANCHOR_STORAGE_KEY = ON_THIS_DAY_ANCHOR_STORAGE_KEY;
+export const readPendingAnchorFromStorage = consumePendingOnThisDayAnchor;
+export function clearPendingAnchorStorage(): void {
+  clearPendingOnThisDayAnchor();
+}
+
 export function clearPendingOnThisDayAnchor(): void {
   pendingAnchor = null;
   writeSessionAnchor(null);

@@ -234,8 +234,8 @@ export const onThisDayRouter = router({
       }),
     ),
 
-  /** 账号存在记录的北京日历年份清单。 */
+  /** 账号或指定对象存在记录的北京日历年份清单。 */
   availableYears: procedure
-    .input(z.object({ ...accountIdentity }).optional())
-    .query(({ input }) => requireServices(input).onThisDay.getAvailableYears()),
+    .input(z.object({ ...accountIdentity, scope: scopeSchema.optional() }).optional())
+    .query(({ input }) => requireServices(input).onThisDay.getAvailableYears(input?.scope)),
 });

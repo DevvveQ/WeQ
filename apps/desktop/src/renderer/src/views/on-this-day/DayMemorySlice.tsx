@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Bookmark,
   Cake,
@@ -575,6 +575,10 @@ function FilesAndEggsModule({
     highlightAnchorId && easterEggs.some((e) => (e.anchorId ?? e.id) === highlightAnchorId),
   );
   const [eggsExpanded, setEggsExpanded] = useState(hasAnchoredEgg);
+  // 锚点经由实时跳转或数据稍后到达时，也要自动展开彩蛋区。
+  useEffect(() => {
+    if (hasAnchoredEgg) setEggsExpanded(true);
+  }, [hasAnchoredEgg]);
 
   if (files.length === 0 && easterEggs.length === 0 && visibleMails.length === 0) return null;
 

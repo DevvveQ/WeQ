@@ -755,6 +755,18 @@ describe('M1 统一多源回忆引擎：均衡分桶采样、胶囊 100% 一致�
       random: () => 0.1,
     });
 
+    // 0. 年份清单按对象范围过滤：群 88888 有 2023/2024，群 99999 只有 2024；
+    // 阿狸的私聊在 2024，群里发言来自 2023/2024 的同一天，所以阿狸也在 2023 有记录。
+    await expect(service.getAvailableYears({ kind: 'group', groupCode: '88888' })).resolves.toEqual(
+      [2023, 2024],
+    );
+    await expect(service.getAvailableYears({ kind: 'group', groupCode: '99999' })).resolves.toEqual(
+      [2024],
+    );
+    await expect(service.getAvailableYears({ kind: 'person', uid: 'u_alice' })).resolves.toEqual([
+      2023, 2024,
+    ]);
+
     // 1. 单日模式（year=2024）只返回 2024 年
     const single = await service.getDay({ year: 2024, month: 5, day: 1 });
     expect(single.singleYear).toBe(2024);
@@ -1399,5 +1411,23 @@ describe('M1 统一多源回忆引擎：均衡分桶采样、胶囊 100% 一致�
     expect(listMailForDay).toHaveBeenCalled();
     expect(withMail.mails).toHaveLength(1);
     expect(withMail.mails[0]!.subject).toBe('机票行程单确认');
+
+    // 7. 开启邮箱的在线缓存要能被 getDay 原样读回，且群聊范围不发起在线补全
+    // 在线补全写出的缓存键带邮件标记，getDay 读旧缓存时只读不带邮件的那份；
+    // 需要展示邮件时由前端显式开启后重新补全。
+    const mailDay = await service.getDay({ month: 11, day: 11 });
+    expect(mailDay.years.find((y) => y.year === 2024)?.mails).toBeUndefined();
+    expect(mailDay.years.find((y) => y.year === 2024)?.signatures?.length).toBeGreaterThan(0);
+    const mailCallsBefore = listMailForDay.mock.calls.length;
+    const signatureCallsBefore = getSignatureHistory.mock.calls.length;
+    const groupOnline = await service.getOnlineEnrichment({
+      month: 11,
+      day: 11,
+      scope: { kind: 'group', groupCode: '88888' },
+      includeMail: true,
+    });
+    expect(groupOnline.mails).toEqual([]);
+    expect(listMailForDay.mock.calls.length).toBe(mailCallsBefore);
+    expect(getSignatureHistory.mock.calls.length).toBe(signatureCallsBefore);
   });
 });

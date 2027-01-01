@@ -107,7 +107,11 @@ interface OnThisDayTrpcShape {
   };
   availableYears?: {
     useQuery?: (
-      input?: { expectedAccountUin?: string; expectedAccountConfigId?: string },
+      input?: {
+        expectedAccountUin?: string;
+        expectedAccountConfigId?: string;
+        scope?: OnThisDayObjectScope;
+      },
       options?: QueryOptions,
     ) => QueryResultLike<number[]>;
   };
@@ -165,7 +169,11 @@ export function useOnThisDayOnlineEnrichmentQuery(
 }
 
 export function useOnThisDayAvailableYearsQuery(
-  input?: { expectedAccountUin?: string; expectedAccountConfigId?: string },
+  input?: {
+    expectedAccountUin?: string;
+    expectedAccountConfigId?: string;
+    scope?: OnThisDayObjectScope;
+  },
   options?: QueryOptions,
 ): QueryResultLike<number[]> {
   const hook = getOnThisDayTrpc()?.availableYears?.useQuery;

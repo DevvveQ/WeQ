@@ -26,6 +26,67 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+it('目标消息在后续分页才出现时，仍会滚动并高亮它', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const demo = createTemplateDemoData();
+  const conversation = demo.conversations.find((item) => item.type === 'group')!;
+  const base = {
+    ...demo.messages[0]!,
+    conversationId: conversation.id,
+    qqElements: [{ type: 'text', data: { textContent: '分页预览正文' } }],
+  };
+  const newer = { ...base, id: 'preview-newer', msgId: '900', msgSeq: '90' };
+  const target = { ...base, id: 'preview-target', msgId: '205', msgSeq: '25' };
+  const props = {
+    preview: true,
+    embedded: true,
+    conversation,
+    user: demo.user,
+    loading: false,
+    loadingMore: false,
+    error: null,
+    moreFailed: false,
+    focusMessageId: target.id,
+    onLoadMore: vi.fn(),
+    onClose: vi.fn(),
+  };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    // 首屏只有较新的消息，目标尚未加载。
+    act(() =>
+      root.render(
+        createElement(GapMessagesModal, {
+          ...props,
+          messages: [newer],
+          hasMore: true,
+          totalCount: 1,
+        }),
+      ),
+    );
+    expect(host.querySelector('[data-message-id="preview-target"]')).toBeNull();
+
+    // 更早的一页到达后，目标必须被滚动定位并轻高亮。
+    act(() =>
+      root.render(
+        createElement(GapMessagesModal, {
+          ...props,
+          messages: [target, newer],
+          hasMore: false,
+          totalCount: 2,
+        }),
+      ),
+    );
+    expect(host.querySelector('[data-message-id="preview-target"]')?.classList).toContain(
+      'weq-reply-target-flash',
+    );
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
 it.each([...GRAY_TIP_KINDS, 'groupCallEnded'])(
   '预览里的 %s 复用系统消息行，不输出 XML 普通气泡',
   (kind) => {

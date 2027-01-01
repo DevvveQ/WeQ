@@ -90,6 +90,18 @@
   gap: 8px;
 }
 
+@media (max-width: 650px) {
+  .weq-calendar-workspace .weq-page-actions {
+    flex: 1 1 100%;
+    min-width: 0;
+    justify-content: flex-start;
+  }
+  .weq-timecal-top-actions {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
 /* ---------- 统一「时光日历」三区舞台 ---------- */
 
 .weq-timecal-layout {
@@ -322,14 +334,25 @@ html[data-theme='dark'] .weq-timecal-preview {
 }
 
 @media (max-width: 1040px) {
-  .weq-timecal-layout.is-preview-open {
+  /* 抽屉打开时一律单列：选择器与前文的 is-left-collapsed / is-preview-open 规则同权，
+     避免收起月历时被两列或三列规则反压。 */
+  .weq-timecal-layout.is-preview-open,
+  .weq-timecal-layout.is-left-collapsed.is-preview-open {
+    display: grid;
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    overflow: hidden;
   }
   .weq-timecal-layout.is-preview-open > .weq-timecal-left,
   .weq-timecal-layout.is-preview-open > .weq-timecal-main {
     display: none;
   }
-  .weq-timecal-preview {
+  .weq-timecal-layout.is-preview-open > .weq-timecal-preview {
+    display: flex;
+    grid-column: 1 / -1;
+    min-width: 0;
+    width: 100%;
+    max-width: none;
     border-left: 0;
   }
   .weq-timecal-preview .weq-calendar-preview-back {
@@ -341,7 +364,7 @@ html[data-theme='dark'] .weq-timecal-preview {
 }
 
 @media (max-width: 820px) {
-  .weq-timecal-layout {
+  .weq-timecal-layout:not(.is-preview-open) {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
     overflow-y: auto;

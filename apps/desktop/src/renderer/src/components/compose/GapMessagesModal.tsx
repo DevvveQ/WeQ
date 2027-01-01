@@ -435,11 +435,13 @@ export function GapMessagesModal({
     }
     if (!initialPositioned.current && (messages.length || hasMore)) {
       if (focusMessageId) {
-        focusSettled.current = true;
         followBottom.current = false;
         if (revealTimelineMessage(element, focusMessageId, true)) {
+          focusSettled.current = true;
           suppressAutoScrollUntil.current = performance.now() + 250;
         } else {
+          // 目标可能还在更早的页里。先停在这一屏，等后续分页把它带进来再定位。
+          focusSettled.current = false;
           element.scrollTop = element.scrollHeight;
         }
       } else if (initialScrollTop !== undefined) {
@@ -477,9 +479,9 @@ export function GapMessagesModal({
     const element = scrollRef.current;
     if (!preview || !element || loading || !focusMessageId || !messages.length) return;
     if (focusSettled.current) return;
-    focusSettled.current = true;
     followBottom.current = false;
     if (revealTimelineMessage(element, focusMessageId, true)) {
+      focusSettled.current = true;
       suppressAutoScrollUntil.current = performance.now() + 250;
       lastScrollTop.current = element.scrollTop;
     }
