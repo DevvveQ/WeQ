@@ -24,6 +24,7 @@ export interface StarOrbitCanvasHandle {
   getCanvas(): HTMLCanvasElement | null;
   resetCamera(): void;
   focusNode(nodeId: string): void;
+  requestRender(): void;
   captureSnapshotDataUrl(): string | null;
   setRecordingOverlay(overlay: StarOrbitRecordingOverlay | null): void;
   getPalette(): OrbitPalette;
@@ -142,6 +143,11 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
     const hitTargetsRef = useRef<HitTarget[]>([]);
     const hoveredIdRef = useRef<string | null>(null);
     const recordingOverlayRef = useRef<StarOrbitRecordingOverlay | null>(null);
+    const reducedMotionRef = useRef<boolean>(
+      typeof window !== 'undefined' &&
+        Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches),
+    );
+    const scheduleRenderRef = useRef<() => void>(() => {});
 
     // 摄像机状态（支持平移、滚轮缩放与丝滑聚焦）
     const cameraRef = useRef({
@@ -200,6 +206,7 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
         cache.set(key, entry);
         img.onload = () => {
           entry.status = img.naturalWidth > 0 ? 'ready' : 'failed';
+          scheduleRenderRef.current();
         };
         img.onerror = () => {
           entry.status = 'failed';
@@ -210,29 +217,45 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
       [],
     );
 
-    // 监听深浅色、皮肤与主题色动态变化，实时刷新星盘色板
+    // 监听深浅色、皮肤（data-component-style）、主题色与系统减少动态效果，实时刷新星盘色板并触发重绘
     useEffect(() => {
       const refreshPalette = () => {
         paletteRef.current = resolveOrbitPalette(wrapRef.current);
+        scheduleRenderRef.current();
       };
       refreshPalette();
       const observer = new MutationObserver(refreshPalette);
       observer.observe(document.documentElement, {
         attributes: true,
-        attributeFilter: ['data-theme', 'data-skin', 'style', 'class'],
+        attributeFilter: ['data-theme', 'data-component-style', 'style', 'class'],
       });
-      const mql = window.matchMedia?.('(prefers-color-scheme: dark)');
-      mql?.addEventListener?.('change', refreshPalette);
+      const colorSchemeMql = window.matchMedia?.('(prefers-color-scheme: dark)');
+      colorSchemeMql?.addEventListener?.('change', refreshPalette);
+
+      const motionMql = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+      const refreshMotion = () => {
+        reducedMotionRef.current = Boolean(motionMql?.matches);
+        scheduleRenderRef.current();
+      };
+      refreshMotion();
+      motionMql?.addEventListener?.('change', refreshMotion);
       return () => {
         observer.disconnect();
-        mql?.removeEventListener?.('change', refreshPalette);
+        colorSchemeMql?.removeEventListener?.('change', refreshPalette);
+        motionMql?.removeEventListener?.('change', refreshMotion);
       };
     }, []);
+
+    // 关键状态变化时按需唤醒渲染
+    useEffect(() => {
+      scheduleRenderRef.current();
+    }, [dataset, filter, selectedNodeId, highlightedNodeId, playing]);
 
     // 数据集切换时重置尾迹缓冲，避免跨账号残影
     useEffect(() => {
       trailsRef.current.clear();
       smoothedRadiusRef.current.clear();
+      scheduleRenderRef.current();
     }, [dataset.self.uin, dataset.generatedAt]);
 
     useImperativeHandle(ref, () => ({
@@ -241,6 +264,7 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
         cameraRef.current.targetPanX = 0;
         cameraRef.current.targetPanY = 0;
         cameraRef.current.targetZoom = 1;
+        scheduleRenderRef.current();
       },
       focusNode: (nodeId: string) => {
         const hit = hitTargetsRef.current.find((item) => item.node.id === nodeId);
@@ -258,6 +282,10 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
         cam.targetZoom = Math.min(2.1, nextZoom);
         cam.targetPanX = targetScreenX - cx - worldX * cam.targetZoom;
         cam.targetPanY = cy - cy - worldY * cam.targetZoom;
+        scheduleRenderRef.current();
+      },
+      requestRender: () => {
+        scheduleRenderRef.current();
       },
       captureSnapshotDataUrl: () => {
         const canvas = canvasRef.current;
@@ -304,6 +332,7 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
       },
       setRecordingOverlay: (overlay) => {
         recordingOverlayRef.current = overlay;
+        scheduleRenderRef.current();
       },
       getPalette: () => paletteRef.current,
     }));
@@ -320,25 +349,11 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
       let height = wrap.clientHeight || 640;
       let dpr = Math.min(2, window.devicePixelRatio || 1);
 
-      const applySize = () => {
-        width = Math.max(240, wrap.clientWidth);
-        height = Math.max(220, wrap.clientHeight);
-        dpr = Math.min(2, window.devicePixelRatio || 1);
-        const targetW = Math.round(width * dpr);
-        const targetH = Math.round(height * dpr);
-        if (canvas.width !== targetW || canvas.height !== targetH) {
-          canvas.width = targetW;
-          canvas.height = targetH;
-        }
-      };
-      applySize();
-      const ro = new ResizeObserver(applySize);
-      ro.observe(wrap);
-
       let rafId = 0;
       let prevTime = performance.now();
 
-      const renderFrame = (now: number) => {
+      const renderFrame = (now: number): void => {
+        rafId = 0;
         const dt = Math.min(0.05, Math.max(0.001, (now - prevTime) / 1000));
         prevTime = now;
 
@@ -351,12 +366,31 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
         } = stateRef.current;
         const pal = paletteRef.current;
         const cam = cameraRef.current;
+        const isRecording = Boolean(recordingOverlayRef.current?.active);
+        const activeMotion = isPlaying || isRecording;
+        const reduced = reducedMotionRef.current;
+        const allowAmbientMotion = activeMotion && !reduced;
+        const animNow = allowAmbientMotion ? now : 0;
 
-        // 摄像机弹簧阻尼平滑追随
-        const camEase = 1 - Math.exp(-8.5 * dt);
-        cam.panX += (cam.targetPanX - cam.panX) * camEase;
-        cam.panY += (cam.targetPanY - cam.panY) * camEase;
-        cam.zoom += (cam.targetZoom - cam.zoom) * camEase;
+        // 摄像机弹簧阻尼平滑追随；低动效直接落位，静止达标后停止空转
+        let needsMoreFrames = false;
+        const panDx = cam.targetPanX - cam.panX;
+        const panDy = cam.targetPanY - cam.panY;
+        const zoomDiff = cam.targetZoom - cam.zoom;
+        if (
+          reduced ||
+          (Math.abs(panDx) <= 0.25 && Math.abs(panDy) <= 0.25 && Math.abs(zoomDiff) <= 0.0015)
+        ) {
+          cam.panX = cam.targetPanX;
+          cam.panY = cam.targetPanY;
+          cam.zoom = cam.targetZoom;
+        } else {
+          const camEase = 1 - Math.exp(-8.5 * dt);
+          cam.panX += panDx * camEase;
+          cam.panY += panDy * camEase;
+          cam.zoom += zoomDiff * camEase;
+          needsMoreFrames = true;
+        }
 
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, width, height);
@@ -381,9 +415,9 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
         ctx.fillStyle = bgGrad;
         ctx.fillRect(0, 0, width, height);
 
-        // 三组缓慢呼吸的星云辉光团
-        const driftA = Math.sin(now * 0.00028) * 32;
-        const driftB = Math.cos(now * 0.00022) * 28;
+        // 三组缓慢呼吸的星云辉光团（暂停/低动效时保持静止）
+        const driftA = allowAmbientMotion ? Math.sin(animNow * 0.00028) * 32 : 0;
+        const driftB = allowAmbientMotion ? Math.cos(animNow * 0.00022) * 28 : 0;
         const lobes: Array<[number, number, number, string]> = [
           [cx - maxR * 0.42 + driftA, cy - maxR * 0.28, maxR * 0.92, pal.nebulaA],
           [cx + maxR * 0.45 - driftB, cy + maxR * 0.26, maxR * 0.86, pal.nebulaB],
@@ -399,9 +433,12 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
 
         // ─── Layer 1: 视差微闪星尘 ───
         for (const dust of DUST_FIELD) {
-          const twinkle = 0.45 + 0.55 * Math.sin(now * 0.0014 * dust.speed + dust.phase);
+          const twinkle = allowAmbientMotion
+            ? 0.45 + 0.55 * Math.sin(animNow * 0.0014 * dust.speed + dust.phase)
+            : 0.72;
           const dx =
-            (((dust.x * width + cam.panX * 0.14 * dust.depth + now * 0.004 * dust.depth) % width) +
+            (((dust.x * width + cam.panX * 0.14 * dust.depth + animNow * 0.004 * dust.depth) %
+              width) +
               width) %
             width;
           const dy =
@@ -489,13 +526,21 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
 
           const targetFrac = orbitRadiusFraction(interp.orbitStrength, node.seed);
           const prevFrac = smoothedRadiusRef.current.get(node.id) ?? targetFrac;
-          const nextFrac = prevFrac + (targetFrac - prevFrac) * radiusSpring;
+          const fracDiff = targetFrac - prevFrac;
+          let nextFrac: number;
+          if (reduced || Math.abs(fracDiff) <= 0.0015) {
+            nextFrac = targetFrac;
+          } else {
+            nextFrac = prevFrac + fracDiff * radiusSpring;
+            needsMoreFrames = true;
+          }
           smoothedRadiusRef.current.set(node.id, nextFrac);
 
           const prevAngle = anglesRef.current.get(node.id) ?? node.seed * Math.PI * 2;
-          // 播放时公转更富动感，暂停时保持缓慢呼吸公转营造鲜活星盘生命力
-          const motionFactor = isPlaying || recordingOverlayRef.current?.active ? 1.18 : 0.42;
-          const omega = orbitalAngularSpeed(interp.orbitStrength, node.seed) * motionFactor;
+          // 仅在播放或录制且未开启低动效时公转，暂停与低动效下停止空转省电
+          const omega = allowAmbientMotion
+            ? orbitalAngularSpeed(interp.orbitStrength, node.seed) * 1.18
+            : 0;
           const nextAngle = prevAngle + omega * dt;
           anglesRef.current.set(node.id, nextAngle);
 
@@ -602,7 +647,7 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
           ctx.strokeStyle = beamGrad;
           ctx.lineWidth = focusStar.selected ? 2.2 : 1.5;
           ctx.setLineDash([6, 5]);
-          ctx.lineDashOffset = -(now * 0.03);
+          ctx.lineDashOffset = -(animNow * 0.03);
           ctx.beginPath();
           ctx.moveTo(cx, cy);
           ctx.lineTo(focusStar.x, focusStar.y);
@@ -648,9 +693,9 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
           ctx.arc(x, y, bloomR, 0, Math.PI * 2);
           ctx.fill();
 
-          // 新入轨星体的脉动涟漪
-          if (item.isNewcomer && vis > 0.5) {
-            const ripple = (now * 0.0012 + node.seed) % 1;
+          // 新入轨星体的脉动涟漪（低动效/暂停时隐藏空转动画）
+          if (item.isNewcomer && vis > 0.5 && allowAmbientMotion) {
+            const ripple = (animNow * 0.0012 + node.seed) % 1;
             ctx.strokeStyle = rgba(color, (1 - ripple) * 0.65);
             ctx.lineWidth = 1.4;
             ctx.beginPath();
@@ -746,7 +791,7 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
 
         // ─── Layer 6: 中心恒星「我」 ───
         const selfR = Math.max(19, Math.min(28, 22 * cam.zoom ** 0.25));
-        const solarPulse = 1 + Math.sin(now * 0.0024) * 0.07;
+        const solarPulse = allowAmbientMotion ? 1 + Math.sin(animNow * 0.0024) * 0.07 : 1;
 
         // 外层日冕
         const corona = ctx.createRadialGradient(
@@ -768,7 +813,7 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
         // 缓慢旋转的星盘罗盘细环
         ctx.save();
         ctx.translate(cx, cy);
-        ctx.rotate(now * 0.00025);
+        ctx.rotate(animNow * 0.00025);
         ctx.strokeStyle = rgba(pal.selfColor, pal.isDark ? 0.6 : 0.52);
         ctx.lineWidth = 1.2;
         ctx.setLineDash([7, 5]);
@@ -796,12 +841,12 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
             cy,
             selfR,
           );
-          sunCore.addColorStop(0, '#ffffff');
+          sunCore.addColorStop(0, pal.selfCoreInner);
           sunCore.addColorStop(0.55, rgba(pal.selfColor, 0.96));
           sunCore.addColorStop(1, rgba(pal.accent, 0.96));
           ctx.fillStyle = sunCore;
           ctx.fillRect(cx - selfR, cy - selfR, selfR * 2, selfR * 2);
-          ctx.fillStyle = pal.isDark ? '#121826' : '#ffffff';
+          ctx.fillStyle = pal.selfFallbackFg;
           ctx.font = `700 ${Math.round(selfR * 0.72)}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
@@ -870,12 +915,37 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
           ctx.restore();
         }
 
-        rafId = requestAnimationFrame(renderFrame);
+        if (activeMotion || needsMoreFrames) {
+          rafId = requestAnimationFrame(renderFrame);
+        }
       };
 
-      rafId = requestAnimationFrame(renderFrame);
+      const scheduleRender = () => {
+        if (rafId !== 0) return;
+        prevTime = performance.now();
+        rafId = requestAnimationFrame(renderFrame);
+      };
+      scheduleRenderRef.current = scheduleRender;
+
+      const applySize = () => {
+        width = Math.max(240, wrap.clientWidth);
+        height = Math.max(220, wrap.clientHeight);
+        dpr = Math.min(2, window.devicePixelRatio || 1);
+        const targetW = Math.round(width * dpr);
+        const targetH = Math.round(height * dpr);
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+        scheduleRender();
+      };
+      applySize();
+      const ro = new ResizeObserver(applySize);
+      ro.observe(wrap);
+
       return () => {
-        cancelAnimationFrame(rafId);
+        scheduleRenderRef.current = () => {};
+        if (rafId !== 0) cancelAnimationFrame(rafId);
         ro.disconnect();
       };
     }, [playheadRef, getAvatarImage]);
@@ -919,11 +989,16 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
           cameraRef.current.targetPanY = drag.originPanY + dy;
           hoveredIdRef.current = null;
           setTooltip(null);
+          scheduleRenderRef.current();
           return;
         }
       }
       const hit = findHitAt(e.clientX, e.clientY);
-      hoveredIdRef.current = hit?.node.id ?? null;
+      const nextHoverId = hit?.node.id ?? null;
+      if (hoveredIdRef.current !== nextHoverId) {
+        hoveredIdRef.current = nextHoverId;
+        scheduleRenderRef.current();
+      }
       if (hit && wrapRef.current) {
         const rect = wrapRef.current.getBoundingClientRect();
         setTooltip({
@@ -956,6 +1031,7 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
       const factor = Math.exp(-e.deltaY * 0.0014);
       const next = Math.min(2.6, Math.max(0.55, cameraRef.current.targetZoom * factor));
       cameraRef.current.targetZoom = next;
+      scheduleRenderRef.current();
     };
 
     const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -964,8 +1040,30 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
         cameraRef.current.targetPanX = 0;
         cameraRef.current.targetPanY = 0;
         cameraRef.current.targetZoom = 1;
+        scheduleRenderRef.current();
       }
     };
+
+    const stageW = wrapRef.current?.clientWidth ?? 600;
+    const stageH = wrapRef.current?.clientHeight ?? 480;
+    const tooltipStyle = tooltip
+      ? (() => {
+          const tipW = 228;
+          const tipH = 92;
+          const bottomSafe = stageH > 320 ? 124 : 12;
+          const maxLeft = Math.max(12, stageW - tipW - 12);
+          const maxTop = Math.max(12, stageH - bottomSafe - tipH);
+          const preferredTop = tooltip.screenY - 14;
+          const clampedTop =
+            preferredTop > maxTop
+              ? Math.max(12, Math.min(maxTop, tooltip.screenY - tipH - 12))
+              : Math.max(12, preferredTop);
+          return {
+            left: `${Math.min(maxLeft, Math.max(12, tooltip.screenX + 16))}px`,
+            top: `${clampedTop}px`,
+          };
+        })()
+      : undefined;
 
     return (
       <div ref={wrapRef} className="weq-orbit-stage">
@@ -976,22 +1074,18 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerLeave={() => {
-            hoveredIdRef.current = null;
+            if (hoveredIdRef.current !== null) {
+              hoveredIdRef.current = null;
+              scheduleRenderRef.current();
+            }
             setTooltip(null);
           }}
           onWheel={handleWheel}
           onDoubleClick={handleDoubleClick}
-          aria-label="社交星轨深空画布"
+          aria-label="社交星轨画布"
         />
         {tooltip ? (
-          <div
-            className="weq-orbit-tooltip"
-            style={{
-              left: `${Math.min((wrapRef.current?.clientWidth ?? 600) - 220, Math.max(12, tooltip.screenX + 16))}px`,
-              top: `${Math.max(12, tooltip.screenY - 14)}px`,
-            }}
-            role="status"
-          >
+          <div className="weq-orbit-tooltip" style={tooltipStyle} role="status">
             <div className="weq-orbit-tooltip-head">
               <strong>{tooltip.node.name}</strong>
               <span className={`weq-orbit-kind-tag is-${tooltip.node.kind}`}>

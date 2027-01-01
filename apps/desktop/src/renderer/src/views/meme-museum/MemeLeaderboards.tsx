@@ -1,14 +1,16 @@
 /**
  * 表情包博物馆双榜视图：
- * - 「头号供货商榜」（首发新梗 / 首发表情最多的人）
- * - 「头号偷图 / 二传榜」（高频复用 / 跨群搬运最多的人）
+ * - 「首发榜」（最早发出新表情最多的人）
+ * - 「二传榜」（高频复用与跨群转发最多的人）
  * 含头像、战绩统计与可点击直达考古卡的代表作缩略图预览。
  */
 
 import { useMemo, useState, type ReactElement } from 'react';
 import { Award, Crown, ImageOff, Repeat2, Trophy } from 'lucide-react';
 import type { MemeItemSummary, MemeLeaderboardsResult, MemeRankEntry } from '@weq/service';
+import { EmptyState } from '../../components/EmptyState';
 import { FaceEmoji } from '../../components/FaceEmoji';
+import { LoadingIndicator } from '../../components/LoadingIndicator';
 import { QqAvatar } from '../../components/QqAvatar';
 import { buildMemeImageUrls } from './memeMedia';
 import { memeDisplayTitle } from './types';
@@ -87,14 +89,14 @@ function RankCard({
           <div className="mm-rank-stats weq-number">
             {kind === 'suppliers' ? (
               <>
-                <span className="mm-rank-stat is-primary">首发 {entry.originCount} 件</span>
-                <span className="mm-rank-stat">爆款 {entry.viralOriginCount} 件</span>
+                <span className="mm-rank-stat is-primary">首发 {entry.originCount} 张</span>
+                <span className="mm-rank-stat">跨群热门 {entry.viralOriginCount} 张</span>
                 <span className="mm-rank-stat">总传播 {entry.totalDownstreamUses} 次</span>
               </>
             ) : (
               <>
                 <span className="mm-rank-stat is-primary">跨群搬运 {entry.carryCount} 次</span>
-                <span className="mm-rank-stat">偷图复用 {entry.reuseCount} 次</span>
+                <span className="mm-rank-stat">高频复用 {entry.reuseCount} 次</span>
                 <span className="mm-rank-stat">涉及 {entry.distinctMemesUsed} 张</span>
               </>
             )}
@@ -132,8 +134,8 @@ export function MemeLeaderboards({
           onClick={() => setBoard('suppliers')}
         >
           <Award size={15} />
-          <span>头号供货商榜</span>
-          <small>首发新梗与表情最多</small>
+          <span>首发榜</span>
+          <small>最早发出新表情最多</small>
         </button>
         <button
           type="button"
@@ -143,25 +145,26 @@ export function MemeLeaderboards({
           onClick={() => setBoard('porters')}
         >
           <Repeat2 size={15} />
-          <span>头号偷图 / 二传榜</span>
-          <small>高频复用 & 跨群搬运最多</small>
+          <span>二传榜</span>
+          <small>高频复用与跨群转发最多</small>
         </button>
       </div>
 
       {loading && !data ? (
-        <div className="mm-empty-state">
-          <Trophy size={28} strokeWidth={1.4} />
-          <p>正在统计双榜战绩…</p>
+        <div className="mm-empty-state" role="status">
+          <LoadingIndicator>正在统计榜单…</LoadingIndicator>
         </div>
       ) : entries.length === 0 ? (
         <div className="mm-empty-state">
-          <Trophy size={28} strokeWidth={1.4} />
-          <h3>{board === 'suppliers' ? '暂无供货商上榜记录' : '暂无跨群偷图 / 二传记录'}</h3>
-          <p>
-            {board === 'suppliers'
-              ? '请先在顶部开始扫描，系统会统计每张表情的首发人。'
-              : '当有表情或梗图被多人复用、或被搬运至其他群聊后，二传记录就会显示在这里。'}
-          </p>
+          <EmptyState
+            icon={<Trophy />}
+            title={board === 'suppliers' ? '暂无首发上榜记录' : '暂无复用与转发记录'}
+            body={
+              board === 'suppliers'
+                ? '请先在顶部开始扫描，系统会统计每张表情的首发人。'
+                : '当有表情或梗图被多人复用、或被转发至其他群聊后，二传记录就会显示在这里。'
+            }
+          />
         </div>
       ) : (
         <div className="mm-rank-list">

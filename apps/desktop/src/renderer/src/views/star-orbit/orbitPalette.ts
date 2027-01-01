@@ -37,6 +37,8 @@ export interface OrbitPalette {
   tetherColor: string;
   nodeFallbackBg: string;
   nodeFallbackFg: string;
+  selfCoreInner: string;
+  selfFallbackFg: string;
   trailBlendMode: GlobalCompositeOperation;
   exportBgSolid: string;
 }
@@ -188,7 +190,7 @@ export function resolveOrbitPalette(hostElement?: HTMLElement | null): OrbitPale
       : null;
 
   const themeAttr = root?.getAttribute('data-theme') ?? '';
-  const skinAttr = (root?.getAttribute('data-skin') ?? '').toLowerCase();
+  const skinAttr = (root?.getAttribute('data-component-style') ?? '').toLowerCase();
   const isGlassSkin =
     skinAttr === 'liuli' ||
     skinAttr === 's4u' ||
@@ -201,7 +203,8 @@ export function resolveOrbitPalette(hostElement?: HTMLElement | null): OrbitPale
     style?.getPropertyValue('--weq-accent').trim() ||
     '#0099ff';
   const canvasCss =
-    style?.getPropertyValue('--weq-bg-canvas').trim() ||
+    style?.getPropertyValue('--weq-chat-bg').trim() ||
+    style?.getPropertyValue('--weq-bg-app').trim() ||
     style?.getPropertyValue('--weq-bg-surface').trim() ||
     (themeAttr === 'dark' ? '#141720' : '#f4f7fb');
   const fgCss =
@@ -259,6 +262,8 @@ export function resolveOrbitPalette(hostElement?: HTMLElement | null): OrbitPale
       tetherColor: rgba(accentParsed, 0.65),
       nodeFallbackBg: rgba(mixRgb(deepBase, accentParsed, 0.35), 0.92),
       nodeFallbackFg: '#ffffff',
+      selfCoreInner: '#ffffff',
+      selfFallbackFg: '#121826',
       trailBlendMode: 'lighter',
       exportBgSolid: `rgb(${outerBase.r}, ${outerBase.g}, ${outerBase.b})`,
     };
@@ -294,6 +299,8 @@ export function resolveOrbitPalette(hostElement?: HTMLElement | null): OrbitPale
     tetherColor: rgba(accentParsed, 0.55),
     nodeFallbackBg: rgba(mixRgb(lightBase, accentParsed, 0.2), 0.95),
     nodeFallbackFg: `rgb(${fgParsed.r}, ${fgParsed.g}, ${fgParsed.b})`,
+    selfCoreInner: rgba(selfColor, 0.94),
+    selfFallbackFg: luminance(selfColor) > 0.56 ? '#121826' : '#ffffff',
     trailBlendMode: 'source-over',
     exportBgSolid: `rgb(${lightBase.r}, ${lightBase.g}, ${lightBase.b})`,
   };

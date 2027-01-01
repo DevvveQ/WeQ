@@ -1,4 +1,4 @@
-/* 社交星轨延时摄影独立页：统一使用 --weq-* / --weq-skin-* 语义 token，
+/* 社交星轨独立页：统一使用 --weq-* / --weq-skin-* 语义 token，
    自动适配深浅色、主题色与经典/琉璃/S4U/星穹铁道/云离等皮肤。 */
 
 .weq-orbit-view {
@@ -26,7 +26,7 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--chat-surface, var(--weq-bg-canvas));
+  background: var(--chat-surface, var(--weq-chat-bg, var(--weq-bg-app)));
   color: var(--weq-fg-primary);
   container-type: inline-size;
 }
@@ -96,25 +96,6 @@ html[data-component-style='liuli']
   margin: 0;
 }
 
-.weq-orbit-state-icon {
-  color: var(--weq-accent-effective);
-}
-
-.weq-orbit-loader-ring {
-  width: 38px;
-  height: 38px;
-  border-radius: 999px;
-  border: 2.5px solid color-mix(in srgb, var(--weq-accent-effective) 22%, transparent);
-  border-top-color: var(--weq-accent-effective);
-  animation: weq-orbit-spin 0.9s linear infinite;
-}
-
-@keyframes weq-orbit-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 /* ---- 顶部悬浮玻璃控制栏 ---- */
 .weq-orbit-topbar {
   position: absolute;
@@ -143,7 +124,7 @@ html[data-component-style='liuli']
   align-items: center;
   gap: 9px;
   padding: 6px 12px 6px 8px;
-  border-radius: 12px;
+  border-radius: var(--weq-radius-card, 12px);
   background: var(--orbit-glass-bg);
   border: 1px solid var(--orbit-glass-border);
   box-shadow: var(--orbit-shadow);
@@ -154,9 +135,9 @@ html[data-component-style='liuli']
   place-items: center;
   width: 28px;
   height: 28px;
-  border-radius: 9px;
+  border-radius: var(--weq-radius-control, 8px);
   background: color-mix(in srgb, var(--weq-accent-effective) 16%, transparent);
-  color: var(--weq-accent-effective);
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
 }
 
 .weq-orbit-brand h1 {
@@ -178,7 +159,7 @@ html[data-component-style='liuli']
   align-items: center;
   gap: 2px;
   padding: 3px;
-  border-radius: 11px;
+  border-radius: var(--weq-radius-control, 10px);
   background: var(--orbit-glass-bg);
   border: 1px solid var(--orbit-glass-border);
   box-shadow: var(--orbit-shadow);
@@ -191,7 +172,7 @@ html[data-component-style='liuli']
   height: 30px;
   padding: 0 11px;
   border: 0;
-  border-radius: 8px;
+  border-radius: max(0px, calc(var(--weq-radius-control, 8px) - 2px));
   background: transparent;
   color: var(--weq-fg-secondary);
   font-size: 12.5px;
@@ -225,7 +206,7 @@ html[data-component-style='liuli']
   height: 36px;
   width: 210px;
   padding: 0 10px;
-  border-radius: 11px;
+  border-radius: var(--weq-radius-control, 10px);
   background: var(--orbit-glass-bg);
   border: 1px solid var(--orbit-glass-border);
   box-shadow: var(--orbit-shadow);
@@ -260,7 +241,7 @@ html[data-component-style='liuli']
   width: 18px;
   height: 18px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill, 999px);
   background: color-mix(in srgb, var(--weq-fg-primary) 10%, transparent);
   color: var(--weq-fg-secondary);
   cursor: pointer;
@@ -274,13 +255,15 @@ html[data-component-style='liuli']
   max-height: 290px;
   overflow-y: auto;
   padding: 6px;
-  border-radius: 12px;
+  border-radius: var(--weq-radius-card, 12px);
   background: var(--orbit-glass-strong);
   border: 1px solid var(--orbit-glass-border);
   box-shadow: var(--orbit-shadow);
   z-index: 12;
   display: grid;
   gap: 2px;
+  animation: weq-orbit-pop-in var(--weq-motion-enter, 160ms)
+    var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 
 .weq-orbit-search-item {
@@ -290,7 +273,7 @@ html[data-component-style='liuli']
   width: 100%;
   padding: 7px 9px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--weq-radius-control, 8px);
   background: transparent;
   color: var(--weq-fg-primary);
   text-align: left;
@@ -329,7 +312,7 @@ html[data-component-style='liuli']
   display: inline-block;
   width: 7px;
   height: 7px;
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill, 999px);
   flex: none;
 }
 
@@ -341,15 +324,15 @@ html[data-component-style='liuli']
   background: var(--orbit-group-dot);
 }
 
-/* ---- 通用图标/胶囊按钮 ---- */
-.weq-orbit-icon-btn,
-.weq-orbit-pill-btn {
+/* ---- 通用图标/胶囊按钮（导出按钮复用 .weq-set-btn） ---- */
+.weq-orbit-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  width: 36px;
   height: 36px;
-  border-radius: 11px;
+  padding: 0;
+  border-radius: var(--weq-radius-control, 10px);
   border: 1px solid var(--orbit-glass-border);
   background: var(--orbit-glass-bg);
   color: var(--weq-fg-primary);
@@ -360,27 +343,22 @@ html[data-component-style='liuli']
     background-color 140ms ease;
 }
 
-.weq-orbit-icon-btn {
-  width: 36px;
-  padding: 0;
-}
-
-.weq-orbit-pill-btn {
-  padding: 0 12px;
-  font-size: 12.5px;
-  font-weight: 550;
-}
-
-.weq-orbit-icon-btn:hover:not(:disabled),
-.weq-orbit-pill-btn:hover:not(:disabled) {
+.weq-orbit-icon-btn:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--weq-accent-effective) 46%, var(--orbit-glass-border));
   background: var(--orbit-glass-strong);
 }
 
-.weq-orbit-icon-btn:disabled,
-.weq-orbit-pill-btn:disabled {
+.weq-orbit-icon-btn:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+.weq-orbit-pill-btn {
+  height: 36px;
+  padding: 0 12px;
+  font-size: 12.5px;
+  font-weight: 550;
+  box-shadow: var(--orbit-shadow);
 }
 
 /* ---- 导出浮层 ---- */
@@ -394,13 +372,26 @@ html[data-component-style='liuli']
   inset-inline-end: 0;
   width: min(310px, 86vw);
   padding: 10px;
-  border-radius: 14px;
+  border-radius: var(--weq-radius-card, 12px);
   background: var(--orbit-glass-strong);
   border: 1px solid var(--orbit-glass-border);
   box-shadow: var(--orbit-shadow);
   z-index: 15;
   display: grid;
   gap: 8px;
+  animation: weq-orbit-pop-in var(--weq-motion-enter, 160ms)
+    var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+@keyframes weq-orbit-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .weq-orbit-export-head {
@@ -435,7 +426,7 @@ html[data-component-style='liuli']
 .weq-orbit-export-range select {
   height: 30px;
   padding: 0 8px;
-  border-radius: 8px;
+  border-radius: var(--weq-radius-control, 8px);
   border: 1px solid var(--orbit-glass-border);
   background: var(--weq-bg-surface);
   color: var(--weq-fg-primary);
@@ -452,7 +443,7 @@ html[data-component-style='liuli']
   gap: 10px;
   width: 100%;
   padding: 9px 10px;
-  border-radius: 10px;
+  border-radius: var(--weq-radius-control, 8px);
   border: 1px solid transparent;
   background: color-mix(in srgb, var(--weq-fg-primary) 4%, transparent);
   color: var(--weq-fg-primary);
@@ -475,7 +466,7 @@ html[data-component-style='liuli']
 
 .weq-orbit-export-item svg {
   flex: none;
-  color: var(--weq-accent-effective);
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
 }
 
 .weq-orbit-export-item strong {
@@ -492,7 +483,7 @@ html[data-component-style='liuli']
 
 .weq-orbit-export-fallback-note {
   padding: 8px 10px;
-  border-radius: 9px;
+  border-radius: var(--weq-radius-control, 8px);
   background: color-mix(in srgb, var(--weq-fg-muted) 10%, transparent);
   color: var(--weq-fg-secondary);
   font-size: 11.5px;
@@ -502,13 +493,13 @@ html[data-component-style='liuli']
 /* ---- 月度快照卡片 ---- */
 .weq-orbit-snapshot {
   position: absolute;
-  top: 66px;
+  top: var(--orbit-topbar-bottom, 68px);
   left: 16px;
   z-index: 4;
   display: grid;
   gap: 5px;
   padding: 10px 13px;
-  border-radius: 13px;
+  border-radius: var(--weq-radius-card, 12px);
   background: var(--orbit-glass-bg);
   border: 1px solid var(--orbit-glass-border);
   box-shadow: var(--orbit-shadow);
@@ -529,7 +520,7 @@ html[data-component-style='liuli']
 
 .weq-orbit-newcomer-pill {
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill, 999px);
   background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
   color: var(--weq-accent-ink, var(--weq-accent-effective));
   font-size: 11px;
@@ -556,7 +547,7 @@ html[data-component-style='liuli']
   gap: 5px;
   padding: 5px 8px;
   margin-top: 2px;
-  border-radius: 8px;
+  border-radius: var(--weq-radius-control, 8px);
   border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 26%, transparent);
   background: color-mix(in srgb, var(--weq-accent-effective) 9%, transparent);
   color: var(--weq-fg-primary);
@@ -570,7 +561,7 @@ html[data-component-style='liuli']
 }
 
 .weq-orbit-snapshot-top svg {
-  color: var(--weq-accent-effective);
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
   flex: none;
 }
 
@@ -592,7 +583,7 @@ html[data-component-style='liuli']
   z-index: 8;
   pointer-events: none;
   padding: 9px 11px;
-  border-radius: 11px;
+  border-radius: var(--weq-radius-card, 10px);
   background: var(--orbit-glass-strong);
   border: 1px solid var(--orbit-glass-border);
   box-shadow: var(--orbit-shadow);
@@ -636,7 +627,7 @@ html[data-component-style='liuli']
   align-items: center;
   gap: 3px;
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill, 999px);
   font-size: 10.5px;
   font-weight: 600;
   flex: none;
@@ -652,32 +643,34 @@ html[data-component-style='liuli']
   color: var(--weq-accent-ink, var(--weq-accent-effective));
 }
 
-/* ---- 录制状态横幅 & 轻提示 ---- */
-.weq-orbit-recording-banner,
-.weq-orbit-toast {
+/* ---- 录制状态横幅 ---- */
+.weq-orbit-recording-banner {
   position: absolute;
-  top: 66px;
+  top: var(--orbit-topbar-bottom, 68px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 14;
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px 9px;
+  max-width: calc(100% - 24px);
   padding: 8px 14px;
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill, 999px);
   background: var(--orbit-glass-strong);
   border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 40%, var(--orbit-glass-border));
   box-shadow: var(--orbit-shadow);
   font-size: 12.5px;
   font-weight: 500;
-  white-space: nowrap;
+  text-align: center;
 }
 
 .weq-orbit-rec-dot {
   width: 8px;
   height: 8px;
-  border-radius: 999px;
-  background: var(--weq-danger, var(--weq-list-alert-ink));
+  border-radius: var(--weq-radius-pill, 999px);
+  background: var(--weq-danger-solid-background, var(--weq-list-alert-ink));
   animation: weq-orbit-pulse 1s ease-in-out infinite;
 }
 
@@ -696,7 +689,7 @@ html[data-component-style='liuli']
   align-items: center;
   gap: 4px;
   padding: 3px 9px;
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill, 999px);
   border: 1px solid var(--orbit-glass-border);
   background: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
   color: var(--weq-fg-primary);
@@ -707,19 +700,20 @@ html[data-component-style='liuli']
 /* ---- 星体侧边详情卡 ---- */
 .weq-orbit-detail {
   position: absolute;
-  top: 66px;
+  top: var(--orbit-topbar-bottom, 68px);
   right: 16px;
   bottom: 122px;
   width: min(356px, calc(100% - 32px));
   z-index: 9;
   display: flex;
   flex-direction: column;
-  border-radius: 16px;
+  border-radius: var(--weq-radius-card, 14px);
   background: var(--orbit-glass-strong);
   border: 1px solid var(--orbit-glass-border);
   box-shadow: var(--orbit-shadow);
   overflow: hidden;
-  animation: weq-orbit-slide-in 180ms ease-out;
+  animation: weq-orbit-slide-in var(--weq-motion-enter, 180ms)
+    var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 
 @keyframes weq-orbit-slide-in {
@@ -752,7 +746,7 @@ html[data-component-style='liuli']
 .weq-orbit-detail-avatar {
   width: 42px;
   height: 42px;
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill, 999px);
   flex: none;
 }
 
@@ -812,7 +806,7 @@ html[data-component-style='liuli']
 }
 
 .weq-orbit-sec-title svg {
-  color: var(--weq-accent-effective);
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
 }
 
 .weq-orbit-sec-meta {
@@ -831,7 +825,7 @@ html[data-component-style='liuli']
 
 .weq-orbit-metric-box {
   padding: 8px 9px;
-  border-radius: 10px;
+  border-radius: var(--weq-radius-control, 8px);
   background: color-mix(in srgb, var(--weq-fg-primary) 4.5%, transparent);
   border: 1px solid color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
   display: grid;
@@ -884,21 +878,21 @@ html[data-component-style='liuli']
 
 .weq-orbit-split-track {
   height: 6px;
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill, 999px);
   background: color-mix(in srgb, var(--weq-fg-primary) 12%, transparent);
   overflow: hidden;
 }
 
 .weq-orbit-split-mine {
   height: 100%;
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill, 999px);
   background: var(--weq-accent-effective);
   transition: width 220ms ease;
 }
 
 .weq-orbit-dormant-tip {
   padding: 9px 10px;
-  border-radius: 10px;
+  border-radius: var(--weq-radius-control, 8px);
   background: color-mix(in srgb, var(--weq-fg-primary) 5%, transparent);
   font-size: 12px;
   line-height: 1.5;
@@ -927,40 +921,11 @@ html[data-component-style='liuli']
 }
 
 .weq-orbit-action-btn {
-  display: inline-flex;
-  align-items: center;
   justify-content: center;
-  gap: 6px;
   flex: 1;
-  height: 34px;
-  padding: 0 12px;
-  border-radius: 10px;
-  border: 1px solid var(--orbit-glass-border);
-  background: color-mix(in srgb, var(--weq-fg-primary) 5%, transparent);
-  color: var(--weq-fg-primary);
+  min-height: 34px;
   font-size: 12.5px;
   font-weight: 550;
-  cursor: pointer;
-}
-
-.weq-orbit-action-btn:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 45%, transparent);
-  background: color-mix(in srgb, var(--weq-accent-effective) 11%, transparent);
-}
-
-.weq-orbit-action-btn.is-primary {
-  background: var(--weq-accent-solid, var(--weq-accent-effective));
-  border-color: var(--weq-accent-ink, var(--weq-accent-effective));
-  color: var(--weq-accent-solid-foreground, #ffffff);
-}
-
-.weq-orbit-action-btn.is-primary:hover:not(:disabled) {
-  background: var(--weq-accent-solid-hover, var(--weq-accent-effective));
-}
-
-.weq-orbit-action-btn:disabled {
-  opacity: 0.48;
-  cursor: default;
 }
 
 /* 历月活跃迷你波形 */
@@ -970,7 +935,7 @@ html[data-component-style='liuli']
   gap: 2px;
   height: 44px;
   padding: 6px 6px 4px;
-  border-radius: 10px;
+  border-radius: var(--weq-radius-control, 8px);
   background: color-mix(in srgb, var(--weq-fg-primary) 4%, transparent);
 }
 
@@ -1010,7 +975,7 @@ html[data-component-style='liuli']
   align-items: center;
   gap: 4px;
   padding: 4px 9px;
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill, 999px);
   font-size: 12px;
   background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
   border: 1px solid color-mix(in srgb, var(--weq-fg-primary) 10%, transparent);
@@ -1055,7 +1020,7 @@ html[data-component-style='liuli']
 
 .weq-orbit-sample-item {
   padding: 9px 10px;
-  border-radius: 10px;
+  border-radius: var(--weq-radius-control, 8px);
   background: color-mix(in srgb, var(--weq-fg-primary) 4.5%, transparent);
   border: 1px solid color-mix(in srgb, var(--weq-fg-primary) 8%, transparent);
   display: grid;
@@ -1100,7 +1065,7 @@ html[data-component-style='liuli']
   align-items: center;
   gap: 4px;
   padding: 3px 8px;
-  border-radius: 7px;
+  border-radius: var(--weq-radius-control, 6px);
   border: 1px solid var(--orbit-glass-border);
   background: transparent;
   color: var(--weq-fg-secondary);
@@ -1128,7 +1093,7 @@ html[data-component-style='liuli']
 .weq-orbit-skeleton-tags span {
   width: 62px;
   height: 24px;
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill, 999px);
   background: color-mix(in srgb, var(--weq-fg-primary) 8%, transparent);
 }
 
@@ -1139,7 +1104,7 @@ html[data-component-style='liuli']
 
 .weq-orbit-skeleton-list div {
   height: 54px;
-  border-radius: 10px;
+  border-radius: var(--weq-radius-control, 8px);
   background: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
 }
 
@@ -1158,7 +1123,7 @@ html[data-component-style='liuli']
   pointer-events: auto;
   width: min(780px, 100%);
   padding: 10px 14px;
-  border-radius: 16px;
+  border-radius: var(--weq-radius-card, 14px);
   background: var(--orbit-glass-bg);
   border: 1px solid var(--orbit-glass-border);
   box-shadow: var(--orbit-shadow);
@@ -1177,7 +1142,7 @@ html[data-component-style='liuli']
   place-items: center;
   width: 34px;
   height: 34px;
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill, 999px);
   border: 0;
   background: var(--weq-accent-solid, var(--weq-accent-effective));
   color: var(--weq-accent-solid-foreground, #ffffff);
@@ -1195,7 +1160,7 @@ html[data-component-style='liuli']
   place-items: center;
   width: 28px;
   height: 28px;
-  border-radius: 8px;
+  border-radius: var(--weq-radius-control, 8px);
   border: 1px solid var(--orbit-glass-border);
   background: transparent;
   color: var(--weq-fg-secondary);
@@ -1226,7 +1191,7 @@ html[data-component-style='liuli']
   align-items: center;
   gap: 2px;
   padding: 2px;
-  border-radius: 9px;
+  border-radius: var(--weq-radius-control, 8px);
   background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
 }
 
@@ -1234,7 +1199,7 @@ html[data-component-style='liuli']
   height: 24px;
   padding: 0 8px;
   border: 0;
-  border-radius: 7px;
+  border-radius: max(0px, calc(var(--weq-radius-control, 8px) - 2px));
   background: transparent;
   color: var(--weq-fg-secondary);
   font-size: 11.5px;
@@ -1331,7 +1296,7 @@ html[data-component-style='liuli']
     right: 10px;
     bottom: 10px;
     width: auto;
-    max-height: 68%;
+    max-height: min(68%, calc(100% - var(--orbit-topbar-bottom, 68px) - 16px));
     z-index: 16;
   }
 
@@ -1372,5 +1337,22 @@ html[data-component-style='liuli']
   .weq-orbit-speed-group button {
     padding: 0 6px;
     font-size: 11px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-orbit-rec-dot,
+  .weq-orbit-detail,
+  .weq-orbit-search-popover,
+  .weq-orbit-export-popover {
+    animation: none;
+  }
+
+  .weq-orbit-segmented button,
+  .weq-orbit-icon-btn,
+  .weq-orbit-export-item,
+  .weq-orbit-split-mine,
+  .weq-orbit-spark-bar {
+    transition: none;
   }
 }

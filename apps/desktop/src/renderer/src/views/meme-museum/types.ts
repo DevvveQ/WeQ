@@ -1,31 +1,14 @@
-import type { MainView } from '../../im-template/template/types';
 import type { MemeItemDetail, MemeItemSummary, MemeSpreadNode, MemeSubtype } from '@weq/service';
+import type {
+  FeatureExperienceViewProps,
+  FeatureGapPreviewTarget,
+  FeatureMessageLocateTarget,
+} from '../FeatureExperiencesHost.shared';
 
-/** 与 `views/FeatureExperiencesHost.shared.ts` 保持结构完全一致的定位回调契约。 */
-export interface MemeMuseumMessageLocateTarget {
-  kind: 'group' | 'c2c';
-  conv: string;
-  msgSeq?: string;
-  msgId?: string;
-  sendTime?: number;
-}
-
-export interface MemeMuseumGapPreviewTarget {
-  kind: 'group' | 'c2c';
-  conv: string;
-  title?: string;
-  msgSeq?: string;
-  msgId?: string;
-  senderUid?: string;
-  senderUin?: string;
-}
-
-export interface MemeMuseumViewProps {
-  onLocateMessage?: (target: MemeMuseumMessageLocateTarget) => void;
-  onOpenGapPreview?: (target: MemeMuseumGapPreviewTarget) => void;
-  onOpenConversation?: (target: { kind: 'group' | 'c2c'; conv: string }) => void;
-  onNavigateView?: (view: MainView) => void;
-}
+/** 复用 `FeatureExperiencesHost.shared.ts` 的定位与独立页 Props 契约。 */
+export type MemeMuseumMessageLocateTarget = FeatureMessageLocateTarget;
+export type MemeMuseumGapPreviewTarget = FeatureGapPreviewTarget;
+export type MemeMuseumViewProps = FeatureExperienceViewProps;
 
 /** 传给隐藏导出窗口 `export.html` 的「表情包身份证」快照载荷。 */
 export interface MemeIdCardExportData {

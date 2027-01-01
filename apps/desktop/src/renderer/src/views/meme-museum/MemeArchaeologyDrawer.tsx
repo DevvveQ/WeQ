@@ -19,7 +19,6 @@ import {
   Fingerprint,
   Flame,
   IdCard,
-  ImageOff,
   Loader2,
   Star,
   Users,
@@ -27,6 +26,9 @@ import {
 } from 'lucide-react';
 import type { MemeFavoriteResult, MemeItemDetail, MemeSpreadNode } from '@weq/service';
 import { FaceEmoji } from '../../components/FaceEmoji';
+import { LoadingIndicator } from '../../components/LoadingIndicator';
+import { MediaPlaceholderBody } from '../../components/MediaPlaceholder';
+import { OverlayLayer } from '../../components/OverlayLayer';
 import { QqAvatar } from '../../components/QqAvatar';
 import { MemeIdCard } from './MemeIdCard';
 import { buildMemeImageUrls } from './memeMedia';
@@ -87,17 +89,6 @@ export function MemeArchaeologyDrawer({
     setPreviewIdCard(false);
   }, [item?.memeKey]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (previewIdCard) setPreviewIdCard(false);
-        else onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose, previewIdCard]);
-
   const handleCopyFingerprint = () => {
     if (!item) return;
     const text = item.md5 || item.marketHash || item.archiveCode;
@@ -129,35 +120,28 @@ export function MemeArchaeologyDrawer({
     });
   };
 
-  const title = item ? memeDisplayTitle(item) : '正在加载档案…';
+  const title = item ? memeDisplayTitle(item) : '正在加载详情…';
   const idCardData = useMemo(
     () => (detail ? buildMemeIdCardData(detail, accountUin) : null),
     [detail, accountUin],
   );
 
   return (
-    <div
-      className="mm-drawer-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="梗起源考古档案"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <aside className="mm-drawer">
+    <OverlayLayer className="mm-drawer-backdrop" onClose={onClose}>
+      <aside
+        className="mm-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label="表情传播详情"
+        onMouseDown={(e) => e.stopPropagation()}
+      >
         <header className="mm-drawer-header">
           <div className="mm-drawer-head-left">
             <h2 className="mm-drawer-title">{title}</h2>
           </div>
           <div className="mm-drawer-head-right">
             {item && <code className="mm-archive-code">{item.archiveCode}</code>}
-            <button
-              type="button"
-              className="mm-icon-btn"
-              onClick={onClose}
-              aria-label="关闭考古档案"
-            >
+            <button type="button" className="mm-icon-btn" onClick={onClose} aria-label="关闭详情">
               <X size={16} />
             </button>
           </div>
@@ -165,9 +149,8 @@ export function MemeArchaeologyDrawer({
 
         <div className="mm-drawer-scroll">
           {loading || !detail || !item ? (
-            <div className="mm-drawer-loading">
-              <Loader2 size={22} className="mm-spin" />
-              <span>正在调取跨群传播记录…</span>
+            <div className="mm-drawer-loading" role="status">
+              <LoadingIndicator>正在加载跨群传播记录…</LoadingIndicator>
             </div>
           ) : (
             <>
@@ -184,9 +167,17 @@ export function MemeArchaeologyDrawer({
                       animated
                     />
                   ) : broken ? (
-                    <div className="mm-exhibit-missing">
-                      <ImageOff size={34} strokeWidth={1.3} />
-                      <span>本地原图暂缺（可点击下方扩散节点回到原聊天触发缓存）</span>
+                    <div
+                      className="weq-image-placeholder mm-exhibit-missing"
+                      data-placeholder-state="offline"
+                    >
+                      <MediaPlaceholderBody
+                        state="offline"
+                        reason="static"
+                        label="原图"
+                        interactive={false}
+                        hint="可从下方传播节点回到原聊天触发缓存"
+                      />
                     </div>
                   ) : (
                     <img
@@ -200,7 +191,7 @@ export function MemeArchaeologyDrawer({
 
                 <div className="mm-exhibit-specs">
                   <span className="mm-pill is-accent">
-                    {MEME_SUBTYPE_LABELS[item.subtype] ?? '馆藏表情'}
+                    {MEME_SUBTYPE_LABELS[item.subtype] ?? '收录表情'}
                   </span>
                   {item.isAnimated && <span className="mm-pill">动态表情</span>}
                   {item.width > 0 && item.height > 0 && (
@@ -231,7 +222,7 @@ export function MemeArchaeologyDrawer({
               <section className="mm-drawer-actions">
                 <button
                   type="button"
-                  className="mm-btn is-primary"
+                  className="weq-set-btn weq-set-btn-primary mm-btn"
                   onClick={onFavorite}
                   disabled={favoriting || item.kind === 'superface'}
                   title={
@@ -240,17 +231,17 @@ export function MemeArchaeologyDrawer({
                       : undefined
                   }
                 >
-                  {favoriting ? <Loader2 size={14} className="mm-spin" /> : <Star size={14} />}
+                  {favoriting ? <Loader2 size={14} className="weq-spin" /> : <Star size={14} />}
                   <span>收藏到 QQ</span>
                 </button>
                 <button
                   type="button"
-                  className="mm-btn"
+                  className="weq-set-btn mm-btn"
                   onClick={onExportOriginal}
                   disabled={exportingImage || item.kind === 'superface'}
                 >
                   {exportingImage ? (
-                    <Loader2 size={14} className="mm-spin" />
+                    <Loader2 size={14} className="weq-spin" />
                   ) : (
                     <Download size={14} />
                   )}
@@ -258,12 +249,12 @@ export function MemeArchaeologyDrawer({
                 </button>
                 <button
                   type="button"
-                  className="mm-btn"
+                  className="weq-set-btn mm-btn"
                   onClick={onExportIdCard}
                   disabled={exportingIdCard}
                 >
                   {exportingIdCard ? (
-                    <Loader2 size={14} className="mm-spin" />
+                    <Loader2 size={14} className="weq-spin" />
                   ) : (
                     <IdCard size={14} />
                   )}
@@ -271,7 +262,7 @@ export function MemeArchaeologyDrawer({
                 </button>
                 <button
                   type="button"
-                  className="mm-btn is-ghost"
+                  className="weq-set-btn mm-btn is-ghost"
                   onClick={() => setPreviewIdCard((v) => !v)}
                 >
                   <Eye size={14} />
@@ -348,7 +339,7 @@ export function MemeArchaeologyDrawer({
                 <div className="mm-section-head">
                   <h3 className="mm-section-title">跨群扩散链</h3>
                   <span className="mm-section-sub weq-number">
-                    共足迹 {detail.spreadChain.length} 处（按首次传入时间先后）
+                    共出现在 {detail.spreadChain.length} 个会话（按首次出现排序）
                   </span>
                 </div>
 
@@ -422,7 +413,7 @@ export function MemeArchaeologyDrawer({
               {/* 高频使用者 */}
               {detail.topSenders.length > 0 && (
                 <section className="mm-section">
-                  <h3 className="mm-section-title">高频刷屏榜</h3>
+                  <h3 className="mm-section-title">常用成员</h3>
                   <div className="mm-top-senders">
                     {detail.topSenders.map((sender) => (
                       <div
@@ -441,6 +432,6 @@ export function MemeArchaeologyDrawer({
           )}
         </div>
       </aside>
-    </div>
+    </OverlayLayer>
   );
 }

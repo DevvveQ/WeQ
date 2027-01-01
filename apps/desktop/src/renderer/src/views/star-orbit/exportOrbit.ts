@@ -238,7 +238,7 @@ export function buildStandaloneOrbitHtml(
   const lastLabel = dataset.months[dataset.months.length - 1]
     ? formatMonthZh(dataset.months[dataset.months.length - 1]!)
     : '';
-  const title = `${dataset.self.name || '我'} 的社交星轨延时摄影`;
+  const title = `${dataset.self.name || '我'} 的社交星轨`;
 
   // 裁剪仅保留动画所需紧凑字段，避免 HTML 体积臃肿
   const payload = {

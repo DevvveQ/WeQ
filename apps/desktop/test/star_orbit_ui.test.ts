@@ -3,10 +3,12 @@ import type { StarOrbitDataset, StarOrbitNode } from '@weq/service/star-orbit';
 import {
   formatCompactCount,
   formatMonthZh,
+  formatSampleTime,
   interpolateNodeAtPlayhead,
   orbitRadiusFraction,
   selectNonOverlappingLabels,
 } from '../src/renderer/src/views/star-orbit/orbitMath';
+import { resolveOrbitPalette } from '../src/renderer/src/views/star-orbit/orbitPalette';
 import { buildStandaloneOrbitHtml } from '../src/renderer/src/views/star-orbit/exportOrbit';
 
 const sampleNode: StarOrbitNode = {
@@ -138,5 +140,59 @@ describe('社交星轨前端数学插值、防重叠标签与离线 HTML 导出'
     expect(html).not.toMatch(/<script[^>]+src=/i);
     expect(formatMonthZh('2025-03')).toBe('2025 年 3 月');
     expect(formatCompactCount(12500)).toBe('1.3 万');
+  });
+
+  it('采样消息时间按北京时间（UTC+8）格式化，不受宿主时区影响', () => {
+    // 2025-03-01 16:30:00 UTC => 北京时间 2025-03-02 00:30
+    const unixSec = Date.UTC(2025, 2, 1, 16, 30, 0) / 1000;
+    expect(formatSampleTime(unixSec)).toBe('03-02 00:30');
+  });
+
+  it('星盘色板读取 data-component-style 识别透光皮肤，浅色恒星避免白底白字', () => {
+    const prevDoc = globalThis.document;
+    const prevWin = globalThis.window;
+    const attrs = new Map<string, string>([
+      ['data-theme', 'light'],
+      ['data-component-style', 'starrail'],
+    ]);
+    const fakeRoot = {
+      getAttribute: (name: string) => attrs.get(name) ?? null,
+    };
+    const fakeStyle = {
+      getPropertyValue: (name: string) => {
+        if (name === '--weq-accent-effective') return '#0099ff';
+        if (name === '--weq-chat-bg') return '#f4f7fb';
+        if (name === '--weq-fg-primary') return '#162030';
+        return '';
+      },
+    };
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: { documentElement: fakeRoot, body: fakeRoot },
+    });
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { getComputedStyle: () => fakeStyle },
+    });
+    try {
+      const lightStarrail = resolveOrbitPalette();
+      expect(lightStarrail.isDark).toBe(false);
+      expect(lightStarrail.isGlassSkin).toBe(true);
+      expect(lightStarrail.selfCoreInner).not.toBe('#ffffff');
+      expect(lightStarrail.selfFallbackFg).not.toBe(lightStarrail.selfCoreInner);
+
+      attrs.set('data-component-style', 'classic');
+      const lightClassic = resolveOrbitPalette();
+      expect(lightClassic.isGlassSkin).toBe(false);
+
+      attrs.set('data-component-style', 's4u');
+      attrs.set('data-theme', 'dark');
+      const darkS4u = resolveOrbitPalette();
+      expect(darkS4u.isDark).toBe(true);
+      expect(darkS4u.isGlassSkin).toBe(true);
+    } finally {
+      Object.defineProperty(globalThis, 'document', { configurable: true, value: prevDoc });
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWin });
+    }
   });
 });

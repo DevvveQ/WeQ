@@ -143,7 +143,7 @@ export async function renderMemeIdCardCanvasPng(data: MemeIdCardExportData): Pro
   const rightW = width - rightX - 48;
   ctx.fillStyle = accent;
   ctx.font = '600 13px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-  ctx.fillText(MEME_SUBTYPE_LABELS[item.subtype] ?? '馆藏藏品', rightX, 152);
+  ctx.fillText(MEME_SUBTYPE_LABELS[item.subtype] ?? '收录表情', rightX, 152);
 
   // 三大核心指标
   const metrics = [

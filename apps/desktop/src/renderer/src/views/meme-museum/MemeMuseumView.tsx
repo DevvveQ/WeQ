@@ -7,7 +7,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
-import { Image, Loader2, Play } from 'lucide-react';
+import { Image, Play } from 'lucide-react';
 import type {
   MemeFavoriteResult,
   MemeFilterCategory,
@@ -19,6 +19,8 @@ import type {
   MemeSortBy,
 } from '@weq/service';
 import { exportAnalyticsCard } from '../../components/analyticsShot';
+import { EmptyState } from '../../components/EmptyState';
+import { LoadingIndicator } from '../../components/LoadingIndicator';
 import { useToastApi } from '../../components/Toast.shared';
 import { savedFileNotificationSource } from '../../lib/notificationNavigation.shared';
 import { IS_WEB } from '../../lib/target.shared';
@@ -130,7 +132,7 @@ export function MemeMuseumView({
         if (mountedRef.current && seq === listReqSeqRef.current) {
           toast.push({
             tone: 'error',
-            title: '读取馆藏列表失败',
+            title: '读取表情列表失败',
             detail: error instanceof Error ? error.message : String(error),
           });
         }
@@ -267,7 +269,7 @@ export function MemeMuseumView({
         if (!cancelled && mountedRef.current) {
           toast.push({
             tone: 'error',
-            title: '读取梗起源考古记录失败',
+            title: '读取表情详情失败',
             detail: error instanceof Error ? error.message : String(error),
           });
         }
@@ -393,7 +395,7 @@ export function MemeMuseumView({
           toast.push({
             tone: 'warning',
             title: '导出未完成',
-            detail: res.error || '所选藏品在本地均无可用图片文件。',
+            detail: res.error || '所选表情在本地均无可用图片文件。',
           });
           return;
         }
@@ -475,7 +477,7 @@ export function MemeMuseumView({
       toast.push({
         tone: 'success',
         title: '表情包身份证 PNG 已下载',
-        detail: `${activeDetail.item.archiveCode} 文物档案长图已生成。`,
+        detail: `${activeDetail.item.archiveCode} 表情身份证长图已生成。`,
       });
     } catch (error) {
       toast.push({
@@ -542,7 +544,7 @@ export function MemeMuseumView({
               </p>
               <button
                 type="button"
-                className="mm-btn is-primary is-lg"
+                className="weq-set-btn weq-set-btn-primary mm-btn is-lg"
                 onClick={() => void handleStartScan('resume')}
               >
                 <Play size={16} />
@@ -550,19 +552,20 @@ export function MemeMuseumView({
               </button>
             </section>
           ) : loadingList && items.length === 0 ? (
-            <div className="mm-empty-state">
-              <Loader2 size={24} className="mm-spin" />
-              <p>正在加载表情…</p>
+            <div className="mm-empty-state" role="status">
+              <LoadingIndicator>正在加载表情…</LoadingIndicator>
             </div>
           ) : items.length === 0 ? (
             <div className="mm-empty-state">
-              <Image size={26} strokeWidth={1.4} />
-              <h3>{status?.running ? '正在扫描第一批表情…' : '当前筛选下暂无匹配的表情'}</h3>
-              <p>
-                {status?.running
-                  ? '扫到第一批表情后列表会自动更新，扫描期间可以切换页面或随时暂停。'
-                  : '试试切换分类筛选或清空搜索关键词。'}
-              </p>
+              <EmptyState
+                icon={<Image />}
+                title={status?.running ? '正在扫描第一批表情…' : '当前筛选下暂无匹配的表情'}
+                body={
+                  status?.running
+                    ? '扫到第一批表情后列表会自动更新，扫描期间可以切换页面或随时暂停。'
+                    : '试试切换分类筛选或清空搜索关键词。'
+                }
+              />
             </div>
           ) : (
             <MemeMasonryGrid

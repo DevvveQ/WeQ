@@ -7,9 +7,10 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactElement } from 'react';
-import { Check, Compass, Flame, ImageOff, Loader2, Star } from 'lucide-react';
+import { Check, Compass, Flame, Loader2, Star } from 'lucide-react';
 import type { MemeItemSummary } from '@weq/service';
 import { FaceEmoji } from '../../components/FaceEmoji';
+import { MediaPlaceholderBody } from '../../components/MediaPlaceholder';
 import { buildMemeImageUrls } from './memeMedia';
 import { MEME_SUBTYPE_LABELS, formatBeijingDateShort, memeDisplayTitle } from './types';
 
@@ -67,7 +68,7 @@ function MemeCard({
   const broken = item.kind !== 'superface' && !currentUrl;
 
   const title = memeDisplayTitle(item);
-  const subtypeLabel = MEME_SUBTYPE_LABELS[item.subtype] ?? '藏品';
+  const subtypeLabel = MEME_SUBTYPE_LABELS[item.subtype] ?? '表情';
   const ratioStyle =
     item.width > 0 && item.height > 0
       ? { aspectRatio: `${item.width} / ${Math.min(item.height, Math.round(item.width * 1.6))}` }
@@ -115,10 +116,17 @@ function MemeCard({
             />
           </div>
         ) : broken ? (
-          <div className="mm-card-placeholder">
-            <ImageOff size={24} strokeWidth={1.4} />
-            <span className="mm-card-placeholder-text">本地缓存暂缺</span>
-            <code className="mm-card-placeholder-code">{item.archiveCode}</code>
+          <div
+            className="weq-image-placeholder mm-card-placeholder"
+            data-placeholder-state="offline"
+          >
+            <MediaPlaceholderBody
+              state="offline"
+              reason="static"
+              label="表情"
+              interactive={false}
+              hint={item.archiveCode}
+            />
           </div>
         ) : (
           <img
@@ -145,7 +153,7 @@ function MemeCard({
               type="button"
               className={`mm-icon-btn mm-select-check${selected ? ' is-checked' : ''}`}
               onClick={handleCheckClick}
-              aria-label={selected ? '取消选中' : '选中此藏品'}
+              aria-label={selected ? '取消选中' : '选中此表情'}
             >
               <Check size={13} />
             </button>
@@ -158,7 +166,7 @@ function MemeCard({
               disabled={favoriting}
               aria-label={favorited ? '已在收藏列表' : '收藏到 QQ'}
             >
-              {favoriting ? <Loader2 size={13} className="mm-spin" /> : <Star size={13} />}
+              {favoriting ? <Loader2 size={13} className="weq-spin" /> : <Star size={13} />}
             </button>
           )}
         </div>
@@ -174,7 +182,7 @@ function MemeCard({
           {item.spreadConvCount >= 2 && (
             <span className="mm-meta-pill is-spread">
               <Compass size={12} />
-              <span>{item.spreadConvCount} 处</span>
+              <span>{item.spreadConvCount} 个会话</span>
             </span>
           )}
           <span className="mm-meta-date">{formatBeijingDateShort(item.firstTime)}</span>
@@ -275,10 +283,15 @@ export function MemeMasonryGrid({
 
       <div className="mm-load-footer" ref={sentinelRef}>
         {hasMore ? (
-          <button type="button" className="mm-btn" onClick={onLoadMore} disabled={loadingMore}>
+          <button
+            type="button"
+            className="weq-set-btn mm-btn"
+            onClick={onLoadMore}
+            disabled={loadingMore}
+          >
             {loadingMore ? (
               <>
-                <Loader2 size={14} className="mm-spin" />
+                <Loader2 size={14} className="weq-spin" />
                 <span>正在加载…</span>
               </>
             ) : (

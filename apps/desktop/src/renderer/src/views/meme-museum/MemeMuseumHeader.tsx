@@ -47,7 +47,7 @@ export interface MemeMuseumHeaderProps {
 }
 
 const FILTERS: ReadonlyArray<{ value: MemeFilterCategory; label: string }> = [
-  { value: 'all', label: '全部藏品' },
+  { value: 'all', label: '全部表情' },
   { value: 'explicit', label: '显式表情' },
   { value: 'reused', label: '复用梗图' },
   { value: 'market', label: '商城表情' },
@@ -116,16 +116,16 @@ export function MemeMuseumHeader({
             onClick={() => onTabChange('leaderboards')}
           >
             <Trophy size={15} />
-            <span>供货商 & 偷图榜</span>
+            <span>首发与二传榜</span>
           </button>
         </nav>
       </div>
 
-      {/* 展馆统计 & 实时扫描控制台 */}
+      {/* 展馆统计与实时扫描控制台 */}
       <div className="mm-console">
         <div className="mm-stats-strip">
           <div className="mm-stat-chip">
-            <span className="mm-stat-label">馆藏件数</span>
+            <span className="mm-stat-label">收录表情</span>
             <strong className="mm-stat-value weq-number">
               {(stats?.qualifiedCount ?? 0).toLocaleString()}
             </strong>
@@ -137,13 +137,13 @@ export function MemeMuseumHeader({
             </strong>
           </div>
           <div className="mm-stat-chip">
-            <span className="mm-stat-label">复用晋升梗图</span>
+            <span className="mm-stat-label">高频复用图</span>
             <strong className="mm-stat-value weq-number">
               {(stats?.reusedMemeCount ?? 0).toLocaleString()}
             </strong>
           </div>
           <div className="mm-stat-chip is-muted">
-            <span className="mm-stat-label">已滤除单次普通图</span>
+            <span className="mm-stat-label">已过滤普通图</span>
             <strong className="mm-stat-value weq-number">
               {(stats?.filteredSinglePhotoCount ?? 0).toLocaleString()}
             </strong>
@@ -178,7 +178,7 @@ export function MemeMuseumHeader({
 
           <div className="mm-scan-actions">
             {running ? (
-              <button type="button" className="mm-btn" onClick={onPauseScan}>
+              <button type="button" className="weq-set-btn mm-btn" onClick={onPauseScan}>
                 <Pause size={14} />
                 <span>暂停扫描</span>
               </button>
@@ -186,7 +186,7 @@ export function MemeMuseumHeader({
               <>
                 <button
                   type="button"
-                  className="mm-btn is-primary"
+                  className="weq-set-btn weq-set-btn-primary mm-btn"
                   onClick={() => onStartScan('resume')}
                 >
                   <Play size={14} />
@@ -194,7 +194,7 @@ export function MemeMuseumHeader({
                 </button>
                 <button
                   type="button"
-                  className="mm-btn is-ghost"
+                  className="weq-set-btn mm-btn is-ghost"
                   onClick={() => onStartScan('rebuild')}
                 >
                   <RotateCcw size={14} />
@@ -205,7 +205,7 @@ export function MemeMuseumHeader({
               <>
                 <button
                   type="button"
-                  className="mm-btn is-primary"
+                  className="weq-set-btn weq-set-btn-primary mm-btn"
                   onClick={() => onStartScan('incremental')}
                 >
                   <RefreshCw size={14} />
@@ -213,7 +213,7 @@ export function MemeMuseumHeader({
                 </button>
                 <button
                   type="button"
-                  className="mm-btn is-ghost"
+                  className="weq-set-btn mm-btn is-ghost"
                   onClick={() => onStartScan('rebuild')}
                 >
                   <RotateCcw size={14} />
@@ -223,7 +223,7 @@ export function MemeMuseumHeader({
             ) : (
               <button
                 type="button"
-                className="mm-btn is-primary"
+                className="weq-set-btn weq-set-btn-primary mm-btn"
                 onClick={() => onStartScan('resume')}
               >
                 <Play size={14} />
@@ -237,7 +237,7 @@ export function MemeMuseumHeader({
       {/* 展厅筛选、排序、搜索与批量打包条 */}
       {activeTab === 'gallery' && (
         <div className="mm-toolbar">
-          <div className="mm-filter-group" role="tablist" aria-label="藏品分类筛选">
+          <div className="mm-filter-group" role="tablist" aria-label="表情分类筛选">
             {FILTERS.map((f) => (
               <button
                 key={f.value}
@@ -272,8 +272,8 @@ export function MemeMuseumHeader({
                 type="search"
                 value={search}
                 onChange={(e) => onSearchChange(e.target.value)}
-                placeholder="搜昵称 / 群名 / 表情名 / MD5"
-                aria-label="搜索表情包藏品"
+                placeholder="搜索昵称、群名、表情名或 MD5"
+                aria-label="搜索表情"
               />
               {search && (
                 <button
@@ -289,7 +289,7 @@ export function MemeMuseumHeader({
 
             <button
               type="button"
-              className={`mm-btn${selectionMode ? ' is-primary' : ''}`}
+              className={`weq-set-btn mm-btn${selectionMode ? ' weq-set-btn-primary' : ''}`}
               onClick={onToggleSelectionMode}
               disabled={(stats?.qualifiedCount ?? 0) === 0}
             >
@@ -300,7 +300,7 @@ export function MemeMuseumHeader({
             {!selectionMode && (stats?.qualifiedCount ?? 0) > 0 && (
               <button
                 type="button"
-                className="mm-btn"
+                className="weq-set-btn mm-btn"
                 disabled={exportingPack}
                 onClick={() => onExportPack('zip')}
               >
@@ -315,12 +315,12 @@ export function MemeMuseumHeader({
       {activeTab === 'gallery' && selectionMode && (
         <div className="mm-selection-bar">
           <span className="mm-selection-summary weq-number">
-            已选择 <strong>{selectedCount}</strong> 件馆藏原图（点选卡片即可勾选/取消）
+            已选 <strong>{selectedCount}</strong> 张表情（点击卡片可勾选或取消）
           </span>
           <div className="mm-selection-actions">
             <button
               type="button"
-              className="mm-btn is-primary"
+              className="weq-set-btn weq-set-btn-primary mm-btn"
               disabled={selectedCount === 0 || exportingPack}
               onClick={() => onExportPack('zip')}
             >
@@ -330,7 +330,7 @@ export function MemeMuseumHeader({
             {!IS_WEB && (
               <button
                 type="button"
-                className="mm-btn"
+                className="weq-set-btn mm-btn"
                 disabled={selectedCount === 0 || exportingPack}
                 onClick={() => onExportPack('directory')}
               >
@@ -338,7 +338,11 @@ export function MemeMuseumHeader({
                 <span>导出到文件夹</span>
               </button>
             )}
-            <button type="button" className="mm-btn is-ghost" onClick={onClearSelection}>
+            <button
+              type="button"
+              className="weq-set-btn mm-btn is-ghost"
+              onClick={onClearSelection}
+            >
               取消多选
             </button>
           </div>

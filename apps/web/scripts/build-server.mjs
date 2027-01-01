@@ -70,6 +70,7 @@ const ENTRIES = {
   coverWorker: join(desktopMain, 'cover_worker.ts'),
   analysisReportsWorker: join(repoRoot, 'packages/service/src/account/analysis_reports_worker.mjs'),
   annualReportWorker: join(repoRoot, 'packages/service/src/account/annual_report/worker.ts'),
+  memeMuseumWorker: join(repoRoot, 'packages/service/src/account/meme_museum/worker.ts'),
   contactHistoryWorker: join(repoRoot, 'packages/service/src/account/contact_history_worker.ts'),
   auxSqliteWorker: join(desktopMain, 'aux_sqlite_worker.ts'),
   attachWorker: join(desktopMain, 'attach_worker.ts'),

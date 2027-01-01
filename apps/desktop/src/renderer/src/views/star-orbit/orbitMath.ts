@@ -176,11 +176,12 @@ export function formatCompactCount(count: number): string {
   return n.toLocaleString('zh-CN');
 }
 
+/** 按北京时间（UTC+8）格式化单条采样消息时间，与服务端月度分组口径保持一致。 */
 export function formatSampleTime(unixSec: number): string {
-  const date = new Date(unixSec * 1000);
-  const mm = String(date.getMonth() + 1).padStart(2, '0');
-  const dd = String(date.getDate()).padStart(2, '0');
-  const hh = String(date.getHours()).padStart(2, '0');
-  const mi = String(date.getMinutes()).padStart(2, '0');
+  const date = new Date((unixSec + 8 * 3600) * 1000);
+  const mm = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(date.getUTCDate()).padStart(2, '0');
+  const hh = String(date.getUTCHours()).padStart(2, '0');
+  const mi = String(date.getUTCMinutes()).padStart(2, '0');
   return `${mm}-${dd} ${hh}:${mi}`;
 }

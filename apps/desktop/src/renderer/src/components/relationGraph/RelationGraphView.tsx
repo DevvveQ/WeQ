@@ -82,6 +82,7 @@ import type {
   RawGroup,
   RawNode,
 } from './types';
+import { requestMainViewNavigation } from '../../views/FeatureExperiencesHost.shared';
 import './relationGraph.css';
 import { FormRange } from '../FormRange';
 import { TaskProgressBar } from '../tasks/TaskProgressBar';
@@ -235,7 +236,7 @@ export function RelationGraphView({
       onOpenStarOrbit();
       return;
     }
-    window.dispatchEvent(new CustomEvent('weq:navigate-view', { detail: { view: 'star-orbit' } }));
+    requestMainViewNavigation('star-orbit');
   }, [onOpenStarOrbit]);
   const [entered, setEntered] = usePageState('entered', false, pageValue.boolean);
   const [settings, setSettings] = usePageState<GraphSettings>(
@@ -526,6 +527,7 @@ export function RelationGraphView({
                   className="weq-graph-orbit-btn"
                   type="button"
                   onClick={openStarOrbit}
+                  title="社交星轨"
                   aria-label="社交星轨"
                 >
                   <Orbit size={14} aria-hidden />

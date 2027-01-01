@@ -1,12 +1,13 @@
 /**
- * 「表情包身份证」文物档案长图组件：
+ * 「表情包身份证」长图组件：
  * - 可在详情弹窗中预览，也供隐藏导出窗口 `export.html`（`analyticsShot.ts` / `analytics_export.ts`）直接渲染抓图；
  * - 全部色值基于 `--weq-*` / `--weq-skin-*` 语义 token，自动契合浅/深色与各套皮肤。
  */
 
 import { useState, type ReactElement } from 'react';
-import { Award, Clock, Compass, Fingerprint, Flame, ImageOff, Users } from 'lucide-react';
+import { Award, Clock, Compass, Fingerprint, Flame, Users } from 'lucide-react';
 import { FaceEmoji } from '../../components/FaceEmoji';
+import { MediaPlaceholderBody } from '../../components/MediaPlaceholder';
 import { QqAvatar } from '../../components/QqAvatar';
 import { buildMemeImageUrls } from './memeMedia';
 import {
@@ -68,9 +69,16 @@ export function MemeIdCard({
                 />
               </div>
             ) : broken ? (
-              <div className="mm-idcard-missing">
-                <ImageOff size={32} strokeWidth={1.4} />
-                <span>本地原图暂缺</span>
+              <div
+                className="weq-image-placeholder mm-idcard-missing"
+                data-placeholder-state="offline"
+              >
+                <MediaPlaceholderBody
+                  state="offline"
+                  reason="static"
+                  label="原图"
+                  interactive={false}
+                />
               </div>
             ) : (
               <img

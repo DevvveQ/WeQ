@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   Camera,
   ChevronLeft,
@@ -18,6 +18,11 @@ import {
   X,
 } from 'lucide-react';
 import type { StarOrbitNode } from '@weq/service/star-orbit';
+import { EmptyState } from '../../components/EmptyState';
+import { LoadingIndicator } from '../../components/LoadingIndicator';
+import { useToastApi } from '../../components/Toast.shared';
+import { savedFileNotificationSource } from '../../lib/notificationNavigation.shared';
+import { topSurface } from '../../lib/surfaceEscape';
 import { trpc } from '../../trpc/client';
 import { IS_ELECTRON } from '../../lib/target.shared';
 import { StarOrbitCanvas, type StarOrbitCanvasHandle } from './StarOrbitCanvas';
@@ -41,6 +46,7 @@ export function StarOrbitView({
   onOpenGapPreview,
   onOpenConversation,
 }: StarOrbitViewProps = {}) {
+  const toast = useToastApi();
   const [forceToken, setForceToken] = useState(0);
   const overviewQuery = trpc.account.starOrbit.overview.useQuery(
     { forceRefresh: forceToken > 0, maxNodes: 140 },
@@ -54,6 +60,8 @@ export function StarOrbitView({
   const maxMonthIndex = Math.max(0, months.length - 1);
 
   const canvasRef = useRef<StarOrbitCanvasHandle | null>(null);
+  const topbarRef = useRef<HTMLElement | null>(null);
+  const [topbarBottom, setTopbarBottom] = useState<number>(68);
   const playheadRef = useRef<number>(0);
   const [playheadUi, setPlayheadUi] = useState<number>(0);
   const [playing, setPlaying] = useState<boolean>(false);
@@ -75,22 +83,25 @@ export function StarOrbitView({
   const [recordRangeEnd, setRecordRangeEnd] = useState(0);
   const [recording, setRecording] = useState<{ active: boolean; progress: number } | null>(null);
   const [exportBusy, setExportBusy] = useState(false);
-  const [statusToast, setStatusToast] = useState<string | null>(null);
   const recordAbortRef = useRef<AbortController | null>(null);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
 
   const webmSupported = useMemo(() => canRecordStarOrbitWebM(), []);
 
-  const showToast = useCallback((message: string) => {
-    setStatusToast(message);
-  }, []);
-
+  // 动态测量顶栏折行后的实际底边，供下方浮层安全定位
   useEffect(() => {
-    if (!statusToast) return;
-    const timer = window.setTimeout(() => setStatusToast(null), 3400);
-    return () => window.clearTimeout(timer);
-  }, [statusToast]);
+    const el = topbarRef.current;
+    if (!el) return;
+    const syncOffset = () => {
+      const next = Math.max(58, Math.ceil(el.offsetTop + el.offsetHeight + 10));
+      setTopbarBottom((prev) => (prev === next ? prev : next));
+    };
+    syncOffset();
+    const ro = new ResizeObserver(syncOffset);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [dataset?.generatedAt]);
 
   // 首次加载完成时停在最新月份并初始化录制区间
   const initializedForRef = useRef<number>(0);
@@ -166,6 +177,7 @@ export function StarOrbitView({
       const clamped = Math.min(maxMonthIndex, Math.max(0, index));
       playheadRef.current = clamped;
       setPlayheadUi(clamped);
+      canvasRef.current?.requestRender();
     },
     [maxMonthIndex],
   );
@@ -176,17 +188,24 @@ export function StarOrbitView({
       if (!wasPlaying && playheadRef.current >= maxMonthIndex - 0.02) {
         playheadRef.current = 0;
         setPlayheadUi(0);
+        canvasRef.current?.requestRender();
       }
       return !wasPlaying;
     });
   }, [months.length, maxMonthIndex, recording?.active]);
 
-  // 快捷键：Space 播放/暂停，左右箭头切月，Esc 关闭浮层
+  // 快捷键：无上层浮层时 Space 播放/暂停、左右箭头切月，Esc 分层关闭单个面板
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
-        if (e.key === 'Escape') setSearchOpen(false);
+      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (previewState || topSurface(document)) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        if (e.key === 'Escape' && searchOpen) {
+          e.preventDefault();
+          setSearchOpen(false);
+        }
         return;
       }
       if (e.key === ' ') {
@@ -201,14 +220,21 @@ export function StarOrbitView({
         setPlaying(false);
         jumpToMonth(Math.round(playheadRef.current) + 1);
       } else if (e.key === 'Escape') {
-        setExportMenuOpen(false);
-        setSearchOpen(false);
-        setSelectedNodeId(null);
+        if (exportMenuOpen) {
+          e.preventDefault();
+          setExportMenuOpen(false);
+        } else if (searchOpen) {
+          e.preventDefault();
+          setSearchOpen(false);
+        } else if (selectedNodeId) {
+          e.preventDefault();
+          setSelectedNodeId(null);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleTogglePlay, jumpToMonth]);
+  }, [exportMenuOpen, handleTogglePlay, jumpToMonth, previewState, searchOpen, selectedNodeId]);
 
   const currentMonthIdx = Math.min(maxMonthIndex, Math.max(0, Math.round(playheadUi)));
   const currentMonth = months[currentMonthIdx] ?? '';
@@ -274,7 +300,7 @@ export function StarOrbitView({
     setExportMenuOpen(false);
     const dataUrl = canvasRef.current?.captureSnapshotDataUrl();
     if (!dataUrl) {
-      showToast('画布尚未就绪，稍后再试');
+      toast.push({ tone: 'warning', title: '画布尚未就绪，稍后再试' });
       return;
     }
     setExportBusy(true);
@@ -283,13 +309,22 @@ export function StarOrbitView({
       const fileName = `weq-star-orbit-${currentMonth || 'snapshot'}.png`;
       const res = await saveOrbitArtifact({ kind: 'png', fileName, blob });
       if (res.cancelled) return;
-      showToast(res.viaBrowser ? '已下载高清 PNG 星盘快照' : '高清 PNG 快照已保存');
+      toast.push({
+        tone: 'success',
+        title: res.viaBrowser ? '已下载高清 PNG 快照' : '高清 PNG 快照已保存',
+        detail: res.path || fileName,
+        ...(res.path ? { source: savedFileNotificationSource(res.path) } : {}),
+      });
     } catch (error) {
-      showToast(`PNG 导出失败：${error instanceof Error ? error.message : String(error)}`);
+      toast.push({
+        tone: 'error',
+        title: 'PNG 导出失败',
+        detail: error instanceof Error ? error.message : String(error),
+      });
     } finally {
       setExportBusy(false);
     }
-  }, [currentMonth, showToast]);
+  }, [currentMonth, toast]);
 
   const handleExportHtml = useCallback(async () => {
     setExportMenuOpen(false);
@@ -310,23 +345,36 @@ export function StarOrbitView({
       const fileName = `weq-star-orbit-${months[0] || 'all'}-${months[maxMonthIndex] || 'now'}.html`;
       const res = await saveOrbitArtifact({ kind: 'html', fileName, blob });
       if (res.cancelled) return;
-      showToast(res.viaBrowser ? '已下载离线星轨 HTML 动画' : '离线星轨 HTML 动画已保存');
+      toast.push({
+        tone: 'success',
+        title: res.viaBrowser ? '已下载离线星轨 HTML' : '离线星轨 HTML 已保存',
+        detail: res.path || fileName,
+        ...(res.path ? { source: savedFileNotificationSource(res.path) } : {}),
+      });
     } catch (error) {
-      showToast(`HTML 导出失败：${error instanceof Error ? error.message : String(error)}`);
+      toast.push({
+        tone: 'error',
+        title: 'HTML 导出失败',
+        detail: error instanceof Error ? error.message : String(error),
+      });
     } finally {
       setExportBusy(false);
     }
-  }, [dataset, months, maxMonthIndex, showToast]);
+  }, [dataset, months, maxMonthIndex, toast]);
 
   const handleRecordWebM = useCallback(async () => {
     setExportMenuOpen(false);
     const canvas = canvasRef.current?.getCanvas();
     if (!canvas || !dataset) {
-      showToast('画布尚未就绪，稍后再试');
+      toast.push({ tone: 'warning', title: '画布尚未就绪，稍后再试' });
       return;
     }
     if (!webmSupported) {
-      showToast('当前环境不支持 WebM 录制，可改用 PNG 快照或离线 HTML 导出');
+      toast.push({
+        tone: 'warning',
+        title: '当前环境不支持 WebM 录制',
+        detail: '可改用 PNG 快照或离线 HTML 导出。',
+      });
       return;
     }
     const startIdx = Math.min(recordRangeStart, recordRangeEnd);
@@ -357,7 +405,7 @@ export function StarOrbitView({
             monthLabel: formatMonthZh(dataset.months[idx] ?? ''),
             statsLine: sum
               ? `当月 ${formatCompactCount(sum.totalMessages)} 条消息，${sum.activeNodes} 颗活跃星体（WeQ）`
-              : 'WeQ 社交星轨延时摄影',
+              : 'WeQ 社交星轨延时回放',
             progress,
           });
         },
@@ -368,20 +416,29 @@ export function StarOrbitView({
       const fileName = `weq-star-orbit-${months[startIdx] ?? 'start'}-to-${months[endIdx] ?? 'end'}.webm`;
       const res = await saveOrbitArtifact({ kind: 'webm', fileName, blob });
       if (res.cancelled) return;
-      showToast(res.viaBrowser ? '已下载 WebM 延时视频' : 'WebM 延时视频已保存');
+      toast.push({
+        tone: 'success',
+        title: res.viaBrowser ? '已下载 WebM 延时回放' : 'WebM 延时回放已保存',
+        detail: res.path || fileName,
+        ...(res.path ? { source: savedFileNotificationSource(res.path) } : {}),
+      });
     } catch (error) {
       canvasRef.current?.setRecordingOverlay(null);
       setRecording(null);
       if (error instanceof DOMException && error.name === 'AbortError') {
-        showToast('已取消录制');
+        toast.push({ tone: 'info', title: '已取消录制' });
       } else {
-        showToast(`录制失败：${error instanceof Error ? error.message : String(error)}`);
+        toast.push({
+          tone: 'error',
+          title: '录制失败',
+          detail: error instanceof Error ? error.message : String(error),
+        });
       }
     } finally {
       recordAbortRef.current = null;
       setExportBusy(false);
     }
-  }, [dataset, webmSupported, recordRangeStart, recordRangeEnd, maxMonthIndex, months, showToast]);
+  }, [dataset, webmSupported, recordRangeStart, recordRangeEnd, maxMonthIndex, months, toast]);
 
   const handleOpenPreview = useCallback(
     (node: StarOrbitNode, month: string, sample?: { msgId?: string; msgSeq?: string }) => {
@@ -405,8 +462,7 @@ export function StarOrbitView({
     return (
       <section className="weq-orbit-view">
         <div className="weq-orbit-state-box" role="status">
-          <div className="weq-orbit-loader-ring" aria-hidden />
-          <h2>正在生成社交星轨…</h2>
+          <LoadingIndicator>正在生成社交星轨…</LoadingIndicator>
           <p>按自然月聚合好友与群聊互动轨迹，首次计算完成后将自动写入本地缓存。</p>
         </div>
       </section>
@@ -418,17 +474,21 @@ export function StarOrbitView({
     return (
       <section className="weq-orbit-view">
         <div className="weq-orbit-state-box" role="alert">
-          <Orbit size={32} className="weq-orbit-state-icon" />
-          <h2>暂时没能读取星轨数据</h2>
-          <p>{overviewQuery.error.message}</p>
-          <button
-            type="button"
-            className="weq-orbit-action-btn is-primary"
-            onClick={() => void overviewQuery.refetch()}
-          >
-            <RefreshCw size={14} />
-            重新加载
-          </button>
+          <EmptyState
+            icon={<Orbit />}
+            title="暂时没能读取星轨数据"
+            body={overviewQuery.error.message}
+            action={
+              <button
+                type="button"
+                className="weq-set-btn weq-set-btn-primary"
+                onClick={() => void overviewQuery.refetch()}
+              >
+                <RefreshCw size={14} />
+                重新加载
+              </button>
+            }
+          />
         </div>
       </section>
     );
@@ -439,13 +499,17 @@ export function StarOrbitView({
     return (
       <section className="weq-orbit-view">
         <div className="weq-orbit-state-box">
-          <Orbit size={34} className="weq-orbit-state-icon" />
-          <h2>暂无可显示的月度记录</h2>
-          <p>当前账号还没有按月统计的好友或群聊消息。</p>
-          <button type="button" className="weq-orbit-action-btn" onClick={handleRefresh}>
-            <RefreshCw size={14} />
-            重新扫描
-          </button>
+          <EmptyState
+            icon={<Orbit />}
+            title="暂无可显示的月度记录"
+            body="当前账号还没有按月统计的好友或群聊消息。"
+            action={
+              <button type="button" className="weq-set-btn" onClick={handleRefresh}>
+                <RefreshCw size={14} />
+                重新扫描
+              </button>
+            }
+          />
         </div>
       </section>
     );
@@ -455,8 +519,12 @@ export function StarOrbitView({
     filter === 'all' ? dataset.nodes.length : dataset.nodes.filter((n) => n.kind === filter).length;
 
   return (
-    <section className="weq-orbit-view" aria-label="社交星轨延时摄影">
-      {/* 全屏高 DPI 深空星盘画布 */}
+    <section
+      className="weq-orbit-view"
+      aria-label="社交星轨"
+      style={{ '--orbit-topbar-bottom': `${topbarBottom}px` } as CSSProperties}
+    >
+      {/* 全屏高 DPI 星轨画布 */}
       <StarOrbitCanvas
         ref={canvasRef}
         dataset={dataset}
@@ -468,8 +536,8 @@ export function StarOrbitView({
         onSelectNode={setSelectedNodeId}
       />
 
-      {/* 顶部悬浮玻璃控制栏 */}
-      <header className="weq-orbit-topbar">
+      {/* 顶部悬浮控制栏 */}
+      <header ref={topbarRef} className="weq-orbit-topbar">
         <div className="weq-orbit-top-left">
           <div className="weq-orbit-brand">
             <span className="weq-orbit-brand-icon" aria-hidden>
@@ -588,11 +656,11 @@ export function StarOrbitView({
             <RefreshCw size={15} className={overviewQuery.isFetching ? 'weq-spin' : ''} />
           </button>
 
-          {/* 导出菜单：WebM 延时视频 / 高清 PNG / 自包含离线 HTML 动画 */}
+          {/* 导出菜单：WebM 延时回放 / 高清 PNG / 自包含离线 HTML */}
           <div ref={exportMenuRef} className="weq-orbit-export-wrap">
             <button
               type="button"
-              className="weq-orbit-pill-btn"
+              className="weq-set-btn weq-orbit-pill-btn"
               onClick={() => setExportMenuOpen((v) => !v)}
               disabled={exportBusy || Boolean(recording?.active)}
               aria-expanded={exportMenuOpen}
@@ -606,8 +674,8 @@ export function StarOrbitView({
                   <strong>导出星轨</strong>
                   <span>
                     {webmSupported && IS_ELECTRON
-                      ? '支持 WebM 延时视频、PNG 快照与离线 HTML'
-                      : '支持高清 PNG 快照与离线交互 HTML 动画'}
+                      ? '支持 WebM 延时回放、PNG 快照与离线 HTML'
+                      : '支持高清 PNG 快照与离线交互 HTML'}
                   </span>
                 </div>
 
@@ -647,14 +715,14 @@ export function StarOrbitView({
                     >
                       <Film size={15} />
                       <div>
-                        <strong>录制 WebM 延时视频</strong>
+                        <strong>录制 WebM 延时回放</strong>
                         <small>自动走完所选时间轴并保存</small>
                       </div>
                     </button>
                   </div>
                 ) : (
                   <div className="weq-orbit-export-fallback-note">
-                    当前浏览器环境不支持 WebM 画布录制，可使用下方高清快照或离线交互动画。
+                    当前浏览器环境不支持 WebM 画布录制，可使用下方高清快照或离线交互网页。
                   </div>
                 )}
 
@@ -727,7 +795,7 @@ export function StarOrbitView({
         <div className="weq-orbit-recording-banner" role="status">
           <span className="weq-orbit-rec-dot" />
           <span>
-            正在录制 WebM 延时视频：{formatMonthZh(currentMonth)}（
+            正在录制 WebM 延时回放：{formatMonthZh(currentMonth)}（
             {Math.round(recording.progress * 100)}%）
           </span>
           <button
@@ -738,13 +806,6 @@ export function StarOrbitView({
             <Square size={11} />
             取消
           </button>
-        </div>
-      ) : null}
-
-      {/* 轻提示气泡 */}
-      {statusToast ? (
-        <div className="weq-orbit-toast" role="status">
-          {statusToast}
         </div>
       ) : null}
 
@@ -774,7 +835,7 @@ export function StarOrbitView({
               className="weq-orbit-play-btn"
               onClick={handleTogglePlay}
               disabled={months.length <= 1 || Boolean(recording?.active)}
-              title={playing ? '暂停（空格）' : '播放延时摄影（空格）'}
+              title={playing ? '暂停（空格）' : '播放延时回放（空格）'}
               aria-label={playing ? '暂停' : '播放'}
             >
               {playing ? <Pause size={15} /> : <Play size={15} />}
@@ -856,6 +917,7 @@ export function StarOrbitView({
                 const val = Number(e.target.value);
                 playheadRef.current = val;
                 setPlayheadUi(val);
+                canvasRef.current?.requestRender();
               }}
             />
           </div>

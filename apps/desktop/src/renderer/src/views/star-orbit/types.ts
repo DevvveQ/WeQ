@@ -1,39 +1,20 @@
 import type { MainView } from '../../im-template/template/types';
+import type {
+  FeatureExperienceViewProps,
+  FeatureGapPreviewTarget,
+  FeatureMessageLocateTarget,
+} from '../FeatureExperiencesHost.shared';
 
-/** 与 `FeatureExperiencesHost.shared.ts` 保持结构一致的定位目标。 */
-export interface StarOrbitLocateTarget {
-  kind: 'group' | 'c2c';
-  /** 群号 groupCode 或好友 uid。 */
-  conv: string;
-  msgSeq?: string;
-  msgId?: string;
-  sendTime?: number;
-}
+/** 复用 `FeatureExperiencesHost.shared.ts` 的定位目标契约。 */
+export type StarOrbitLocateTarget = FeatureMessageLocateTarget;
 
-/** 与 `FeatureExperiencesHost.shared.ts` 保持结构一致的只读预览目标。 */
-export interface StarOrbitGapPreviewTarget {
-  kind: 'group' | 'c2c';
-  conv: string;
-  title?: string;
-  msgSeq?: string;
-  msgId?: string;
-  senderUid?: string;
-  senderUin?: string;
-}
+/** 复用 `FeatureExperiencesHost.shared.ts` 的只读预览目标契约。 */
+export type StarOrbitGapPreviewTarget = FeatureGapPreviewTarget;
 
-/** 兼容合回前后 `MainView` 的联合类型（保证逆变回调严格可赋值）。 */
-export type StarOrbitNavigableView = MainView | 'star-orbit' | 'meme-museum' | 'on-this-day';
+export type StarOrbitNavigableView = MainView;
 
-/**
- * 与 `FeatureExperienceViewProps` 完全对齐的独立页 Props 契约。
- * 所有回调均为可选，宿主运行时全部传入；未传时视图内部提供安全兜底。
- */
-export interface StarOrbitViewProps {
-  onLocateMessage?: (target: StarOrbitLocateTarget) => void;
-  onOpenGapPreview?: (target: StarOrbitGapPreviewTarget) => void;
-  onOpenConversation?: (target: { kind: 'group' | 'c2c'; conv: string }) => void;
-  onNavigateView?: (view: StarOrbitNavigableView) => void;
-}
+/** 复用 `FeatureExperienceViewProps` 独立页 Props 契约。 */
+export type StarOrbitViewProps = FeatureExperienceViewProps;
 
 export type StarOrbitFilterKind = 'all' | 'c2c' | 'group';
 

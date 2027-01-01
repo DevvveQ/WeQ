@@ -178,7 +178,7 @@ export function StarOrbitDetailCard({
           <div className="weq-orbit-detail-actions">
             <button
               type="button"
-              className="weq-orbit-action-btn is-primary"
+              className="weq-set-btn weq-set-btn-primary weq-orbit-action-btn"
               onClick={() => onOpenPreview()}
               disabled={total === 0}
             >
@@ -188,7 +188,7 @@ export function StarOrbitDetailCard({
             {onOpenConversation ? (
               <button
                 type="button"
-                className="weq-orbit-action-btn"
+                className="weq-set-btn weq-orbit-action-btn"
                 onClick={() => onOpenConversation({ kind: node.kind, conv: node.targetId })}
               >
                 <MessageSquare size={14} />
