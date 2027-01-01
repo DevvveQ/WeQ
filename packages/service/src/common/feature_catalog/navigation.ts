@@ -127,7 +127,7 @@ export const NAVIGATION_FEATURES = {
     '社交星轨',
     ['星轨', '关系星轨', '互动星轨', '延时摄影'],
     {
-      summary: '按月回看好友与群聊互动轨迹的深空星盘延时摄影。',
+      summary: '按月查看好友与群聊的互动轨迹与变化。',
       context: ['account'],
       navigation: 'search',
       docs: ['guide/analytics.md'],
@@ -151,7 +151,7 @@ export const NAVIGATION_FEATURES = {
     '那年今日',
     ['历史今日', '时光胶囊', '随机穿越一天', '回忆胶囊'],
     {
-      summary: '按北京时间跨年回看历史上的今天，支持随机穿越一天盲盒。',
+      summary: '按北京时间查看历年同日聊天记录，支持随机抽取一天回顾。',
       context: ['account'],
       navigation: 'search',
       docs: ['guide/homepage.md'],

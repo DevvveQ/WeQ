@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import { ArrowLeft, CalendarHeart, Orbit, RotateCcw, Sticker } from 'lucide-react';
+import { LoadingIndicator } from '../components/LoadingIndicator';
 import { APP_NAVIGATION } from '../lib/appNavigation';
 import type {
   FeatureExperienceViewId,
@@ -40,7 +41,6 @@ const EXPERIENCE_SPEC: Record<
   {
     modulePath: string;
     exportName: keyof ExperienceModule;
-    tagline: string;
     description: string;
     icon: typeof Orbit;
   }
@@ -48,23 +48,19 @@ const EXPERIENCE_SPEC: Record<
   'star-orbit': {
     modulePath: './star-orbit/StarOrbitView.tsx',
     exportName: 'StarOrbitView',
-    tagline: '深空星盘延时摄影',
-    description: '按月回看好友与群聊的互动轨迹与高频词演化，模块合入后将自动启用。',
+    description: '按月查看好友与群聊的互动变化与高频词。',
     icon: Orbit,
   },
   'meme-museum': {
     modulePath: './meme-museum/MemeMuseumView.tsx',
     exportName: 'MemeMuseumView',
-    tagline: '梗起源考古馆',
-    description:
-      '增量扫描收录表情与高频复用梗图，追踪首发人、首发群与跨群扩散链，模块合入后将自动启用。',
+    description: '按需扫描本地表情与高频复用梗图，查看首发与跨群传播记录。',
     icon: Sticker,
   },
   'on-this-day': {
     modulePath: './on-this-day/OnThisDayView.tsx',
     exportName: 'OnThisDayView',
-    tagline: '跨年时光胶囊',
-    description: '按北京时间回看历史同日聊天记忆，支持随机穿越一天盲盒，模块合入后将自动启用。',
+    description: '按北京时间查看历年同日聊天记录，支持随机抽一天回顾。',
     icon: CalendarHeart,
   },
 };
@@ -93,7 +89,6 @@ function ExperienceFallback({
           <Icon size={28} strokeWidth={1.6} />
         </div>
         <div className="weq-experience-fallback-copy">
-          <p className="weq-experience-fallback-eyebrow">{spec.tagline}</p>
           <h2>{label}</h2>
           <p className="weq-experience-fallback-desc">{spec.description}</p>
         </div>
@@ -205,8 +200,7 @@ function ExperienceLoading({ view }: { view: FeatureExperienceViewId }) {
   const label = APP_NAVIGATION[view].label;
   return (
     <div className="weq-experience-loading" role="status" aria-live="polite">
-      <div className="weq-experience-loading-dot" aria-hidden />
-      <span>正在载入{label}…</span>
+      <LoadingIndicator>正在载入{label}…</LoadingIndicator>
     </div>
   );
 }

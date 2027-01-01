@@ -1,7 +1,7 @@
 export const SETTINGS_PRESETS = {
   balanced: {
     label: '实用平衡',
-    description: '兼顾效率与清爽，默认推荐',
+    description: '默认配置，平衡信息展示与界面简洁',
     accent: '#8b5cf6',
   },
   qq: {

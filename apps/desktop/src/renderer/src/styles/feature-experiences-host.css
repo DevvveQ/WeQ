@@ -24,29 +24,8 @@
 }
 
 .weq-experience-loading {
-  gap: 10px;
   color: var(--weq-fg-secondary);
   font-size: 13px;
-}
-
-.weq-experience-loading-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--weq-accent-effective);
-  animation: weq-experience-pulse 1.2s ease-in-out infinite;
-}
-
-@keyframes weq-experience-pulse {
-  0%,
-  100% {
-    opacity: 0.35;
-    transform: scale(0.88);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.1);
-  }
 }
 
 .weq-experience-fallback-card {
@@ -79,14 +58,6 @@
   gap: 6px;
 }
 
-.weq-experience-fallback-eyebrow {
-  margin: 0;
-  color: var(--weq-accent-ink, var(--weq-accent-effective));
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-}
-
 .weq-experience-fallback-copy h2 {
   margin: 0;
   font-size: 18px;
@@ -108,10 +79,4 @@
   justify-content: center;
   gap: 8px;
   margin-top: 4px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .weq-experience-loading-dot {
-    animation: none;
-  }
 }

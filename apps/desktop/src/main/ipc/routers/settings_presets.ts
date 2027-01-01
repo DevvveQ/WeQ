@@ -352,7 +352,7 @@ function planSettingsPreset(
     recordDiff(
       'core',
       'home:showOnThisDay',
-      '主页：那年今日回忆胶囊',
+      '主页：那年今日',
       current.home.showOnThisDay,
       targetOnThisDay,
     )

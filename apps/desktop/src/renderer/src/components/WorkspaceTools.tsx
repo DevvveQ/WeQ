@@ -870,7 +870,6 @@ export function WorkspaceTools({
                   <button
                     type="button"
                     className="weq-workspace-customize-btn"
-                    title="自定义主导航与菜单布局"
                     onClick={() => leave(onOpenMainNavSettings)}
                   >
                     <SlidersHorizontal size={12} aria-hidden />

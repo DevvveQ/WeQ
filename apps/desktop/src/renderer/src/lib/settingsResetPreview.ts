@@ -491,7 +491,7 @@ export function describeSettingsReset(
       showTags: '个性标签',
       showGreeting: '问候语',
       showHitokoto: '一言',
-      showOnThisDay: '那年今日回忆胶囊',
+      showOnThisDay: '那年今日',
       blockedWords: '一言屏蔽词',
     };
     const format = (value: unknown) =>

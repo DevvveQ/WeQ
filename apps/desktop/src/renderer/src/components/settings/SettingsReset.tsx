@@ -502,7 +502,7 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
                       <div className="weq-preset-tier">
                         <div className="weq-preset-tier-head">
                           <strong>核心配置改动</strong>
-                          <span>决定预设核心风格（共 {presetCoreItems.length} 项）</span>
+                          <span>共 {presetCoreItems.length} 项</span>
                         </div>
                         {presetCoreGroups.map((group) => (
                           <section key={group.key} className="weq-settings-reset-group">
@@ -529,8 +529,8 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
                     {presetOptionalGroups && presetOptionalGroups.length > 0 ? (
                       <div className="weq-preset-tier">
                         <div className="weq-preset-tier-head">
-                          <strong>可选一键覆盖项</strong>
-                          <span>不影响预设高亮，按需勾选</span>
+                          <strong>可选覆盖项</strong>
+                          <span>按需勾选，取消勾选不影响当前预设匹配</span>
                           <div className="weq-preset-tier-actions">
                             <button
                               type="button"

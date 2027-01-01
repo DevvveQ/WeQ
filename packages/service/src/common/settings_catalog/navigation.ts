@@ -820,7 +820,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['home-prefer-qqshow', '优先展示 QQ 秀'],
       ['home-greeting', '问候语'],
       ['home-hitokoto', '一言'],
-      ['home-on-this-day', '那年今日回忆胶囊'],
+      ['home-on-this-day', '那年今日'],
       ['home-blocked-words', '一言屏蔽词'],
     ] as const
   ).map(([id, label]): ItemRedirect => ({ id, label, section: 'home', from: ['home', 'startup'] })),

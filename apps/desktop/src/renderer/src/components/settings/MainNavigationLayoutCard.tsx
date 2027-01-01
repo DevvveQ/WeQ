@@ -36,22 +36,22 @@ const ZONE_META: Record<
   { title: string; subtitle: string; emptyText: string }
 > = {
   top: {
-    title: '置顶的',
+    title: '置顶',
     subtitle: '左栏上半主导航',
     emptyText: '可把独立页面或「设置」拖放至此置顶显示。',
   },
   bottom: {
-    title: '置底的',
+    title: '置底',
     subtitle: '左栏下半主导航（菜单按钮上方）',
     emptyText: '可把低频页面或「设置」拖放至此靠底显示。',
   },
   menu: {
-    title: '收纳进菜单的',
+    title: '菜单',
     subtitle: '左下角「菜单」弹窗工具区',
     emptyText: '暂无收纳入口；可将页面、工具或「设置」移入此处。',
   },
   hidden: {
-    title: '隐藏的',
+    title: '隐藏',
     subtitle: '不在左栏与菜单中展示',
     emptyText: '暂无隐藏入口；不需要的页面或工具可隐藏于此。',
   },
@@ -278,7 +278,7 @@ export function MainNavigationLayoutCard() {
   return (
     <Card
       title="主导航与菜单布局"
-      desc="按「置顶 / 置底 / 菜单 / 隐藏」自由安排入口与顺序，即选即存并跨端同步。"
+      desc="调整左栏置顶、置底、菜单与隐藏入口及顺序，修改自动保存并跨端同步。"
       icon={<SlidersHorizontal size={15} strokeWidth={1.8} />}
       resetId="main-navigation-layout"
       settingId="main-navigation-layout"
