@@ -73,7 +73,7 @@ export function WeatherMenu() {
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
       >
-        <Icon size={15} strokeWidth={2} aria-hidden />
+        <Icon size={18} strokeWidth={2} aria-hidden />
         <span className="weq-weather-trigger-label">{label}</span>
       </button>
       {open ? (
