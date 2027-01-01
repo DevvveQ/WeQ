@@ -237,6 +237,7 @@ function collectSkinVars(): Record<string, Record<string, string>> {
     retro: { ...base },
     s4u: { ...base },
     starrail: { ...base },
+    telegram: { ...base },
   };
 
   mergeVars(skins.qqnt!, 'styles/qqnt-appearance.css', "data-component-style='qqnt'");
@@ -247,6 +248,7 @@ function collectSkinVars(): Record<string, Record<string, string>> {
   mergeVars(skins.retro!, 'styles/component-appearance.css', "data-component-style='retro'");
   mergeVars(skins.s4u!, 'styles/s4u-appearance.css', "data-component-style='s4u'");
   mergeVars(skins.starrail!, 'styles/starrail-appearance.css', "data-component-style='starrail'");
+  mergeVars(skins.telegram!, 'styles/telegram-appearance.css', "data-component-style='telegram'");
 
   return skins;
 }
@@ -255,7 +257,7 @@ describe('全站嵌套圆角同心几何与皮肤单源校验', () => {
   const skins = collectSkinVars();
   const skinNames = Object.keys(skins);
 
-  it('7 套皮肤均完整定义容器/控件/内嵌圆角 token 且满足单调递减', () => {
+  it('8 套皮肤均完整定义容器/控件/内嵌圆角 token 且满足单调递减', () => {
     const required = [
       '--weq-pane-radius',
       '--weq-radius-card',
@@ -377,11 +379,16 @@ describe('全站嵌套圆角同心几何与皮肤单源校验', () => {
       parseCssRules('styles/starrail-appearance.css'),
       (s) => s === ".weq-style-preview[data-component-preview='starrail']",
     );
+    const telegramPreview = findRule(
+      parseCssRules('styles/telegram-appearance.css'),
+      (s) => s === ".weq-style-preview[data-component-preview='telegram']",
+    );
     // 预览卡自身不得覆盖外框 border-radius，否则会出现外小内大倒挂或与外框错心。
     expect(yunliPreview.decls.has('border-radius')).toBe(false);
     expect(liuliPreview.decls.has('border-radius')).toBe(false);
     expect(s4uPreview.decls.has('border-radius')).toBe(false);
     expect(starrailPreview.decls.has('border-radius')).toBe(false);
+    expect(telegramPreview.decls.has('border-radius')).toBe(false);
 
     const overviewRules = parseCssRules('styles/settings-overview.css');
     const presetsTrack = findRule(overviewRules, (s) => s === '.weq-overview-presets');

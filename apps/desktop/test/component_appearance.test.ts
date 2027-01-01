@@ -31,6 +31,7 @@ describe('组件风格与独立密度', () => {
       'liuli',
       's4u',
       'starrail',
+      'telegram',
     ]);
     expect(useThemeStore.getState().componentStyle).toBe('yunli');
     expect(useThemeStore.getState().background).toBe('dots');
