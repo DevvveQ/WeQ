@@ -435,6 +435,8 @@ html[data-weq-layout='single']
     position: relative;
     inset: auto;
     box-sizing: border-box;
+    justify-content: flex-end;
+    width: auto;
     flex: 0 0 auto;
     min-width: 0;
     max-width: min(100%, max(136px, 42%));
@@ -445,9 +447,10 @@ html[data-weq-layout='single']
   html:not([data-weq-layout='single'])
     .weq-message-side[data-has-always-meta]
     > .weq-message-provenance.is-side {
+    width: auto;
     flex: 0 1 auto;
     min-width: 0;
-    max-width: min(100%, var(--weq-msg-meta-max-width));
+    max-width: var(--weq-msg-meta-max-width);
   }
 
   /* 无常驻元数据、仅有 +1／发送圈时保持垂直居中于正文，并沿用 6px 紧邻间距。 */

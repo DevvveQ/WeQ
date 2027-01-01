@@ -558,6 +558,13 @@ try {
             const devRect = devEl ? devEl.getBoundingClientRect() : sideRect;
             const seqEl = line.querySelector('.weq-message-seq');
             const seqRect = seqEl ? seqEl.getBoundingClientRect() : null;
+            const alwaysChildren = Array.from(
+              line.querySelectorAll('.weq-meta-always-group > *'),
+            ).map((el) => el.getBoundingClientRect());
+            const metaGapToContent =
+              v.side === 'mine'
+                ? contentRect.left - Math.max(...alwaysChildren.map((r) => r.right))
+                : Math.min(...alwaysChildren.map((r) => r.left)) - contentRect.right;
             const emptyHit =
               v.name === 'mine-short'
                 ? document.elementFromPoint(
@@ -579,6 +586,7 @@ try {
                   ? sideRect.right > contentRect.left + 0.5
                   : sideRect.left < contentRect.right - 0.5,
               sideBelowContent: sideRect.top >= contentRect.bottom - 1,
+              metaGapToContent: Number(metaGapToContent.toFixed(1)),
               seqHeight: seqRect ? Number(seqRect.height.toFixed(1)) : 0,
               contentWidth: Number(contentRect.width.toFixed(1)),
               emptyPassesThrough: emptyHit ? !emptyHit.closest('.message-bubble') : true,
@@ -597,6 +605,10 @@ try {
         row.sideBelowContent,
         false,
         `side dropped below content: ${JSON.stringify(row)}`,
+      );
+      assert.ok(
+        row.metaGapToContent >= 6 && row.metaGapToContent <= 11,
+        `unexpected gap between bubble and meta: ${JSON.stringify(row)}`,
       );
       assert.ok(row.seqHeight < 22, `seq wrapped mid-token: ${JSON.stringify(row)}`);
       assert.ok(
