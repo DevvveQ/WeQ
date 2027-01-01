@@ -10,7 +10,9 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .message-line[data-hover-actions] > .message-bubble > .weq-repeat-content {
+  .message-line[data-hover-actions]
+    > .message-bubble
+    > .weq-repeat-content:not([data-has-always-meta]) {
     position: relative;
     display: grid;
     width: fit-content;

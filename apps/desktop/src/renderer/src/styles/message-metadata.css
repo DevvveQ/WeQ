@@ -144,7 +144,7 @@ html[data-theme='dark'] {
   color: var(--weq-msg-meta-color);
 }
 
-/* ── 窄预览面板（日历/历史、转发窗口、合成转发只读预览、批量确认、名片预览、撤回列表、搜索气泡）预留外侧元数据宽度，避免宽窗口下被裁切 ── */
+/* ── 窄预览面板（日历/历史、转发窗口、合成转发只读预览、批量确认、名片预览、撤回列表、搜索气泡）收紧外侧元数据上限 ── */
 :is(
   .weq-overview-calendar-preview,
   .weq-forward-window,
@@ -156,21 +156,6 @@ html[data-theme='dark'] {
   .weq-chatrecords-msg.is-bubble
 ) {
   --weq-msg-meta-max-width: 96px;
-}
-
-html:not([data-weq-layout='single'])
-  :is(
-    .weq-overview-calendar-preview,
-    .weq-forward-window,
-    .weq-mf-preview,
-    .weq-message-batch-preview,
-    .weq-private-preview-inline,
-    .weq-deleted-scroll,
-    .weq-ar-tool .weq-recalled,
-    .weq-chatrecords-msg.is-bubble
-  )
-  .message-bubble[data-has-always-meta] {
-  max-width: min(75%, calc(100% - 154px));
 }
 
 /* ── 气泡外侧轻元数据列（宽屏置对方右侧／本人左侧；单栏/窄屏落至气泡下沿同行避免裁切） ── */
@@ -348,6 +333,75 @@ html[data-weq-layout='single']
 }
 
 @media (min-width: 521px) {
+  /* 宽屏常驻外侧元数据参与同行 flex 排布：长气泡按实际元信息与 +1 宽度自动让位，避免被 overflow-x: hidden 顶出裁切；
+   * 空白区域透传指针事件以保持框选与背景右键，无常驻元数据时保持绝对定位零位移。 */
+  html:not([data-weq-layout='single']) .message-bubble[data-has-always-meta] {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    margin-inline: 0;
+    pointer-events: none;
+  }
+
+  html:not([data-weq-layout='single'])
+    .message-bubble[data-has-always-meta]
+    > :not(.weq-repeat-content) {
+    max-width: 75%;
+    pointer-events: auto;
+  }
+
+  html:not([data-weq-layout='single']) .weq-repeat-content[data-has-always-meta] {
+    position: relative;
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: flex-end;
+    justify-content: flex-start;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    pointer-events: none;
+  }
+
+  html:not([data-weq-layout='single'])
+    .message-line.mine
+    .weq-repeat-content[data-has-always-meta] {
+    flex-direction: row-reverse;
+  }
+
+  html:not([data-weq-layout='single'])
+    .weq-repeat-content[data-has-always-meta]
+    > :is(.message-content, .weq-collapsible-wrap) {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 75%;
+    pointer-events: auto;
+  }
+
+  html:not([data-weq-layout='single'])
+    .weq-repeat-content[data-has-always-meta]
+    > :is(.message-content, .weq-collapsible-wrap):has(.qq-md pre) {
+    max-width: min(75%, 680px);
+  }
+
+  html:not([data-weq-layout='single'])
+    .weq-repeat-content[data-has-always-meta]
+    > :is(
+      .message-content.markdown-image-only,
+      .weq-collapsible-wrap:has(> .weq-collapsible-body > .message-content.markdown-image-only)
+    ) {
+    max-width: min(78%, 760px);
+  }
+
+  html:not([data-weq-layout='single'])
+    .weq-repeat-content[data-has-always-meta]
+    > :is(
+      .message-content.qq-bot-card,
+      .weq-collapsible-wrap:has(> .weq-collapsible-body > .message-content.qq-bot-card)
+    ) {
+    max-width: min(75%, 384px);
+  }
+
   /* 宽屏外侧栏：与 +1／发送圈共用同一锚点，避免将时间等元数据甩到 40px 外。 */
   html:not([data-weq-layout='single']) .weq-message-side {
     position: absolute;
@@ -364,12 +418,36 @@ html[data-weq-layout='single']
   }
 
   html:not([data-weq-layout='single']) .message-line.mine .weq-message-side {
-    inset-inline-start: auto;
-    inset-inline-end: 100%;
     /* 本人消息视觉上为 [action, provenance]，时间同样紧贴气泡对齐。 */
     flex-direction: row;
     padding-inline-start: 0;
     padding-inline-end: var(--weq-msg-meta-side-gap);
+  }
+
+  html:not([data-weq-layout='single'])
+    .message-line.mine
+    .weq-message-side:not([data-has-always-meta]) {
+    inset-inline-start: auto;
+    inset-inline-end: 100%;
+  }
+
+  html:not([data-weq-layout='single']) .weq-message-side[data-has-always-meta] {
+    position: relative;
+    inset: auto;
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    min-width: 0;
+    max-width: min(100%, max(136px, 42%));
+    padding-block-end: 2px;
+    pointer-events: auto;
+  }
+
+  html:not([data-weq-layout='single'])
+    .weq-message-side[data-has-always-meta]
+    > .weq-message-provenance.is-side {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: min(100%, var(--weq-msg-meta-max-width));
   }
 
   /* 无常驻元数据、仅有 +1／发送圈时保持垂直居中于正文，并沿用 6px 紧邻间距。 */
@@ -509,6 +587,10 @@ html[data-weq-layout='single']
     position: static;
     inset: auto;
     padding: 0;
+    max-width: min(
+      var(--weq-msg-meta-max-width),
+      var(--weq-side-hover-max-width, var(--weq-msg-meta-max-width))
+    );
   }
 
   html:not([data-weq-layout='single'])
@@ -532,7 +614,10 @@ html[data-weq-layout='single']
     .weq-message-provenance.is-side:not(.is-hover-only)
     > .weq-meta-hover-group {
     inset-inline-start: var(--weq-msg-meta-side-gap);
-    max-width: var(--weq-msg-meta-max-width);
+    max-width: min(
+      var(--weq-msg-meta-max-width),
+      var(--weq-side-hover-max-width, var(--weq-msg-meta-max-width))
+    );
   }
 
   html:not([data-weq-layout='single'])
@@ -826,6 +911,14 @@ button.weq-message-device-icon:focus-visible {
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
   user-select: text;
+}
+
+.weq-message-provenance.is-side :is(.weq-message-seq, button.weq-message-seq-copy) {
+  white-space: nowrap;
+}
+
+.weq-message-provenance.is-side time {
+  overflow-wrap: normal;
 }
 
 .weq-graytip-band > .weq-message-provenance {

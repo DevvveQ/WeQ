@@ -644,7 +644,11 @@ function MessageBubbleBody({
     const bubble = bubbleRef.current;
     if (!bubble || !(target instanceof Node) || !bubble.contains(target)) return;
     const startPoint = { x: event.clientX, y: event.clientY };
-    const rect = bubble.getBoundingClientRect();
+    const rect = (
+      bubble.querySelector<HTMLElement>(
+        ':scope > .weq-repeat-content > :is(.message-content, .weq-collapsible-wrap)',
+      ) ?? bubble
+    ).getBoundingClientRect();
     longPressPointRef.current = startPoint;
     longPressAnchorRef.current = {
       x: rect.left + rect.width / 2,

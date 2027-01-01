@@ -15,6 +15,7 @@ const css = (
       'styles/message-repeat.css',
       'styles/chat-interactions.css',
       'styles/message-metadata.css',
+      'styles/message-hover-actions.css',
     ].map((path) => readFile(resolve(root, 'src/renderer/src', path), 'utf8')),
   )
 ).join('\n');
@@ -94,12 +95,13 @@ try {
                     : control === 'repeat'
                       ? '<button type="button" class="weq-message-repeat">+1</button>'
                       : '';
+              const alwaysAttr = alwaysMeta ? ' data-has-always-meta="1"' : '';
               line.innerHTML = `
-                <div class="message-bubble">
+                <div class="message-bubble"${alwaysAttr}>
                   ${heading ? `<div class="weq-message-heading"><span class="message-name"></span></div>` : ''}
-                  <div class="weq-repeat-content">
+                  <div class="weq-repeat-content"${alwaysAttr}>
                     <div class="message-content"></div>
-                    ${action || meta ? `<div class="weq-message-side">${action}${meta}</div>` : ''}
+                    ${action || meta ? `<div class="weq-message-side"${alwaysAttr}>${action}${meta}</div>` : ''}
                   </div>
                   ${heading ? '<div style="height:28px;font-size:12px;opacity:.7">下方附加内容</div>' : ''}
                 </div>`;
@@ -453,6 +455,169 @@ try {
         await page.close();
       }
     }
+  }
+
+  // 宽屏布局下不同聊天栏宽度（含常规双栏、开群侧栏与窄转发预览）的长消息外侧常驻元数据防裁切校验
+  const widePage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  try {
+    await widePage.setContent('<!doctype html><meta charset="utf-8">');
+    await widePage.addStyleTag({ content: css });
+    const wideChecks = await widePage.evaluate(
+      ({ deviceIcon }) => {
+        document.documentElement.dataset.theme = 'dark';
+        document.body.style.cssText =
+          'margin:0;padding:16px;font-family:-apple-system,BlinkMacSystemFont,Arial,sans-serif;background:#14201b;color:#eee;--weq-fg-primary:#eee;--weq-fg-secondary:#bbb;--weq-fg-time:#9aa7a0;--weq-bg-surface:#253d34;--weq-border-strong:#555;--weq-chat-bubble-other:#253d34;--weq-chat-bubble-mine:#2c4a3e;';
+        const longText = '(其实就算没记账 用微信支付宝自带的账单导出也可以拿到很多信息了 (?';
+        const configs = [
+          { label: 'pane-680', width: 680, cls: '' },
+          { label: 'pane-500', width: 500, cls: '' },
+          { label: 'preview-380', width: 380, cls: 'weq-forward-window' },
+        ];
+        const results = [];
+        for (const cfg of configs) {
+          const pane = document.createElement('div');
+          pane.className = `message-scroll ${cfg.cls}`.trim();
+          pane.style.cssText = `width:${cfg.width}px;height:auto;box-sizing:border-box;margin-bottom:24px;border:1px solid #444;`;
+          const variants = [
+            {
+              name: 'mine-long',
+              side: 'mine',
+              text: longText,
+              repeat: false,
+              meta: `${deviceIcon}<span class="weq-message-seq"><button type="button" class="weq-message-seq-copy">seq <span class="weq-number">137345</span></button></span><time class="weq-time-label">21:05:09</time>`,
+            },
+            {
+              name: 'theirs-long',
+              side: 'theirs',
+              text: longText,
+              repeat: false,
+              meta: `${deviceIcon}<span class="weq-message-seq"><button type="button" class="weq-message-seq-copy">seq <span class="weq-number">137345</span></button></span><time class="weq-time-label">21:05:09</time>`,
+            },
+            {
+              name: 'mine-long-repeat',
+              side: 'mine',
+              text: longText,
+              repeat: true,
+              meta: `${deviceIcon}<span class="weq-message-seq"><button type="button" class="weq-message-seq-copy">seq <span class="weq-number">137345</span></button></span><time class="weq-time-label">21:05:09</time>`,
+            },
+            {
+              name: 'mine-full-meta',
+              side: 'mine',
+              text: longText,
+              repeat: false,
+              meta: `${deviceIcon}<span class="weq-message-roaming">漫游</span><span class="weq-message-seq"><button type="button" class="weq-message-seq-copy">seq <span class="weq-number">137345</span></button></span><time class="weq-time-label">2027-01-01 21:05:09</time>`,
+            },
+            {
+              name: 'theirs-short',
+              side: 'theirs',
+              text: '我还一直在加启动参数',
+              repeat: false,
+              meta: '<time class="weq-time-label">21:01</time>',
+            },
+            {
+              name: 'mine-short',
+              side: 'mine',
+              text: '好',
+              repeat: false,
+              meta: `${deviceIcon}<span class="weq-message-seq"><button type="button" class="weq-message-seq-copy">seq <span class="weq-number">137345</span></button></span><time class="weq-time-label">21:05:09</time>`,
+            },
+          ];
+          for (const v of variants) {
+            const line = document.createElement('div');
+            line.className = `message-line ${v.side}`;
+            line.dataset.hoverActions = '1';
+            const avatar =
+              '<div class="message-avatar-slot"><div class="avatar" style="width:36px;height:36px;border-radius:50%;background:#466;"></div></div>';
+            const repeatBtn = v.repeat
+              ? '<button type="button" class="weq-message-repeat">+1</button>'
+              : '';
+            const bubbleHtml = `
+              <div class="message-bubble" data-has-always-meta="1">
+                <div class="weq-repeat-content" data-has-always-meta="1">
+                  <div class="message-content">${v.text}</div>
+                  <div class="weq-message-side" data-has-always-meta="1">
+                    ${repeatBtn}
+                    <span class="weq-message-provenance is-side">
+                      <span class="weq-meta-always-group">${v.meta}</span>
+                    </span>
+                  </div>
+                </div>
+              </div>`;
+            line.innerHTML =
+              v.side === 'mine' ? `${bubbleHtml}${avatar}` : `${avatar}${bubbleHtml}`;
+            pane.append(line);
+          }
+          document.body.append(pane);
+          const lines = pane.querySelectorAll('.message-line');
+          variants.forEach((v, idx) => {
+            const line = lines[idx];
+            const lineRect = line.getBoundingClientRect();
+            const contentRect = line.querySelector('.message-content').getBoundingClientRect();
+            const sideRect = line.querySelector('.weq-message-side').getBoundingClientRect();
+            const devEl = line.querySelector('.weq-message-device-icon');
+            const devRect = devEl ? devEl.getBoundingClientRect() : sideRect;
+            const seqEl = line.querySelector('.weq-message-seq');
+            const seqRect = seqEl ? seqEl.getBoundingClientRect() : null;
+            const emptyHit =
+              v.name === 'mine-short'
+                ? document.elementFromPoint(
+                    lineRect.left + 8,
+                    contentRect.top + contentRect.height / 2,
+                  )
+                : null;
+            results.push({
+              pane: cfg.label,
+              name: v.name,
+              leftOverflow: Number(
+                (lineRect.left - Math.min(sideRect.left, devRect.left)).toFixed(2),
+              ),
+              rightOverflow: Number(
+                (Math.max(sideRect.right, devRect.right) - lineRect.right).toFixed(2),
+              ),
+              contentOverlap:
+                v.side === 'mine'
+                  ? sideRect.right > contentRect.left + 0.5
+                  : sideRect.left < contentRect.right - 0.5,
+              sideBelowContent: sideRect.top >= contentRect.bottom - 1,
+              seqHeight: seqRect ? Number(seqRect.height.toFixed(1)) : 0,
+              contentWidth: Number(contentRect.width.toFixed(1)),
+              emptyPassesThrough: emptyHit ? !emptyHit.closest('.message-bubble') : true,
+            });
+          });
+        }
+        return results;
+      },
+      { deviceIcon },
+    );
+    for (const row of wideChecks) {
+      assert.ok(row.leftOverflow <= 0.5, `left clipped: ${JSON.stringify(row)}`);
+      assert.ok(row.rightOverflow <= 0.5, `right clipped: ${JSON.stringify(row)}`);
+      assert.equal(row.contentOverlap, false, `overlap: ${JSON.stringify(row)}`);
+      assert.equal(
+        row.sideBelowContent,
+        false,
+        `side dropped below content: ${JSON.stringify(row)}`,
+      );
+      assert.ok(row.seqHeight < 22, `seq wrapped mid-token: ${JSON.stringify(row)}`);
+      assert.ok(
+        row.contentWidth >= 120 || row.name === 'mine-short',
+        `bubble too narrow: ${JSON.stringify(row)}`,
+      );
+      assert.equal(
+        row.emptyPassesThrough,
+        true,
+        `empty space blocked marquee: ${JSON.stringify(row)}`,
+      );
+    }
+    if (output) {
+      await widePage.screenshot({
+        path: resolve(output, 'wide-side-meta-overflow-check.png'),
+        fullPage: true,
+      });
+    }
+    cases += wideChecks.length;
+  } finally {
+    await widePage.close();
   }
   console.log(`PASS ${cases} message repeat/sending alignment cases and slot transitions`);
 } finally {

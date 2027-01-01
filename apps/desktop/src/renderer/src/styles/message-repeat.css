@@ -1,4 +1,6 @@
-.message-bubble:has(> .weq-repeat-content > .weq-message-side > .weq-message-repeat) {
+.message-bubble:not([data-has-always-meta]):has(
+  > .weq-repeat-content > .weq-message-side > .weq-message-repeat
+) {
   margin-right: 40px;
   max-width: calc(75% - 40px);
 }
@@ -37,7 +39,9 @@
   cursor: pointer;
 }
 .message-line.mine
-  .message-bubble:has(> .weq-repeat-content > .weq-message-side > .weq-message-repeat) {
+  .message-bubble:not([data-has-always-meta]):has(
+    > .weq-repeat-content > .weq-message-side > .weq-message-repeat
+  ) {
   margin-left: 40px;
   margin-right: 0;
 }

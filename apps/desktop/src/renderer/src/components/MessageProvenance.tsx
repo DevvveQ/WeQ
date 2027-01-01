@@ -245,6 +245,42 @@ function clearSideMetaLayout(side: HTMLDivElement) {
   side.style.removeProperty('--weq-side-meta-width');
 }
 
+function syncSideHoverMetaMaxWidth(side: HTMLDivElement) {
+  if (document.documentElement.dataset.weqLayout === 'single') {
+    side.style.removeProperty('--weq-side-hover-max-width');
+    return;
+  }
+  const row = side.parentElement;
+  const line = side.closest<HTMLElement>('.message-line');
+  const content = row?.querySelector<HTMLElement>(
+    ':scope > .weq-collapsible-wrap, :scope > .message-content',
+  );
+  if (!row || !line || !content) {
+    side.style.removeProperty('--weq-side-hover-max-width');
+    return;
+  }
+  const lineRect = line.getBoundingClientRect();
+  const contentRect = content.getBoundingClientRect();
+  if (lineRect.width <= 0 || contentRect.width <= 0) {
+    side.style.removeProperty('--weq-side-hover-max-width');
+    return;
+  }
+  const isMine = line.classList.contains('mine');
+  const sideStyle = getComputedStyle(side);
+  const sideGap =
+    Number.parseFloat(isMine ? sideStyle.paddingInlineEnd : sideStyle.paddingInlineStart) || 8;
+  const rawAvailable =
+    (isMine ? contentRect.left - lineRect.left : lineRect.right - contentRect.right) - sideGap;
+  if (rawAvailable <= 0) {
+    side.style.removeProperty('--weq-side-hover-max-width');
+    return;
+  }
+  const next = `${Math.max(48, Math.floor(rawAvailable))}px`;
+  if (side.style.getPropertyValue('--weq-side-hover-max-width') !== next) {
+    side.style.setProperty('--weq-side-hover-max-width', next);
+  }
+}
+
 function measureAndApplySideMetaLayout(side: HTMLDivElement) {
   if (document.documentElement.dataset.weqLayout !== 'single') {
     clearSideMetaLayout(side);
@@ -353,6 +389,7 @@ export function MessageSideSlot({
   const {
     node: provenance,
     hasAlwaysMeta,
+    hasHoverMeta,
     layoutKey,
     inlineSendingActive,
   } = useMessageProvenanceNode({
@@ -444,6 +481,22 @@ export function MessageSideSlot({
     },
     [],
   );
+
+  useEffect(() => {
+    const side = sideRef.current;
+    const row = side?.parentElement;
+    if (!side || !row || !hasHoverMeta) {
+      side?.style.removeProperty('--weq-side-hover-max-width');
+      return;
+    }
+    const sync = () => syncSideHoverMetaMaxWidth(side);
+    row.addEventListener('pointerenter', sync);
+    row.addEventListener('focusin', sync);
+    return () => {
+      row.removeEventListener('pointerenter', sync);
+      row.removeEventListener('focusin', sync);
+    };
+  }, [hasHoverMeta]);
 
   if (!effectiveAction && !provenance && !hoverActions) return null;
   const hoverBarOnly = Boolean(hoverActions && !effectiveAction && !provenance);
@@ -704,7 +757,13 @@ function useMessageProvenanceNode({
   }
 
   if (alwaysNodes.length === 0 && hoverNodes.length === 0) {
-    return { node: null, hasAlwaysMeta: false, layoutKey: '', inlineSendingActive };
+    return {
+      node: null,
+      hasAlwaysMeta: false,
+      hasHoverMeta: false,
+      layoutKey: '',
+      inlineSendingActive,
+    };
   }
 
   const layoutKey = `${activeSending ? '1' : ''}|${effectiveDeviceMode === 'always' ? (devicePresentation?.iconKind ?? '') : ''}|${effectiveDeviceMode === 'always' ? (devicePresentation?.iconForm ?? '') : ''}|${effectiveRoamingMode === 'always' ? '1' : ''}|${effectiveSeqMode === 'always' ? (seqValue ?? '') : ''}|${effectiveDateMode === 'always' || effectiveTimeMode === 'always' ? (combinedTimeText ?? `${effectiveDateMode === 'always' ? (day ?? '') : ''}/${effectiveTimeMode === 'always' ? (clock ?? '') : ''}`) : ''}`;
@@ -713,6 +772,7 @@ function useMessageProvenanceNode({
     const hoverOnly = alwaysNodes.length === 0;
     return {
       hasAlwaysMeta: !hoverOnly,
+      hasHoverMeta: hoverNodes.length > 0,
       layoutKey,
       inlineSendingActive,
       node: (
@@ -730,6 +790,7 @@ function useMessageProvenanceNode({
 
   return {
     hasAlwaysMeta: alwaysNodes.length > 0,
+    hasHoverMeta: hoverNodes.length > 0,
     layoutKey,
     inlineSendingActive,
     node: (

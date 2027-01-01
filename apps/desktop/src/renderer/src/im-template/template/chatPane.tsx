@@ -7442,7 +7442,9 @@ function ChatPaneContent({
       event.preventDefault();
       // 复用鼠标右键路径：菜单定位、锚点跟踪和多选/引用状态都按同一入口处理。
       const target = focused.querySelector<HTMLElement>('.message-bubble') ?? focused;
-      const rect = target.getBoundingClientRect();
+      const anchor =
+        focused.querySelector<HTMLElement>('.message-content, .weq-collapsible-wrap') ?? target;
+      const rect = anchor.getBoundingClientRect();
       target.dispatchEvent(
         new MouseEvent('contextmenu', {
           bubbles: true,
