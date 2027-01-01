@@ -2469,6 +2469,15 @@ function ChatPaneContent({
   );
   foldGroupsRef.current = foldProjection.groups;
   messageToFoldGroupRef.current = foldProjection.messageToGroupId;
+  const collapsedMessageToRowId = useMemo(() => {
+    if (!projectionActive || !foldProjection.groups.size) return undefined;
+    const map = new Map<string, string>();
+    for (const group of foldProjection.groups.values()) {
+      if (group.expanded) continue;
+      for (const memberId of group.memberIds) map.set(memberId, group.id);
+    }
+    return map.size ? map : undefined;
+  }, [projectionActive, foldProjection.groups]);
   // 取消屏蔽、换群或切源时，清除屏蔽消息的临时展开状态，保留普通灰条的选择。
   useEffect(() => {
     if (!expandedFoldState.groups.size) return;
@@ -2827,6 +2836,7 @@ function ChatPaneContent({
     onSeeReplies,
     pendingInteractions,
     onSeeInteractions,
+    collapsedMessageToRowId,
     parentJumpToSeq,
     tabActive,
     unreadDock,

@@ -685,7 +685,7 @@ export class ConversationInteractionBadges {
     else if (addBadge) this.requestScan();
   }
 
-  acknowledge(ids: string[], bannerOnly = false): void {
+  acknowledge(ids: string[], bannerOnly = false): string[] {
     const state = this.store.data;
     const { pending, seen, seenRecalls, candidates } = state;
     const read = new Set(ids);
@@ -710,7 +710,7 @@ export class ConversationInteractionBadges {
           confirmedRecalls.add(id);
           return [];
         });
-    if (!changed) return;
+    if (!changed) return [];
     this.store.replace({
       pending: next,
       seen: [...new Set([...seen, ...acknowledged])].slice(-2048),
@@ -722,6 +722,27 @@ export class ConversationInteractionBadges {
     this.publish();
     if (!bannerOnly && remaining.some((event) => event.action !== 'recall' && event.seen))
       void this.project(this.generation).catch(() => {});
+    return [...acknowledged];
+  }
+
+  /** 手动将指定会话标为已读时，同步确认这些会话下所有未读互动红点与待收起横幅。 */
+  acknowledgeConversations(targets: readonly { chatType: number; uid: string }[]): string[] {
+    const scoped = new Set<string>();
+    for (const target of targets) {
+      if ((target.chatType === 1 || target.chatType === 2) && target.uid)
+        scoped.add(`${target.chatType}_${target.uid}`);
+    }
+    if (!scoped.size) return [];
+    const { pending, candidates } = this.store.data;
+    const ids: string[] = [];
+    for (const event of pending) {
+      if (scoped.has(convKey(event.kind, event.conv))) ids.push(conversationInteractionId(event));
+    }
+    for (const event of candidates) {
+      if ((event.action === 'recall' || !event.seen) && scoped.has(convKey(event.kind, event.conv)))
+        ids.push(conversationInteractionId(event));
+    }
+    return ids.length ? this.acknowledge(ids) : [];
   }
 
   dispose(): void {

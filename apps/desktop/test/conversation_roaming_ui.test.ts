@@ -261,6 +261,52 @@ describe('会话底部多选栏', () => {
     }
   });
 
+  it('无未读数字但存在互动红点时，右键菜单提供标为已读以清除互动提醒', () => {
+    const group = {
+      ...createTemplateDemoData().conversations.find((row) => row.type === 'group')!,
+      unreadCount: 0,
+    };
+    const mark = vi.fn();
+    const f = mount(
+      h(
+        ConversationDirectoryContext.Provider,
+        {
+          value: {
+            rows: [group],
+            interactionBadges: new Set([`group:${group.id}`]),
+            virtual: [],
+            onVirtual: vi.fn(),
+            onCreate: vi.fn(),
+            onReadState: mark,
+          },
+        },
+        h(ConversationList, {
+          conversations: [group],
+          activeConversationId: null,
+          preferences: {},
+          drafts: {},
+          onSelect: vi.fn(),
+        }),
+      ),
+    );
+    try {
+      const row = f.host.querySelector<HTMLButtonElement>(`[data-conversation-id="${group.id}"]`)!;
+      act(() =>
+        row.dispatchEvent(
+          new MouseEvent('contextmenu', { bubbles: true, clientX: 20, clientY: 20 }),
+        ),
+      );
+      const actions = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].filter(
+        (node) => node.textContent === '标为已读' || node.textContent === '标为未读',
+      );
+      expect(actions.map((node) => node.textContent)).toEqual(['标为已读']);
+      act(() => actions[0]!.click());
+      expect(mark).toHaveBeenCalledWith([group], false);
+    } finally {
+      f.close();
+    }
+  });
+
   it('修饰键鼠标多选不显示键盘焦点框，实际键盘操作恢复焦点提示', () => {
     const group = createTemplateDemoData().conversations.find((row) => row.type === 'group')!;
     const f = mount(

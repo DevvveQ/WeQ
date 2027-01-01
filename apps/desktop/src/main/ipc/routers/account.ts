@@ -3521,6 +3521,24 @@ export const accountRouter = router({
         input.directoryTargets.some(({ key }) => isQqDirectoryReadKey(key))
       )
         assertQqDatabaseWriteAllowed();
+      // 互动红点属于临时阅读提醒，手动标为已读确认后不随撤销重弹；仅按本次实际成功写入的会话清理。
+      const acknowledgeReadInteractions = (
+        appliedTargets: readonly { chatType: number; uid: string }[] | undefined,
+        failedCount: number,
+      ) => {
+        if (input.unread || !input.targets.length || qqDatabaseReadOnly()) return;
+        const confirmedTargets = appliedTargets ?? (failedCount === 0 ? input.targets : []);
+        if (!confirmedTargets.length) return;
+        const cleared =
+          services.interactionBadges?.acknowledgeConversations(confirmedTargets) ?? [];
+        if (!cleared.length) return;
+        const configId =
+          input.expectedAccountConfigId ?? services.accountConfig.getRecord()?.configId;
+        if (!configId) return;
+        const prefix = interactionBannerPrefix(input.expectedAccountUin, configId);
+        const host = tryGetHost();
+        for (const id of cleared) host?.dismissSystemNotification?.(prefix + id);
+      };
       if (input.directoryTargets.length) {
         const state = currentDraftState();
         let changes: DirectoryReadChange[] = [];
@@ -3540,6 +3558,7 @@ export const accountRouter = router({
                 return undefined;
               })
           : undefined;
+        if (qq) acknowledgeReadInteractions(qq.appliedTargets, qq.failed);
         const token = randomUUID();
         directoryReadUndo.set(services, { token, qqToken: qq?.undoToken, changes });
         return {
@@ -3549,6 +3568,7 @@ export const accountRouter = router({
         };
       }
       const result = await services.unreadInfo.setReadState(input.targets, input.unread);
+      acknowledgeReadInteractions(result.appliedTargets, result.failed);
       directoryReadUndo.delete(services);
       return {
         undoToken: result.undoToken,

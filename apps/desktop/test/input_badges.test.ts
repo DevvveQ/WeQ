@@ -13,6 +13,11 @@ import { INPUT_STATUS_MS, type QqLiveBusinessBatch } from '../src/shared/qq_live
 const live = vi.hoisted(() => ({
   emit: (_batch: QqLiveBusinessBatch) => {},
   query: {},
+  remote: false,
+}));
+vi.mock('../src/renderer/src/lib/remoteClient', () => ({
+  isRemoteClient: () => live.remote,
+  useRemoteClient: () => live.remote,
 }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
@@ -308,6 +313,54 @@ it('正在查看的私聊行能显示输入红点，免打扰变灰，未读数�
   } finally {
     act(() => root.unmount());
     host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('Remote 在 visibilityState 可见但 hasFocus 为 false 时仍可清除当前会话曾输入红点', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  live.remote = true;
+  const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    value: 'visible',
+  });
+  const root = createRoot(document.createElement('div'));
+  const onSeen = vi.fn();
+  const contacts = new Map<string, { senderUid: string; sendTime: string; msgSeq: string }>();
+  const restored: InputStatusBadgeStateWire[] = [
+    { uid: 'u_peer', unseenAt: Math.max(1_000, Date.now() - 30_000) },
+  ];
+  let badges: ReturnType<typeof useInputBadges>;
+  function View({ peer }: { peer: string }) {
+    badges = useInputBadges('remote-scope', contacts, peer, restored, onSeen, true);
+    return null;
+  }
+  try {
+    await act(async () => root.render(createElement(View, { peer: '' })));
+    expect(badges!.focused).toBe(true);
+    expect(badges!.conversations.get('u_peer')).toBe('对方曾输入，尚未收到消息');
+
+    await act(async () => root.render(createElement(View, { peer: 'u_peer' })));
+    expect(badges!.conversations.get('u_peer')).toBeUndefined();
+    expect(onSeen).toHaveBeenCalledWith('u_peer', restored[0]!.unseenAt);
+
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'hidden',
+    });
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(badges!.focused).toBe(false);
+  } finally {
+    live.remote = false;
+    act(() => root.unmount());
+    focus.mockRestore();
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'visible',
+    });
     vi.unstubAllGlobals();
   }
 });

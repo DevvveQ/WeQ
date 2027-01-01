@@ -742,3 +742,89 @@ it('全量冷却期内收到含互动的新增消息时 250ms 内定向扫描，
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('acknowledgeConversations 清除目标会话下所有互动红点与待收起横幅，不影响其他会话', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'weq-interaction-ack-conv-'));
+  const sentAt = Math.floor(Date.now() / 1000);
+  const session = {
+    context: { uin: '10001' },
+    selfUid: 'u_self',
+    recentContacts: {
+      recentInteractionWindow: async () => ({ latest: new Map(), tips: [] }),
+      recentInteractionAnchors: async () =>
+        new Map([
+          ['10002', { read: { sentAt: sentAt - 10, msgId: '100' } }],
+          ['10003', { read: { sentAt: sentAt - 10, msgId: '100' } }],
+        ]),
+    },
+  } as unknown as AccountSession;
+  const badges = new ConversationInteractionBadges(
+    session,
+    join(dir, 'badges.json'),
+    () => true,
+    () => ({
+      getUnreadInfos: async (targets) =>
+        targets.map((target) => ({
+          ...target,
+          peer: `${target.chatType}_${target.uid}`,
+          latestSeq: '10',
+          readSeq: '10',
+        })),
+      onCountsChanged: () => () => {},
+    }),
+  );
+  try {
+    badges.subscribe(() => {});
+    badges.observeReaction({
+      groupCode: '10002',
+      id: 501,
+      eventTime: sentAt,
+      targetSeq: '9',
+      operatorUid: 'u_peer',
+      targetIsSelf: true,
+      added: true,
+    });
+    badges.observeReaction({
+      groupCode: '10003',
+      id: 502,
+      eventTime: sentAt,
+      targetSeq: '9',
+      operatorUid: 'u_peer',
+      targetIsSelf: true,
+      added: true,
+    });
+    badges.observeRecall(
+      {
+        kind: 'group',
+        conv: '10002',
+        msgId: '601',
+        revokeUid: 'u_peer',
+        origSeq: '11',
+        senderUid: 'u_peer',
+      },
+      true,
+      true,
+    );
+    await vi.waitFor(() =>
+      expect(badges.badgeEvents.map((e) => e.msgId).sort()).toEqual(['501', '502', '601']),
+    );
+
+    const cleared = badges.acknowledgeConversations([{ chatType: 2, uid: '10002' }]);
+    expect(cleared.sort()).toEqual(
+      [
+        conversationInteractionId({
+          kind: 'group',
+          conv: '10002',
+          msgId: '501',
+          action: 'reaction',
+        }),
+        conversationInteractionId({ kind: 'group', conv: '10002', msgId: '601', action: 'recall' }),
+      ].sort(),
+    );
+    expect(badges.badgeEvents.map((e) => e.msgId)).toEqual(['502']);
+    expect(badges.acknowledgeConversations([{ chatType: 2, uid: '10002' }])).toEqual([]);
+  } finally {
+    badges.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

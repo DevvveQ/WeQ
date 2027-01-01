@@ -1,8 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { InputStatusBadgeStateWire } from '../../../shared/input_status';
 import { INPUT_STATUS_MS } from '../../../shared/qq_live_business';
+import { isRemoteClient } from '../lib/remoteClient';
 import type { RecentContactWire } from '../views/workspace/types';
 import { useStableCallback } from './useStableCallback';
+
+function isInputViewportFocused(): boolean {
+  return (
+    typeof document !== 'undefined' &&
+    document.visibilityState !== 'hidden' &&
+    (isRemoteClient() || document.hasFocus())
+  );
+}
 
 type Contacts = ReadonlyMap<string, Pick<RecentContactWire, 'senderUid' | 'sendTime' | 'msgSeq'>>;
 interface PendingEntry {
@@ -50,18 +59,20 @@ export function useInputBadges(
   keepHistory = true,
 ) {
   const [pending, setPending] = useState<{ scope: string; entries: Pending }>();
-  const [focused, setFocused] = useState(
-    () => typeof document !== 'undefined' && document.hasFocus(),
-  );
+  const [focused, setFocused] = useState(isInputViewportFocused);
   const reportSeen = useStableCallback(onSeen);
   const hydratedScopeRef = useRef('');
   useEffect(() => {
-    const update = () => setFocused(document.hasFocus());
+    const update = () => setFocused(isInputViewportFocused());
     window.addEventListener('focus', update);
     window.addEventListener('blur', update);
+    window.addEventListener('weq-remote-shell-ready', update);
+    document.addEventListener('visibilitychange', update);
     return () => {
       window.removeEventListener('focus', update);
       window.removeEventListener('blur', update);
+      window.removeEventListener('weq-remote-shell-ready', update);
+      document.removeEventListener('visibilitychange', update);
     };
   }, []);
   const viewed = focused ? peer : '';
