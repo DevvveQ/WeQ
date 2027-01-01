@@ -4,6 +4,11 @@ import { Storage } from 'happy-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FeatureExperiencesHost } from '../src/renderer/src/views/FeatureExperiencesHost';
 import { MainNavigationLayoutCard } from '../src/renderer/src/components/settings/MainNavigationLayoutCard';
+import { MessageProvenance } from '../src/renderer/src/components/MessageProvenance';
+import {
+  ShowMessageTimeContext,
+  ShowMessageTimeSecondsContext,
+} from '../src/renderer/src/components/MessageProvenance.shared';
 import {
   acceptPreferences,
   preferenceValue,
@@ -83,53 +88,115 @@ describe('FeatureExperiencesHost 公共独立页宿主', () => {
   });
 });
 
-describe('主导航与菜单自定义卡片', () => {
-  it('锁定消息/设置/菜单不可移除，并支持一键固定、取消固定与上下排序即时落盘', async () => {
+describe('主导航与菜单四档自定义卡片', () => {
+  it('锁定菜单按钮在最底，设置不可隐藏，工具仅可菜单/隐藏，支持四档切换、排序、任务三态与全局搜索开关', async () => {
     const host = document.createElement('div');
     document.body.append(host);
     const root = createRoot(host);
     try {
       act(() => root.render(createElement(MainNavigationLayoutCard)));
-      expect(host.querySelector('[data-nav-id="messages"].is-locked')).not.toBeNull();
-      expect(host.querySelector('[data-nav-id="settings-menu-locked"].is-locked')).not.toBeNull();
-      expect(host.querySelector('[aria-label="将消息移至菜单"]')).toBeNull();
+      // 菜单按钮唯一锁定在最底
+      expect(host.querySelector('[data-nav-id="tools"].is-locked')).not.toBeNull();
+      // 设置可在 top/bottom/menu 切换，但无「隐藏」按钮
+      expect(host.querySelector('[aria-label="将设置设为菜单"]')).not.toBeNull();
+      expect(host.querySelector('[aria-label="将设置设为隐藏"]')).toBeNull();
+      // 无独立页工具仅提供「菜单 / 隐藏」，无「置顶 / 置底」按钮
+      expect(host.querySelector('[aria-label="将导出设为置顶"]')).toBeNull();
+      expect(host.querySelector('[aria-label="将导出设为置底"]')).toBeNull();
+      expect(host.querySelector('[aria-label="将导出设为隐藏"]')).not.toBeNull();
+      // 消息已解锁，支持隐藏
+      expect(host.querySelector('[aria-label="将消息设为隐藏"]')).not.toBeNull();
 
-      // 将社交星轨从菜单工具区一键固定到左栏
-      const pinStarOrbit = host.querySelector<HTMLButtonElement>(
-        '[aria-label="将社交星轨固定到左栏"]',
-      )!;
+      // 将设置移到菜单
       await act(async () => {
-        pinStarOrbit.click();
+        host.querySelector<HTMLButtonElement>('[aria-label="将设置设为菜单"]')!.click();
         await vi.waitFor(() =>
-          expect(preferenceValue('mainNavigationLayout').rail).toContain('star-orbit'),
+          expect(preferenceValue('mainNavigationLayout').menu).toContain('settings'),
         );
       });
-      expect(preferenceValue('mainNavigationLayout').workspace).not.toContain('star-orbit');
-      expect(fixture.patches.length).toBeGreaterThanOrEqual(1);
 
-      // 上移社交星轨
-      const moveUpStarOrbit = host.querySelector<HTMLButtonElement>('[aria-label="上移社交星轨"]')!;
-      const beforeIdx = preferenceValue('mainNavigationLayout').rail.indexOf('star-orbit');
+      // 将社交星轨设为置顶并上移
       await act(async () => {
-        moveUpStarOrbit.click();
+        host.querySelector<HTMLButtonElement>('[aria-label="将社交星轨设为置顶"]')!.click();
         await vi.waitFor(() =>
-          expect(preferenceValue('mainNavigationLayout').rail.indexOf('star-orbit')).toBe(
+          expect(preferenceValue('mainNavigationLayout').top).toContain('star-orbit'),
+        );
+      });
+      const beforeIdx = preferenceValue('mainNavigationLayout').top.indexOf('star-orbit');
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>('[aria-label="上移社交星轨"]')!.click();
+        await vi.waitFor(() =>
+          expect(preferenceValue('mainNavigationLayout').top.indexOf('star-orbit')).toBe(
             beforeIdx - 1,
           ),
         );
       });
 
-      // 从左栏取消固定回菜单
-      const unpinContacts = host.querySelector<HTMLButtonElement>(
-        '[aria-label="将联系人移至菜单"]',
-      )!;
+      // 切换任务入口形态为菜单内展开卡片
+      const expandedTaskOption = [
+        ...host.querySelectorAll<HTMLButtonElement>('[role="radio"]'),
+      ].find((el) => el.textContent === '菜单内展开卡片')!;
       await act(async () => {
-        unpinContacts.click();
+        expandedTaskOption.click();
         await vi.waitFor(() =>
-          expect(preferenceValue('mainNavigationLayout').workspace).toContain('contacts'),
+          expect(preferenceValue('mainNavigationLayout').tasksPlacement).toBe('menu-expanded'),
         );
       });
-      expect(preferenceValue('mainNavigationLayout').rail).not.toContain('contacts');
+
+      // 关闭显示全局搜索开关
+      const searchToggle = host.querySelector<HTMLButtonElement>(
+        '[role="switch"][aria-label="显示全局搜索"]',
+      )!;
+      expect(searchToggle.getAttribute('aria-checked')).toBe('true');
+      await act(async () => {
+        searchToggle.click();
+        await vi.waitFor(() => expect(preferenceValue('showGlobalSearch')).toBe(false));
+      });
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+});
+
+describe('消息时间精度（ShowMessageTimeSecondsContext）', () => {
+  it('默认显示北京时间 HH:mm，开启显示秒后显示 HH:mm:ss', () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    // 2026-01-01T00:05:09Z = 北京时间 08:05:09
+    const message = { id: 'm1', createdAt: '2026-01-01T00:05:09.000Z' };
+    try {
+      act(() =>
+        root.render(
+          createElement(
+            ShowMessageTimeContext.Provider,
+            { value: 'always' },
+            createElement(
+              ShowMessageTimeSecondsContext.Provider,
+              { value: false },
+              createElement(MessageProvenance, { message, placement: 'side' }),
+            ),
+          ),
+        ),
+      );
+      expect(host.textContent).toContain('08:05');
+      expect(host.textContent).not.toContain('08:05:09');
+
+      act(() =>
+        root.render(
+          createElement(
+            ShowMessageTimeContext.Provider,
+            { value: 'always' },
+            createElement(
+              ShowMessageTimeSecondsContext.Provider,
+              { value: true },
+              createElement(MessageProvenance, { message, placement: 'side' }),
+            ),
+          ),
+        ),
+      );
+      expect(host.textContent).toContain('08:05:09');
     } finally {
       act(() => root.unmount());
       host.remove();

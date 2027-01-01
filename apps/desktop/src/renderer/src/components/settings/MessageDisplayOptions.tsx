@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { Info, LayoutList, MessageSquareDashed, UsersRound } from 'lucide-react';
 import {
   MESSAGE_META_DISPLAY_MODES,
@@ -46,7 +47,7 @@ const messageMetaModeOptions = [
 
 const messageMetaRows: readonly [MessageMetaDisplayKey, string, string, string][] = [
   ['showMessageDate', 'message-date', '日期', '按北京时间显示 yyyy-mm-dd。'],
-  ['showMessageTime', 'message-time', '时间', '按北京时间精确到秒。'],
+  ['showMessageTime', 'message-time', '时间', '按北京时间显示消息发送时间。'],
   ['showMessageSeq', 'message-seq', '消息序号（seq）', '在气泡外侧显示会话内序号，点击可复制。'],
   ['showMessageRoaming', 'message-roaming', '漫游标记', '标注来自漫游缓存且未写入本机原库的消息。'],
   [
@@ -216,6 +217,10 @@ export function MessageDisplayOptions() {
   const settings = trpc.bootstrap.getSettings.useQuery(undefined, { enabled: active });
   const showTypingBadge = usePreferenceValue('showTypingBadge');
   const collapseGrayTips = usePreferenceValue('collapseConsecutiveGrayTips');
+  const showMessageTimeMode = normalizeMessageMetaDisplayMode(
+    preferenceValue('showMessageTime', settings.data?.showMessageTime),
+    preferenceDefaults.showMessageTime,
+  );
   useClientPreferences((state) => state.tick);
   const renderGroup = (group: (typeof groups)[number]) => (
     <Row
@@ -259,20 +264,35 @@ export function MessageDisplayOptions() {
     <>
       <Card title="消息信息" icon={<Info size={15} />}>
         {messageMetaRows.map(([key, settingId, label, desc]) => (
-          <Row
-            key={key}
-            settingId={settingId}
-            label={label}
-            desc={desc}
-            control={
-              <MessageMetaDisplayControl
-                name={key}
-                label={label}
-                initial={settings.data?.[key]}
-                disabled={!settings.data}
+          <Fragment key={key}>
+            <Row
+              settingId={settingId}
+              label={label}
+              desc={desc}
+              control={
+                <MessageMetaDisplayControl
+                  name={key}
+                  label={label}
+                  initial={settings.data?.[key]}
+                  disabled={!settings.data}
+                />
+              }
+            />
+            {key === 'showMessageTime' ? (
+              <Row
+                settingId="message-time-seconds"
+                indent
+                desc="开启后消息时间显示为 HH:mm:ss，关闭时显示为 HH:mm。"
+                control={
+                  <SharedDisplayToggle
+                    name="showMessageTimeSeconds"
+                    label="显示秒"
+                    disabled={showMessageTimeMode === 'off'}
+                  />
+                }
               />
-            }
-          />
+            ) : null}
+          </Fragment>
         ))}
       </Card>
       <Card title="发送者与装扮" icon={<UsersRound size={15} />}>

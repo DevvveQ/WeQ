@@ -125,6 +125,8 @@ export const SETTINGS_PAGE_ALIASES: Partial<Record<SettingsPageId, readonly stri
     '左栏自定义',
     '菜单工具区',
     '导航排序',
+    '全局搜索',
+    '任务栏',
   ],
   contacts: ['联系人'],
   startup: ['启动与主页', '启动', '开机启动', '系统登录项', '窗口行为'],

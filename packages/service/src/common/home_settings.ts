@@ -1,3 +1,9 @@
+import {
+  firstVisiblePageView,
+  isMainNavigationVisible,
+  type MainNavigationLayout,
+} from './main_navigation';
+
 export interface HomeSettings {
   showHome: boolean;
   preferQqShow: boolean;
@@ -20,12 +26,31 @@ export const DEFAULT_HOME_SETTINGS: HomeSettings = {
 
 export type StartupPage = 'home' | 'messages' | 'last';
 
-/** 主页隐藏时，启动页若配置为主页则自动回退到消息，不覆盖用户保存的原始偏好。 */
+/** 主页或消息隐藏时，启动页自动回退到首个可见入口，不覆盖用户保存的原始偏好。 */
 export function resolveEffectiveStartupPage(
   page: StartupPage,
   home?: Pick<HomeSettings, 'showHome'> | null,
+  layout?: MainNavigationLayout | null,
 ): StartupPage {
-  return page === 'home' && home?.showHome === false ? 'messages' : page;
+  const homeHidden = layout ? !isMainNavigationVisible(layout, 'home') : home?.showHome === false;
+  const messagesHidden = layout ? !isMainNavigationVisible(layout, 'messages') : false;
+  if (page === 'home' && homeHidden) return messagesHidden ? 'last' : 'messages';
+  if (page === 'messages' && messagesHidden) return homeHidden ? 'last' : 'home';
+  return page;
+}
+
+/** 运行时计算实际落地的首个视图（兼容主页或消息被隐藏的情况）。 */
+export function resolveEffectiveLandingView(
+  page: StartupPage,
+  home?: Pick<HomeSettings, 'showHome'> | null,
+  layout?: MainNavigationLayout | null,
+): string {
+  if (layout) {
+    if (page === 'home' && isMainNavigationVisible(layout, 'home')) return 'home';
+    if (page === 'messages' && isMainNavigationVisible(layout, 'messages')) return 'messages';
+    if (page !== 'last') return firstVisiblePageView(layout);
+  }
+  return resolveEffectiveStartupPage(page, home, layout);
 }
 
 /** 屏蔽词仅作字面匹配，去空白并按不区分大小写去重。 */

@@ -23,13 +23,15 @@ import type {
 import type { TaskPanelTab } from '@weq/service/feature-catalog';
 import { ShieldAlert, X, Maximize2, Minimize2, Pin, SlidersHorizontal } from 'lucide-react';
 import {
-  isCustomizableMainNavigationId,
+  canPlaceInZone,
+  isMainNavigationItemId,
+  normalizeMainNavigationLayout,
   toggleMainNavigationZone,
 } from '@weq/service/main-navigation';
+import { useOpenAnnouncement } from '../lib/announcementPresentation';
 import type { ExportAuthorizationIndicatorState } from '../views/export/authorization';
 import { Modal } from './Dialog';
 import { SegmentedControl } from './SegmentedControl';
-import { AnnouncementEntry } from './AnnouncementCenter';
 import { WorkspaceStatusDot } from './WorkspaceStatusDot';
 import { RetainedTabs } from './RetainedTabs';
 import { ExportTool, AnalysisTool, RoamingBackfillPanel } from './lazyWorkspaces';
@@ -39,6 +41,7 @@ import { summarizeWorkspaceTasks } from '../lib/workspaceIndicators';
 import { useTaskNotifications } from '../hooks/useTaskNotifications';
 import {
   useWorkspaceAnnouncementBadge,
+  useWorkspaceSettingsBadge,
   useWorkspaceTaskBadge,
 } from '../hooks/useWorkspaceEntryBadges';
 import { trpc } from '../trpc/client';
@@ -110,6 +113,7 @@ export function WorkspaceTools({
   onNavigateView,
   onOpenDressUp,
   onOpenCollection,
+  onOpenSettings,
   onOpenMainNavSettings,
   assistantSearchTarget,
   searchRequest,
@@ -133,6 +137,7 @@ export function WorkspaceTools({
   onNavigateView?: (view: MainView) => void;
   onOpenDressUp?: () => void;
   onOpenCollection?: () => void;
+  onOpenSettings?: () => void;
   onOpenMainNavSettings?: () => void;
   assistantSearchTarget?: GeneratedSearchHit | null;
   searchRequest?: ToolSearchRequest | null;
@@ -151,6 +156,9 @@ export function WorkspaceTools({
 }) {
   const mobile = useMobileWebLayout();
   const announcementBadge = useWorkspaceAnnouncementBadge();
+  const settingsBadge = useWorkspaceSettingsBadge();
+  const taskBadge = useWorkspaceTaskBadge();
+  const openAnnouncements = useOpenAnnouncement();
   const [open, setOpen] = useState(false);
   const anchor = useWorkspaceMenu((state) => state.anchor);
   const closeMenu = useWorkspaceMenu((state) => state.close);
@@ -671,37 +679,69 @@ export function WorkspaceTools({
     };
   }
   const compactFallbackPreview = lockedCompactPreviewRef.current?.preview ?? latestCompactPreview;
-  const mainNavigationLayout = usePreferenceValue('mainNavigationLayout');
-  const items = navigationEntries('workspace', true, true, mainNavigationLayout)
-    .filter(({ target }) => {
-      if (target.kind === 'composition') return Boolean(onOpenComposition);
-      if (target.kind === 'dressup') return Boolean(onOpenDressUp);
-      if (target.kind === 'view')
-        return target.view === 'collections' ? Boolean(onOpenCollection) : Boolean(onNavigateView);
-      return true;
-    })
-    .map(({ id, label, icon: Icon, target, workspace: preloadId }) => ({
-      id,
-      label,
-      preloadId,
-      active:
-        (target.kind === 'view' && activeView === target.view) ||
-        (target.kind === 'dressup' && activeView === 'dressup'),
-      pinnable: isCustomizableMainNavigationId(id),
-      icon: <Icon size={20} aria-hidden />,
-      action: () => {
-        if (target.kind === 'composition' && onOpenComposition) leave(onOpenComposition);
-        else if (target.kind === 'dressup' && onOpenDressUp) leave(onOpenDressUp);
-        else if (target.kind === 'view') {
-          if (target.view === 'collections' && onOpenCollection) leave(onOpenCollection);
-          else if (onNavigateView) leave(() => onNavigateView(target.view));
-        } else if (
-          target.kind === 'tool' &&
-          (target.tool === 'export' || target.tool === 'analysis' || target.tool === 'backfill')
-        )
-          select(target.tool);
-      },
-    }));
+  const rawMainNavigationLayout = usePreferenceValue('mainNavigationLayout');
+  const mainNavigationLayout = normalizeMainNavigationLayout(rawMainNavigationLayout);
+  const showCompactTasksBody =
+    expanded || mobile || mainNavigationLayout.tasksPlacement === 'menu-expanded';
+  const menuEntries = navigationEntries('workspace', true, true, mainNavigationLayout);
+  const items = [
+    ...(mainNavigationLayout.tasksPlacement === 'menu-entry'
+      ? [
+          {
+            id: 'tasks',
+            label: APP_NAVIGATION.tasks.label,
+            preloadId: undefined as string | undefined,
+            active: false,
+            pinnable: false,
+            hasBadge: Boolean(taskBadge),
+            icon: <APP_NAVIGATION.tasks.icon size={20} aria-hidden />,
+            action: () => setExpanded(true),
+          },
+        ]
+      : []),
+    ...menuEntries
+      .filter(({ target }) => {
+        if (target.kind === 'composition') return Boolean(onOpenComposition);
+        if (target.kind === 'dressup') return Boolean(onOpenDressUp);
+        if (target.kind === 'setting') return Boolean(onOpenSettings);
+        if (target.kind === 'tool' && target.tool === 'assistant') return Boolean(onOpenAssistant);
+        if (target.kind === 'view')
+          return target.view === 'collections'
+            ? Boolean(onOpenCollection)
+            : Boolean(onNavigateView);
+        return true;
+      })
+      .map(({ id, label, icon: Icon, target, workspace: preloadId }) => ({
+        id,
+        label,
+        preloadId,
+        active:
+          (target.kind === 'view' && activeView === target.view) ||
+          (target.kind === 'dressup' && activeView === 'dressup') ||
+          (target.kind === 'setting' && activeView === 'settings'),
+        pinnable: isMainNavigationItemId(id) && canPlaceInZone(id, 'top'),
+        hasBadge:
+          (id === 'announcements' && Boolean(announcementBadge?.count)) ||
+          (id === 'settings' && Boolean(settingsBadge)),
+        icon: <Icon size={20} aria-hidden />,
+        action: () => {
+          if (target.kind === 'composition' && onOpenComposition) leave(onOpenComposition);
+          else if (target.kind === 'dressup' && onOpenDressUp) leave(onOpenDressUp);
+          else if (target.kind === 'setting' && onOpenSettings) leave(onOpenSettings);
+          else if (target.kind === 'announcements') leave(openAnnouncements);
+          else if (target.kind === 'tool' && target.tool === 'assistant' && onOpenAssistant)
+            leave(() => onOpenAssistant());
+          else if (target.kind === 'view') {
+            if (target.view === 'collections' && onOpenCollection) leave(onOpenCollection);
+            else if (onNavigateView) leave(() => onNavigateView(target.view));
+          } else if (
+            target.kind === 'tool' &&
+            (target.tool === 'export' || target.tool === 'analysis' || target.tool === 'backfill')
+          )
+            select(target.tool);
+        },
+      })),
+  ];
   return (
     <>
       <Modal
@@ -756,82 +796,81 @@ export function WorkspaceTools({
             </div>
           </header>
         ) : null}
-        <div ref={menuBodyRef} className="weq-workspace-menu-body">
-          <RetainedTabs snapshotKey="workspace-tools" activeKey="tasks">
-            {!hidden && (anchor || expanded) ? (
-              <TaskResultNavigationContext.Provider
-                value={{
-                  dismiss: () => {
-                    close();
-                    closeWorkspace();
-                  },
-                  openCalendar: onOpenCalendarTask,
-                  openAnalysisReport: onOpenAnalysisReport,
-                }}
-              >
-                <CalendarTaskNavigationContext.Provider
-                  value={
-                    onOpenCalendarTask
-                      ? async (taskId) => {
-                          if (await onOpenCalendarTask(taskId)) {
-                            close();
-                            closeWorkspace();
-                          }
-                        }
-                      : null
-                  }
+        {showCompactTasksBody ? (
+          <div ref={menuBodyRef} className="weq-workspace-menu-body">
+            <RetainedTabs snapshotKey="workspace-tools" activeKey="tasks">
+              {!hidden && (anchor || expanded) ? (
+                <TaskResultNavigationContext.Provider
+                  value={{
+                    dismiss: () => {
+                      close();
+                      closeWorkspace();
+                    },
+                    openCalendar: onOpenCalendarTask,
+                    openAnalysisReport: onOpenAnalysisReport,
+                  }}
                 >
-                  <ExportTool
-                    key={accountScope}
-                    surface="tasks"
-                    taskLayout={expanded ? (mobile ? 'page' : 'split') : 'compact'}
-                    onTaskDetailOpenChange={setTaskDetailOpen}
-                    compactFallbackPreview={compactFallbackPreview}
-                    onCompactLoadingChange={
-                      compactMenuOpen ? handleCompactLoadingChange : undefined
+                  <CalendarTaskNavigationContext.Provider
+                    value={
+                      onOpenCalendarTask
+                        ? async (taskId) => {
+                            if (await onOpenCalendarTask(taskId)) {
+                              close();
+                              closeWorkspace();
+                            }
+                          }
+                        : null
                     }
-                    onTaskExpand={() => setExpanded(true)}
-                    onOpenArchivedTasks={() => {
-                      useWorkspaceMenu.setState({ taskFocusId: null });
-                      setTaskTabRequest({ scope: accountScope, tab: 'archived' });
-                      setExpanded(true);
-                    }}
-                    taskTabRequest={
-                      taskTabRequest && taskTabRequest.scope === accountScope
-                        ? taskTabRequest.tab
-                        : undefined
-                    }
-                    onTaskTabRequestApplied={() =>
-                      setTaskTabRequest((current) => (current === taskTabRequest ? null : current))
-                    }
-                    taskToolbarAction={
-                      !expanded && !mobile ? (
-                        <TaskToolbarAction onExpand={() => setExpanded(true)} />
-                      ) : null
-                    }
-                    onNewSchedule={() => openExport(null, { mode: 'scheduled' })}
-                    onOpenClone={(id) => leave(() => onOpenClone?.(id))}
-                  />
-                </CalendarTaskNavigationContext.Provider>
-              </TaskResultNavigationContext.Provider>
-            ) : null}
-          </RetainedTabs>
-        </div>
+                  >
+                    <ExportTool
+                      key={accountScope}
+                      surface="tasks"
+                      taskLayout={expanded ? (mobile ? 'page' : 'split') : 'compact'}
+                      onTaskDetailOpenChange={setTaskDetailOpen}
+                      compactFallbackPreview={compactFallbackPreview}
+                      onCompactLoadingChange={
+                        compactMenuOpen ? handleCompactLoadingChange : undefined
+                      }
+                      onTaskExpand={() => setExpanded(true)}
+                      onOpenArchivedTasks={() => {
+                        useWorkspaceMenu.setState({ taskFocusId: null });
+                        setTaskTabRequest({ scope: accountScope, tab: 'archived' });
+                        setExpanded(true);
+                      }}
+                      taskTabRequest={
+                        taskTabRequest && taskTabRequest.scope === accountScope
+                          ? taskTabRequest.tab
+                          : undefined
+                      }
+                      onTaskTabRequestApplied={() =>
+                        setTaskTabRequest((current) =>
+                          current === taskTabRequest ? null : current,
+                        )
+                      }
+                      taskToolbarAction={
+                        !expanded && !mobile ? (
+                          <TaskToolbarAction onExpand={() => setExpanded(true)} />
+                        ) : null
+                      }
+                      onNewSchedule={() => openExport(null, { mode: 'scheduled' })}
+                      onOpenClone={(id) => leave(() => onOpenClone?.(id))}
+                    />
+                  </CalendarTaskNavigationContext.Provider>
+                </TaskResultNavigationContext.Provider>
+              ) : null}
+            </RetainedTabs>
+          </div>
+        ) : null}
         {!expanded ? (
           <>
-            <AnnouncementEntry
-              placement="workspace"
-              beforeOpen={closeWorkspace}
-              unreadCount={announcementBadge?.count ?? 0}
-            />
             <div className="weq-workspace-actions-wrap">
               <div className="weq-workspace-actions-head">
-                <span>工具区</span>
+                <span>菜单</span>
                 {onOpenMainNavSettings ? (
                   <button
                     type="button"
                     className="weq-workspace-customize-btn"
-                    title="自定义左栏与菜单工具区"
+                    title="自定义主导航与菜单布局"
                     onClick={() => leave(onOpenMainNavSettings)}
                   >
                     <SlidersHorizontal size={12} aria-hidden />
@@ -855,6 +894,9 @@ export function WorkspaceTools({
                       >
                         {item.icon}
                         <span>{item.label}</span>
+                        {item.hasBadge ? (
+                          <span className="weq-workspace-action-dot" aria-hidden />
+                        ) : null}
                       </button>
                       {item.pinnable ? (
                         <button
@@ -864,7 +906,7 @@ export function WorkspaceTools({
                           aria-label={`将${item.label}固定到左栏`}
                           onClick={(event) => {
                             event.stopPropagation();
-                            if (isCustomizableMainNavigationId(item.id)) {
+                            if (isMainNavigationItemId(item.id)) {
                               void changePreference(
                                 'mainNavigationLayout',
                                 toggleMainNavigationZone(mainNavigationLayout, item.id),
@@ -879,7 +921,7 @@ export function WorkspaceTools({
                   ))}
                 </nav>
               ) : (
-                <div className="weq-workspace-actions-empty">全部工具已固定到左栏</div>
+                <div className="weq-workspace-actions-empty">暂无菜单收纳入口</div>
               )}
             </div>
             {footerControls}

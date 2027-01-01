@@ -25,6 +25,9 @@ export const ShowMessageDateContext = createContext<MessageMetaDisplayMode>(
 export const ShowMessageTimeContext = createContext<MessageMetaDisplayMode>(
   preferenceDefaults.showMessageTime,
 );
+export const ShowMessageTimeSecondsContext = createContext<boolean>(
+  preferenceDefaults.showMessageTimeSeconds,
+);
 export const ShowMessageRoamingContext = createContext<MessageMetaDisplayMode>(
   preferenceDefaults.showMessageRoaming,
 );

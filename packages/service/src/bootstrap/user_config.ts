@@ -1510,7 +1510,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   showMessageDate: 'off',
   showMessageTime: 'always',
   showMessageRoaming: 'hover',
-  showMessageDevice: 'always',
+  showMessageDevice: 'hover',
   showMessageUnreadBadge: true,
   showContactUnreadCount: true,
   readFromFirstUnread: false,

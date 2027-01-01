@@ -8,6 +8,12 @@ import {
   normalizeHomeSettings,
   type HomeSettings,
 } from '@weq/service/home-settings';
+import {
+  isMainNavigationVisible,
+  moveMainNavigationItem,
+  normalizeMainNavigationLayout,
+} from '@weq/service/main-navigation';
+import { changePreference, usePreferenceValue } from '../../lib/clientPreferences';
 import { trpc } from '../../trpc/client';
 import { useTabActive } from '../RetainedTabs.shared';
 import { useDialog } from '../Dialog.shared';
@@ -47,8 +53,14 @@ export function HomeSettingsSection() {
       : undefined,
   );
   const valid = blockedWords.length <= 1000 && blockedWords.every((word) => word.length <= 200);
+  const rawLayout = usePreferenceValue('mainNavigationLayout');
+  const navLayout = normalizeMainNavigationLayout(rawLayout, {
+    legacyShowHome: home?.showHome,
+  });
   const disabled = !home;
-  const showHome = (home ?? DEFAULT_HOME_SETTINGS).showHome;
+  const showHome = home
+    ? home.showHome && isMainNavigationVisible(navLayout, 'home')
+    : DEFAULT_HOME_SETTINGS.showHome;
   const contentDisabled = disabled || !showHome;
   const showHitokoto = showHome && (home?.showHitokoto ?? false);
   const [wordsOpen, setWordsOpen] = useState(false);
@@ -84,6 +96,14 @@ export function HomeSettingsSection() {
       utils.bootstrap.getSettings.setData(undefined, (current) =>
         current ? { ...current, home: result } : current,
       );
+      if (patch.showHome !== undefined) {
+        const nextZone = patch.showHome ? 'top' : 'hidden';
+        const nextIndex = patch.showHome ? 0 : undefined;
+        void changePreference(
+          'mainNavigationLayout',
+          moveMainNavigationItem(navLayout, 'home', nextZone, nextIndex),
+        );
+      }
     } catch (error) {
       showError('保存主页设置失败', error instanceof Error ? error.message : String(error));
     }

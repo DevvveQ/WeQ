@@ -2,6 +2,7 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_HOME_SETTINGS } from '@weq/service/home-settings';
+import { acceptPreferences, retryPreferences } from '../src/renderer/src/lib/clientPreferences';
 import { ChatHome } from '../src/renderer/src/views/ChatHome';
 import { HomeSettingsSection } from '../src/renderer/src/components/settings/HomeSettingsSection';
 import { SETTINGS_GROUPS } from '../src/renderer/src/components/settings/navigation';
@@ -66,6 +67,17 @@ vi.mock('../src/renderer/src/components/DataSaverMenu', () => ({
   DataSaverMenu: () => null,
 }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
+  client: {
+    clientState: {
+      patch: {
+        mutate: async (patch: Record<string, unknown>) => ({
+          revision: 1,
+          values: patch,
+          records: {},
+        }),
+      },
+    },
+  },
   trpc: {
     useUtils: () => ({
       bootstrap: {
@@ -94,8 +106,13 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
   },
 }));
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  await act(async () => {
+    retryPreferences();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    acceptPreferences({ epoch: `home-${Date.now()}`, revision: 0, values: {}, records: {} }, false);
+  });
   fixture.home = { ...DEFAULT_HOME_SETTINGS, blockedWords: [] };
   fixture.qqShow = { ...fixture.qqShow, hasShow: false, url: '', displayStatus: 0 };
   fixture.hitokoto = {

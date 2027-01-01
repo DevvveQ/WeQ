@@ -2,13 +2,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { findFeature } from '@weq/service/feature-catalog';
 import {
   DEFAULT_MAIN_NAVIGATION_LAYOUT,
+  MAIN_NAVIGATION_PRESET_LAYOUTS,
   moveMainNavigationItem,
-  toggleMainNavigationZone,
 } from '@weq/service/main-navigation';
 import {
   APP_NAVIGATION,
   activateNavigation,
   navigationEntries,
+  railBottomEntries,
+  railTopEntries,
   type AppNavigationActions,
 } from '../src/renderer/src/lib/appNavigation';
 import {
@@ -17,29 +19,39 @@ import {
 } from '../src/renderer/src/components/search/appSearchCatalog';
 
 describe('共用功能导航', () => {
-  it('默认左栏保持精干，低频项与 3 个新独立页默认收进菜单工具区与搜索，并支持自定义固定回左栏', () => {
-    const defaultRailIds = navigationEntries('rail').map((entry) => entry.id);
-    expect(defaultRailIds).toEqual([
+  it('默认采用实用平衡四档布局，支持自定义四档移动、置顶/置底分离与彻底隐藏', () => {
+    expect(railTopEntries().map((entry) => entry.id)).toEqual([
+      'home',
       'messages',
       'contacts',
       'qzone',
-      'channel',
-      'mail',
+      'collections',
+    ]);
+    expect(railBottomEntries().map((entry) => entry.id)).toEqual(['settings']);
+    expect(navigationEntries('rail').map((entry) => entry.id)).toEqual([
+      'home',
+      'messages',
+      'contacts',
+      'qzone',
       'collections',
       'settings',
       'tools',
     ]);
-    const defaultWorkspaceIds = navigationEntries('workspace').map((entry) => entry.id);
-    expect(defaultWorkspaceIds).toEqual([
-      'analysis',
-      'export',
-      'composition',
+    expect(navigationEntries('workspace').map((entry) => entry.id)).toEqual([
+      'channel',
+      'mail',
       'dressup',
       'group-intersection',
       'annual',
       'star-orbit',
       'meme-museum',
       'on-this-day',
+      'analysis',
+      'export',
+      'composition',
+      'backfill',
+      'announcements',
+      'assistant',
     ]);
     for (const surface of ['workspace', 'mobile-more', 'search'] as const) {
       expect(navigationEntries(surface).some((entry) => entry.target.kind === 'dressup')).toBe(
@@ -65,21 +77,36 @@ describe('共用功能导航', () => {
       expect(searchAppEntries(query).length, query).toBeGreaterThan(0);
     }
 
-    // 自定义固定回左栏与取消固定回菜单，同时锁定消息/设置/菜单
-    const pinned = toggleMainNavigationZone(DEFAULT_MAIN_NAVIGATION_LAYOUT, 'star-orbit');
-    const customRail = navigationEntries('rail', true, true, pinned).map((e) => e.id);
-    const customWorkspace = navigationEntries('workspace', true, true, pinned).map((e) => e.id);
-    expect(customRail[0]).toBe('messages');
-    expect(customRail.slice(-2)).toEqual(['settings', 'tools']);
-    expect(customRail).toContain('star-orbit');
-    expect(customWorkspace).not.toContain('star-orbit');
+    // 还原 QQ 布局：收藏与设置在菜单内，邮箱置底，主页隐藏
+    const qqLayout = MAIN_NAVIGATION_PRESET_LAYOUTS.qq;
+    expect(railTopEntries(qqLayout).map((e) => e.id)).toEqual([
+      'messages',
+      'contacts',
+      'qzone',
+      'channel',
+    ]);
+    expect(railBottomEntries(qqLayout).map((e) => e.id)).toEqual(['mail']);
+    expect(navigationEntries('workspace', true, true, qqLayout).map((e) => e.id)).toContain(
+      'settings',
+    );
+    expect(navigationEntries('workspace', true, true, qqLayout).map((e) => e.id)).toContain(
+      'collections',
+    );
 
-    const reordered = moveMainNavigationItem(pinned, 'star-orbit', 'rail', 0);
-    expect(
-      navigationEntries('rail', true, true, reordered)
-        .slice(0, 2)
-        .map((e) => e.id),
-    ).toEqual(['messages', 'star-orbit']);
+    // 隐藏消息和把星轨置顶
+    const custom = moveMainNavigationItem(
+      moveMainNavigationItem(DEFAULT_MAIN_NAVIGATION_LAYOUT, 'messages', 'hidden'),
+      'star-orbit',
+      'top',
+      0,
+    );
+    expect(railTopEntries(custom)[0]?.id).toBe('star-orbit');
+    expect(navigationEntries('rail', true, true, custom).map((e) => e.id)).not.toContain(
+      'messages',
+    );
+    expect(navigationEntries('workspace', true, true, custom).map((e) => e.id)).not.toContain(
+      'messages',
+    );
   });
   it('各导航位置使用同一份名称、图标、目标和预加载配置', () => {
     for (const surface of ['rail', 'mobile-tabs', 'mobile-more', 'workspace'] as const) {
@@ -107,7 +134,7 @@ describe('共用功能导航', () => {
       expect(moreIds).not.toContain(id);
       expect(searchIds).toContain(id);
     }
-    expect(navigationEntries('rail').map(({ id }) => id)).toContain('channel');
+    expect(navigationEntries('workspace').map(({ id }) => id)).toContain('channel');
   });
 
   it('搜索与导航展示同名功能并指向相同目标', () => {

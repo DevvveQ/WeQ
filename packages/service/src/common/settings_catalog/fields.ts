@@ -258,6 +258,8 @@ export const CLIENT_SETTING_FIELDS = (
       'main-navigation-layout',
       '主导航与菜单布局',
     ],
+    ['main-navigation-layout', 'showGlobalSearch', 'show-global-search', '显示全局搜索'],
+    ['message-content', 'showMessageTimeSeconds', 'message-time-seconds', '消息时间显示秒'],
     ['navigation-badges', ...CONTACT_NAVIGATION_BADGE_SETTING],
     ['contact-badges', ...CONTACT_REQUEST_BADGE_SETTING],
     ...SETTINGS_BADGE_SETTINGS.map(

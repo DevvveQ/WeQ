@@ -28,6 +28,7 @@ import {
   ShowMessageRoamingContext,
   ShowMessageSeqContext,
   ShowMessageTimeContext,
+  ShowMessageTimeSecondsContext,
   chooseSideMetaLayout,
   messageSequence,
   messageLocatorText,
@@ -532,6 +533,7 @@ function useMessageProvenanceNode({
   const seqMode = useContext(ShowMessageSeqContext);
   const dateMode = useContext(ShowMessageDateContext);
   const timeMode = useContext(ShowMessageTimeContext);
+  const showTimeSeconds = useContext(ShowMessageTimeSecondsContext);
   const roamingMode = useContext(ShowMessageRoamingContext);
   const deviceMode = useContext(ShowMessageDeviceContext);
   const deviceDirectory = useContext(MessageDeviceDirectoryContext);
@@ -575,7 +577,10 @@ function useMessageProvenanceNode({
 
   const date = timeDate(message.createdAt);
   const day = date && effectiveDateMode !== 'off' ? beijingDay(date) : null;
-  const clock = date && effectiveTimeMode !== 'off' ? clockFormatter.format(date) : null;
+  const clock =
+    date && effectiveTimeMode !== 'off'
+      ? clockFormatter.format(date, showTimeSeconds ? 'second' : 'minute')
+      : null;
   const seqValue = effectiveSeqMode !== 'off' ? messageSequence(message.msgSeq) : null;
 
   const sameTimeGroup = day && clock && effectiveDateMode === effectiveTimeMode;

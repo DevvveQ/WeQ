@@ -12,6 +12,7 @@ import {
 } from '../../components/WorkspacePages.shared';
 import { cn } from './classNames';
 import type { NavigationTool } from '../../lib/appNavigation';
+import { usePreferenceValue } from '../../lib/clientPreferences';
 import { AppRail } from './rail';
 import { SidebarHeader, SidebarResizeHandle } from './sidebar';
 import { TitleBar } from './TitleBar';
@@ -140,6 +141,7 @@ export function ChatShell({
 }) {
   const pageOpen = useWorkspacePageOpen();
   const mobilePage = useWorkspaceMobilePage();
+  const showGlobalSearch = usePreferenceValue('showGlobalSearch');
   const root = useRef<HTMLDivElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
   const sidebarBodyRef = useRef<HTMLDivElement>(null);
@@ -313,16 +315,18 @@ export function ChatShell({
         onGoHome={onGoHome}
         statusIndicators={!singleColumn ? statusIndicators : undefined}
         search={
-          <TitleBarSearch
-            regexSearch={regexSearch}
-            onRegexSearch={onRegexSearch}
-            persistent
-            query={query}
-            onQueryChange={onQueryChange}
-            onSearchFocus={onSearchFocus}
-            onSearchDismiss={onSearchDismiss}
-            results={searchPanel}
-          />
+          showGlobalSearch ? (
+            <TitleBarSearch
+              regexSearch={regexSearch}
+              onRegexSearch={onRegexSearch}
+              persistent
+              query={query}
+              onQueryChange={onQueryChange}
+              onSearchFocus={onSearchFocus}
+              onSearchDismiss={onSearchDismiss}
+              results={searchPanel}
+            />
+          ) : null
         }
         trailing={!singleColumn && <RemoteShellMenuButton />}
       />
@@ -365,6 +369,7 @@ export function ChatShell({
         <AppRail
           user={user}
           view={view}
+          showHome={showHome}
           onViewChange={onViewChange}
           onOpenSettings={onOpenSettings}
           onOpenMainNavSettings={onOpenMainNavSettings}

@@ -95,7 +95,7 @@ function SettingsPresetCard({ active }: { active: boolean }) {
       <h3>设置预设</h3>
       <div className="weq-overview-preset-options">
         {presets.map((id) => {
-          const { label, description } = SETTINGS_PRESETS[id];
+          const { label, description, accent } = SETTINGS_PRESETS[id];
           const selected = id === match.data;
           const PresetIcon = SETTINGS_PRESET_ICONS[id];
           return (
@@ -104,15 +104,20 @@ function SettingsPresetCard({ active }: { active: boolean }) {
               type="button"
               className="weq-overview-tile weq-overview-preset"
               aria-pressed={selected}
-              aria-disabled={selected || match.isLoading || !confirmation}
+              aria-disabled={match.isLoading || !confirmation}
               onClick={() => {
-                if (!selected && !match.isLoading) confirmation?.open({ preset: id });
+                if (!match.isLoading) confirmation?.open({ preset: id });
               }}
             >
               <span className="weq-overview-preset-name">
                 <span className="weq-overview-preset-title">
                   <PresetIcon size={15} strokeWidth={1.8} aria-hidden />
                   <span>{label}</span>
+                  <span
+                    className="weq-overview-preset-swatch"
+                    style={{ backgroundColor: accent }}
+                    aria-hidden
+                  />
                 </span>
                 {selected ? (
                   <span className="weq-overview-preset-check" aria-hidden>

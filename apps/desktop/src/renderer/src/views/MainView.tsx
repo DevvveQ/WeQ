@@ -444,6 +444,12 @@ import {
   AnnualReportView,
 } from '../components/lazyWorkspaces';
 import {
+  firstVisiblePageView,
+  isMainNavigationVisible,
+  isPageNavigationId,
+  normalizeMainNavigationLayout,
+} from '@weq/service/main-navigation';
+import {
   FeatureExperiencesHost,
   MAIN_VIEW_NAVIGATE_EVENT,
   isFeatureExperienceView,
@@ -3543,14 +3549,39 @@ function MainWorkspace(): ReactElement {
       }
     };
   });
-  const showHome = displaySettings.data?.home?.showHome ?? true;
-  const defaultMainView = !showHome || (IS_WEB && isMobileShell()) ? 'messages' : 'home';
-  const effectiveStartupView = !showHome && startupView === 'home' ? 'messages' : startupView;
+  const rawMainNavigationLayout = usePreferenceValue('mainNavigationLayout');
+  const mainNavigationLayout = useMemo(
+    () =>
+      normalizeMainNavigationLayout(rawMainNavigationLayout, {
+        legacyShowHome: displaySettings.data?.home?.showHome,
+      }),
+    [rawMainNavigationLayout, displaySettings.data?.home?.showHome],
+  );
+  const showHome = isMainNavigationVisible(mainNavigationLayout, 'home');
+  const fallbackVisibleView = firstVisiblePageView(mainNavigationLayout);
+  const defaultMainView: TemplateMainView =
+    IS_WEB && isMobileShell()
+      ? isMainNavigationVisible(mainNavigationLayout, 'messages')
+        ? 'messages'
+        : fallbackVisibleView
+      : showHome
+        ? 'home'
+        : fallbackVisibleView;
+  const effectiveStartupView =
+    startupView === 'home' && !showHome
+      ? isMainNavigationVisible(mainNavigationLayout, 'messages')
+        ? 'messages'
+        : undefined
+      : startupView === 'messages' && !isMainNavigationVisible(mainNavigationLayout, 'messages')
+        ? showHome
+          ? 'home'
+          : undefined
+        : startupView;
   const shell = useChatShellController({
     conversations: contactDirectoryConversations,
     contacts: profileContacts,
     initialActiveConversationId: null,
-    // 手机或隐藏主页时直接落在消息列表；桌面保留主页，会话均由用户显式点选。
+    // 手机或隐藏主页时落在首个可见页面；桌面保留主页，会话均由用户显式点选。
     initialView: defaultMainView,
     startupView: effectiveStartupView,
     sidebarWidthStorageKey: 'weq.desktop.sidebarWidth.v2',
@@ -3562,8 +3593,13 @@ function MainWorkspace(): ReactElement {
   const openShellPage = useStableCallback((page: 'settings' | 'dressup') => shell.openPage(page));
   const backShellPage = useStableCallback(() => shell.backPage(defaultMainView));
   useEffect(() => {
-    if (!showHome && shell.view === 'home') shell.switchView('messages');
-  }, [showHome, shell]);
+    if (
+      isPageNavigationId(shell.view) &&
+      !isMainNavigationVisible(mainNavigationLayout, shell.view)
+    ) {
+      shell.switchView(fallbackVisibleView);
+    }
+  }, [mainNavigationLayout, fallbackVisibleView, shell]);
   useEffect(() => {
     if (!settingsOpen) setSettingsSearchTarget(null);
   }, [settingsOpen]);
@@ -15573,6 +15609,15 @@ function MainWorkspace(): ReactElement {
                 }
                 onOpenCollection={() =>
                   settingsNavigation.navigate(() => shell.switchView('collections', 'open'))
+                }
+                onOpenSettings={() =>
+                  settingsNavigation.navigate(() => {
+                    if (shell.view === 'messages') flushAllDirtyDrafts();
+                    setMaintenanceTool(null);
+                    setSettingsSection(undefined);
+                    setSettingsSearchTarget(null);
+                    shell.openPage('settings');
+                  })
                 }
                 onOpenMainNavSettings={openMainNavSettings}
                 onOpenCalendarTask={openCalendarTask}

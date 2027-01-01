@@ -479,6 +479,16 @@ html[data-component-style='yunli'] {
   height: 16px;
 }
 
+.weq-workspace-action-dot {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--weq-accent-effective);
+}
+
 .weq-workspace-pin-btn {
   position: absolute;
   top: 2px;

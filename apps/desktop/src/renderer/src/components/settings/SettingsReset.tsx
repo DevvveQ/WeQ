@@ -18,7 +18,12 @@ import {
   type SettingsResetResult,
   type SettingsResetCardId,
 } from '../../../../shared/settings_reset';
-import { SETTINGS_PRESETS } from '../../../../shared/settings_presets';
+import {
+  SETTINGS_PRESETS,
+  SETTINGS_PRESET_OPTIONAL_GROUP_LABELS,
+  type SettingsPresetOptionalGroup,
+  type SettingsPresetTier,
+} from '../../../../shared/settings_presets';
 import {
   SettingsResetContext,
   type ResetSave,
@@ -69,7 +74,13 @@ function groupResetItems(items: SettingsResetItem[]): ResetItemGroup[] {
   }
   return [...groups.values()];
 }
-type Preview = Awaited<ReturnType<typeof client.settingsReset.preview.query>>;
+type PreviewItem = SettingsResetItem & {
+  tier?: SettingsPresetTier;
+  optionalGroup?: SettingsPresetOptionalGroup;
+};
+type Preview = Omit<Awaited<ReturnType<typeof client.settingsReset.preview.query>>, 'items'> & {
+  items: PreviewItem[];
+};
 
 async function readPreview(target: SettingsConfirmationTarget): Promise<Preview> {
   if ('preset' in target) {
@@ -117,6 +128,7 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [directories, setDirectories] = useState<string[]>([]);
+  const [selectedOptional, setSelectedOptional] = useState<string[]>([]);
   const [results, setResults] = useState<SettingsResetResult[]>([]);
   const [removeRecall, setRemoveRecall] = useState(false);
   const recallOffers = dialog?.recallTriggers ?? [];
@@ -154,6 +166,7 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
     setError('');
     setNotice('');
     setDirectories([]);
+    setSelectedOptional([]);
     setResults([]);
     setRemoveRecall(false);
     try {
@@ -161,6 +174,9 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
       const preview = await readPreview(target);
       if (!alive.current) return;
       setDialog({ target, ...preview });
+      setSelectedOptional(
+        preview.items.filter((item) => item.tier === 'optional').map((item) => item.id),
+      );
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -180,6 +196,9 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
         before.filter((id) => preview.items.some((item) => item.id === id)),
       );
     }
+    setSelectedOptional(
+      preview.items.filter((item) => item.tier === 'optional').map((item) => item.id),
+    );
   };
   const apply = async () => {
     if (!dialog || busy) return;
@@ -197,6 +216,7 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
         await client.settingsReset.applyPreset.mutate({
           preset: active.target.preset,
           revision: active.revision,
+          selectedOptionalKeys: selectedOptional,
         });
         if (!alive.current) return;
         await Promise.allSettled([
@@ -319,6 +339,7 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
       setBusy(false);
     }
   };
+  const isPreset = Boolean(dialog && 'preset' in dialog.target);
   const changed =
     dialog?.items.filter(
       (item) =>
@@ -326,7 +347,8 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
           failed.includes(item.id) ||
           (retriesLogPolicy && isLogPolicyResetItem(item.id))) &&
         differs(item) &&
-        (!item.directory || directories.includes(item.id)),
+        (!item.directory || directories.includes(item.id)) &&
+        (!isPreset || item.tier !== 'optional' || selectedOptional.includes(item.id)),
     ) ?? [];
   const target = dialog?.target;
   const preset = target && 'preset' in target ? SETTINGS_PRESETS[target.preset] : undefined;
@@ -338,8 +360,37 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
       : '本页';
   const PresetIcon =
     target && 'preset' in target ? SETTINGS_PRESET_ICONS[target.preset] : undefined;
-  const presetGroups =
-    preset && dialog ? groupResetItems(dialog.items.filter((item) => !item.directory)) : null;
+  const presetCoreItems =
+    preset && dialog
+      ? dialog.items.filter((item) => !item.directory && item.tier !== 'optional')
+      : [];
+  const presetOptionalItems =
+    preset && dialog
+      ? dialog.items.filter((item) => !item.directory && item.tier === 'optional')
+      : [];
+  const presetCoreGroups = preset ? groupResetItems(presetCoreItems) : null;
+  const presetOptionalGroups = preset
+    ? (() => {
+        const grouped = new Map<
+          SettingsPresetOptionalGroup,
+          { group: SettingsPresetOptionalGroup; label: string; items: PreviewItem[] }
+        >();
+        for (const item of presetOptionalItems) {
+          const group = item.optionalGroup ?? 'interaction';
+          let bucket = grouped.get(group);
+          if (!bucket) {
+            bucket = {
+              group,
+              label: SETTINGS_PRESET_OPTIONAL_GROUP_LABELS[group],
+              items: [],
+            };
+            grouped.set(group, bucket);
+          }
+          bucket.items.push(item);
+        }
+        return [...grouped.values()];
+      })()
+    : null;
   const renderResetItem = (item: SettingsResetItem) => {
     const lines = describeSettingsReset(item, preset ? '应用后' : undefined);
     const beforeAfter =
@@ -443,32 +494,133 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
               ) : null}
               {notice ? <p role="status">{notice}</p> : null}
               <div
-                className={`weq-settings-reset-items${presetGroups ? ' weq-settings-reset-items-grouped' : ''}`}
+                className={`weq-settings-reset-items${preset ? ' weq-settings-reset-items-grouped' : ''}`}
               >
-                {presetGroups
-                  ? presetGroups.map((group) => (
-                      <section key={group.key} className="weq-settings-reset-group">
-                        <div className="weq-settings-reset-group-head">
-                          <span className="weq-settings-reset-group-icon" aria-hidden>
-                            {group.page ? (
-                              <SettingsPageIcon page={group.page} />
-                            ) : (
-                              <SlidersHorizontal size={15} aria-hidden />
-                            )}
-                          </span>
-                          <span className="weq-settings-reset-group-title">{group.label}</span>
-                          <span className="weq-settings-reset-group-count">
-                            {group.items.length}
-                          </span>
+                {preset ? (
+                  <>
+                    {presetCoreGroups && presetCoreGroups.length > 0 ? (
+                      <div className="weq-preset-tier">
+                        <div className="weq-preset-tier-head">
+                          <strong>核心配置改动</strong>
+                          <span>决定预设核心风格（共 {presetCoreItems.length} 项）</span>
                         </div>
-                        <div className="weq-settings-reset-group-body">
-                          {group.items.map((item) => renderResetItem(item))}
+                        {presetCoreGroups.map((group) => (
+                          <section key={group.key} className="weq-settings-reset-group">
+                            <div className="weq-settings-reset-group-head">
+                              <span className="weq-settings-reset-group-icon" aria-hidden>
+                                {group.page ? (
+                                  <SettingsPageIcon page={group.page} />
+                                ) : (
+                                  <SlidersHorizontal size={15} aria-hidden />
+                                )}
+                              </span>
+                              <span className="weq-settings-reset-group-title">{group.label}</span>
+                              <span className="weq-settings-reset-group-count">
+                                {group.items.length}
+                              </span>
+                            </div>
+                            <div className="weq-settings-reset-group-body">
+                              {group.items.map((item) => renderResetItem(item))}
+                            </div>
+                          </section>
+                        ))}
+                      </div>
+                    ) : null}
+                    {presetOptionalGroups && presetOptionalGroups.length > 0 ? (
+                      <div className="weq-preset-tier">
+                        <div className="weq-preset-tier-head">
+                          <strong>可选一键覆盖项</strong>
+                          <span>不影响预设高亮，按需勾选</span>
+                          <div className="weq-preset-tier-actions">
+                            <button
+                              type="button"
+                              className="weq-preset-tier-link"
+                              disabled={busy}
+                              onClick={() =>
+                                setSelectedOptional(
+                                  selectedOptional.length === presetOptionalItems.length
+                                    ? []
+                                    : presetOptionalItems.map((item) => item.id),
+                                )
+                              }
+                            >
+                              {selectedOptional.length === presetOptionalItems.length
+                                ? '全不选'
+                                : '全选'}
+                            </button>
+                          </div>
                         </div>
-                      </section>
-                    ))
-                  : dialog.items
-                      .filter((item) => !item.directory)
-                      .map((item) => renderResetItem(item))}
+                        {presetOptionalGroups.map((bucket) => {
+                          const bucketIds = bucket.items.map((item) => item.id);
+                          const allChecked = bucketIds.every((id) => selectedOptional.includes(id));
+                          const someChecked =
+                            !allChecked && bucketIds.some((id) => selectedOptional.includes(id));
+                          return (
+                            <section key={bucket.group} className="weq-settings-reset-group">
+                              <div className="weq-settings-reset-group-head">
+                                <label className="weq-preset-group-check">
+                                  <input
+                                    type="checkbox"
+                                    checked={allChecked}
+                                    ref={(el) => {
+                                      if (el) el.indeterminate = someChecked;
+                                    }}
+                                    disabled={busy}
+                                    onChange={() => {
+                                      setSelectedOptional((before) =>
+                                        allChecked
+                                          ? before.filter((id) => !bucketIds.includes(id))
+                                          : [...new Set([...before, ...bucketIds])],
+                                      );
+                                    }}
+                                  />
+                                  <span className="weq-settings-reset-group-title">
+                                    {bucket.label}
+                                  </span>
+                                </label>
+                                <span className="weq-settings-reset-group-count">
+                                  {bucketIds.filter((id) => selectedOptional.includes(id)).length}/
+                                  {bucket.items.length}
+                                </span>
+                              </div>
+                              <div className="weq-settings-reset-group-body">
+                                {bucket.items.map((item) => {
+                                  const checked = selectedOptional.includes(item.id);
+                                  return (
+                                    <label
+                                      key={item.id}
+                                      className={`weq-preset-optional-row${checked ? '' : ' is-unchecked'}`}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        disabled={busy}
+                                        onChange={() =>
+                                          setSelectedOptional((before) =>
+                                            checked
+                                              ? before.filter((id) => id !== item.id)
+                                              : [...before, item.id],
+                                          )
+                                        }
+                                      />
+                                      <div className="weq-preset-optional-content">
+                                        {renderResetItem(item)}
+                                      </div>
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </section>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                  </>
+                ) : (
+                  dialog.items
+                    .filter((item) => !item.directory)
+                    .map((item) => renderResetItem(item))
+                )}
                 {dialog.items
                   .filter((item) => item.directory && differs(item))
                   .map((item) => (

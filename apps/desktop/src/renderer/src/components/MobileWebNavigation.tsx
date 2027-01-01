@@ -44,6 +44,7 @@ import {
   navigationEntries,
   type AppNavigationTarget,
 } from '../lib/appNavigation';
+import { usePreferenceValue } from '../lib/clientPreferences';
 import '../styles/mobile-web.css';
 import '../styles/titlebar-search.css';
 
@@ -104,6 +105,8 @@ export function MobileWebNavigation({
   const entryBadges = useWorkspaceEntryBadges();
   const mobile = useMobileWebLayout();
   const dataSaver = useDataSaver((state) => state.enabled);
+  const mainNavigationLayout = usePreferenceValue('mainNavigationLayout');
+  const showGlobalSearch = usePreferenceValue('showGlobalSearch');
   const viewChange = useRef(onViewChange);
   viewChange.current = onViewChange;
   useEffect(() => {
@@ -173,10 +176,12 @@ export function MobileWebNavigation({
       navigationBadge('unread', mailBadgeCount, `${mailBadgeCount} 封未读邮件`) ??
       navigationBadge('notice', Number(mailBadgePending), '有新邮件'),
   };
-  const moreEntries = navigationEntries('mobile-more', true, showHome).map((entry) => ({
-    ...entry,
-    badge: moreBadges[entry.id],
-  }));
+  const moreEntries = navigationEntries('mobile-more', true, showHome, mainNavigationLayout).map(
+    (entry) => ({
+      ...entry,
+      badge: moreBadges[entry.id],
+    }),
+  );
   const { badge: moreBadge, description: moreBadgeDescription } = summarizeNavigationBadges(
     moreEntries.map(({ badge }) => badge),
   );
@@ -264,15 +269,17 @@ export function MobileWebNavigation({
           {statusIndicators}
           <RestrictedModeIndicator />
         </div>
-        <TitleBarSearch
-          regexSearch={regexSearch}
-          onRegexSearch={onRegexSearch}
-          query={query}
-          onQueryChange={onQueryChange}
-          onSearchFocus={onSearchFocus}
-          onSearchDismiss={onSearchDismiss}
-          results={searchPanel}
-        />
+        {showGlobalSearch ? (
+          <TitleBarSearch
+            regexSearch={regexSearch}
+            onRegexSearch={onRegexSearch}
+            query={query}
+            onQueryChange={onQueryChange}
+            onSearchFocus={onSearchFocus}
+            onSearchDismiss={onSearchDismiss}
+            results={searchPanel}
+          />
+        ) : null}
         <RemoteShellMenuButton />
       </header>
       {moreHost ? createPortal(moreContent, moreHost) : mobile || moreOpen ? moreContent : null}

@@ -509,14 +509,23 @@ export function describeSettingsReset(
     return lines.length ? lines : [{ label: '已是默认', text: '主页设置均为默认值' }];
   }
   if (item.id === 'main-navigation-layout:mainNavigationLayout') {
-    const current = item.current as { rail?: string[]; workspace?: string[] } | undefined;
-    const defaults = item.defaultValue as { rail?: string[]; workspace?: string[] } | undefined;
-    const formatLayout = (value?: { rail?: string[]; workspace?: string[] }) =>
-      `左栏 ${value?.rail?.length ?? 0} 项 · 菜单工具区 ${value?.workspace?.length ?? 0} 项`;
+    const taskLabels: Record<string, string> = {
+      'menu-expanded': '菜单展开卡片',
+      'menu-entry': '菜单工具入口',
+      hidden: '隐藏',
+    };
+    const formatLayout = (value?: {
+      top?: string[];
+      bottom?: string[];
+      menu?: string[];
+      hidden?: string[];
+      tasksPlacement?: string;
+    }) =>
+      `置顶 ${value?.top?.length ?? 0}、置底 ${value?.bottom?.length ?? 0}、菜单 ${value?.menu?.length ?? 0}、隐藏 ${value?.hidden?.length ?? 0}（任务：${taskLabels[value?.tasksPlacement ?? 'menu-entry'] ?? '菜单工具入口'}）`;
     return [
       {
         label: item.label,
-        text: `${formatLayout(current)} → ${formatLayout(defaults)}`,
+        text: `${formatLayout(item.current as Record<string, never>)} → ${formatLayout(item.defaultValue as Record<string, never>)}`,
       },
     ];
   }
