@@ -1139,16 +1139,16 @@
   width: 100%;
   display: flex;
   justify-content: center;
-  padding-top: 6px;
-  padding-bottom: 12px;
+  padding-top: 2px;
+  padding-bottom: 4px;
 }
 
 .weq-otd-capsule {
   display: flex;
   align-items: center;
-  gap: 11px;
-  width: min(440px, 100%);
-  padding: 9px 13px 9px 10px;
+  gap: 10px;
+  width: min(420px, 100%);
+  padding: 7px 12px 7px 9px;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 22%, var(--weq-border-subtle));
   background: color-mix(in srgb, var(--weq-skin-surface, var(--weq-bg-surface)) 82%, transparent);
