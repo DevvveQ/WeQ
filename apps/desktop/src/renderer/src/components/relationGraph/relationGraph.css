@@ -178,7 +178,6 @@
   white-space: nowrap;
   cursor: pointer;
   box-shadow: var(--weq-shadow-soft);
-  backdrop-filter: blur(8px);
   transition:
     border-color 140ms ease,
     color 140ms ease,

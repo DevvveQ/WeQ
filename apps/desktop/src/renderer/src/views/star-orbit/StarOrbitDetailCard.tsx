@@ -5,7 +5,6 @@ import {
   Flame,
   Hash,
   MessageSquare,
-  Sparkles,
   TrendingDown,
   TrendingUp,
   UserRound,
@@ -97,9 +96,7 @@ export function StarOrbitDetailCard({
             </div>
             <p className="weq-orbit-detail-sub">
               <span>{formatMonthZh(month)}</span>
-              <span>·</span>
               <span>累计 {formatCompactCount(node.lifetimeTotal)} 条</span>
-              <span>·</span>
               <span>活跃 {node.activeMonths} 个月</span>
             </p>
           </div>
@@ -108,7 +105,6 @@ export function StarOrbitDetailCard({
           type="button"
           className="weq-orbit-icon-btn"
           onClick={onClose}
-          title="关闭详情"
           aria-label="关闭详情"
         >
           <X size={15} />
@@ -163,7 +159,7 @@ export function StarOrbitDetailCard({
             </div>
           ) : (
             <div className="weq-orbit-dormant-tip">
-              本月暂无消息互动，该星体正处于远景休眠轨道。
+              本月无消息互动。
               {node.peakMonth !== month ? (
                 <button
                   type="button"
@@ -208,7 +204,7 @@ export function StarOrbitDetailCard({
             <Calendar size={13} />
             <span>历月轨道热度</span>
             <span className="weq-orbit-sec-meta">
-              首遇 {formatMonthShort(node.firstMonth)} · 峰值 {formatMonthShort(node.peakMonth)}
+              首遇 {formatMonthShort(node.firstMonth)} / 峰值 {formatMonthShort(node.peakMonth)}
             </span>
           </div>
           <div className="weq-orbit-sparkline" role="list" aria-label="历月活跃度">
@@ -255,11 +251,7 @@ export function StarOrbitDetailCard({
               {detail.keywords.map((kw) => {
                 const tier = kw.weight >= 0.72 ? 'hot' : kw.weight >= 0.42 ? 'mid' : 'soft';
                 return (
-                  <span
-                    key={kw.word}
-                    className={`weq-orbit-keyword-pill is-${tier}`}
-                    title={`出现 ${kw.count} 次`}
-                  >
+                  <span key={kw.word} className={`weq-orbit-keyword-pill is-${tier}`}>
                     {kw.weight >= 0.85 ? <Flame size={11} /> : null}
                     <span>{kw.word}</span>
                     <em>{kw.count}</em>
@@ -274,11 +266,11 @@ export function StarOrbitDetailCard({
           )}
         </section>
 
-        {/* 当月代表性消息（一键直跳原记录 / 上下文预览） */}
+        {/* 当月代表性消息（直跳原记录 / 上下文预览） */}
         <section className="weq-orbit-card-section">
           <div className="weq-orbit-sec-title">
-            <Sparkles size={13} />
-            <span>当月记忆切片</span>
+            <MessageSquare size={13} />
+            <span>当月消息摘录</span>
           </div>
           {detailQuery.isLoading ? (
             <div className="weq-orbit-skeleton-list">

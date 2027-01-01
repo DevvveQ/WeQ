@@ -4,20 +4,20 @@
 .weq-orbit-view {
   --orbit-glass-bg: color-mix(
     in srgb,
-    var(--weq-skin-surface, var(--weq-bg-surface)) 82%,
+    var(--weq-skin-surface, var(--weq-bg-surface)) 95%,
     transparent
   );
-  --orbit-glass-strong: color-mix(
-    in srgb,
-    var(--weq-skin-surface, var(--weq-bg-surface)) 92%,
-    transparent
-  );
+  --orbit-glass-strong: var(--weq-skin-surface, var(--weq-bg-surface));
   --orbit-glass-border: var(
     --weq-skin-border,
-    color-mix(in srgb, var(--weq-fg-primary) 12%, transparent)
+    var(--weq-border-subtle, color-mix(in srgb, var(--weq-fg-primary) 12%, transparent))
   );
-  --orbit-shadow: 0 14px 36px -18px color-mix(in srgb, var(--weq-fg-primary) 26%, transparent);
-  --orbit-friend-dot: color-mix(in srgb, #f59e0b 78%, var(--weq-accent-effective));
+  --orbit-shadow: 0 12px 28px -18px color-mix(in srgb, var(--weq-fg-primary) 22%, transparent);
+  --orbit-friend-dot: color-mix(
+    in srgb,
+    var(--weq-list-alert-ink) 72%,
+    var(--weq-accent-effective)
+  );
   --orbit-group-dot: var(--weq-accent-effective);
 
   position: relative;
@@ -29,6 +29,21 @@
   background: var(--chat-surface, var(--weq-bg-canvas));
   color: var(--weq-fg-primary);
   container-type: inline-size;
+}
+
+/* 仅在琉璃皮肤下为主浮层面板启用轻度模糊，其余按钮与小卡保持高不透明实体表面。 */
+html[data-component-style='liuli'] .weq-orbit-view {
+  --orbit-glass-bg: color-mix(
+    in srgb,
+    var(--weq-skin-surface, var(--weq-bg-surface)) 86%,
+    transparent
+  );
+}
+
+html[data-component-style='liuli']
+  .weq-orbit-view
+  :is(.weq-orbit-detail, .weq-orbit-timeline-panel) {
+  backdrop-filter: blur(10px);
 }
 
 .weq-orbit-stage {
@@ -131,7 +146,6 @@
   border-radius: 12px;
   background: var(--orbit-glass-bg);
   border: 1px solid var(--orbit-glass-border);
-  backdrop-filter: blur(14px);
   box-shadow: var(--orbit-shadow);
 }
 
@@ -167,7 +181,6 @@
   border-radius: 11px;
   background: var(--orbit-glass-bg);
   border: 1px solid var(--orbit-glass-border);
-  backdrop-filter: blur(14px);
   box-shadow: var(--orbit-shadow);
 }
 
@@ -215,7 +228,6 @@
   border-radius: 11px;
   background: var(--orbit-glass-bg);
   border: 1px solid var(--orbit-glass-border);
-  backdrop-filter: blur(14px);
   box-shadow: var(--orbit-shadow);
 }
 
@@ -265,7 +277,6 @@
   border-radius: 12px;
   background: var(--orbit-glass-strong);
   border: 1px solid var(--orbit-glass-border);
-  backdrop-filter: blur(18px);
   box-shadow: var(--orbit-shadow);
   z-index: 12;
   display: grid;
@@ -342,7 +353,6 @@
   border: 1px solid var(--orbit-glass-border);
   background: var(--orbit-glass-bg);
   color: var(--weq-fg-primary);
-  backdrop-filter: blur(14px);
   box-shadow: var(--orbit-shadow);
   cursor: pointer;
   transition:
@@ -387,7 +397,6 @@
   border-radius: 14px;
   background: var(--orbit-glass-strong);
   border: 1px solid var(--orbit-glass-border);
-  backdrop-filter: blur(18px);
   box-shadow: var(--orbit-shadow);
   z-index: 15;
   display: grid;
@@ -502,7 +511,6 @@
   border-radius: 13px;
   background: var(--orbit-glass-bg);
   border: 1px solid var(--orbit-glass-border);
-  backdrop-filter: blur(14px);
   box-shadow: var(--orbit-shadow);
   max-width: min(290px, calc(100% - 32px));
 }
@@ -531,7 +539,7 @@
 .weq-orbit-snapshot-stats {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   font-size: 12px;
   color: var(--weq-fg-secondary);
   font-variant-numeric: tabular-nums;
@@ -587,7 +595,6 @@
   border-radius: 11px;
   background: var(--orbit-glass-strong);
   border: 1px solid var(--orbit-glass-border);
-  backdrop-filter: blur(14px);
   box-shadow: var(--orbit-shadow);
   min-width: 168px;
   max-width: 224px;
@@ -660,7 +667,6 @@
   border-radius: 999px;
   background: var(--orbit-glass-strong);
   border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 40%, var(--orbit-glass-border));
-  backdrop-filter: blur(16px);
   box-shadow: var(--orbit-shadow);
   font-size: 12.5px;
   font-weight: 500;
@@ -671,7 +677,7 @@
   width: 8px;
   height: 8px;
   border-radius: 999px;
-  background: #ef4444;
+  background: var(--weq-danger, var(--weq-list-alert-ink));
   animation: weq-orbit-pulse 1s ease-in-out infinite;
 }
 
@@ -711,7 +717,6 @@
   border-radius: 16px;
   background: var(--orbit-glass-strong);
   border: 1px solid var(--orbit-glass-border);
-  backdrop-filter: blur(20px);
   box-shadow: var(--orbit-shadow);
   overflow: hidden;
   animation: weq-orbit-slide-in 180ms ease-out;
@@ -777,7 +782,7 @@
   margin: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 8px;
   font-size: 11.5px;
   color: var(--weq-fg-secondary);
   font-variant-numeric: tabular-nums;
@@ -857,11 +862,11 @@
 }
 
 .weq-orbit-trend.is-up {
-  color: color-mix(in srgb, #16a34a 85%, var(--weq-fg-primary));
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
 }
 
 .weq-orbit-trend.is-down {
-  color: color-mix(in srgb, #d97706 85%, var(--weq-fg-primary));
+  color: var(--weq-warn-fg, var(--weq-fg-secondary));
 }
 
 .weq-orbit-split-bar-wrap {
@@ -908,6 +913,11 @@
   cursor: pointer;
   padding: 0 2px;
   margin-inline-start: 4px;
+  text-decoration: none;
+}
+
+.weq-orbit-inline-link:hover,
+.weq-orbit-inline-link:focus-visible {
   text-decoration: underline;
 }
 
@@ -1151,7 +1161,6 @@
   border-radius: 16px;
   background: var(--orbit-glass-bg);
   border: 1px solid var(--orbit-glass-border);
-  backdrop-filter: blur(18px);
   box-shadow: var(--orbit-shadow);
   display: grid;
   gap: 7px;

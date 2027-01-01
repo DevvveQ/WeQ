@@ -282,7 +282,7 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
         octx.fillStyle = pal.labelText;
         octx.font = `600 ${Math.round(18 * dpr)}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
         octx.fillText(
-          `${stateRef.current.dataset.self.name || '我'} 的社交星轨 · ${formatMonthZh(month)}`,
+          `${stateRef.current.dataset.self.name || '我'} 的社交星轨（${formatMonthZh(month)}）`,
           pad,
           out.height - pad - 18 * dpr,
         );
@@ -290,7 +290,7 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
           octx.fillStyle = pal.labelSubText;
           octx.font = `500 ${Math.round(12 * dpr)}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
           octx.fillText(
-            `当月 ${formatCompactCount(summary.totalMessages)} 条消息 · ${summary.activeNodes} 颗活跃星体 · WeQ`,
+            `当月 ${formatCompactCount(summary.totalMessages)} 条消息，${summary.activeNodes} 颗活跃星体（WeQ）`,
             pad,
             out.height - pad,
           );
@@ -862,7 +862,7 @@ export const StarOrbitCanvas = forwardRef<StarOrbitCanvasHandle, StarOrbitCanvas
           ctx.textAlign = 'left';
           ctx.fillStyle = pal.labelText;
           ctx.font = `700 17px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
-          ctx.fillText(`${rec.title} · ${rec.monthLabel}`, pad + 14, height - 58);
+          ctx.fillText(`${rec.title}（${rec.monthLabel}）`, pad + 14, height - 58);
 
           ctx.fillStyle = pal.labelSubText;
           ctx.font = `500 12px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;

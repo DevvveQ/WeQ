@@ -12,7 +12,6 @@ import {
   Play,
   RefreshCw,
   Search,
-  Sparkles,
   Square,
   UserRound,
   Users,
@@ -327,7 +326,7 @@ export function StarOrbitView({
       return;
     }
     if (!webmSupported) {
-      showToast('当前环境不支持 WebM 录制，已为您保留高清 PNG 与离线 HTML 动画导出');
+      showToast('当前环境不支持 WebM 录制，可改用 PNG 快照或离线 HTML 导出');
       return;
     }
     const startIdx = Math.min(recordRangeStart, recordRangeEnd);
@@ -357,7 +356,7 @@ export function StarOrbitView({
             title,
             monthLabel: formatMonthZh(dataset.months[idx] ?? ''),
             statsLine: sum
-              ? `当月 ${formatCompactCount(sum.totalMessages)} 条消息 · ${sum.activeNodes} 颗活跃星体 · WeQ`
+              ? `当月 ${formatCompactCount(sum.totalMessages)} 条消息，${sum.activeNodes} 颗活跃星体（WeQ）`
               : 'WeQ 社交星轨延时摄影',
             progress,
           });
@@ -390,7 +389,7 @@ export function StarOrbitView({
         onOpenGapPreview({
           kind: node.kind,
           conv: node.targetId,
-          title: `${node.name} · ${formatMonthZh(month)}`,
+          title: `${node.name}（${formatMonthZh(month)}）`,
           msgId: sample.msgId,
           msgSeq: sample.msgSeq,
         });
@@ -407,7 +406,7 @@ export function StarOrbitView({
       <section className="weq-orbit-view">
         <div className="weq-orbit-state-box" role="status">
           <div className="weq-orbit-loader-ring" aria-hidden />
-          <h2>正在绘测你的社交星轨…</h2>
+          <h2>正在生成社交星轨…</h2>
           <p>按自然月聚合好友与群聊互动轨迹，首次计算完成后将自动写入本地缓存。</p>
         </div>
       </section>
@@ -441,8 +440,8 @@ export function StarOrbitView({
       <section className="weq-orbit-view">
         <div className="weq-orbit-state-box">
           <Orbit size={34} className="weq-orbit-state-icon" />
-          <h2>还没有足够的聊天星尘</h2>
-          <p>当前账号暂无按月可聚合的好友或群聊消息记录，聊上几句后再来点亮你的星盘吧。</p>
+          <h2>暂无可显示的月度记录</h2>
+          <p>当前账号还没有按月统计的好友或群聊消息。</p>
           <button type="button" className="weq-orbit-action-btn" onClick={handleRefresh}>
             <RefreshCw size={14} />
             重新扫描
@@ -479,7 +478,7 @@ export function StarOrbitView({
             <div>
               <h1>社交星轨</h1>
               <span className="weq-orbit-brand-sub">
-                {dataset.months.length} 个月 · {visibleCount} 颗星体
+                {dataset.months.length} 个月 / {visibleCount} 颗星体
               </span>
             </div>
           </div>
@@ -487,7 +486,7 @@ export function StarOrbitView({
           <div className="weq-orbit-segmented" role="tablist" aria-label="星体筛选">
             {(
               [
-                { id: 'all', label: '全部', icon: Sparkles },
+                { id: 'all', label: '全部', icon: null },
                 { id: 'c2c', label: '好友', icon: UserRound },
                 { id: 'group', label: '群聊', icon: Users },
               ] as const
@@ -503,7 +502,7 @@ export function StarOrbitView({
                   className={active ? 'is-active' : ''}
                   onClick={() => setFilter(opt.id)}
                 >
-                  <Icon size={13} />
+                  {Icon ? <Icon size={13} /> : null}
                   <span>{opt.label}</span>
                 </button>
               );
@@ -552,8 +551,8 @@ export function StarOrbitView({
                       <span className={`weq-orbit-dot is-${node.kind}`} />
                       <span className="weq-orbit-search-name">{node.name}</span>
                       <span className="weq-orbit-search-stat">
-                        {formatCompactCount(node.lifetimeTotal)} 条 · 峰值{' '}
-                        {formatMonthShort(node.peakMonth)}
+                        {formatCompactCount(node.lifetimeTotal)} 条（峰值{' '}
+                        {formatMonthShort(node.peakMonth)}）
                       </span>
                     </button>
                   ))
@@ -604,7 +603,7 @@ export function StarOrbitView({
             {exportMenuOpen ? (
               <div className="weq-orbit-export-popover" role="menu">
                 <div className="weq-orbit-export-head">
-                  <strong>导出星轨作品</strong>
+                  <strong>导出星轨</strong>
                   <span>
                     {webmSupported && IS_ELECTRON
                       ? '支持 WebM 延时视频、PNG 快照与离线 HTML'
@@ -681,7 +680,7 @@ export function StarOrbitView({
                   <FileCode2 size={15} />
                   <div>
                     <strong>导出自包含离线 HTML 动画</strong>
-                    <small>零外部依赖，任意浏览器双击即可交互回放</small>
+                    <small>单文件离线网页，浏览器打开即可回放</small>
                   </div>
                 </button>
               </div>
@@ -703,7 +702,6 @@ export function StarOrbitView({
             <span>
               <strong>{formatCompactCount(currentSummary.totalMessages)}</strong> 条消息
             </span>
-            <span>·</span>
             <span>
               <strong>{currentSummary.activeNodes}</strong> 颗星体
             </span>
@@ -716,9 +714,7 @@ export function StarOrbitView({
                 const topNode = dataset.nodes.find((n) => n.id === currentSummary.topNodeId);
                 if (topNode) handleLocateStar(topNode);
               }}
-              title="聚焦本月最亮星体"
             >
-              <Sparkles size={12} />
               <span>本月最亮：{currentSummary.topNodeName}</span>
               <em>{formatCompactCount(currentSummary.topNodeTotal)} 条</em>
             </button>
@@ -731,7 +727,7 @@ export function StarOrbitView({
         <div className="weq-orbit-recording-banner" role="status">
           <span className="weq-orbit-rec-dot" />
           <span>
-            正在录制 WebM 延时视频 · {formatMonthZh(currentMonth)}（
+            正在录制 WebM 延时视频：{formatMonthZh(currentMonth)}（
             {Math.round(recording.progress * 100)}%）
           </span>
           <button

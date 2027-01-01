@@ -72,12 +72,7 @@ export function RelationHome({
             {refreshing ? '更新中' : '更新成员'}
           </button>
           {onOpenStarOrbit ? (
-            <button
-              className="weq-relhome-refresh"
-              type="button"
-              onClick={onOpenStarOrbit}
-              title="查看好友与群聊按月演变的社交星轨"
-            >
+            <button className="weq-relhome-refresh" type="button" onClick={onOpenStarOrbit}>
               <Orbit size={14} />
               社交星轨
             </button>

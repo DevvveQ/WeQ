@@ -276,14 +276,14 @@ export function buildStandaloneOrbitHtml(
   :root {
     --accent: ${escapeHtmlText(accent)};
     --bg: #f4f7fc;
-    --surface: rgba(255,255,255,0.82);
+    --surface: rgba(255,255,255,0.95);
     --border: rgba(20,30,48,0.12);
     --fg: #141e30;
     --fg-soft: rgba(20,30,48,0.62);
   }
   html[data-theme="dark"] {
     --bg: #0c101b;
-    --surface: rgba(18,24,39,0.78);
+    --surface: rgba(18,24,39,0.94);
     --border: rgba(240,245,255,0.14);
     --fg: #eef3ff;
     --fg-soft: rgba(238,243,255,0.64);
@@ -292,7 +292,7 @@ export function buildStandaloneOrbitHtml(
   html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
   canvas { display: block; width: 100vw; height: 100vh; }
   .hud-top { position: fixed; top: 16px; left: 16px; right: 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; pointer-events: none; flex-wrap: wrap; }
-  .pill { pointer-events: auto; display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); backdrop-filter: blur(12px); font-size: 13px; }
+  .pill { pointer-events: auto; display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); font-size: 13px; }
   .title { font-weight: 650; letter-spacing: 0.02em; }
   .sub { color: var(--fg-soft); font-size: 12px; }
   .seg { display: inline-flex; gap: 4px; }
@@ -300,11 +300,11 @@ export function buildStandaloneOrbitHtml(
   button:hover { background: rgba(127,127,127,0.14); }
   button.active { background: var(--accent); color: #fff; }
   .hud-bottom { position: fixed; left: 16px; right: 16px; bottom: 16px; display: flex; justify-content: center; pointer-events: none; }
-  .timeline { pointer-events: auto; width: min(760px, 100%); padding: 12px 16px; border-radius: 16px; background: var(--surface); border: 1px solid var(--border); backdrop-filter: blur(12px); display: grid; gap: 8px; }
+  .timeline { pointer-events: auto; width: min(760px, 100%); padding: 12px 16px; border-radius: 16px; background: var(--surface); border: 1px solid var(--border); display: grid; gap: 8px; }
   .tl-row { display: flex; align-items: center; gap: 10px; }
   .month-tag { font-weight: 650; min-width: 112px; font-variant-numeric: tabular-nums; }
   input[type="range"] { flex: 1; accent-color: var(--accent); cursor: pointer; }
-  .tip { position: fixed; pointer-events: none; padding: 8px 11px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); backdrop-filter: blur(10px); font-size: 12px; line-height: 1.45; display: none; z-index: 9; }
+  .tip { position: fixed; pointer-events: none; padding: 8px 11px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); font-size: 12px; line-height: 1.45; display: none; z-index: 9; }
 </style>
 </head>
 <body>
@@ -312,7 +312,7 @@ export function buildStandaloneOrbitHtml(
 <div class="hud-top">
   <div class="pill">
     <span class="title">${escapeHtmlText(title)}</span>
-    <span class="sub">${escapeHtmlText(firstLabel)}${lastLabel && lastLabel !== firstLabel ? ` — ${escapeHtmlText(lastLabel)}` : ''} · WeQ 离线星轨</span>
+    <span class="sub">${escapeHtmlText(firstLabel)}${lastLabel && lastLabel !== firstLabel ? ` — ${escapeHtmlText(lastLabel)}` : ''}（WeQ 离线星轨）</span>
   </div>
   <div class="pill seg">
     <button data-filter="all" class="active">全部</button>
@@ -439,7 +439,7 @@ function render(now) {
   monthLabel.textContent = fmtMonth(curMonth);
   const sum = DATA.monthSummaries[Math.round(playhead)];
   if (sum) {
-    summaryLine.textContent = '当月 ' + sum.totalMessages.toLocaleString('zh-CN') + ' 条消息 · 活跃星体 ' + sum.activeNodes + ' 颗' + (sum.topNodeName ? ' · 最亮：' + sum.topNodeName : '');
+    summaryLine.textContent = '当月 ' + sum.totalMessages.toLocaleString('zh-CN') + ' 条消息，活跃星体 ' + sum.activeNodes + ' 颗' + (sum.topNodeName ? '，最亮：' + sum.topNodeName : '');
   }
 
   let hovered = null;
@@ -537,7 +537,7 @@ function render(now) {
     tip.style.display = 'block';
     tip.style.left = Math.min(w - 200, hovered.x + 14) + 'px';
     tip.style.top = Math.max(12, hovered.y - 12) + 'px';
-    tip.textContent = hovered.node.name + ' · ' + (hovered.node.kind === 'c2c' ? '好友' : '群聊') + ' · 当月约 ' + Math.round(hovered.msg) + ' 条';
+    tip.textContent = hovered.node.name + '（' + (hovered.node.kind === 'c2c' ? '好友' : '群聊') + '），当月约 ' + Math.round(hovered.msg) + ' 条';
   } else {
     tip.style.display = 'none';
   }

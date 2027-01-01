@@ -526,7 +526,7 @@ export function RelationGraphView({
                   className="weq-graph-orbit-btn"
                   type="button"
                   onClick={openStarOrbit}
-                  title="打开社交星轨延时摄影"
+                  aria-label="社交星轨"
                 >
                   <Orbit size={14} aria-hidden />
                   <span>社交星轨</span>

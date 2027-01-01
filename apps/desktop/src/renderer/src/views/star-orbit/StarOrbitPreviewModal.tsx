@@ -138,8 +138,8 @@ export function StarOrbitPreviewModal({
       preview
       independent={false}
       showTimeDividers
-      title={`${node.name} · ${formatMonthZh(month)}`}
-      subtitle={`只读预览 · 最近 ${messages.length} 条当月记录`}
+      title={`${node.name}（${formatMonthZh(month)}）`}
+      subtitle={`只读预览，最近 ${messages.length} 条当月记录`}
       emptyText="本月暂无可展示的消息记录。"
       focusMessageId={focusMessageId}
       deletedIds={deletedIds}
