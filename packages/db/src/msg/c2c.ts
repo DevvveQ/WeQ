@@ -50,6 +50,8 @@ import type {
   C2cPeerDayTally,
   ClientClusterTally,
   DressTally,
+  RawMediaScanPage,
+  RawMediaScanRow,
   SentSpeechRow,
   SentWeekdayHourlyGrid,
   SeqWindow,
@@ -1154,6 +1156,80 @@ export class C2cMsgDb {
   /** 原生 Rust「我的话」单遍扫描（私聊+群聊 + 结巴分词）；旧产物不支持时返回 null。 */
   async summarizeVoiceNative(optionsJson: string): Promise<string | null> {
     return this.qq.annualReportSummarizeVoice(optionsJson);
+  }
+
+  /**
+   * 按 `rowid` 升序分批只读扫描私聊消息的原始 `40800` BLOB（供表情包博物馆后台 Worker 流式解析）。
+   * 严格使用 `"40050"` 作为发送时间，自动忽略缺表与空正文行。
+   */
+  async readRawMediaScanPage(afterRowId?: bigint, limit = 256): Promise<RawMediaScanPage> {
+    const pageLimit = Math.max(16, Math.min(1024, Math.floor(limit) || 256));
+    if (!(await this.hasTable())) return { rows: [], hasMore: false };
+    const columns = await this.qq.tableColumns(this.table).catch(() => new Set<string>());
+    if (!columns.size || !columns.has('40800') || !columns.has('40050')) {
+      return { rows: [], hasMore: false };
+    }
+    const colMsgId = columns.has('40001') ? '"40001"' : 'rowid';
+    const colMsgSeq = columns.has('40003') ? '"40003"' : '0';
+    const colSenderUid = columns.has('40020') ? '"40020"' : "''";
+    const colPeerUid = columns.has('40021') ? '"40021"' : "''";
+    const colSenderUin = columns.has('40033') ? '"40033"' : '0';
+    const colMsgType = columns.has('40011') ? '"40011"' : '0';
+    const colSubMsgType = columns.has('40012') ? '"40012"' : '0';
+
+    const conditions: string[] = [`"40050" > 0`, `length("40800") > 0`];
+    if (columns.has('40021')) {
+      conditions.push(`"40021" IS NOT NULL AND "40021" != '' AND CAST("40021" AS TEXT) != '0'`);
+    }
+    const directCond = await this.directChatTypeCondition();
+    if (directCond) conditions.push(directCond);
+
+    const params: SqlValue[] = [];
+    if (afterRowId !== undefined) {
+      conditions.push('rowid > ?');
+      params.push(afterRowId);
+    }
+    params.push(BigInt(pageLimit));
+
+    const sqlRows = await this.qq.query(
+      `SELECT rowid, ${colMsgId}, ${colMsgSeq}, ${colSenderUid}, ${colPeerUid}, ${colSenderUin}, "40050", ${colMsgType}, ${colSubMsgType}, "40800"
+       FROM ${this.table}
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY rowid ASC
+       LIMIT ?`,
+      params,
+    );
+
+    const rows: RawMediaScanRow[] = [];
+    let lastRowId: bigint | undefined;
+    for (const row of sqlRows) {
+      const rowId = toBigint(row[0]);
+      lastRowId = rowId;
+      const body = row[9];
+      if (!(body instanceof Uint8Array) || body.byteLength === 0) continue;
+      const convId = toStr(row[4]);
+      if (!convId || convId === '0') continue;
+      const sendTime = Number(row[6] ?? 0);
+      if (!Number.isFinite(sendTime) || sendTime <= 0) continue;
+      rows.push({
+        rowId,
+        convType: 'c2c',
+        convId,
+        msgId: String(toBigint(row[1])),
+        msgSeq: String(toBigint(row[2])),
+        senderUid: toStr(row[3]),
+        senderUin: String(toBigint(row[5])),
+        sendTime,
+        msgType: Number(row[7] ?? 0),
+        subMsgType: Number(row[8] ?? 0),
+        body,
+      });
+    }
+    return {
+      rows,
+      ...(lastRowId !== undefined ? { lastRowId } : {}),
+      hasMore: sqlRows.length >= pageLimit,
+    };
   }
 
   async *rawSentSpeechBatches(

@@ -221,6 +221,7 @@ import { marketEmojiRouter } from './market_emoji';
 import { customEmojiRouter } from './custom_emoji';
 import { relatedEmojiRouter } from './related_emoji';
 import { memeSuggestRouter } from './meme_suggest';
+import { memeMuseumRouter } from './meme_museum';
 import { emojiPanelRouter } from './emoji_panel';
 import { emojiPackRouter } from './emoji_export';
 import { fileResourceRouter } from './file_resource';
@@ -1705,7 +1706,7 @@ export const accountRouter = router({
         expectedAccountUin: z.string().min(1),
         expectedAccountConfigId: z.string().min(1),
         savePolicy: exportSavePolicyInput.optional(),
-        kind: z.enum(['buddy', 'group', 'member', 'newspaper']),
+        kind: z.enum(['buddy', 'group', 'member', 'newspaper', 'meme-card']),
         title: z.string().min(1).max(512),
         label: z.string().min(1).max(512),
         periodLabel: z.string().optional(),
@@ -1909,6 +1910,8 @@ export const accountRouter = router({
   relatedEmoji: relatedEmojiRouter,
   // ---- 输入框关键词联想梗图（PicSearchSvr.PullPics）----
   memeSuggest: memeSuggestRouter,
+  // ---- 表情包博物馆 & 梗起源考古 ----
+  memeMuseum: memeMuseumRouter,
   // ---- 消息输入框表情面板（系统/字符/最近/收藏/商城/GIF）----
   emojiPanel: emojiPanelRouter,
   // ---- 导出中心 / 导出表情包（自己的 / 收到的）----

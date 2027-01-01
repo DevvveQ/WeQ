@@ -127,6 +127,8 @@ export type {
   GroupInteractionTally,
   BuddyMsgFtsHit,
   SeqWindow,
+  RawMediaScanRow,
+  RawMediaScanPage,
 } from './types';
 
 export type { AppendMsgFields, AppendMsgResult } from './append';

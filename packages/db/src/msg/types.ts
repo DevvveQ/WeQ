@@ -408,3 +408,30 @@ export interface GroupMonthlyTally {
   firstTime: number;
   lastTime: number;
 }
+
+/**
+ * 供后台流式增量扫描（如表情包博物馆）读取的原始消息行（含未解码 `40800` BLOB）。
+ * 时间严格取自 `"40050"`（绝不使用 `"40058"`），群表自动排除 `NOT_GROUP_SYNC_PLACEHOLDER_SQL`。
+ */
+export interface RawMediaScanRow {
+  rowId: bigint;
+  convType: 'group' | 'c2c';
+  /** 群号（group）或好友 peerUid（c2c）。 */
+  convId: string;
+  msgId: string;
+  msgSeq: string;
+  senderUid: string;
+  senderUin: string;
+  /** 发送时间（unix 秒，来自 `"40050"`）。 */
+  sendTime: number;
+  msgType: number;
+  subMsgType: number;
+  body: Uint8Array;
+}
+
+export interface RawMediaScanPage {
+  rows: RawMediaScanRow[];
+  /** 本页最后一条记录的 rowid（用于持久化断点游标）。 */
+  lastRowId?: bigint;
+  hasMore: boolean;
+}

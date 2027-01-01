@@ -52,6 +52,8 @@ import type {
   GroupInteractionTally,
   GroupMonthlyTally,
   GroupMsg,
+  RawMediaScanPage,
+  RawMediaScanRow,
   SentSpeechRow,
   SentWeekdayHourlyGrid,
   SeqWindow,
@@ -1331,6 +1333,80 @@ export class GroupMsgDb {
     yield* reportSpeechBatches(
       reportRowBatches(this.qq, 'group_msg_table', '"40050","40800"', conditions, params),
     );
+  }
+
+  /**
+   * 按 `rowid` 升序分批只读扫描群聊消息的原始 `40800` BLOB（供表情包博物馆后台 Worker 流式解析）。
+   * 严格使用 `"40050"` 作为发送时间，并自动排除脏分区与 `NOT_GROUP_SYNC_PLACEHOLDER_SQL` 同步占位空壳。
+   */
+  async readRawMediaScanPage(afterRowId?: bigint, limit = 256): Promise<RawMediaScanPage> {
+    const pageLimit = Math.max(16, Math.min(1024, Math.floor(limit) || 256));
+    const columns = await this.qq.tableColumns('group_msg_table').catch(() => new Set<string>());
+    if (!columns.size || !columns.has('40800') || !columns.has('40050')) {
+      return { rows: [], hasMore: false };
+    }
+    const colMsgId = columns.has('40001') ? '"40001"' : 'rowid';
+    const colMsgSeq = columns.has('40003') ? '"40003"' : '0';
+    const colSenderUid = columns.has('40020') ? '"40020"' : "''";
+    const colGroupCode = columns.has('40027') ? '"40027"' : "''";
+    const colSenderUin = columns.has('40033') ? '"40033"' : '0';
+    const colMsgType = columns.has('40011') ? '"40011"' : '0';
+    const colSubMsgType = columns.has('40012') ? '"40012"' : '0';
+
+    const conditions: string[] = [
+      `"40050" > 0`,
+      `length("40800") > 0`,
+      ...(columns.has('40027') ? [VALID_GROUP_PARTITION_SQL] : []),
+    ];
+    if (columns.has('40011') && columns.has('40012')) {
+      conditions.push(NOT_GROUP_SYNC_PLACEHOLDER_SQL);
+    }
+    const params: SqlValue[] = [];
+    if (afterRowId !== undefined) {
+      conditions.push('rowid > ?');
+      params.push(afterRowId);
+    }
+    params.push(BigInt(pageLimit));
+
+    const sqlRows = await this.qq.query(
+      `SELECT rowid, ${colMsgId}, ${colMsgSeq}, ${colSenderUid}, ${colGroupCode}, ${colSenderUin}, "40050", ${colMsgType}, ${colSubMsgType}, "40800"
+       FROM group_msg_table
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY rowid ASC
+       LIMIT ?`,
+      params,
+    );
+
+    const rows: RawMediaScanRow[] = [];
+    let lastRowId: bigint | undefined;
+    for (const row of sqlRows) {
+      const rowId = toBigint(row[0]);
+      lastRowId = rowId;
+      const body = row[9];
+      if (!(body instanceof Uint8Array) || body.byteLength === 0) continue;
+      const convId = toStr(row[4]);
+      if (!convId || convId === '0') continue;
+      const sendTime = Number(row[6] ?? 0);
+      if (!Number.isFinite(sendTime) || sendTime <= 0) continue;
+      rows.push({
+        rowId,
+        convType: 'group',
+        convId,
+        msgId: String(toBigint(row[1])),
+        msgSeq: String(toBigint(row[2])),
+        senderUid: toStr(row[3]),
+        senderUin: String(toBigint(row[5])),
+        sendTime,
+        msgType: Number(row[7] ?? 0),
+        subMsgType: Number(row[8] ?? 0),
+        body,
+      });
+    }
+    return {
+      rows,
+      ...(lastRowId !== undefined ? { lastRowId } : {}),
+      hasMore: sqlRows.length >= pageLimit,
+    };
   }
 
   /**

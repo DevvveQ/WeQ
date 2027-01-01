@@ -236,6 +236,7 @@ import {
   wrapNativeWithAutoCircuitBreaker,
   AnnualReportService,
   OnThisDayService,
+  MemeMuseumService,
   ChatImagePredownloadScheduler,
   resolveChatpicFile,
   type UserConfigService,
@@ -1832,6 +1833,8 @@ export interface AccountServices {
   annualReport: AnnualReportService;
   /** 全历史「那年今日」时光胶囊与盲盒穿越服务（严格只读 nt_msg.db）。 */
   onThisDay: OnThisDayService;
+  /** 表情包博物馆 & 梗起源考古（按需懒加载 + 后台增量 Worker + 独立派生 SQLite）。 */
+  memeMuseum: MemeMuseumService;
   forwardMsgs: ForwardMsgService;
   /** Q4 合并转发来源会话识别引擎（100% 离线只读 + 内存 LRU）。 */
   forwardSource: ForwardSourceService;
@@ -2609,6 +2612,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
     target.services?.mail.dispose();
     target.services?.annualReport.dispose();
     target.services?.onThisDay.dispose();
+    target.services?.memeMuseum.dispose();
     target.services?.unifiedSearch.dispose();
     target.services?.mediaResource?.dispose();
     target.services?.mediaPredownload?.dispose();
@@ -3887,6 +3891,19 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       customEmoji: new CustomEmojiResourceService(session, resourcePlatform),
       relatedEmoji: new RelatedEmojiResourceService(session, resourcePlatform),
       memeSuggest: new MemeSuggestService(guardedNt, resolveOnlinePid),
+      memeMuseum: new MemeMuseumService(session, {
+        cacheRoot: userConfig.cacheDir('meme-museum'),
+        configId: exportConfigId,
+        workerPath: resolveMemeMuseumWorkerPath(),
+        platform: resourcePlatform,
+        chatpicRoot: () => {
+          const cfg = userConfig.getSettings().externalChatpic;
+          return cfg?.enabled && cfg.dir ? cfg.dir : null;
+        },
+        resolveMarketFaceFile: (packId, hash) =>
+          emojiService.getMarketFace(String(packId), hash, true),
+        resolveFavoriteCacheFile: async (md5) => emojiService.resolveCachedFavoriteByHash(md5),
+      }),
       fileResource: favoriteImportFiles,
       mediaResource: new MediaResourceService(session, resourcePlatform),
       composeImage: new ComposeImageService(session, resourcePlatform),
@@ -5152,6 +5169,14 @@ import { createAccountImagePort, withImageTaskConfiguration } from '../ai_images
 function resolveAnnualReportWorkerPath(): string | undefined {
   try {
     return resolveChildWorkerPath('annualReportWorker.mjs', import.meta.dirname);
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveMemeMuseumWorkerPath(): string | undefined {
+  try {
+    return resolveChildWorkerPath('memeMuseumWorker.mjs', import.meta.dirname);
   } catch {
     return undefined;
   }

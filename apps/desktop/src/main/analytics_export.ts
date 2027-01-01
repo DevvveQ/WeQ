@@ -89,7 +89,8 @@ function sanitizePayload(value: unknown): AnalyticsExportPayload | null {
     raw.kind !== 'group' &&
     raw.kind !== 'buddy' &&
     raw.kind !== 'member' &&
-    raw.kind !== 'newspaper'
+    raw.kind !== 'newspaper' &&
+    raw.kind !== 'meme-card'
   )
     return null;
   if (typeof raw.title !== 'string' || typeof raw.label !== 'string') return null;

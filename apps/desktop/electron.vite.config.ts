@@ -144,6 +144,10 @@ export default defineConfig({
             import.meta.dirname,
             '../../packages/service/src/account/annual_report/worker.ts',
           ),
+          memeMuseumWorker: resolve(
+            import.meta.dirname,
+            '../../packages/service/src/account/meme_museum/worker.ts',
+          ),
           contactHistoryWorker: resolve(
             import.meta.dirname,
             '../../packages/service/src/account/contact_history_worker.ts',
@@ -196,6 +200,7 @@ export default defineConfig({
             chunk.name === 'coverWorker' ||
             chunk.name === 'analysisReportsWorker' ||
             chunk.name === 'annualReportWorker' ||
+            chunk.name === 'memeMuseumWorker' ||
             chunk.name === 'contactHistoryWorker' ||
             chunk.name === 'auxSqliteWorker' ||
             chunk.name === 'transcribeWorker' ||
