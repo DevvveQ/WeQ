@@ -1113,61 +1113,6 @@ function MessageBubbleBody({
         }}
         onDragStart={(event) => event.preventDefault()}
       >
-        {hasHoverActions ? (
-          <div
-            className="weq-msg-hover-bar"
-            role="toolbar"
-            aria-label="消息快捷操作"
-            style={{ '--weq-hover-bar-w': `${hoverActionCount * 26 + 4}px` } as CSSProperties}
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={(event) => event.stopPropagation()}
-          >
-            {onQuickReply ? (
-              <button
-                type="button"
-                className="weq-msg-hover-btn"
-                aria-label="引用回复"
-                title="引用"
-                onClick={() => onQuickReply(message)}
-              >
-                <Reply size={14} strokeWidth={2} aria-hidden />
-              </button>
-            ) : null}
-            {onQuickReact ? (
-              <button
-                type="button"
-                className="weq-msg-hover-btn"
-                aria-label="贴表情"
-                title="贴表情"
-                onClick={(event) => onQuickReact(event, message)}
-              >
-                <SmilePlus size={14} strokeWidth={2} aria-hidden />
-              </button>
-            ) : null}
-            {onQuickCopy ? (
-              <button
-                type="button"
-                className="weq-msg-hover-btn"
-                aria-label="复制消息"
-                title="复制"
-                onClick={(event) => onQuickCopy(event, message)}
-              >
-                <Copy size={14} strokeWidth={2} aria-hidden />
-              </button>
-            ) : null}
-            {onQuickMore ? (
-              <button
-                type="button"
-                className="weq-msg-hover-btn"
-                aria-label="更多操作"
-                title="更多"
-                onClick={(event) => onQuickMore(event, message)}
-              >
-                <MoreHorizontal size={14} strokeWidth={2} aria-hidden />
-              </button>
-            ) : null}
-          </div>
-        ) : null}
         {groupContinuation ? (
           <>
             <span className="sr-only" data-privacy-sensitive>
@@ -1248,6 +1193,61 @@ function MessageBubbleBody({
           ) : (
             renderedContent
           )}
+          {hasHoverActions ? (
+            <div
+              className="weq-msg-hover-bar"
+              role="toolbar"
+              aria-label="消息快捷操作"
+              style={{ '--weq-hover-bar-w': `${hoverActionCount * 26 + 4}px` } as CSSProperties}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => event.stopPropagation()}
+            >
+              {onQuickReply ? (
+                <button
+                  type="button"
+                  className="weq-msg-hover-btn"
+                  aria-label="引用回复"
+                  title="引用"
+                  onClick={() => onQuickReply(message)}
+                >
+                  <Reply size={14} strokeWidth={2} aria-hidden />
+                </button>
+              ) : null}
+              {onQuickReact ? (
+                <button
+                  type="button"
+                  className="weq-msg-hover-btn"
+                  aria-label="贴表情"
+                  title="贴表情"
+                  onClick={(event) => onQuickReact(event, message)}
+                >
+                  <SmilePlus size={14} strokeWidth={2} aria-hidden />
+                </button>
+              ) : null}
+              {onQuickCopy ? (
+                <button
+                  type="button"
+                  className="weq-msg-hover-btn"
+                  aria-label="复制消息"
+                  title="复制"
+                  onClick={(event) => onQuickCopy(event, message)}
+                >
+                  <Copy size={14} strokeWidth={2} aria-hidden />
+                </button>
+              ) : null}
+              {onQuickMore ? (
+                <button
+                  type="button"
+                  className="weq-msg-hover-btn"
+                  aria-label="更多操作"
+                  title="更多"
+                  onClick={(event) => onQuickMore(event, message)}
+                >
+                  <MoreHorizontal size={14} strokeWidth={2} aria-hidden />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           {hasSideMetadata ? (
             <MessageSideSlot
               action={sideAction}

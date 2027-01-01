@@ -261,7 +261,7 @@ import { generatedConversationDeletion } from '../lib/generatedConversationDelet
 import { ForwardWindowHost } from '../components/ForwardWindow';
 import { closeForwardWindows } from '../state/forwardWindow';
 import { ArrowLeft, Undo2 } from 'lucide-react';
-import { APP_NAVIGATION } from '../lib/appNavigation';
+import { APP_NAVIGATION, resolveMainNavigationLayout } from '../lib/appNavigation';
 import { useReadStateUndo } from '../hooks/useReadStateUndo';
 import { useAccountNoticeUnread } from '../hooks/useAccountNoticeUnread';
 import {
@@ -449,7 +449,6 @@ import {
   firstVisiblePageView,
   isMainNavigationVisible,
   isPageNavigationId,
-  normalizeMainNavigationLayout,
 } from '@weq/service/main-navigation';
 import {
   FeatureExperiencesHost,
@@ -2005,7 +2004,24 @@ function MainWorkspace(): ReactElement {
   const [conversationLocate, setConversationLocate] = useState<ConversationLocateRequest | null>(
     null,
   );
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsedState] = useState<boolean>(() => {
+    try {
+      return window.localStorage?.getItem('weq.desktop.sidebarCollapsed.v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const setSidebarCollapsed = useCallback((next: boolean | ((previous: boolean) => boolean)) => {
+    setSidebarCollapsedState((previous) => {
+      const resolved = typeof next === 'function' ? next(previous) : next;
+      try {
+        window.localStorage?.setItem('weq.desktop.sidebarCollapsed.v1', resolved ? '1' : '0');
+      } catch {
+        // 忽略受限环境写入失败
+      }
+      return resolved;
+    });
+  }, []);
   const [unreadConversationCycle] = useState(createUnreadConversationCycle);
   const requestConversationExport = useRequestContentExport();
   const openAssistantConversation = useStableCallback(
@@ -3555,9 +3571,7 @@ function MainWorkspace(): ReactElement {
   const rawMainNavigationLayout = usePreferenceValue('mainNavigationLayout');
   const mainNavigationLayout = useMemo(
     () =>
-      normalizeMainNavigationLayout(rawMainNavigationLayout, {
-        legacyShowHome: displaySettings.data?.home?.showHome,
-      }),
+      resolveMainNavigationLayout(rawMainNavigationLayout, displaySettings.data?.home?.showHome),
     [rawMainNavigationLayout, displaySettings.data?.home?.showHome],
   );
   const showHome = isMainNavigationVisible(mainNavigationLayout, 'home');
@@ -14575,6 +14589,8 @@ function MainWorkspace(): ReactElement {
             activeNotice={shell.contactNotice}
             activeOnlineStatus={shell.contactOnlineStatus}
             sidebarWidth={fullBleedView || sidebarCollapsed ? 0 : shell.sidebarWidth}
+            sidebarCollapsed={!fullBleedView && sidebarCollapsed}
+            onToggleSidebar={() => setSidebarCollapsed((collapsed) => !collapsed)}
             mainOpen={
               (shell.view === 'contacts' || !mobileLayout || !mobileConversationList) &&
               (shell.mainOpen ||
@@ -14593,7 +14609,12 @@ function MainWorkspace(): ReactElement {
             mailBadgeCount={mailBadge.count}
             mailBadgePending={mailBadge.pending}
             showTools={false}
-            railFooterContent={<WorkspaceMenuButton />}
+            railFooterContent={
+              <WorkspaceMenuButton
+                activeView={shell.view}
+                legacyShowHome={displaySettings.data?.home?.showHome}
+              />
+            }
             friendNoticeCount={unreadMarkers.requests ? friendNoticeCount : 0}
             groupNoticeCount={unreadMarkers.requests ? groupNoticeCount : 0}
             onViewChange={(view, navigation) =>
@@ -14620,16 +14641,6 @@ function MainWorkspace(): ReactElement {
               })
             }
             showHome={showHome}
-            onGoHome={() =>
-              settingsNavigation.navigate(() => {
-                if (!showHome) return;
-                setSurfaceNavigation((value) => value + 1);
-                if (shell.view === 'messages') {
-                  flushAllDirtyDrafts();
-                }
-                shell.switchView('home');
-              })
-            }
             onOpenSettings={openSettingsPage}
             onOpenMainNavSettings={openMainNavSettings}
             onOpenTool={(tool) => {
@@ -15676,6 +15687,7 @@ function MainWorkspace(): ReactElement {
                 accountScope={messageScope}
                 footerControls={controls}
                 activeView={shell.view}
+                legacyShowHome={displaySettings.data?.home?.showHome}
                 onNavigateView={navigateExperienceView}
                 onOpenDressUp={() =>
                   settingsNavigation.navigate(() => {

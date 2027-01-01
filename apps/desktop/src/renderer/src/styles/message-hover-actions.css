@@ -1,12 +1,18 @@
-/* 桌面端消息气泡悬停快捷操作条（引用 / 贴表情 / 复制 / 更多）。 */
+/* 桌面端消息气泡悬停快捷操作条（引用 / 贴表情 / 复制 / 更多）。
+ * 贴气泡外侧垂直居中（对方右、我方左），悬停本条气泡时临时避让本条外侧元信息，
+ * 不向上跨行遮挡上一条时间戳/设备图标，也不压住当前气泡顶边。 */
 
 .weq-msg-hover-bar {
   display: none;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .message-line[data-hover-actions] > .message-bubble {
+  .message-line[data-hover-actions] > .message-bubble > .weq-repeat-content {
     position: relative;
+    display: grid;
+    width: fit-content;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .weq-virtual-timeline-row:has(
@@ -18,8 +24,8 @@
 
   .weq-msg-hover-bar {
     position: absolute;
-    top: -15px;
-    left: max(0px, calc(100% - var(--weq-hover-bar-w, 108px)));
+    top: 50%;
+    inset-inline-start: calc(100% + 6px);
     z-index: 5;
     display: inline-flex;
     align-items: center;
@@ -30,9 +36,10 @@
     border: 1px solid var(--weq-border-subtle);
     border-radius: var(--weq-radius-control, 8px);
     background: color-mix(in srgb, var(--popover, var(--weq-bg-surface, #ffffff)) 94%, transparent);
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+    box-shadow: var(--weq-shadow-soft);
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
+    transform: translateY(-50%);
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
@@ -40,52 +47,113 @@
     -webkit-user-select: none;
   }
 
-  .message-bubble:has(> .weq-repeat-content > .weq-message-side > .weq-message-repeat)
-    > .weq-msg-hover-bar {
-    top: -28px;
-  }
-
-  .message-bubble:has(> .weq-repeat-content > .weq-message-side > .weq-message-repeat)
-    > .weq-msg-hover-bar::after {
+  /* 仅桥接气泡边与快捷条之间的 6px 水平缝隙，不覆盖气泡顶边或发送者名称。 */
+  .weq-msg-hover-bar::before {
     content: '';
     position: absolute;
-    inset: 0 0 -10px;
+    inset-block: 0;
+    inset-inline-start: -8px;
+    width: 8px;
+    pointer-events: inherit;
   }
 
   .message-line.mine .weq-msg-hover-bar {
-    left: auto;
-    right: max(0px, calc(100% - var(--weq-hover-bar-w, 108px)));
+    inset-inline-start: auto;
+    inset-inline-end: calc(100% + 6px);
+  }
+
+  .message-line.mine .weq-msg-hover-bar::before {
+    inset-inline-start: auto;
+    inset-inline-end: -8px;
+  }
+
+  /* 无常驻元信息、仅有 +1 / 发送圈 / 常驻语音转文字时，将快捷条排在其外侧避免遮挡点击。 */
+  .weq-repeat-content:has(
+    > .weq-message-side
+      > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always)
+  ):not(:has(> .weq-message-side > .weq-message-provenance.is-side:not(.is-hover-only)))
+  > .weq-msg-hover-bar {
+    inset-inline-start: calc(100% + 42px);
+  }
+
+  .message-line.mine
+    .weq-repeat-content:has(
+      > .weq-message-side
+        > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always)
+    ):not(:has(> .weq-message-side > .weq-message-provenance.is-side:not(.is-hover-only)))
+    > .weq-msg-hover-bar {
+    inset-inline-start: auto;
+    inset-inline-end: calc(100% + 42px);
   }
 
   html[data-theme='dark'] .weq-msg-hover-bar {
     background: color-mix(in srgb, var(--popover, var(--weq-bg-surface, #24262b)) 95%, transparent);
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36);
+    box-shadow: var(--weq-shadow-soft);
   }
 
   @media (prefers-reduced-motion: no-preference) {
     .weq-msg-hover-bar {
-      transform: translateY(2px);
+      transform: translate(-3px, -50%) scale(0.96);
       transition:
-        opacity 120ms ease,
-        transform 120ms cubic-bezier(0.16, 1, 0.3, 1),
-        visibility 0s linear 120ms;
+        opacity var(--weq-motion-enter, 150ms)
+        var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+        transform var(--weq-motion-enter, 150ms)
+        var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+        visibility 0s linear var(--weq-motion-enter, 150ms);
+    }
+
+    .message-line.mine .weq-msg-hover-bar {
+      transform: translate(3px, -50%) scale(0.96);
+    }
+
+    .message-line[data-hover-actions]
+      > .message-bubble
+      > .weq-repeat-content
+      > .weq-message-side
+      > .weq-message-provenance.is-side {
+      transition: opacity var(--weq-motion-switch, 105ms) ease-out;
     }
   }
 
-  .message-line[data-hover-actions]:not(.selection-mode):not(.is-deleted):not(.is-recalled):is(
-      :hover,
-      :focus-visible
-    )
-    > .message-bubble:not(.context-active)
-    > .weq-msg-hover-bar,
+  /* 悬停气泡正文或快捷条本身（或键盘聚焦）时展开快捷条；直接悬停外侧时间戳/+1时不抢占。 */
   .message-line[data-hover-actions]:not(.selection-mode):not(.is-deleted):not(.is-recalled)
     > .message-bubble:not(.context-active)
-    > .weq-msg-hover-bar:focus-within {
+    > .weq-repeat-content:has(
+      > :is(.message-content, .weq-collapsible-wrap):hover,
+      > .weq-msg-hover-bar:is(:hover, :focus-within)
+    )
+    > .weq-msg-hover-bar,
+  .message-line[data-hover-actions]:not(.selection-mode):not(.is-deleted):not(
+      .is-recalled
+    ):focus-visible
+    > .message-bubble:not(.context-active)
+    > .weq-repeat-content
+    > .weq-msg-hover-bar {
     opacity: 1;
     visibility: visible;
     pointer-events: auto;
-    transform: translateY(0);
+    transform: translate(0, -50%) scale(1);
     transition-delay: 0s;
+  }
+
+  /* 快捷条激活时临时隐去本条消息同侧元信息，避免重影；移出气泡后立即恢复。 */
+  .message-line[data-hover-actions]:not(.selection-mode):not(.is-deleted):not(.is-recalled)
+    > .message-bubble:not(.context-active)
+    > .weq-repeat-content:has(
+      > :is(.message-content, .weq-collapsible-wrap):hover,
+      > .weq-msg-hover-bar:is(:hover, :focus-within)
+    )
+    > .weq-message-side
+    > .weq-message-provenance.is-side,
+  .message-line[data-hover-actions]:not(.selection-mode):not(.is-deleted):not(
+      .is-recalled
+    ):focus-visible
+    > .message-bubble:not(.context-active)
+    > .weq-repeat-content
+    > .weq-message-side
+    > .weq-message-provenance.is-side {
+    opacity: 0;
+    pointer-events: none;
   }
 
   .weq-msg-hover-btn {
@@ -105,15 +173,12 @@
   }
 
   .weq-msg-hover-btn:hover {
-    background: var(--weq-hover-bg, color-mix(in srgb, var(--weq-fg-primary) 7%, transparent));
+    background: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
     color: var(--weq-fg-primary);
   }
 
   .weq-msg-hover-btn:active {
-    background: var(
-      --weq-hover-bg-strong,
-      color-mix(in srgb, var(--weq-fg-primary) 12%, transparent)
-    );
+    background: color-mix(in srgb, var(--weq-fg-primary) 12%, transparent);
   }
 
   .weq-msg-hover-btn:focus-visible {

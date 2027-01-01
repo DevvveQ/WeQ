@@ -64,7 +64,6 @@ function Fixture() {
             )
           }
           onViewChange={changeView}
-          onGoHome={() => changeView('home')}
           onQueryChange={noop}
           onContactTabChange={setContactTab}
           onSidebarWidthChange={noop}

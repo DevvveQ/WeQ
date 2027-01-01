@@ -41,7 +41,7 @@
   padding: 4px;
   list-style: none;
   border: 1px solid var(--weq-border-subtle);
-  border-radius: var(--weq-radius-card, 10px);
+  border-radius: var(--weq-radius-card, 8px);
   background: color-mix(in srgb, var(--weq-fg-primary) 2.5%, transparent);
   transition:
     border-color var(--weq-motion-switch, 150ms) ease,
@@ -65,7 +65,7 @@
   min-height: 38px;
   padding: 5px 8px;
   border: 1px solid transparent;
-  border-radius: var(--weq-radius-row, 8px);
+  border-radius: max(0px, calc(var(--weq-radius-card, 8px) - 5px));
   background: var(--weq-bg-surface);
   color: var(--weq-fg-primary);
   transition:
@@ -98,7 +98,7 @@
   height: 24px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--weq-radius-control, 6px);
   background: transparent;
   color: var(--weq-fg-muted, var(--weq-fg-secondary));
 }
@@ -130,7 +130,7 @@
   justify-content: center;
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: var(--weq-radius-control, 6px);
   background: color-mix(in srgb, var(--weq-fg-primary) 5%, transparent);
   color: var(--weq-fg-primary);
 }
@@ -153,7 +153,7 @@
 
 .weq-nav-item-tag {
   padding: 0 5px;
-  border-radius: 4px;
+  border-radius: var(--weq-radius-inset, 4px);
   background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
   color: var(--weq-fg-secondary);
   font-size: 10.5px;
@@ -172,7 +172,7 @@
   flex: none;
   margin-left: auto;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill, 999px);
   background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
   color: var(--weq-fg-secondary);
   font-size: 11px;
@@ -195,7 +195,7 @@
   height: 24px;
   padding: 0;
   border: 1px solid var(--weq-border-subtle);
-  border-radius: 6px;
+  border-radius: var(--weq-radius-control, 6px);
   background: transparent;
   color: var(--weq-fg-secondary);
   cursor: pointer;
@@ -217,7 +217,7 @@
   align-items: center;
   padding: 2px;
   border: 1px solid var(--weq-border-subtle);
-  border-radius: 7px;
+  border-radius: var(--weq-radius-control, 6px);
   background: color-mix(in srgb, var(--weq-fg-primary) 3.5%, transparent);
 }
 
@@ -225,7 +225,7 @@
   height: 22px;
   padding: 0 7px;
   border: 0;
-  border-radius: 5px;
+  border-radius: max(0px, calc(var(--weq-radius-control, 6px) - 3px));
   background: transparent;
   color: var(--weq-fg-secondary);
   font-size: 11px;

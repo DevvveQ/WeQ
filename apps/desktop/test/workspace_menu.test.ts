@@ -18,6 +18,8 @@ function viewCompletedTasks() {
 import { useUpdateStore } from '../src/renderer/src/state/update';
 import { useToast } from '../src/renderer/src/components/Toast.shared';
 import { AnnouncementUnread } from '../src/renderer/src/lib/announcementPresentation';
+import { acceptPreferences, retryPreferences } from '../src/renderer/src/lib/clientPreferences';
+import { DEFAULT_MAIN_NAVIGATION_LAYOUT } from '@weq/service/main-navigation';
 
 const fixture = vi.hoisted(() => ({
   clones: [],
@@ -347,7 +349,9 @@ describe('统一竖向工作菜单', () => {
       expect(trigger().querySelector('.is-running')?.textContent).toBe('1');
       expect(trigger().title).toContain('1 项任务失败');
       render(1);
-      expect(document.querySelector('[aria-label^="官方公告"] .weq-reminder-dot')).not.toBeNull();
+      expect(
+        document.querySelector('[aria-label="官方公告"] .weq-workspace-action-dot'),
+      ).not.toBeNull();
       expect(trigger().querySelector('.weq-reminder-dot')).not.toBeNull();
       fixture.exports = [
         { id: 'a', status: 'completed' },
@@ -355,11 +359,9 @@ describe('统一竖向工作菜单', () => {
         { id: 'c', status: 'failed' },
       ];
       render();
-      expect(taskBadge()?.textContent).toBe('');
       expect(trigger().querySelector('.weq-reminder-dot')).not.toBeNull();
       expect(trigger().querySelector('.weq-reminder-count')).toBeNull();
       act(() => viewCompletedTasks());
-      expect(taskBadge()).toBeNull();
       expect(trigger().title).not.toContain('任务失败');
       expect(trigger().querySelector('.weq-reminder')).toBeNull();
       fixture.exports = [];
@@ -374,7 +376,7 @@ describe('统一竖向工作菜单', () => {
     }
   });
 
-  it('点击打开，四个工具顺序固定，任务面板展开收起保持同一子树', () => {
+  it('点击打开，菜单工具顺序遵循布局，任务面板展开收起保持同一子树', () => {
     const host = document.createElement('div');
     document.body.append(host);
     const root = createRoot(host);
@@ -383,6 +385,23 @@ describe('统一竖向工作菜单', () => {
         (item) => item.getAttribute('aria-label') === label,
       )!;
     try {
+      act(() => {
+        retryPreferences();
+        acceptPreferences(
+          {
+            epoch: 'workspace-menu-expanded',
+            revision: 1,
+            values: {
+              mainNavigationLayout: {
+                ...DEFAULT_MAIN_NAVIGATION_LAYOUT,
+                tasksPlacement: 'menu-expanded',
+              },
+            },
+            records: {},
+          },
+          false,
+        );
+      });
       act(() =>
         root.render(
           h(
@@ -400,16 +419,16 @@ describe('统一竖向工作菜单', () => {
       );
       act(() => button('菜单').click());
       expect(
-        [...document.querySelectorAll('.weq-workspace-actions button')].map((item) =>
-          item.getAttribute('aria-label'),
+        [...document.querySelectorAll('.weq-workspace-actions .weq-workspace-action-btn')].map(
+          (item) => item.getAttribute('aria-label'),
         ),
-      ).toEqual(['分析', '导出', '合成']);
+      ).toEqual(['分析', '导出', '合成', '拉取漫游消息', '官方公告']);
       expect(
-        [...document.querySelectorAll('.weq-workspace-actions button span')].map(
+        [...document.querySelectorAll('.weq-workspace-actions .weq-workspace-action-btn span')].map(
           (item) => item.textContent,
         ),
-      ).toEqual(['分析', '导出', '合成']);
-      // 菜单里只有任务面板：紧凑布局展开成完整面板再收起，仍复用同一棵子树。
+      ).toEqual(['分析', '导出', '合成', '拉取漫游消息', '官方公告']);
+      // 菜单内展开任务卡片时，紧凑布局展开成完整面板再收起，仍复用同一棵子树。
       const compact = document.querySelector('[data-task-layout="compact"]');
       expect(compact).not.toBeNull();
       expect(document.querySelector('.weq-workspace-menu-head')).toBeNull();
@@ -462,6 +481,23 @@ describe('统一竖向工作菜单', () => {
     }));
     let cardHeight = 301;
     try {
+      act(() => {
+        retryPreferences();
+        acceptPreferences(
+          {
+            epoch: 'compact-growth-expanded',
+            revision: 1,
+            values: {
+              mainNavigationLayout: {
+                ...DEFAULT_MAIN_NAVIGATION_LAYOUT,
+                tasksPlacement: 'menu-expanded',
+              },
+            },
+            records: {},
+          },
+          false,
+        );
+      });
       fixture.compactLoading = true;
       act(() =>
         root.render(

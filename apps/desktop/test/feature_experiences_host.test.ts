@@ -191,6 +191,38 @@ describe('主导航与菜单四档自定义卡片', () => {
         );
       });
 
+      // 任务入口形态行带有稳定 settingId
+      expect(host.querySelector('[data-setting-id="main-navigation-tasks"]')).not.toBeNull();
+
+      // 同区向下拖拽：拖动 top[0] 到 top[2] 时应落在目标顶边指示线之前（成为索引 1）
+      const topBefore = [...preferenceValue('mainNavigationLayout').top];
+      expect(topBefore.length).toBeGreaterThanOrEqual(3);
+      const dragHandle = host.querySelector<HTMLButtonElement>(
+        `[data-nav-id="${topBefore[0]}"] .weq-nav-drag-handle`,
+      )!;
+      const dropTarget = host.querySelector<HTMLLIElement>(`[data-nav-id="${topBefore[2]}"]`)!;
+      const dataTransfer = { effectAllowed: '', dropEffect: '', setData: vi.fn() };
+      act(() => {
+        const startEvent = new Event('dragstart', { bubbles: true, cancelable: true });
+        Object.defineProperty(startEvent, 'dataTransfer', { value: dataTransfer });
+        dragHandle.dispatchEvent(startEvent);
+      });
+      act(() => {
+        const overEvent = new Event('dragover', { bubbles: true, cancelable: true });
+        Object.defineProperty(overEvent, 'dataTransfer', { value: dataTransfer });
+        dropTarget.dispatchEvent(overEvent);
+      });
+      expect(dropTarget.classList.contains('is-target')).toBe(true);
+      await act(async () => {
+        const dropEvent = new Event('drop', { bubbles: true, cancelable: true });
+        Object.defineProperty(dropEvent, 'dataTransfer', { value: dataTransfer });
+        dropTarget.dispatchEvent(dropEvent);
+        await vi.waitFor(() =>
+          expect(preferenceValue('mainNavigationLayout').top[1]).toBe(topBefore[0]),
+        );
+      });
+      expect(preferenceValue('mainNavigationLayout').top[2]).toBe(topBefore[2]);
+
       // 关闭显示全局搜索开关
       const searchToggle = host.querySelector<HTMLButtonElement>(
         '[role="switch"][aria-label="显示全局搜索"]',

@@ -42,6 +42,7 @@ import { useWebConnection } from '../state/webConnection';
 import {
   activateNavigation,
   navigationEntries,
+  resolveMainNavigationLayout,
   type AppNavigationTarget,
 } from '../lib/appNavigation';
 import { usePreferenceValue } from '../lib/clientPreferences';
@@ -105,7 +106,8 @@ export function MobileWebNavigation({
   const entryBadges = useWorkspaceEntryBadges();
   const mobile = useMobileWebLayout();
   const dataSaver = useDataSaver((state) => state.enabled);
-  const mainNavigationLayout = usePreferenceValue('mainNavigationLayout');
+  const rawMainNavigationLayout = usePreferenceValue('mainNavigationLayout');
+  const mainNavigationLayout = resolveMainNavigationLayout(rawMainNavigationLayout, showHome);
   const showGlobalSearch = usePreferenceValue('showGlobalSearch');
   const viewChange = useRef(onViewChange);
   viewChange.current = onViewChange;
@@ -153,7 +155,7 @@ export function MobileWebNavigation({
     };
     return subscribeResponsiveLayout(leaveMobile);
   }, [moreOpen, switchingAccount, onViewChange]);
-  const tabs = navigationEntries('mobile-tabs', false, showHome);
+  const tabs = navigationEntries('mobile-tabs', false, showHome, mainNavigationLayout);
   const primary = tabs.some((entry) => entry.id === view && entry.id !== 'more');
   const active = primary ? view : view === 'home' ? undefined : 'more';
   const locateUnread = active === 'messages' && !mobilePage ? onMessageBadgeClick : undefined;
@@ -269,17 +271,16 @@ export function MobileWebNavigation({
           {statusIndicators}
           <RestrictedModeIndicator />
         </div>
-        {showGlobalSearch ? (
-          <TitleBarSearch
-            regexSearch={regexSearch}
-            onRegexSearch={onRegexSearch}
-            query={query}
-            onQueryChange={onQueryChange}
-            onSearchFocus={onSearchFocus}
-            onSearchDismiss={onSearchDismiss}
-            results={searchPanel}
-          />
-        ) : null}
+        <TitleBarSearch
+          regexSearch={regexSearch}
+          onRegexSearch={onRegexSearch}
+          hiddenTrigger={!showGlobalSearch}
+          query={query}
+          onQueryChange={onQueryChange}
+          onSearchFocus={onSearchFocus}
+          onSearchDismiss={onSearchDismiss}
+          results={searchPanel}
+        />
         <RemoteShellMenuButton />
       </header>
       {moreHost ? createPortal(moreContent, moreHost) : mobile || moreOpen ? moreContent : null}

@@ -1,6 +1,6 @@
 ﻿// @ts-nocheck
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { Plug, ShieldAlert } from 'lucide-react';
+import { PanelLeftOpen, Plug, ShieldAlert } from 'lucide-react';
 import { useMobileWebLayout, useMobileWebViewport } from '../../hooks/useMobileWebViewport';
 import type { ShellNavigation } from './shellController';
 import { TitleBarSearch } from '../../components/TitleBarSearch';
@@ -38,6 +38,8 @@ export function ChatShell({
   activeNotice,
   activeOnlineStatus = false,
   sidebarWidth,
+  sidebarCollapsed = false,
+  onToggleSidebar,
   mainOpen,
   messageBadgeCount,
   onMessageBadgeClick,
@@ -82,7 +84,6 @@ export function ChatShell({
   refreshingContacts,
   onSidebarWidthChange,
   showHome = true,
-  onGoHome,
 }: {
   user: User;
   selfProfileGroup?: ProfileGroup;
@@ -92,6 +93,8 @@ export function ChatShell({
   activeNotice: ContactNoticeView | null;
   activeOnlineStatus?: boolean;
   sidebarWidth: number;
+  sidebarCollapsed?: boolean;
+  onToggleSidebar?: () => void;
   mainOpen: boolean;
   messageBadgeCount: number;
   onMessageBadgeClick?: () => void;
@@ -137,7 +140,6 @@ export function ChatShell({
   refreshingContacts?: boolean;
   onSidebarWidthChange: (width: number) => void;
   showHome?: boolean;
-  onGoHome?: () => void;
 }) {
   const pageOpen = useWorkspacePageOpen();
   const mobilePage = useWorkspaceMobilePage();
@@ -310,23 +312,39 @@ export function ChatShell({
         user={user}
         group={selfProfileGroup}
         windowOnly={!IS_WEB && singleColumn}
-        showHome={showHome}
-        homeActive={view === 'home'}
-        onGoHome={onGoHome}
+        leadingActions={
+          !singleColumn &&
+          sidebarCollapsed &&
+          onToggleSidebar &&
+          !mainPageOpen &&
+          !(view === 'messages' && sidecarOpen) &&
+          (view === 'messages' || view === 'contacts') ? (
+            <button
+              type="button"
+              className="weq-sidebar-expand-btn"
+              title={`展开侧边栏（${IS_MAC ? '⌘\\' : 'Ctrl+\\'}）`}
+              aria-label="展开侧边栏"
+              aria-keyshortcuts={IS_MAC ? 'Meta+\\' : 'Control+\\'}
+              onClick={onToggleSidebar}
+            >
+              <PanelLeftOpen size={15} aria-hidden />
+              <span>展开侧边栏</span>
+            </button>
+          ) : undefined
+        }
         statusIndicators={!singleColumn ? statusIndicators : undefined}
         search={
-          showGlobalSearch ? (
-            <TitleBarSearch
-              regexSearch={regexSearch}
-              onRegexSearch={onRegexSearch}
-              persistent
-              query={query}
-              onQueryChange={onQueryChange}
-              onSearchFocus={onSearchFocus}
-              onSearchDismiss={onSearchDismiss}
-              results={searchPanel}
-            />
-          ) : null
+          <TitleBarSearch
+            regexSearch={regexSearch}
+            onRegexSearch={onRegexSearch}
+            persistent={showGlobalSearch}
+            hiddenTrigger={!showGlobalSearch}
+            query={query}
+            onQueryChange={onQueryChange}
+            onSearchFocus={onSearchFocus}
+            onSearchDismiss={onSearchDismiss}
+            results={searchPanel}
+          />
         }
         trailing={!singleColumn && <RemoteShellMenuButton />}
       />

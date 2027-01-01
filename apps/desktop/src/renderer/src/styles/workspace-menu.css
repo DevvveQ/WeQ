@@ -26,6 +26,24 @@
   overflow: hidden;
 }
 
+@keyframes weq-workspace-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .weq-workspace-menu.is-compact {
+    animation: weq-workspace-menu-in var(--weq-motion-enter, 150ms)
+      var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  }
+}
+
 .weq-dialog-layer.is-anchored-popover[data-popover-placement='above'][tabindex]
   > .weq-workspace-menu.is-compact {
   top: auto;
@@ -239,11 +257,23 @@ html[data-component-style='yunli'] {
     border-radius: var(--weq-wmenu-island-radius);
   }
   .weq-workspace-menu.is-compact .weq-workspace-actions-wrap {
-    margin-inline: var(--weq-wmenu-island-inset);
-    padding: 4px;
+    margin: 0;
+    padding: 8px 8px 6px;
     border: 0;
-    border-radius: var(--weq-wmenu-island-radius);
-    background: var(--weq-task-island);
+    border-bottom: 1px solid var(--weq-border-subtle);
+    border-radius: 0;
+    background: transparent;
+  }
+  .weq-workspace-menu.is-compact .weq-workspace-actions-wrap[data-has-tasks-body='true'] {
+    margin-top: 4px;
+    border-top: 1px solid var(--weq-border-subtle);
+  }
+  .weq-workspace-menu.is-compact .weq-workspace-actions-head {
+    padding: 0 6px 4px;
+    color: var(--weq-fg-primary);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 20px;
   }
   .weq-workspace-menu.is-compact .weq-workspace-actions {
     margin-inline: 0;
@@ -379,12 +409,31 @@ html[data-component-style='yunli'] {
 }
 
 .weq-workspace-actions-wrap {
+  position: relative;
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 4px;
-  padding: 6px 8px 8px;
+  gap: 6px;
+  padding: 8px 8px 8px;
   border-block: 1px solid var(--weq-border-subtle);
+}
+
+.weq-workspace-actions-wrap:first-child {
+  border-top: 0;
+}
+
+.weq-workspace-actions-wrap[data-has-more-below='true']::after {
+  content: '';
+  position: absolute;
+  inset-inline: 8px;
+  bottom: 6px;
+  height: 22px;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    color-mix(in srgb, var(--weq-bg-surface) 92%, transparent)
+  );
 }
 
 .weq-workspace-actions-head {
@@ -393,9 +442,10 @@ html[data-component-style='yunli'] {
   justify-content: space-between;
   gap: 8px;
   padding: 0 2px;
-  color: var(--weq-fg-secondary);
-  font-size: 11px;
-  line-height: 16px;
+  color: var(--weq-fg-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 18px;
 }
 
 .weq-workspace-customize-btn {
@@ -405,10 +455,11 @@ html[data-component-style='yunli'] {
   height: 22px;
   padding: 0 6px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--weq-radius-control, 5px);
   background: transparent;
   color: var(--weq-fg-secondary);
   font-size: 11px;
+  font-weight: 400;
   cursor: pointer;
 }
 
@@ -419,9 +470,13 @@ html[data-component-style='yunli'] {
 .weq-workspace-actions {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   padding: 0;
-  max-height: 204px;
+  max-height: min(312px, calc(100dvh - 160px));
   overflow-y: auto;
   scrollbar-width: thin;
+}
+
+.weq-workspace-actions-wrap[data-has-tasks-body='true'] .weq-workspace-actions {
+  max-height: 204px;
 }
 
 .weq-workspace-actions-empty {
@@ -521,8 +576,9 @@ html[data-component-style='yunli'] {
 }
 
 @media (hover: none), (pointer: coarse) {
+  /* 触控设备下隐藏压在 48px 格子右上角的微缩图钉，改由顶部「自定义」入口调整布局防误触。 */
   .weq-workspace-pin-btn {
-    opacity: 0.72;
+    display: none;
   }
 }
 

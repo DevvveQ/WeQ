@@ -10,6 +10,7 @@ import {
 import {
   allowedZonesForMainNavigationId,
   canPlaceInZone,
+  isMainNavigationVisible,
   isToolNavigationId,
   moveMainNavigationItem,
   normalizeMainNavigationLayout,
@@ -21,6 +22,7 @@ import {
 } from '@weq/service/main-navigation';
 import { APP_NAVIGATION } from '../../lib/appNavigation';
 import { changePreference, usePreferenceValue } from '../../lib/clientPreferences';
+import { client } from '../../trpc/client';
 import { SegmentedControl } from '../SegmentedControl';
 import { Card, Row } from './controls';
 import { SharedDisplayToggle } from './SharedDisplayToggle';
@@ -78,7 +80,14 @@ export function MainNavigationLayoutCard() {
   const [dropTargetId, setDropTargetId] = useState<MainNavigationItemId | null>(null);
 
   const commit = (next: typeof layout) => {
+    const prevHomeVisible = isMainNavigationVisible(layout, 'home');
+    const nextHomeVisible = isMainNavigationVisible(next, 'home');
     void changePreference('mainNavigationLayout', next);
+    if (prevHomeVisible !== nextHomeVisible) {
+      void client?.bootstrap?.setHomeSettings
+        ?.mutate?.({ showHome: nextHomeVisible })
+        ?.catch?.(() => {});
+    }
   };
 
   const clearDrag = () => {
@@ -104,7 +113,13 @@ export function MainNavigationLayoutCard() {
     event.preventDefault();
     event.stopPropagation();
     if (drag && drag.id !== targetId && canPlaceInZone(drag.id, zone)) {
-      commit(moveMainNavigationItem(layout, drag.id, zone, index));
+      // moveMainNavigationItem 先移除原条目再按索引插入：同区向下拖拽需减 1，保证始终落在目标顶边指示线之前。
+      const sourceIndex =
+        drag.from === zone
+          ? (layout[zone] as readonly MainNavigationItemId[]).indexOf(drag.id)
+          : -1;
+      const insertIndex = sourceIndex >= 0 && sourceIndex < index ? index - 1 : index;
+      commit(moveMainNavigationItem(layout, drag.id, zone, insertIndex));
     }
     clearDrag();
   };
@@ -152,6 +167,12 @@ export function MainNavigationLayoutCard() {
             setDropZone(zone);
             setDropTargetId(null);
           }}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              setDropZone((current) => (current === zone ? null : current));
+              setDropTargetId(null);
+            }
+          }}
           onDrop={(event) => handleZoneDrop(zone, event)}
         >
           {ids.map((id, index) => {
@@ -181,6 +202,11 @@ export function MainNavigationLayoutCard() {
                   event.dataTransfer.dropEffect = 'move';
                   setDropZone(zone);
                   setDropTargetId(id);
+                }}
+                onDragLeave={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                    setDropTargetId((current) => (current === id ? null : current));
+                  }
                 }}
                 onDrop={(event) => handleItemDrop(zone, id, index, event)}
               >
@@ -286,10 +312,11 @@ export function MainNavigationLayoutCard() {
       <Row
         settingId="show-global-search"
         label="显示全局搜索"
-        desc="关闭后隐藏标题栏全局搜索框，并停用快捷键触发。"
+        desc="关闭后隐藏标题栏全局搜索框，仍可通过 ⌘K / Ctrl+K 临时唤出。"
         control={<SharedDisplayToggle name="showGlobalSearch" label="显示全局搜索" />}
       />
       <Row
+        settingId="main-navigation-tasks"
         label="任务入口形态"
         desc="选择任务面板在左下角菜单中的呈现方式（不可放入主导航）。"
         control={

@@ -8,11 +8,8 @@ import {
   normalizeHomeSettings,
   type HomeSettings,
 } from '@weq/service/home-settings';
-import {
-  isMainNavigationVisible,
-  moveMainNavigationItem,
-  normalizeMainNavigationLayout,
-} from '@weq/service/main-navigation';
+import { isMainNavigationVisible, moveMainNavigationItem } from '@weq/service/main-navigation';
+import { resolveMainNavigationLayout } from '../../lib/appNavigation';
 import { changePreference, usePreferenceValue } from '../../lib/clientPreferences';
 import { trpc } from '../../trpc/client';
 import { useTabActive } from '../RetainedTabs.shared';
@@ -54,12 +51,10 @@ export function HomeSettingsSection() {
   );
   const valid = blockedWords.length <= 1000 && blockedWords.every((word) => word.length <= 200);
   const rawLayout = usePreferenceValue('mainNavigationLayout');
-  const navLayout = normalizeMainNavigationLayout(rawLayout, {
-    legacyShowHome: home?.showHome,
-  });
+  const navLayout = resolveMainNavigationLayout(rawLayout, home?.showHome);
   const disabled = !home;
   const showHome = home
-    ? home.showHome && isMainNavigationVisible(navLayout, 'home')
+    ? isMainNavigationVisible(navLayout, 'home')
     : DEFAULT_HOME_SETTINGS.showHome;
   const contentDisabled = disabled || !showHome;
   const showHitokoto = showHome && (home?.showHitokoto ?? false);
@@ -122,7 +117,7 @@ export function HomeSettingsSection() {
         <Row
           settingId="home-show"
           label="显示主页"
-          desc="关闭后隐藏顶栏主页图标和导航入口，启动或默认打开将自动进入消息。"
+          desc="关闭后隐藏顶栏主页图标和导航入口，启动或默认打开将自动回退到首个可见页面。"
           control={
             <Toggle
               label="显示主页"

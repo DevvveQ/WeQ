@@ -128,7 +128,6 @@ function DesktopFixture() {
           )
         }
         onViewChange={shell.switchView}
-        onGoHome={() => shell.switchView('home')}
         onQueryChange={shell.setQuery}
         onContactTabChange={shell.changeContactTab}
         onSidebarWidthChange={shell.updateSidebarWidth}

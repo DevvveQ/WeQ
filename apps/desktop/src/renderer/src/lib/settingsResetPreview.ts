@@ -510,7 +510,7 @@ export function describeSettingsReset(
   }
   if (item.id === 'main-navigation-layout:mainNavigationLayout') {
     const taskLabels: Record<string, string> = {
-      'menu-expanded': '菜单展开卡片',
+      'menu-expanded': '菜单内展开卡片',
       'menu-entry': '菜单工具入口',
       hidden: '隐藏',
     };

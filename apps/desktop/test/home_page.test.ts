@@ -238,7 +238,7 @@ describe('主页显示与偏好', () => {
       settingId: 'home-show',
     });
     expect(
-      searchAppEntries('回忆胶囊').some(
+      searchAppEntries('往年今日').some(
         (e) =>
           e.target.kind === 'setting' &&
           e.target.section === 'home' &&
@@ -290,7 +290,7 @@ describe('主页显示与偏好', () => {
     expect(findLinkedAppEntry('general.home', true)).toBeDefined();
     expect(findLinkedAppEntry('general.home', false)).toBeUndefined();
 
-    // 顶栏 Logo 按钮：关闭显示主页时完全移除，保留用户信息与拖拽区
+    // 顶栏已移除重复 Logo 按钮，保留用户信息与拖拽区
     const host = document.createElement('div');
     document.body.append(host);
     const root = createRoot(host);
@@ -303,10 +303,7 @@ describe('主页显示与偏好', () => {
       avatarUrl: null,
     };
     try {
-      act(() => root.render(createElement(TitleBar, { user, showHome: true })));
-      expect(host.querySelector('.app-title-bar-logo-wrap')).not.toBeNull();
-      expect(host.querySelector('.app-title-bar-drag')).not.toBeNull();
-      act(() => root.render(createElement(TitleBar, { user, showHome: false })));
+      act(() => root.render(createElement(TitleBar, { user })));
       expect(host.querySelector('.app-title-bar-logo-wrap')).toBeNull();
       expect(host.querySelector('.app-title-bar-user')).not.toBeNull();
       expect(host.querySelector('.app-title-bar-drag')).not.toBeNull();

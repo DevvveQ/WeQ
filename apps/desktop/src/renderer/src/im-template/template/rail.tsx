@@ -20,13 +20,13 @@ import {
   FolderInput,
   SlidersHorizontal,
 } from 'lucide-react';
-import { Fragment, useEffect, useId, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 import {
   canPlaceInZone,
   isMainNavigationItemId,
+  isMainNavigationVisible,
   moveMainNavigationItem,
-  normalizeMainNavigationLayout,
   type MainNavigationItemId,
   type MainNavigationZone,
 } from '@weq/service/main-navigation';
@@ -36,6 +36,8 @@ import { Avatar } from './primitives';
 import type { MainView, SettingsTab, User } from './types';
 import { displayUserName } from './user';
 import '../../styles/rail-navigation.css';
+import { OverlayLayer } from '../../components/OverlayLayer';
+import type { OverlayAnchor } from '../../lib/overlayAnchor.shared';
 import { useWorkspaceMainPageOpen } from '../../components/WorkspacePages.shared';
 import { preloadWorkspace } from '../../components/lazyWorkspaces.shared';
 import { ReminderCount, ReminderDot } from '../../components/ReminderBadge';
@@ -45,10 +47,12 @@ import {
   activateNavigation,
   railBottomEntries,
   railTopEntries,
+  resolveMainNavigationLayout,
   type AppNavigationEntry,
   type NavigationTool,
 } from '../../lib/appNavigation';
 import { changePreference, usePreferenceValue } from '../../lib/clientPreferences';
+import { client } from '../../trpc/client';
 
 const QZONE_STAR_PATH =
   'M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z';
@@ -187,16 +191,14 @@ export function AppRail({
     id: MainNavigationItemId;
     zone: 'top' | 'bottom';
     label: string;
-    x: number;
-    y: number;
+    anchor: OverlayAnchor;
+    trigger: HTMLElement | null;
   } | null>(null);
   const railRef = useRef<HTMLElement | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const yunli = useThemeStore((state) => state.componentStyle === 'yunli');
   const rawMainNavigationLayout = usePreferenceValue('mainNavigationLayout');
-  const mainNavigationLayout = normalizeMainNavigationLayout(rawMainNavigationLayout, {
-    legacyShowHome: showHome,
-  });
+  const mainNavigationLayout = resolveMainNavigationLayout(rawMainNavigationLayout, showHome);
   const mainPageOpen = useWorkspaceMainPageOpen();
   const activeView = view;
   const reselectMessages =
@@ -221,24 +223,19 @@ export function AppRail({
     };
   }, [profileOpen]);
 
+  const closeContextMenu = useCallback((restoreFocus = false) => {
+    setContextMenu((current) => {
+      if (restoreFocus && current?.trigger?.isConnected) {
+        current.trigger.focus({ preventScroll: true });
+      }
+      return null;
+    });
+  }, []);
+
   useEffect(() => {
     if (!contextMenu) return;
-    const closeOnPointer = (event: globalThis.PointerEvent) => {
-      if (event.target instanceof Node && contextMenuRef.current?.contains(event.target)) return;
-      setContextMenu(null);
-    };
-    const closeOnKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') setContextMenu(null);
-    };
-    const closeOnScroll = () => setContextMenu(null);
-    document.addEventListener('pointerdown', closeOnPointer, true);
-    document.addEventListener('keydown', closeOnKey);
-    window.addEventListener('resize', closeOnScroll);
-    return () => {
-      document.removeEventListener('pointerdown', closeOnPointer, true);
-      document.removeEventListener('keydown', closeOnKey);
-      window.removeEventListener('resize', closeOnScroll);
-    };
+    const first = contextMenuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]');
+    first?.focus({ preventScroll: true });
   }, [contextMenu]);
 
   function selectView(nextView: MainView) {
@@ -254,22 +251,58 @@ export function AppRail({
   }
 
   const openContextMenu = (
-    event: React.MouseEvent,
+    event: React.MouseEvent<HTMLElement>,
     id: MainNavigationItemId,
     zone: 'top' | 'bottom',
     label: string,
   ) => {
     event.preventDefault();
     setProfileOpen(false);
-    const maxX = Math.max(8, window.innerWidth - 200);
-    const maxY = Math.max(8, window.innerHeight - 160);
+    const x = event.clientX;
+    const y = event.clientY;
+    const rect = {
+      x,
+      y,
+      left: x,
+      top: y,
+      right: x,
+      bottom: y,
+      width: 0,
+      height: 0,
+      toJSON: () => ({}),
+    } as DOMRect;
     setContextMenu({
       id,
       zone,
       label,
-      x: Math.min(event.clientX, maxX),
-      y: Math.min(event.clientY, maxY),
+      anchor: { element: null, rect },
+      trigger: event.currentTarget,
     });
+  };
+
+  const handleContextMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const items = [
+      ...(contextMenuRef.current?.querySelectorAll<HTMLButtonElement>(
+        '[role="menuitem"]:not(:disabled)',
+      ) ?? []),
+    ];
+    if (!items.length) return;
+    const current = items.indexOf(event.target as HTMLButtonElement);
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      items[(current + 1 + items.length) % items.length]?.focus();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      items[(current - 1 + items.length) % items.length]?.focus();
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      items[0]?.focus();
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      items[items.length - 1]?.focus();
+    } else if (event.key === 'Tab') {
+      closeContextMenu(false);
+    }
   };
 
   const renderRailEntry = (
@@ -400,11 +433,15 @@ export function AppRail({
 
   const moveContextItem = (nextZone: MainNavigationZone) => {
     if (!contextMenu) return;
-    void changePreference(
-      'mainNavigationLayout',
-      moveMainNavigationItem(mainNavigationLayout, contextMenu.id, nextZone),
-    );
-    setContextMenu(null);
+    const nextLayout = moveMainNavigationItem(mainNavigationLayout, contextMenu.id, nextZone);
+    void changePreference('mainNavigationLayout', nextLayout);
+    if (contextMenu.id === 'home') {
+      const nextHomeVisible = isMainNavigationVisible(nextLayout, 'home');
+      void client?.bootstrap?.setHomeSettings
+        ?.mutate?.({ showHome: nextHomeVisible })
+        ?.catch?.(() => {});
+    }
+    closeContextMenu(false);
   };
 
   return (
@@ -479,49 +516,59 @@ export function AppRail({
         {footerContent}
       </div>
       {contextMenu ? (
-        <div
-          ref={contextMenuRef}
-          role="menu"
-          aria-label={`${contextMenu.label}导航操作`}
-          className="weq-rail-context-menu"
-          style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
+        <OverlayLayer
+          presentation="popover"
+          layerKind="menu"
+          fade={false}
+          anchor={contextMenu.anchor}
+          anchorPlacement="side"
+          className="weq-rail-context-layer"
+          onClose={() => closeContextMenu(true)}
         >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => moveContextItem(contextMenu.zone === 'top' ? 'bottom' : 'top')}
+          <div
+            ref={contextMenuRef}
+            role="menu"
+            aria-label={`${contextMenu.label}导航操作`}
+            className="weq-rail-context-menu"
+            onKeyDown={handleContextMenuKeyDown}
           >
-            {contextMenu.zone === 'top' ? (
-              <ArrowDownToLine size={14} aria-hidden />
-            ) : (
-              <ArrowUpToLine size={14} aria-hidden />
-            )}
-            <span>{contextMenu.zone === 'top' ? '移至左栏置底' : '移至左栏置顶'}</span>
-          </button>
-          <button type="button" role="menuitem" onClick={() => moveContextItem('menu')}>
-            <FolderInput size={14} aria-hidden />
-            <span>收纳进菜单</span>
-          </button>
-          {canPlaceInZone(contextMenu.id, 'hidden') ? (
-            <button type="button" role="menuitem" onClick={() => moveContextItem('hidden')}>
-              <EyeOff size={14} aria-hidden />
-              <span>隐藏此入口</span>
-            </button>
-          ) : null}
-          {onOpenMainNavSettings ? (
             <button
               type="button"
               role="menuitem"
-              onClick={() => {
-                setContextMenu(null);
-                onOpenMainNavSettings();
-              }}
+              onClick={() => moveContextItem(contextMenu.zone === 'top' ? 'bottom' : 'top')}
             >
-              <SlidersHorizontal size={14} aria-hidden />
-              <span>自定义主导航…</span>
+              {contextMenu.zone === 'top' ? (
+                <ArrowDownToLine size={14} aria-hidden />
+              ) : (
+                <ArrowUpToLine size={14} aria-hidden />
+              )}
+              <span>{contextMenu.zone === 'top' ? '移至左栏置底' : '移至左栏置顶'}</span>
             </button>
-          ) : null}
-        </div>
+            <button type="button" role="menuitem" onClick={() => moveContextItem('menu')}>
+              <FolderInput size={14} aria-hidden />
+              <span>收纳进菜单</span>
+            </button>
+            {canPlaceInZone(contextMenu.id, 'hidden') ? (
+              <button type="button" role="menuitem" onClick={() => moveContextItem('hidden')}>
+                <EyeOff size={14} aria-hidden />
+                <span>隐藏此入口</span>
+              </button>
+            ) : null}
+            {onOpenMainNavSettings ? (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  closeContextMenu(false);
+                  onOpenMainNavSettings();
+                }}
+              >
+                <SlidersHorizontal size={14} aria-hidden />
+                <span>自定义主导航…</span>
+              </button>
+            ) : null}
+          </div>
+        </OverlayLayer>
       ) : null}
     </aside>
   );

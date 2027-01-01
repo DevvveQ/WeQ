@@ -115,8 +115,6 @@ function ShellFrameHarness() {
       >
         <TitleBar
           user={user}
-          homeActive
-          onGoHome={() => {}}
           statusIndicators={statusIndicators}
           search={<TitleBarSearch persistent query="" onQueryChange={() => {}} />}
         />

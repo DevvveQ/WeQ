@@ -25,7 +25,7 @@ import { ShieldAlert, X, Maximize2, Minimize2, Pin, SlidersHorizontal } from 'lu
 import {
   canPlaceInZone,
   isMainNavigationItemId,
-  normalizeMainNavigationLayout,
+  isMainNavigationVisible,
   toggleMainNavigationZone,
 } from '@weq/service/main-navigation';
 import { useOpenAnnouncement } from '../lib/announcementPresentation';
@@ -44,7 +44,7 @@ import {
   useWorkspaceSettingsBadge,
   useWorkspaceTaskBadge,
 } from '../hooks/useWorkspaceEntryBadges';
-import { trpc } from '../trpc/client';
+import { client, trpc } from '../trpc/client';
 import {
   useContentExportRequest,
   useContentAnalysisRequest,
@@ -57,7 +57,11 @@ import { createToolDraft, type ToolDraft } from '../../../shared/content_selecti
 import { initialExportMode } from '../views/export/exportScope';
 import { useQQReadActivity } from '../hooks/useQQAutoRefresh';
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
-import { APP_NAVIGATION, navigationEntries } from '../lib/appNavigation';
+import {
+  APP_NAVIGATION,
+  navigationEntries,
+  resolveMainNavigationLayout,
+} from '../lib/appNavigation';
 import { changePreference, usePreferenceValue } from '../lib/clientPreferences';
 import type {
   AnalysisReportRequest,
@@ -108,6 +112,7 @@ export function WorkspaceTools({
   accountScope,
   footerControls,
   activeView,
+  legacyShowHome,
   onOpenAnalysis,
   onOpenComposition,
   onNavigateView,
@@ -132,6 +137,7 @@ export function WorkspaceTools({
   accountScope: string;
   footerControls: ReactNode;
   activeView?: MainView;
+  legacyShowHome?: boolean;
   onOpenAnalysis: (report: AnalysisReportRequest) => void;
   onOpenComposition?: () => void;
   onNavigateView?: (view: MainView) => void;
@@ -680,10 +686,32 @@ export function WorkspaceTools({
   }
   const compactFallbackPreview = lockedCompactPreviewRef.current?.preview ?? latestCompactPreview;
   const rawMainNavigationLayout = usePreferenceValue('mainNavigationLayout');
-  const mainNavigationLayout = normalizeMainNavigationLayout(rawMainNavigationLayout);
+  const mainNavigationLayout = resolveMainNavigationLayout(rawMainNavigationLayout, legacyShowHome);
   const showCompactTasksBody =
     expanded || mobile || mainNavigationLayout.tasksPlacement === 'menu-expanded';
   const menuEntries = navigationEntries('workspace', true, true, mainNavigationLayout);
+  const actionsNavRef = useRef<HTMLElement | null>(null);
+  const [actionsMoreBelow, setActionsMoreBelow] = useState(false);
+  const syncActionsOverflow = useCallback(() => {
+    const el = actionsNavRef.current;
+    if (!el) {
+      setActionsMoreBelow(false);
+      return;
+    }
+    setActionsMoreBelow(el.scrollHeight - el.clientHeight - el.scrollTop > 4);
+  }, []);
+  useLayoutEffect(() => {
+    if (!compactMenuOpen) {
+      setActionsMoreBelow(false);
+      return;
+    }
+    syncActionsOverflow();
+    const el = actionsNavRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(syncActionsOverflow);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [compactMenuOpen, menuEntries.length, showCompactTasksBody, syncActionsOverflow]);
   const items = [
     ...(mainNavigationLayout.tasksPlacement === 'menu-entry'
       ? [
@@ -863,7 +891,11 @@ export function WorkspaceTools({
         ) : null}
         {!expanded ? (
           <>
-            <div className="weq-workspace-actions-wrap">
+            <div
+              className="weq-workspace-actions-wrap"
+              data-has-tasks-body={showCompactTasksBody ? 'true' : undefined}
+              data-has-more-below={actionsMoreBelow ? 'true' : undefined}
+            >
               <div className="weq-workspace-actions-head">
                 <span>菜单</span>
                 {onOpenMainNavSettings ? (
@@ -878,7 +910,12 @@ export function WorkspaceTools({
                 ) : null}
               </div>
               {items.length > 0 ? (
-                <nav className="weq-workspace-actions" aria-label="内容工具">
+                <nav
+                  ref={actionsNavRef}
+                  className="weq-workspace-actions"
+                  aria-label="内容工具"
+                  onScroll={syncActionsOverflow}
+                >
                   {items.map((item) => (
                     <div key={item.id} className="weq-workspace-action-cell">
                       <button
@@ -906,10 +943,18 @@ export function WorkspaceTools({
                           onClick={(event) => {
                             event.stopPropagation();
                             if (isMainNavigationItemId(item.id)) {
-                              void changePreference(
-                                'mainNavigationLayout',
-                                toggleMainNavigationZone(mainNavigationLayout, item.id),
+                              const nextLayout = toggleMainNavigationZone(
+                                mainNavigationLayout,
+                                item.id,
                               );
+                              void changePreference('mainNavigationLayout', nextLayout);
+                              if (item.id === 'home') {
+                                void client?.bootstrap?.setHomeSettings
+                                  ?.mutate?.({
+                                    showHome: isMainNavigationVisible(nextLayout, 'home'),
+                                  })
+                                  ?.catch?.(() => {});
+                              }
                             }
                           }}
                         >

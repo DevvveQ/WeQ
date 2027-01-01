@@ -121,20 +121,36 @@ describe('共用功能导航', () => {
       'more',
     ]);
     const moreIds = navigationEntries('mobile-more').map(({ id }) => id);
-    const qzoneIndex = moreIds.indexOf('qzone');
-    expect(moreIds.slice(qzoneIndex, qzoneIndex + 3)).toEqual(['qzone', 'channel', 'mail']);
+    expect(moreIds.slice(0, 5)).toEqual(['home', 'qzone', 'collections', 'channel', 'mail']);
     expect(navigationEntries('rail').map(({ id }) => id)).toContain('qzone');
   });
 
-  it('竖版更多展示 QQ 频道并紧跟在 QQ 空间之后，不展示频道私聊和助手', () => {
+  it('竖版底栏与更多遵循 mainNavigationLayout 可见性与顺序（含 WeQ 助手，不展示频道私聊）', () => {
     const moreIds = navigationEntries('mobile-more').map(({ id }) => id);
     const searchIds = navigationEntries('search').map(({ id }) => id);
     expect(moreIds).toContain('channel');
-    for (const id of ['guild-direct', 'assistant']) {
-      expect(moreIds).not.toContain(id);
-      expect(searchIds).toContain(id);
-    }
+    expect(moreIds).toContain('assistant');
+    expect(moreIds).not.toContain('guild-direct');
+    expect(searchIds).toContain('guild-direct');
+    expect(searchIds).toContain('assistant');
     expect(navigationEntries('workspace').map(({ id }) => id)).toContain('channel');
+
+    const hiddenContacts = moveMainNavigationItem(
+      DEFAULT_MAIN_NAVIGATION_LAYOUT,
+      'contacts',
+      'hidden',
+    );
+    expect(navigationEntries('mobile-tabs', false, true, hiddenContacts).map((e) => e.id)).toEqual([
+      'messages',
+      'more',
+    ]);
+    const reordered = moveMainNavigationItem(
+      DEFAULT_MAIN_NAVIGATION_LAYOUT,
+      'on-this-day',
+      'top',
+      0,
+    );
+    expect(navigationEntries('mobile-more', true, true, reordered)[0]?.id).toBe('on-this-day');
   });
 
   it('搜索与导航展示同名功能并指向相同目标', () => {

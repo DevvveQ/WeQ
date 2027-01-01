@@ -2,10 +2,8 @@ import { Minimize2, PlayCircle, Power } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { WindowCloseBehavior } from '@weq/service';
 import { resolveEffectiveStartupPage } from '@weq/service/home-settings';
-import {
-  isMainNavigationVisible,
-  normalizeMainNavigationLayout,
-} from '@weq/service/main-navigation';
+import { isMainNavigationVisible } from '@weq/service/main-navigation';
+import { resolveMainNavigationLayout } from '../../lib/appNavigation';
 import { usePreferenceValue } from '../../lib/clientPreferences';
 import { trpc } from '../../trpc/client';
 import { useQQAutoRefresh } from '../../hooks/useQQAutoRefresh';
@@ -43,11 +41,8 @@ export function StartupSection() {
   const data = status.data;
   const configuredStartupPage = settings.data?.startupPage ?? 'home';
   const rawNavLayout = usePreferenceValue('mainNavigationLayout');
-  const navLayout = normalizeMainNavigationLayout(rawNavLayout, {
-    legacyShowHome: settings.data?.home?.showHome,
-  });
-  const homeHidden =
-    settings.data?.home?.showHome === false || !isMainNavigationVisible(navLayout, 'home');
+  const navLayout = resolveMainNavigationLayout(rawNavLayout, settings.data?.home?.showHome);
+  const homeHidden = !isMainNavigationVisible(navLayout, 'home');
   const messagesHidden = !isMainNavigationVisible(navLayout, 'messages');
   const effectiveStartupPage = resolveEffectiveStartupPage(
     configuredStartupPage,

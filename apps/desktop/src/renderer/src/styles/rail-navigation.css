@@ -238,19 +238,21 @@ html[data-component-style='yunli'][data-weq-layout='single'] .app-shell .rail-la
   }
 }
 
-.weq-rail-context-menu {
-  position: fixed;
-  z-index: 1200;
+html .weq-rail-context-layer[tabindex] > .weq-rail-context-menu {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  width: max-content;
   min-width: 184px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
   padding: 4px;
   border: 1px solid var(--weq-border-strong);
   border-radius: var(--weq-radius-card, 10px);
-  background: var(--weq-bg-surface);
+  background: color-mix(in srgb, var(--weq-bg-surface) 96%, transparent);
   color: var(--weq-fg-primary);
   box-shadow: var(--weq-shadow-card);
+  -webkit-app-region: no-drag;
 }
 
 .weq-rail-context-menu > button {
@@ -260,7 +262,7 @@ html[data-component-style='yunli'][data-weq-layout='single'] .app-shell .rail-la
   width: 100%;
   padding: 7px 10px;
   border: 0;
-  border-radius: var(--weq-radius-row, 6px);
+  border-radius: max(0px, calc(var(--weq-radius-card, 10px) - 5px));
   background: transparent;
   color: var(--weq-fg-primary);
   font-size: 12.5px;
@@ -275,4 +277,23 @@ html[data-component-style='yunli'][data-weq-layout='single'] .app-shell .rail-la
 .weq-rail-context-menu > button:focus-visible {
   outline: 2px solid var(--weq-accent-effective);
   outline-offset: -2px;
+}
+
+@keyframes weq-rail-context-menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html .weq-rail-context-layer[tabindex] > .weq-rail-context-menu {
+    transform-origin: var(--weq-popover-origin, top left);
+    animation: weq-rail-context-menu-in var(--weq-motion-enter, 150ms)
+      var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  }
 }

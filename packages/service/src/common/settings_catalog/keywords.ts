@@ -6,7 +6,7 @@ export const SETTINGS_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
   'home-tags': ['主页标签'],
   'home-greeting': ['主页问候'],
   'home-hitokoto': ['hitokoto'],
-  'home-on-this-day': ['那年今日', '回忆胶囊', '时光胶囊', '历史今日'],
+  'home-on-this-day': ['那年今日', '往年今日', '同日回顾', '历史今日'],
   'home-blocked-words': ['屏蔽词', '过滤句子'],
   'window-close-behavior': ['关闭窗口', '退出应用'],
   'windows-style-controls': ['macOS', 'Linux'],

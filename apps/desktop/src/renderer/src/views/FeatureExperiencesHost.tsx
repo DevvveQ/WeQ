@@ -7,7 +7,9 @@ import {
   type ErrorInfo,
   type ReactNode,
 } from 'react';
-import { ArrowLeft, CalendarHeart, Orbit, RotateCcw, Sticker } from 'lucide-react';
+import { ArrowLeft, ChevronRight, RotateCcw } from 'lucide-react';
+import { NAVIGATION_FEATURES } from '@weq/service/feature-catalog/navigation';
+import { AnimatedDetails } from '../components/AnimatedDetails';
 import { LoadingIndicator } from '../components/LoadingIndicator';
 import { APP_NAVIGATION } from '../lib/appNavigation';
 import type {
@@ -41,27 +43,19 @@ const EXPERIENCE_SPEC: Record<
   {
     modulePath: string;
     exportName: keyof ExperienceModule;
-    description: string;
-    icon: typeof Orbit;
   }
 > = {
   'star-orbit': {
     modulePath: './star-orbit/StarOrbitView.tsx',
     exportName: 'StarOrbitView',
-    description: '按月查看好友与群聊的互动变化与高频词。',
-    icon: Orbit,
   },
   'meme-museum': {
     modulePath: './meme-museum/MemeMuseumView.tsx',
     exportName: 'MemeMuseumView',
-    description: '按需扫描本地表情与高频复用梗图，查看首发与跨群传播记录。',
-    icon: Sticker,
   },
   'on-this-day': {
     modulePath: './on-this-day/OnThisDayView.tsx',
     exportName: 'OnThisDayView',
-    description: '按北京时间查看历年同日聊天记录，支持随机抽一天回顾。',
-    icon: CalendarHeart,
   },
 };
 
@@ -79,9 +73,9 @@ function ExperienceFallback({
   view: FeatureExperienceViewId;
   onNavigateView?: FeatureExperienceViewProps['onNavigateView'];
 }) {
-  const spec = EXPERIENCE_SPEC[view];
-  const Icon = spec.icon;
+  const Icon = APP_NAVIGATION[view].icon;
   const label = APP_NAVIGATION[view].label;
+  const description = NAVIGATION_FEATURES[view].summary ?? '';
   return (
     <section className="weq-experience-fallback" aria-label={label}>
       <div className="weq-experience-fallback-card">
@@ -90,7 +84,7 @@ function ExperienceFallback({
         </div>
         <div className="weq-experience-fallback-copy">
           <h2>{label}</h2>
-          <p className="weq-experience-fallback-desc">{spec.description}</p>
+          {description ? <p className="weq-experience-fallback-desc">{description}</p> : null}
         </div>
         {onNavigateView ? (
           <div className="weq-experience-fallback-actions">
@@ -168,7 +162,18 @@ class ExperienceErrorBoundary extends Component<
         <div className="weq-experience-fallback-card">
           <div className="weq-experience-fallback-copy">
             <h2>{label}暂时无法展示</h2>
-            <p className="weq-experience-fallback-desc">{this.state.error.message}</p>
+            <p className="weq-experience-fallback-desc">
+              页面加载或渲染遇到异常，可重试或返回消息。
+            </p>
+            {this.state.error.message ? (
+              <AnimatedDetails className="weq-experience-error-detail">
+                <summary className="weq-disclosure-summary">
+                  <ChevronRight className="weq-disclosure-chevron" size={14} aria-hidden />
+                  技术详情
+                </summary>
+                <pre>{this.state.error.message}</pre>
+              </AnimatedDetails>
+            ) : null}
           </div>
           <div className="weq-experience-fallback-actions">
             <button
@@ -230,15 +235,17 @@ export function FeatureExperiencesHost({
 
   return (
     <div className="weq-experience-host" data-experience-view={view}>
-      <ExperienceErrorBoundary view={view} onNavigateView={onNavigateView}>
-        {LazyView ? (
-          <Suspense fallback={<ExperienceLoading view={view} />}>
-            <LazyView {...viewProps} />
-          </Suspense>
-        ) : (
-          <ExperienceFallback view={view} onNavigateView={onNavigateView} />
-        )}
-      </ExperienceErrorBoundary>
+      <div key={view} className="weq-experience-stage">
+        <ExperienceErrorBoundary view={view} onNavigateView={onNavigateView}>
+          {LazyView ? (
+            <Suspense fallback={<ExperienceLoading view={view} />}>
+              <LazyView {...viewProps} />
+            </Suspense>
+          ) : (
+            <ExperienceFallback view={view} onNavigateView={onNavigateView} />
+          )}
+        </ExperienceErrorBoundary>
+      </div>
     </div>
   );
 }

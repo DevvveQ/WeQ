@@ -125,7 +125,7 @@ export const NAVIGATION_FEATURES = {
     'analysis.star-orbit',
     'analysis',
     '社交星轨',
-    ['星轨', '关系星轨', '互动星轨', '延时摄影'],
+    ['星轨', '关系星轨', '互动星轨', '延时回放'],
     {
       summary: '按月查看好友与群聊的互动轨迹与变化。',
       context: ['account'],
@@ -149,7 +149,7 @@ export const NAVIGATION_FEATURES = {
     'analysis.on-this-day',
     'analysis',
     '那年今日',
-    ['历史今日', '时光胶囊', '随机穿越一天', '回忆胶囊'],
+    ['历史今日', '往年今日', '随机看一天', '同日回顾'],
     {
       summary: '按北京时间查看历年同日聊天记录，支持随机抽取一天回顾。',
       context: ['account'],

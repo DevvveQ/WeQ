@@ -1,7 +1,7 @@
 import { NAVIGATION_FEATURES } from '@weq/service/feature-catalog/navigation';
 import {
   DEFAULT_MAIN_NAVIGATION_LAYOUT,
-  isMainNavigationItemId,
+  isToolNavigationId,
   normalizeMainNavigationLayout,
   type MainNavigationItemId,
   type MainNavigationLayout,
@@ -134,7 +134,7 @@ export const APP_NAVIGATION = {
     ...navigationMetadata('assistant'),
     icon: FEATURE_ICONS.assistant,
     target: { kind: 'tool', tool: 'assistant' },
-    placements: { workspace: 13, search: 11 },
+    placements: { 'mobile-more': 15, workspace: 13, search: 11 },
   },
   analysis: {
     ...navigationMetadata('analysis'),
@@ -168,7 +168,7 @@ export const APP_NAVIGATION = {
     icon: Settings,
     target: { kind: 'setting', section: 'startup' },
     workspace: 'settings',
-    placements: { rail: 5, 'mobile-more': 15 },
+    placements: { rail: 5, 'mobile-more': 16 },
   },
   tools: {
     ...navigationMetadata('tools'),
@@ -230,6 +230,19 @@ function navigationEntryById(id: AppNavigationId): AppNavigationEntry {
   return { id, ...APP_NAVIGATION[id] };
 }
 
+/**
+ * 解析主导航四档布局：当 `usePreferenceValue('mainNavigationLayout')` 返回未写入时的默认引用时，
+ * 才回退应用旧版 `home.showHome === false` 迁移；一旦用户显式保存过四档布局，则以四档布局为唯一真源。
+ */
+export function resolveMainNavigationLayout(
+  raw: MainNavigationLayout | null | undefined,
+  legacyShowHome?: boolean,
+): MainNavigationLayout {
+  return normalizeMainNavigationLayout(raw === DEFAULT_MAIN_NAVIGATION_LAYOUT ? undefined : raw, {
+    legacyShowHome,
+  });
+}
+
 export function railTopEntries(
   layout?: MainNavigationLayout | null,
   showHome = true,
@@ -277,15 +290,48 @@ export function navigationEntries(
       .map((id: MainNavigationItemId) => navigationEntryById(id));
   }
   const hiddenSet = new Set<string>(resolved.hidden);
+  const orderedLayoutIds: MainNavigationItemId[] = [
+    ...resolved.top,
+    ...resolved.menu,
+    ...resolved.bottom,
+  ];
+  if (surface === 'mobile-tabs') {
+    const tabIds = orderedLayoutIds.filter(
+      (id): id is 'messages' | 'contacts' =>
+        (id === 'messages' || id === 'contacts') && !hiddenSet.has(id),
+    );
+    return [...tabIds, 'more' as const].map(navigationEntryById);
+  }
+  if (surface === 'mobile-more') {
+    const moreOrder: AppNavigationId[] = [];
+    const seen = new Set<string>();
+    const pushIfAllowed = (id: AppNavigationId) => {
+      if (seen.has(id)) return;
+      if (id === 'messages' || id === 'contacts') return;
+      if (!showHome && id === 'home') return;
+      const placements: Partial<Record<NavigationSurface, number>> = APP_NAVIGATION[id].placements;
+      if (placements['mobile-more'] === undefined) return;
+      seen.add(id);
+      moreOrder.push(id);
+    };
+    const showTasks = resolved.tasksPlacement !== 'hidden';
+    let tasksInserted = false;
+    for (const id of orderedLayoutIds) {
+      if (showTasks && !tasksInserted && isToolNavigationId(id)) {
+        pushIfAllowed('tasks');
+        tasksInserted = true;
+      }
+      pushIfAllowed(id);
+    }
+    if (showTasks && !tasksInserted) {
+      pushIfAllowed('tasks');
+    }
+    return moreOrder.map(navigationEntryById);
+  }
   return Object.entries(APP_NAVIGATION)
     .map(([id, entry]): AppNavigationEntry => ({ id, ...entry }))
     .filter((entry) => entry.placements[surface] !== undefined)
     .filter((entry) => showHome || !(entry.target.kind === 'view' && entry.target.view === 'home'))
-    .filter((entry) => {
-      if (surface !== 'mobile-more') return true;
-      if (entry.id === 'tasks' && resolved.tasksPlacement === 'hidden') return false;
-      return !(isMainNavigationItemId(entry.id) && hiddenSet.has(entry.id));
-    })
     .sort((a, b) => a.placements[surface]! - b.placements[surface]!);
 }
 

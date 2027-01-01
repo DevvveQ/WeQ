@@ -170,8 +170,6 @@ describe('标题栏在线状态', () => {
       f.user.signature =
         '这是一段很长的合成个性签名，用来检查搜索栏常驻时省略和悬停全文是否正确。'.repeat(3);
       f.render();
-      const logo = f.host.querySelector<HTMLImageElement>('.app-title-bar-logo')!;
-      logo.src = `data:image/png;base64,${readFileSync(resolve('../../resources/brand/logo.png')).toString('base64')}`;
       mkdirSync(output, { recursive: true });
       const styles = [
         'index.css',
@@ -301,6 +299,61 @@ describe('标题栏在线状态', () => {
         '统一状态编辑器',
       );
       act(() => document.querySelector<HTMLButtonElement>('[aria-label="关闭在线状态"]')!.click());
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+  it('隐藏全局搜索框 UI 时，仍可通过 Cmd/Ctrl+K 临时唤出搜索输入框与结果浮层', () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const onFocus = vi.fn();
+    const onDismiss = vi.fn();
+    const user: User = {
+      id: 'self',
+      uid: 'u_self',
+      identityLabel: 'UIN',
+      identityValue: '10001',
+      username: '自己',
+      displayName: '昵称',
+      avatarUrl: null,
+      signature: '个性签名',
+    };
+    try {
+      act(() =>
+        root.render(
+          h(TitleBar, {
+            user,
+            search: h(TitleBarSearch, {
+              hiddenTrigger: true,
+              query: '',
+              onQueryChange: () => {},
+              onSearchFocus: onFocus,
+              onSearchDismiss: onDismiss,
+              results: h('div', { 'data-testid': 'search-results' }, '搜索结果'),
+            }),
+          }),
+        ),
+      );
+      const searchEl = host.querySelector<HTMLDivElement>('.weq-titlebar-search')!;
+      expect(searchEl.classList.contains('is-trigger-hidden')).toBe(true);
+      const bar = host.querySelector<HTMLElement>('.app-title-bar')!;
+      bar.getClientRects = () => [new DOMRect(0, 0, 800, 40)] as unknown as DOMRectList;
+
+      act(() => {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'k',
+            metaKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+      expect(onFocus).toHaveBeenCalled();
+      expect(searchEl.classList.contains('is-trigger-hidden-open')).toBe(true);
+      expect(document.querySelector('[data-testid="search-results"]')).not.toBeNull();
     } finally {
       act(() => root.unmount());
       host.remove();
