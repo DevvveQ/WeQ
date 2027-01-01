@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   SkipForward,
   Timer,
+  UserRound,
   X,
 } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -96,18 +97,47 @@ function triggerBrowserDownload(blob: Blob, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** 脱敏模式下渲染对比度舒适的语义代号/匿名头像，避免深色主题下默认空头像刺眼发白。 */
+function AnonymizedAvatar({
+  name,
+  mode,
+}: {
+  name: string;
+  mode: Exclude<TheaterPrivacyMode, 'original'>;
+}) {
+  if (mode === 'anonymous') {
+    return (
+      <span className="weq-ct-anon-avatar is-anonymous" aria-hidden="true">
+        <UserRound size={17} />
+      </span>
+    );
+  }
+  const match = /^参与者\s+([A-Z0-9]+)$/.exec(name.trim());
+  const glyph = match ? match[1]!.slice(0, 2) : name.trim().slice(0, 1) || '友';
+  let hash = 0;
+  for (let i = 0; i < name.length; i += 1) {
+    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  }
+  const tone = hash % 5;
+  return (
+    <span className="weq-ct-anon-avatar" data-tone={tone} aria-hidden="true">
+      {glyph}
+    </span>
+  );
+}
+
 /** 渲染消息内部富文本（支持文字、@、小黄脸系统表情、多媒体摘要标签）。 */
 function TheaterMessageBody({ msg }: { msg: TheaterMessageItem }) {
   if (!msg.elements || msg.elements.length === 0) {
-    return <span className="message-content weq-ct-text">{msg.plainText || '[消息]'}</span>;
+    return <div className="weq-ct-text">{msg.plainText || '[消息]'}</div>;
   }
   const visible = msg.elements.filter((el) => el.type !== 'reply');
   if (visible.length === 0) {
-    return <span className="message-content weq-ct-text">{msg.plainText || '[消息]'}</span>;
+    return <div className="weq-ct-text">{msg.plainText || '[消息]'}</div>;
   }
 
   return (
-    <span className="message-content weq-ct-text">
+    <div className="weq-ct-text">
       {visible.map((el, idx) => {
         const data = (el.data ?? {}) as Record<string, unknown>;
         const elemKey = `${msg.id}:${el.type}:${String(data.elementId ?? idx)}`;
@@ -187,7 +217,7 @@ function TheaterMessageBody({ msg }: { msg: TheaterMessageItem }) {
           </span>
         );
       })}
-    </span>
+    </div>
   );
 }
 
@@ -295,14 +325,18 @@ const TheaterStageRow = memo(function TheaterStageRow({
     >
       {!msg.isSelf ? (
         <div className="weq-ct-avatar-wrap">
-          <SenderAvatar
-            name={msg.senderName}
-            uin={privacyMode === 'original' ? msg.senderUin : undefined}
-            avatarUrl={avatarUrl}
-            seed={seed}
-            widget={privacyMode === 'original' ? dress.widget : null}
-            enableQqShow={false}
-          />
+          {privacyMode === 'original' ? (
+            <SenderAvatar
+              name={msg.senderName}
+              uin={msg.senderUin}
+              avatarUrl={avatarUrl}
+              seed={seed}
+              widget={dress.widget}
+              enableQqShow={false}
+            />
+          ) : (
+            <AnonymizedAvatar name={msg.senderName} mode={privacyMode} />
+          )}
         </div>
       ) : null}
 
@@ -364,14 +398,18 @@ const TheaterStageRow = memo(function TheaterStageRow({
 
       {msg.isSelf ? (
         <div className="weq-ct-avatar-wrap">
-          <SenderAvatar
-            name={msg.senderName}
-            uin={privacyMode === 'original' ? msg.senderUin : undefined}
-            avatarUrl={avatarUrl}
-            seed={seed}
-            widget={privacyMode === 'original' ? dress.widget : null}
-            enableQqShow={false}
-          />
+          {privacyMode === 'original' ? (
+            <SenderAvatar
+              name={msg.senderName}
+              uin={msg.senderUin}
+              avatarUrl={avatarUrl}
+              seed={seed}
+              widget={dress.widget}
+              enableQqShow={false}
+            />
+          ) : (
+            <AnonymizedAvatar name={msg.senderName} mode={privacyMode} />
+          )}
         </div>
       ) : null}
     </div>
