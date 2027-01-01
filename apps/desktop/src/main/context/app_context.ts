@@ -238,6 +238,7 @@ import {
   OnThisDayService,
   TimeMachineService,
   MemeMuseumService,
+  resolveMemeMuseumStorePath,
   ChatImagePredownloadScheduler,
   resolveChatpicFile,
   type UserConfigService,
@@ -3489,14 +3490,58 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           return out;
         },
       }),
-      onThisDay: new OnThisDayService(session, {
-        msgDb: new QqDb(guardedNt, {
-          dbPath: session.msgDbPath,
-          key: session.context.dbKey,
-          algo: algoFor(session.context, session.msgDbPath),
-        }),
-        cacheDirectory: userConfig.cacheDir(join('on-this-day', exportConfigId)),
-      }),
+      onThisDay: (() => {
+        const msgDir = dirname(session.msgDbPath);
+        const openOptionalQqDb = (dbPath: string | null | undefined): QqDb | undefined =>
+          dbPath && existsSync(dbPath)
+            ? new QqDb(guardedNt, {
+                dbPath,
+                key: session.context.dbKey,
+                algo: algoFor(session.context, dbPath),
+              })
+            : undefined;
+        const groupInfoDbPath =
+          resourcePlatform.groupInfoDbPath(session.context.uin) ?? join(msgDir, 'group_info.db');
+        const profileInfoDbPath =
+          resourcePlatform.profileInfoDbPath(session.context.uin) ??
+          join(msgDir, 'profile_info.db');
+        const fileAssistantDbPath = join(msgDir, 'file_assistant.db');
+        const guildMsgDbPath = join(msgDir, 'guild_msg.db');
+        const contactHistoryDir = userConfig.cacheDir(
+          join('contacts', exportConfigId, session.context.uin),
+        );
+        return new OnThisDayService(session, {
+          msgDb: new QqDb(guardedNt, {
+            dbPath: session.msgDbPath,
+            key: session.context.dbKey,
+            algo: algoFor(session.context, session.msgDbPath),
+          }),
+          groupInfoDb: openOptionalQqDb(groupInfoDbPath),
+          profileInfoDb: openOptionalQqDb(profileInfoDbPath),
+          fileAssistantDb: openOptionalQqDb(fileAssistantDbPath),
+          guildMsgDb: openOptionalQqDb(guildMsgDbPath),
+          recallArchiveDbPath: antiRecall.archive?.path,
+          memeMuseumDbPath: resolveMemeMuseumStorePath({
+            uin: String(session.context.uin),
+            configId: exportConfigId,
+            msgDbPath: session.msgDbPath,
+            cacheRoot: userConfig.cacheDir('meme-museum'),
+          }),
+          contactHistoryDbPath: join(contactHistoryDir, 'history.v2.sqlite'),
+          cacheDirectory: userConfig.cacheDir(join('on-this-day', exportConfigId)),
+          mediaCacheDirectory: userConfig.cacheDir('media'),
+          onlineProviders: {
+            getQzoneMemories: (year, signal) => webQuery.getQzoneMemories(year, signal),
+            getSignatureHistory: (uin, before) =>
+              target.services?.profileExtras.signatureHistory(uin, before) ??
+              Promise.resolve({ items: [], nextCursor: null, hasMore: false }),
+            getSelfAvatarHistory: (before) =>
+              target.services?.profileExtras.avatarHistory(before) ??
+              Promise.resolve({ items: [], nextCursor: null, hasMore: false }),
+            getYundongStepRecord: (params) => webQuery.getYundongStepRecord(params),
+          },
+        });
+      })(),
       timeMachine: new TimeMachineService(session, {
         msgDb: new QqDb(guardedNt, {
           dbPath: session.msgDbPath,
