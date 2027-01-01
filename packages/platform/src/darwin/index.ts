@@ -30,7 +30,7 @@ import { existsSync } from 'node:fs';
 import type { Platform } from '../types';
 import { weqAppDataRoot } from '../app_data_root';
 import { readLauncherCount, readQqVersion } from '../qq_meta';
-import { createQqOnlineProbe } from './online_probe';
+import { QqMultiInstanceConflictError, createQqOnlineProbe } from './online_probe';
 import { probeQqRuntimeModules } from './runtime_module_probe';
 import {
   candidateQqRoots,
@@ -81,6 +81,27 @@ export function createDarwinPlatform(
   // to null (no dir can be derived), matching a "not found on disk" outcome.
   const uid = (uin: string): string => getUidForUin(uin) ?? '';
   const probeOnline = createQqOnlineProbe();
+  const nativeOnlineInflight = new Map<string, Promise<number | null>>();
+  const probeOnlineViaNative = (dbPath: string): Promise<number | null> => {
+    const existing = nativeOnlineInflight.get(dbPath);
+    if (existing) return existing;
+    const pending = (async () => {
+      const probe = await native.ntHelper.probeDbLockAsync!(dbPath, 'QQ');
+      if (!probe.success) {
+        if (!existsSync(dbPath)) return null;
+        throw new Error(probe.msg || '无法检查 QQ 消息数据库的占用状态');
+      }
+      const holders = [
+        ...new Set(probe.holders.filter((h) => isQqProcessName(h.name)).map((h) => h.pid)),
+      ].sort((a, b) => a - b);
+      if (holders.length > 1) throw new QqMultiInstanceConflictError(holders);
+      return holders.length === 1 ? holders[0]! : null;
+    })().finally(() => {
+      if (nativeOnlineInflight.get(dbPath) === pending) nativeOnlineInflight.delete(dbPath);
+    });
+    nativeOnlineInflight.set(dbPath, pending);
+    return pending;
+  };
 
   const home = undefined; // let the helpers default to os.homedir()
 
@@ -218,7 +239,11 @@ export function createDarwinPlatform(
     resolveQqPid: (u: string) => resolveQqPid(u),
     resolveQqPidAsync: (u: string) => {
       const dbPath = findNtMsgDb(uid(u), home, override());
-      return dbPath ? probeOnline(dbPath) : Promise.resolve(null);
+      if (!dbPath) return Promise.resolve(null);
+      if (typeof native.ntHelper.probeDbLockAsync === 'function') {
+        return probeOnlineViaNative(dbPath);
+      }
+      return probeOnline(dbPath);
     },
     // 系统状态不等于目标进程的实际可读性。
     sipEnabled: () => readSipEnabled(),
