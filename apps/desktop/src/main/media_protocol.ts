@@ -61,6 +61,11 @@ import { fileResponse as streamFile, mediaDownloadName, mimeOf } from './file_re
 import { withCors } from './protocol_response';
 import { decorationImageResponse } from './decoration_image_response';
 import { chatImageResponse } from './chat_image_response';
+import {
+  MEDIA_REASON_HEADER,
+  MEDIA_STATE_HEADER,
+  type MediaOfflineReason,
+} from '../shared/media_placeholder';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { open } from 'node:fs/promises';
@@ -358,8 +363,20 @@ function deferredMediaResponse(): Response {
     status: 409,
     headers: {
       'Cache-Control': 'no-store',
-      'X-WeQ-Media-State': 'deferred',
-      'Access-Control-Expose-Headers': 'X-WeQ-Media-State',
+      [MEDIA_STATE_HEADER]: 'deferred',
+      'Access-Control-Expose-Headers': MEDIA_STATE_HEADER,
+    },
+  });
+}
+
+function offlineMediaResponse(reason: MediaOfflineReason): Response {
+  return new Response('本地未缓存，当前无法在线获取', {
+    status: 404,
+    headers: {
+      'Cache-Control': 'no-store',
+      [MEDIA_STATE_HEADER]: 'offline',
+      [MEDIA_REASON_HEADER]: reason,
+      'Access-Control-Expose-Headers': `${MEDIA_STATE_HEADER}, ${MEDIA_REASON_HEADER}`,
     },
   });
 }
@@ -577,12 +594,7 @@ async function flashPicResponse(
   }
   if (direct) {
     if (!scopedNetworkAllowed())
-      return direct === 'only'
-        ? notFound('flash pic direct deferred')
-        : new Response('省流量模式：点击加载', {
-            status: 409,
-            headers: { 'Cache-Control': 'no-store', 'X-WeQ-Media-State': 'deferred' },
-          });
+      return direct === 'only' ? notFound('flash pic direct deferred') : deferredMediaResponse();
     return directResponse(url, 'image');
   }
   try {
@@ -648,11 +660,7 @@ async function albumRemoteResponse(
     return new Response(new Uint8Array(local.data), {
       headers: { 'Content-Type': local.contentType, 'Cache-Control': 'public, max-age=86400' },
     });
-  if (!scopedNetworkAllowed())
-    return new Response('省流量模式：点击加载', {
-      status: 409,
-      headers: { 'Cache-Control': 'no-store', 'X-WeQ-Media-State': 'deferred' },
-    });
+  if (!scopedNetworkAllowed()) return deferredMediaResponse();
   if (direct) {
     // 空间图片接口仍常返回 http://*.photo.store.qq.com；实测 photogz/photogzmaz/photonjmaz 均支持有效 TLS 直连，其余 http 域名（如 ugc.qpic.cn）留在宿主。
     // 群相册图片常带 `#sce=...` 客户端片段（HTTP 请求本身不发送），仅对直连地址剥离片段，不改宿主缓存键。
@@ -866,7 +874,8 @@ async function resolveChatImageFileInner(
   allowAutoOriginalInDataSaver = true,
 ) {
   check();
-  const services = getAppContext().services;
+  const context = getAppContext();
+  const services = context.services;
   if (!services) throw new Error('账号尚未打开');
   const picType = q.get('recv') === '1' ? 'emoji' : 'pic';
   const name = q.get('name') ?? '';
@@ -912,6 +921,45 @@ async function resolveChatImageFileInner(
     return { path: cached, variant: 'downloaded' as const };
   }
   if (q.get('localOnly') === '1') return { path: null, variant: 'unknown' as const };
+  const scene = q.get('scene');
+  const rkeyTypes = scene === 'group' ? [20, 10] : scene === 'c2c' ? [10, 20] : undefined;
+  const small = q.get('small') ?? '';
+  const orig = q.get('orig') ?? '';
+  const canTryThumb =
+    q.get('v') === 'thumb' &&
+    picType === 'pic' &&
+    !originalOnly &&
+    Boolean(small) &&
+    small !== orig;
+  const onlineAllowed = services.mediaDownload.isOnlineAllowed?.() ?? true;
+  if (!onlineAllowed) {
+    const localThumb =
+      !originalOnly && picType !== 'emoji' && small
+        ? await services.mediaDownload.thumbnail?.(small, true, signal)
+        : null;
+    if (localThumb) return { path: localThumb, variant: 'thumb' as const };
+    return {
+      path: null,
+      variant: 'unknown' as const,
+      offlineReason: context.accountIsStatic ? ('static' as const) : ('online-disabled' as const),
+    };
+  }
+  if (context.accountIsStatic) {
+    const staticOffline = services.mediaDownload.onlineUnavailableReason?.({
+      fileToken: token,
+      originalUrl: orig,
+      thumbnailUrl: canTryThumb ? small : undefined,
+      rkeyTypes,
+    });
+    if (staticOffline) {
+      const localThumb =
+        !originalOnly && picType !== 'emoji' && small
+          ? await services.mediaDownload.thumbnail?.(small, true, signal)
+          : null;
+      if (localThumb) return { path: localThumb, variant: 'thumb' as const };
+      return { path: null, variant: 'unknown' as const, offlineReason: 'static' as const };
+    }
+  }
   const restricted = await hostDataSaver(q.get('ds') === '1', q.get('cid') ?? undefined);
   check();
   const behavior = transferBehavior();
@@ -957,28 +1005,29 @@ async function resolveChatImageFileInner(
     if (!small || small === q.get('orig'))
       return { path: null, variant: 'unknown' as const, deferred: true };
     const thumbnail = await services.mediaDownload.thumbnail?.(small, false, signal);
-    return { path: thumbnail ?? null, variant: 'thumb' as const };
+    if (thumbnail) return { path: thumbnail, variant: 'thumb' as const };
+    const offline = services.mediaDownload.onlineUnavailableReason?.({
+      thumbnailUrl: small,
+      thumbnailOnly: true,
+    });
+    return offline
+      ? {
+          path: null,
+          variant: 'thumb' as const,
+          offlineReason: context.accountIsStatic ? ('static' as const) : offline,
+        }
+      : { path: null, variant: 'thumb' as const };
   }
   const transfer = originalOnly
     ? transferIdInput.safeParse(q.get('transferId') ?? undefined)
     : null;
   // 非省流量模式下请求聊天缩略图时，优先拉取消息自带的官方小图（198/720），避免为缩略图等待整张原图下载。
-  if (
-    q.get('v') === 'thumb' &&
-    picType === 'pic' &&
-    !originalOnly &&
-    q.get('autoOriginal') !== '1' &&
-    !transfer?.success
-  ) {
-    const small = q.get('small');
-    if (small && small !== q.get('orig')) {
-      const thumbnail = await services.mediaDownload.thumbnail?.(small, false, signal);
-      check();
-      if (thumbnail) return { path: thumbnail, variant: 'thumb' as const };
-    }
+  const triedThumb = canTryThumb && q.get('autoOriginal') !== '1' && !transfer?.success;
+  if (triedThumb) {
+    const thumbnail = await services.mediaDownload.thumbnail?.(small, false, signal);
+    check();
+    if (thumbnail) return { path: thumbnail, variant: 'thumb' as const };
   }
-  const scene = q.get('scene');
-  const rkeyTypes = scene === 'group' ? [20, 10] : scene === 'c2c' ? [10, 20] : undefined;
   if (direct && !restricted) {
     const directUrl = services.mediaDownload.directImageUrl(token, rkeyTypes);
     if (directUrl || direct === 'only')
@@ -1033,6 +1082,21 @@ async function resolveChatImageFileInner(
   if (downloaded && stickerMd5)
     await services.mediaDownload.rememberChatSticker(stickerMd5, downloaded, signal);
   check();
+  if (!downloaded) {
+    const offline = services.mediaDownload.onlineUnavailableReason?.({
+      fileToken: token,
+      originalUrl: orig,
+      thumbnailUrl: triedThumb ? small : undefined,
+      rkeyTypes,
+    });
+    if (offline) {
+      return {
+        path: null,
+        variant: 'downloaded' as const,
+        offlineReason: context.accountIsStatic ? ('static' as const) : offline,
+      };
+    }
+  }
   return { path: downloaded, variant: 'downloaded' as const };
 }
 
@@ -1431,7 +1495,7 @@ async function routeMediaRequest(
             )
               throw new Error('账号数据源已切换');
           };
-          const { path, deferred, directUrl } = await bounded(
+          const { path, deferred, offlineReason, directUrl } = await bounded(
             resolveChatImageFile(q, check, request.signal, direct),
             request.signal,
           );
@@ -1456,6 +1520,7 @@ async function routeMediaRequest(
                 ? cachedMediaFileResponse(path)
                 : streamFile(path, currentRequest.getStore(), { sniffImageType: true });
           if (deferred) return deferredMediaResponse();
+          if (offlineReason) return offlineMediaResponse(offlineReason);
           return path ? await respond(path) : notFound('pic not found');
         }
         case 'file':

@@ -13,6 +13,7 @@ import type { AccountRuntime } from './context/account_runtime';
 import { MEDIA_SCHEME, handleMediaRequest } from './media_protocol';
 import { AVATAR_SCHEME, handleAvatarRequest } from './avatar_protocol';
 import { RESOURCE_SCHEME, handleResourceRequest } from './resource_protocol';
+import { parseMediaUnavailableHeaders } from '../shared/media_placeholder';
 
 export function registerAccountProtocols(session: Session, runtime: AccountRuntime): () => void {
   session.protocol.handle(MEDIA_SCHEME, runtime.bind(handleMediaRequest));
@@ -52,9 +53,15 @@ export function registerMediaThumbnailIpc(): void {
     active.set(id, controller);
     try {
       const response = await handleMediaRequest(new Request(parsed, { signal: controller.signal }));
+      const unavailable = parseMediaUnavailableHeaders(response.headers);
       if (!response.ok || controller.signal.aborted) {
         await response.body?.cancel();
-        return response.headers.get('X-WeQ-Media-State') === 'deferred' ? 'deferred' : null;
+        if (controller.signal.aborted) return null;
+        return unavailable ?? null;
+      }
+      if (unavailable?.state === 'unsafe-preview') {
+        await response.body?.cancel();
+        return unavailable;
       }
       const tier = response.headers.get('X-WeQ-Animated-Tier');
       const animated =

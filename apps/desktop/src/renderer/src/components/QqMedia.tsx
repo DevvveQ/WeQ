@@ -26,8 +26,6 @@ import {
   Download,
   Maximize,
   FileText,
-  Image as ImageIcon,
-  ImageOff,
   Loader2,
   Pause,
   Play,
@@ -96,6 +94,13 @@ import {
   messageMediaSize,
   type MediaSize,
 } from '../lib/chatMediaSize';
+import {
+  isOfflineReasonRetryable,
+  type MediaOfflineReason,
+  type MediaPlaceholderState,
+  type MediaUnavailableState,
+} from '../../../shared/media_placeholder';
+import { describeMediaPlaceholder, MediaPlaceholderBody } from './MediaPlaceholder';
 import '../styles/media-preview.css';
 
 type Data = Record<string, unknown>;
@@ -197,36 +202,57 @@ function QqMediaMissing({
   style,
   onRetry,
   hint,
-  state,
+  state = 'failed',
+  reason,
+  fileSize,
+  expired,
+  interactive,
 }: {
   label: string;
   style?: CSSProperties;
   onRetry?: () => void;
   hint?: string;
-  state?: 'deferred' | 'failed';
+  state?: MediaPlaceholderState;
+  reason?: MediaOfflineReason;
+  fileSize?: number;
+  expired?: boolean;
+  interactive?: boolean;
 }) {
   const Control = onRetry ? 'button' : 'span';
-  const Icon = state === 'deferred' ? ImageIcon : ImageOff;
-  const description =
-    state === 'deferred'
-      ? `${label}未自动加载`
-      : state === 'failed'
-        ? `${label}加载失败`
-        : `未找到${label}`;
+  const copy = describeMediaPlaceholder({
+    state,
+    reason,
+    label,
+    fileSize,
+    expired,
+    interactive: interactive ?? Boolean(onRetry || hint),
+    hint,
+  });
   return (
     <Control
       type={onRetry ? 'button' : undefined}
       className={cn('qq-media-missing', onRetry && 'qq-media-action')}
+      data-placeholder-state={state}
+      data-interactive={copy.interactive ? '' : undefined}
       style={style}
       role={onRetry || hint ? undefined : 'img'}
-      aria-hidden={!onRetry && hint ? true : undefined}
-      aria-label={onRetry ? hint?.replace(/^点击/, '') : hint ? undefined : description}
-      title={hint ?? description}
+      aria-hidden={!onRetry && copy.interactive ? true : undefined}
+      aria-label={
+        onRetry ? copy.action?.replace(/^点击/, '') : copy.interactive ? undefined : copy.tooltip
+      }
+      title={copy.tooltip}
       onClick={onRetry}
       onKeyDown={onRetry ? mediaKeyDown : undefined}
     >
-      <Icon className="qq-media-missing-icon" strokeWidth={1.5} aria-hidden />
-      {hint ? <span className="qq-media-missing-text">{hint}</span> : null}
+      <MediaPlaceholderBody
+        state={state}
+        reason={reason}
+        label={label}
+        fileSize={fileSize}
+        expired={expired}
+        interactive={copy.interactive}
+        hint={hint}
+      />
     </Control>
   );
 }
@@ -264,7 +290,7 @@ export function QqImage({
   const previewKey = useContext(MediaItemKeyContext);
   const webScope = useContext(WebAvatarScope);
   const cacheScope = webScope && sharedAccountScope(webScope);
-  const [unavailable, setUnavailable] = useState<'deferred' | 'failed'>();
+  const [unavailable, setUnavailable] = useState<MediaUnavailableState>();
   const [attempt, setAttempt] = useState(0);
   const [cacheRevision, setCacheRevision] = useState(0);
   const [loadedSource, setLoadedSource] = useState<string>();
@@ -347,9 +373,18 @@ export function QqImage({
     setAttempt((value) => value + 1);
     setUnavailable(undefined);
   };
-  const tryNextImage = (state: 'deferred' | 'failed') => {
-    if (state === 'deferred' || srcIndex >= candidates.length - 1) setUnavailable(state);
-    else setSrcIndex((index) => index + 1);
+  const tryNextImage = (state: MediaUnavailableState, fromProxy = true) => {
+    if (
+      (fromProxy &&
+        (state.state === 'deferred' ||
+          state.state === 'offline' ||
+          state.state === 'unsafe-preview')) ||
+      srcIndex >= candidates.length - 1
+    ) {
+      setUnavailable(state);
+    } else {
+      setSrcIndex((index) => index + 1);
+    }
   };
 
   useEffect(() => {
@@ -357,7 +392,8 @@ export function QqImage({
     setUnavailable(undefined);
   }, [localPath, localPreviewUrl, originalProxySrc, cdnSrc, limited, proxySrc]);
   useEffect(() => {
-    if (ready || (!unavailable && !isAnimatedEmoji)) return;
+    if (ready || unavailable?.state === 'unsafe-preview' || (!unavailable && !isAnimatedEmoji))
+      return;
     return watchMediaCache(ownerDocument, proxySrc, () => {
       setRequested(false);
       setAttempt(0);
@@ -427,39 +463,65 @@ export function QqImage({
       </span>
     );
   }
-  const ImageControl = openable ? 'button' : 'span';
   const previewSrc = source === proxySrc ? originalProxySrc : source;
   const kindLabel = isAnimatedEmoji ? '表情' : '图片';
+  const fileSize = num(data, 'fileSize') || undefined;
+  const expired = Boolean(expiresAtMs && Date.now() > expiresAtMs);
   const loading = attempt > 0 && !ready && !unavailable;
-  const description =
-    unavailable === 'deferred' ? `${kindLabel}未自动加载` : `${kindLabel}加载失败`;
+  const canOpenLightbox = ready || unavailable?.state === 'unsafe-preview';
+  const canRetryUnavailable =
+    unavailable != null &&
+    unavailable.state !== 'unsafe-preview' &&
+    (unavailable.state !== 'offline' || isOfflineReasonRetryable(unavailable.reason));
+  const controlInteractive = openable && (!unavailable || canOpenLightbox || canRetryUnavailable);
+  const ImageControl = controlInteractive ? 'button' : 'span';
+  const unavailableCopy = unavailable
+    ? describeMediaPlaceholder({
+        state: unavailable.state,
+        reason: unavailable.reason,
+        label: kindLabel,
+        fileSize,
+        expired,
+        interactive: controlInteractive,
+      })
+    : undefined;
   const actionLabel = ready
     ? `查看${kindLabel}${name ? `：${name}` : ''}`
-    : loading
-      ? `正在加载${kindLabel}`
-      : unavailable === 'failed'
-        ? `重试加载${kindLabel}`
-        : `加载${kindLabel}`;
+    : unavailable?.state === 'unsafe-preview'
+      ? `查看原图${name ? `：${name}` : ''}`
+      : loading
+        ? `正在加载${kindLabel}`
+        : unavailable?.state === 'failed'
+          ? `重试加载${kindLabel}`
+          : unavailable?.state === 'offline'
+            ? `重新检查${kindLabel}`
+            : `加载${kindLabel}`;
   return (
     <span className="qq-media-image-preview-wrap">
       {/* 缩略图换源或失败时保留同一个点击目标，避免按下后按钮被卸载。 */}
       <ImageControl
-        type={openable ? 'button' : undefined}
-        onKeyDown={openable ? mediaKeyDown : undefined}
-        aria-label={openable ? actionLabel : undefined}
-        aria-description={openable && unavailable ? description : undefined}
+        type={controlInteractive ? 'button' : undefined}
+        onKeyDown={controlInteractive ? mediaKeyDown : undefined}
+        aria-label={controlInteractive ? actionLabel : undefined}
+        aria-description={
+          controlInteractive && unavailableCopy ? unavailableCopy.tooltip : undefined
+        }
         aria-busy={loading || undefined}
         title={
-          openable ? (unavailable ? `${description}，${actionLabel}` : actionLabel) : undefined
+          unavailableCopy ? unavailableCopy.tooltip : controlInteractive ? actionLabel : undefined
         }
-        data-load-action={openable && !ready ? true : undefined}
-        className={cn('qq-media-wrap qq-media-action', isAnimatedEmoji && 'qq-media-wrap-emoji')}
+        data-load-action={controlInteractive && !canOpenLightbox ? true : undefined}
+        className={cn(
+          'qq-media-wrap',
+          controlInteractive && 'qq-media-action',
+          isAnimatedEmoji && 'qq-media-wrap-emoji',
+        )}
         data-favorite-emoji-source={originalProxySrc}
         onClick={
-          openable
+          controlInteractive
             ? (event) => {
-                if (!ready) {
-                  if (!loading) retry();
+                if (!canOpenLightbox) {
+                  if (!loading && canRetryUnavailable) retry();
                   return;
                 }
                 const preview = isAnimatedEmoji ? undefined : chatImagePreviewSources(data, params);
@@ -507,14 +569,11 @@ export function QqImage({
         {unavailable ? (
           <QqMediaMissing
             label={kindLabel}
-            state={unavailable}
-            hint={
-              openable
-                ? unavailable === 'deferred'
-                  ? '点击加载'
-                  : '加载失败，点击重试'
-                : undefined
-            }
+            state={unavailable.state}
+            reason={unavailable.reason}
+            fileSize={fileSize}
+            expired={expired}
+            interactive={controlInteractive}
             style={gridTile ? undefined : { ...style, minWidth: 0, minHeight: 0, padding: 0 }}
           />
         ) : (
@@ -540,7 +599,14 @@ export function QqImage({
               const { naturalWidth, naturalHeight } = event.currentTarget;
               if (!w || !h) previewSize.remember(naturalWidth, naturalHeight);
             }}
-            onError={() => tryNextImage('failed')}
+            onError={() =>
+              tryNextImage(
+                typeof navigator !== 'undefined' && navigator.onLine === false
+                  ? { state: 'offline', reason: 'network' }
+                  : { state: 'failed' },
+                false,
+              )
+            }
           />
         )}
       </ImageControl>

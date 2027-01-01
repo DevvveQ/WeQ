@@ -1,9 +1,10 @@
-import { Check, Image as ImageIcon, ImageOff, Images } from 'lucide-react';
+import { Check, Images } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type { MultiSelectionItemProps } from '../hooks/useMultiSelection';
 import { useAlbumMediaLoadAction } from '../hooks/useMediaLoadAction';
 import { ShimmerImage } from './ShimmerImage';
 import { MediaLoadingRing } from './TransferRing';
+import { MediaPlaceholderBody } from './MediaPlaceholder';
 import '../styles/qzone-album-dialog.css';
 
 export function QzoneAlbumTile({
@@ -105,15 +106,17 @@ export function QzoneAlbumTile({
             </span>
           ) : null}
           {prepareVideo && media.requested && media.hint ? (
-            <span className="weq-image-placeholder">
-              {media.state === 'failed' ? (
-                <ImageOff size={28} strokeWidth={1.5} aria-hidden />
-              ) : (
-                <ImageIcon size={28} strokeWidth={1.5} aria-hidden />
-              )}
-              <span className="weq-image-placeholder-hint" aria-hidden>
-                {media.hint}
-              </span>
+            <span
+              className="weq-image-placeholder"
+              data-placeholder-state={media.state ?? 'deferred'}
+              data-interactive=""
+            >
+              <MediaPlaceholderBody
+                state={media.state ?? 'deferred'}
+                label="视频"
+                hint={media.hint}
+                interactive
+              />
             </span>
           ) : null}
           {indicator}

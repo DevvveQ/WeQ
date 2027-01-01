@@ -1799,7 +1799,7 @@ html[data-theme='dark'] .qq-voice-tone-chip.is-emotion {
   }
 }
 
-html[data-theme='dark'] .qq-media-missing {
+html[data-theme='dark'] .qq-media-missing:not([data-placeholder-state]) {
   background: rgba(255, 255, 255, 0.08);
   border-color: rgba(255, 255, 255, 0.12);
   color: rgba(255, 255, 255, 0.55);

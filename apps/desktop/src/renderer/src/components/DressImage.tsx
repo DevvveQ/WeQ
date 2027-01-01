@@ -1,5 +1,5 @@
 import { useContext, useEffect, useEffectEvent, type ImgHTMLAttributes } from 'react';
-import { Image as ImageIcon, ImageOff } from 'lucide-react';
+import { Image as ImageIcon } from 'lucide-react';
 import { useAvatarImage } from '../hooks/useAvatarImage';
 import { CdnContext } from '../lib/cdn';
 import { useDataSaver } from '../lib/dataSaver';
@@ -8,13 +8,15 @@ import { publicDressImage } from '../lib/remoteImage';
 import { dressUrl, thumbnailPolicyRequest } from '../lib/resourceUrl';
 import { ShimmerImage } from './ShimmerImage';
 import { MediaLoadingRing } from './TransferRing';
+import { MediaPlaceholderBody } from './MediaPlaceholder';
+import type { MediaPlaceholderState } from '../../../shared/media_placeholder';
 
 type Props = ImgHTMLAttributes<HTMLImageElement> & {
   src: string;
   placeholder?: boolean;
   mediaLoading?: boolean;
   hint?: string;
-  placeholderState?: 'deferred' | 'failed';
+  placeholderState?: MediaPlaceholderState;
   onUnavailable?: () => void;
   onLoadFailed?: () => void;
   reuseRemoteCache?: boolean;
@@ -99,7 +101,6 @@ function CachedDressImage({
   const ready = Boolean(image.loaded && !image.failed && image.src);
   const pending = Boolean(source) && !image.failed && !hint;
   const showRing = Boolean(mediaLoading && pending);
-  const PlaceholderIcon = placeholderState === 'failed' ? ImageOff : ImageIcon;
   const img = (
     <img
       {...rest}
@@ -126,17 +127,26 @@ function CachedDressImage({
         <span
           className="weq-image-placeholder"
           data-pending={pending ? '' : undefined}
+          data-placeholder-state={!showRing ? placeholderState : undefined}
+          data-interactive={!showRing && placeholderState && hint ? '' : undefined}
           role={showRing ? undefined : 'img'}
           aria-label={image.failed ? `${rest.alt || '图片'}未加载` : rest.alt || '图片'}
         >
           {showRing ? (
             <MediaLoadingRing label="正在加载图片" />
+          ) : placeholderState ? (
+            <MediaPlaceholderBody
+              state={placeholderState}
+              label={rest.alt || '图片'}
+              hint={hint}
+              interactive={Boolean(hint)}
+            />
           ) : (
             <>
               {pending && !mediaLoading ? (
                 <span ref={observePlaceholderAnimation} className="weq-shimmer-block" aria-hidden />
               ) : null}
-              <PlaceholderIcon size={28} strokeWidth={1.5} aria-hidden />
+              <ImageIcon size={28} strokeWidth={1.5} aria-hidden />
               {hint ? (
                 <span className="weq-image-placeholder-hint" aria-hidden>
                   {hint}
