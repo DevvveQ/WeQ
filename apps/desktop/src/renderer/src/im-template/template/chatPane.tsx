@@ -79,6 +79,8 @@ import {
   type PokeRecallInspectInput,
 } from '@weq/codec';
 import { MessageImageProgress, MessageSelectionBar } from '../../components/MessageSelectionBar';
+import { ChatTheaterEntry } from '../../components/chatTheater/ChatTheaterEntry';
+import { useChatTheater } from '../../components/chatTheater/useChatTheater';
 import { MessageHistoryClosingContext } from '../../components/MessageHistorySurface.shared';
 import { useMediaSave } from '../../components/MediaSaveControls.shared';
 import { useMessageMarquee } from '../../hooks/useMessageMarquee';
@@ -1279,6 +1281,7 @@ function ChatPaneContent({
     () => false,
   );
   const chatPaneRef = useRef<HTMLElement | null>(null);
+  const chatTheater = useChatTheater(conversation);
   const composerRef = useRef<HTMLDivElement | null>(null);
   const composerTrayAnimRef = useRef<Animation | null>(null);
   const pendingComposerTrayTopRef = useRef<{
@@ -9853,6 +9856,11 @@ function ChatPaneContent({
                     ? () => onOpenGroupEvents(conversation)
                     : undefined
                 }
+                onChatTheater={
+                  chatTheater.target && !restrictedSource
+                    ? () => chatTheater.openHighlights()
+                    : undefined
+                }
                 settingsLabel={settingsLabel}
                 onBug={
                   !restrictedSource &&
@@ -9896,6 +9904,7 @@ function ChatPaneContent({
           onClose={() => setCloneMemberProfile(null)}
         />
       ) : null}
+      <ChatTheaterEntry controller={chatTheater} conversation={conversation} user={user} />
 
       <IntentSenseProvider
         kind={intentKind}
@@ -10338,6 +10347,19 @@ function ChatPaneContent({
           {selectionMode ? (
             <MessageSelectionBar
               count={selectionFlow.selectedCount}
+              onOpenChatTheater={
+                chatTheater.target && !restrictedSource
+                  ? () => {
+                      void (async () => {
+                        const selected = await selectionFlow.prepare('实况剧场');
+                        if (!selected?.length) return;
+                        chatTheater.openFromSelection(selected.map((m) => m.id));
+                      })();
+                    }
+                  : undefined
+              }
+              chatTheaterDisabled={Boolean(selectionBlockedReason) || !selectedIds.size}
+              chatTheaterTitle={selectionBlockedReason || '实况剧场：回放所选消息'}
               detail={
                 selectionFlow.gaps.length ? (
                   <span>

@@ -10,7 +10,11 @@
 export { C2cMsgDb, CONVERSATION_GAP_SECONDS } from './c2c';
 export type { C2cMsgDbOptions, C2cPartition } from './c2c';
 
-export { GroupMsgDb } from './group';
+export {
+  GroupMsgDb,
+  NOT_GROUP_SYNC_PLACEHOLDER_SQL,
+  hasGroupSyncPlaceholderColumns,
+} from './group';
 export { withRecordedGroupSenderNames } from './group_sender_history';
 export { isSenderUid } from './group';
 export type { GroupMsgDbOptions } from './group';
@@ -84,7 +88,14 @@ export {
   type RawInteractionRow,
   type RawSentSpeechRow,
 } from './group_interactions_agg';
-export { decodeBody, decodeDress, emptyDressTally, mergeDressTally, tallyDressBlobs } from './util';
+export {
+  decodeBody,
+  decodeDress,
+  decodeEmoji,
+  emptyDressTally,
+  mergeDressTally,
+  tallyDressBlobs,
+} from './util';
 export {
   classifyRawClientClusterGroups,
   emptyBotSourceCounts,

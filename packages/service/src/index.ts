@@ -590,6 +590,7 @@ export {
 export { MsgService } from './account/msg';
 export type { MsgSalvageSource } from './account/msg';
 export * from './account/annual_report';
+export * from './account/chat_theater';
 export {
   GroupInfoService,
   type RelationGraphData,

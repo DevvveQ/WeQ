@@ -213,6 +213,7 @@ import { onThisDayRouter } from './on_this_day';
 import { antiRecallRouter } from './anti_recall';
 import { intentSenseRouter } from './intent_sense';
 import { groupEventsRouter } from './group_events';
+import { chatTheaterRouter } from './chat_theater';
 import { avatarResourceRouter } from './avatar_resource';
 import { sysEmojiRouter } from './sys_emoji';
 import { marketEmojiRouter } from './market_emoji';
@@ -1891,6 +1892,8 @@ export const accountRouter = router({
   intentSense: intentSenseRouter,
   // ---- 群聊事件整理与群友出演漫画 ----
   groupEvents: groupEventsRouter,
+  // ---- 高能刷屏探测与聊天实况剧场回放 ----
+  chatTheater: chatTheaterRouter,
   // ---- local avatar cache browser (nt_data/avatar/*) ----
   avatarResource: avatarResourceRouter,
   // ---- built-in system emoji resource browser ----

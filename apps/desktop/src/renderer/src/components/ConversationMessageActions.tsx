@@ -58,6 +58,7 @@ export function ConversationMessageActions({
   onBug,
   bugOnline = false,
   onGroupEvents,
+  onChatTheater,
   onVisibleChange,
 }: {
   conversation: Conversation;
@@ -77,6 +78,7 @@ export function ConversationMessageActions({
   onBug?: () => void;
   bugOnline?: boolean;
   onGroupEvents?: () => void;
+  onChatTheater?: () => void;
   /** 实际是否渲染操作按钮时通知外层 .chat-pane，避免移动端 :has() 扫描。 */
   onVisibleChange?: (visible: boolean) => void;
 }) {
@@ -219,6 +221,17 @@ export function ConversationMessageActions({
             label: '群聊事件分析',
             icon: <Clapperboard size={16} />,
             action: onGroupEvents,
+          },
+        ]
+      : []),
+    ...(!generated &&
+    (conversation.type === 'group' || conversation.type === 'direct') &&
+    onChatTheater
+      ? [
+          {
+            label: '高能剧场 / 刷屏探测',
+            icon: <Clapperboard size={16} />,
+            action: onChatTheater,
           },
         ]
       : []),

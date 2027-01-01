@@ -1,0 +1,40 @@
+export { ChatTheaterService, type ChatTheaterServiceOptions } from './service';
+export {
+  computeMinuteEnergy,
+  detectBurstClips,
+  extractClipSummary,
+  type BurstDetectionOptions,
+  type BurstDetectionOutput,
+  type ClipCandidate,
+  type HighlightTextSample,
+  type MinuteScanRow,
+} from './burst_detector';
+export {
+  DEFAULT_COLD_GAP_PAUSE_MS,
+  DEFAULT_COLD_GAP_THRESHOLD_SEC,
+  DEFAULT_MAX_STEP_DELAY_MS,
+  DEFAULT_MIN_STEP_DELAY_MS,
+  buildTheaterSchedule,
+  detectColdGaps,
+  formatColdGapBanner,
+  formatColdGapDuration,
+  type ColdGapEvent,
+  type ColdGapScheduleOptions,
+  type TheaterStepTiming,
+} from './cold_gap';
+export type {
+  BuildPlaybackInput,
+  ChatTheaterConvKind,
+  ChatTheaterHighlightClip,
+  ChatTheaterRangePreset,
+  DetectHighlightsInput,
+  DetectHighlightsResult,
+  MinuteBucket,
+  TheaterDecorationMeta,
+  TheaterMessageItem,
+  TheaterPacket,
+  TheaterParticipant,
+  TheaterReaction,
+  TheaterRecallMeta,
+  TheaterReplyPreview,
+} from './types';

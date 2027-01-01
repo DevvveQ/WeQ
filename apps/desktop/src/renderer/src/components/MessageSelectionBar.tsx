@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Clapperboard } from 'lucide-react';
 import '../styles/message-selection-toolbar.css';
 
 export function MessageImageProgress({ percent }: { percent: number }) {
@@ -16,12 +17,19 @@ export function MessageSelectionBar({
   children,
   unit = '条',
   subject = '消息',
+  onOpenChatTheater,
+  chatTheaterDisabled = false,
+  chatTheaterTitle,
 }: {
   count: number;
   detail?: ReactNode;
   children?: ReactNode;
   unit?: string;
   subject?: string;
+  /** 可选：直接以当前多选消息开启「实况剧场」回放。 */
+  onOpenChatTheater?: () => void;
+  chatTheaterDisabled?: boolean;
+  chatTheaterTitle?: string;
 }) {
   return (
     <div className="selection-bar" role="toolbar" aria-label={`${subject}多选操作`}>
@@ -36,7 +44,21 @@ export function MessageSelectionBar({
         <span className="selection-bar-label">{unit}已选</span>
         {detail}
       </div>
-      <div className="selection-bar-actions">{children}</div>
+      <div className="selection-bar-actions">
+        {onOpenChatTheater ? (
+          <button
+            type="button"
+            className="selection-action"
+            aria-label="实况剧场"
+            title={chatTheaterTitle || '实况剧场：回放所选消息'}
+            disabled={chatTheaterDisabled || count === 0}
+            onClick={onOpenChatTheater}
+          >
+            <Clapperboard size={17} />
+          </button>
+        ) : null}
+        {children}
+      </div>
     </div>
   );
 }

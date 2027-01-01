@@ -315,6 +315,7 @@ import {
   IntentSenseService,
   GroupEventsService,
   GroupEventsMediaService,
+  ChatTheaterService,
   DbDecryptService,
   DbExplorerService,
   AvatarResourceService,
@@ -1880,6 +1881,8 @@ export interface AccountServices {
   groupEvents: GroupEventsService;
   /** 群聊事件扩展：真实群图抽取、报纸排版与双人电台。 */
   groupEventsMedia: GroupEventsMediaService;
+  /** 高能刷屏探测与聊天实况剧场回放（只读 nt_msg.db）。 */
+  chatTheater: ChatTheaterService;
   /** Browse the account's local avatar cache (nt_data/avatar/*). */
   avatarResource: AvatarResourceService;
   /** Browse the account's built-in system emoji resource dir. */
@@ -3874,6 +3877,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         getTtsProviders: () => userConfig.getSetting('voiceTranscribe').ttsProviders,
         listPersonas: () => target.services?.agentLab.listPersonas() ?? [],
       }),
+      chatTheater: new ChatTheaterService(session, resourcePlatform, { antiRecall }),
       avatarResource: new AvatarResourceService(session, resourcePlatform),
       sysEmoji: new SysEmojiResourceService(session, resourcePlatform, () =>
         sysEmojiDownload.root(),
