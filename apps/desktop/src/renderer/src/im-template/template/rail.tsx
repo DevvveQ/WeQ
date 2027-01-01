@@ -13,13 +13,10 @@ import { SmileyStickerIcon } from '@phosphor-icons/react/dist/csr/SmileySticker'
 import { CalendarHeartIcon } from '@phosphor-icons/react/dist/csr/CalendarHeart';
 import { SquaresFourIcon } from '@phosphor-icons/react/dist/csr/SquaresFour';
 import { GearSixIcon } from '@phosphor-icons/react/dist/csr/GearSix';
-import {
-  ArrowDownToLine,
-  ArrowUpToLine,
-  EyeOff,
-  FolderInput,
-  SlidersHorizontal,
-} from 'lucide-react';
+import { ArrowDownToLine, ArrowUpToLine, EyeOff, FolderInput } from 'lucide-react';
+import { SETTINGS_PAGE_ICONS } from '../../components/settings/pageIcons.shared';
+
+const MainNavigationIcon = SETTINGS_PAGE_ICONS['main-navigation'];
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 import {
@@ -563,7 +560,7 @@ export function AppRail({
                   onOpenMainNavSettings();
                 }}
               >
-                <SlidersHorizontal size={14} aria-hidden />
+                <MainNavigationIcon size={14} aria-hidden />
                 <span>自定义主导航…</span>
               </button>
             ) : null}

@@ -2,7 +2,7 @@ import { AutoPageSentinel } from './AutoPageSentinel';
 import { NumericText } from './NumericText';
 import { EmptyState } from './EmptyState';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Loader2, Forward } from 'lucide-react';
+import { Loader2, Repeat2 } from 'lucide-react';
 import { client } from '../trpc/client';
 import { useQzoneRequests } from '../hooks/useQzoneRequests';
 import type { QzoneForwardPage } from '../views/qzone_types';
@@ -111,7 +111,7 @@ export function QzoneForwardList({
       ))}
       {paused ? <p className="weq-qzn-status">读取已暂停</p> : null}
       {!paused && !loading && !error && rows.length === 0 ? (
-        <EmptyState variant="inline" icon={<Forward />} title="暂无可读取的转发记录" />
+        <EmptyState variant="inline" icon={<Repeat2 />} title="暂无可读取的转发记录" />
       ) : null}
       {loading && !page?.nextCursor ? (
         <p className="weq-qzn-status" role="status">

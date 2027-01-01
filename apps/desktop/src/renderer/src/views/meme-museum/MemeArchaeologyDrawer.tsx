@@ -14,14 +14,14 @@ import {
   Compass,
   Copy,
   Download,
-  ExternalLink,
   Eye,
   Fingerprint,
   Flame,
   IdCard,
   Loader2,
+  LocateFixed,
   Star,
-  Users,
+  UsersRound,
   X,
 } from 'lucide-react';
 import type { MemeFavoriteResult, MemeItemDetail, MemeSpreadNode } from '@weq/service';
@@ -293,7 +293,7 @@ export function MemeArchaeologyDrawer({
                   <span className="mm-kpi-label">累计出场次数</span>
                 </div>
                 <div className="mm-kpi-card">
-                  <Users size={15} />
+                  <UsersRound size={15} />
                   <strong className="mm-kpi-num weq-number">{item.uniqueSenders}</strong>
                   <span className="mm-kpi-label">使用人数</span>
                 </div>
@@ -388,7 +388,7 @@ export function MemeArchaeologyDrawer({
                                 className="mm-link-btn"
                                 onClick={() => handleLocateNode(node)}
                               >
-                                <ExternalLink size={12} />
+                                <LocateFixed size={12} />
                                 <span>直跳原消息</span>
                               </button>
                             )}

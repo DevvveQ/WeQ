@@ -24,15 +24,7 @@ import { IS_WEB } from '../../lib/target.shared';
 import { settingFeatureAllowed, type SettingsClient } from '../../../../shared/feature_access';
 import { canLinkToFeature } from '../../../../shared/feature_links';
 import { APP_NAVIGATION, navigationEntries, type NavigationTool } from '../../lib/appNavigation';
-import {
-  CalendarDays,
-  ContactRound,
-  FileText,
-  Folder,
-  FolderOpen,
-  Gift,
-  UsersRound,
-} from 'lucide-react';
+import { CalendarDays, ContactRound, FileText, FolderOpen, Gift } from 'lucide-react';
 import { DRESS_KIND_ICONS, EXPORT_MODE_ICONS, FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import type { FeatureIcon } from '../../lib/featureIcons';
 import { SETTINGS_PAGE_ICONS } from '../settings/pageIcons.shared';
@@ -135,7 +127,7 @@ export function appSearchIcon(target: AppSearchTarget): FeatureIcon {
     case 'self-profile':
       return target.tab === 'giftwall' ? Gift : ContactRound;
     case 'clone-create':
-      return target.group ? UsersRound : FEATURE_ICONS.clone;
+      return target.group ? FEATURE_ICONS.cloneGroup : FEATURE_ICONS.clone;
     case 'conversation-directory':
       return target.scope === 'virtual' ? FEATURE_ICONS.clone : FEATURE_ICONS.messages;
     case 'conversation-view':
@@ -147,9 +139,9 @@ export function appSearchIcon(target: AppSearchTarget): FeatureIcon {
     case 'contact-overview':
       return APP_NAVIGATION['group-intersection'].icon;
     case 'group-files':
-      return Folder;
+      return FEATURE_ICONS.groupFile;
     case 'group-albums':
-      return FEATURE_ICONS.qzone;
+      return FEATURE_ICONS.groupAlbum;
     case 'qzone-section':
     case 'self-qzone-albums':
       return APP_NAVIGATION.qzone.icon;

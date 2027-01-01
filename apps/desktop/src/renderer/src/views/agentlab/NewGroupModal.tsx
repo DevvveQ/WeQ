@@ -4,7 +4,8 @@
  */
 import { EmptyState } from '../../components/EmptyState';
 import { useState, type ReactElement } from 'react';
-import { Users, Check, Plus, UsersRound } from 'lucide-react';
+import { Check, Plus } from 'lucide-react';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { Modal } from '../../components/Dialog';
 import { QqAvatar } from '../../components/QqAvatar';
 import { useMultiSelection } from '../../hooks/useMultiSelection';
@@ -65,7 +66,7 @@ export function NewGroupModal({
       >
         <header className="weq-clone-modal-head">
           <span className="weq-clone-modal-icon">
-            <Users size={16} />
+            <FEATURE_ICONS.cloneGroup size={16} />
           </span>
           <strong id="weq-newgroup-title">新建群聊</strong>
         </header>
@@ -86,7 +87,7 @@ export function NewGroupModal({
             {personas.length === 0 ? (
               <EmptyState
                 compact
-                icon={<UsersRound />}
+                icon={<FEATURE_ICONS.clone />}
                 title="还没有克隆体"
                 body="先去克隆几个好友吧。"
               />

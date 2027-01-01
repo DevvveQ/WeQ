@@ -4,6 +4,9 @@ import type { LongTermAuthorizationStatus } from '../../../../shared/long_term_a
 import { useTabActive } from '../RetainedTabs.shared';
 import { useDialog } from '../Dialog.shared';
 import { Card, SettingsStatusBadge } from './controls';
+import { SETTINGS_PAGE_ICONS } from './pageIcons.shared';
+
+const LongTermAuthIcon = SETTINGS_PAGE_ICONS['long-term-authorization'];
 import { authorizationFailure, type AuthorizationFailure } from '../../lib/authorizationError';
 import { IS_WEB } from '../../lib/target.shared';
 
@@ -120,7 +123,7 @@ export function LongTermAuthorizationSection() {
       title={development ? '长期授权（开发）' : '长期授权'}
       titleBadge={<SettingsStatusBadge label={label} tone={tone} />}
       desc="减少当前系统用户读取 QQ 内存和网卡抓包时的重复管理员授权。"
-      icon={<ShieldCheck size={15} strokeWidth={1.8} />}
+      icon={<LongTermAuthIcon size={15} strokeWidth={1.8} />}
       settingId="long-term-authorization"
     >
       {status?.reason === 'interface-changed' && !checkFailed ? (

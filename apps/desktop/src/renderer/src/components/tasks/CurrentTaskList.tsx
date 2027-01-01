@@ -16,7 +16,6 @@ import { useWorkspaceMenu } from '../../state/workspaceMenu';
 import {
   Archive,
   ArchiveRestore,
-  CloudDownload,
   Download,
   Ellipsis,
   FolderOpen,
@@ -28,8 +27,8 @@ import {
   RefreshCw,
   Square,
   Trash2,
-  Users,
 } from 'lucide-react';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { client, trpc } from '../../trpc/client';
 import { useViewState } from '../../state/view';
 import { useQQReadActivity } from '../../hooks/useQQAutoRefresh';
@@ -558,7 +557,7 @@ export function CurrentTaskList({
       actions.push({
         id: 'open',
         label: '查看克隆体',
-        icon: <Users size={14} />,
+        icon: <ExternalLink size={14} />,
         run: () => onOpenClone(task.personaId),
       });
     }
@@ -600,7 +599,7 @@ export function CurrentTaskList({
       kind: '好友克隆',
       status: task.status === 'done' ? 'completed' : task.status === 'error' ? 'failed' : 'running',
       progress: task.percent,
-      icon: <Users size={16} />,
+      icon: <FEATURE_ICONS.clone size={16} />,
       quickActions: task.status !== 'running' ? actions : undefined,
       resultAction,
       detail: (
@@ -762,7 +761,7 @@ export function CurrentTaskList({
       note: job.options.range
         ? `${job.options.range.start ? taskDate(job.options.range.start * 1000) : '不限起始'} 至 ${job.options.range.end ? taskDate(job.options.range.end * 1000) : '不限结束'}`
         : undefined,
-      icon: <CloudDownload size={16} />,
+      icon: <FEATURE_ICONS.backfill size={16} />,
       detail: (
         <div>
           <h3 className="weq-task-detail-name">
@@ -789,7 +788,7 @@ export function CurrentTaskList({
       kind: '漫游拉取',
       status: 'running',
       statusLabel: '检查缺失消息',
-      icon: <CloudDownload size={16} />,
+      icon: <FEATURE_ICONS.backfill size={16} />,
       detail: (
         <TaskProgressDetails
           name="拉取漫游消息"
@@ -1232,7 +1231,7 @@ export function CurrentTaskList({
         resultAction = {
           id: 'view-clone',
           label: '查看克隆体',
-          icon: <Users size={14} />,
+          icon: <ExternalLink size={14} />,
           run: () => onOpenClone(id),
         };
       } else if (

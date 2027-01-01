@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { z } from 'zod/v3';
 import { usePageState } from '../PageSnapshots.shared';
-import { BarChart3, FolderOpen, HardDrive, Layers, Trash2 } from 'lucide-react';
+import { FolderOpen, HardDrive, Layers, Trash2 } from 'lucide-react';
+import { MAINTENANCE_TOOL_ICONS } from '../../lib/featureIcons.shared';
 import { trpc } from '../../trpc/client';
 import { useViewState } from '../../state/view';
 import { RetainedTabs, TabActivity } from '../RetainedTabs';
@@ -111,7 +112,7 @@ function ResourceManagementBody({
                 value: 'overview' as const,
                 label: (
                   <span className="weq-set-seg-label" data-setting-id="qq-storage-analysis">
-                    <BarChart3 size={15} />
+                    <MAINTENANCE_TOOL_ICONS.storage size={15} />
                     占用概览
                   </span>
                 ),

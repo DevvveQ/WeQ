@@ -1,4 +1,4 @@
-import { Forward, UserRound } from 'lucide-react';
+import { Repeat2, UserRound } from 'lucide-react';
 import { Card, Row, SectionHeader, Toggle } from './controls';
 import { trpc } from '../../trpc/client';
 import { QzonePaginationSettings } from './QzonePaginationSettings';
@@ -68,7 +68,7 @@ export function QzoneSettingsSection() {
           <p className="weq-qzn-error">{savePersonAction.error.message}</p>
         ) : null}
       </Card>
-      <Card title="转发" icon={<Forward size={15} strokeWidth={1.8} />} settingId="qzone-forward">
+      <Card title="转发" icon={<Repeat2 size={15} strokeWidth={1.8} />} settingId="qzone-forward">
         <Row
           label="转发时引用上一人文案"
           control={

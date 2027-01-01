@@ -15,7 +15,7 @@ import * as timeFormat from '@weq/time';
 
 import { useMemo, useState, type ReactElement } from 'react';
 import { LoadingIndicator } from '../LoadingIndicator';
-import { CornerUpRight, RotateCcw, Search, RefreshCw } from 'lucide-react';
+import { LocateFixed, RefreshCw, Search, Undo2 } from 'lucide-react';
 import type { QQWriteBinding } from '../../hooks/useQQWriteSession';
 import { messageDetailsTarget } from '../../lib/messageDetailsTarget';
 import { MessageDetails } from '../lazyMainPanels';
@@ -395,7 +395,7 @@ export function RecalledMessagesModal({
               </div>
             ) : rows.length === 0 && !hasMore && !error ? (
               <div className="weq-deleted-empty">
-                <RotateCcw size={26} />
+                <Undo2 size={26} />
                 <span>没有被撤回的消息</span>
                 <small>
                   开启防撤回后，对方撤回的消息会被拦截并保留在原位，也会出现在这里，标注撤回者与时间。
@@ -447,7 +447,7 @@ export function RecalledMessagesModal({
                   >
                     <div className="weq-msglist-meta">
                       <span className="weq-msglist-badge" aria-hidden>
-                        <RotateCcw size={12} />
+                        <Undo2 size={12} />
                       </span>
                       <span className="weq-msglist-line">{row.recallLine}</span>
                       {row.recallTime ? (
@@ -461,7 +461,7 @@ export function RecalledMessagesModal({
                       ) : null}
                       {onJumpToMessage ? (
                         <span className="weq-msglist-jump">
-                          <CornerUpRight size={12} />
+                          <LocateFixed size={12} />
                           <span>跳转</span>
                         </span>
                       ) : null}

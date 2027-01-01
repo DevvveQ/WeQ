@@ -15,7 +15,8 @@ import { dateFormatter } from '@weq/time';
  */
 
 import { useMemo, useState, type ReactElement } from 'react';
-import { Check, Gift as GiftIcon, Loader2, Plus, UserRound, Wallet, RefreshCw } from 'lucide-react';
+import { Check, Loader2, Plus, UserRound, RefreshCw } from 'lucide-react';
+import { DRESS_KIND_ICONS } from '../../lib/featureIcons.shared';
 import { trpc } from '../../trpc/client';
 import { filterByName } from '../../lib/nameSearch';
 import { sortRedPackSkinsNewestFirst } from '../../lib/redPackSkin';
@@ -158,7 +159,7 @@ export function RedPackSkinWall(): ReactElement {
             {scope === 'owned' ? (
               <UserRound size={26} strokeWidth={1.6} />
             ) : (
-              <Wallet size={26} strokeWidth={1.6} />
+              <DRESS_KIND_ICONS.redpack size={26} strokeWidth={1.6} />
             )}
             <p>{scope === 'owned' ? '我的红包封面读不出来' : '红包封面目录读不出来'}</p>
             <span>{activeError instanceof Error ? activeError.message : String(activeError)}</span>
@@ -176,7 +177,7 @@ export function RedPackSkinWall(): ReactElement {
             {scope === 'owned' ? (
               <UserRound size={26} strokeWidth={1.6} />
             ) : (
-              <GiftIcon size={26} strokeWidth={1.6} />
+              <DRESS_KIND_ICONS.redpack size={26} strokeWidth={1.6} />
             )}
             <p>
               {scope === 'owned'
@@ -227,7 +228,7 @@ export function RedPackSkinWall(): ReactElement {
                         />
                       ) : (
                         <span className="weq-redpack-wall-noimg">
-                          <GiftIcon size={18} strokeWidth={1.6} />
+                          <DRESS_KIND_ICONS.redpack size={18} strokeWidth={1.6} />
                         </span>
                       )}
                     </span>

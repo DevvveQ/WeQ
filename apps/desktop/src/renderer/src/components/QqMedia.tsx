@@ -22,10 +22,10 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import {
+  Captions,
   Cloud,
   Download,
   Maximize,
-  FileText,
   Loader2,
   Pause,
   Play,
@@ -1773,7 +1773,7 @@ export function QqVoice({
               activateTranscribeRef.current();
             }}
           >
-            <FileText size={13} strokeWidth={2} aria-hidden />
+            <Captions size={13} strokeWidth={2} aria-hidden />
             <span>{transcribeLabel}</span>
           </button>
         ) : null}

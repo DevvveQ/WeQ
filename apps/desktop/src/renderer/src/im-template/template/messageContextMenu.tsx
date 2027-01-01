@@ -12,7 +12,6 @@ import {
 import { createPortal } from 'react-dom';
 import { formatDateTime } from '@weq/time';
 import {
-  BookmarkPlus,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -20,6 +19,7 @@ import {
   Forward,
   FileSearch,
   ListChecks,
+  ListPlus,
   LocateFixed,
   MessageSquare,
   Repeat2,
@@ -30,6 +30,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { MessageMenuFeedbackContext } from '../../lib/messageMenuFeedback';
 import { NumericText } from '../../components/NumericText';
 import { MessageMenuButton } from '../../components/MessageMenuButton';
@@ -646,7 +647,7 @@ export function MessageContextMenu(props: Props) {
                     action(
                       'collect',
                       '添加到素材库',
-                      <BookmarkPlus {...icon} />,
+                      <ListPlus {...icon} />,
                       call(props.onAddToComposition),
                     ),
                   ])}
@@ -675,7 +676,7 @@ export function MessageContextMenu(props: Props) {
                         ? action(
                             'export',
                             '导出',
-                            <Download {...icon} />,
+                            <FEATURE_ICONS.export {...icon} />,
                             call(props.onExport),
                             props.exportBlockedReason,
                           )

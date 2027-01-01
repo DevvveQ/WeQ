@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
-  CalendarDays,
   ChevronLeft,
   ChevronRight,
   Dices,
+  Eye,
   LocateFixed,
-  MessageSquareText,
   RefreshCw,
   RotateCcw,
-  Users,
-  User as UserIcon,
+  UserRound,
+  UsersRound,
 } from 'lucide-react';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import {
   beijingCalendarParts,
   formatBeijingDateKey,
@@ -101,9 +101,9 @@ function ConversationCapsule({
           </span>
           <span className="weq-otd-conv-meta">
             {conv.kind === 'group' ? (
-              <Users size={11} aria-hidden />
+              <UsersRound size={11} aria-hidden />
             ) : (
-              <UserIcon size={11} aria-hidden />
+              <UserRound size={11} aria-hidden />
             )}
             <span>{conv.messageCount} 条</span>
           </span>
@@ -172,7 +172,7 @@ function HighlightCard({
                 })
               }
             >
-              <MessageSquareText size={13} aria-hidden />
+              <Eye size={13} aria-hidden />
               <span>前后文</span>
             </button>
           )}
@@ -547,7 +547,7 @@ export function OnThisDayView({
           ) : !data || data.years.length === 0 ? (
             <div className="weq-otd-empty-card">
               <EmptyState
-                icon={<CalendarDays />}
+                icon={<FEATURE_ICONS.onThisDay />}
                 title={emptyTitle}
                 body={
                   data && !data.hasAnyHistory

@@ -38,6 +38,7 @@ import {
   Trash2,
   User,
 } from 'lucide-react';
+import { SETTINGS_PAGE_ICONS } from './pageIcons.shared';
 import type { StorageUsageItem } from '@weq/service';
 import { client, trpc } from '../../trpc/client';
 import { useMultiSelection } from '../../hooks/useMultiSelection';
@@ -503,7 +504,7 @@ export function GlobalSettingsSection({
 
       {/* Account list */}
       {section === 'accounts' && (
-        <Card title="现有配置" icon={<User size={15} strokeWidth={1.8} />}>
+        <Card title="现有配置" icon={<SETTINGS_PAGE_ICONS.accounts size={15} strokeWidth={1.8} />}>
           {accountList.length === 0 ? (
             <div className="weq-set-empty">
               {accounts.isLoading ? <LoadingIndicator /> : '暂无保存的账号配置'}

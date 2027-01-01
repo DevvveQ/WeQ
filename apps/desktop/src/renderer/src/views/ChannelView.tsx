@@ -55,6 +55,7 @@ import {
   PortraitChannelHeader,
   PortraitGuildDirectory,
   PortraitGuildSubchannels,
+  SubchannelIcon,
 } from './ChannelPortraitSections';
 import {
   groupGuildSubchannels,
@@ -367,7 +368,7 @@ function Subchannels({
               aria-pressed={channelId === channel.id}
               onClick={() => onSelect(channel.id)}
             >
-              <Hash size={14} aria-hidden />
+              <SubchannelIcon kind={resolveSubchannelKind(channel.type)} size={14} />
               {channel.name}
             </button>
           ))}

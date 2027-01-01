@@ -1,19 +1,15 @@
 import {
-  BarChart3,
   Bug,
-  Clapperboard,
   CirclePlus,
   Ellipsis,
   ListFilter,
-  ListRestart,
-  ListX,
   MessageSquareText,
   MoreHorizontal,
   Search,
   Settings2,
   Sparkles,
-  Theater,
-  Users,
+  Trash2,
+  Undo2,
   UsersRound,
   Wrench,
   X,
@@ -40,6 +36,11 @@ import { trpc } from '../trpc/client';
 
 const ExportIcon = FEATURE_ICONS.export;
 const BackfillIcon = FEATURE_ICONS.backfill;
+const AnalysisIcon = FEATURE_ICONS.analysis;
+const GroupEventsIcon = FEATURE_ICONS.groupEvents;
+const ChatTheaterIcon = FEATURE_ICONS.chatTheater;
+const ContactsIcon = FEATURE_ICONS.contacts;
+const InteractionProfileIcon = FEATURE_ICONS.interactionProfile;
 
 export function ConversationMessageActions({
   conversation,
@@ -119,13 +120,13 @@ export function ConversationMessageActions({
       ? [
           {
             label: '已撤回消息',
-            icon: <ListRestart size={16} />,
+            icon: <Undo2 size={16} />,
             action: () => onRecalled(conversation),
           },
         ]
       : []),
     ...(onDeleted && !generated
-      ? [{ label: '已删除消息', icon: <ListX size={16} />, action: () => onDeleted(conversation) }]
+      ? [{ label: '已删除消息', icon: <Trash2 size={16} />, action: () => onDeleted(conversation) }]
       : []),
     ...(dismissJumpActions?.map(({ label, action }) => ({
       label,
@@ -208,7 +209,7 @@ export function ConversationMessageActions({
       ? [
           {
             label: '会话分析',
-            icon: <BarChart3 size={16} />,
+            icon: <AnalysisIcon size={16} />,
             action: () => directory?.onAnalyze?.(conversation),
           },
         ]
@@ -220,7 +221,7 @@ export function ConversationMessageActions({
       ? [
           {
             label: '群聊事件分析',
-            icon: <Clapperboard size={16} />,
+            icon: <GroupEventsIcon size={16} />,
             action: onGroupEvents,
           },
         ]
@@ -231,7 +232,7 @@ export function ConversationMessageActions({
       ? [
           {
             label: '实况剧场',
-            icon: <Theater size={16} />,
+            icon: <ChatTheaterIcon size={16} />,
             action: onChatTheater,
           },
         ]
@@ -250,7 +251,7 @@ export function ConversationMessageActions({
       ? [
           {
             label: '导出群成员名单',
-            icon: <Users size={16} />,
+            icon: <ContactsIcon size={16} />,
             action: () =>
               requestExport?.({
                 owner: { kind: 'contacts', container: `group:${conversation.group.id}` },
@@ -278,7 +279,7 @@ export function ConversationMessageActions({
       ? [
           {
             label: '互动画像',
-            icon: <Sparkles size={18} />,
+            icon: <InteractionProfileIcon size={18} />,
             disabled: !openWorkspace,
             action: () =>
               openWorkspace?.(

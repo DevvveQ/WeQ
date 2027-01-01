@@ -10,7 +10,7 @@ import {
   List,
   Pause,
   Play,
-  RotateCcw,
+  RefreshCw,
   SlidersHorizontal,
   X,
   ZoomIn,
@@ -322,7 +322,7 @@ export default function PerformanceMonitorView() {
                   aria-label="重试"
                   onClick={() => void history.refetch()}
                 >
-                  <RotateCcw size={16} />
+                  <RefreshCw size={16} />
                 </button>
               </div>
             ) : history.isLoading || !size ? (

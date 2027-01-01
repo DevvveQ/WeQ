@@ -7,7 +7,7 @@ import {
   type ErrorInfo,
   type ReactNode,
 } from 'react';
-import { ArrowLeft, ChevronRight, RotateCcw } from 'lucide-react';
+import { ArrowLeft, ChevronRight, RefreshCw } from 'lucide-react';
 import { NAVIGATION_FEATURES } from '@weq/service/feature-catalog/navigation';
 import { AnimatedDetails } from '../components/AnimatedDetails';
 import { LoadingIndicator } from '../components/LoadingIndicator';
@@ -181,7 +181,7 @@ class ExperienceErrorBoundary extends Component<
               className="weq-set-btn weq-set-btn-primary"
               onClick={() => this.setState({ error: null })}
             >
-              <RotateCcw size={15} aria-hidden />
+              <RefreshCw size={15} aria-hidden />
               重试加载
             </button>
             {this.props.onNavigateView ? (

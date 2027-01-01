@@ -39,12 +39,12 @@ import {
   Copy,
   ListTodo,
   Loader2,
-  MessagesSquare,
   Play,
   RefreshCw,
-  Settings2,
+  Settings,
   X,
 } from 'lucide-react';
+import { FEATURE_ICONS } from '../lib/featureIcons.shared';
 import { type ToastTone, type ToastAction, type Toast, useToast, textOf } from './Toast.shared';
 
 const TONE_CONFIG: Record<ToastTone, { icon: ReactElement }> = {
@@ -85,8 +85,8 @@ const ACTION_ICONS = {
   open: ArrowUpRight,
   play: Play,
   task: ListTodo,
-  conversation: MessagesSquare,
-  settings: Settings2,
+  conversation: FEATURE_ICONS.messages,
+  settings: Settings,
 };
 
 function sourceActionIcon(source?: NotificationSource | null): NonNullable<ToastAction['icon']> {

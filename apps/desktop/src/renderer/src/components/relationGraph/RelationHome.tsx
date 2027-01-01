@@ -9,7 +9,8 @@
  */
 
 import type { RelationGraphSummary } from '@weq/service';
-import { ArrowRight, Orbit, ScanLine, Sparkles, Users, Waypoints } from 'lucide-react';
+import { ArrowRight, RefreshCw, ScanLine, UsersRound } from 'lucide-react';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { CardBackdrop } from '../dressPieces';
 import { dressUrl } from '../../lib/resourceUrl';
 import { trpc } from '../../trpc/client';
@@ -47,7 +48,7 @@ export function RelationHome({
       <div className="weq-relhome-inner">
         <header className="weq-relhome-head">
           <span className="weq-relhome-badge">
-            <Waypoints size={12} />
+            <FEATURE_ICONS.groupIntersection size={12} />
             群交集
           </span>
           <h1 className="weq-relhome-title">好友、群友分析</h1>
@@ -56,7 +57,11 @@ export function RelationHome({
 
         <div className="weq-relhome-actions">
           <button className="weq-relhome-cta" type="button" onClick={onEnter} disabled={loading}>
-            {loading ? <span className="weq-relhome-cta-spinner" /> : <Sparkles size={15} />}
+            {loading ? (
+              <span className="weq-relhome-cta-spinner" />
+            ) : (
+              <FEATURE_ICONS.groupIntersection size={15} />
+            )}
             {loading ? '正在扫描群成员……' : stats ? '查看群交集' : '计算群交集'}
             {loading ? null : <ArrowRight size={15} />}
           </button>
@@ -68,12 +73,12 @@ export function RelationHome({
             aria-busy={refreshing}
             title="更新全部群成员并重新计算"
           >
-            <ScanLine size={14} className={refreshing ? 'weq-spin' : undefined} />
+            <RefreshCw size={14} className={refreshing ? 'weq-spin' : undefined} />
             {refreshing ? '更新中' : '更新成员'}
           </button>
           {onOpenStarOrbit ? (
             <button className="weq-relhome-refresh" type="button" onClick={onOpenStarOrbit}>
-              <Orbit size={14} />
+              <FEATURE_ICONS.starOrbit size={14} />
               社交星轨
             </button>
           ) : null}
@@ -85,7 +90,7 @@ export function RelationHome({
           <dl className="weq-relhome-stats">
             <div>
               <dt>
-                <Users size={12} />
+                <UsersRound size={12} />
                 有跨群成员的群
               </dt>
               <dd>
@@ -96,7 +101,7 @@ export function RelationHome({
             </div>
             <div>
               <dt>
-                <Waypoints size={12} />
+                <FEATURE_ICONS.groupIntersection size={12} />
                 跨群群友
               </dt>
               <dd>

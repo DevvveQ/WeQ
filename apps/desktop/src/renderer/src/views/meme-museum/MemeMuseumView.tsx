@@ -7,7 +7,8 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
-import { Image, Play } from 'lucide-react';
+import { Play } from 'lucide-react';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import type {
   MemeFavoriteResult,
   MemeFilterCategory,
@@ -558,7 +559,7 @@ export function MemeMuseumView({
           ) : items.length === 0 ? (
             <div className="mm-empty-state">
               <EmptyState
-                icon={<Image />}
+                icon={<FEATURE_ICONS.memeMuseum />}
                 title={status?.running ? '正在扫描第一批表情…' : '当前筛选下暂无匹配的表情'}
                 body={
                   status?.running

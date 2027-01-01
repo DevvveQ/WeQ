@@ -34,6 +34,7 @@ import {
   SendHorizontal,
   SmilePlus,
   TriangleAlert,
+  Undo2,
   X,
 } from 'lucide-react';
 import {
@@ -1389,7 +1390,7 @@ function MessageBubbleBody({
                 className={cn('weq-msg-status-tag weq-msg-recall-tag', reeditClass)}
                 title="防撤回已保留原消息"
               >
-                <RotateCcw size={12} />
+                <Undo2 size={12} />
                 {reeditClass ? (
                   <span className="weq-msg-recall-labels" aria-hidden="true">
                     <span className="weq-msg-recall-label">{recallText}</span>

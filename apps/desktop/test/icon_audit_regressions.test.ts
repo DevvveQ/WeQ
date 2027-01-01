@@ -6,10 +6,19 @@ import { describe, expect, it, vi } from 'vitest';
 import { AnalyticsRetry } from '../src/renderer/src/components/AnalyticsRetry';
 import { VirtualConversationBadge } from '../src/renderer/src/components/VirtualConversationAvatar';
 import { ExportContentSelector } from '../src/renderer/src/views/export/ExportContentSelector';
-import { DRESS_KIND_ICONS, FEATURE_ICONS } from '../src/renderer/src/lib/featureIcons.shared';
+import {
+  DRESS_KIND_ICONS,
+  EXPORT_MODE_ICONS,
+  FEATURE_ICONS,
+  MAINTENANCE_TOOL_ICONS,
+} from '../src/renderer/src/lib/featureIcons.shared';
+import { appSearchIcon } from '../src/renderer/src/components/search/appSearchCatalog';
 import { SEARCH_CATEGORY_ICONS } from '../src/renderer/src/components/search/searchIcons';
 import { QzoneForwardDialog } from '../src/renderer/src/components/QzoneForwardDialog';
 import { BackgroundTaskActionIcon } from '../src/renderer/src/components/tasks/BackgroundTaskDetails';
+import { BACKGROUND_TASK_ICONS } from '../src/renderer/src/components/tasks/BackgroundTaskDetails.shared';
+import { MessageSelectionBar } from '../src/renderer/src/components/MessageSelectionBar';
+import { taskIcon } from '../src/renderer/src/views/export/TaskList.shared';
 
 const state = vi.hoisted(() => ({ settings: vi.fn() }));
 vi.mock('../src/renderer/src/trpc/client', async (importOriginal) => {
@@ -32,6 +41,31 @@ describe('图标审计回归', () => {
     expect(SEARCH_CATEGORY_ICONS.groupEssence).toBe(FEATURE_ICONS.groupEssence);
     expect(SEARCH_CATEGORY_ICONS.groupAlbum).toBe(FEATURE_ICONS.groupAlbum);
     expect(SEARCH_CATEGORY_ICONS.groupFile).toBe(FEATURE_ICONS.groupFile);
+    expect(appSearchIcon({ kind: 'group-albums' })).toBe(FEATURE_ICONS.groupAlbum);
+    expect(appSearchIcon({ kind: 'group-files' })).toBe(FEATURE_ICONS.groupFile);
+    expect(appSearchIcon({ kind: 'clone-create', group: true })).toBe(FEATURE_ICONS.cloneGroup);
+    expect(EXPORT_MODE_ICONS.database).toBe(MAINTENANCE_TOOL_ICONS['db-decrypt']);
+    expect(BACKGROUND_TASK_ICONS.clone).toBe(FEATURE_ICONS.clone);
+    expect(BACKGROUND_TASK_ICONS.contacts).toBe(FEATURE_ICONS.contacts);
+  });
+
+  it('实况剧场多选入口与导出任务图标与全局单源一致', () => {
+    const bar = render(
+      createElement(MessageSelectionBar, { count: 2, onOpenChatTheater: vi.fn() }),
+    );
+    expect(bar.querySelector('button[aria-label="实况剧场"] svg')!.innerHTML).toBe(
+      shape(FEATURE_ICONS.chatTheater),
+    );
+    const taskShape = (patch: Record<string, unknown>) =>
+      render(taskIcon(patch as Parameters<typeof taskIcon>[0])).querySelector('svg')!.innerHTML;
+    expect(taskShape({ resource: { kind: 'composition' } })).toBe(shape(FEATURE_ICONS.composition));
+    expect(taskShape({ resource: { kind: 'database' } })).toBe(shape(EXPORT_MODE_ICONS.database));
+    expect(taskShape({ resource: { kind: 'group-albums' } })).toBe(shape(FEATURE_ICONS.groupAlbum));
+    expect(taskShape({ resource: { kind: 'group-files' } })).toBe(shape(FEATURE_ICONS.groupFile));
+    expect(taskShape({ isQzone: true })).toBe(shape(FEATURE_ICONS.qzone));
+    expect(taskShape({ isContacts: true })).toBe(shape(FEATURE_ICONS.contacts));
+    expect(taskShape({ isMarketPack: true })).toBe(shape(DRESS_KIND_ICONS.emoji));
+    expect(taskShape({ isEmojiPack: true })).toBe(shape(EXPORT_MODE_ICONS.emojipack));
   });
 
   it('导出内容中的消息、气泡和挂件图标同义统一、异义可辨', () => {

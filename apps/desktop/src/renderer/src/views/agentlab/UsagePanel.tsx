@@ -3,7 +3,6 @@ import { AnimatedDetails } from '../../components/AnimatedDetails';
 import { NumericText } from '../../components/NumericText';
 import { useId, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import {
-  Activity,
   ArrowLeftRight,
   ChartLine,
   ChevronDown,
@@ -12,8 +11,11 @@ import {
   Clock,
   Layers,
   Server,
-  UsersRound,
 } from 'lucide-react';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
+import { SETTINGS_PAGE_ICONS } from '../../components/settings/pageIcons.shared';
+
+const ModelUsageIcon = SETTINGS_PAGE_ICONS['model-usage'];
 import { formatDateTime } from '@weq/time';
 import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '../../../../shared/router';
@@ -414,7 +416,7 @@ export function UsageReport({ data: d }: { data: UsageStats }): ReactElement {
     d.totalCalls - d.failedCalls - d.cancelledCalls - d.pendingCalls - d.interruptedCalls;
   return (
     <>
-      <Card title="用量概览" icon={<Activity size={15} strokeWidth={1.8} />}>
+      <Card title="用量概览" icon={<ModelUsageIcon size={15} strokeWidth={1.8} />}>
         <div className="weq-usage-scope">
           <p>
             {start === null ? (
@@ -608,7 +610,7 @@ export function UsageReport({ data: d }: { data: UsageStats }): ReactElement {
                 <summary>
                   <span className="weq-set-card-title">
                     <span className="weq-set-card-icon" aria-hidden>
-                      <UsersRound size={15} strokeWidth={1.8} />
+                      <FEATURE_ICONS.clone size={15} strokeWidth={1.8} />
                     </span>
                     克隆体明细
                   </span>

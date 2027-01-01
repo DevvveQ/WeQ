@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { MessagesSquare } from 'lucide-react';
 import { EmptyState } from '../../components/EmptyState';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { trpc } from '../../trpc/client';
 import { TabActivity } from '../../components/RetainedTabs';
 import {
@@ -218,7 +218,7 @@ function AssistantConversationWorkspace({
     <section className="weq-assistant-main-conversation" aria-label="WeQ 助手会话" hidden={!active}>
       {requestedDeleted ? (
         <EmptyState
-          icon={<MessagesSquare />}
+          icon={<FEATURE_ICONS.assistant />}
           title="这段助手会话已永久删除"
           body="可以从列表打开其他会话，或开始一段新对话。"
           action={

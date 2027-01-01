@@ -7,7 +7,6 @@ import {
   CloudOff,
   ExternalLink,
   FileQuestion,
-  Megaphone,
   X,
 } from 'lucide-react';
 import { Streamdown } from 'streamdown';
@@ -27,6 +26,7 @@ import { TimeLabel } from './TimeLabel';
 
 type AnnouncementList = inferRouterOutputs<AppRouter>['announcements']['list'];
 const title = APP_NAVIGATION.announcements.label;
+const AnnouncementIcon = APP_NAVIGATION.announcements.icon;
 const noRehypePlugins: [] = [];
 
 function httpsLink(value: string) {
@@ -351,7 +351,7 @@ export default function AnnouncementPanel({
               ) : (
                 <div className="weq-announcement-placeholder">
                   <EmptyState
-                    icon={<Megaphone />}
+                    icon={<AnnouncementIcon />}
                     title="暂时没有公告"
                     body="官方公告发布后会出现在这里；有更新时入口会亮起红点。"
                   />

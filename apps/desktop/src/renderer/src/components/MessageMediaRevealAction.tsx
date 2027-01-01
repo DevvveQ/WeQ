@@ -1,4 +1,4 @@
-import { FolderSearch } from 'lucide-react';
+import { FolderOpen } from 'lucide-react';
 import { MessageMenuButton } from './MessageMenuButton';
 import { trpc, client } from '../trpc/client';
 import type { MessageMediaTarget } from '../../../shared/message_media';
@@ -58,7 +58,7 @@ export function MessageMediaRevealAction({
                   );
               }}
             >
-              <FolderSearch size={17} />
+              <FolderOpen size={17} />
               <span>{label}</span>
             </MessageMenuButton>
           );
@@ -90,7 +90,7 @@ export function MessageMediaRevealAction({
           );
       }}
     >
-      <FolderSearch size={17} />
+      <FolderOpen size={17} />
       <span>在文件夹中显示</span>
     </MessageMenuButton>
   );

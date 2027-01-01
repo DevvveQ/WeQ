@@ -150,7 +150,6 @@ import { useAtAllMention } from '../../hooks/useAtAllMention';
 import { nextMentionIndex, type AtAllMentionState } from '../../lib/atAllMention';
 import '../../styles/at-all-mention.css';
 import {
-  BarChart3,
   BrainCircuit,
   Blocks,
   Bot,
@@ -159,7 +158,6 @@ import {
   ChevronRight,
   ChevronUp,
   CirclePlus,
-  Download,
   Eye,
   Trash2,
   RotateCcw,
@@ -190,8 +188,10 @@ import {
   Type,
   Sparkles,
   Square,
+  Undo2,
   X,
 } from 'lucide-react';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { AiOutlineRedEnvelope } from '../../lib/reactIcons';
 import { dressUrl, collectionImageUrl } from '../../lib/resourceUrl';
 import { isSelfIdentity, selfIdentityValues } from '../../lib/selfIdentity';
@@ -10550,7 +10550,7 @@ function ChatPaneContent({
                   }
                   onClick={() => requestBatchAction('analysis')}
                 >
-                  <BarChart3 size={17} />
+                  <FEATURE_ICONS.analysis size={17} />
                 </button>
               ) : null}
               {requestExport && conversationExportSelection(conversation) ? (
@@ -10562,7 +10562,7 @@ function ChatPaneContent({
                   disabled={Boolean(selectionBlockedReason) || !selectedIds.size}
                   onClick={() => requestBatchAction('export')}
                 >
-                  <Download size={17} />
+                  <FEATURE_ICONS.export size={17} />
                 </button>
               ) : null}
               {onAddToComposition && !restrictedSource ? (
@@ -10603,7 +10603,7 @@ function ChatPaneContent({
                   }
                   onClick={(event) => openSelectionMenu('forward', event.currentTarget)}
                 >
-                  <Share2 size={17} />
+                  <Forward size={17} />
                 </button>
               ) : null}
               <button
@@ -10643,7 +10643,7 @@ function ChatPaneContent({
                   }
                   onClick={() => requestBatchAction('recall')}
                 >
-                  <RotateCcw size={17} />
+                  <Undo2 size={17} />
                 </button>
               ) : null}
               <button

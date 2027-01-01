@@ -21,7 +21,7 @@ import {
   EyeOff,
   List,
   MessageSquare,
-  Users,
+  UsersRound,
   UserRound,
   Circle,
   Smile,
@@ -33,11 +33,7 @@ import {
   Trash2,
   RefreshCw,
   Plus,
-  Sparkles,
   Smartphone,
-  BarChart3,
-  CloudDownload,
-  Download,
   FolderInput,
   CalendarDays,
   ArrowLeft,
@@ -188,7 +184,7 @@ import '../../styles/phone-backup.css';
 const VIEW_ICONS = {
   regular: FEATURE_ICONS.messages,
   all: List,
-  groupAssistant: Users,
+  groupAssistant: UsersRound,
   official: Newspaper,
   service: Mail,
   phoneBackup: Smartphone,
@@ -198,6 +194,18 @@ const VIEW_ICONS = {
   clone: FEATURE_ICONS.clone,
   assistant: FEATURE_ICONS.assistant,
 };
+
+function mergedConversationIcon(mergedKind: Conversation['mergedKind']) {
+  if (mergedKind === 'hidden') return VIEW_ICONS.hidden;
+  if (mergedKind === 'deleted') return VIEW_ICONS.deleted;
+  if (mergedKind === 'guildDirect') return VIEW_ICONS.guild;
+  if (mergedKind === 'clone') return VIEW_ICONS.clone;
+  if (mergedKind === 'assistant') return VIEW_ICONS.assistant;
+  if (mergedKind === 'service') return VIEW_ICONS.service;
+  if (mergedKind === 'official') return VIEW_ICONS.official;
+  if (mergedKind === 'groupAssistant') return VIEW_ICONS.groupAssistant;
+  return UserRound;
+}
 const VIEW_OPTIONS = CONVERSATION_VIEWS.map((id) => ({ id, Icon: VIEW_ICONS[id] }));
 
 /**
@@ -567,26 +575,14 @@ const ConversationListRow = memo(function ConversationListRow({
       ) : null}
       {conversation.type === 'merged' ? (
         <span className={cn('avatar', 'has-default', 'merged-avatar')}>
-          {conversation.mergedKind === 'hidden' ? (
-            <EyeOff size={20} strokeWidth={2} />
-          ) : conversation.mergedKind === 'deleted' ? (
-            <Trash2 size={20} strokeWidth={2} />
-          ) : conversation.mergedKind === 'guildDirect' ? (
-            <FEATURE_ICONS.guildDirect size={20} strokeWidth={2} aria-hidden />
-          ) : conversation.mergedKind === 'clone' ? (
-            <Bot size={20} strokeWidth={2} />
-          ) : conversation.mergedKind === 'assistant' ? (
-            <Sparkles size={20} strokeWidth={2} />
-          ) : conversation.mergedKind === 'service' ||
-            conversation.mergedKind === 'groupAssistant' ? (
-            <Users size={20} strokeWidth={2} />
-          ) : (
-            <UserRound size={20} strokeWidth={2} />
-          )}
+          {(() => {
+            const MergedIcon = mergedConversationIcon(conversation.mergedKind);
+            return <MergedIcon size={20} strokeWidth={2} aria-hidden />;
+          })()}
         </span>
       ) : conversation.generated?.kind === 'assistant' ? (
         <span className={cn('avatar', 'has-default', 'merged-avatar')}>
-          <Sparkles size={20} />
+          <FEATURE_ICONS.assistant size={20} aria-hidden />
         </span>
       ) : virtualRow ? (
         <VirtualConversationAvatar item={virtualRow} />
@@ -1252,7 +1248,10 @@ export const ConversationList = memo(function ConversationList({
               >
                 {conversation.type === 'merged' ? (
                   <span className="merged-avatar">
-                    <Users size={20} />
+                    {(() => {
+                      const MergedIcon = mergedConversationIcon(conversation.mergedKind);
+                      return <MergedIcon size={20} strokeWidth={2} aria-hidden />;
+                    })()}
                   </span>
                 ) : (
                   <Avatar
@@ -1391,7 +1390,7 @@ export const ConversationList = memo(function ConversationList({
                         setLookupOpen('group');
                       }}
                     >
-                      <Users size={16} />
+                      <UsersRound size={16} />
                       群号搜索
                     </button>
                     <div className="weq-directory-scope-divider" role="separator" />
@@ -1412,7 +1411,7 @@ export const ConversationList = memo(function ConversationList({
                     directory?.onCreate();
                   }}
                 >
-                  <Bot size={16} />
+                  <FEATURE_ICONS.clone size={16} />
                   新建好友克隆
                 </button>
                 <button
@@ -1430,7 +1429,7 @@ export const ConversationList = memo(function ConversationList({
                   title={aiCreateBlockedReason}
                   disabled={Boolean(aiCreateBlockedReason) || !directory?.onCreateGroup}
                 >
-                  <Users size={16} />
+                  <FEATURE_ICONS.cloneGroup size={16} />
                   新建克隆体群聊
                 </button>
                 {view !== 'clone' && (
@@ -1444,7 +1443,7 @@ export const ConversationList = memo(function ConversationList({
                     title={aiCreateBlockedReason}
                     disabled={Boolean(aiCreateBlockedReason) || !directory?.onCreateAssistant}
                   >
-                    <Sparkles size={16} />
+                    <FEATURE_ICONS.assistant size={16} />
                     新建 WeQ 助手会话
                   </button>
                 )}
@@ -1691,7 +1690,7 @@ export const ConversationList = memo(function ConversationList({
                 ? [
                     {
                       label: '分析',
-                      icon: <BarChart3 size={16} />,
+                      icon: <FEATURE_ICONS.analysis size={16} />,
                       action: () => directory.onAnalyze(actionMenu.conversation),
                     },
                   ]
@@ -1724,7 +1723,7 @@ export const ConversationList = memo(function ConversationList({
                 ? [
                     {
                       label: actionMenu.ids.length > 1 ? '导出所选会话' : '导出',
-                      icon: <Download size={16} />,
+                      icon: <FEATURE_ICONS.export size={16} />,
                       action: () => batch.runExport(actionMenu.ids),
                     },
                   ]
@@ -1737,7 +1736,7 @@ export const ConversationList = memo(function ConversationList({
                 ? [
                     {
                       label: '导出群成员名单',
-                      icon: <Users size={16} />,
+                      icon: <FEATURE_ICONS.contacts size={16} />,
                       disabled: !batch.supportsAny(actionMenu.ids, 'roster'),
                       action: () => batch.runRoster(actionMenu.ids),
                     },
@@ -1751,7 +1750,7 @@ export const ConversationList = memo(function ConversationList({
                 ? [
                     {
                       label: actionMenu.ids.length > 1 ? '拉取所选会话漫游消息' : '拉取漫游消息',
-                      icon: <CloudDownload size={16} />,
+                      icon: <FEATURE_ICONS.backfill size={16} />,
                       disabled: !batch.supportsAny(actionMenu.ids, 'roaming'),
                       action: () => batch.runRoaming(actionMenu.ids),
                     },
@@ -2110,7 +2109,7 @@ export const GroupList = memo(function GroupList({
             <EmptyState
               title={hasFilter ? '没有符合条件的群聊' : '暂无群聊'}
               body={hasFilter ? '可调整筛选条件。' : ''}
-              icon={<Users />}
+              icon={<UsersRound />}
             />
           )}
           {categories.map((category) => (
@@ -2146,7 +2145,7 @@ export const GroupList = memo(function GroupList({
               ? [
                   {
                     label: '分析',
-                    icon: <BarChart3 size={16} />,
+                    icon: <FEATURE_ICONS.analysis size={16} />,
                     action: () => conversationDirectory.onAnalyze(actionMenu.conversation),
                   },
                 ]
@@ -2162,19 +2161,19 @@ export const GroupList = memo(function GroupList({
               : []),
             {
               label: '拉取漫游消息',
-              icon: <CloudDownload size={16} />,
+              icon: <FEATURE_ICONS.backfill size={16} />,
               disabled: !batch.roamingAvailable,
               action: () => batch.runRoaming(actionMenu.ids),
             },
             {
               label: '导出',
-              icon: <Download size={16} />,
+              icon: <FEATURE_ICONS.export size={16} />,
               disabled: !batch.exportAvailable,
               action: () => batch.runExport(actionMenu.ids),
             },
             {
               label: '导出群成员名单',
-              icon: <Users size={16} />,
+              icon: <FEATURE_ICONS.contacts size={16} />,
               disabled: !batch.exportAvailable || !batch.rosterIds(actionMenu.ids).length,
               action: () => batch.runRoster(actionMenu.ids),
             },
@@ -3355,7 +3354,7 @@ const ContactListContent = memo(function ContactListContent({
               ? [
                   {
                     label: '分析',
-                    icon: <BarChart3 size={16} />,
+                    icon: <FEATURE_ICONS.analysis size={16} />,
                     action: () =>
                       conversationDirectory.onAnalyze(
                         conversationRows.find((row) => row.id === actionMenu.contact.id),
@@ -3395,7 +3394,7 @@ const ContactListContent = memo(function ContactListContent({
               ? [
                   {
                     label: actionMenu.ids.length > 1 ? '导出所选会话' : '导出',
-                    icon: <Download size={16} />,
+                    icon: <FEATURE_ICONS.export size={16} />,
                     action: () => batch.runExport(actionMenu.ids),
                   },
                 ]
@@ -3404,7 +3403,7 @@ const ContactListContent = memo(function ContactListContent({
               ? [
                   {
                     label: actionMenu.ids.length > 1 ? '拉取所选会话漫游消息' : '拉取漫游消息',
-                    icon: <CloudDownload size={16} />,
+                    icon: <FEATURE_ICONS.backfill size={16} />,
                     action: () => batch.runRoaming(actionMenu.ids),
                   },
                 ]

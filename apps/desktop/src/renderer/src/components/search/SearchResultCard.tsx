@@ -1,7 +1,8 @@
 /** Renders one unified-search hit as a card (dropdown row + "more" modal row). */
 
 import type { ReactElement } from 'react';
-import { Bookmark, UsersRound } from 'lucide-react';
+import { UsersRound } from 'lucide-react';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { fileIconUrl } from '../../lib/resourceUrl';
 import { AvatarPicture } from '../AvatarPicture';
 import { resolveAvatar } from '../../lib/avatarResolver';
@@ -177,8 +178,8 @@ export function SearchResultCard({
     }
     case 'collection': {
       media = (
-        <span className="weq-search-avatar weq-search-source-icon">
-          <Bookmark size={22} />
+        <span className="weq-search-avatar weq-search-source-icon" aria-hidden>
+          <FEATURE_ICONS.collections size={22} strokeWidth={1.8} />
         </span>
       );
       title = hit.title;

@@ -1,17 +1,16 @@
 import {
-  CalendarDays,
-  History,
-  BarChart3,
   ArchiveRestore,
+  CalendarDays,
   Database,
   Download,
   Forward,
   HardDrive,
+  History,
   RotateCw,
   SmilePlus,
   Upload,
-  Users,
 } from 'lucide-react';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import '../../styles/export.css';
 import '../../styles/conversation-overview-calendar.css';
 import '../../styles/contact-directory-order.css';
@@ -36,11 +35,11 @@ export const BACKGROUND_TASK_LABELS = {
 };
 
 export const BACKGROUND_TASK_ICONS = {
-  analysis: BarChart3,
+  analysis: FEATURE_ICONS.analysis,
   calendar: CalendarDays,
   'person-history': History,
-  clone: Users,
-  contacts: Users,
+  clone: FEATURE_ICONS.clone,
+  contacts: FEATURE_ICONS.contacts,
   model: Download,
   update: RotateCw,
   database: Database,

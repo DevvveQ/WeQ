@@ -12,9 +12,9 @@ import {
   ArrowRight,
   Download,
   ExternalLink,
-  FolderOpen,
   FileJson,
-  RefreshCw,
+  FilePlus2,
+  FolderOpen,
   Search,
   X,
   Loader2,
@@ -613,7 +613,7 @@ export function ExportViewer({
                   })
                 }
               >
-                <RefreshCw size={15} />
+                <FilePlus2 size={15} />
                 <ToolbarLabel>增量导出</ToolbarLabel>
               </button>
             </div>

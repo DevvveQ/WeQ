@@ -10,11 +10,9 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  BarChart3,
   BrainCircuit,
   ClipboardCopy,
   Copy,
-  Download,
   FileText,
   Forward,
   GitCompareArrows,
@@ -23,6 +21,7 @@ import {
   Share2,
   X,
 } from 'lucide-react';
+import { FEATURE_ICONS } from '../lib/featureIcons.shared';
 import { MAX_INTENT_CONTEXT_MESSAGES } from '@weq/service/intent-context';
 import type {
   ForwardLocalDiffItem,
@@ -929,7 +928,7 @@ export function ForwardRecordList({
               })
             }
           >
-            <BarChart3 size={17} />
+            <FEATURE_ICONS.analysis size={17} />
           </SelectionAction>
           {canExport && (
             <SelectionAction
@@ -941,7 +940,7 @@ export function ForwardRecordList({
                 })
               }
             >
-              <Download size={17} />
+              <FEATURE_ICONS.export size={17} />
             </SelectionAction>
           )}
           {actions.binding && (
@@ -960,7 +959,7 @@ export function ForwardRecordList({
             reason={forwardBlockedReason}
             run={(button) => openTools('forward', button)}
           >
-            <Share2 size={17} />
+            <Forward size={17} />
           </SelectionAction>
           <SelectionAction
             label={

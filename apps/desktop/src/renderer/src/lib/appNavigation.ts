@@ -6,18 +6,7 @@ import {
   type MainNavigationItemId,
   type MainNavigationLayout,
 } from '@weq/service/main-navigation';
-import {
-  BarChart3,
-  FileStack,
-  Grid2X2,
-  Hash,
-  House,
-  LayoutGrid,
-  ListTodo,
-  Megaphone,
-  Settings,
-  Waypoints,
-} from 'lucide-react';
+import { Grid2X2, Hash, House, LayoutGrid, ListTodo, Settings } from 'lucide-react';
 import { FEATURE_ICONS } from './featureIcons.shared';
 import type { FeatureIcon } from './featureIcons';
 import type { MainView } from '../im-template/template/types';
@@ -53,7 +42,7 @@ function navigationMetadata(key: keyof typeof NAVIGATION_FEATURES) {
 export const APP_NAVIGATION = {
   announcements: {
     ...navigationMetadata('announcements'),
-    icon: Megaphone,
+    icon: FEATURE_ICONS.announcements,
     target: { kind: 'announcements' },
     placements: { 'mobile-more': -1, workspace: 12, search: 18 },
   },
@@ -138,7 +127,7 @@ export const APP_NAVIGATION = {
   },
   analysis: {
     ...navigationMetadata('analysis'),
-    icon: BarChart3,
+    icon: FEATURE_ICONS.analysis,
     target: { kind: 'tool', tool: 'analysis' },
     workspace: 'analysis',
     placements: { 'mobile-more': 12, workspace: 8, search: 12 },
@@ -152,7 +141,7 @@ export const APP_NAVIGATION = {
   },
   composition: {
     ...navigationMetadata('composition'),
-    icon: FileStack,
+    icon: FEATURE_ICONS.composition,
     target: { kind: 'composition' },
     placements: { 'mobile-more': 14, workspace: 10, search: 14 },
   },
@@ -196,7 +185,7 @@ export const APP_NAVIGATION = {
   },
   'group-intersection': {
     ...navigationMetadata('group-intersection'),
-    icon: Waypoints,
+    icon: FEATURE_ICONS.groupIntersection,
     target: { kind: 'view', view: 'group-intersection' },
     workspace: 'group-intersection',
     placements: { 'mobile-more': 6, workspace: 3, search: 21 },

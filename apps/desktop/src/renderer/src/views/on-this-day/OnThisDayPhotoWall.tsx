@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, LocateFixed, MessageSquareText, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Eye, LocateFixed, X } from 'lucide-react';
 import type { OnThisDayPhoto } from '@weq/service/on-this-day';
 import {
   isOfflineReasonRetryable,
@@ -375,7 +375,7 @@ export function OnThisDayPhotoWall({
                       closeLightbox();
                     }}
                   >
-                    <MessageSquareText size={14} aria-hidden />
+                    <Eye size={14} aria-hidden />
                     <span>预览前后文</span>
                   </button>
                 )}

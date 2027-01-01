@@ -4,19 +4,18 @@ import {
   ChevronLeft,
   ChevronRight,
   Crosshair,
-  Download,
   FileCode2,
   Film,
-  Orbit,
   Pause,
   Play,
   RefreshCw,
   Search,
   Square,
   UserRound,
-  Users,
+  UsersRound,
   X,
 } from 'lucide-react';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import type { StarOrbitNode } from '@weq/service/star-orbit';
 import { EmptyState } from '../../components/EmptyState';
 import { LoadingIndicator } from '../../components/LoadingIndicator';
@@ -475,7 +474,7 @@ export function StarOrbitView({
       <section className="weq-orbit-view">
         <div className="weq-orbit-state-box" role="alert">
           <EmptyState
-            icon={<Orbit />}
+            icon={<FEATURE_ICONS.starOrbit />}
             title="暂时没能读取星轨数据"
             body={overviewQuery.error.message}
             action={
@@ -500,7 +499,7 @@ export function StarOrbitView({
       <section className="weq-orbit-view">
         <div className="weq-orbit-state-box">
           <EmptyState
-            icon={<Orbit />}
+            icon={<FEATURE_ICONS.starOrbit />}
             title="暂无可显示的月度记录"
             body="当前账号还没有按月统计的好友或群聊消息。"
             action={
@@ -541,7 +540,7 @@ export function StarOrbitView({
         <div className="weq-orbit-top-left">
           <div className="weq-orbit-brand">
             <span className="weq-orbit-brand-icon" aria-hidden>
-              <Orbit size={16} />
+              <FEATURE_ICONS.starOrbit size={16} />
             </span>
             <div>
               <h1>社交星轨</h1>
@@ -556,7 +555,7 @@ export function StarOrbitView({
               [
                 { id: 'all', label: '全部', icon: null },
                 { id: 'c2c', label: '好友', icon: UserRound },
-                { id: 'group', label: '群聊', icon: Users },
+                { id: 'group', label: '群聊', icon: UsersRound },
               ] as const
             ).map((opt) => {
               const Icon = opt.icon;
@@ -665,7 +664,7 @@ export function StarOrbitView({
               disabled={exportBusy || Boolean(recording?.active)}
               aria-expanded={exportMenuOpen}
             >
-              <Download size={14} />
+              <FEATURE_ICONS.export size={14} />
               <span>导出</span>
             </button>
             {exportMenuOpen ? (

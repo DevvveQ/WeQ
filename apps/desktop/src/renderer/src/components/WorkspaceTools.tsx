@@ -21,7 +21,10 @@ import type {
   ToolSearchRequest,
 } from './search/appSearchCatalog';
 import type { TaskPanelTab } from '@weq/service/feature-catalog';
-import { ShieldAlert, X, Maximize2, Minimize2, Pin, SlidersHorizontal } from 'lucide-react';
+import { ShieldAlert, X, Maximize2, Minimize2, Pin } from 'lucide-react';
+import { SETTINGS_PAGE_ICONS } from './settings/pageIcons.shared';
+
+const MainNavigationIcon = SETTINGS_PAGE_ICONS['main-navigation'];
 import {
   canPlaceInZone,
   isMainNavigationItemId,
@@ -904,7 +907,7 @@ export function WorkspaceTools({
                     className="weq-workspace-customize-btn"
                     onClick={() => leave(onOpenMainNavSettings)}
                   >
-                    <SlidersHorizontal size={12} aria-hidden />
+                    <MainNavigationIcon size={12} aria-hidden />
                     <span>自定义</span>
                   </button>
                 ) : null}

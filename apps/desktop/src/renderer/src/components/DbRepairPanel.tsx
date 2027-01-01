@@ -34,6 +34,9 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { MAINTENANCE_TOOL_ICONS } from '../lib/featureIcons.shared';
+
+const DbRepairIcon = MAINTENANCE_TOOL_ICONS['db-repair'];
 import {
   MAX_DATABASE_CHECKUP_CONCURRENCY,
   databaseCanCheckQuickRepair,
@@ -1261,7 +1264,7 @@ export function DbRepairPanel({
       <header className="weq-dbm-head">
         <div className="weq-dbm-title">
           <span className="weq-dbm-title-icon" aria-hidden>
-            <Database size={17} strokeWidth={1.9} />
+            <DbRepairIcon size={17} strokeWidth={1.9} />
           </span>
           <div>
             <h1>数据库检查与修复</h1>

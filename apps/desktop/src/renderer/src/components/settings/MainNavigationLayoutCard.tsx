@@ -1,12 +1,5 @@
 import { useState, type DragEvent, type KeyboardEvent } from 'react';
-import {
-  ArrowDown,
-  ArrowUp,
-  GripVertical,
-  LayoutGrid,
-  Lock,
-  SlidersHorizontal,
-} from 'lucide-react';
+import { ArrowDown, ArrowUp, GripVertical, Lock, Menu } from 'lucide-react';
 import {
   allowedZonesForMainNavigationId,
   canPlaceInZone,
@@ -25,8 +18,11 @@ import { changePreference, usePreferenceValue } from '../../lib/clientPreference
 import { client } from '../../trpc/client';
 import { SegmentedControl } from '../SegmentedControl';
 import { Card, Row } from './controls';
+import { SETTINGS_PAGE_ICONS } from './pageIcons.shared';
 import { SharedDisplayToggle } from './SharedDisplayToggle';
 import '../../styles/main-navigation-settings.css';
+
+const MainNavigationIcon = SETTINGS_PAGE_ICONS['main-navigation'];
 
 interface DragState {
   id: MainNavigationItemId;
@@ -287,7 +283,7 @@ export function MainNavigationLayoutCard() {
                 <Lock size={13} />
               </span>
               <span className="weq-nav-item-icon" aria-hidden>
-                <LayoutGrid size={15} strokeWidth={1.75} />
+                <Menu size={15} strokeWidth={1.75} />
               </span>
               <span className="weq-nav-item-label">
                 <span>菜单</span>
@@ -305,7 +301,7 @@ export function MainNavigationLayoutCard() {
     <Card
       title="主导航与菜单布局"
       desc="调整左栏置顶、置底、菜单与隐藏入口及顺序，修改自动保存并跨端同步。"
-      icon={<SlidersHorizontal size={15} strokeWidth={1.8} />}
+      icon={<MainNavigationIcon size={15} strokeWidth={1.8} />}
       resetId="main-navigation-layout"
       settingId="main-navigation-layout"
     >

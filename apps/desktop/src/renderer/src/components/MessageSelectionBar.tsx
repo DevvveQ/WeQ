@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Clapperboard } from 'lucide-react';
+import { FEATURE_ICONS } from '../lib/featureIcons.shared';
 import '../styles/message-selection-toolbar.css';
 
 export function MessageImageProgress({ percent }: { percent: number }) {
@@ -54,7 +54,7 @@ export function MessageSelectionBar({
             disabled={chatTheaterDisabled || count === 0}
             onClick={onOpenChatTheater}
           >
-            <Clapperboard size={17} />
+            <FEATURE_ICONS.chatTheater size={17} />
           </button>
         ) : null}
         {children}

@@ -12,13 +12,13 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  Home,
+  House,
   LoaderCircle,
   Maximize2,
   Minimize2,
   RefreshCw,
-  Sparkles,
 } from 'lucide-react';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import type { ReportManifest } from '@weq/service';
 import { z } from 'zod/v3';
 import {
@@ -1094,7 +1094,7 @@ function ReportDeckView({
     return (
       <div className="weq-report-root weq-report-empty">
         <EmptyState
-          icon={<Sparkles />}
+          icon={<FEATURE_ICONS.annual />}
           title={`${reportEraLabel(year)}还没有可讲的卡片`}
           body="至少需要发出过一条私聊或群聊消息，这份报告才会出现。"
         />
@@ -1172,7 +1172,7 @@ function ReportDeckView({
                       backToEntry();
                     }}
                   >
-                    <Home size={13} aria-hidden />
+                    <House size={13} aria-hidden />
                     <span>回到封面</span>
                   </button>
                   {availableYears.length > 0 ? (

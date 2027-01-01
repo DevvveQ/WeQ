@@ -2,7 +2,8 @@ import { filterByName } from '../../lib/nameSearch';
 import { NumericText } from '../../components/NumericText';
 import { EmptyState } from '../../components/EmptyState';
 import { useId, useRef, useState } from 'react';
-import { Search, UserPlus, SearchX, UsersRound } from 'lucide-react';
+import { Search, UserPlus, SearchX } from 'lucide-react';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { Modal } from '../../components/Dialog';
 import { QqAvatar } from '../../components/QqAvatar';
 import { LoadingIndicator } from '../../components/LoadingIndicator';
@@ -109,7 +110,7 @@ export function AddGroupMembersModal({
         ) : personas.length === 0 ? (
           <EmptyState
             compact
-            icon={<UsersRound />}
+            icon={<FEATURE_ICONS.clone />}
             title="还没有克隆体"
             body="请先创建好友克隆。"
           />

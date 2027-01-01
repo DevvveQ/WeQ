@@ -1,16 +1,16 @@
 import {
-  ArrowUpRight,
   Calendar,
   Eye,
   Flame,
   Hash,
-  MessageSquare,
+  LocateFixed,
   TrendingDown,
   TrendingUp,
   UserRound,
-  Users,
+  UsersRound,
   X,
 } from 'lucide-react';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import type { StarOrbitNode } from '@weq/service/star-orbit';
 import { AvatarPicture } from '../../components/AvatarPicture';
 import { groupAvatar, personAvatar } from '../../components/relationGraph/graphModel';
@@ -90,7 +90,7 @@ export function StarOrbitDetailCard({
             <div className="weq-orbit-detail-name-row">
               <h3>{node.name}</h3>
               <span className={`weq-orbit-kind-tag is-${node.kind}`}>
-                {node.kind === 'c2c' ? <UserRound size={11} /> : <Users size={11} />}
+                {node.kind === 'c2c' ? <UserRound size={11} /> : <UsersRound size={11} />}
                 {node.kind === 'c2c' ? '好友' : '群聊'}
               </span>
             </div>
@@ -191,7 +191,7 @@ export function StarOrbitDetailCard({
                 className="weq-set-btn weq-orbit-action-btn"
                 onClick={() => onOpenConversation({ kind: node.kind, conv: node.targetId })}
               >
-                <MessageSquare size={14} />
+                <FEATURE_ICONS.messages size={14} />
                 打开会话
               </button>
             ) : null}
@@ -269,7 +269,7 @@ export function StarOrbitDetailCard({
         {/* 当月代表性消息（直跳原记录 / 上下文预览） */}
         <section className="weq-orbit-card-section">
           <div className="weq-orbit-sec-title">
-            <MessageSquare size={13} />
+            <FEATURE_ICONS.messages size={13} />
             <span>当月消息摘录</span>
           </div>
           {detailQuery.isLoading ? (
@@ -311,7 +311,7 @@ export function StarOrbitDetailCard({
                           })
                         }
                       >
-                        <ArrowUpRight size={12} />
+                        <LocateFixed size={12} />
                         直跳原消息
                       </button>
                     ) : null}
