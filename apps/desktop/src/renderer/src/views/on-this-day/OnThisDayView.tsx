@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  CalendarDays,
   ChevronLeft,
   ChevronRight,
   Dices,
@@ -19,12 +21,15 @@ import {
   type OnThisDayResponse,
   type OnThisDayYearSlice,
 } from '@weq/service/on-this-day';
+import { EmptyState } from '../../components/EmptyState';
+import { LoadingIndicator } from '../../components/LoadingIndicator';
+import { QqAvatar } from '../../components/QqAvatar';
+import { DefaultAvatar } from '../../im-template/template/defaultAvatar';
 import { trpc } from '../../trpc/client';
 import { OnThisDayDatePicker } from './OnThisDayDatePicker';
 import { OnThisDayPhotoWall } from './OnThisDayPhotoWall';
 import {
-  initialChar,
-  resolveOnThisDayAvatar,
+  resolveOnThisDayAvatarSource,
   type FeatureGapPreviewTarget,
   type FeatureMessageLocateTarget,
   type OnThisDayViewProps,
@@ -35,49 +40,6 @@ function shiftMonthDay(month: number, day: number, delta: number): { month: numb
   // 以闰年 2024 为循环日历基线，允许平滑翻阅 2 月 29 日与跨年首尾。
   const d = new Date(Date.UTC(2024, month - 1, day + delta));
   return { month: d.getUTCMonth() + 1, day: d.getUTCDate() };
-}
-
-function ConvAvatar({
-  kind,
-  conv,
-  uin,
-  name,
-  avatarUrl,
-}: {
-  kind: 'c2c' | 'group';
-  conv: string;
-  uin: string;
-  name: string;
-  avatarUrl?: string | null;
-}) {
-  const src = useMemo(
-    () => resolveOnThisDayAvatar(kind, conv, uin, avatarUrl),
-    [kind, conv, uin, avatarUrl],
-  );
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setFailed(false);
-  }, [src]);
-
-  if (src && !failed) {
-    return (
-      <img
-        src={src}
-        alt=""
-        className="weq-otd-avatar-img"
-        loading="lazy"
-        decoding="async"
-        draggable={false}
-        onError={() => setFailed(true)}
-      />
-    );
-  }
-  return (
-    <span className="weq-otd-avatar-fallback" aria-hidden>
-      {initialChar(name)}
-    </span>
-  );
 }
 
 function ConversationCapsule({
@@ -94,6 +56,10 @@ function ConversationCapsule({
   const msgId = conv.sampleMsgId || conv.firstMsgId || undefined;
   const msgSeq = conv.sampleMsgSeq || conv.firstMsgSeq || undefined;
   const sendTime = conv.sampleSendTime || conv.firstSendTime || undefined;
+  const avatar = useMemo(
+    () => resolveOnThisDayAvatarSource(conv.kind, conv.conv, conv.uin, conv.avatarUrl),
+    [conv.kind, conv.conv, conv.uin, conv.avatarUrl],
+  );
 
   const handlePrimaryClick = () => {
     if (onOpenGapPreview) {
@@ -122,17 +88,17 @@ function ConversationCapsule({
   return (
     <div className="weq-otd-conv-pill">
       <button type="button" className="weq-otd-conv-main" onClick={handlePrimaryClick}>
-        <span className="weq-otd-avatar">
-          <ConvAvatar
-            kind={conv.kind}
-            conv={conv.conv}
-            uin={conv.uin}
-            name={conv.name}
-            avatarUrl={conv.avatarUrl}
-          />
+        <span className="weq-otd-avatar" aria-hidden>
+          {avatar.url || avatar.uin ? (
+            <QqAvatar url={avatar.url} uin={avatar.uin} size={28} />
+          ) : (
+            <DefaultAvatar seed={conv.conv || conv.name} />
+          )}
         </span>
         <span className="weq-otd-conv-info">
-          <span className="weq-otd-conv-name">{conv.name}</span>
+          <span className="weq-otd-conv-name" title={conv.name}>
+            {conv.name}
+          </span>
           <span className="weq-otd-conv-meta">
             {conv.kind === 'group' ? (
               <Users size={11} aria-hidden />
@@ -145,14 +111,18 @@ function ConversationCapsule({
       </button>
 
       {(onLocateMessage || onOpenConversation) && (
-        <button
-          type="button"
-          className="weq-otd-conv-locate"
-          onClick={handleLocate}
-          aria-label={`定位到 ${conv.name} 的原消息`}
-        >
-          <LocateFixed size={13} aria-hidden />
-        </button>
+        <>
+          <span className="weq-otd-conv-sep" aria-hidden />
+          <button
+            type="button"
+            className="weq-otd-conv-locate"
+            title="定位会话"
+            aria-label={`定位到 ${conv.name} 的原消息`}
+            onClick={handleLocate}
+          >
+            <LocateFixed size={13} aria-hidden />
+          </button>
+        </>
       )}
     </div>
   );
@@ -246,7 +216,7 @@ function YearSpread({
   return (
     <section
       className={`weq-otd-year-section${isBlindBoxFocus ? ' is-blindbox-focus' : ''}`}
-      aria-label={`${slice.year} 年回忆`}
+      aria-label={`${slice.year} 年记录`}
     >
       <div className="weq-otd-rail-node" aria-hidden>
         <span className="weq-otd-rail-dot" />
@@ -272,7 +242,7 @@ function YearSpread({
           <div className="weq-otd-block">
             <div className="weq-otd-block-head">
               <span className="weq-otd-block-label">活跃会话</span>
-              <span className="weq-otd-block-meta">点击可预览当日记录</span>
+              <span className="weq-otd-block-meta">点击预览当日记录</span>
             </div>
             <div className="weq-otd-conv-strip">
               {slice.conversations.map((conv) => (
@@ -393,7 +363,6 @@ export function OnThisDayView({
         excludeCurrentDay: true,
         includeCurrentYear,
       });
-      // 保证翻页动效至少持续 260ms，带来清晰的仪式感且不拖沓（减少动画偏好时立即揭示）
       const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       const elapsed = performance.now() - startedAt;
       if (!reduced && elapsed < 260) {
@@ -413,14 +382,13 @@ export function OnThisDayView({
       }, 520);
     } catch (error) {
       setTravelState('idle');
-      setBlindBoxError(error instanceof Error ? error.message : '随机抽取日期失败，请稍后再试');
+      setBlindBoxError(error instanceof Error ? error.message : '随机切换日期失败，请稍后再试');
     }
   }, [drawnKeys, includeCurrentYear, randomMutation]);
 
   const handleToggleCurrentYear = useCallback(() => {
     setIncludeCurrentYear((prev) => !prev);
     if (blindBoxData) {
-      // 切换「含今年 / 仅往年」时以当前日期重新查询，保证视图一致
       setBlindBoxData(null);
     }
   }, [blindBoxData]);
@@ -431,9 +399,9 @@ export function OnThisDayView({
     (!blindBoxData && dayQuery.error instanceof Error ? dayQuery.error.message : null);
 
   const mastheadSubtitle = useMemo(() => {
-    if (!data) return '正在读取往年同日记录…';
+    if (!data) return '正在读取历年同日消息…';
     if (data.isBlindBox && data.blindBoxYear) {
-      return `随机抽到 ${data.blindBoxYear} 年 ${formatBeijingMonthDay(data.month, data.day)}，跨 ${data.totalYears} 年共 ${data.totalMessagesAcrossYears} 条消息`;
+      return `已随机切换到 ${data.blindBoxYear} 年 ${formatBeijingMonthDay(data.month, data.day)}，跨 ${data.totalYears} 年共 ${data.totalMessagesAcrossYears} 条消息`;
     }
     if (data.totalYears > 0) {
       return `跨 ${data.totalYears} 年，共 ${data.totalMessagesAcrossYears} 条消息`;
@@ -441,12 +409,19 @@ export function OnThisDayView({
     return '按北京时间整理历年同日消息';
   }, [data]);
 
+  const emptyTitle =
+    data && !data.hasAnyHistory
+      ? '暂无本地聊天记录'
+      : includeCurrentYear
+        ? `${formatBeijingMonthDay(activeMonth, activeDay)} 没有聊天记录`
+        : `往年 ${formatBeijingMonthDay(activeMonth, activeDay)} 没有聊天记录`;
+
   return (
     <div ref={scrollRef} className="weq-otd-page">
       <div className="weq-otd-shell">
         <header className={`weq-otd-masthead${blindBoxData ? ' is-blindbox' : ''}`}>
           <div className="weq-otd-masthead-top">
-            <span className="weq-otd-kicker">{blindBoxData ? '随机抽签' : '那年今日'}</span>
+            <span className="weq-otd-kicker">{blindBoxData ? '随机一日' : '那年今日'}</span>
 
             <div className="weq-otd-top-toggles">
               <button
@@ -477,6 +452,7 @@ export function OnThisDayView({
                   type="button"
                   className="weq-otd-icon-btn"
                   aria-label="前一天"
+                  title="前一天"
                   onClick={() => {
                     const prev = shiftMonthDay(activeMonth, activeDay, -1);
                     selectDate(prev.month, prev.day);
@@ -495,6 +471,7 @@ export function OnThisDayView({
                   type="button"
                   className="weq-otd-icon-btn"
                   aria-label="后一天"
+                  title="后一天"
                   onClick={() => {
                     const next = shiftMonthDay(activeMonth, activeDay, 1);
                     selectDate(next.month, next.day);
@@ -505,11 +482,7 @@ export function OnThisDayView({
               </div>
 
               {!isToday && (
-                <button
-                  type="button"
-                  className="weq-otd-btn weq-otd-btn-ghost"
-                  onClick={handleBackToday}
-                >
+                <button type="button" className="weq-set-btn" onClick={handleBackToday}>
                   <RotateCcw size={14} aria-hidden />
                   <span>回到今天</span>
                 </button>
@@ -517,13 +490,13 @@ export function OnThisDayView({
 
               <button
                 type="button"
-                className={`weq-otd-btn weq-otd-btn-blindbox${randomMutation.isLoading ? ' is-busy' : ''}`}
+                className={`weq-set-btn weq-set-btn-primary weq-otd-btn-blindbox${randomMutation.isLoading ? ' is-busy' : ''}`}
                 disabled={randomMutation.isLoading}
                 onClick={() => void handleBlindBox()}
               >
                 <Dices size={15} className="weq-otd-dice-icon" aria-hidden />
                 <span>
-                  {randomMutation.isLoading ? '抽取中…' : blindBoxData ? '再换一天' : '随机看一天'}
+                  {randomMutation.isLoading ? '切换中…' : blindBoxData ? '再换一天' : '随机看一天'}
                 </span>
               </button>
             </div>
@@ -533,19 +506,25 @@ export function OnThisDayView({
         <main className={`weq-otd-stage is-${travelState}`}>
           {queryError ? (
             <div className="weq-otd-state-card" role="alert">
-              <p className="weq-otd-state-title">读取记录失败</p>
-              <p className="weq-otd-state-desc">{queryError}</p>
-              <button
-                type="button"
-                className="weq-otd-btn weq-otd-btn-ghost"
-                onClick={() => {
-                  setBlindBoxError(null);
-                  void dayQuery.refetch();
-                }}
-              >
-                <RefreshCw size={14} aria-hidden />
-                <span>重新读取</span>
-              </button>
+              <EmptyState
+                variant="compact"
+                icon={<AlertCircle />}
+                title="读取记录失败"
+                body={queryError}
+                action={
+                  <button
+                    type="button"
+                    className="weq-set-btn"
+                    onClick={() => {
+                      setBlindBoxError(null);
+                      void dayQuery.refetch();
+                    }}
+                  >
+                    <RefreshCw size={14} aria-hidden />
+                    <span>重新读取</span>
+                  </button>
+                }
+              />
             </div>
           ) : loading ? (
             <div className="weq-otd-loading" role="status" aria-live="polite">
@@ -561,45 +540,42 @@ export function OnThisDayView({
                   <span className="weq-otd-skeleton-card" />
                 </div>
               </div>
-              <span className="weq-otd-loading-hint">
-                {travelState === 'flipping' ? '正在随机抽取有记录的一天…' : '正在读取历年今日消息…'}
-              </span>
+              <LoadingIndicator>
+                {travelState === 'flipping' ? '正在随机查找有记录的一天…' : '正在读取历年同日消息…'}
+              </LoadingIndicator>
             </div>
           ) : !data || data.years.length === 0 ? (
             <div className="weq-otd-empty-card">
-              <h2 className="weq-otd-empty-title">
-                {data && !data.hasAnyHistory
-                  ? '暂无本地聊天记录'
-                  : `往年 ${formatBeijingMonthDay(activeMonth, activeDay)} 没有聊天记录`}
-              </h2>
-              <p className="weq-otd-empty-desc">
-                {data && !data.hasAnyHistory
-                  ? '当前账号还没有可读取的历史消息，切换有记录的账号或导入备份后即可查看。'
-                  : '这一天没有留下消息记录，可以试试随机抽一天看看。'}
-              </p>
-              {(!data || data.hasAnyHistory) && (
-                <div className="weq-otd-empty-actions">
-                  <button
-                    type="button"
-                    className="weq-otd-btn weq-otd-btn-blindbox"
-                    disabled={randomMutation.isLoading}
-                    onClick={() => void handleBlindBox()}
-                  >
-                    <Dices size={15} aria-hidden />
-                    <span>随机看一天</span>
-                  </button>
-                  {!isToday && (
-                    <button
-                      type="button"
-                      className="weq-otd-btn weq-otd-btn-ghost"
-                      onClick={handleBackToday}
-                    >
-                      <RotateCcw size={14} aria-hidden />
-                      <span>回到今天</span>
-                    </button>
-                  )}
-                </div>
-              )}
+              <EmptyState
+                icon={<CalendarDays />}
+                title={emptyTitle}
+                body={
+                  data && !data.hasAnyHistory
+                    ? '当前账号还没有可读取的历史消息，切换有记录的账号或导入备份后即可查看。'
+                    : '这一天没有聊天记录，可以随机看看其他有记录的日子。'
+                }
+                action={
+                  !data || data.hasAnyHistory ? (
+                    <div className="weq-otd-empty-actions">
+                      <button
+                        type="button"
+                        className="weq-set-btn weq-set-btn-primary"
+                        disabled={randomMutation.isLoading}
+                        onClick={() => void handleBlindBox()}
+                      >
+                        <Dices size={15} aria-hidden />
+                        <span>随机看一天</span>
+                      </button>
+                      {!isToday && (
+                        <button type="button" className="weq-set-btn" onClick={handleBackToday}>
+                          <RotateCcw size={14} aria-hidden />
+                          <span>回到今天</span>
+                        </button>
+                      )}
+                    </div>
+                  ) : undefined
+                }
+              />
             </div>
           ) : (
             <div className="weq-otd-timeline">

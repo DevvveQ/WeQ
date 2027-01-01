@@ -4,13 +4,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OnThisDayResponse, OnThisDaySummary } from '@weq/service/on-this-day';
 import { OnThisDayView } from '../src/renderer/src/views/on-this-day/OnThisDayView';
 import { ChatHomeOnThisDayCapsule } from '../src/renderer/src/views/on-this-day/ChatHomeOnThisDayCapsule';
+import { OnThisDayPhotoWall } from '../src/renderer/src/views/on-this-day/OnThisDayPhotoWall';
+import { OnThisDayDatePicker } from '../src/renderer/src/views/on-this-day/OnThisDayDatePicker';
+import { buildPhotoCandidates } from '../src/renderer/src/views/on-this-day/types';
+import type { ChatThumbnailReply } from '../src/renderer/src/lib/chatThumbnail';
 
 const state = vi.hoisted(() => ({
   dayData: null as OnThisDayResponse | null,
   summaryData: null as OnThisDaySummary | null,
   randomResult: null as OnThisDayResponse | null,
   randomCalls: [] as unknown[],
+  thumbnailMock: vi.fn<() => Promise<ChatThumbnailReply>>(),
 }));
+
+vi.mock('../src/renderer/src/lib/chatThumbnail', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/renderer/src/lib/chatThumbnail')>();
+  return {
+    ...actual,
+    fetchChatThumbnailWithMeta: (...args: unknown[]) => state.thumbnailMock(...(args as [])),
+  };
+});
 
 vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
@@ -167,6 +180,10 @@ beforeEach(() => {
     ],
   };
   state.randomCalls = [];
+  state.thumbnailMock.mockReset();
+  state.thumbnailMock.mockResolvedValue({
+    blob: new Blob(['fake-image'], { type: 'image/jpeg' }),
+  });
   vi.spyOn(window, 'matchMedia').mockReturnValue({
     matches: true,
     addEventListener: vi.fn(),
@@ -293,6 +310,163 @@ describe('OnThisDayView & ChatHomeOnThisDayCapsule', () => {
     expect(dispatched).toEqual(['on-this-day']);
 
     window.removeEventListener('weq:navigate-view', listener);
+    await act(async () => root.unmount());
+    host.remove();
+  });
+
+  it('buildPhotoCandidates 对 thumb 与 original 均携带 intent=interactive', () => {
+    const photo = sampleResponse.years[0]!.photos[0]!;
+    const thumbCandidates = buildPhotoCandidates(photo, 'thumb');
+    const origCandidates = buildPhotoCandidates(photo, 'original');
+    expect(thumbCandidates.length).toBeGreaterThan(0);
+    expect(thumbCandidates.every((u) => u.includes('intent=interactive'))).toBe(true);
+    expect(origCandidates.every((u) => u.includes('intent=interactive'))).toBe(true);
+  });
+
+  it('OnThisDayPhotoWall 识别 deferred/offline 占位并支持点按重试，灯箱经 OverlayLayer 挂载且支持 Esc 关闭', async () => {
+    const photo = sampleResponse.years[0]!.photos[0]!;
+    const deferredCalls = { count: 0 };
+    state.thumbnailMock.mockImplementation(async () => {
+      deferredCalls.count += 1;
+      if (deferredCalls.count <= 2) return { state: 'deferred' };
+      return { blob: new Blob(['ok'], { type: 'image/jpeg' }) };
+    });
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    await act(async () => {
+      root.render(
+        createElement(OnThisDayPhotoWall, {
+          year: 2024,
+          dateKey: '2024-05-01',
+          photos: [photo],
+          onLocateMessage: vi.fn(),
+        }),
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // 首轮返回 deferred → 渲染 MediaPlaceholder（data-placeholder-state="deferred"），且 .is-failed 不再铺黑渐变压图
+    const failedTile = host.querySelector<HTMLButtonElement>('.weq-otd-photo-tile.is-failed');
+    expect(failedTile).toBeTruthy();
+    expect(
+      failedTile!.querySelector('.weq-image-placeholder[data-placeholder-state="deferred"]'),
+    ).toBeTruthy();
+
+    // 点击 deferred 占位触发重试 → 第二轮成功加载图片
+    await act(async () => {
+      failedTile!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const loadedTile = host.querySelector<HTMLButtonElement>('.weq-otd-photo-tile.is-loaded');
+    expect(loadedTile).toBeTruthy();
+
+    // 点击真图打开灯箱 → 挂载到 document.body 的 OverlayLayer（.weq-overlay-layer.weq-otd-lightbox-scrim）
+    await act(async () => {
+      loadedTile!.click();
+      await Promise.resolve();
+    });
+    const overlay = document.body.querySelector('.weq-overlay-layer.weq-otd-lightbox-scrim');
+    expect(overlay).toBeTruthy();
+    expect(overlay!.querySelector('.weq-otd-lightbox')).toBeTruthy();
+
+    // 按 Esc 关闭灯箱
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(document.body.querySelector('.weq-otd-lightbox')).toBeNull();
+
+    await act(async () => root.unmount());
+    host.remove();
+  });
+
+  it('OnThisDayDatePicker 通过 OverlayLayer 挂载弹层避免被父容器裁切，且支持选日关闭', async () => {
+    const onSelect = vi.fn();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    await act(async () => {
+      root.render(
+        createElement(OnThisDayDatePicker, {
+          month: 5,
+          day: 1,
+          todayMonth: 5,
+          todayDay: 1,
+          onSelect,
+        }),
+      );
+    });
+
+    const trigger = host.querySelector<HTMLButtonElement>('.weq-otd-picker-trigger');
+    expect(trigger).toBeTruthy();
+    await act(async () => {
+      trigger!.click();
+      await Promise.resolve();
+    });
+
+    // 弹层通过 OverlayLayer Portal 挂在 body 下而非 host 内
+    const pop = document.body.querySelector(
+      '.weq-overlay-layer.weq-otd-picker-layer .weq-otd-picker-pop',
+    );
+    expect(pop).toBeTruthy();
+    expect(host.querySelector('.weq-otd-picker-pop')).toBeNull();
+
+    const day15 = [...pop!.querySelectorAll<HTMLButtonElement>('.weq-otd-picker-day')].find(
+      (b) => b.textContent === '15',
+    );
+    expect(day15).toBeTruthy();
+    await act(async () => {
+      day15!.click();
+      await Promise.resolve();
+    });
+    expect(onSelect).toHaveBeenCalledWith(5, 15);
+    expect(document.body.querySelector('.weq-otd-picker-pop')).toBeNull();
+
+    await act(async () => root.unmount());
+    host.remove();
+  });
+
+  it('活跃会话定位按钮带 title 与分隔线，空态文案区分含今年与仅往年', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    await act(async () => {
+      root.render(createElement(OnThisDayView, { onLocateMessage: vi.fn() }));
+    });
+    const locateBtn = host.querySelector<HTMLButtonElement>('.weq-otd-conv-locate');
+    expect(locateBtn?.getAttribute('title')).toBe('定位会话');
+    expect(host.querySelector('.weq-otd-conv-sep')).toBeTruthy();
+
+    // 空态且含今年时不应错误写「往年 5 月 1 日 没有聊天记录」
+    state.dayData = {
+      ...sampleResponse,
+      totalYears: 0,
+      totalMessagesAcrossYears: 0,
+      years: [],
+    };
+    await act(async () => {
+      root.render(createElement(OnThisDayView, { onLocateMessage: vi.fn() }));
+    });
+    expect(host.textContent).toContain('5 月 1 日 没有聊天记录');
+    expect(host.textContent).not.toContain('往年 5 月 1 日 没有聊天记录');
+
+    // 切换为「仅往年」后文案才出现「往年」
+    const toggleBtn = host.querySelector<HTMLButtonElement>('.weq-otd-chip-toggle');
+    expect(toggleBtn).toBeTruthy();
+    await act(async () => {
+      toggleBtn!.click();
+    });
+    expect(host.textContent).toContain('往年 5 月 1 日 没有聊天记录');
+
     await act(async () => root.unmount());
     host.remove();
   });

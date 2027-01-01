@@ -1,4 +1,5 @@
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -731,5 +732,212 @@ describe('那年今日 UTC+8 边界、40050 切片、占位排除与图墙高光
     // 保持会话多样性：阿狸最多 2 条，Bob 也必须入选
     expect(highlights.some((h) => h.conv === 'u_bob')).toBe(true);
     expect(highlights.filter((h) => h.conv === 'u_alice').length).toBeLessThanOrEqual(2);
+  });
+
+  it('照片墙优先筛选本地已缓存图片（nt_data/Pic 与 media 缓存）再补足名额，并清理失效 localPath', async () => {
+    const dir = makeTempDir('weq-otd-local-photos-');
+    const dbDir = join(dir, 'nt_db');
+    mkdirSync(dbDir, { recursive: true });
+    const dbPath = join(dbDir, 'nt_msg.db');
+    const cacheDir = join(dir, 'cache', 'on-this-day', 'cfg1');
+    const mediaCacheDir = join(dir, 'cache', 'media');
+    const picOriDir = join(dir, 'nt_data', 'Pic', '2024-06', 'Ori');
+    const picThumbDir = join(dir, 'nt_data', 'Pic', '2024-06', 'Thumb');
+    mkdirSync(mediaCacheDir, { recursive: true });
+    mkdirSync(picOriDir, { recursive: true });
+    mkdirSync(picThumbDir, { recursive: true });
+
+    const sql = createFixtureSchema(dbPath);
+    const insGroup = sql.prepare(
+      `INSERT INTO group_msg_table
+       ("40001","40003","40011","40012","40013","40020","40027","40033","40050","40058","40800")
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+    );
+
+    const base = Date.parse('2024-06-15T10:00:00+08:00') / 1000;
+    // 前 5 张都是无本地缓存的旧图（时间更早）
+    for (let i = 0; i < 5; i++) {
+      const md5 = `${String(i + 1).repeat(32)}`;
+      insGroup.run(
+        i + 1,
+        i + 1,
+        2,
+        1,
+        0,
+        'u_bob',
+        '88888',
+        30003,
+        base + i * 60,
+        0,
+        encodePicMsgBody({ fileName: `remote_${i}.jpg`, fileToken: `tok-remote-${i}`, md5 }),
+      );
+    }
+
+    // 第 6 张命中 nt_data/Pic/2024-06/Ori/<md5>.jpg
+    const md5Ori = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    writeFileSync(join(picOriDir, `${md5Ori}.jpg`), Buffer.from('fake-ori-bytes'));
+    insGroup.run(
+      10,
+      10,
+      2,
+      1,
+      0,
+      'u_bob',
+      '88888',
+      30003,
+      base + 1000,
+      0,
+      encodePicMsgBody({ fileName: 'ori_hit.jpg', fileToken: 'tok-ori', md5: md5Ori }),
+    );
+
+    // 第 7 张命中 nt_data/Pic/2024-06/Thumb/<md5>_0.jpg
+    const md5Thumb = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    writeFileSync(join(picThumbDir, `${md5Thumb}_0.jpg`), Buffer.from('fake-thumb-bytes'));
+    insGroup.run(
+      11,
+      11,
+      2,
+      1,
+      0,
+      'u_bob',
+      '88888',
+      30003,
+      base + 1100,
+      0,
+      encodePicMsgBody({ fileName: 'thumb_hit.jpg', fileToken: 'tok-thumb', md5: md5Thumb }),
+    );
+
+    // 第 8 张命中 WeQ cache/media/<sha1(fileToken)>
+    const md5MediaCache = 'cccccccccccccccccccccccccccccccc';
+    const cachedToken = 'tok-media-cached';
+    const tokenSha1 = createHash('sha1').update(cachedToken).digest('hex');
+    writeFileSync(join(mediaCacheDir, tokenSha1), Buffer.from('fake-media-cache-bytes'));
+    insGroup.run(
+      12,
+      12,
+      2,
+      1,
+      0,
+      'u_bob',
+      '88888',
+      30003,
+      base + 1200,
+      0,
+      encodePicMsgBody({
+        fileName: 'media_cache_hit.jpg',
+        fileToken: cachedToken,
+        md5: md5MediaCache,
+      }),
+    );
+
+    const nt = createSqliteStub();
+    const service = new OnThisDayService(createMockSession(dbPath), {
+      msgDb: new QqDb(nt, { dbPath }),
+      cacheDirectory: cacheDir,
+      now: () => Date.parse('2026-06-15T12:00:00+08:00'),
+    });
+
+    // maxPhotos=4：3 张本地已缓存图必须全部排在最前面，剩余 1 个名额由最早的远程候选补足
+    const res = await service.getDay({ month: 6, day: 15, maxPhotos: 4 });
+    expect(res.years).toHaveLength(1);
+    expect(res.years[0]!.photos.map((p) => p.md5)).toEqual([
+      md5Ori,
+      md5Thumb,
+      md5MediaCache,
+      '11111111111111111111111111111111',
+    ]);
+
+    // summary 封面图也自动优先命中本地缓存图
+    const summary = await service.getSummary({ forceRefresh: true });
+    expect(summary.hasData).toBe(true);
+    expect(summary.thumbnailPhoto?.md5).toBe(md5Ori);
+  });
+
+  it('resolveNames 对退群历史群与缺失资料好友回退 recentContacts，不再裸露纯数字群号', async () => {
+    const dir = makeTempDir('weq-otd-recent-fallback-');
+    const dbPath = join(dir, 'nt_msg.db');
+    const sql = createFixtureSchema(dbPath);
+    const insGroup = sql.prepare(
+      `INSERT INTO group_msg_table
+       ("40001","40003","40011","40012","40013","40020","40027","40033","40050","40058","40800")
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+    );
+    const insC2c = sql.prepare(
+      `INSERT INTO c2c_msg_table
+       ("40001","40003","40011","40012","40013","40020","40021","40030","40033","40050","40058","40800")
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+    );
+
+    const t = Date.parse('2024-08-20T15:00:00+08:00') / 1000;
+    // 255474436 不在 groupDetail 中（模拟已退群），但保留在 recentContacts
+    insGroup.run(
+      1,
+      1,
+      2,
+      1,
+      0,
+      'u_old_friend',
+      '255474436',
+      40004,
+      t,
+      0,
+      encodeTextMsgBody('毕业答辩终于顺利结束啦，大家合影留念！'),
+    );
+    insC2c.run(
+      2,
+      2,
+      2,
+      1,
+      0,
+      'u_old_friend',
+      'u_old_friend',
+      40004,
+      40004,
+      t + 60,
+      0,
+      encodeTextMsgBody('回头把毕业照原图发你网盘里。'),
+    );
+
+    const baseSession = createMockSession(dbPath);
+    const sessionWithRecent = {
+      ...baseSession,
+      recentContacts: {
+        getByTargetUids: async (uids: readonly string[]) =>
+          uids
+            .map((uid) => {
+              if (uid === '255474436') {
+                return {
+                  targetUid: '255474436',
+                  targetUin: 255474436n,
+                  targetDisplayName: '2024 届计科毕业群',
+                  targetRemark: '',
+                };
+              }
+              if (uid === 'u_old_friend') {
+                return {
+                  targetUid: 'u_old_friend',
+                  targetUin: 40004n,
+                  targetDisplayName: '老同学小周',
+                  targetRemark: '周同学',
+                };
+              }
+              return null;
+            })
+            .filter(Boolean),
+      },
+    } as unknown as AccountSession;
+
+    const nt = createSqliteStub();
+    const service = new OnThisDayService(sessionWithRecent, {
+      msgDb: new QqDb(nt, { dbPath }),
+      now: () => Date.parse('2026-08-20T12:00:00+08:00'),
+    });
+
+    const res = await service.getDay({ month: 8, day: 20 });
+    expect(res.years).toHaveLength(1);
+    const convNames = res.years[0]!.conversations.map((c) => c.name);
+    expect(convNames).toContain('2024 届计科毕业群');
+    expect(convNames).not.toContain('255474436');
+    expect(convNames).toContain('周同学');
   });
 });

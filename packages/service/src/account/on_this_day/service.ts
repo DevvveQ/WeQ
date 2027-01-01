@@ -9,8 +9,10 @@
  * - `getSummary` 专供 ChatHome 底部回忆胶囊使用，仅扫历史往年且按北京日历日落盘缓存，绝不拖慢启动。
  */
 
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { existsSync, statSync } from 'node:fs';
+import { readdir, readFile } from 'node:fs/promises';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import type { AccountSession } from '@weq/account';
 import { decodeBody, type QqDb } from '@weq/db';
 import type { SqlValue } from '@weq/native';
@@ -53,7 +55,7 @@ import type {
 const VALID_GROUP_PARTITION_SQL = `("40027" IS NOT NULL AND CAST("40027" AS TEXT) NOT IN ('', '0'))`;
 const NOT_GROUP_SYNC_PLACEHOLDER_SQL = `("40800" IS NOT NULL OR COALESCE("40011", 0) != 1 OR COALESCE("40012", 0) != 1)`;
 
-const SUMMARY_CACHE_VERSION = 1;
+const SUMMARY_CACHE_VERSION = 2;
 const DAY_INDEX_CACHE_VERSION = 1;
 const DAY_INDEX_LIVE_TTL_MS = 60 * 60 * 1000;
 
@@ -70,6 +72,12 @@ export interface OnThisDayServiceOptions {
   msgDb: QqDb;
   /** 本地派生缓存目录（存放轻量当日 summary 与日密度索引，永不写进 `nt_msg.db`）。 */
   cacheDirectory?: string;
+  /** 可选显式指定 QQ 本地图片根目录（`nt_data/Pic`），未传时按 `msgDbPath` 邻近目录自动探测。 */
+  picDirectory?: string;
+  /** 可选显式指定 WeQ 媒体下载缓存目录（`cache/media`），未传时按 `cacheDirectory` 推断。 */
+  mediaCacheDirectory?: string;
+  /** 注入本地图片存在性判定，便于测试或上层自定义缓存探测。 */
+  hasLocalPhoto?: (photo: OnThisDayPhoto) => boolean | Promise<boolean>;
   /** 注入时钟便于离线单测覆盖跨午夜与闰年边界。 */
   now?: () => number;
   /** 注入随机源便于离线单测确定性验证盲盒抽日。 */
@@ -149,6 +157,40 @@ function userAvatarUrl(uin: string, profileAvatar?: string | null): string | nul
   return profileAvatar?.trim() || null;
 }
 
+interface DirFileIndex {
+  exact: Set<string>;
+  stems: Set<string>;
+  variantBases: Set<string>;
+}
+
+function isExistingFile(filePath: string): boolean {
+  try {
+    const info = statSync(filePath);
+    return info.isFile() && info.size > 0;
+  } catch {
+    return false;
+  }
+}
+
+function stripExt(filename: string): string {
+  const ext = extname(filename);
+  return ext ? filename.slice(0, -ext.length) : filename;
+}
+
+function sha1Hex(value: string): string {
+  return createHash('sha1').update(value).digest('hex');
+}
+
+function monthBucketsForSendTime(sendTimeSec: number): string[] {
+  const { year, month } = beijingCalendarParts(sendTimeSec * 1000);
+  const buckets = new Set<string>();
+  for (const offset of [0, -1, 1]) {
+    const d = new Date(Date.UTC(year, month - 1 + offset, 1));
+    buckets.add(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`);
+  }
+  return [...buckets];
+}
+
 function colOrNull(columns: ReadonlySet<string>, name: string): string {
   return columns.has(name) ? `"${name}"` : 'NULL';
 }
@@ -156,6 +198,9 @@ function colOrNull(columns: ReadonlySet<string>, name: string): string {
 export class OnThisDayService {
   private readonly msgDb: QqDb;
   private readonly cacheDir?: string;
+  private readonly picDirOption?: string;
+  private readonly mediaCacheDirOption?: string;
+  private readonly hasLocalPhotoOption?: (photo: OnThisDayPhoto) => boolean | Promise<boolean>;
   private readonly now: () => number;
   private readonly random: () => number;
 
@@ -168,6 +213,7 @@ export class OnThisDayService {
     dbIdentity?: string;
     summary: OnThisDaySummary;
   };
+  private readonly dirIndexCache = new Map<string, Promise<DirFileIndex | null>>();
 
   constructor(
     private readonly session: AccountSession,
@@ -175,6 +221,9 @@ export class OnThisDayService {
   ) {
     this.msgDb = options.msgDb;
     this.cacheDir = options.cacheDirectory;
+    this.picDirOption = options.picDirectory;
+    this.mediaCacheDirOption = options.mediaCacheDirectory;
+    this.hasLocalPhotoOption = options.hasLocalPhoto;
     this.now = options.now ?? Date.now;
     this.random = options.random ?? Math.random;
   }
@@ -183,6 +232,7 @@ export class OnThisDayService {
     this.yearsCache = undefined;
     this.dayIndexCache = undefined;
     this.summaryMemoryCache = undefined;
+    this.dirIndexCache.clear();
   }
 
   dispose(): void {
@@ -661,168 +711,341 @@ export class OnThisDayService {
     const selfUid = this.session.selfUid || '';
     const selfUin = String(this.session.context.uin ?? '');
 
-    return yearRawRows.map(({ item, rows }) => {
-      const combinedAggs = [...item.c2cAggs, ...item.groupAggs].sort(
-        (a, b) => b.messageCount - a.messageCount || a.firstSendTime - b.firstSendTime,
-      );
+    return Promise.all(
+      yearRawRows.map(async ({ item, rows }) => {
+        const combinedAggs = [...item.c2cAggs, ...item.groupAggs].sort(
+          (a, b) => b.messageCount - a.messageCount || a.firstSendTime - b.firstSendTime,
+        );
 
-      // 建立会话名次加成与首个/代表性消息锚点
-      const convRankBonusMap = new Map<string, number>();
-      combinedAggs.forEach((agg, idx) => {
-        convRankBonusMap.set(`${agg.kind}:${agg.conv}`, Math.max(0, 10 - idx * 2));
-      });
+        // 建立会话名次加成与首个/代表性消息锚点
+        const convRankBonusMap = new Map<string, number>();
+        combinedAggs.forEach((agg, idx) => {
+          convRankBonusMap.set(`${agg.kind}:${agg.conv}`, Math.max(0, 10 - idx * 2));
+        });
 
-      const convAnchorMap = new Map<
-        string,
-        {
-          firstMsgId: string;
-          firstMsgSeq: string;
-          firstSendTime: number;
-          sampleMsgId: string;
-          sampleMsgSeq: string;
-          sampleSendTime: number;
-        }
-      >();
+        const convAnchorMap = new Map<
+          string,
+          {
+            firstMsgId: string;
+            firstMsgSeq: string;
+            firstSendTime: number;
+            sampleMsgId: string;
+            sampleMsgSeq: string;
+            sampleSendTime: number;
+          }
+        >();
 
-      const seenPhotoKeys = new Set<string>();
-      const photos: OnThisDayPhoto[] = [];
-      const highlightCandidates: ScoredHighlight[] = [];
+        const seenPhotoKeys = new Set<string>();
+        const photoCandidates: OnThisDayPhoto[] = [];
+        const highlightCandidates: ScoredHighlight[] = [];
 
-      // 按发送时间升序遍历，便于提取首个锚点并保持图片时间顺
-      rows.sort((a, b) => a.sendTime - b.sendTime || a.msgId.localeCompare(b.msgId));
+        // 按发送时间升序遍历，便于提取首个锚点并保持图片时间顺
+        rows.sort((a, b) => a.sendTime - b.sendTime || a.msgId.localeCompare(b.msgId));
 
-      for (const row of rows) {
-        const convKey = `${row.kind}:${row.conv}`;
-        const existingAnchor = convAnchorMap.get(convKey);
-        if (!existingAnchor) {
-          convAnchorMap.set(convKey, {
-            firstMsgId: row.msgId,
-            firstMsgSeq: row.msgSeq,
-            firstSendTime: row.sendTime,
-            sampleMsgId: row.msgId,
-            sampleMsgSeq: row.msgSeq,
-            sampleSendTime: row.sendTime,
-          });
-        } else {
-          existingAnchor.sampleMsgId = row.msgId;
-          existingAnchor.sampleMsgSeq = row.msgSeq;
-          existingAnchor.sampleSendTime = row.sendTime;
-        }
+        for (const row of rows) {
+          const convKey = `${row.kind}:${row.conv}`;
+          const existingAnchor = convAnchorMap.get(convKey);
+          if (!existingAnchor) {
+            convAnchorMap.set(convKey, {
+              firstMsgId: row.msgId,
+              firstMsgSeq: row.msgSeq,
+              firstSendTime: row.sendTime,
+              sampleMsgId: row.msgId,
+              sampleMsgSeq: row.msgSeq,
+              sampleSendTime: row.sendTime,
+            });
+          } else {
+            existingAnchor.sampleMsgId = row.msgId;
+            existingAnchor.sampleMsgSeq = row.msgSeq;
+            existingAnchor.sampleSendTime = row.sendTime;
+          }
 
-        const elements = decodeBody(row.body, row.msgType, row.subType);
-        if (elements.length === 0) continue;
+          const elements = decodeBody(row.body, row.msgType, row.subType);
+          if (elements.length === 0) continue;
 
-        const isSelf = this.isRowSentBySelf(row, selfUid, selfUin);
-        const convName =
-          row.kind === 'group'
-            ? names.groupNames.get(row.conv) || row.conv
-            : names.userNames.get(row.conv) || row.peerUin || row.conv;
-        const convUin =
-          row.kind === 'group' ? row.conv : names.userUins.get(row.conv) || row.peerUin || '';
-        const convAvatarUrl =
-          row.kind === 'group'
-            ? groupAvatarUrl(row.conv)
-            : userAvatarUrl(convUin, names.userAvatars.get(row.conv));
+          const isSelf = this.isRowSentBySelf(row, selfUid, selfUin);
+          const convName =
+            row.kind === 'group'
+              ? names.groupNames.get(row.conv) || row.conv
+              : names.userNames.get(row.conv) || row.peerUin || row.conv;
+          const convUin =
+            row.kind === 'group' ? row.conv : names.userUins.get(row.conv) || row.peerUin || '';
+          const convAvatarUrl =
+            row.kind === 'group'
+              ? groupAvatarUrl(row.conv)
+              : userAvatarUrl(convUin, names.userAvatars.get(row.conv));
 
-        const senderUin =
-          row.senderUin && row.senderUin !== '0'
-            ? row.senderUin
-            : isSelf
-              ? selfUin
-              : names.userUins.get(row.senderUid) || '';
-        const senderName = isSelf
-          ? '我'
-          : names.userNames.get(row.senderUid) ||
-            (row.kind === 'c2c' ? convName : '') ||
-            senderUin ||
-            row.senderUid ||
-            '群友';
+          const senderUin =
+            row.senderUin && row.senderUin !== '0'
+              ? row.senderUin
+              : isSelf
+                ? selfUin
+                : names.userUins.get(row.senderUid) || '';
+          const senderName = isSelf
+            ? '我'
+            : names.userNames.get(row.senderUid) ||
+              (row.kind === 'c2c' ? convName : '') ||
+              senderUin ||
+              row.senderUid ||
+              '群友';
 
-        const meta: RawMessageMeta = {
-          kind: row.kind,
-          conv: row.conv,
-          convName,
-          convUin,
-          convAvatarUrl,
-          msgId: row.msgId,
-          msgSeq: row.msgSeq,
-          senderUid: row.senderUid,
-          senderUin,
-          senderName,
-          isSelf,
-          sendTime: row.sendTime,
-        };
+          const meta: RawMessageMeta = {
+            kind: row.kind,
+            conv: row.conv,
+            convName,
+            convUin,
+            convAvatarUrl,
+            msgId: row.msgId,
+            msgSeq: row.msgSeq,
+            senderUid: row.senderUid,
+            senderUin,
+            senderName,
+            isSelf,
+            sendTime: row.sendTime,
+          };
 
-        if (photos.length < limits.maxPhotos) {
-          const foundPhotos = extractPhotosFromElements(elements, meta, seenPhotoKeys);
-          for (const photo of foundPhotos) {
-            if (photos.length >= limits.maxPhotos) break;
-            photos.push(photo);
+          if (limits.maxPhotos > 0) {
+            const foundPhotos = extractPhotosFromElements(elements, meta, seenPhotoKeys);
+            for (const photo of foundPhotos) {
+              photoCandidates.push(photo);
+            }
+          }
+
+          if (limits.maxHighlights > 0) {
+            const scored = evaluateHighlightCandidate(
+              elements,
+              meta,
+              convRankBonusMap.get(convKey) ?? 0,
+            );
+            if (scored) highlightCandidates.push(scored);
           }
         }
 
-        if (limits.maxHighlights > 0) {
-          const scored = evaluateHighlightCandidate(
-            elements,
-            meta,
-            convRankBonusMap.get(convKey) ?? 0,
-          );
-          if (scored) highlightCandidates.push(scored);
+        const photos = await this.selectWallPhotos(photoCandidates, limits.maxPhotos);
+
+        const conversations: OnThisDayConversation[] = combinedAggs
+          .slice(0, limits.maxConversations)
+          .map((agg) => {
+            const convKey = `${agg.kind}:${agg.conv}`;
+            const anchor = convAnchorMap.get(convKey);
+            const uin =
+              agg.kind === 'group' ? agg.conv : names.userUins.get(agg.conv) || agg.uin || '';
+            const name =
+              agg.kind === 'group'
+                ? names.groupNames.get(agg.conv) || agg.conv
+                : names.userNames.get(agg.conv) || uin || agg.conv;
+            const avatarUrl =
+              agg.kind === 'group'
+                ? groupAvatarUrl(agg.conv)
+                : userAvatarUrl(uin, names.userAvatars.get(agg.conv));
+            return {
+              kind: agg.kind,
+              conv: agg.conv,
+              uin,
+              name,
+              avatarUrl,
+              messageCount: agg.messageCount,
+              sentCount: agg.sentCount,
+              firstMsgId: anchor?.firstMsgId ?? '',
+              firstMsgSeq: anchor?.firstMsgSeq ?? '',
+              firstSendTime: anchor?.firstSendTime ?? agg.firstSendTime,
+              sampleMsgId: anchor?.sampleMsgId ?? '',
+              sampleMsgSeq: anchor?.sampleMsgSeq ?? '',
+              sampleSendTime: anchor?.sampleSendTime ?? agg.firstSendTime,
+            };
+          });
+
+        const highlights: OnThisDayHighlight[] = selectDiverseHighlights(
+          highlightCandidates,
+          limits.maxHighlights,
+        );
+
+        const yearsAgo = Math.max(0, todayYear - item.year);
+        return {
+          year: item.year,
+          dateKey: formatBeijingDateKey(item.year, month, day),
+          yearsAgo,
+          eraLabel: formatEraLabel(item.year, todayYear),
+          totalMessages: item.c2cTotal + item.groupTotal,
+          c2cMessages: item.c2cTotal,
+          groupMessages: item.groupTotal,
+          activeConversations: combinedAggs.length,
+          conversations,
+          photos,
+          highlights,
+        };
+      }),
+    );
+  }
+
+  private resolvePicRootDirs(): string[] {
+    const candidates: string[] = [];
+    if (this.picDirOption) candidates.push(this.picDirOption);
+    if (this.session.msgDbPath) {
+      const dbDir = dirname(this.session.msgDbPath);
+      candidates.push(join(dbDir, 'nt_data', 'Pic'));
+      candidates.push(join(dirname(dbDir), 'nt_data', 'Pic'));
+    }
+    const unique: string[] = [];
+    const seen = new Set<string>();
+    for (const dir of candidates) {
+      const resolved = resolve(dir);
+      if (seen.has(resolved)) continue;
+      seen.add(resolved);
+      if (existsSync(resolved)) unique.push(resolved);
+    }
+    return unique;
+  }
+
+  private resolveMediaCacheDirs(): string[] {
+    const candidates: string[] = [];
+    if (this.mediaCacheDirOption) candidates.push(this.mediaCacheDirOption);
+    if (this.cacheDir) {
+      // app_context 传入 `<cacheRoot>/on-this-day/<configId>`，媒体下载缓存位于 `<cacheRoot>/media`
+      candidates.push(resolve(this.cacheDir, '..', '..', 'media'));
+      candidates.push(resolve(this.cacheDir, '..', 'media'));
+    }
+    const unique: string[] = [];
+    const seen = new Set<string>();
+    for (const dir of candidates) {
+      const resolved = resolve(dir);
+      if (seen.has(resolved)) continue;
+      seen.add(resolved);
+      if (existsSync(resolved)) unique.push(resolved);
+    }
+    return unique;
+  }
+
+  private readDirFileIndex(dir: string): Promise<DirFileIndex | null> {
+    const cached = this.dirIndexCache.get(dir);
+    if (cached) return cached;
+    const task = (async (): Promise<DirFileIndex | null> => {
+      try {
+        const entries = await readdir(dir, { withFileTypes: true });
+        const exact = new Set<string>();
+        const stems = new Set<string>();
+        const variantBases = new Set<string>();
+        for (const entry of entries) {
+          if (!entry.isFile()) continue;
+          const lower = entry.name.toLowerCase();
+          const stem = stripExt(lower);
+          exact.add(lower);
+          stems.add(stem);
+          const variantBase = stem.replace(/_\d+$/, '');
+          if (variantBase && variantBase !== stem) variantBases.add(variantBase);
+        }
+        return { exact, stems, variantBases };
+      } catch {
+        return null;
+      }
+    })();
+    if (this.dirIndexCache.size < 256) this.dirIndexCache.set(dir, task);
+    return task;
+  }
+
+  private async hasLocalCachedPhoto(
+    photo: OnThisDayPhoto,
+    picRoots: readonly string[],
+    mediaCacheDirs: readonly string[],
+  ): Promise<{ available: boolean; validLocalPath: boolean }> {
+    const validLocalPath = Boolean(photo.localPath && isExistingFile(photo.localPath));
+    if (validLocalPath) return { available: true, validLocalPath: true };
+
+    if (this.hasLocalPhotoOption) {
+      const injected = await this.hasLocalPhotoOption(photo);
+      if (injected) return { available: true, validLocalPath: false };
+    }
+
+    // 1. QQ 本地 `nt_data/Pic/<YYYY-MM>/{Ori,Thumb}`
+    if (picRoots.length > 0) {
+      const needles = new Set<string>();
+      if (photo.md5 && /^[a-f0-9]{32}$/i.test(photo.md5)) needles.add(photo.md5.toLowerCase());
+      const baseName = basename(photo.fileName.trim()).toLowerCase();
+      if (baseName && baseName !== '.' && baseName !== '..') {
+        needles.add(baseName);
+        const stem = stripExt(baseName);
+        if (stem) needles.add(stem);
+      }
+      if (needles.size > 0) {
+        const months = monthBucketsForSendTime(photo.sendTime);
+        for (const root of picRoots) {
+          for (const month of months) {
+            for (const sub of ['Ori', 'Thumb']) {
+              const index = await this.readDirFileIndex(join(root, month, sub));
+              if (!index) continue;
+              for (const needle of needles) {
+                if (
+                  index.exact.has(needle) ||
+                  index.stems.has(needle) ||
+                  index.variantBases.has(needle)
+                ) {
+                  return { available: true, validLocalPath: false };
+                }
+              }
+            }
+          }
         }
       }
+    }
 
-      const conversations: OnThisDayConversation[] = combinedAggs
-        .slice(0, limits.maxConversations)
-        .map((agg) => {
-          const convKey = `${agg.kind}:${agg.conv}`;
-          const anchor = convAnchorMap.get(convKey);
-          const uin =
-            agg.kind === 'group' ? agg.conv : names.userUins.get(agg.conv) || agg.uin || '';
-          const name =
-            agg.kind === 'group'
-              ? names.groupNames.get(agg.conv) || agg.conv
-              : names.userNames.get(agg.conv) || uin || agg.conv;
-          const avatarUrl =
-            agg.kind === 'group'
-              ? groupAvatarUrl(agg.conv)
-              : userAvatarUrl(uin, names.userAvatars.get(agg.conv));
-          return {
-            kind: agg.kind,
-            conv: agg.conv,
-            uin,
-            name,
-            avatarUrl,
-            messageCount: agg.messageCount,
-            sentCount: agg.sentCount,
-            firstMsgId: anchor?.firstMsgId ?? '',
-            firstMsgSeq: anchor?.firstMsgSeq ?? '',
-            firstSendTime: anchor?.firstSendTime ?? agg.firstSendTime,
-            sampleMsgId: anchor?.sampleMsgId ?? '',
-            sampleMsgSeq: anchor?.sampleMsgSeq ?? '',
-            sampleSendTime: anchor?.sampleSendTime ?? agg.firstSendTime,
-          };
-        });
+    // 2. WeQ 媒体下载缓存（按 fileToken / thumbnailUrl SHA-1 命中）
+    if (mediaCacheDirs.length > 0) {
+      const hashes: string[] = [];
+      if (photo.fileToken) hashes.push(sha1Hex(photo.fileToken));
+      if (photo.thumbnailUrl) {
+        try {
+          hashes.push(sha1Hex(`thumbnail:${new URL(photo.thumbnailUrl).href}`));
+        } catch {
+          /* ignore invalid url */
+        }
+      }
+      if (hashes.length > 0) {
+        for (const dir of mediaCacheDirs) {
+          const index = await this.readDirFileIndex(dir);
+          if (!index) continue;
+          for (const h of hashes) {
+            if (index.exact.has(h) || index.stems.has(h)) {
+              return { available: true, validLocalPath: false };
+            }
+          }
+        }
+      }
+    }
 
-      const highlights: OnThisDayHighlight[] = selectDiverseHighlights(
-        highlightCandidates,
-        limits.maxHighlights,
+    return { available: false, validLocalPath: false };
+  }
+
+  /**
+   * 照片墙优先筛选本地文件已存在或已缓存的候选图，再以其余候选补足剩余名额，
+   * 避免大量 CDN 已过期的历史旧图挤满 16 张配额导致整墙灰卡。
+   */
+  private async selectWallPhotos(
+    candidates: readonly OnThisDayPhoto[],
+    maxPhotos: number,
+  ): Promise<OnThisDayPhoto[]> {
+    if (maxPhotos <= 0 || candidates.length === 0) return [];
+    const picRoots = this.resolvePicRootDirs();
+    const mediaCacheDirs = this.resolveMediaCacheDirs();
+
+    const localCached: OnThisDayPhoto[] = [];
+    const remoteOnly: OnThisDayPhoto[] = [];
+
+    for (const candidate of candidates) {
+      const { available, validLocalPath } = await this.hasLocalCachedPhoto(
+        candidate,
+        picRoots,
+        mediaCacheDirs,
       );
+      const normalized: OnThisDayPhoto =
+        candidate.localPath && !validLocalPath ? { ...candidate, localPath: undefined } : candidate;
+      if (available) localCached.push(normalized);
+      else remoteOnly.push(normalized);
+    }
 
-      const yearsAgo = Math.max(0, todayYear - item.year);
-      return {
-        year: item.year,
-        dateKey: formatBeijingDateKey(item.year, month, day),
-        yearsAgo,
-        eraLabel: formatEraLabel(item.year, todayYear),
-        totalMessages: item.c2cTotal + item.groupTotal,
-        c2cMessages: item.c2cTotal,
-        groupMessages: item.groupTotal,
-        activeConversations: combinedAggs.length,
-        conversations,
-        photos,
-        highlights,
-      };
-    });
+    if (localCached.length >= maxPhotos) {
+      return localCached.slice(0, maxPhotos);
+    }
+    return [...localCached, ...remoteOnly.slice(0, maxPhotos - localCached.length)];
   }
 
   private isRowSentBySelf(row: RawMessageRow, selfUid: string, selfUin: string): boolean {
@@ -985,7 +1208,8 @@ export class OnThisDayService {
     const userAvatars = new Map<string, string | null>();
 
     // 1. 群名解析（优先群备注，其次真实群名）
-    const numericGroupCodes = groupCodes
+    const uniqueGroupCodes = [...new Set(groupCodes.filter(Boolean))];
+    const numericGroupCodes = uniqueGroupCodes
       .filter((code) => /^\d+$/.test(code))
       .map((code) => BigInt(code));
     if (numericGroupCodes.length > 0 && this.session.groupDetail?.detailsByGroupCodes) {
@@ -993,10 +1217,39 @@ export class OnThisDayService {
         const details = await this.session.groupDetail.detailsByGroupCodes(numericGroupCodes);
         for (const detail of details) {
           const code = String(detail.groupCode);
-          groupNames.set(code, displayGroupName(detail, code));
+          const label = displayGroupName(detail, '');
+          if (label) groupNames.set(code, label);
         }
       } catch {
-        /* 静态备份或精简夹具缺失 group_info.db 时静默回退群号 */
+        /* 静态备份或精简夹具缺失 group_info.db 时静默回退 */
+      }
+    }
+
+    // 1b. 退群/不在 group_info.db 的历史群回退 recent_contact_v3_table（参考 forward_source.ts）
+    const missingGroupCodes = uniqueGroupCodes.filter((code) => !groupNames.has(code));
+    if (missingGroupCodes.length > 0 && this.session.recentContacts?.getByTargetUids) {
+      try {
+        const batchSize = 200;
+        for (let i = 0; i < missingGroupCodes.length; i += batchSize) {
+          const recents = await this.session.recentContacts.getByTargetUids(
+            missingGroupCodes.slice(i, i + batchSize),
+            { summaryOnly: true },
+          );
+          for (const item of recents) {
+            const code = String(item.targetUid ?? '').trim();
+            if (!code || groupNames.has(code)) continue;
+            const label = displayGroupName(
+              {
+                remark: item.targetRemark,
+                name: item.targetDisplayName,
+              },
+              '',
+            );
+            if (label) groupNames.set(code, label);
+          }
+        }
+      } catch {
+        /* 静默回退群号 */
       }
     }
 
@@ -1017,7 +1270,34 @@ export class OnThisDayService {
           }
         }
       } catch {
-        /* profile_info.db 缺失时回退 uidMap / uin */
+        /* profile_info.db 缺失时回退 recentContacts / uidMap / uin */
+      }
+    }
+
+    // 2b. 未命中 profile_info.db 的历史私聊回退 recent_contact_v3_table
+    const missingUserUids = uniqueUids.filter((uid) => !userNames.has(uid));
+    if (missingUserUids.length > 0 && this.session.recentContacts?.getByTargetUids) {
+      try {
+        const batchSize = 200;
+        for (let i = 0; i < missingUserUids.length; i += batchSize) {
+          const recents = await this.session.recentContacts.getByTargetUids(
+            missingUserUids.slice(i, i + batchSize),
+            { summaryOnly: true },
+          );
+          for (const item of recents) {
+            const uid = String(item.targetUid ?? '').trim();
+            if (!uid) continue;
+            if (!userNames.has(uid)) {
+              const label = item.targetRemark?.trim() || item.targetDisplayName?.trim() || '';
+              if (label) userNames.set(uid, label);
+            }
+            if (!userUins.has(uid) && item.targetUin && item.targetUin > 0n) {
+              userUins.set(uid, String(item.targetUin));
+            }
+          }
+        }
+      } catch {
+        /* ignore */
       }
     }
 

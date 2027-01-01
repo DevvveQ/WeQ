@@ -1,0 +1,142 @@
+/* ==========================================================================
+ * ChatHome 底部「那年今日」轻量入口样式
+ * 独立于完整页 `on-this-day.css`，避免首屏 ChatHome 急切打包整份页面样式。
+ * ========================================================================== */
+
+.weq-otd-capsule-slot {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  padding-top: 2px;
+  padding-bottom: 4px;
+}
+
+.weq-otd-capsule {
+  --weq-otd-capsule-pad: 6px;
+  --weq-otd-capsule-radius: var(--weq-radius-pill, 999px);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(420px, 100%);
+  /* 左侧圆形媒体严格遵守同心几何：上 = 下 = 左 = pad */
+  padding: var(--weq-otd-capsule-pad) 12px var(--weq-otd-capsule-pad) var(--weq-otd-capsule-pad);
+  border-radius: var(--weq-otd-capsule-radius);
+  border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 22%, var(--weq-border-subtle));
+  background: var(--weq-skin-surface, var(--weq-bg-surface));
+  color: var(--weq-fg-primary);
+  box-shadow: var(--weq-skin-shadow, var(--weq-shadow-card));
+  cursor: pointer;
+  text-align: left;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.weq-otd-capsule:hover {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 46%, var(--weq-border-subtle));
+  background: var(--weq-bg-elevated, var(--weq-bg-surface));
+}
+
+.weq-chathome.is-onphoto .weq-otd-capsule {
+  border-color: var(--weq-border-strong);
+  background: color-mix(in srgb, var(--weq-bg-surface) 84%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--weq-fg-primary);
+  box-shadow: var(--weq-shadow-card);
+}
+
+.weq-chathome.is-onphoto .weq-otd-capsule:hover {
+  background: color-mix(in srgb, var(--weq-bg-surface) 92%, transparent);
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 42%, var(--weq-border-strong));
+}
+
+.weq-otd-capsule-media {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  overflow: hidden;
+  /* 同心嵌套公式 R_inner = max(0px, R_outer - (pad + border))，兼顾圆胶囊与方角皮肤 */
+  border-radius: min(
+    50%,
+    max(0px, calc(var(--weq-otd-capsule-radius) - var(--weq-otd-capsule-pad) - 1px))
+  );
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, var(--weq-bg-elevated));
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+}
+
+.weq-otd-capsule-media > img,
+.weq-otd-capsule-media > svg,
+.weq-otd-capsule-media > .weq-avatar-img,
+.weq-otd-capsule-media > .weq-avatar-fallback {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+  display: block;
+}
+
+.weq-otd-capsule-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.weq-otd-capsule-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-otd-capsule-era {
+  flex: none;
+  font-weight: 600;
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+}
+
+.weq-otd-capsule-conv {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weq-otd-capsule-years {
+  flex: none;
+  color: var(--weq-fg-muted);
+}
+
+.weq-otd-capsule-excerpt {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--weq-fg-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weq-otd-capsule-chevron {
+  flex: none;
+  color: var(--weq-fg-muted);
+}
+
+@media (max-width: 680px) {
+  .weq-otd-capsule {
+    --weq-otd-capsule-radius: min(var(--weq-radius-pill, 16px), 16px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-otd-capsule {
+    transition: none;
+  }
+}

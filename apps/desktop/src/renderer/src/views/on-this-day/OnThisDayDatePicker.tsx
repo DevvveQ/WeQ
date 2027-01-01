@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { CalendarDays, RotateCcw } from 'lucide-react';
+import { OverlayLayer } from '../../components/OverlayLayer';
 
 const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 
@@ -23,36 +24,21 @@ export function OnThisDayDatePicker({
 }) {
   const [open, setOpen] = useState(false);
   const [draftMonth, setDraftMonth] = useState(month);
-  const wrapRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setDraftMonth(month);
   }, [month]);
 
-  useEffect(() => {
-    if (!open) return undefined;
-    const onPointerDown = (event: MouseEvent) => {
-      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open]);
-
   const daysCount = maxDayForMonth(draftMonth);
   const days = Array.from({ length: daysCount }, (_, i) => i + 1);
 
   return (
-    <div ref={wrapRef} className="weq-otd-picker-wrap">
+    <div className="weq-otd-picker-wrap">
       <button
+        ref={triggerRef}
         type="button"
-        className={`weq-otd-btn weq-otd-btn-ghost${open ? ' is-active' : ''}`}
+        className={`weq-set-btn weq-otd-picker-trigger${open ? ' is-active' : ''}`}
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={() => setOpen((prev) => !prev)}
@@ -63,10 +49,19 @@ export function OnThisDayDatePicker({
         </span>
       </button>
 
-      {open && (
+      <OverlayLayer
+        open={open}
+        presentation="popover"
+        anchor={triggerRef.current}
+        anchorPlacement="below"
+        viewportAware={false}
+        consumeOutsidePress={false}
+        className="weq-otd-picker-layer"
+        onClose={() => setOpen(false)}
+      >
         <div className="weq-otd-picker-pop" role="dialog" aria-label="选择月日">
           <div className="weq-otd-picker-head">
-            <span className="weq-otd-picker-title">挑选任意月日</span>
+            <span className="weq-otd-picker-title">选择日期</span>
             <button
               type="button"
               className="weq-otd-picker-today"
@@ -118,7 +113,7 @@ export function OnThisDayDatePicker({
             <p className="weq-otd-picker-note">2 月 29 日仅在闰年命中历史记录</p>
           )}
         </div>
-      )}
+      </OverlayLayer>
     </div>
   );
 }

@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import type { OnThisDayPhoto } from '@weq/service/on-this-day';
+import { QqAvatar } from '../../components/QqAvatar';
+import { DefaultAvatar } from '../../im-template/template/defaultAvatar';
 import { trpc } from '../../trpc/client';
-import { buildPhotoCandidates, initialChar, resolveOnThisDayAvatar } from './types';
-import './on-this-day.css';
+import { requestMainViewNavigation } from '../FeatureExperiencesHost.shared';
+import { buildPhotoCandidates, resolveOnThisDayAvatarSource } from './types';
+import './on-this-day-capsule.css';
 
 /**
- * 读取「设置 → 外观 → 主页 → 那年今日回忆胶囊」开关（默认开启，兼容未含该字段的旧偏好）。
+ * 读取「设置 → 外观 → 主页 → 那年今日」入口开关（默认开启，兼容未含该字段的旧偏好）。
  */
 export function isOnThisDayHomeEnabled(home: unknown): boolean {
   if (!home || typeof home !== 'object') return true;
@@ -16,11 +19,17 @@ export function isOnThisDayHomeEnabled(home: unknown): boolean {
 
 function CapsuleThumb({
   photo,
-  avatarUrl,
+  kind,
+  conv,
+  convUin,
+  convAvatarUrl,
   convName,
 }: {
   photo?: OnThisDayPhoto;
-  avatarUrl: string | null;
+  kind: 'c2c' | 'group';
+  conv: string;
+  convUin: string;
+  convAvatarUrl?: string | null;
   convName: string;
 }) {
   const photoCandidates = useMemo(
@@ -29,16 +38,11 @@ function CapsuleThumb({
   );
   const [photoIdx, setPhotoIdx] = useState(0);
   const [photoFailed, setPhotoFailed] = useState(false);
-  const [avatarFailed, setAvatarFailed] = useState(false);
 
   useEffect(() => {
     setPhotoIdx(0);
     setPhotoFailed(false);
   }, [photoCandidates]);
-
-  useEffect(() => {
-    setAvatarFailed(false);
-  }, [avatarUrl]);
 
   const photoSrc = !photoFailed ? photoCandidates[photoIdx] : undefined;
   if (photoSrc) {
@@ -59,24 +63,14 @@ function CapsuleThumb({
     );
   }
 
-  if (avatarUrl && !avatarFailed) {
-    return (
-      <span className="weq-otd-capsule-media is-avatar" aria-hidden>
-        <img
-          src={avatarUrl}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          draggable={false}
-          onError={() => setAvatarFailed(true)}
-        />
-      </span>
-    );
-  }
-
+  const avatar = resolveOnThisDayAvatarSource(kind, conv, convUin, convAvatarUrl);
   return (
-    <span className="weq-otd-capsule-media is-initial" aria-hidden>
-      {initialChar(convName)}
+    <span className="weq-otd-capsule-media is-avatar" aria-hidden>
+      {avatar.url || avatar.uin ? (
+        <QqAvatar url={avatar.url} uin={avatar.uin} size={34} />
+      ) : (
+        <DefaultAvatar seed={conv || convName} />
+      )}
     </span>
   );
 }
@@ -91,15 +85,8 @@ function ChatHomeOnThisDayCapsuleInner() {
   const summary = query.data;
   if (!summary?.hasData) return null;
 
-  const avatarUrl = resolveOnThisDayAvatar(
-    summary.convKind,
-    summary.conv,
-    summary.convUin,
-    summary.convAvatarUrl,
-  );
-
   const openOnThisDay = () => {
-    window.dispatchEvent(new CustomEvent('weq:navigate-view', { detail: { view: 'on-this-day' } }));
+    requestMainViewNavigation('on-this-day');
   };
 
   return (
@@ -112,7 +99,10 @@ function ChatHomeOnThisDayCapsuleInner() {
       >
         <CapsuleThumb
           photo={summary.thumbnailPhoto}
-          avatarUrl={avatarUrl}
+          kind={summary.convKind}
+          conv={summary.conv}
+          convUin={summary.convUin}
+          convAvatarUrl={summary.convAvatarUrl}
           convName={summary.convName}
         />
 
@@ -134,7 +124,7 @@ function ChatHomeOnThisDayCapsuleInner() {
 }
 
 /**
- * ChatHome 底部「那年今日」回忆胶囊：
+ * ChatHome 底部「那年今日」轻入口：
  * - 首屏延迟空闲后再触发极轻量 summary 查询，绝不拖慢主页启动与首帧；
  * - 开关关闭或今日无历史记录时彻底不渲染、不占位；
  * - 兼容单元测试里未 stub `trpc.account.onThisDay` 的场景。
