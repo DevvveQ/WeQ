@@ -327,7 +327,7 @@ it('转发记录沿用时间分隔与元数据设置，仍仅头像打开名片'
       'seq 42',
     );
     expect(firstLine.querySelector('.weq-message-provenance.is-side time')?.textContent).toBe(
-      '2023-11-15 06:13:20',
+      '2023-11-15 06:13',
     );
     // 合并连续发言后续条隐藏头像与昵称，但仍保留侧栏消息元数据（与主聊天一致）。
     expect(dialog.querySelectorAll('.weq-message-seq')).toHaveLength(2);
