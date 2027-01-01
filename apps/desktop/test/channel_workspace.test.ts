@@ -535,7 +535,7 @@ describe('主聊天区域的频道私聊', () => {
         '收藏',
         '个性装扮',
         '分析与洞察',
-        '会话日历',
+        '时光日历',
         '应用',
       ]);
       const settingsButton = f.host.querySelector<HTMLButtonElement>(

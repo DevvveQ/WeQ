@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Eye, LocateFixed, X } from 'lucide-react';
-import type { OnThisDayPhoto } from '@weq/service/on-this-day';
 import {
   isOfflineReasonRetryable,
   type MediaUnavailableState,
@@ -14,6 +13,7 @@ import {
   buildPhotoCandidates,
   type FeatureGapPreviewTarget,
   type FeatureMessageLocateTarget,
+  type OnThisDayPhotoExt,
 } from './types';
 
 type PhotoLoadState =
@@ -35,14 +35,20 @@ function unavailablePriority(state: MediaUnavailableState['state']): number {
 }
 
 function usePhotoBlob(
-  photo: OnThisDayPhoto,
+  photo: OnThisDayPhotoExt,
   variant: 'thumb' | 'original',
   retrySeq: number,
 ): PhotoLoadState {
   const candidates = useMemo(() => buildPhotoCandidates(photo, variant), [photo, variant]);
-  const [state, setState] = useState<PhotoLoadState>({ status: 'loading' });
+  const [state, setState] = useState<PhotoLoadState>(() =>
+    photo.directUrl ? { status: 'loaded', src: photo.directUrl } : { status: 'loading' },
+  );
 
   useEffect(() => {
+    if (photo.directUrl) {
+      setState({ status: 'loaded', src: photo.directUrl });
+      return undefined;
+    }
     if (candidates.length === 0) {
       setState({ status: 'unavailable', unavailable: { state: 'failed' } });
       return undefined;
@@ -116,7 +122,7 @@ function usePhotoBlob(
         URL.revokeObjectURL(activeObjectUrl);
       }
     };
-  }, [candidates, retrySeq]);
+  }, [candidates, retrySeq, photo.directUrl]);
 
   return state;
 }
@@ -127,9 +133,11 @@ function isLikelyExpiredPhoto(sendTimeSec: number): boolean {
 
 function PhotoTile({
   photo,
+  highlighted,
   onOpenLightbox,
 }: {
-  photo: OnThisDayPhoto;
+  photo: OnThisDayPhotoExt;
+  highlighted?: boolean;
   onOpenLightbox: () => void;
 }) {
   const [retrySeq, setRetrySeq] = useState(0);
@@ -187,7 +195,8 @@ function PhotoTile({
   return (
     <button
       type="button"
-      className={`weq-otd-photo-tile${loadState.status === 'loaded' ? ' is-loaded' : ' is-loading'}`}
+      data-anchor-id={photo.anchorId ?? photo.id}
+      className={`weq-otd-photo-tile${loadState.status === 'loaded' ? ' is-loaded' : ' is-loading'}${highlighted ? ' is-anchor-pulse' : ''}`}
       onClick={onOpenLightbox}
     >
       {loadState.status === 'loaded' ? (
@@ -211,7 +220,7 @@ function PhotoTile({
   );
 }
 
-function LightboxImage({ photo }: { photo: OnThisDayPhoto }) {
+function LightboxImage({ photo }: { photo: OnThisDayPhotoExt }) {
   const [retrySeq, setRetrySeq] = useState(0);
   const loadState = usePhotoBlob(photo, 'original', retrySeq);
   const expired = isLikelyExpiredPhoto(photo.sendTime);
@@ -284,12 +293,19 @@ export function OnThisDayPhotoWall({
   year,
   dateKey,
   photos,
+  expiredPhotoCount = 0,
+  highlightAnchorId,
+  onPreviewPhoto,
   onOpenGapPreview,
   onLocateMessage,
 }: {
   year: number;
   dateKey: string;
-  photos: readonly OnThisDayPhoto[];
+  photos: readonly OnThisDayPhotoExt[];
+  /** 未缓存的远端历史图片数量：用轻巧单行提示展示，不铺灰块占位。 */
+  expiredPhotoCount?: number;
+  highlightAnchorId?: string | null;
+  onPreviewPhoto?: (photo: OnThisDayPhotoExt) => void;
   onOpenGapPreview?: (target: FeatureGapPreviewTarget) => void;
   onLocateMessage?: (target: FeatureMessageLocateTarget) => void;
 }) {
@@ -318,20 +334,38 @@ export function OnThisDayPhotoWall({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [activeIndex, photos.length]);
 
-  if (photos.length === 0) return null;
+  if (photos.length === 0 && expiredPhotoCount <= 0) return null;
 
   return (
-    <div className="weq-otd-block">
+    <div className="weq-otd-block" data-memory-module="photos">
       <div className="weq-otd-block-head">
-        <span className="weq-otd-block-label">当日图片</span>
-        <span className="weq-otd-block-meta">{photos.length} 张</span>
+        <span className="weq-otd-block-label">实拍照片墙</span>
+        <span className="weq-otd-block-meta">
+          {photos.length > 0 ? `${photos.length} 张可预览` : '无本地缓存原图'}
+        </span>
       </div>
 
-      <div className="weq-otd-photo-grid">
-        {photos.map((photo, index) => (
-          <PhotoTile key={photo.id} photo={photo} onOpenLightbox={() => setActiveIndex(index)} />
-        ))}
-      </div>
+      {photos.length > 0 ? (
+        <div className="weq-otd-photo-grid">
+          {photos.map((photo, index) => (
+            <PhotoTile
+              key={photo.id}
+              photo={photo}
+              highlighted={Boolean(
+                highlightAnchorId &&
+                  (photo.anchorId === highlightAnchorId || photo.id === highlightAnchorId),
+              )}
+              onOpenLightbox={() => setActiveIndex(index)}
+            />
+          ))}
+        </div>
+      ) : null}
+
+      {expiredPhotoCount > 0 ? (
+        <p className="weq-otd-expired-note">
+          另有 {expiredPhotoCount} 张历史图片未在本地缓存，已略过空白占位。
+        </p>
+      ) : null}
 
       <OverlayLayer
         open={Boolean(activePhoto)}
@@ -358,20 +392,24 @@ export function OnThisDayPhotoWall({
                 </div>
               </div>
               <div className="weq-otd-lightbox-actions">
-                {onOpenGapPreview && (
+                {activePhoto.source !== 'qzone' && (onPreviewPhoto || onOpenGapPreview) && (
                   <button
                     type="button"
                     className="weq-set-btn"
                     onClick={() => {
-                      onOpenGapPreview({
-                        kind: activePhoto.kind,
-                        conv: activePhoto.conv,
-                        title: activePhoto.convName,
-                        msgId: activePhoto.msgId,
-                        msgSeq: activePhoto.msgSeq,
-                        senderUid: activePhoto.senderUid,
-                        senderUin: activePhoto.senderUin,
-                      });
+                      if (onPreviewPhoto) {
+                        onPreviewPhoto(activePhoto);
+                      } else {
+                        onOpenGapPreview?.({
+                          kind: activePhoto.kind,
+                          conv: activePhoto.conv,
+                          title: activePhoto.convName,
+                          msgId: activePhoto.msgId,
+                          msgSeq: activePhoto.msgSeq,
+                          senderUid: activePhoto.senderUid,
+                          senderUin: activePhoto.senderUin,
+                        });
+                      }
                       closeLightbox();
                     }}
                   >
@@ -379,7 +417,7 @@ export function OnThisDayPhotoWall({
                     <span>预览前后文</span>
                   </button>
                 )}
-                {onLocateMessage && (
+                {activePhoto.source !== 'qzone' && onLocateMessage && (
                   <button
                     type="button"
                     className="weq-set-btn weq-set-btn-primary"

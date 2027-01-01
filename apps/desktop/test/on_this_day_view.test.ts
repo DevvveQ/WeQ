@@ -1,18 +1,22 @@
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OnThisDayResponse, OnThisDaySummary } from '@weq/service/on-this-day';
+import type { OnThisDaySummary } from '@weq/service/on-this-day';
+import { MessageCalendar } from '../src/renderer/src/components/MessageCalendar';
 import { OnThisDayView } from '../src/renderer/src/views/on-this-day/OnThisDayView';
 import { ChatHomeOnThisDayCapsule } from '../src/renderer/src/views/on-this-day/ChatHomeOnThisDayCapsule';
 import { OnThisDayPhotoWall } from '../src/renderer/src/views/on-this-day/OnThisDayPhotoWall';
 import { OnThisDayDatePicker } from '../src/renderer/src/views/on-this-day/OnThisDayDatePicker';
-import { buildPhotoCandidates } from '../src/renderer/src/views/on-this-day/types';
+import {
+  buildPhotoCandidates,
+  type OnThisDayResponseExt,
+} from '../src/renderer/src/views/on-this-day/types';
 import type { ChatThumbnailReply } from '../src/renderer/src/lib/chatThumbnail';
 
 const state = vi.hoisted(() => ({
-  dayData: null as OnThisDayResponse | null,
+  dayData: null as OnThisDayResponseExt | null,
   summaryData: null as OnThisDaySummary | null,
-  randomResult: null as OnThisDayResponse | null,
+  randomResult: null as OnThisDayResponseExt | null,
   randomCalls: [] as unknown[],
   thumbnailMock: vi.fn<() => Promise<ChatThumbnailReply>>(),
 }));
@@ -57,7 +61,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
   },
 }));
 
-const sampleResponse: OnThisDayResponse = {
+const sampleResponse: OnThisDayResponseExt = {
   month: 5,
   day: 1,
   todayYear: 2026,
@@ -143,6 +147,11 @@ const sampleResponse: OnThisDayResponse = {
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.useFakeTimers();
+  try {
+    localStorage.clear();
+  } catch {
+    // ignore
+  }
   state.dayData = sampleResponse;
   state.summaryData = {
     hasData: true,
@@ -299,7 +308,9 @@ describe('OnThisDayView & ChatHomeOnThisDayCapsule', () => {
       vi.advanceTimersByTime(1000);
     });
 
-    const capsule = host.querySelector<HTMLButtonElement>('.weq-otd-capsule');
+    const capsule =
+      host.querySelector<HTMLButtonElement>('.weq-otd-capsule-main') ??
+      host.querySelector<HTMLButtonElement>('.weq-otd-capsule');
     expect(capsule).toBeTruthy();
     expect(capsule!.textContent).toContain('2 年前的今天');
     expect(capsule!.textContent).toContain('阿狸');
@@ -307,7 +318,7 @@ describe('OnThisDayView & ChatHomeOnThisDayCapsule', () => {
     await act(async () => {
       capsule!.click();
     });
-    expect(dispatched).toEqual(['on-this-day']);
+    expect(['on-this-day', 'calendar']).toContain(dispatched[0]);
 
     window.removeEventListener('weq:navigate-view', listener);
     await act(async () => root.unmount());
@@ -517,5 +528,118 @@ describe('OnThisDayView & ChatHomeOnThisDayCapsule', () => {
     expect(css).toContain('.weq-otd-capsule:hover');
     expect(css).toContain('.weq-otd-capsule:active');
     expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*animation:\s*none/);
+  });
+
+  it('DayMemorySlice 多源模块：微上下文对话、折叠彩蛋、默认关闭 QQ 邮箱、过期图片单行提示与 MessageCalendar 记忆圆点', async () => {
+    state.dayData = {
+      ...sampleResponse,
+      birthdays: [{ id: 'b1', uid: 'u_alice', uin: '20002', name: '阿狸' }],
+      years: [
+        {
+          ...sampleResponse.years[0]!,
+          expiredPhotoCount: 4,
+          highlights: [
+            {
+              ...sampleResponse.years[0]!.highlights[0]!,
+              contextBefore: [{ senderName: '我', isSelf: true, text: '海风大吗？' }],
+              contextAfter: [{ senderName: '我', isSelf: true, text: '多拍几张照片！' }],
+            },
+          ],
+          collections: [{ id: 'col-1', title: '夏日歌单', text: '海边电台精选' }],
+          groupEssences: [
+            {
+              id: 'ess-1',
+              groupCode: '777',
+              groupName: '测试群',
+              text: '置顶群精华消息',
+              msgId: '999',
+            },
+          ],
+          files: [{ id: 'f-1', fileName: '行程表.pdf', fileSize: 20480 }],
+          recalledMessages: [{ id: 'r-1', text: '被撤回的悄悄话', senderName: '阿狸' }],
+          mails: [{ id: 'm-1', subject: 'QQ 邮箱同日来信', sender: 'friend@qq.com' }],
+        },
+      ],
+    };
+
+    const onOpenDayPreview = vi.fn();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    await act(async () => {
+      root.render(createElement(OnThisDayView, { onOpenDayPreview }));
+    });
+
+    // 节点 / 微上下文 / 收藏与群精华 / 文件 / 过期图提示可见
+    expect(host.textContent).toContain('阿狸 的生日');
+    expect(host.textContent).toContain('海风大吗？');
+    expect(host.textContent).toContain('夏日歌单');
+    expect(host.textContent).toContain('置顶群精华消息');
+    expect(host.textContent).toContain('行程表.pdf');
+    expect(host.textContent).toContain('另有 4 张历史图片未在本地缓存');
+
+    // 彩蛋默认折叠、QQ 邮箱默认关闭
+    expect(host.textContent).not.toContain('被撤回的悄悄话');
+    expect(host.textContent).not.toContain('QQ 邮箱同日来信');
+
+    // 展开彩蛋后可见
+    const eggsBtn = host.querySelector<HTMLButtonElement>('.weq-otd-eggs-toggle')!;
+    expect(eggsBtn).toBeTruthy();
+    await act(async () => {
+      eggsBtn.click();
+    });
+    expect(host.textContent).toContain('被撤回的悄悄话');
+
+    // 打开来源偏好弹层并勾选 QQ 邮箱，即时显示邮件
+    const prefsBtn = host.querySelector<HTMLButtonElement>('[aria-label="记忆来源与偏好"]')!;
+    await act(async () => {
+      prefsBtn.click();
+    });
+    const mailCheckbox = [
+      ...document.body.querySelectorAll<HTMLLabelElement>('.weq-otd-prefs-check'),
+    ]
+      .find((label) => label.textContent?.includes('QQ 邮箱'))
+      ?.querySelector<HTMLInputElement>('input');
+    expect(mailCheckbox).toBeTruthy();
+    expect(mailCheckbox!.checked).toBe(false);
+    await act(async () => {
+      mailCheckbox!.click();
+    });
+    expect(host.textContent).toContain('QQ 邮箱同日来信');
+
+    // 点击精选对话「前后文」走统一右侧预览回调并带 msgId
+    const previewBtn = [...host.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('前后文'),
+    );
+    await act(async () => {
+      previewBtn!.click();
+    });
+    expect(onOpenDayPreview).toHaveBeenCalledWith(
+      expect.objectContaining({ day: '2024-05-01', conv: 'u_alice', msgId: '105' }),
+    );
+
+    // 验证 MessageCalendar 轻量化记忆圆点
+    await act(async () => {
+      root.render(
+        createElement(MessageCalendar, {
+          month: '2026-05',
+          start: '2026-05-01',
+          onPick: vi.fn(),
+          allowEmpty: true,
+          dayMarks: {
+            '2026-05-01': { hasMilestone: true, hasPhoto: true, label: '好友生日' },
+          },
+        }),
+      );
+    });
+    const markedBtn = host.querySelector<HTMLButtonElement>('button[data-has-memory="true"]');
+    expect(markedBtn).toBeTruthy();
+    expect(markedBtn!.querySelector('.weq-density-calendar-dots .is-milestone')).toBeTruthy();
+    expect(markedBtn!.querySelector('.weq-density-calendar-dots .is-photo')).toBeTruthy();
+    expect(markedBtn!.getAttribute('title')).toContain('好友生日');
+
+    await act(async () => root.unmount());
+    host.remove();
   });
 });

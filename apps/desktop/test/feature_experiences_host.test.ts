@@ -148,8 +148,8 @@ describe('主导航与菜单四档自定义卡片', () => {
       // 设置可在 top/bottom/menu 切换，但无「隐藏」按钮
       expect(host.querySelector('[aria-label="将设置设为菜单"]')).not.toBeNull();
       expect(host.querySelector('[aria-label="将设置设为隐藏"]')).toBeNull();
-      // 四大独立页（分析与洞察 / 归档与导出 / 会话日历 / 合成）均解锁全部四档，且已移除旧分散入口
-      for (const label of ['分析与洞察', '归档与导出', '会话日历', '合成']) {
+      // 四大独立页（分析与洞察 / 归档与导出 / 时光日历 / 合成）均解锁全部四档，且已移除旧分散入口
+      for (const label of ['分析与洞察', '归档与导出', '时光日历', '合成']) {
         expect(host.querySelector(`[aria-label="将${label}设为置顶"]`), label).not.toBeNull();
         expect(host.querySelector(`[aria-label="将${label}设为置底"]`), label).not.toBeNull();
         expect(host.querySelector(`[aria-label="将${label}设为菜单"]`), label).not.toBeNull();

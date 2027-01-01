@@ -14,8 +14,20 @@ import type {
 } from '../FeatureExperiencesHost.shared';
 import type { ConversationView } from '../../lib/conversationViews';
 
-export type CalendarWorkspaceMode = 'overview' | 'person' | 'on-this-day';
+export type CalendarWorkspaceMode = 'overview' | 'person' | 'group' | 'on-this-day';
 
+export type CalendarObjectScopeKind = 'all' | 'person' | 'group';
+
+export const CALENDAR_OBJECT_SCOPES: readonly {
+  value: CalendarObjectScopeKind;
+  label: string;
+}[] = [
+  { value: 'all', label: '全部' },
+  { value: 'person', label: '指定联系人' },
+  { value: 'group', label: '指定群聊' },
+] as const;
+
+/** 兼容旧引用 */
 export const CALENDAR_WORKSPACE_MODES: readonly {
   value: CalendarWorkspaceMode;
   label: string;
@@ -24,6 +36,22 @@ export const CALENDAR_WORKSPACE_MODES: readonly {
   { value: 'person', label: '指定联系人' },
   { value: 'on-this-day', label: '那年今日' },
 ] as const;
+
+export interface GroupCalendarOpening {
+  groupCode: string;
+  name: string;
+  avatarUrl?: string | null;
+  memberCount?: number;
+}
+
+export interface CalendarGroupOption {
+  groupCode: string;
+  name: string;
+  avatarUrl?: string | null;
+  memberCount?: number;
+  badge?: string;
+  lastMessageTime?: number;
+}
 
 export interface CalendarContactOption {
   uid?: string;
@@ -82,6 +110,8 @@ export interface CalendarWorkspacePageProps {
   onOpenGapPreview?: (target: FeatureGapPreviewTarget) => void;
   /** 「那年今日」内直接打开对应会话的回调。 */
   onOpenConversation?: (target: { kind: 'group' | 'c2c'; conv: string }) => void;
+  /** 点击顶部「回到这一天」进入全局时光机模式（M3 接缝）。 */
+  onEnterTimeMachine?: (dateKey: string, asOfSec?: number) => void;
 }
 
 export interface PersonTargetsPayload {
@@ -165,6 +195,43 @@ export function mergeCalendarContactOptions(
       if (timeDiff !== 0) return timeDiff;
       return a.name.localeCompare(b.name, 'zh-CN');
     });
+}
+
+export function mergeCalendarGroupOptions(
+  sources: ReadonlyArray<ReadonlyArray<CalendarGroupOption>>,
+): CalendarGroupOption[] {
+  const byCode = new Map<string, CalendarGroupOption>();
+  for (const list of sources) {
+    for (const raw of list) {
+      const groupCode = raw.groupCode.trim();
+      if (!groupCode) continue;
+      const existing = byCode.get(groupCode);
+      if (existing) {
+        byCode.set(groupCode, {
+          ...existing,
+          name: existing.name || raw.name.trim() || groupCode,
+          avatarUrl: existing.avatarUrl || raw.avatarUrl || avatarFromGroupCode(groupCode) || null,
+          memberCount: existing.memberCount ?? raw.memberCount,
+          badge: existing.badge ?? raw.badge,
+          lastMessageTime: Math.max(existing.lastMessageTime ?? 0, raw.lastMessageTime ?? 0),
+        });
+      } else {
+        byCode.set(groupCode, {
+          groupCode,
+          name: raw.name.trim() || groupCode,
+          avatarUrl: raw.avatarUrl || avatarFromGroupCode(groupCode) || null,
+          memberCount: raw.memberCount,
+          badge: raw.badge,
+          lastMessageTime: raw.lastMessageTime ?? 0,
+        });
+      }
+    }
+  }
+  return [...byCode.values()].sort((a, b) => {
+    const timeDiff = (b.lastMessageTime ?? 0) - (a.lastMessageTime ?? 0);
+    if (timeDiff !== 0) return timeDiff;
+    return a.name.localeCompare(b.name, 'zh-CN');
+  });
 }
 
 export function buildPersonCalendarTargets(

@@ -68,7 +68,7 @@ it('主页、设置与菜单内页面平级互斥高亮，顶栏无重复 Logo�
     for (const [view, label] of [
       ['dressup', '个性装扮'],
       ['analysis', '分析与洞察'],
-      ['calendar', '会话日历'],
+      ['calendar', '时光日历'],
     ] as const) {
       renderShellChrome(view);
       const menuBtn = host.querySelector<HTMLButtonElement>('.weq-workspace-menu-trigger')!;

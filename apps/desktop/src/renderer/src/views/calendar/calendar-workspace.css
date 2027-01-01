@@ -67,6 +67,300 @@
   outline-offset: 2px;
 }
 
+.weq-calendar-inline-btn.is-accent {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 38%, var(--weq-border-subtle));
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, var(--weq-bg-surface));
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+}
+
+.weq-calendar-inline-btn.is-accent:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 58%, var(--weq-border-subtle));
+  background: color-mix(in srgb, var(--weq-accent-effective) 18%, var(--weq-bg-surface));
+}
+
+.weq-calendar-inline-btn:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+
+.weq-timecal-top-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ---------- 统一「时光日历」三区舞台 ---------- */
+
+.weq-timecal-layout {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  grid-template-columns: minmax(292px, 336px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.weq-timecal-layout.is-left-collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.weq-timecal-layout.is-preview-open {
+  grid-template-columns: minmax(280px, 320px) minmax(320px, 1fr) minmax(340px, 440px);
+}
+
+.weq-timecal-layout.is-left-collapsed.is-preview-open {
+  grid-template-columns: minmax(340px, 1fr) minmax(360px, 460px);
+}
+
+.weq-timecal-left {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+  padding: 14px 16px 18px 20px;
+  border-right: 1px solid var(--weq-border-subtle);
+  background: color-mix(in srgb, var(--weq-bg-surface) 52%, transparent);
+  overflow-y: auto;
+}
+
+.weq-timecal-left .weq-density-calendar-status:empty {
+  display: none;
+}
+
+.weq-timecal-left-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding-top: 8px;
+  border-top: 1px solid var(--weq-border-subtle);
+}
+
+.weq-timecal-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.weq-timecal-stage-head {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--weq-border-subtle);
+  background: color-mix(in srgb, var(--weq-bg-surface) 74%, transparent);
+}
+
+.weq-timecal-head-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.weq-timecal-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: var(--weq-radius-control, 8px);
+  background: var(--weq-bg-surface);
+  color: var(--weq-fg-secondary);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.weq-timecal-collapse-btn:hover {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 46%, var(--weq-border-subtle));
+  color: var(--weq-fg-primary);
+}
+
+.weq-timecal-collapse-btn:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
+}
+
+/* Year-Strip Bridge */
+.weq-timecal-year-strip {
+  display: flex;
+  flex: 1 1 220px;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.weq-timecal-year-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.weq-timecal-year-sep {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  margin-inline: 2px;
+  background: var(--weq-border-subtle);
+}
+
+.weq-timecal-year-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--weq-radius-pill, 999px);
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.weq-timecal-year-pill:hover {
+  background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+  color: var(--weq-fg-primary);
+}
+
+.weq-timecal-year-pill.is-active {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 38%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective) 13%, transparent);
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+  font-weight: 600;
+}
+
+.weq-timecal-year-pill:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 1px;
+}
+
+.weq-timecal-year-count {
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+.weq-timecal-date-cluster {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+.weq-timecal-body {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 16px 20px 44px;
+  transition:
+    opacity 180ms ease,
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.weq-timecal-body.is-flipping {
+  opacity: 0.5;
+  transform: scale(0.99);
+}
+
+.weq-timecal-body.is-revealing {
+  animation: weq-otd-reveal 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.weq-timecal-group-day-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: var(--weq-radius-control, 8px);
+  background: color-mix(in srgb, var(--weq-bg-elevated) 72%, var(--weq-bg-surface));
+}
+
+.weq-timecal-preview {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--weq-border-subtle);
+  background: var(--weq-bg-surface);
+  overflow: hidden;
+}
+
+.weq-timecal-preview > .weq-overview-calendar-preview {
+  flex: 1;
+  border-left: 0;
+  padding: 10px 14px 12px;
+}
+
+html[data-theme='dark'] .weq-timecal-left,
+html[data-theme='dark'] .weq-timecal-stage-head,
+html[data-theme='dark'] .weq-timecal-preview {
+  border-color: var(--weq-border-strong);
+}
+
+@media (max-width: 1040px) {
+  .weq-timecal-layout.is-preview-open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .weq-timecal-layout.is-preview-open > .weq-timecal-left,
+  .weq-timecal-layout.is-preview-open > .weq-timecal-main {
+    display: none;
+  }
+  .weq-timecal-preview {
+    border-left: 0;
+  }
+  .weq-timecal-preview .weq-calendar-preview-back {
+    display: inline-grid;
+  }
+  .weq-timecal-preview .weq-calendar-preview-close {
+    display: none;
+  }
+}
+
+@media (max-width: 820px) {
+  .weq-timecal-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow-y: auto;
+  }
+  .weq-timecal-left {
+    border-right: 0;
+    border-bottom: 1px solid var(--weq-border-subtle);
+    overflow: visible;
+    padding: 12px;
+  }
+  .weq-timecal-stage-head {
+    padding: 10px 12px;
+  }
+  .weq-timecal-body {
+    padding: 12px 12px 32px;
+    overflow: visible;
+  }
+}
+
 .weq-calendar-task-banner,
 .weq-calendar-person-bar {
   display: flex;

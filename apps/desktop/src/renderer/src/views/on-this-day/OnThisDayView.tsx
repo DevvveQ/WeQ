@@ -1,41 +1,50 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AlertCircle,
-  CalendarDays,
-  ChevronLeft,
-  ChevronRight,
-  Dices,
-  Eye,
-  LocateFixed,
-  RefreshCw,
-  RotateCcw,
-  UserRound,
-  UsersRound,
-} from 'lucide-react';
+import { AlertCircle, ChevronLeft, ChevronRight, Dices, RefreshCw, RotateCcw } from 'lucide-react';
 import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import {
   beijingCalendarParts,
   formatBeijingDateKey,
   formatBeijingMonthDay,
-  type OnThisDayConversation,
-  type OnThisDayHighlight,
-  type OnThisDayResponse,
-  type OnThisDayYearSlice,
 } from '@weq/service/on-this-day';
 import { EmptyState } from '../../components/EmptyState';
 import { LoadingIndicator } from '../../components/LoadingIndicator';
-import { QqAvatar } from '../../components/QqAvatar';
-import { DefaultAvatar } from '../../im-template/template/defaultAvatar';
-import { trpc } from '../../trpc/client';
+import { DayMemorySlice, availableModulesForSlice } from './DayMemorySlice';
 import { OnThisDayDatePicker } from './OnThisDayDatePicker';
-import { OnThisDayPhotoWall } from './OnThisDayPhotoWall';
+import { SourceFilterPopover } from './SourceFilterPopover';
 import {
-  resolveOnThisDayAvatarSource,
-  type FeatureGapPreviewTarget,
-  type FeatureMessageLocateTarget,
+  loadOnThisDayPreferences,
+  saveOnThisDayPreferences,
+  type OnThisDayModuleKey,
+  type OnThisDayPreferences,
+  type OnThisDayResponseExt,
   type OnThisDayViewProps,
 } from './types';
+import {
+  useOnThisDayDayQuery,
+  useOnThisDayOnlineEnrichmentQuery,
+  useOnThisDayRandomMutation,
+} from './useOnThisDayQueries';
 import './on-this-day.css';
+
+const MODULE_LABELS: Record<OnThisDayModuleKey, string> = {
+  milestones: '节点',
+  conversations: '会话',
+  highlights: '对话',
+  photos: '照片',
+  qzone: '空间',
+  collections: '收藏与群',
+  filesAndEggs: '文件与彩蛋',
+};
+
+const MODULE_ORDER: readonly OnThisDayModuleKey[] = [
+  'milestones',
+  'conversations',
+  'highlights',
+  'photos',
+  'qzone',
+  'collections',
+  'filesAndEggs',
+];
 
 function shiftMonthDay(month: number, day: number, delta: number): { month: number; day: number } {
   // 以闰年 2024 为循环日历基线，允许平滑翻阅 2 月 29 日与跨年首尾。
@@ -43,290 +52,48 @@ function shiftMonthDay(month: number, day: number, delta: number): { month: numb
   return { month: d.getUTCMonth() + 1, day: d.getUTCDate() };
 }
 
-function ConversationCapsule({
-  conv,
-  onOpenGapPreview,
-  onLocateMessage,
-  onOpenConversation,
-}: {
-  conv: OnThisDayConversation;
-  onOpenGapPreview?: (target: FeatureGapPreviewTarget) => void;
-  onLocateMessage?: (target: FeatureMessageLocateTarget) => void;
-  onOpenConversation?: (target: { kind: 'group' | 'c2c'; conv: string }) => void;
-}) {
-  const msgId = conv.sampleMsgId || conv.firstMsgId || undefined;
-  const msgSeq = conv.sampleMsgSeq || conv.firstMsgSeq || undefined;
-  const sendTime = conv.sampleSendTime || conv.firstSendTime || undefined;
-  const avatar = useMemo(
-    () => resolveOnThisDayAvatarSource(conv.kind, conv.conv, conv.uin, conv.avatarUrl),
-    [conv.kind, conv.conv, conv.uin, conv.avatarUrl],
-  );
-
-  const handlePrimaryClick = () => {
-    if (onOpenGapPreview) {
-      onOpenGapPreview({
-        kind: conv.kind,
-        conv: conv.conv,
-        title: conv.name,
-        msgId,
-        msgSeq,
-      });
-    } else if (onLocateMessage && (msgId || msgSeq)) {
-      onLocateMessage({ kind: conv.kind, conv: conv.conv, msgId, msgSeq, sendTime });
-    } else {
-      onOpenConversation?.({ kind: conv.kind, conv: conv.conv });
-    }
-  };
-
-  const handleLocate = () => {
-    if (onLocateMessage && (msgId || msgSeq)) {
-      onLocateMessage({ kind: conv.kind, conv: conv.conv, msgId, msgSeq, sendTime });
-    } else {
-      onOpenConversation?.({ kind: conv.kind, conv: conv.conv });
-    }
-  };
-
-  return (
-    <div className="weq-otd-conv-pill">
-      <button type="button" className="weq-otd-conv-main" onClick={handlePrimaryClick}>
-        <span className="weq-otd-avatar" aria-hidden>
-          {avatar.url || avatar.uin ? (
-            <QqAvatar url={avatar.url} uin={avatar.uin} size={28} />
-          ) : (
-            <DefaultAvatar seed={conv.conv || conv.name} />
-          )}
-        </span>
-        <span className="weq-otd-conv-info">
-          <span className="weq-otd-conv-name" title={conv.name}>
-            {conv.name}
-          </span>
-          <span className="weq-otd-conv-meta">
-            {conv.kind === 'group' ? (
-              <UsersRound size={11} aria-hidden />
-            ) : (
-              <UserRound size={11} aria-hidden />
-            )}
-            <span>{conv.messageCount} 条</span>
-          </span>
-        </span>
-      </button>
-
-      {(onLocateMessage || onOpenConversation) && (
-        <>
-          <span className="weq-otd-conv-sep" aria-hidden />
-          <button
-            type="button"
-            className="weq-otd-conv-locate"
-            title="定位会话"
-            aria-label={`定位到 ${conv.name} 的原消息`}
-            onClick={handleLocate}
-          >
-            <LocateFixed size={13} aria-hidden />
-          </button>
-        </>
-      )}
-    </div>
-  );
-}
-
-function HighlightCard({
-  item,
-  onOpenGapPreview,
-  onLocateMessage,
-}: {
-  item: OnThisDayHighlight;
-  onOpenGapPreview?: (target: FeatureGapPreviewTarget) => void;
-  onLocateMessage?: (target: FeatureMessageLocateTarget) => void;
-}) {
-  return (
-    <article className="weq-otd-quote-card">
-      <div className="weq-otd-quote-body">
-        <span className="weq-otd-quote-mark" aria-hidden>
-          “
-        </span>
-        <p className="weq-otd-quote-text">{item.text}</p>
-      </div>
-
-      <footer className="weq-otd-quote-foot">
-        <div className="weq-otd-quote-origin">
-          <span className="weq-otd-quote-sender">{item.isSelf ? '我' : item.senderName}</span>
-          <span className="weq-otd-quote-conv" title={item.convName}>
-            {item.convName}
-          </span>
-          <span className="weq-otd-quote-time">{item.timeText}</span>
-        </div>
-
-        <div className="weq-otd-quote-actions">
-          {onOpenGapPreview && (
-            <button
-              type="button"
-              className="weq-otd-mini-btn"
-              onClick={() =>
-                onOpenGapPreview({
-                  kind: item.kind,
-                  conv: item.conv,
-                  title: item.convName,
-                  msgId: item.msgId,
-                  msgSeq: item.msgSeq,
-                  senderUid: item.senderUid,
-                  senderUin: item.senderUin,
-                })
-              }
-            >
-              <Eye size={13} aria-hidden />
-              <span>前后文</span>
-            </button>
-          )}
-          {onLocateMessage && (
-            <button
-              type="button"
-              className="weq-otd-mini-btn is-accent"
-              onClick={() =>
-                onLocateMessage({
-                  kind: item.kind,
-                  conv: item.conv,
-                  msgId: item.msgId,
-                  msgSeq: item.msgSeq,
-                  sendTime: item.sendTime,
-                })
-              }
-            >
-              <LocateFixed size={13} aria-hidden />
-              <span>定位</span>
-            </button>
-          )}
-        </div>
-      </footer>
-    </article>
-  );
-}
-
-function YearSpread({
-  slice,
-  isBlindBoxFocus,
-  onOpenGapPreview,
-  onLocateMessage,
-  onOpenConversation,
-  onOpenInCalendar,
-}: {
-  slice: OnThisDayYearSlice;
-  isBlindBoxFocus: boolean;
-  onOpenGapPreview?: (target: FeatureGapPreviewTarget) => void;
-  onLocateMessage?: (target: FeatureMessageLocateTarget) => void;
-  onOpenConversation?: (target: { kind: 'group' | 'c2c'; conv: string }) => void;
-  onOpenInCalendar?: (dateKey: string) => void;
-}) {
-  return (
-    <section
-      className={`weq-otd-year-section${isBlindBoxFocus ? ' is-blindbox-focus' : ''}`}
-      aria-label={`${slice.year} 年记录`}
-    >
-      <div className="weq-otd-rail-node" aria-hidden>
-        <span className="weq-otd-rail-dot" />
-      </div>
-
-      <article className="weq-otd-spread">
-        <header className="weq-otd-spread-head">
-          <div className="weq-otd-spread-title-row">
-            <h2 className="weq-otd-year-num">{slice.year}</h2>
-            <span className={`weq-otd-era-badge${slice.yearsAgo === 0 ? ' is-current' : ''}`}>
-              {slice.eraLabel}
-            </span>
-            {isBlindBoxFocus && <span className="weq-otd-blindbox-badge">抽中年份</span>}
-          </div>
-          <div className="weq-otd-spread-stats">
-            <span>{slice.dateKey}</span>
-            <span>{slice.totalMessages} 条消息</span>
-            <span>{slice.activeConversations} 个活跃会话</span>
-            {onOpenInCalendar ? (
-              <button
-                type="button"
-                className="weq-otd-mini-btn weq-otd-calendar-link"
-                onClick={() => onOpenInCalendar(slice.dateKey)}
-              >
-                <CalendarDays size={12} aria-hidden />
-                <span>当日日历</span>
-              </button>
-            ) : null}
-          </div>
-        </header>
-
-        {slice.conversations.length > 0 && (
-          <div className="weq-otd-block">
-            <div className="weq-otd-block-head">
-              <span className="weq-otd-block-label">活跃会话</span>
-              <span className="weq-otd-block-meta">点击预览当日记录</span>
-            </div>
-            <div className="weq-otd-conv-strip">
-              {slice.conversations.map((conv) => (
-                <ConversationCapsule
-                  key={`${conv.kind}:${conv.conv}`}
-                  conv={conv}
-                  onOpenGapPreview={onOpenGapPreview}
-                  onLocateMessage={onLocateMessage}
-                  onOpenConversation={onOpenConversation}
-                />
-              ))}
-            </div>
-          </div>
-        )}
-
-        <OnThisDayPhotoWall
-          year={slice.year}
-          dateKey={slice.dateKey}
-          photos={slice.photos}
-          onOpenGapPreview={onOpenGapPreview}
-          onLocateMessage={onLocateMessage}
-        />
-
-        {slice.highlights.length > 0 && (
-          <div className="weq-otd-block">
-            <div className="weq-otd-block-head">
-              <span className="weq-otd-block-label">精选片段</span>
-              <span className="weq-otd-block-meta">{slice.highlights.length} 条</span>
-            </div>
-            <div className="weq-otd-quote-grid">
-              {slice.highlights.map((item) => (
-                <HighlightCard
-                  key={item.id}
-                  item={item}
-                  onOpenGapPreview={onOpenGapPreview}
-                  onLocateMessage={onLocateMessage}
-                />
-              ))}
-            </div>
-          </div>
-        )}
-      </article>
-    </section>
-  );
-}
-
 export function OnThisDayView({
   onLocateMessage,
   onOpenGapPreview,
   onOpenConversation,
+  onOpenDayPreview,
   initialDate,
   dateRevision,
   onOpenInCalendar,
+  scope,
+  anchor,
+  onEnterTimeMachine,
 }: OnThisDayViewProps = {}) {
   const initialToday = useMemo(() => beijingCalendarParts(Date.now()), []);
   const [selected, setSelected] = useState<{ month: number; day: number }>(() =>
-    initialDate
-      ? { month: initialDate.month, day: initialDate.day }
-      : {
-          month: initialToday.month,
-          day: initialToday.day,
-        },
+    anchor
+      ? { month: anchor.month, day: anchor.day }
+      : initialDate
+        ? { month: initialDate.month, day: initialDate.day }
+        : {
+            month: initialToday.month,
+            day: initialToday.day,
+          },
   );
-  const [includeCurrentYear, setIncludeCurrentYear] = useState(true);
-  const [blindBoxData, setBlindBoxData] = useState<OnThisDayResponse | null>(null);
+  const [preferences, setPreferences] = useState<OnThisDayPreferences>(() =>
+    loadOnThisDayPreferences(),
+  );
+  const [activeModule, setActiveModule] = useState<OnThisDayModuleKey | 'all'>('all');
+  const [blindBoxData, setBlindBoxData] = useState<OnThisDayResponseExt | null>(null);
   const [drawnKeys, setDrawnKeys] = useState<string[]>([]);
   const [travelState, setTravelState] = useState<'idle' | 'flipping' | 'revealing'>('idle');
   const [blindBoxError, setBlindBoxError] = useState<string | null>(null);
+  const [highlightAnchorId, setHighlightAnchorId] = useState<string | null>(
+    () => anchor?.anchorId ?? null,
+  );
   const scrollRef = useRef<HTMLDivElement>(null);
   const revealTimerRef = useRef<number | null>(null);
   const appliedExternalDate = useRef<string | undefined>(undefined);
+
+  const updatePreferences = useCallback((next: OnThisDayPreferences) => {
+    setPreferences(next);
+    saveOnThisDayPreferences(next);
+  }, []);
 
   useEffect(() => {
     if (!initialDate) return;
@@ -336,9 +103,19 @@ export function OnThisDayView({
     setBlindBoxError(null);
     setBlindBoxData(null);
     setTravelState('idle');
+    setActiveModule('all');
     setSelected({ month: initialDate.month, day: initialDate.day });
     scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   }, [initialDate, dateRevision]);
+
+  useEffect(() => {
+    if (!anchor) return;
+    setBlindBoxError(null);
+    setBlindBoxData(null);
+    setActiveModule('all');
+    setSelected({ month: anchor.month, day: anchor.day });
+    setHighlightAnchorId(anchor.anchorId);
+  }, [anchor]);
 
   useEffect(() => {
     return () => {
@@ -346,11 +123,14 @@ export function OnThisDayView({
     };
   }, []);
 
-  const dayQuery = trpc.account.onThisDay.getDay.useQuery(
+  const dayQuery = useOnThisDayDayQuery(
     {
       month: selected.month,
       day: selected.day,
-      includeCurrentYear,
+      includeCurrentYear: preferences.includeCurrentYear,
+      chatScope: preferences.chatScope,
+      ...(scope ? { scope } : {}),
+      includeMail: preferences.includeMail,
     },
     {
       enabled: !blindBoxData,
@@ -359,19 +139,84 @@ export function OnThisDayView({
     },
   );
 
-  const randomMutation = trpc.account.onThisDay.randomDay.useMutation();
+  const randomMutation = useOnThisDayRandomMutation();
 
-  const data: OnThisDayResponse | undefined = blindBoxData ?? dayQuery.data;
+  const data: OnThisDayResponseExt | undefined = blindBoxData ?? dayQuery.data;
   const todayMonth = data?.todayMonth ?? initialToday.month;
   const todayDay = data?.todayDay ?? initialToday.day;
   const activeMonth = data?.month ?? selected.month;
   const activeDay = data?.day ?? selected.day;
   const isToday = activeMonth === todayMonth && activeDay === todayDay && !blindBoxData;
 
+  const yearNumbers = useMemo(() => (data?.years ?? []).map((y) => y.year), [data?.years]);
+  const onlineQuery = useOnThisDayOnlineEnrichmentQuery(
+    {
+      month: activeMonth,
+      day: activeDay,
+      years: yearNumbers,
+      ...(scope ? { scope } : {}),
+      includeQzone: preferences.showQzone && isToday,
+      includeSignatures: true,
+      includeAvatars: true,
+      includeSports: true,
+      includeMail: preferences.includeMail,
+    },
+    {
+      enabled: Boolean(
+        data && data.years.length > 0 && (preferences.showQzone || preferences.includeMail),
+      ),
+      staleTime: 10 * 60_000,
+      refetchOnWindowFocus: false,
+      retry: false,
+    },
+  );
+
+  const enrichment = onlineQuery.data ?? null;
+
+  // 锚点滚动 + 轻高亮脉冲
+  useEffect(() => {
+    if (!highlightAnchorId || !data?.years.length) return;
+    const container = scrollRef.current;
+    if (!container) return;
+    const escaped = highlightAnchorId.replace(/["\\]/g, '\\$&');
+    const targetEl =
+      container.querySelector<HTMLElement>(`[data-anchor-id="${escaped}"]`) ??
+      (anchor?.year
+        ? container.querySelector<HTMLElement>(`[data-year-slice="${anchor.year}"]`)
+        : null);
+    if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+      targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    const timer = window.setTimeout(() => setHighlightAnchorId(null), 2400);
+    return () => window.clearTimeout(timer);
+  }, [highlightAnchorId, data?.years.length, anchor?.year]);
+
+  const availableModules = useMemo(() => {
+    const merged = new Set<OnThisDayModuleKey>();
+    const years = data?.years ?? [];
+    years.forEach((slice, index) => {
+      const set = availableModulesForSlice(slice, {
+        enrichment,
+        responseBirthdays: data?.birthdays,
+        includeResponseBirthdays: index === 0,
+        preferences,
+      });
+      for (const m of set) merged.add(m);
+    });
+    return MODULE_ORDER.filter((m) => merged.has(m));
+  }, [data?.years, data?.birthdays, enrichment, preferences]);
+
+  useEffect(() => {
+    if (activeModule !== 'all' && !availableModules.includes(activeModule)) {
+      setActiveModule('all');
+    }
+  }, [activeModule, availableModules]);
+
   const selectDate = useCallback((month: number, day: number) => {
     setBlindBoxError(null);
     setBlindBoxData(null);
     setTravelState('idle');
+    setActiveModule('all');
     setSelected({ month, day });
     scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
@@ -394,7 +239,9 @@ export function OnThisDayView({
       const result = await randomMutation.mutateAsync({
         excludeDateKeys: drawnKeys.slice(-60),
         excludeCurrentDay: true,
-        includeCurrentYear,
+        includeCurrentYear: preferences.includeCurrentYear,
+        chatScope: preferences.chatScope,
+        ...(scope ? { scope } : {}),
       });
       const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       const elapsed = performance.now() - startedAt;
@@ -417,14 +264,17 @@ export function OnThisDayView({
       setTravelState('idle');
       setBlindBoxError(error instanceof Error ? error.message : '随机切换日期失败，请稍后再试');
     }
-  }, [drawnKeys, includeCurrentYear, randomMutation]);
+  }, [drawnKeys, preferences.includeCurrentYear, preferences.chatScope, randomMutation, scope]);
 
   const handleToggleCurrentYear = useCallback(() => {
-    setIncludeCurrentYear((prev) => !prev);
+    updatePreferences({
+      ...preferences,
+      includeCurrentYear: !preferences.includeCurrentYear,
+    });
     if (blindBoxData) {
       setBlindBoxData(null);
     }
-  }, [blindBoxData]);
+  }, [blindBoxData, preferences, updatePreferences]);
 
   const loading = (!blindBoxData && dayQuery.isLoading) || travelState === 'flipping';
   const queryError =
@@ -445,7 +295,7 @@ export function OnThisDayView({
   const emptyTitle =
     data && !data.hasAnyHistory
       ? '暂无本地聊天记录'
-      : includeCurrentYear
+      : preferences.includeCurrentYear
         ? `${formatBeijingMonthDay(activeMonth, activeDay)} 没有聊天记录`
         : `往年 ${formatBeijingMonthDay(activeMonth, activeDay)} 没有聊天记录`;
 
@@ -459,12 +309,13 @@ export function OnThisDayView({
             <div className="weq-otd-top-toggles">
               <button
                 type="button"
-                className={`weq-otd-chip-toggle${includeCurrentYear ? ' is-on' : ''}`}
-                aria-pressed={includeCurrentYear}
+                className={`weq-otd-chip-toggle${preferences.includeCurrentYear ? ' is-on' : ''}`}
+                aria-pressed={preferences.includeCurrentYear}
                 onClick={handleToggleCurrentYear}
               >
-                {includeCurrentYear ? '含今年' : '仅往年'}
+                {preferences.includeCurrentYear ? '含今年' : '仅往年'}
               </button>
+              <SourceFilterPopover preferences={preferences} onChange={updatePreferences} />
             </div>
           </div>
 
@@ -534,6 +385,30 @@ export function OnThisDayView({
               </button>
             </div>
           </div>
+
+          {availableModules.length > 1 ? (
+            <div className="weq-otd-module-chips" role="group" aria-label="按模块筛选">
+              <button
+                type="button"
+                className={`weq-otd-chip-toggle${activeModule === 'all' ? ' is-on' : ''}`}
+                aria-pressed={activeModule === 'all'}
+                onClick={() => setActiveModule('all')}
+              >
+                全部
+              </button>
+              {availableModules.map((mod) => (
+                <button
+                  key={mod}
+                  type="button"
+                  className={`weq-otd-chip-toggle${activeModule === mod ? ' is-on' : ''}`}
+                  aria-pressed={activeModule === mod}
+                  onClick={() => setActiveModule(mod)}
+                >
+                  {MODULE_LABELS[mod]}
+                </button>
+              ))}
+            </div>
+          ) : null}
         </header>
 
         <main className={`weq-otd-stage is-${travelState}`}>
@@ -612,15 +487,24 @@ export function OnThisDayView({
             </div>
           ) : (
             <div className="weq-otd-timeline">
-              {data.years.map((slice) => (
-                <YearSpread
+              {data.years.map((slice, index) => (
+                <DayMemorySlice
                   key={slice.year}
                   slice={slice}
+                  mode="cross-year"
+                  enrichment={enrichment}
+                  responseBirthdays={data.birthdays}
+                  includeResponseBirthdays={index === 0}
+                  preferences={preferences}
+                  activeModule={activeModule}
                   isBlindBoxFocus={Boolean(data.isBlindBox && data.blindBoxYear === slice.year)}
+                  highlightAnchorId={highlightAnchorId}
+                  onOpenDayPreview={onOpenDayPreview}
                   onOpenGapPreview={onOpenGapPreview}
                   onLocateMessage={onLocateMessage}
                   onOpenConversation={onOpenConversation}
                   onOpenInCalendar={onOpenInCalendar}
+                  onEnterTimeMachine={onEnterTimeMachine}
                 />
               ))}
             </div>

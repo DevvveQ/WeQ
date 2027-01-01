@@ -19,6 +19,13 @@ const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 const noDays: readonly MessageDay[] = [];
 const compactCount = Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 });
 
+export interface MessageCalendarDayMark {
+  hasMemory?: boolean;
+  hasMilestone?: boolean;
+  hasPhoto?: boolean;
+  label?: string;
+}
+
 export const MessageCalendar = memo(function MessageCalendar({
   days: suppliedDays,
   start = '',
@@ -34,6 +41,7 @@ export const MessageCalendar = memo(function MessageCalendar({
   month: controlledMonth,
   onMonthChange,
   dayStatus,
+  dayMarks,
   yearOptions,
   statusText,
   minDay,
@@ -56,6 +64,7 @@ export const MessageCalendar = memo(function MessageCalendar({
   month?: string;
   onMonthChange?: (month: string) => void;
   dayStatus?: Record<string, { complete: boolean; reason?: string; paused?: boolean }>;
+  dayMarks?: Record<string, MessageCalendarDayMark>;
   yearOptions?: string[];
   statusText?: string;
   minDay?: string;
@@ -266,6 +275,9 @@ export const MessageCalendar = memo(function MessageCalendar({
                 : loading && !counts.has(day);
             const selected = day === start || day === end;
             const inRange = Boolean(start && end && day >= start && day <= end);
+            const mark = !outside ? dayMarks?.[day] : undefined;
+            const hasMarkDots = Boolean(mark?.hasMilestone || mark?.hasPhoto || mark?.hasMemory);
+            const markSuffix = mark?.label ? ` · ${mark.label}` : '';
             const countText =
               outside || reason
                 ? ''
@@ -286,41 +298,42 @@ export const MessageCalendar = memo(function MessageCalendar({
                 type="button"
                 key={key}
                 data-density={messageDensity(count, maxCount)}
+                data-has-memory={hasMarkDots ? 'true' : undefined}
                 className={`${selected && !outside ? 'is-selected' : ''} ${inRange && !outside ? 'is-range' : ''} ${outside ? 'is-future' : ''}`}
-                aria-pressed={(selected || inRange) && !outside}
                 aria-label={
                   unavailable
                     ? `${day}，不在可选范围内`
                     : dateOnly
-                      ? day
+                      ? `${day}${markSuffix}`
                       : future
                         ? `${day}，未来日期不统计`
                         : reason
-                          ? `${day}，${reason}`
+                          ? `${day}，${reason}${markSuffix}`
                           : paused
-                            ? `${day}，统计已暂停`
+                            ? `${day}，统计已暂停${markSuffix}`
                             : pending
                               ? count > 0
-                                ? `${day}，已计 ${count} 条，尚未完成`
-                                : `${day}，消息数量统计中`
-                              : `${day}，${count} 条消息`
+                                ? `${day}，已计 ${count} 条，尚未完成${markSuffix}`
+                                : `${day}，消息数量统计中${markSuffix}`
+                              : `${day}，${count} 条消息${markSuffix}`
                 }
+                aria-pressed={(selected || inRange) && !outside}
                 title={
                   unavailable
                     ? `${day}（北京时间）：不在可选范围内`
                     : dateOnly
-                      ? `${day}（北京时间）`
+                      ? `${day}（北京时间）${markSuffix}`
                       : future
                         ? `${day}（北京时间）：未来日期不统计`
                         : reason
-                          ? `${day}（北京时间）：${reason}`
+                          ? `${day}（北京时间）：${reason}${markSuffix}`
                           : paused
-                            ? `${day}（北京时间）：统计已暂停`
+                            ? `${day}（北京时间）：统计已暂停${markSuffix}`
                             : pending
                               ? count > 0
-                                ? `${day}（北京时间）：已计 ${count.toLocaleString('zh-CN')} 条，尚未完成`
-                                : `${day}（北京时间）：消息数量统计中`
-                              : `${day}（北京时间）：${count.toLocaleString('zh-CN')} 条`
+                                ? `${day}（北京时间）：已计 ${count.toLocaleString('zh-CN')} 条，尚未完成${markSuffix}`
+                                : `${day}（北京时间）：消息数量统计中${markSuffix}`
+                              : `${day}（北京时间）：${count.toLocaleString('zh-CN')} 条${markSuffix}`
                 }
                 disabled={outside || busy || (!allowEmpty && (loading || !count))}
                 onClick={() => {
@@ -336,6 +349,15 @@ export const MessageCalendar = memo(function MessageCalendar({
                     <NumericText>{countText}</NumericText>
                   </small>
                 )}
+                {hasMarkDots ? (
+                  <span className="weq-density-calendar-dots" aria-hidden="true">
+                    {mark?.hasMilestone ? <i className="is-milestone" /> : null}
+                    {mark?.hasPhoto ? <i className="is-photo" /> : null}
+                    {!mark?.hasMilestone && !mark?.hasPhoto && mark?.hasMemory ? (
+                      <i className="is-memory" />
+                    ) : null}
+                  </span>
+                ) : null}
               </button>
             );
           })}

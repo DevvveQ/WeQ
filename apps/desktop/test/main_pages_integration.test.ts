@@ -196,7 +196,7 @@ describe('四大独立主页面主壳集成契约', () => {
       for (const [label, view] of [
         ['归档与导出', 'export'],
         ['分析', 'analysis'],
-        ['会话日历', 'calendar'],
+        ['时光日历', 'calendar'],
         ['合成', 'composition'],
       ] as const) {
         act(() => trigger.click());

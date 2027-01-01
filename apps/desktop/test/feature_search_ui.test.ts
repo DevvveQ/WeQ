@@ -26,10 +26,10 @@ describe('功能与设置搜索界面', () => {
     const root = createRoot(host);
     try {
       act(() =>
-        root.render(h(AppSearchResults, { keyword: 'hhrl', onSelect: vi.fn(), onExpand: vi.fn() })),
+        root.render(h(AppSearchResults, { keyword: 'sgrl', onSelect: vi.fn(), onExpand: vi.fn() })),
       );
       expect([...host.querySelectorAll('mark')].map((node) => node.textContent)).toContain(
-        '会话日历',
+        '时光日历',
       );
     } finally {
       act(() => root.unmount());

@@ -91,13 +91,19 @@ export const NAVIGATION_FEATURES = {
       docs: ['guide/export.md'],
     },
   ),
-  calendar: defineFeature('messages.calendar', 'messages', '会话日历', ['会话总日历', '聊天日期'], {
-    parentId: 'messages.inbox',
-    context: ['account'],
-    navigation: 'search',
-    summary: '按当前会话视图统计本地消息，选择日期可定位原记录。',
-    docs: ['guide/chat-view.md#feature-messages.calendar'],
-  }),
+  calendar: defineFeature(
+    'messages.calendar',
+    'messages',
+    '时光日历',
+    ['会话日历', '会话总日历', '聊天日期', '历年同日'],
+    {
+      parentId: 'messages.inbox',
+      context: ['account'],
+      navigation: 'search',
+      summary: '按日期与对象查看每日会话与历年同日记忆，支持定位原消息与进入时光机。',
+      docs: ['guide/chat-view.md#feature-messages.calendar'],
+    },
+  ),
   composition: defineFeature(
     'messages.composition',
     'messages',

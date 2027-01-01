@@ -69,6 +69,8 @@ export function CalendarDayPreview({
   binding,
   context,
   locating,
+  highlightMsgId,
+  highlightRevision,
   initialScrollTop,
   onScrollPositionChange,
   onClose,
@@ -83,6 +85,10 @@ export function CalendarDayPreview({
   binding: QQWriteBinding;
   context: CalendarPreviewContext;
   locating: boolean;
+  /** 从记忆片段、照片或会话胶囊打开预览时，滚动并轻高亮目标消息。 */
+  highlightMsgId?: string;
+  /** 重复点击同一消息时用于重触发定位高亮。 */
+  highlightRevision?: number;
   initialScrollTop?: number;
   onScrollPositionChange?: (position: { scrollTop: number; atBottom: boolean }) => void;
   onClose: () => void;
@@ -474,6 +480,32 @@ export function CalendarDayPreview({
     [presentation.messages],
   );
 
+  const resolvedHighlightId = useMemo(() => {
+    const raw = highlightMsgId?.trim();
+    if (!raw) return undefined;
+    const direct = messageById.get(raw);
+    if (direct) return direct.id;
+    const byMsgId = presentation.messages.find((message) => message.msgId === raw);
+    return byMsgId?.id;
+  }, [highlightMsgId, messageById, presentation.messages]);
+
+  const MAX_HIGHLIGHT_AUTO_PAGES = 8;
+  useEffect(() => {
+    if (!highlightMsgId?.trim() || resolvedHighlightId) return;
+    if (query.isLoading || query.isFetchingNextPage || query.isError || !query.hasNextPage) return;
+    if (pages.length >= MAX_HIGHLIGHT_AUTO_PAGES) return;
+    void query.fetchNextPage();
+  }, [
+    highlightMsgId,
+    resolvedHighlightId,
+    query.isLoading,
+    query.isFetchingNextPage,
+    query.isError,
+    query.hasNextPage,
+    query.fetchNextPage,
+    pages.length,
+  ]);
+
   const locateMessage = useCallback(
     (jump: ReplyJumpTarget) => {
       const matched: Message | undefined = jump.msgId ? messageById.get(jump.msgId) : undefined;
@@ -548,15 +580,15 @@ export function CalendarDayPreview({
       aria-label={history ? '匹配消息预览' : '当天消息预览'}
     >
       <GapMessagesModal
-        key={`${day ?? 'history'}:${targetKey}:${senderKey ?? ''}:${history?.anchor ? `${history.anchor.time}:${history.anchor.id}:${history.anchor.seq}` : 'latest'}`}
+        key={`${day ?? 'history'}:${targetKey}:${senderKey ?? ''}:${history?.anchor ? `${history.anchor.time}:${history.anchor.id}:${history.anchor.seq}` : highlightMsgId ? `hl:${highlightMsgId}:${highlightRevision ?? 0}` : 'latest'}`}
         preview
         embedded
         independent={Boolean(history || effectiveSender)}
         showTimeDividers={!effectiveSender}
         initialScrollTop={initialScrollTop}
         onScrollPositionChange={onScrollPositionChange}
-        focusMessageId={history?.anchor?.id}
-        focusRevision={history?.anchor?.seq}
+        focusMessageId={resolvedHighlightId ?? history?.anchor?.id}
+        focusRevision={highlightRevision ?? history?.anchor?.seq}
         title={target.name || target.conv}
         titleContent={conversationTitle}
         subtitle={subtitle}

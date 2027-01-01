@@ -103,6 +103,7 @@ html[data-theme='dark'] .weq-density-calendar {
 }
 .weq-density-calendar-grid > button {
   --weq-calendar-density: 0%;
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -115,6 +116,31 @@ html[data-theme='dark'] .weq-density-calendar {
   font-size: 12px;
   line-height: 14px;
   cursor: pointer;
+}
+.weq-density-calendar-dots {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+}
+.weq-density-calendar-dots > i {
+  display: block;
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-accent-effective) 72%, transparent);
+}
+.weq-density-calendar-dots > i.is-milestone {
+  background: var(--weq-accent-effective);
+}
+.weq-density-calendar-dots > i.is-photo {
+  background: color-mix(in srgb, var(--weq-fg-secondary) 75%, transparent);
+}
+.weq-density-calendar-dots > i.is-memory {
+  background: color-mix(in srgb, var(--weq-accent-effective) 52%, transparent);
 }
 .weq-density-calendar-grid > button small {
   min-height: 13px;

@@ -12,7 +12,7 @@
  * - `settings`（设置）可在 `top` / `bottom` / `menu` 三档自由摆放与排序，但不可放入 `hidden`。
  * - 12 个有独立页面的入口支持全部四档（`top` / `bottom` / `menu` / `hidden`）。
  *   其中 `analysis`（「分析与洞察」）收拢定向分析、年度报告、群交集、社交星轨与表情包博物馆；
- *   `calendar`（「会话日历」）收拢全会话、指定联系人与那年今日。
+ *   `calendar`（「时光日历」）融合全会话、指定联系人/群聊与历年同日记忆。
  * - 2 个无独立页面的工具（`announcements` / `assistant`）
  *   严禁放入 `top` / `bottom` 主导航，仅允许 `menu` / `hidden`。
  * - 任务（`tasks`）严禁放入主导航，独立由 `tasksPlacement` 控制三态：

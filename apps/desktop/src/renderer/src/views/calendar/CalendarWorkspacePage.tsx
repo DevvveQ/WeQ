@@ -1,107 +1,166 @@
 import * as timeFormat from '@weq/time';
+import { replaceEqualDeep } from '@tanstack/react-query';
 import {
-  Component,
-  Suspense,
-  lazy,
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ErrorInfo,
-  type ReactNode,
-} from 'react';
+  beijingCalendarParts,
+  formatBeijingDateKey,
+  formatBeijingMonthDay,
+} from '@weq/service/on-this-day';
 import {
+  CALENDAR_SOURCE_ORDER,
+  calendarSenderFilterKey,
+  calendarTargetKey,
+  type CalendarAnchor,
+  type CalendarControlAction,
+  type CalendarKind,
+  type CalendarTarget,
+  type ConversationCalendarJob,
+} from '@weq/service/conversation-calendar';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
   ArrowLeft,
   CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Dices,
+  Eye,
+  History,
   ListTodo,
+  PanelLeftClose,
+  PanelLeftOpen,
   RefreshCw,
+  RotateCcw,
   Search,
   UserRound,
   UserRoundSearch,
+  UsersRound,
   X,
 } from 'lucide-react';
-import { ConversationOverviewCalendar } from '../../components/ConversationOverviewCalendar';
+import { CalendarDayPreview } from '../../components/CalendarDayPreview';
+import { CalendarStatistics } from '../../components/CalendarStatistics';
+import { calendarReadLabel } from '../../components/CalendarStatistics.shared';
+import { CalendarStatisticsProgress } from '../../components/CalendarStatisticsProgress';
 import { EmptyState } from '../../components/EmptyState';
 import { InlineAlert } from '../../components/InlineAlert';
 import { LoadingIndicator } from '../../components/LoadingIndicator';
+import { MessageCalendar, type MessageCalendarDayMark } from '../../components/MessageCalendar';
 import { PageShell } from '../../components/PageShell';
 import { QqAvatar } from '../../components/QqAvatar';
 import { useTabActive } from '../../components/RetainedTabs.shared';
 import { SegmentedControl } from '../../components/SegmentedControl';
 import { TimeLabel } from '../../components/TimeLabel';
 import { WindowedList } from '../../components/WindowedList';
+import { useObservedTaskResult } from '../../hooks/useObservedTaskResult';
+import type { TaskArchiveRef } from '../../hooks/useTaskArchive';
+import { avatarFromGroupCode } from '../../lib/avatarResolver';
+import { readCloneHiddenIds } from '../../lib/calendarHiddenMessages';
 import type { CalendarTaskOpening, PersonCalendarOpening } from '../../lib/calendarNavigation';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
+import { beijingDay, type MessageDay } from '../../lib/messageCalendar';
 import { filterByName } from '../../lib/nameSearch';
-import { trpc } from '../../trpc/client';
+import { client, trpc } from '../../trpc/client';
+import { DayMemorySlice, availableModulesForSlice } from '../on-this-day/DayMemorySlice';
+import { OnThisDayDatePicker } from '../on-this-day/OnThisDayDatePicker';
+import { SourceFilterPopover } from '../on-this-day/SourceFilterPopover';
 import {
-  CALENDAR_WORKSPACE_MODES,
+  ON_THIS_DAY_ANCHOR_EVENT,
+  loadOnThisDayPreferences,
+  readPendingAnchorFromStorage,
+  saveOnThisDayPreferences,
+  type OnThisDayAnchorPayload,
+  type OnThisDayModuleKey,
+  type OnThisDayObjectScope,
+  type OnThisDayPreferences,
+  type OnThisDayResponseExt,
+  type OnThisDayYearSliceExt,
+  type SharedDayPreviewRequest,
+} from '../on-this-day/types';
+import {
+  useOnThisDayAvailableYearsQuery,
+  useOnThisDayDayQuery,
+  useOnThisDayMonthMarksQuery,
+  useOnThisDayOnlineEnrichmentQuery,
+  useOnThisDayRandomMutation,
+} from '../on-this-day/useOnThisDayQueries';
+import {
+  CALENDAR_OBJECT_SCOPES,
   calendarPersonIdentityKey,
   isDirectQqSearchQuery,
   mergeCalendarContactOptions,
+  mergeCalendarGroupOptions,
   type CalendarContactOption,
-  type CalendarWorkspaceMode,
+  type CalendarGroupOption,
+  type CalendarObjectScopeKind,
   type CalendarWorkspacePageProps,
+  type GroupCalendarOpening,
 } from './CalendarWorkspacePage.shared';
+import '../../styles/conversation-overview-calendar.css';
+import '../on-this-day/on-this-day.css';
 import './calendar-workspace.css';
 
-const LazyOnThisDayView = lazy(() =>
-  import('../on-this-day/OnThisDayView').then((mod) => ({ default: mod.OnThisDayView })),
-);
+type Snapshot = ReturnType<ConversationCalendarJob['snapshot']> & { archiveRef?: TaskArchiveRef };
+type Located = Awaited<ReturnType<typeof client.account.calendarOverview.locate.mutate>>;
 
-class OnThisDayErrorBoundary extends Component<
-  { resetKey: string; onFallbackOverview: () => void; children: ReactNode },
-  { error: Error | null }
-> {
-  override state: { error: Error | null } = { error: null };
+const overviewSourceOptions = [
+  { value: 'all', label: '全部' },
+  { value: 'c2c', label: '私聊' },
+  { value: 'group', label: '群聊' },
+  { value: 'official', label: '公众号' },
+  { value: 'guild', label: '频道' },
+  { value: 'generated', label: '克隆与助手' },
+] as const;
 
-  static getDerivedStateFromError(error: Error) {
-    return { error };
-  }
+const personSourceOptions = [
+  { value: 'all', label: '全部' },
+  { value: 'c2c', label: '私聊' },
+  { value: 'group', label: '群聊' },
+] as const;
 
-  override componentDidCatch(_error: Error, _info: ErrorInfo) {
-    // 边界内隔离异常，避免击穿会话日历页。
-  }
+type SourceFilter = (typeof overviewSourceOptions)[number]['value'];
 
-  override componentDidUpdate(prevProps: { resetKey: string }) {
-    if (prevProps.resetKey !== this.props.resetKey && this.state.error) {
-      this.setState({ error: null });
-    }
-  }
+const sourceFilterKinds: Record<SourceFilter, CalendarKind[]> = {
+  all: [...CALENDAR_SOURCE_ORDER],
+  c2c: ['c2c', 'dataline'],
+  group: ['group'],
+  official: ['official', 'service'],
+  guild: ['guild'],
+  generated: ['persona', 'cloneGroup', 'assistant'],
+};
 
-  override render() {
-    if (!this.state.error) return this.props.children;
-    return (
-      <div className="weq-calendar-picker-placeholder" role="alert">
-        <p>那年今日暂时无法展示，请重试或切回全会话日历。</p>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button
-            type="button"
-            className="weq-calendar-inline-btn"
-            onClick={() => this.setState({ error: null })}
-          >
-            <RefreshCw size={14} aria-hidden />
-            <span>重试加载</span>
-          </button>
-          <button
-            type="button"
-            className="weq-calendar-inline-btn"
-            onClick={this.props.onFallbackOverview}
-          >
-            <span>返回全会话</span>
-          </button>
-        </div>
-      </div>
-    );
-  }
-}
+const MODULE_LABELS: Record<OnThisDayModuleKey, string> = {
+  milestones: '节点',
+  conversations: '会话',
+  highlights: '对话',
+  photos: '照片',
+  qzone: '空间',
+  collections: '收藏与群',
+  filesAndEggs: '文件与彩蛋',
+};
+
+const MODULE_ORDER: readonly OnThisDayModuleKey[] = [
+  'milestones',
+  'conversations',
+  'highlights',
+  'photos',
+  'qzone',
+  'collections',
+  'filesAndEggs',
+];
+
+const CALENDAR_MIN_YEAR = 1999;
 
 interface PeerDirectoryRow {
   uid: string;
   uin: string;
   name: string;
+  source: 'directory' | 'messages';
+  lastMessageTime?: number;
+}
+
+interface GroupDirectoryRow {
+  groupCode: string;
+  groupName: string;
+  memberCount: number;
   source: 'directory' | 'messages';
   lastMessageTime?: number;
 }
@@ -112,6 +171,15 @@ interface ProfileDirectoryRow {
   nick: string;
   remark: string;
   avatarUrl: string;
+}
+
+interface ActivePreviewState {
+  target: CalendarTarget;
+  day: string;
+  anchor?: CalendarAnchor;
+  highlightMsgId?: string;
+  highlightRevision: number;
+  fromStats: boolean;
 }
 
 function relativeTime(seconds: number): string {
@@ -129,13 +197,60 @@ function toPersonOpening(option: CalendarContactOption): PersonCalendarOpening {
   };
 }
 
+function toGroupOpening(option: CalendarGroupOption): GroupCalendarOpening {
+  return {
+    groupCode: option.groupCode,
+    name: option.name,
+    avatarUrl: option.avatarUrl,
+    memberCount: option.memberCount,
+  };
+}
+
+function shiftDateKey(dateKey: string, delta: number, minDay: string, maxDay: string): string {
+  const [y = 2026, m = 1, d = 1] = dateKey.split('-').map(Number);
+  const next = new Date(Date.UTC(y, m - 1, d + delta)).toISOString().slice(0, 10);
+  if (next < minDay) return minDay;
+  if (next > maxDay) return maxDay;
+  return next;
+}
+
+function shiftMonthDay(month: number, day: number, delta: number): { month: number; day: number } {
+  const d = new Date(Date.UTC(2024, month - 1, day + delta));
+  return { month: d.getUTCMonth() + 1, day: d.getUTCDate() };
+}
+
+function buildEmptySingleDaySlice(dateKey: string, todayYear: number): OnThisDayYearSliceExt {
+  const year = Number(dateKey.slice(0, 4)) || todayYear;
+  const yearsAgo = Math.max(0, todayYear - year);
+  return {
+    year,
+    dateKey,
+    yearsAgo,
+    eraLabel: yearsAgo === 0 ? '今年' : `${yearsAgo} 年前`,
+    totalMessages: 0,
+    c2cMessages: 0,
+    groupMessages: 0,
+    activeConversations: 0,
+    conversations: [],
+    photos: [],
+    highlights: [],
+  };
+}
+
+function clampDateForYear(year: number, month: number, day: number, maxDay: string): string {
+  const maxD = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const safeDay = Math.min(day, maxD);
+  const candidate = formatBeijingDateKey(year, month, safeDay);
+  return candidate > maxDay ? maxDay : candidate;
+}
+
 export function CalendarWorkspacePage({
   targets = [],
   knownTargets,
   ready = true,
   directoryError,
   sourceRevision,
-  binding,
+  binding: providedBinding,
   preview,
   initialMode,
   requestRevision,
@@ -150,44 +265,203 @@ export function CalendarWorkspacePage({
   onLocateMessage,
   onOpenGapPreview,
   onOpenConversation,
+  onEnterTimeMachine,
 }: CalendarWorkspacePageProps) {
   const titleId = useId();
   const tabActive = useTabActive();
-  const bindingScopeKey = binding
-    ? `${binding.expectedAccountUin}:${binding.expectedAccountConfigId}`
+  const utils = trpc.useUtils?.();
+  const utilsRef = useRef(utils);
+  utilsRef.current = utils;
+
+  const today = beijingDay();
+  const todayParts = useMemo(() => beijingCalendarParts(Date.now()), []);
+  const currentMonth = today.slice(0, 7);
+  const currentYear = Number(today.slice(0, 4));
+  const minDay = `${CALENDAR_MIN_YEAR}-01-01`;
+
+  const bindingScopeKey = providedBinding
+    ? `${providedBinding.expectedAccountUin}:${providedBinding.expectedAccountConfigId}`
     : '';
+  const expectedAccountUin = providedBinding?.expectedAccountUin;
+  const expectedAccountConfigId = providedBinding?.expectedAccountConfigId;
+  const binding = useMemo(
+    () =>
+      expectedAccountUin && expectedAccountConfigId
+        ? { expectedAccountUin, expectedAccountConfigId }
+        : null,
+    [expectedAccountUin, expectedAccountConfigId],
+  );
+
+  // 启动时同步消费来自主页胶囊的待处理锚点
+  const [initialAnchor] = useState<OnThisDayAnchorPayload | null>(() =>
+    readPendingAnchorFromStorage(),
+  );
+
   const [activeTask, setActiveTask] = useState<CalendarTaskOpening | null>(() => task ?? null);
-  const [mode, setMode] = useState<CalendarWorkspaceMode>(
-    () => initialMode ?? (person ? 'person' : 'overview'),
+  const [scopeKind, setScopeKind] = useState<CalendarObjectScopeKind>(() =>
+    person ? 'person' : initialMode === 'group' ? 'group' : 'all',
   );
   const [selectedPerson, setSelectedPerson] = useState<PersonCalendarOpening | null>(
     () => person ?? null,
   );
+  const [selectedGroup, setSelectedGroup] = useState<GroupCalendarOpening | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [onThisDayJump, setOnThisDayJump] = useState<{
-    month: number;
-    day: number;
-    revision: number;
-  } | null>(null);
-  const [calendarDayJump, setCalendarDayJump] = useState<{
-    day: string;
-    revision: number;
-  } | null>(null);
-  const previousScopeKey = useRef(bindingScopeKey);
 
+  // 时间跨度：'single-day' (单日 YYYY-MM-DD) vs 'cross-year' (历年同日 MM-DD)
+  const [viewSpan, setViewSpan] = useState<'single-day' | 'cross-year'>(() => {
+    if (task) return 'single-day';
+    if (initialAnchor || initialMode === 'on-this-day') return 'cross-year';
+    return 'single-day';
+  });
+  const [leftCollapsed, setLeftCollapsed] = useState<boolean>(() => {
+    if (task) return false;
+    if (initialAnchor) return initialAnchor.collapseCalendar !== false;
+    return initialMode === 'on-this-day';
+  });
+
+  const [month, setMonth] = useState<string>(() => {
+    if (task?.month) return task.month;
+    if (initialAnchor) {
+      return `${String(initialAnchor.year).padStart(4, '0')}-${String(initialAnchor.month).padStart(2, '0')}`;
+    }
+    return currentMonth;
+  });
+  const [day, setDay] = useState<string>(() => {
+    if (task?.day) return task.day;
+    if (task) return `${task.month}-01`;
+    if (initialAnchor) {
+      return clampDateForYear(initialAnchor.year, initialAnchor.month, initialAnchor.day, today);
+    }
+    return today;
+  });
+  const [crossDate, setCrossDate] = useState<{ month: number; day: number }>(() =>
+    initialAnchor
+      ? { month: initialAnchor.month, day: initialAnchor.day }
+      : { month: todayParts.month, day: todayParts.day },
+  );
+
+  // 来源偏好 & 模块过滤
+  const [preferences, setPreferences] = useState<OnThisDayPreferences>(() => {
+    const loaded = loadOnThisDayPreferences();
+    if (initialAnchor && initialAnchor.year === todayParts.year && !loaded.includeCurrentYear) {
+      return { ...loaded, includeCurrentYear: true };
+    }
+    return loaded;
+  });
+  const [activeModule, setActiveModule] = useState<OnThisDayModuleKey | 'all'>('all');
+
+  // 随机一日 & 锚点高亮状态
+  const [blindBoxData, setBlindBoxData] = useState<OnThisDayResponseExt | null>(null);
+  const [drawnKeys, setDrawnKeys] = useState<string[]>([]);
+  const [travelState, setTravelState] = useState<'idle' | 'flipping' | 'revealing'>('idle');
+  const [blindBoxError, setBlindBoxError] = useState<string | null>(null);
+  const [activeAnchor, setActiveAnchor] = useState<OnThisDayAnchorPayload | null>(initialAnchor);
+  const [highlightAnchorId, setHighlightAnchorId] = useState<string | null>(
+    () => initialAnchor?.anchorId ?? null,
+  );
+
+  // 单日会话扫描状态（与原 ConversationOverviewCalendar 完全等价，零回归）
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
+  const [includeHidden, setIncludeHidden] = useState(() => Boolean(task?.includeHidden));
+  const [includeDeleted, setIncludeDeleted] = useState(() => Boolean(task?.includeDeleted));
+  const [previewGroupMode, setPreviewGroupMode] = useState<'sender' | 'all'>('sender');
+  const [rowLimit, setRowLimit] = useState(50);
+  const [previewSelection, setPreviewSelection] = useState<ActivePreviewState | null>(null);
+  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [scanError, setScanError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [controlRevision, setControlRevision] = useState(0);
+  const [dirty, setDirty] = useState(false);
+  const [autoRefreshPending, setAutoRefreshPending] = useState(false);
+  const [visible, setVisible] = useState(
+    typeof document !== 'undefined' ? document.visibilityState === 'visible' : true,
+  );
+
+  const stageScrollRef = useRef<HTMLDivElement>(null);
+  const revealTimerRef = useRef<number | null>(null);
+  const live = useRef(true);
+  const backgroundIds = useRef(new Set<string>());
+  const sentRefreshRevision = useRef(0);
+  const previewScrollMemory = useRef(new Map<string, { scrollTop: number; atBottom: boolean }>());
+
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+      if (revealTimerRef.current !== null) window.clearTimeout(revealTimerRef.current);
+    };
+  }, []);
+
+  const updatePreferences = useCallback((next: OnThisDayPreferences) => {
+    setPreferences(next);
+    saveOnThisDayPreferences(next);
+  }, []);
+
+  // 监听主页胶囊实时派发的锚点事件（页面已保留挂载时也能直达）
+  const applyAnchorPayload = useCallback(
+    (payload: OnThisDayAnchorPayload) => {
+      setActiveTask(null);
+      setPickerOpen(false);
+      setBlindBoxData(null);
+      setBlindBoxError(null);
+      setActiveModule('all');
+      setScopeKind('all');
+      setSelectedPerson(null);
+      setSelectedGroup(null);
+      setViewSpan('cross-year');
+      setLeftCollapsed(payload.collapseCalendar !== false);
+      setCrossDate({ month: payload.month, day: payload.day });
+      const targetDay = clampDateForYear(payload.year, payload.month, payload.day, today);
+      setDay(targetDay);
+      setMonth(targetDay.slice(0, 7));
+      setActiveAnchor(payload);
+      setHighlightAnchorId(payload.anchorId);
+      if (payload.year === todayParts.year) {
+        setPreferences((prev) =>
+          prev.includeCurrentYear ? prev : { ...prev, includeCurrentYear: true },
+        );
+      }
+      if (payload.convKind === 'c2c' || payload.convKind === 'group') {
+        setPreferences((prev) => (prev.chatScope === 'all' ? prev : { ...prev, chatScope: 'all' }));
+      }
+    },
+    [today, todayParts.year],
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onAnchorEvent = (event: Event) => {
+      const detail = (event as CustomEvent<OnThisDayAnchorPayload | undefined>).detail;
+      if (!detail || typeof detail.month !== 'number' || typeof detail.day !== 'number') return;
+      applyAnchorPayload(detail);
+    };
+    window.addEventListener(ON_THIS_DAY_ANCHOR_EVENT, onAnchorEvent);
+    return () => window.removeEventListener(ON_THIS_DAY_ANCHOR_EVENT, onAnchorEvent);
+  }, [applyAnchorPayload]);
+
+  // 切换账号时重置
+  const previousScopeKey = useRef(bindingScopeKey);
   useEffect(() => {
     if (previousScopeKey.current === bindingScopeKey) return;
     previousScopeKey.current = bindingScopeKey;
     setActiveTask(task ?? null);
     setSelectedPerson(person ?? null);
-    setMode(initialMode ?? (person ? 'person' : 'overview'));
+    setSelectedGroup(null);
+    setScopeKind(person ? 'person' : initialMode === 'group' ? 'group' : 'all');
+    setViewSpan(task ? 'single-day' : initialMode === 'on-this-day' ? 'cross-year' : 'single-day');
+    setLeftCollapsed(!task && initialMode === 'on-this-day');
     setPickerOpen(false);
     setSearchQuery('');
-    setOnThisDayJump(null);
-    setCalendarDayJump(null);
+    setBlindBoxData(null);
+    setBlindBoxError(null);
+    setPreviewSelection(null);
+    setPreviewGroupMode('sender');
+    previewScrollMemory.current.clear();
   }, [bindingScopeKey, initialMode, person, task]);
 
+  // 响应外部 requestRevision / task / person / initialMode 变化
   const appliedSignature = useRef<string | undefined>(undefined);
   const externalSignature = JSON.stringify([
     requestRevision ?? 0,
@@ -202,39 +476,123 @@ export function CalendarWorkspacePage({
     }
     if (appliedSignature.current === externalSignature) return;
     appliedSignature.current = externalSignature;
-    setOnThisDayJump(null);
-    setCalendarDayJump(null);
+    setBlindBoxData(null);
+    setBlindBoxError(null);
 
     if (task) {
       setActiveTask(task);
       setPickerOpen(false);
+      setViewSpan('single-day');
+      setLeftCollapsed(false);
+      setMonth(task.month);
+      setDay(task.day ?? `${task.month}-01`);
       return;
     }
     setActiveTask(null);
-    if (person) {
-      setSelectedPerson(person);
-      setMode('person');
-      setPickerOpen(false);
+
+    const pendingAnchor = readPendingAnchorFromStorage();
+    if (pendingAnchor) {
+      applyAnchorPayload(pendingAnchor);
       return;
     }
-    if (initialMode) {
-      setMode(initialMode);
-      if (initialMode !== 'person') setPickerOpen(false);
+
+    if (person) {
+      setSelectedPerson(person);
+      setSelectedGroup(null);
+      setScopeKind('person');
+      setPickerOpen(false);
+      setViewSpan('single-day');
+      return;
     }
-  }, [externalSignature, initialMode, person, task]);
+    if (initialMode === 'on-this-day') {
+      setPickerOpen(false);
+      setViewSpan('cross-year');
+      setLeftCollapsed(true);
+      setCrossDate({ month: todayParts.month, day: todayParts.day });
+      return;
+    }
+    if (initialMode === 'person') {
+      setScopeKind('person');
+      setPickerOpen(!selectedPerson);
+      return;
+    }
+    if (initialMode === 'group') {
+      setScopeKind('group');
+      setPickerOpen(!selectedGroup);
+      return;
+    }
+    if (initialMode === 'overview') {
+      setScopeKind('all');
+      setPickerOpen(false);
+      setViewSpan('single-day');
+    }
+  }, [
+    externalSignature,
+    initialMode,
+    person,
+    task,
+    selectedPerson,
+    selectedGroup,
+    todayParts.month,
+    todayParts.day,
+    applyAnchorPayload,
+  ]);
 
-  const showPicker = !activeTask && mode === 'person' && (!selectedPerson || pickerOpen);
+  const showPersonPicker = !activeTask && scopeKind === 'person' && (!selectedPerson || pickerOpen);
+  const showGroupPicker = !activeTask && scopeKind === 'group' && (!selectedGroup || pickerOpen);
   const accountUin = binding?.expectedAccountUin ?? '';
-  const pickerDataEnabled = tabActive && showPicker && Boolean(accountUin);
 
+  // 对象挑选器数据
   const peerDirectory = trpc.account.analysisPeerDirectory.useQuery(
     { expectedAccountUin: accountUin },
-    { enabled: pickerDataEnabled, staleTime: 30_000, refetchOnWindowFocus: false },
+    {
+      enabled: tabActive && showPersonPicker && Boolean(accountUin),
+      staleTime: 30_000,
+      refetchOnWindowFocus: false,
+    },
   );
   const profileDirectory = trpc.account.listProfiles.useQuery(
     { limit: 1000 },
-    { enabled: pickerDataEnabled, staleTime: 60_000, refetchOnWindowFocus: false },
+    {
+      enabled: tabActive && showPersonPicker && Boolean(accountUin),
+      staleTime: 60_000,
+      refetchOnWindowFocus: false,
+    },
   );
+  const groupDirectoryQuery = (
+    trpc.account as {
+      analysisGroupDirectory?: {
+        useQuery?: (
+          input: { expectedAccountUin: string },
+          options?: { enabled?: boolean; staleTime?: number; refetchOnWindowFocus?: boolean },
+        ) => {
+          data?: GroupDirectoryRow[];
+          isLoading: boolean;
+          isError: boolean;
+          error: unknown;
+          isFetching?: boolean;
+          refetch: () => Promise<unknown>;
+        };
+      };
+    }
+  ).analysisGroupDirectory?.useQuery;
+  const groupDirectory = groupDirectoryQuery
+    ? groupDirectoryQuery(
+        { expectedAccountUin: accountUin },
+        {
+          enabled: tabActive && showGroupPicker && Boolean(accountUin),
+          staleTime: 30_000,
+          refetchOnWindowFocus: false,
+        },
+      )
+    : {
+        data: undefined,
+        isLoading: false,
+        isError: false,
+        error: null,
+        isFetching: false,
+        refetch: async () => undefined,
+      };
 
   const personTargetsQuery = trpc.account.calendarOverview.personTargets.useQuery(
     {
@@ -246,13 +604,18 @@ export function CalendarWorkspacePage({
       knownGroupCodes: selectedPerson?.knownGroupCodes,
     },
     {
-      enabled: tabActive && !activeTask && mode === 'person' && Boolean(selectedPerson && binding),
+      enabled:
+        tabActive && !activeTask && scopeKind === 'person' && Boolean(selectedPerson && binding),
       staleTime: 30_000,
       refetchOnWindowFocus: false,
     },
   );
 
   const referenceTargets = knownTargets ?? targets;
+  const knownByKey = useMemo(
+    () => new Map(referenceTargets.map((target) => [calendarTargetKey(target), target])),
+    [referenceTargets],
+  );
 
   const fallbackTargetContacts = useMemo<CalendarContactOption[]>(
     () =>
@@ -333,6 +696,51 @@ export function CalendarWorkspacePage({
     return base;
   }, [allContacts, searchQuery]);
 
+  const allGroups = useMemo<CalendarGroupOption[]>(() => {
+    const fromDirectory: CalendarGroupOption[] = (groupDirectory.data ?? []).map((row) => ({
+      groupCode: row.groupCode,
+      name: row.groupName || row.groupCode,
+      memberCount: row.memberCount,
+      badge: row.source === 'messages' ? '仅本地记录' : '群聊',
+      lastMessageTime: row.lastMessageTime ?? 0,
+    }));
+    const fromTargets: CalendarGroupOption[] = referenceTargets
+      .filter((t) => t.kind === 'group')
+      .map((t) => ({
+        groupCode: t.conv,
+        name: t.name,
+        avatarUrl: t.avatar,
+      }));
+    return mergeCalendarGroupOptions([fromDirectory, fromTargets]);
+  }, [groupDirectory.data, referenceTargets]);
+
+  const filteredGroups = useMemo(() => {
+    const base = filterByName(
+      allGroups,
+      searchQuery,
+      (item) => [item.name],
+      (item, needle) =>
+        [item.name, item.groupCode, item.badge]
+          .filter(Boolean)
+          .join('\n')
+          .toLocaleLowerCase()
+          .includes(needle),
+    );
+    const trimmed = searchQuery.trim();
+    if (isDirectQqSearchQuery(trimmed) && !base.some((item) => item.groupCode === trimmed)) {
+      return [
+        {
+          groupCode: trimmed,
+          name: `群 ${trimmed}`,
+          avatarUrl: avatarFromGroupCode(trimmed) ?? null,
+          badge: '直接查找',
+        },
+        ...base,
+      ];
+    }
+    return base;
+  }, [allGroups, searchQuery]);
+
   const resolvedPerson = useMemo<PersonCalendarOpening | undefined>(() => {
     if (!selectedPerson) return undefined;
     return {
@@ -341,6 +749,30 @@ export function CalendarWorkspacePage({
       uin: personTargetsQuery.data?.uin || selectedPerson.uin,
     };
   }, [selectedPerson, personTargetsQuery.data?.uid, personTargetsQuery.data?.uin]);
+
+  const personGroupCodes = useMemo(
+    () =>
+      personTargetsQuery.data?.groups.map((g) => g.groupCode) ??
+      selectedPerson?.knownGroupCodes ??
+      undefined,
+    [personTargetsQuery.data?.groups, selectedPerson?.knownGroupCodes],
+  );
+
+  // 传给 onThisDay 引擎的对象范围
+  const objectScope = useMemo<OnThisDayObjectScope>(() => {
+    if (!activeTask && scopeKind === 'person' && resolvedPerson) {
+      return {
+        kind: 'person',
+        ...(resolvedPerson.uid ? { uid: resolvedPerson.uid } : {}),
+        ...(resolvedPerson.uin ? { uin: resolvedPerson.uin } : {}),
+        ...(personGroupCodes?.length ? { groupCodes: personGroupCodes } : {}),
+      };
+    }
+    if (!activeTask && scopeKind === 'group' && selectedGroup) {
+      return { kind: 'group', groupCode: selectedGroup.groupCode };
+    }
+    return { kind: 'all' };
+  }, [activeTask, scopeKind, resolvedPerson, personGroupCodes, selectedGroup]);
 
   const pickerViewport = useRef<HTMLDivElement>(null);
   const [pickerHeight, setPickerHeight] = useState(420);
@@ -352,112 +784,1119 @@ export function CalendarWorkspacePage({
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [showPicker]);
+  }, [showPersonPicker, showGroupPicker]);
 
-  const handleModeChange = useCallback(
-    (next: CalendarWorkspaceMode) => {
+  // =================== 单日会话后台扫描管线（保留全部既有能力） ===================
+  const effectivePerson = !activeTask && scopeKind === 'person' ? resolvedPerson : undefined;
+  const useOverviewScan =
+    !showPersonPicker &&
+    !showGroupPicker &&
+    (Boolean(activeTask) ||
+      scopeKind === 'all' ||
+      (scopeKind === 'person' && Boolean(effectivePerson)));
+
+  const canFilterSources = !activeTask;
+  const effectiveFilter: SourceFilter =
+    effectivePerson && sourceFilter !== 'c2c' && sourceFilter !== 'group' ? 'all' : sourceFilter;
+  const kinds = activeTask?.kinds ?? sourceFilterKinds[canFilterSources ? effectiveFilter : 'all'];
+  const latestKinds = useRef(kinds);
+  latestKinds.current = kinds;
+
+  const senderFilter = useMemo(() => {
+    if (activeTask?.senderFilter) return activeTask.senderFilter;
+    if (!effectivePerson) return undefined;
+    const uid = effectivePerson.uid?.trim() || undefined;
+    const uin = effectivePerson.uin?.trim() || undefined;
+    return uid || uin ? { ...(uid ? { uid } : {}), ...(uin ? { uin } : {}) } : undefined;
+  }, [activeTask?.senderFilter, effectivePerson]);
+  const senderKey = calendarSenderFilterKey(senderFilter);
+  const latestSenderFilter = useRef(senderFilter);
+  latestSenderFilter.current = senderFilter;
+  const latestPerson = useRef(effectivePerson);
+  latestPerson.current = effectivePerson;
+  const latestDay = useRef(day);
+  latestDay.current = day;
+
+  const scanRequest = useMemo(
+    () => ({
+      month,
+      includeHidden: !effectivePerson ? includeHidden : false,
+      includeDeleted: !effectivePerson ? includeDeleted : false,
+      binding,
+      ready: Boolean(activeTask) || (scopeKind === 'person' ? Boolean(effectivePerson) : ready),
+      active: tabActive && useOverviewScan,
+      visible,
+      revision,
+      task: activeTask ?? undefined,
+      senderKey,
+    }),
+    [
+      month,
+      includeHidden,
+      includeDeleted,
+      binding,
+      activeTask,
+      scopeKind,
+      effectivePerson,
+      ready,
+      tabActive,
+      useOverviewScan,
+      visible,
+      revision,
+      senderKey,
+    ],
+  );
+  const [job, setJob] = useState<{ id: string; request: typeof scanRequest }>();
+  const id = job?.request === scanRequest ? job.id : undefined;
+  const currentRequest = useRef(scanRequest);
+  currentRequest.current = scanRequest;
+  const latestId = useRef(id);
+  latestId.current = id;
+  const completed = useRef(false);
+  completed.current = Boolean(
+    snapshot &&
+      !snapshot.cancelled &&
+      !snapshot.hasPending &&
+      snapshot.controls?.month.state !== 'paused' &&
+      snapshot.days.every((value) => value.complete && !value.errors.length) &&
+      snapshot.complete,
+  );
+  const activeRef = useRef(tabActive);
+  activeRef.current = tabActive;
+  const liveJobRef = useRef<{
+    id: string;
+    binding: NonNullable<typeof binding>;
+    running: boolean;
+  } | null>(null);
+  if (id && binding) {
+    liveJobRef.current = {
+      id,
+      binding,
+      running: Boolean(
+        snapshot &&
+          !scanError &&
+          !completed.current &&
+          !snapshot.cancelled &&
+          (snapshot.hasPending || snapshot.controls?.month.state === 'running'),
+      ),
+    };
+  }
+
+  const observedSourceRevision = useRef(sourceRevision);
+  useEffect(() => {
+    const previous = observedSourceRevision.current;
+    observedSourceRevision.current = sourceRevision;
+    if (previous !== undefined && sourceRevision !== undefined && previous !== sourceRevision) {
+      setDirty(true);
+      if (completed.current) setAutoRefreshPending(true);
+    }
+  }, [sourceRevision]);
+
+  useEffect(() => {
+    if (!autoRefreshPending || !tabActive || !visible) return;
+    const timer = setTimeout(() => {
+      setAutoRefreshPending(false);
+      setDirty(false);
+      setRevision((value) => value + 1);
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [autoRefreshPending, tabActive, visible]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const changed = () => setVisible(document.visibilityState === 'visible');
+    const storageChanged = (event: StorageEvent) => {
+      if (!activeTask && event.key?.startsWith('chat-template.hiddenMessages.virtual:clone:')) {
+        setRevision((value) => value + 1);
+      }
+    };
+    document.addEventListener('visibilitychange', changed);
+    window.addEventListener('storage', storageChanged);
+    return () => {
+      document.removeEventListener('visibilitychange', changed);
+      window.removeEventListener('storage', storageChanged);
+    };
+  }, [activeTask]);
+
+  const promoteJobToBackground = useCallback(
+    (targetId: string, targetBinding: NonNullable<typeof binding>) => {
+      if (backgroundIds.current.has(targetId)) return;
+      backgroundIds.current.add(targetId);
+      void client.account.calendarOverview.background
+        .mutate({ ...targetBinding, id: targetId })
+        .then(() => {
+          void utilsRef.current?.backgroundTasks?.list?.invalidate?.();
+        })
+        .catch(() => {
+          backgroundIds.current.delete(targetId);
+        });
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const {
+      month: reqMonth,
+      binding: reqBinding,
+      ready: reqReady,
+      active,
+      visible: isVis,
+      includeHidden: incH,
+      includeDeleted: incD,
+    } = scanRequest;
+    setSnapshot(undefined);
+    setRowLimit(50);
+    setJob(undefined);
+    setScanError(null);
+    setDirty(false);
+    setAutoRefreshPending(false);
+    if (!active || !isVis || !reqReady || !reqBinding) return;
+    let cancelled = false;
+    let startedId: string | undefined;
+    const start = async () => {
+      if (scanRequest.task?.month === reqMonth) {
+        return client.account.calendarOverview.start.mutate({
+          ...reqBinding,
+          mode: 'task',
+          taskId: scanRequest.task.taskId,
+        });
+      }
+      const refresh = scanRequest.revision > sentRefreshRevision.current;
+      sentRefreshRevision.current = scanRequest.revision;
+      const selectedDay = latestDay.current.startsWith(`${reqMonth}-`)
+        ? latestDay.current
+        : undefined;
+      if (latestSenderFilter.current) {
+        return client.account.calendarOverview.start.mutate({
+          ...reqBinding,
+          mode: 'person',
+          month: reqMonth,
+          day: selectedDay,
+          kinds: latestKinds.current,
+          senderFilter: latestSenderFilter.current,
+          personName: latestPerson.current?.name ?? scanRequest.task?.personName,
+          knownGroupCodes: latestPerson.current?.knownGroupCodes,
+          allowOnlineCommon: Boolean(latestPerson.current?.allowOnlineCommon),
+          refresh,
+        });
+      }
+      const cloneHiddenIds = readCloneHiddenIds(localStorage);
+      return client.account.calendarOverview.start.mutate({
+        ...reqBinding,
+        mode: 'overview',
+        month: reqMonth,
+        day: selectedDay,
+        kinds: latestKinds.current,
+        includeHidden: incH,
+        includeDeleted: incD,
+        ...(cloneHiddenIds ? { cloneHiddenIds } : {}),
+        refresh,
+      });
+    };
+    void start()
+      .then((result) => {
+        if (!result) return;
+        startedId = result.id;
+        if (result.background) backgroundIds.current.add(result.id);
+        if (cancelled || currentRequest.current !== scanRequest) {
+          if (!result.background) {
+            void client.account.calendarOverview.stop
+              .mutate({ ...reqBinding, id: startedId })
+              .catch(() => {});
+          }
+        } else {
+          if (result.day) setDay(result.day);
+          setJob({ id: startedId, request: scanRequest });
+        }
+      })
+      .catch((failure: unknown) => {
+        if (!cancelled && currentRequest.current === scanRequest) setScanError(failure);
+      });
+    return () => {
+      cancelled = true;
+      if (startedId && !backgroundIds.current.has(startedId)) {
+        const leavingPage = !live.current || !activeRef.current;
+        const tracked = liveJobRef.current;
+        if (leavingPage && tracked?.id === startedId && tracked.running) {
+          promoteJobToBackground(startedId, tracked.binding);
+          return;
+        }
+        void client.account.calendarOverview.stop
+          .mutate({ ...reqBinding, id: startedId })
+          .catch(() => {});
+      }
+    };
+  }, [scanRequest, promoteJobToBackground]);
+
+  useObservedTaskResult(binding, snapshot?.archiveRef, visible && tabActive);
+
+  useEffect(() => {
+    if (!id || !binding || !visible || !tabActive || !useOverviewScan) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const result = await client.account.calendarOverview.poll.query({
+          ...binding,
+          id,
+          day: day.startsWith(month) ? day : undefined,
+          limit: rowLimit,
+          includeLogs: false,
+          kinds,
+        });
+        if (cancelled || currentRequest.current !== scanRequest || latestKinds.current !== kinds)
+          return;
+        setScanError(null);
+        setSnapshot((previous) => replaceEqualDeep(previous, result));
+        if (
+          !result.cancelled &&
+          result.controls?.month.state !== 'empty' &&
+          (result.hasPending ||
+            !result.days.every((value) => value.complete || value.errors.length) ||
+            (day.startsWith(month) &&
+              !result.complete &&
+              !result.days.find((value) => value.day === day)?.errors.length))
+        ) {
+          timer = setTimeout(() => void poll(), 500);
+        }
+      } catch (failure) {
+        if (!cancelled && currentRequest.current === scanRequest && latestKinds.current === kinds) {
+          setScanError(failure);
+        }
+      }
+    };
+    void poll();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    id,
+    binding,
+    day,
+    rowLimit,
+    month,
+    visible,
+    tabActive,
+    useOverviewScan,
+    scanRequest,
+    controlRevision,
+    kinds,
+  ]);
+
+  // =================== 多源记忆引擎查询（单日 + 历年同日 + 月历标记 + 懒在线补充） ===================
+  const parsedDayYear = Number(day.slice(0, 4)) || currentYear;
+  const parsedDayMonth = Number(day.slice(5, 7)) || todayParts.month;
+  const parsedDayNum = Number(day.slice(8, 10)) || todayParts.day;
+  const [calendarYear = currentYear, calendarMonthNum = todayParts.month] = month
+    .split('-')
+    .map(Number);
+
+  const activeMonthNum = viewSpan === 'cross-year' ? crossDate.month : parsedDayMonth;
+  const activeDayNum = viewSpan === 'cross-year' ? crossDate.day : parsedDayNum;
+  const activeDateKey =
+    viewSpan === 'single-day'
+      ? day
+      : blindBoxData?.blindBoxYear
+        ? formatBeijingDateKey(blindBoxData.blindBoxYear, blindBoxData.month, blindBoxData.day)
+        : clampDateForYear(parsedDayYear, crossDate.month, crossDate.day, today);
+
+  const memoryQueryEnabled = tabActive && !showPersonPicker && !showGroupPicker;
+
+  const monthMarksQuery = useOnThisDayMonthMarksQuery(
+    {
+      year: calendarYear,
+      month: calendarMonthNum,
+      scope: objectScope,
+      chatScope: preferences.chatScope,
+      excludeHidden: !includeHidden,
+      excludeDeleted: !includeDeleted,
+      ...(binding ?? {}),
+    },
+    {
+      enabled: memoryQueryEnabled && !leftCollapsed && Boolean(binding),
+      staleTime: 2 * 60_000,
+      refetchOnWindowFocus: false,
+    },
+  );
+
+  const availableYearsQuery = useOnThisDayAvailableYearsQuery(binding ?? undefined, {
+    enabled: memoryQueryEnabled,
+    staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+  });
+
+  const memoryDayQuery = useOnThisDayDayQuery(
+    {
+      month: activeMonthNum,
+      day: activeDayNum,
+      ...(viewSpan === 'single-day' ? { year: parsedDayYear } : {}),
+      includeCurrentYear: viewSpan === 'single-day' ? true : preferences.includeCurrentYear,
+      chatScope: preferences.chatScope,
+      scope: objectScope,
+      includeMail: preferences.includeMail,
+      excludeHidden: !includeHidden,
+      excludeDeleted: !includeDeleted,
+      ...(binding ?? {}),
+    },
+    {
+      enabled: memoryQueryEnabled && !(viewSpan === 'cross-year' && blindBoxData),
+      staleTime: 2 * 60_000,
+      refetchOnWindowFocus: false,
+    },
+  );
+
+  const randomMutation = useOnThisDayRandomMutation();
+
+  const memoryData: OnThisDayResponseExt | undefined =
+    viewSpan === 'cross-year' && blindBoxData ? blindBoxData : memoryDayQuery.data;
+
+  const isViewingTodayMmDd =
+    activeMonthNum === (memoryData?.todayMonth ?? todayParts.month) &&
+    activeDayNum === (memoryData?.todayDay ?? todayParts.day);
+  const isViewingTodaySingle = day === today;
+
+  const matchedYears = useMemo(
+    () => (memoryData?.years ?? []).map((slice) => slice.year),
+    [memoryData?.years],
+  );
+
+  const onlineQuery = useOnThisDayOnlineEnrichmentQuery(
+    {
+      month: activeMonthNum,
+      day: activeDayNum,
+      ...(viewSpan === 'single-day' ? { year: parsedDayYear } : { years: matchedYears }),
+      scope: objectScope,
+      includeQzone: preferences.showQzone && isViewingTodayMmDd,
+      includeSignatures: true,
+      includeAvatars: true,
+      includeSports: true,
+      includeMail: preferences.includeMail,
+      ...(binding ?? {}),
+    },
+    {
+      enabled:
+        memoryQueryEnabled &&
+        Boolean(memoryData && (memoryData.years.length > 0 || viewSpan === 'single-day')) &&
+        (preferences.showQzone || preferences.includeMail),
+      staleTime: 10 * 60_000,
+      refetchOnWindowFocus: false,
+      retry: false,
+    },
+  );
+  const enrichment = onlineQuery.data ?? null;
+
+  // 合并年份条（Year-Strip Bridge）：历年同日 + 所有可用年份（降序）
+  const yearStripYears = useMemo(() => {
+    const set = new Set<number>();
+    set.add(parsedDayYear);
+    for (const y of availableYearsQuery.data ?? []) set.add(y);
+    for (const y of memoryData?.availableYears ?? []) set.add(y);
+    for (const slice of memoryData?.years ?? []) set.add(slice.year);
+    if (blindBoxData?.blindBoxYear) set.add(blindBoxData.blindBoxYear);
+    return [...set].filter((y) => y >= CALENDAR_MIN_YEAR && y <= currentYear).sort((a, b) => b - a);
+  }, [
+    availableYearsQuery.data,
+    memoryData,
+    blindBoxData?.blindBoxYear,
+    parsedDayYear,
+    currentYear,
+  ]);
+
+  // 将 getMonthMarks 转为 MessageCalendar 的 dayMarks（以及群聊模式下的 days 密度）
+  const { monthDayMarks, groupScopeDays } = useMemo(() => {
+    const marks: Record<string, MessageCalendarDayMark> = {};
+    const groupDays: MessageDay[] = [];
+    const list = monthMarksQuery.data?.dayList ?? Object.values(monthMarksQuery.data?.days ?? {});
+    for (const item of list) {
+      if (!item?.dateKey) continue;
+      if (scopeKind === 'group') {
+        groupDays.push({ day: item.dateKey, count: item.messageCount ?? 0 });
+      }
+      const hasMilestone = Boolean(item.hasBirthday || item.hasAnniversary);
+      const hasPhoto = Boolean(
+        item.sources?.includes('chat_photo') || item.sources?.includes('qzone_memory'),
+      );
+      const hasMemory = Boolean(
+        item.hasOnThisDayMemories ||
+          item.hasCollection ||
+          item.hasEssence ||
+          (item.specialCount ?? 0) > 0,
+      );
+      if (hasMilestone || hasPhoto || hasMemory) {
+        const parts: string[] = [];
+        if (item.hasBirthday) parts.push('好友生日');
+        if (item.hasAnniversary) parts.push('纪念周年');
+        if (item.hasCollection) parts.push('收藏');
+        if (item.hasEssence) parts.push('群精华');
+        if (!parts.length && hasMemory) parts.push('含历年记忆');
+        marks[item.dateKey] = {
+          hasMilestone,
+          hasPhoto,
+          hasMemory,
+          label: parts.join('、'),
+        };
+      }
+    }
+    return { monthDayMarks: marks, groupScopeDays: groupDays };
+  }, [monthMarksQuery.data, scopeKind]);
+
+  // 单日模式切片（确保当日会话槽位始终可见，不因记忆为空而消失）
+  const singleDaySlice = useMemo<OnThisDayYearSliceExt>(() => {
+    const matched = memoryData?.years.find((s) => s.dateKey === day || s.year === parsedDayYear);
+    return matched ?? buildEmptySingleDaySlice(day, currentYear);
+  }, [memoryData?.years, day, parsedDayYear, currentYear]);
+
+  // 计算当前存在的模块列表用于动态模块筛选筹码
+  const availableModules = useMemo(() => {
+    const merged = new Set<OnThisDayModuleKey>();
+    if (viewSpan === 'single-day') {
+      const set = availableModulesForSlice(singleDaySlice, {
+        enrichment,
+        responseBirthdays: memoryData?.birthdays,
+        includeResponseBirthdays: true,
+        hasExternalConversations: true,
+        preferences,
+      });
+      for (const m of set) merged.add(m);
+    } else {
+      const years = memoryData?.years ?? [];
+      years.forEach((slice, index) => {
+        const set = availableModulesForSlice(slice, {
+          enrichment,
+          responseBirthdays: memoryData?.birthdays,
+          includeResponseBirthdays: index === 0,
+          preferences,
+        });
+        for (const m of set) merged.add(m);
+      });
+    }
+    return MODULE_ORDER.filter((m) => merged.has(m));
+  }, [viewSpan, singleDaySlice, memoryData?.years, memoryData?.birthdays, enrichment, preferences]);
+
+  useEffect(() => {
+    if (activeModule !== 'all' && !availableModules.includes(activeModule)) {
+      setActiveModule('all');
+    }
+  }, [activeModule, availableModules]);
+
+  // 胶囊锚点滚动 + 轻高亮脉冲
+  useEffect(() => {
+    if (viewSpan !== 'cross-year' || !highlightAnchorId || !memoryData?.years.length) return;
+    const container = stageScrollRef.current;
+    if (!container) return;
+    const escaped = highlightAnchorId.replace(/["\\]/g, '\\$&');
+    const targetEl =
+      container.querySelector<HTMLElement>(`[data-anchor-id="${escaped}"]`) ??
+      (activeAnchor?.year
+        ? container.querySelector<HTMLElement>(`[data-year-slice="${activeAnchor.year}"]`)
+        : null);
+    if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+      targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    const timer = window.setTimeout(() => setHighlightAnchorId(null), 2400);
+    return () => window.clearTimeout(timer);
+  }, [viewSpan, highlightAnchorId, memoryData?.years.length, activeAnchor?.year]);
+
+  // =================== 交互事件处理 ===================
+  const retryStart = useCallback(() => {
+    setScanError(null);
+    setRevision((value) => value + 1);
+  }, []);
+
+  async function control(
+    scope: 'month' | 'day',
+    action: CalendarControlAction,
+    selectedDay?: string,
+  ) {
+    if (!id || !binding || busy) return;
+    setBusy(true);
+    setScanError(null);
+    try {
+      const result = await client.account.calendarOverview.control.mutate({
+        ...binding,
+        id,
+        scope,
+        action,
+        day: selectedDay,
+      });
+      if (live.current && latestId.current === id) {
+        setSnapshot((previous) => replaceEqualDeep(previous, result));
+        setControlRevision((value) => value + 1);
+      }
+    } catch (failure) {
+      if (live.current) setScanError(failure);
+    } finally {
+      if (live.current) setBusy(false);
+    }
+  }
+
+  const pickSingleDay = useCallback(
+    (nextDay: string) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDay)) return;
+      setScanError(null);
+      setAutoRefreshPending(false);
+      setBlindBoxData(null);
+      setBlindBoxError(null);
+      setPreviewSelection(null);
+      setPreviewGroupMode('sender');
+      setViewSpan('single-day');
+      if (nextDay !== day) {
+        setSnapshot((current) =>
+          current && nextDay.startsWith(`${month}-`)
+            ? { ...current, rows: [], totalRows: 0, complete: false }
+            : current,
+        );
+      }
+      setDay(nextDay);
+      setMonth(nextDay.slice(0, 7));
+      setCrossDate({
+        month: Number(nextDay.slice(5, 7)) || todayParts.month,
+        day: Number(nextDay.slice(8, 10)) || todayParts.day,
+      });
+      setRowLimit(50);
+    },
+    [day, month, todayParts.month, todayParts.day],
+  );
+
+  const changeMonth = useCallback((value: string) => {
+    setPreviewSelection(null);
+    setPreviewGroupMode('sender');
+    setSnapshot(undefined);
+    setMonth(value);
+    setDay(`${value}-01`);
+    setRowLimit(50);
+  }, []);
+
+  const handleScopeKindChange = useCallback(
+    (next: CalendarObjectScopeKind) => {
       if (activeTask) {
         setActiveTask(null);
         onTaskDismiss?.();
       }
-      setOnThisDayJump(null);
-      setCalendarDayJump(null);
-      setMode(next);
-      if (next === 'overview') {
+      setBlindBoxData(null);
+      setBlindBoxError(null);
+      setPreviewSelection(null);
+      setSearchQuery('');
+      setScopeKind(next);
+      if (next === 'all') {
         setPickerOpen(false);
+        setSelectedGroup(null);
         onPersonChange?.(null);
-      } else if (next === 'on-this-day') {
-        setPickerOpen(false);
-      } else {
+      } else if (next === 'person') {
+        setSelectedGroup(null);
         setPickerOpen(!selectedPerson);
+      } else {
+        setSelectedPerson(null);
+        onPersonChange?.(null);
+        setPickerOpen(!selectedGroup);
       }
     },
-    [activeTask, onPersonChange, onTaskDismiss, selectedPerson],
+    [activeTask, onPersonChange, onTaskDismiss, selectedPerson, selectedGroup],
   );
 
   const handleSelectContact = useCallback(
     (option: CalendarContactOption) => {
       const next = toPersonOpening(option);
       setActiveTask(null);
-      setMode('person');
+      setScopeKind('person');
       setSelectedPerson(next);
+      setSelectedGroup(null);
       setPickerOpen(false);
       setSearchQuery('');
+      setPreviewSelection(null);
       onPersonChange?.(next);
+    },
+    [onPersonChange],
+  );
+
+  const handleSelectGroup = useCallback(
+    (option: CalendarGroupOption) => {
+      const next = toGroupOpening(option);
+      setActiveTask(null);
+      setScopeKind('group');
+      setSelectedGroup(next);
+      setSelectedPerson(null);
+      setPickerOpen(false);
+      setSearchQuery('');
+      setPreviewSelection(null);
+      onPersonChange?.(null);
     },
     [onPersonChange],
   );
 
   const handleExitTask = useCallback(() => {
     setActiveTask(null);
-    setOnThisDayJump(null);
-    setCalendarDayJump(null);
-    setMode('overview');
+    setScopeKind('all');
     setPickerOpen(false);
+    setViewSpan('single-day');
     onTaskDismiss?.();
   }, [onTaskDismiss]);
 
-  const handleOpenOnThisDay = useCallback(
-    (month: number, day: number) => {
-      if (activeTask) {
-        setActiveTask(null);
-        onTaskDismiss?.();
-      }
-      setPickerOpen(false);
-      setOnThisDayJump((previous) => ({
-        month,
-        day,
-        revision: (previous?.revision ?? 0) + 1,
-      }));
-      setMode('on-this-day');
+  const handleSwitchCrossYear = useCallback(() => {
+    setBlindBoxData(null);
+    setBlindBoxError(null);
+    setViewSpan('cross-year');
+    setCrossDate({ month: parsedDayMonth, day: parsedDayNum });
+    stageScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [parsedDayMonth, parsedDayNum]);
+
+  const handleSwitchYearPill = useCallback(
+    (targetYear: number) => {
+      const targetDay = clampDateForYear(targetYear, activeMonthNum, activeDayNum, today);
+      pickSingleDay(targetDay);
     },
-    [activeTask, onTaskDismiss],
+    [activeMonthNum, activeDayNum, today, pickSingleDay],
   );
 
-  const handleOpenDateInCalendar = useCallback(
-    (dateKey: string) => {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return;
-      if (activeTask) {
-        setActiveTask(null);
-        onTaskDismiss?.();
+  const handleSelectCrossMonthDay = useCallback(
+    (m: number, d: number) => {
+      setBlindBoxData(null);
+      setBlindBoxError(null);
+      setActiveModule('all');
+      if (viewSpan === 'cross-year') {
+        setCrossDate({ month: m, day: d });
+        const synced = clampDateForYear(parsedDayYear, m, d, today);
+        setDay(synced);
+        setMonth(synced.slice(0, 7));
+      } else {
+        pickSingleDay(clampDateForYear(parsedDayYear, m, d, today));
       }
-      setPickerOpen(false);
-      setSelectedPerson(null);
-      onPersonChange?.(null);
-      setCalendarDayJump((previous) => ({
-        day: dateKey,
-        revision: (previous?.revision ?? 0) + 1,
-      }));
-      setMode('overview');
     },
-    [activeTask, onPersonChange, onTaskDismiss],
+    [viewSpan, parsedDayYear, today, pickSingleDay],
   );
+
+  const handlePrevDay = useCallback(() => {
+    if (viewSpan === 'cross-year') {
+      const prev = shiftMonthDay(activeMonthNum, activeDayNum, -1);
+      handleSelectCrossMonthDay(prev.month, prev.day);
+    } else {
+      pickSingleDay(shiftDateKey(day, -1, minDay, today));
+    }
+  }, [
+    viewSpan,
+    activeMonthNum,
+    activeDayNum,
+    handleSelectCrossMonthDay,
+    pickSingleDay,
+    day,
+    minDay,
+    today,
+  ]);
+
+  const handleNextDay = useCallback(() => {
+    if (viewSpan === 'cross-year') {
+      const next = shiftMonthDay(activeMonthNum, activeDayNum, 1);
+      handleSelectCrossMonthDay(next.month, next.day);
+    } else {
+      pickSingleDay(shiftDateKey(day, 1, minDay, today));
+    }
+  }, [
+    viewSpan,
+    activeMonthNum,
+    activeDayNum,
+    handleSelectCrossMonthDay,
+    pickSingleDay,
+    day,
+    minDay,
+    today,
+  ]);
+
+  const handleBackToday = useCallback(() => {
+    setBlindBoxData(null);
+    setBlindBoxError(null);
+    if (viewSpan === 'cross-year') {
+      setCrossDate({ month: todayParts.month, day: todayParts.day });
+      setDay(today);
+      setMonth(currentMonth);
+    } else {
+      pickSingleDay(today);
+    }
+  }, [viewSpan, todayParts.month, todayParts.day, today, currentMonth, pickSingleDay]);
+
+  const handleRandomDay = useCallback(async () => {
+    if (randomMutation.isLoading) return;
+    setBlindBoxError(null);
+    setTravelState('flipping');
+    if (revealTimerRef.current !== null) {
+      window.clearTimeout(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+
+    const startedAt = performance.now();
+    try {
+      const result = await randomMutation.mutateAsync({
+        excludeDateKeys: drawnKeys.slice(-60),
+        excludeCurrentDay: true,
+        includeCurrentYear: preferences.includeCurrentYear,
+        chatScope: preferences.chatScope,
+        scope: objectScope,
+        excludeHidden: !includeHidden,
+        excludeDeleted: !includeDeleted,
+        ...(binding ?? {}),
+      });
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      const elapsed = performance.now() - startedAt;
+      if (!reduced && elapsed < 220) {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 220 - elapsed));
+      }
+      setBlindBoxData(result);
+      setViewSpan('cross-year');
+      setCrossDate({ month: result.month, day: result.day });
+      if (result.blindBoxYear) {
+        const key = formatBeijingDateKey(result.blindBoxYear, result.month, result.day);
+        setDay(key);
+        setMonth(key.slice(0, 7));
+        setDrawnKeys((prev) => (prev.includes(key) ? prev : [...prev.slice(-79), key]));
+      }
+      setTravelState('revealing');
+      stageScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      revealTimerRef.current = window.setTimeout(() => {
+        setTravelState('idle');
+        revealTimerRef.current = null;
+      }, 480);
+    } catch (error) {
+      setTravelState('idle');
+      setBlindBoxError(error instanceof Error ? error.message : '随机切换日期失败，请稍后再试');
+    }
+  }, [
+    randomMutation,
+    drawnKeys,
+    preferences.includeCurrentYear,
+    preferences.chatScope,
+    objectScope,
+    includeHidden,
+    includeDeleted,
+    binding,
+  ]);
+
+  function changeSourceFilter(value: SourceFilter) {
+    if (value === sourceFilter) return;
+    latestKinds.current = sourceFilterKinds[value];
+    setPreviewSelection(null);
+    setPreviewGroupMode('sender');
+    setSourceFilter(value);
+    setSnapshot(undefined);
+    setRowLimit(50);
+    setScanError(null);
+  }
+
+  const loadedRows = snapshot?.rows.length ?? 0;
+  const totalRows = snapshot?.totalRows ?? 0;
+  const loadMore = useCallback(() => {
+    setRowLimit((limit) => (loadedRows >= limit ? Math.min(limit + 50, totalRows) : limit));
+  }, [loadedRows, totalRows]);
+
+  const locateViaJob = useCallback(
+    async (target: CalendarTarget, anchor: CalendarAnchor) => {
+      if (!id || !binding || busy) return;
+      setBusy(true);
+      try {
+        const result = await client.account.calendarOverview.locate.mutate({
+          ...binding,
+          id,
+          target: {
+            kind: target.kind,
+            conv: target.conv,
+            name: target.name,
+            ...(target.hiddenIds ? { hiddenIds: target.hiddenIds } : {}),
+          },
+          anchor,
+        });
+        if (!live.current || latestId.current !== id) return;
+        onLocate(
+          knownByKey.get(calendarTargetKey(result.target)) ?? result.target,
+          result.anchor,
+          result.record,
+        );
+      } catch (failure) {
+        if (live.current) setScanError(failure);
+      } finally {
+        if (live.current) setBusy(false);
+      }
+    },
+    [id, binding, busy, onLocate, knownByKey],
+  );
+
+  // 统一打开右侧共享 CalendarDayPreview 抽屉（单日会话 / 历年会话 / 对话片段 / 照片 / 群精华通用！）
+  const openSharedPreview = useCallback(
+    (req: SharedDayPreviewRequest) => {
+      if (preview && binding) {
+        const targetKey = `${req.kind}:${req.conv}`;
+        const existing = knownByKey.get(targetKey);
+        const target: CalendarTarget = existing ?? {
+          kind: req.kind,
+          conv: req.conv,
+          name: req.name || req.conv,
+          avatar: req.avatar ?? null,
+          ancestors: [],
+        };
+        setPreviewSelection((prev) => ({
+          target,
+          day: req.day,
+          anchor: {
+            id: req.msgId ?? '',
+            seq: req.msgSeq ?? '',
+            time: req.sendTime ?? 0,
+          },
+          highlightMsgId: req.msgId,
+          highlightRevision: (prev?.highlightRevision ?? 0) + 1,
+          fromStats: false,
+        }));
+        return;
+      }
+      if (onOpenGapPreview && (req.kind === 'c2c' || req.kind === 'group')) {
+        onOpenGapPreview({
+          kind: req.kind,
+          conv: req.conv,
+          title: req.name,
+          msgId: req.msgId,
+          msgSeq: req.msgSeq,
+          senderUid: req.senderUid,
+          senderUin: req.senderUin,
+        });
+        return;
+      }
+      if (
+        onLocateMessage &&
+        (req.kind === 'c2c' || req.kind === 'group') &&
+        (req.msgId || req.msgSeq)
+      ) {
+        onLocateMessage({
+          kind: req.kind,
+          conv: req.conv,
+          msgId: req.msgId,
+          msgSeq: req.msgSeq,
+          sendTime: req.sendTime,
+        });
+        return;
+      }
+      if (req.kind === 'c2c' || req.kind === 'group') {
+        onOpenConversation?.({ kind: req.kind, conv: req.conv });
+      }
+    },
+    [preview, binding, knownByKey, onOpenGapPreview, onLocateMessage, onOpenConversation],
+  );
+
+  const selectConversationFromStats = useCallback(
+    (target: CalendarTarget, anchor: CalendarAnchor) => {
+      if (preview && binding) {
+        setScanError(null);
+        setPreviewSelection((prev) => {
+          if (!prev || calendarTargetKey(prev.target) !== calendarTargetKey(target)) {
+            setPreviewGroupMode('sender');
+          }
+          return {
+            target,
+            day,
+            anchor,
+            highlightMsgId: undefined,
+            highlightRevision: (prev?.highlightRevision ?? 0) + 1,
+            fromStats: true,
+          };
+        });
+        return;
+      }
+      void locateViaJob(target, anchor);
+    },
+    [preview, binding, day, locateViaJob],
+  );
+
+  const locateFromPreview = useCallback(
+    (target: CalendarTarget, anchor: CalendarAnchor, record?: Located['record']) => {
+      onLocate(knownByKey.get(calendarTargetKey(target)) ?? target, anchor, record);
+    },
+    [onLocate, knownByKey],
+  );
+
+  // 右侧预览抽屉解析
+  const activePreviewKey = previewSelection
+    ? calendarTargetKey(previewSelection.target)
+    : undefined;
+  const activePreviewTarget = previewSelection
+    ? (knownByKey.get(activePreviewKey!) ?? previewSelection.target)
+    : undefined;
+  const previewSenderFilter =
+    activePreviewTarget?.kind === 'group' && previewGroupMode === 'sender'
+      ? senderFilter
+      : undefined;
+  const previewSenderKey = calendarSenderFilterKey(previewSenderFilter);
+  const activePreviewMemoryKey =
+    activePreviewTarget && activePreviewKey && previewSelection
+      ? `${previewSelection.day}:${activePreviewKey}:${activePreviewTarget.kind === 'group' ? (previewSenderKey ?? '') : ''}`
+      : undefined;
+  const savedPreviewScroll = activePreviewMemoryKey
+    ? previewScrollMemory.current.get(activePreviewMemoryKey)
+    : undefined;
+  const rememberPreviewScroll = useCallback(
+    (position: { scrollTop: number; atBottom: boolean }) => {
+      if (!activePreviewMemoryKey) return;
+      previewScrollMemory.current.set(activePreviewMemoryKey, position);
+    },
+    [activePreviewMemoryKey],
+  );
+  const activePreviewAnchor = useMemo(() => {
+    if (!previewSelection || !activePreviewKey) return undefined;
+    if (previewSelection.fromStats) {
+      const matched = snapshot?.rows.find(
+        (row) => calendarTargetKey(row.target) === activePreviewKey,
+      );
+      if (matched?.anchor) return matched.anchor;
+    }
+    return previewSelection.anchor;
+  }, [previewSelection, activePreviewKey, snapshot?.rows]);
+
+  const previewOpen = Boolean(activePreviewTarget && previewSelection && preview && binding);
+
+  const activeError = scanError ?? directoryError ?? null;
+  const dayStatus = useMemo(
+    () =>
+      Object.fromEntries(
+        (snapshot?.days ?? []).map((value) => [
+          value.day,
+          {
+            complete: value.complete && !activeError,
+            reason: value.emptyReason,
+            paused: value.paused,
+          },
+        ]),
+      ),
+    [snapshot?.days, activeError],
+  );
+
+  const yearOptions = useMemo(() => {
+    const startYear = Math.min(CALENDAR_MIN_YEAR, currentYear);
+    return Array.from({ length: currentYear - startYear + 1 }, (_, index) =>
+      String(startYear + index),
+    );
+  }, [currentYear]);
+
+  const dayNotice =
+    day > today
+      ? '未来日期不统计'
+      : !(Boolean(activeTask) || (scopeKind === 'person' ? Boolean(effectivePerson) : ready))
+        ? '正在读取会话目录…'
+        : undefined;
+
+  const progressStatusText = activeError
+    ? snapshot
+      ? '统计异常中断'
+      : '统计未启动'
+    : month > currentMonth
+      ? '未来日期不统计'
+      : !snapshot
+        ? '正在准备当月统计…'
+        : snapshot.days.some((item) => item.errors.length > 0)
+          ? '部分日期统计未完成'
+          : (calendarReadLabel(snapshot) ?? (dirty ? '数据有变更' : undefined));
 
   const selectedContactKey = calendarPersonIdentityKey(selectedPerson);
-  const pickerLoading =
-    (peerDirectory.isLoading || profileDirectory.isLoading) && allContacts.length === 0;
-  const pickerError =
-    peerDirectory.isError && allContacts.length === 0 ? peerDirectory.error : null;
-
-  const calendarKey = activeTask
-    ? `task:${activeTask.taskId}`
-    : mode === 'person' && selectedPerson
-      ? `person:${calendarPersonIdentityKey(selectedPerson)}`
-      : 'overview';
+  const pickerLoading = showPersonPicker
+    ? (peerDirectory.isLoading || profileDirectory.isLoading) && allContacts.length === 0
+    : groupDirectory.isLoading && allGroups.length === 0;
+  const pickerError = showPersonPicker
+    ? peerDirectory.isError && allContacts.length === 0
+      ? peerDirectory.error
+      : null
+    : groupDirectory.isError && allGroups.length === 0
+      ? groupDirectory.error
+      : null;
 
   const personGroupCount = personTargetsQuery.isSuccess
     ? personTargetsQuery.data.groups.length
     : null;
 
+  const crossYearLoading =
+    viewSpan === 'cross-year' &&
+    ((!blindBoxData && memoryDayQuery.isLoading) || travelState === 'flipping');
+  const crossYearError =
+    blindBoxError ||
+    (viewSpan === 'cross-year' && !blindBoxData && memoryDayQuery.error instanceof Error
+      ? memoryDayQuery.error.message
+      : null);
+
+  const emptyCrossTitle =
+    memoryData && !memoryData.hasAnyHistory
+      ? '暂无本地聊天记录'
+      : preferences.includeCurrentYear
+        ? `${formatBeijingMonthDay(activeMonthNum, activeDayNum)} 没有聊天记录`
+        : `往年 ${formatBeijingMonthDay(activeMonthNum, activeDayNum)} 没有聊天记录`;
+
+  const crossYearCount =
+    viewSpan === 'cross-year'
+      ? (memoryData?.totalYears ?? memoryData?.years.length ?? 0)
+      : yearStripYears.length;
+
+  const singleDayConversationsSlot =
+    scopeKind === 'group' && selectedGroup ? (
+      <div className="weq-timecal-group-day-card">
+        <span className="weq-calendar-person-avatar" aria-hidden>
+          <QqAvatar
+            url={selectedGroup.avatarUrl || avatarFromGroupCode(selectedGroup.groupCode, 100)}
+            size={34}
+          />
+        </span>
+        <div className="weq-calendar-person-meta">
+          <strong>{selectedGroup.name}</strong>
+          <small>
+            {day} · {singleDaySlice.totalMessages} 条消息
+          </small>
+        </div>
+        <button
+          type="button"
+          className="weq-calendar-inline-btn"
+          onClick={() =>
+            openSharedPreview({
+              kind: 'group',
+              conv: selectedGroup.groupCode,
+              name: selectedGroup.name,
+              avatar: selectedGroup.avatarUrl,
+              day,
+            })
+          }
+        >
+          <Eye size={14} aria-hidden />
+          <span>预览当日群聊</span>
+        </button>
+      </div>
+    ) : (
+      <CalendarStatistics
+        snapshot={snapshot}
+        day={day}
+        id={id}
+        busy={busy}
+        notice={dayNotice}
+        error={dayNotice ? undefined : activeError}
+        onRetry={activeError ? retryStart : undefined}
+        targets={knownByKey}
+        activeKey={previewOpen && previewSelection?.day === day ? activePreviewKey : undefined}
+        onLocate={selectConversationFromStats}
+        onLoadMore={loadMore}
+      >
+        {canFilterSources ? (
+          <SegmentedControl
+            label="会话来源"
+            options={effectivePerson ? personSourceOptions : overviewSourceOptions}
+            value={effectiveFilter}
+            onChange={changeSourceFilter}
+            disabled={busy}
+          />
+        ) : null}
+      </CalendarStatistics>
+    );
+
   return (
     <section
       className="weq-calendar-workspace"
       aria-labelledby={titleId}
-      data-calendar-mode={activeTask ? 'task' : mode}
+      data-calendar-mode={
+        activeTask ? 'task' : viewSpan === 'cross-year' ? 'on-this-day' : scopeKind
+      }
+      data-calendar-span={viewSpan}
     >
       <PageShell
         titleId={titleId}
-        title="会话日历"
+        title="时光日历"
         icon={<CalendarDays size={16} aria-hidden />}
         leading={
           onReturn ? (
@@ -468,12 +1907,41 @@ export function CalendarWorkspacePage({
           ) : undefined
         }
         actions={
-          <SegmentedControl
-            label="日历模式"
-            options={CALENDAR_WORKSPACE_MODES}
-            value={activeTask ? null : mode}
-            onChange={handleModeChange}
-          />
+          <div className="weq-timecal-top-actions">
+            <SegmentedControl
+              label="对象范围"
+              options={CALENDAR_OBJECT_SCOPES}
+              value={activeTask ? null : scopeKind}
+              onChange={handleScopeKindChange}
+            />
+            {!activeTask ? (
+              <>
+                <button
+                  type="button"
+                  className={`weq-calendar-inline-btn weq-timecal-random-btn${randomMutation.isLoading ? ' is-busy' : ''}`}
+                  disabled={randomMutation.isLoading}
+                  onClick={() => void handleRandomDay()}
+                >
+                  <Dices size={14} className="weq-otd-dice-icon" aria-hidden />
+                  <span>{randomMutation.isLoading ? '抽取中…' : '随机一日'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="weq-calendar-inline-btn is-accent"
+                  disabled={activeDateKey > today}
+                  title={
+                    activeDateKey > today
+                      ? '未来日期不可进入时光机'
+                      : `进入时光机，回到 ${activeDateKey}`
+                  }
+                  onClick={() => onEnterTimeMachine?.(activeDateKey)}
+                >
+                  <History size={14} aria-hidden />
+                  <span>回到这一天</span>
+                </button>
+              </>
+            ) : null}
+          </div>
         }
       >
         {activeTask ? (
@@ -486,7 +1954,7 @@ export function CalendarWorkspacePage({
               返回全会话
             </button>
           </div>
-        ) : mode === 'person' && selectedPerson ? (
+        ) : scopeKind === 'person' && selectedPerson ? (
           <div className="weq-calendar-person-bar">
             <span className="weq-calendar-person-avatar" aria-hidden>
               {selectedPerson.avatarUrl ? (
@@ -520,43 +1988,43 @@ export function CalendarWorkspacePage({
               )}
             </button>
           </div>
+        ) : scopeKind === 'group' && selectedGroup ? (
+          <div className="weq-calendar-person-bar">
+            <span className="weq-calendar-person-avatar" aria-hidden>
+              <QqAvatar
+                url={selectedGroup.avatarUrl || avatarFromGroupCode(selectedGroup.groupCode, 100)}
+                size={32}
+              />
+            </span>
+            <div className="weq-calendar-person-meta">
+              <strong>{selectedGroup.name}</strong>
+              <small>
+                群号 {selectedGroup.groupCode}
+                {selectedGroup.memberCount ? ` · ${selectedGroup.memberCount} 人` : ''}
+              </small>
+            </div>
+            <button
+              type="button"
+              className="weq-calendar-inline-btn"
+              onClick={() => setPickerOpen((open) => !open)}
+            >
+              {pickerOpen ? (
+                <>
+                  <X size={14} aria-hidden />
+                  <span>取消更换</span>
+                </>
+              ) : (
+                <>
+                  <UsersRound size={14} aria-hidden />
+                  <span>更换群聊</span>
+                </>
+              )}
+            </button>
+          </div>
         ) : null}
 
         <div className="weq-calendar-workspace-body">
-          {!activeTask && mode === 'on-this-day' ? (
-            <div className="weq-calendar-on-this-day-stage">
-              <OnThisDayErrorBoundary
-                resetKey={bindingScopeKey}
-                onFallbackOverview={() => handleModeChange('overview')}
-              >
-                <Suspense
-                  fallback={
-                    <div
-                      className="weq-calendar-picker-placeholder"
-                      role="status"
-                      aria-live="polite"
-                    >
-                      <LoadingIndicator>正在载入那年今日…</LoadingIndicator>
-                    </div>
-                  }
-                >
-                  <LazyOnThisDayView
-                    key={bindingScopeKey}
-                    initialDate={
-                      onThisDayJump
-                        ? { month: onThisDayJump.month, day: onThisDayJump.day }
-                        : undefined
-                    }
-                    dateRevision={onThisDayJump?.revision}
-                    onOpenInCalendar={handleOpenDateInCalendar}
-                    onLocateMessage={onLocateMessage}
-                    onOpenGapPreview={onOpenGapPreview}
-                    onOpenConversation={onOpenConversation}
-                  />
-                </Suspense>
-              </OnThisDayErrorBoundary>
-            </div>
-          ) : showPicker ? (
+          {showPersonPicker ? (
             <div className="weq-calendar-picker" aria-label="选择联系人">
               <div className="weq-calendar-picker-head">
                 <label className="weq-calendar-picker-search">
@@ -650,35 +2118,523 @@ export function CalendarWorkspacePage({
                   <div className="weq-calendar-picker-placeholder">
                     <EmptyState
                       icon={<UserRound />}
-                      title={searchQuery.trim() ? '未找到匹配联系人' : '选择一位联系人查看单人日历'}
+                      title={
+                        searchQuery.trim() ? '未找到匹配联系人' : '选择一位联系人查看单人时光日历'
+                      }
                       body={
                         searchQuery.trim()
                           ? '可换个昵称、备注，或直接输入完整 QQ 号查找私聊与共同群。'
-                          : '支持按好友、群成员或 QQ 号统计其私聊及共同群聊的每日记录。'
+                          : '支持按好友、群成员或 QQ 号查看其私聊及共同群聊的每日记录与历年同日。'
                       }
                     />
                   </div>
                 )}
               </div>
             </div>
+          ) : showGroupPicker ? (
+            <div className="weq-calendar-picker" aria-label="选择群聊">
+              <div className="weq-calendar-picker-head">
+                <label className="weq-calendar-picker-search">
+                  <Search size={15} aria-hidden />
+                  <input
+                    type="search"
+                    aria-label="搜索群聊"
+                    placeholder="搜索群名称或直接输入群号"
+                    value={searchQuery}
+                    onChange={(event) => setSearchQuery(event.target.value)}
+                  />
+                </label>
+                {selectedGroup ? (
+                  <button
+                    type="button"
+                    className="weq-calendar-inline-btn"
+                    onClick={() => setPickerOpen(false)}
+                  >
+                    返回当前日历
+                  </button>
+                ) : null}
+              </div>
+              <div className="weq-calendar-picker-viewport" ref={pickerViewport}>
+                {pickerLoading ? (
+                  <div className="weq-calendar-picker-placeholder">
+                    <LoadingIndicator>正在读取群聊目录…</LoadingIndicator>
+                  </div>
+                ) : pickerError ? (
+                  <div className="weq-calendar-picker-placeholder">
+                    <InlineAlert
+                      error={pickerError}
+                      fallback="读取群聊目录失败"
+                      onRetry={() => void groupDirectory.refetch()}
+                      retrying={Boolean(groupDirectory.isFetching)}
+                    />
+                  </div>
+                ) : filteredGroups.length ? (
+                  <WindowedList
+                    items={filteredGroups}
+                    height={pickerHeight}
+                    rowHeight={58}
+                    itemKey={(item) => item.groupCode}
+                    resetKey={searchQuery}
+                    label="群聊候选列表"
+                    renderItem={(item) => {
+                      const isSelected = selectedGroup?.groupCode === item.groupCode;
+                      return (
+                        <button
+                          type="button"
+                          className={`weq-calendar-contact-row${isSelected ? ' is-selected' : ''}`}
+                          aria-pressed={isSelected}
+                          data-calendar-group={item.groupCode}
+                          onClick={() => handleSelectGroup(item)}
+                        >
+                          <span className="weq-calendar-contact-avatar" aria-hidden>
+                            <QqAvatar
+                              url={item.avatarUrl || avatarFromGroupCode(item.groupCode, 100)}
+                              size={34}
+                            />
+                          </span>
+                          <span className="weq-calendar-contact-body">
+                            <span className="weq-calendar-contact-name">
+                              <strong>{item.name}</strong>
+                              {item.badge ? <em>{item.badge}</em> : null}
+                            </span>
+                            <small>
+                              群号 {item.groupCode}
+                              {item.memberCount ? ` · ${item.memberCount} 人` : ''}
+                            </small>
+                          </span>
+                          {item.lastMessageTime ? (
+                            <span className="weq-calendar-contact-time">
+                              <TimeLabel value={item.lastMessageTime * 1000}>
+                                {relativeTime(item.lastMessageTime)}
+                              </TimeLabel>
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    }}
+                  />
+                ) : (
+                  <div className="weq-calendar-picker-placeholder">
+                    <EmptyState
+                      icon={<UsersRound />}
+                      title={searchQuery.trim() ? '未找到匹配群聊' : '选择一个群聊查看群时光日历'}
+                      body="可搜索群名或直接输入完整群号，查看该群的每日记录、群精华、公告与历年同日。"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
           ) : (
-            <ConversationOverviewCalendar
-              key={calendarKey}
-              task={activeTask ?? undefined}
-              person={!activeTask && mode === 'person' ? resolvedPerson : undefined}
-              knownTargets={referenceTargets}
-              ready={Boolean(activeTask) || (mode === 'person' ? Boolean(resolvedPerson) : ready)}
-              directoryError={activeTask || mode === 'person' ? undefined : directoryError}
-              sourceRevision={activeTask || mode === 'person' ? undefined : sourceRevision}
-              binding={binding}
-              preview={preview}
-              initialDay={!activeTask && mode === 'overview' ? calendarDayJump?.day : undefined}
-              daySelectionRevision={
-                !activeTask && mode === 'overview' ? calendarDayJump?.revision : undefined
-              }
-              onOpenOnThisDay={handleOpenOnThisDay}
-              onLocate={onLocate}
-            />
+            <div
+              className={`weq-timecal-layout${leftCollapsed ? ' is-left-collapsed' : ''}${previewOpen ? ' is-preview-open' : ''}`}
+            >
+              {/* 可折叠左侧月历栏 */}
+              {!leftCollapsed ? (
+                <aside className="weq-timecal-left" aria-label="月历与统计进度">
+                  <MessageCalendar
+                    minDay={minDay}
+                    maxDay={today}
+                    fixedWeekCount={false}
+                    month={month}
+                    onMonthChange={changeMonth}
+                    yearOptions={yearOptions}
+                    days={scopeKind === 'group' ? groupScopeDays : snapshot?.days}
+                    dayStatus={scopeKind === 'group' ? undefined : dayStatus}
+                    dayMarks={monthDayMarks}
+                    start={day}
+                    allowEmpty
+                    onPick={pickSingleDay}
+                    loading={
+                      scopeKind === 'group'
+                        ? monthMarksQuery.isLoading
+                        : !activeError && (!ready || !snapshot)
+                    }
+                    hasError={scopeKind === 'group' ? false : Boolean(activeError)}
+                    statusText=""
+                  />
+                  {scopeKind !== 'group' ? (
+                    <>
+                      <CalendarStatisticsProgress
+                        snapshot={snapshot}
+                        busy={busy}
+                        error={activeError}
+                        onRetry={activeError ? retryStart : undefined}
+                        statusText={progressStatusText}
+                        showLogs={false}
+                        onControl={(sc, action, selectedDay) =>
+                          void control(sc, action, selectedDay)
+                        }
+                      />
+                      {activeError && snapshot ? (
+                        <InlineAlert
+                          error={activeError}
+                          compact
+                          onRetry={retryStart}
+                          retrying={busy}
+                        />
+                      ) : null}
+                    </>
+                  ) : null}
+                  {!activeTask && scopeKind === 'all' ? (
+                    <div className="weq-timecal-left-toggles" role="group" aria-label="统计包含项">
+                      <label className="weq-overview-calendar-toggle">
+                        <input
+                          type="checkbox"
+                          checked={includeHidden}
+                          disabled={busy}
+                          onChange={(event) => {
+                            setPreviewSelection(null);
+                            setIncludeHidden(event.target.checked);
+                          }}
+                        />
+                        <span>包含隐藏会话</span>
+                      </label>
+                      <label className="weq-overview-calendar-toggle">
+                        <input
+                          type="checkbox"
+                          checked={includeDeleted}
+                          disabled={busy}
+                          onChange={(event) => {
+                            setPreviewSelection(null);
+                            setIncludeDeleted(event.target.checked);
+                          }}
+                        />
+                        <span>包含已删除会话</span>
+                      </label>
+                    </div>
+                  ) : null}
+                </aside>
+              ) : null}
+
+              {/* 主舞台：紧凑 Year-Strip Bridge + 动态模块切片流 */}
+              <div className="weq-timecal-main">
+                <header className="weq-timecal-stage-head">
+                  <div className="weq-timecal-head-row">
+                    <button
+                      type="button"
+                      className="weq-timecal-collapse-btn"
+                      aria-label={leftCollapsed ? '展开月历' : '收起月历'}
+                      aria-expanded={!leftCollapsed}
+                      title={leftCollapsed ? '展开左侧月历' : '收起左侧月历'}
+                      onClick={() => setLeftCollapsed((prev) => !prev)}
+                    >
+                      {leftCollapsed ? (
+                        <PanelLeftOpen size={15} aria-hidden />
+                      ) : (
+                        <PanelLeftClose size={15} aria-hidden />
+                      )}
+                    </button>
+
+                    {/* Year-Strip Bridge */}
+                    <nav className="weq-timecal-year-strip" aria-label="年份与历年切换">
+                      <button
+                        type="button"
+                        className={`weq-timecal-year-pill is-bridge${viewSpan === 'cross-year' ? ' is-active' : ''}`}
+                        aria-pressed={viewSpan === 'cross-year'}
+                        onClick={handleSwitchCrossYear}
+                      >
+                        <span>历年同日</span>
+                        {crossYearCount > 0 ? (
+                          <span className="weq-timecal-year-count">({crossYearCount}年)</span>
+                        ) : null}
+                      </button>
+                      <span className="weq-timecal-year-sep" aria-hidden />
+                      {yearStripYears.map((y) => {
+                        const isActiveYear = viewSpan === 'single-day' && parsedDayYear === y;
+                        return (
+                          <button
+                            key={y}
+                            type="button"
+                            className={`weq-timecal-year-pill${isActiveYear ? ' is-active' : ''}`}
+                            aria-pressed={isActiveYear}
+                            onClick={() => handleSwitchYearPill(y)}
+                          >
+                            {y}
+                          </button>
+                        );
+                      })}
+                    </nav>
+
+                    <div className="weq-timecal-date-cluster">
+                      <div className="weq-otd-date-nav" role="group" aria-label="切换日期">
+                        <button
+                          type="button"
+                          className="weq-otd-icon-btn"
+                          aria-label="前一天"
+                          title="前一天"
+                          disabled={viewSpan === 'single-day' && day <= minDay}
+                          onClick={handlePrevDay}
+                        >
+                          <ChevronLeft size={15} />
+                        </button>
+                        <OnThisDayDatePicker
+                          month={activeMonthNum}
+                          day={activeDayNum}
+                          todayMonth={todayParts.month}
+                          todayDay={todayParts.day}
+                          onSelect={handleSelectCrossMonthDay}
+                        />
+                        <button
+                          type="button"
+                          className="weq-otd-icon-btn"
+                          aria-label="后一天"
+                          title="后一天"
+                          disabled={viewSpan === 'single-day' && day >= today}
+                          onClick={handleNextDay}
+                        >
+                          <ChevronRight size={15} />
+                        </button>
+                      </div>
+
+                      {(
+                        viewSpan === 'single-day'
+                          ? !isViewingTodaySingle
+                          : !isViewingTodayMmDd || Boolean(blindBoxData)
+                      ) ? (
+                        <button
+                          type="button"
+                          className="weq-calendar-inline-btn"
+                          onClick={handleBackToday}
+                        >
+                          <RotateCcw size={13} aria-hidden />
+                          <span>今天</span>
+                        </button>
+                      ) : null}
+
+                      <SourceFilterPopover
+                        preferences={preferences}
+                        onChange={updatePreferences}
+                        showYearRange={viewSpan === 'cross-year'}
+                        showChatScope={scopeKind !== 'group'}
+                        includeHidden={
+                          !activeTask && scopeKind === 'all' ? includeHidden : undefined
+                        }
+                        includeDeleted={
+                          !activeTask && scopeKind === 'all' ? includeDeleted : undefined
+                        }
+                        onIncludeHiddenChange={
+                          !activeTask && scopeKind === 'all'
+                            ? (checked) => {
+                                setPreviewSelection(null);
+                                setIncludeHidden(checked);
+                              }
+                            : undefined
+                        }
+                        onIncludeDeletedChange={
+                          !activeTask && scopeKind === 'all'
+                            ? (checked) => {
+                                setPreviewSelection(null);
+                                setIncludeDeleted(checked);
+                              }
+                            : undefined
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  {availableModules.length > 1 ? (
+                    <div className="weq-otd-module-chips" role="group" aria-label="按模块筛选">
+                      <button
+                        type="button"
+                        className={`weq-otd-chip-toggle${activeModule === 'all' ? ' is-on' : ''}`}
+                        aria-pressed={activeModule === 'all'}
+                        onClick={() => setActiveModule('all')}
+                      >
+                        全部
+                      </button>
+                      {availableModules.map((mod) => (
+                        <button
+                          key={mod}
+                          type="button"
+                          className={`weq-otd-chip-toggle${activeModule === mod ? ' is-on' : ''}`}
+                          aria-pressed={activeModule === mod}
+                          onClick={() => setActiveModule(mod)}
+                        >
+                          {MODULE_LABELS[mod]}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </header>
+
+                <div ref={stageScrollRef} className={`weq-timecal-body is-${travelState}`}>
+                  {viewSpan === 'single-day' ? (
+                    <DayMemorySlice
+                      slice={singleDaySlice}
+                      mode="single-day"
+                      enrichment={enrichment}
+                      responseBirthdays={memoryData?.birthdays}
+                      includeResponseBirthdays
+                      preferences={preferences}
+                      activeModule={activeModule}
+                      conversationsSlot={singleDayConversationsSlot}
+                      onOpenDayPreview={openSharedPreview}
+                      onOpenGapPreview={onOpenGapPreview}
+                      onLocateMessage={onLocateMessage}
+                      onOpenConversation={onOpenConversation}
+                      onEnterTimeMachine={onEnterTimeMachine}
+                    />
+                  ) : crossYearError ? (
+                    <div className="weq-otd-state-card" role="alert">
+                      <EmptyState
+                        variant="compact"
+                        icon={<AlertCircle />}
+                        title="读取历年记录失败"
+                        body={crossYearError}
+                        action={
+                          <button
+                            type="button"
+                            className="weq-set-btn"
+                            onClick={() => {
+                              setBlindBoxError(null);
+                              void memoryDayQuery.refetch();
+                            }}
+                          >
+                            <RefreshCw size={14} aria-hidden />
+                            <span>重新读取</span>
+                          </button>
+                        }
+                      />
+                    </div>
+                  ) : crossYearLoading ? (
+                    <div className="weq-otd-loading" role="status" aria-live="polite">
+                      <div className="weq-otd-skeleton-spread">
+                        <div className="weq-otd-skeleton-line is-lg" />
+                        <div className="weq-otd-skeleton-pills">
+                          <span className="weq-otd-skeleton-pill" />
+                          <span className="weq-otd-skeleton-pill" />
+                          <span className="weq-otd-skeleton-pill" />
+                        </div>
+                        <div className="weq-otd-skeleton-grid">
+                          <span className="weq-otd-skeleton-card" />
+                          <span className="weq-otd-skeleton-card" />
+                        </div>
+                      </div>
+                      <LoadingIndicator>
+                        {travelState === 'flipping'
+                          ? '正在随机查找有记录的一天…'
+                          : '正在读取历年同日记忆…'}
+                      </LoadingIndicator>
+                    </div>
+                  ) : !memoryData || memoryData.years.length === 0 ? (
+                    <div className="weq-otd-empty-card">
+                      <EmptyState
+                        icon={<FEATURE_ICONS.onThisDay />}
+                        title={emptyCrossTitle}
+                        body={
+                          memoryData && !memoryData.hasAnyHistory
+                            ? '当前账号还没有可读取的历史消息，切换有记录的账号或导入备份后即可查看。'
+                            : '这一天没有记录，可以点击「随机一日」发现其他有记忆的日子。'
+                        }
+                        action={
+                          !memoryData || memoryData.hasAnyHistory ? (
+                            <div className="weq-otd-empty-actions">
+                              <button
+                                type="button"
+                                className="weq-set-btn weq-set-btn-primary"
+                                disabled={randomMutation.isLoading}
+                                onClick={() => void handleRandomDay()}
+                              >
+                                <Dices size={15} aria-hidden />
+                                <span>随机一日</span>
+                              </button>
+                              {!isViewingTodayMmDd ? (
+                                <button
+                                  type="button"
+                                  className="weq-set-btn"
+                                  onClick={handleBackToday}
+                                >
+                                  <RotateCcw size={14} aria-hidden />
+                                  <span>回到今天</span>
+                                </button>
+                              ) : null}
+                            </div>
+                          ) : undefined
+                        }
+                      />
+                    </div>
+                  ) : (
+                    <div className="weq-otd-timeline">
+                      {memoryData.years.map((slice, index) => (
+                        <DayMemorySlice
+                          key={slice.year}
+                          slice={slice}
+                          mode="cross-year"
+                          enrichment={enrichment}
+                          responseBirthdays={memoryData.birthdays}
+                          includeResponseBirthdays={index === 0}
+                          preferences={preferences}
+                          activeModule={activeModule}
+                          isBlindBoxFocus={Boolean(
+                            memoryData.isBlindBox && memoryData.blindBoxYear === slice.year,
+                          )}
+                          highlightAnchorId={highlightAnchorId}
+                          onOpenDayPreview={openSharedPreview}
+                          onOpenGapPreview={onOpenGapPreview}
+                          onLocateMessage={onLocateMessage}
+                          onOpenConversation={onOpenConversation}
+                          onOpenInCalendar={pickSingleDay}
+                          onEnterTimeMachine={onEnterTimeMachine}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* 共享右侧 CalendarDayPreview 抽屉（单日 & 历年同日共用，支持 msgId 滚动高亮） */}
+              {previewOpen && activePreviewTarget && previewSelection && preview && binding ? (
+                <div className="weq-timecal-preview">
+                  <CalendarDayPreview
+                    key={activePreviewMemoryKey}
+                    target={activePreviewTarget}
+                    day={previewSelection.day}
+                    senderFilter={previewSenderFilter}
+                    groupMode={previewGroupMode}
+                    onGroupModeChange={setPreviewGroupMode}
+                    binding={binding}
+                    context={preview}
+                    locating={busy || (previewSelection.fromStats && !id)}
+                    highlightMsgId={previewSelection.highlightMsgId}
+                    highlightRevision={previewSelection.highlightRevision}
+                    initialScrollTop={
+                      !previewSelection.highlightMsgId && savedPreviewScroll?.atBottom === false
+                        ? savedPreviewScroll.scrollTop
+                        : undefined
+                    }
+                    onScrollPositionChange={rememberPreviewScroll}
+                    onClose={() => setPreviewSelection(null)}
+                    onJumpToConversation={() => {
+                      if (previewSelection.fromStats && activePreviewAnchor) {
+                        void locateViaJob(activePreviewTarget, activePreviewAnchor);
+                      } else if (
+                        onLocateMessage &&
+                        (activePreviewTarget.kind === 'c2c' ||
+                          activePreviewTarget.kind === 'group') &&
+                        (activePreviewAnchor?.id || activePreviewAnchor?.seq)
+                      ) {
+                        onLocateMessage({
+                          kind: activePreviewTarget.kind,
+                          conv: activePreviewTarget.conv,
+                          msgId: activePreviewAnchor.id || undefined,
+                          msgSeq: activePreviewAnchor.seq || undefined,
+                          sendTime: activePreviewAnchor.time || undefined,
+                        });
+                      } else if (
+                        activePreviewTarget.kind === 'c2c' ||
+                        activePreviewTarget.kind === 'group'
+                      ) {
+                        onOpenConversation?.({
+                          kind: activePreviewTarget.kind,
+                          conv: activePreviewTarget.conv,
+                        });
+                      }
+                    }}
+                    onLocateMessage={locateFromPreview}
+                  />
+                </div>
+              ) : null}
+            </div>
           )}
         </div>
       </PageShell>

@@ -187,8 +187,12 @@ describe('feature_search', () => {
         title: '分析与洞察',
         target: { kind: 'view', view: 'analysis' },
       });
+      expect(searchAppEntries('时光日历')[0]).toMatchObject({
+        title: '时光日历',
+        target: { kind: 'view', view: 'calendar' },
+      });
       expect(searchAppEntries('会话日历')[0]).toMatchObject({
-        title: '会话日历',
+        title: '时光日历',
         target: { kind: 'view', view: 'calendar' },
       });
       expect(searchAppEntries('  oCr  ')).toContainEqual(

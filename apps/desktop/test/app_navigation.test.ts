@@ -52,7 +52,7 @@ describe('共用功能导航', () => {
     expect(navigationEntries('workspace').map((entry) => entry.id)).not.toContain('backfill');
     expect(APP_NAVIGATION.analysis.label).toBe('分析与洞察');
     expect(APP_NAVIGATION.export.label).toBe('归档与导出');
-    expect(APP_NAVIGATION.calendar.label).toBe('会话日历');
+    expect(APP_NAVIGATION.calendar.label).toBe('时光日历');
     for (const surface of ['workspace', 'mobile-more', 'search'] as const) {
       expect(navigationEntries(surface).some((entry) => entry.target.kind === 'dressup')).toBe(
         true,
