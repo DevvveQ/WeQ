@@ -414,13 +414,16 @@ describe('全站嵌套圆角同心几何与皮肤单源校验', () => {
       expect(previewR, `${name}: style-preview 同心`).toBe(Math.max(0, optR - optPad - 1));
       expect(previewR, `${name}: style-preview 不倒挂`).toBeLessThanOrEqual(optR);
 
-      // 2) 设置总览预设槽轨 -> 预设卡
+      // 2) 设置总览预设槽轨 -> 预设卡（顶边为标题区 10px，左右与底角紧贴 --weq-overview-presets-pad）
       const presetVars = { ...vars };
       for (const [k, v] of presetsTrack.decls) {
         if (k.startsWith('--')) presetVars[k] = v;
       }
       const trackR = evalPx(presetsTrack.decls.get('border-radius')!, presetVars);
-      const trackPad = evalPx(presetsTrack.decls.get('padding')!, presetVars);
+      const trackPad = evalPx(
+        presetVars['--weq-overview-presets-pad'] ?? presetsTrack.decls.get('padding')!,
+        presetVars,
+      );
       const itemR = evalPx(presetItem.decls.get('border-radius')!, presetVars);
       expect(itemR, `${name}: overview-preset 同心`).toBe(Math.max(0, trackR - trackPad - 1));
 
