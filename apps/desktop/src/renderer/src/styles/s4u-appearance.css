@@ -1496,9 +1496,20 @@ html[data-component-style='s4u'][data-theme]
       [type='hidden'],
       [type='button'],
       [type='submit'],
-      [type='reset']
+      [type='reset'],
+      .weq-mf-title-input,
+      .weq-blob-byte-input,
+      .weq-pb-input
     ),
-    textarea:where(:not(.voice-tts-input, .weq-help-bug-textarea, .weq-group-bug-textarea))
+    textarea:where(
+      :not(
+        .voice-tts-input,
+        .weq-help-bug-textarea,
+        .weq-group-bug-textarea,
+        .redpacket-cover-input,
+        .weq-mail-text-editor
+      )
+    )
   ) {
   border-style: solid;
   border-width: 2px;

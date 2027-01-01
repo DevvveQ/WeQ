@@ -1308,7 +1308,6 @@ export function GroupEventsDialog({
                 <Search size={14} aria-hidden />
                 <input
                   type="search"
-                  className="weq-set-input"
                   placeholder="搜索发言原话、群友昵称或点评"
                   aria-label="搜索经典发言"
                   value={collectionQuery}

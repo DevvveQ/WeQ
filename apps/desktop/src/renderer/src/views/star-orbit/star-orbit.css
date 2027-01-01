@@ -235,6 +235,10 @@ html[data-component-style='liuli']
   color: var(--weq-fg-muted);
 }
 
+.weq-orbit-search-box input::-webkit-search-cancel-button {
+  display: none;
+}
+
 .weq-orbit-clear-btn {
   display: inline-grid;
   place-items: center;

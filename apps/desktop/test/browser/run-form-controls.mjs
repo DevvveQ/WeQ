@@ -50,9 +50,15 @@ const containers = [
   'weq-gift-search',
   'weq-grouppick-search',
   'ark-search',
+  'weq-calendar-picker-search',
+  'lbs-search',
+  'redpacket-cover-search',
+  'weq-udp-picker-search',
+  'weq-ge-collection-search',
   'link-card-input',
   'redpacket-input-wrap',
   'redpacket-stepper',
+  'weq-sports-stepper',
   'weq-keyfield-input',
   'weq-set-keyfield',
   'weq-onebot-token-input',
@@ -70,6 +76,12 @@ const styles = [
   'cache',
   'gift-mall',
   'settings-onebot',
+  'group-events',
+  'qq-sports',
+  'udp-capture',
+  'mail',
+  'generated-export',
+  'merge-forward-editor',
 ];
 let browser;
 try {
@@ -97,6 +109,12 @@ try {
     await page.addStyleTag({ url: `${origin}/src/renderer/src/styles/${style}.css?direct` });
   await page.addStyleTag({
     url: `${origin}/src/renderer/src/components/relationGraph/relationGraph.css?direct`,
+  });
+  await page.addStyleTag({
+    url: `${origin}/src/renderer/src/views/star-orbit/star-orbit.css?direct`,
+  });
+  await page.addStyleTag({
+    url: `${origin}/src/renderer/src/views/calendar/calendar-workspace.css?direct`,
   });
   await page.addStyleTag({
     content: `
@@ -214,9 +232,10 @@ try {
                 });
               if (
                 sample.dataset.wrapped === 'true' &&
-                getComputedStyle(field).backgroundColor !== 'rgba(0, 0, 0, 0)'
+                (getComputedStyle(field).backgroundColor !== 'rgba(0, 0, 0, 0)' ||
+                  getComputedStyle(field).borderTopWidth !== '0px')
               )
-                failures.push({ name: sample.textContent, error: 'nested-background' });
+                failures.push({ name: sample.textContent, error: 'nested-background-or-border' });
             }
             const normalBg = resolve('backgroundColor', '--weq-bg-surface');
             const disabledBg = resolve('backgroundColor', '--muted');

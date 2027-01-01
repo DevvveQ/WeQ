@@ -279,10 +279,18 @@ details[open] > .weq-disclosure-summary > .weq-disclosure-chevron {
 html:root[data-theme][data-component-style]
   body
   :is(
-    input,
+    input:where(:not(.weq-mf-title-input, .weq-blob-byte-input, .weq-pb-input)),
     select,
     .weq-select-trigger:where(:not(.weq-directory-menu-button)),
-    textarea:where(:not(.voice-tts-input, .weq-help-bug-textarea, .weq-group-bug-textarea)),
+    textarea:where(
+      :not(
+        .voice-tts-input,
+        .weq-help-bug-textarea,
+        .weq-group-bug-textarea,
+        .redpacket-cover-input,
+        .weq-mail-text-editor
+      )
+    ),
     .weq-input,
     .weq-set-input,
     .weq-set-select,
@@ -406,9 +414,15 @@ html:root[data-theme][data-component-style]
     .weq-gift-search,
     .weq-grouppick-search,
     .ark-search,
+    .weq-calendar-picker-search,
+    .lbs-search,
+    .redpacket-cover-search,
+    .weq-udp-picker-search,
+    .weq-ge-collection-search,
     .link-card-input,
     .redpacket-input-wrap,
     .redpacket-stepper,
+    .weq-sports-stepper,
     .weq-keyfield-input,
     .weq-set-keyfield,
     .weq-onebot-token-input
@@ -466,6 +480,11 @@ html:root[data-theme][data-component-style]
       .weq-gift-search,
       .weq-grouppick-search,
       .ark-search,
+      .weq-calendar-picker-search,
+      .lbs-search,
+      .redpacket-cover-search,
+      .weq-udp-picker-search,
+      .weq-ge-collection-search,
       .weq-titlebar-search,
       .weq-analysis-reports-search,
       .weq-group-sections .group-info-member-search
@@ -533,9 +552,18 @@ html:root[data-theme][data-component-style]
     .weq-gift-search,
     .weq-grouppick-search,
     .ark-search,
+    .weq-calendar-picker-search,
+    .lbs-search,
+    .redpacket-cover-search,
+    .weq-udp-picker-search,
+    .weq-ge-collection-search,
+    .weq-orbit-search-box,
+    .weq-generated-export .weq-message-scope-search,
+    .weq-mail-address-fields,
     .link-card-input,
     .redpacket-input-wrap,
     .redpacket-stepper,
+    .weq-sports-stepper,
     .weq-keyfield-input,
     .weq-set-keyfield,
     .weq-onebot-token-input

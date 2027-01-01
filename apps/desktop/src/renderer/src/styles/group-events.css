@@ -1329,13 +1329,17 @@ html[data-theme][data-weq-input-modality='keyboard'] .weq-ge-collection-search:f
 .weq-ge-collection-search input {
   flex: 1;
   min-width: 0;
-  padding: 2px 0 !important;
-  border: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
   color: var(--weq-fg-primary);
   font-size: 12.5px;
   outline: none;
+}
+
+.weq-ge-collection-search input::-webkit-search-cancel-button {
+  display: none;
 }
 
 /* ── 漫画风格选择卡片 ───────────────────────────────────────────────── */

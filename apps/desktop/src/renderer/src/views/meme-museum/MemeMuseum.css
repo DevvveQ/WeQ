@@ -334,6 +334,10 @@
   border-color: var(--weq-accent-effective);
 }
 
+.mm-search-box input::-webkit-search-cancel-button {
+  display: none;
+}
+
 .mm-search-clear {
   position: absolute;
   right: 6px;
