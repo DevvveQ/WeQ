@@ -422,12 +422,12 @@ describe('统一竖向工作菜单', () => {
         [...document.querySelectorAll('.weq-workspace-actions .weq-workspace-action-btn')].map(
           (item) => item.getAttribute('aria-label'),
         ),
-      ).toEqual(['分析', '导出', '合成', '拉取漫游消息', '官方公告']);
+      ).toEqual(['分析', '归档与导出', '合成', '官方公告']);
       expect(
         [...document.querySelectorAll('.weq-workspace-actions .weq-workspace-action-btn span')].map(
           (item) => item.textContent,
         ),
-      ).toEqual(['分析', '导出', '合成', '拉取漫游消息', '官方公告']);
+      ).toEqual(['分析', '归档与导出', '合成', '官方公告']);
       // 菜单内展开任务卡片时，紧凑布局展开成完整面板再收起，仍复用同一棵子树。
       const compact = document.querySelector('[data-task-layout="compact"]');
       expect(compact).not.toBeNull();

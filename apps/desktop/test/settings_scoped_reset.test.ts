@@ -414,7 +414,7 @@ describe('设置预设', () => {
     expect(tgSettings.sharedPreferences.client?.mainNavigationLayout).toMatchObject({
       top: ['messages', 'contacts', 'collections'],
       bottom: ['settings'],
-      menu: ['analysis', 'export', 'backfill'],
+      menu: ['analysis', 'export'],
       tasksPlacement: 'menu-entry',
     });
     // 不影响档位、模型资源与名片排序

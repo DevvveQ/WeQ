@@ -4,6 +4,7 @@ import {
   LOCKED_MAIN_NAVIGATION_IDS,
   MAIN_NAVIGATION_ITEM_IDS,
   MAIN_NAVIGATION_PRESET_LAYOUTS,
+  PAGE_NAVIGATION_IDS,
   TOOL_NAVIGATION_IDS,
   allowedZonesForMainNavigationId,
   canPlaceInZone,
@@ -26,7 +27,15 @@ import {
 describe('主导航与菜单四档布局偏好', () => {
   it('默认布局与实用平衡预设对齐，且 4 套预设各自覆盖全量 20 项无重复无越界', () => {
     expect(LOCKED_MAIN_NAVIGATION_IDS).toEqual(['tools']);
+    expect(TOOL_NAVIGATION_IDS).toEqual(['announcements', 'assistant']);
+    expect(PAGE_NAVIGATION_IDS).toEqual(
+      expect.arrayContaining(['analysis', 'export', 'calendar', 'composition']),
+    );
+    expect(MAIN_NAVIGATION_ITEM_IDS).not.toContain('backfill');
     expect(DEFAULT_MAIN_NAVIGATION_LAYOUT).toEqual(MAIN_NAVIGATION_PRESET_LAYOUTS.balanced);
+    expect(DEFAULT_MAIN_NAVIGATION_LAYOUT.menu).toEqual(
+      expect.arrayContaining(['analysis', 'export', 'calendar', 'composition']),
+    );
     expect(preferenceDefaults.mainNavigationLayout).toEqual(DEFAULT_MAIN_NAVIGATION_LAYOUT);
     expect(preferenceDefaults.showGlobalSearch).toBe(true);
     expect(preferenceDefaults.showMessageTimeSeconds).toBe(false);
@@ -59,11 +68,19 @@ describe('主导航与菜单四档布局偏好', () => {
     expect(MAIN_NAVIGATION_PRESET_LAYOUTS.dense.tasksPlacement).toBe('menu-expanded');
   });
 
-  it('边界规则：设置可三档但不可隐藏，6 个工具仅可菜单或隐藏，菜单按钮锁定', () => {
+  it('边界规则：设置可三档但不可隐藏，4 个新独立页解锁四档，2 个工具仅可菜单或隐藏，菜单按钮锁定', () => {
     expect(allowedZonesForMainNavigationId('settings')).toEqual(['top', 'bottom', 'menu']);
     expect(canPlaceInZone('settings', 'hidden')).toBe(false);
     expect(canPlaceInZone('messages', 'hidden')).toBe(true);
     expect(canPlaceInZone('home', 'hidden')).toBe(true);
+
+    for (const page of ['export', 'analysis', 'calendar', 'composition'] as const) {
+      expect(allowedZonesForMainNavigationId(page)).toEqual(['top', 'bottom', 'menu', 'hidden']);
+      expect(canPlaceInZone(page, 'top')).toBe(true);
+      expect(canPlaceInZone(page, 'bottom')).toBe(true);
+      expect(canPlaceInZone(page, 'menu')).toBe(true);
+      expect(canPlaceInZone(page, 'hidden')).toBe(true);
+    }
 
     for (const tool of TOOL_NAVIGATION_IDS) {
       expect(allowedZonesForMainNavigationId(tool)).toEqual(['menu', 'hidden']);
@@ -71,7 +88,19 @@ describe('主导航与菜单四档布局偏好', () => {
       expect(canPlaceInZone(tool, 'bottom')).toBe(false);
     }
 
-    // 校验器拒绝越界和重复
+    // 校验器允许 4 个新独立页放入 top/bottom
+    expect(
+      isValidMainNavigationLayout({
+        ...DEFAULT_MAIN_NAVIGATION_LAYOUT,
+        top: [...DEFAULT_MAIN_NAVIGATION_LAYOUT.top, 'export', 'calendar'],
+        bottom: [...DEFAULT_MAIN_NAVIGATION_LAYOUT.bottom, 'analysis', 'composition'],
+        menu: DEFAULT_MAIN_NAVIGATION_LAYOUT.menu.filter(
+          (id) => !['export', 'calendar', 'analysis', 'composition'].includes(id),
+        ),
+      }),
+    ).toBe(true);
+
+    // 校验器拒绝越界、未知项（含已移除的 backfill）和重复
     expect(
       isValidMainNavigationLayout({
         ...DEFAULT_MAIN_NAVIGATION_LAYOUT,
@@ -82,8 +111,14 @@ describe('主导航与菜单四档布局偏好', () => {
     expect(
       isValidMainNavigationLayout({
         ...DEFAULT_MAIN_NAVIGATION_LAYOUT,
-        top: [...DEFAULT_MAIN_NAVIGATION_LAYOUT.top, 'export'],
-        menu: DEFAULT_MAIN_NAVIGATION_LAYOUT.menu.filter((id) => id !== 'export'),
+        top: [...DEFAULT_MAIN_NAVIGATION_LAYOUT.top, 'announcements'],
+        menu: DEFAULT_MAIN_NAVIGATION_LAYOUT.menu.filter((id) => id !== 'announcements'),
+      }),
+    ).toBe(false);
+    expect(
+      isValidMainNavigationLayout({
+        ...DEFAULT_MAIN_NAVIGATION_LAYOUT,
+        menu: [...DEFAULT_MAIN_NAVIGATION_LAYOUT.menu, 'backfill'],
       }),
     ).toBe(false);
     expect(
@@ -132,16 +167,31 @@ describe('主导航与菜单四档布局偏好', () => {
     expect(fromLegacyTwoZone.menu).toContain('announcements');
     expect(fromLegacyTwoZone.menu).toContain('assistant');
 
-    // 脏数据（工具放 top、设置放 hidden）会被安全归位
+    // 旧四档配置平滑迁移：静默忽略已移除的 backfill，既有 export/analysis/composition 保留原区，新增 calendar 自动补入默认 menu
+    const fromLegacyWithBackfill = normalizeMainNavigationLayout({
+      top: ['home', 'messages', 'contacts'],
+      bottom: ['settings'],
+      menu: ['analysis', 'backfill', 'announcements'],
+      hidden: ['export', 'composition'],
+      tasksPlacement: 'menu-entry',
+    });
+    expect(fromLegacyWithBackfill.menu).not.toContain('backfill');
+    expect(fromLegacyWithBackfill.menu).toContain('analysis');
+    expect(fromLegacyWithBackfill.menu).toContain('calendar');
+    expect(fromLegacyWithBackfill.hidden).toContain('export');
+    expect(fromLegacyWithBackfill.hidden).toContain('composition');
+
+    // 脏数据（纯工具放 top、设置放 hidden）会被安全归位；已升级独立页（export）保留在 top
     const sanitized = normalizeMainNavigationLayout({
-      top: ['export', 'messages'],
+      top: ['announcements', 'export', 'messages'],
       bottom: [],
       menu: [],
       hidden: ['settings', 'home'],
       tasksPlacement: 'menu-expanded',
     });
-    expect(sanitized.top).not.toContain('export');
-    expect(sanitized.menu).toContain('export');
+    expect(sanitized.top).not.toContain('announcements');
+    expect(sanitized.menu).toContain('announcements');
+    expect(sanitized.top).toContain('export');
     expect(sanitized.hidden).not.toContain('settings');
     expect(sanitized.bottom).toContain('settings');
     expect(sanitized.tasksPlacement).toBe('menu-expanded');
@@ -156,9 +206,12 @@ describe('主导航与菜单四档布局偏好', () => {
     const attemptHideSettings = moveMainNavigationItem(layout, 'settings', 'hidden');
     expect(mainNavigationZoneOf(attemptHideSettings, 'settings')).toBe('menu');
 
-    // 尝试将工具放 top 应被忽略
-    const attemptPinTool = moveMainNavigationItem(layout, 'analysis', 'top');
-    expect(mainNavigationZoneOf(attemptPinTool, 'analysis')).toBe('menu');
+    // 尝试将纯工具放 top 应被忽略，而新独立页可置顶/置底
+    const attemptPinTool = moveMainNavigationItem(layout, 'announcements', 'top');
+    expect(mainNavigationZoneOf(attemptPinTool, 'announcements')).toBe('menu');
+    const pinnedCalendar = moveMainNavigationItem(layout, 'calendar', 'top', 0);
+    expect(mainNavigationZoneOf(pinnedCalendar, 'calendar')).toBe('top');
+    expect(pinnedCalendar.top[0]).toBe('calendar');
 
     layout = reorderMainNavigationItem(layout, 'top', 'contacts', -1);
     expect(layout.top.indexOf('contacts')).toBe(1);
@@ -173,23 +226,9 @@ describe('主导航与菜单四档布局偏好', () => {
     expect(resolveEffectiveStartupPage('home', DEFAULT_HOME_SETTINGS, hiddenBoth)).toBe('last');
     expect(resolveEffectiveStartupPage('messages', DEFAULT_HOME_SETTINGS, hiddenBoth)).toBe('last');
 
-    // 极端情况：隐藏全部 13 个独立页，最终回落到不可隐藏的 settings
+    // 极端情况：隐藏全部 17 个独立页，最终回落到不可隐藏的 settings
     let allPagesHidden = DEFAULT_MAIN_NAVIGATION_LAYOUT;
-    for (const id of [
-      'home',
-      'messages',
-      'contacts',
-      'qzone',
-      'channel',
-      'mail',
-      'collections',
-      'dressup',
-      'group-intersection',
-      'annual',
-      'star-orbit',
-      'meme-museum',
-      'on-this-day',
-    ] as const) {
+    for (const id of PAGE_NAVIGATION_IDS) {
       allPagesHidden = moveMainNavigationItem(allPagesHidden, id, 'hidden');
     }
     expect(firstVisiblePageView(allPagesHidden)).toBe('settings');

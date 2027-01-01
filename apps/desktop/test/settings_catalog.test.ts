@@ -171,7 +171,26 @@ describe('feature_search', () => {
     it('空白和未知关键词没有结果，名称匹配优先于别名', () => {
       expect(searchAppEntries('  ')).toEqual([]);
       expect(searchAppEntries('不存在的合成功能')).toEqual([]);
-      expect(searchAppEntries('导出')[0]?.title).toBe('导出');
+      expect(searchAppEntries('归档与导出')[0]).toMatchObject({
+        title: '归档与导出',
+        target: { kind: 'view', view: 'export' },
+      });
+      expect(searchAppEntries('导出')[0]).toMatchObject({
+        title: '归档与导出',
+        target: { kind: 'view', view: 'export' },
+      });
+      expect(searchAppEntries('归档')[0]).toMatchObject({
+        title: '归档与导出',
+        target: { kind: 'view', view: 'export' },
+      });
+      expect(searchAppEntries('数据分析')[0]).toMatchObject({
+        title: '分析',
+        target: { kind: 'view', view: 'analysis' },
+      });
+      expect(searchAppEntries('会话日历')[0]).toMatchObject({
+        title: '会话日历',
+        target: { kind: 'view', view: 'calendar' },
+      });
       expect(searchAppEntries('  oCr  ')).toContainEqual(
         expect.objectContaining({
           title: '识别与转写',

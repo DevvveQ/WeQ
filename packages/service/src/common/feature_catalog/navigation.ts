@@ -67,15 +67,34 @@ export const NAVIGATION_FEATURES = {
     navigation: 'search',
     docs: ['guide/assistant.md'],
   }),
-  analysis: defineFeature('analysis.workspace', 'analysis', '分析', ['聊天分析', '统计'], {
+  analysis: defineFeature(
+    'analysis.workspace',
+    'analysis',
+    '分析',
+    ['数据分析', '聊天分析', '统计'],
+    {
+      context: ['account'],
+      navigation: 'search',
+      docs: ['guide/analytics.md'],
+    },
+  ),
+  export: defineFeature(
+    'export.workspace',
+    'export',
+    '归档与导出',
+    ['导出', '导出聊天记录', '备份聊天', '归档'],
+    {
+      context: ['account'],
+      navigation: 'search',
+      docs: ['guide/export.md'],
+    },
+  ),
+  calendar: defineFeature('messages.calendar', 'messages', '会话日历', ['会话总日历', '聊天日期'], {
+    parentId: 'messages.inbox',
     context: ['account'],
     navigation: 'search',
-    docs: ['guide/analytics.md'],
-  }),
-  export: defineFeature('export.workspace', 'export', '导出', ['导出聊天记录', '备份聊天'], {
-    context: ['account'],
-    navigation: 'search',
-    docs: ['guide/export.md'],
+    summary: '按当前会话视图统计本地消息，选择日期可定位原记录。',
+    docs: ['guide/chat-view.md#feature-messages.calendar'],
   }),
   composition: defineFeature(
     'messages.composition',
@@ -91,7 +110,7 @@ export const NAVIGATION_FEATURES = {
     'messages.history-backfill',
     'messages',
     '拉取漫游消息',
-    ['漫游消息', '补全聊天记录'],
+    ['漫游消息', '补全聊天记录', '漫游补录'],
     {
       navigation: 'search',
       docs: ['guide/chat-view.md'],

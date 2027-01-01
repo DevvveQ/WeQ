@@ -10,8 +10,8 @@
  * 边界规则：
  * - 菜单按钮（`tools`）唯一固定在左栏最底，不在可配列表中、不可隐藏或移出。
  * - `settings`（设置）可在 `top` / `bottom` / `menu` 三档自由摆放与排序，但不可放入 `hidden`。
- * - 13 个有独立页面的入口支持全部四档（`top` / `bottom` / `menu` / `hidden`）。
- * - 6 个无独立页面的工具（`analysis` / `export` / `composition` / `backfill` / `announcements` / `assistant`）
+ * - 17 个有独立页面的入口支持全部四档（`top` / `bottom` / `menu` / `hidden`）。
+ * - 2 个无独立页面的工具（`announcements` / `assistant`）
  *   严禁放入 `top` / `bottom` 主导航，仅允许 `menu` / `hidden`。
  * - 任务（`tasks`）严禁放入主导航，独立由 `tasksPlacement` 控制三态：
  *   `'menu-expanded'`（菜单内直接展开卡片）/ `'menu-entry'`（菜单工具区入口）/ `'hidden'`（隐藏）。
@@ -34,20 +34,17 @@ export const PAGE_NAVIGATION_IDS = [
   'star-orbit',
   'meme-museum',
   'on-this-day',
+  'analysis',
+  'export',
+  'calendar',
+  'composition',
 ] as const;
 export type PageNavigationId = (typeof PAGE_NAVIGATION_IDS)[number];
 
 export const SETTINGS_NAVIGATION_ID = 'settings' as const;
 export type SettingsNavigationId = typeof SETTINGS_NAVIGATION_ID;
 
-export const TOOL_NAVIGATION_IDS = [
-  'analysis',
-  'export',
-  'composition',
-  'backfill',
-  'announcements',
-  'assistant',
-] as const;
+export const TOOL_NAVIGATION_IDS = ['announcements', 'assistant'] as const;
 export type ToolNavigationId = (typeof TOOL_NAVIGATION_IDS)[number];
 
 export const MAIN_NAVIGATION_ITEM_IDS = [
@@ -93,8 +90,8 @@ export const MAIN_NAVIGATION_PRESET_LAYOUTS = {
       'on-this-day',
       'analysis',
       'export',
+      'calendar',
       'composition',
-      'backfill',
       'announcements',
       'assistant',
     ],
@@ -109,8 +106,8 @@ export const MAIN_NAVIGATION_PRESET_LAYOUTS = {
       'settings',
       'analysis',
       'export',
+      'calendar',
       'composition',
-      'backfill',
       'announcements',
     ],
     hidden: [
@@ -128,7 +125,7 @@ export const MAIN_NAVIGATION_PRESET_LAYOUTS = {
   tg: {
     top: ['messages', 'contacts', 'collections'],
     bottom: ['settings'],
-    menu: ['analysis', 'export', 'backfill'],
+    menu: ['analysis', 'export'],
     hidden: [
       'home',
       'qzone',
@@ -140,6 +137,7 @@ export const MAIN_NAVIGATION_PRESET_LAYOUTS = {
       'star-orbit',
       'meme-museum',
       'on-this-day',
+      'calendar',
       'composition',
       'announcements',
       'assistant',
@@ -162,7 +160,7 @@ export const MAIN_NAVIGATION_PRESET_LAYOUTS = {
       'on-this-day',
     ],
     bottom: ['dressup', 'settings'],
-    menu: ['analysis', 'export', 'composition', 'backfill', 'announcements', 'assistant'],
+    menu: ['analysis', 'export', 'calendar', 'composition', 'announcements', 'assistant'],
     hidden: [],
     tasksPlacement: 'menu-expanded',
   },
@@ -399,7 +397,7 @@ export function isMainNavigationVisible(
   return mainNavigationZoneOf(layout, id) !== 'hidden';
 }
 
-/** 获取首个可见的独立页面（用于隐藏当前页/启动页时自动回退；若 13 页全隐藏则回退至设置页）。 */
+/** 获取首个可见的独立页面（用于隐藏当前页/启动页时自动回退；若 17 页全隐藏则回退至设置页）。 */
 export function firstVisiblePageView(
   layout: MainNavigationLayout,
 ): PageNavigationId | SettingsNavigationId {

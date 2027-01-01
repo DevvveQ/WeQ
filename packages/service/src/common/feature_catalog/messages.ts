@@ -1,4 +1,5 @@
 import { defineFeature, type FeatureDefinition } from './model';
+import { NAVIGATION_FEATURES } from './navigation';
 
 function directory(id: string, label: string, summary: string) {
   return defineFeature(`messages.directory.${id}`, 'messages', label, [], {
@@ -31,19 +32,7 @@ const messageFeature = (
     ...details,
   });
 
-export const CONVERSATION_CALENDAR_FEATURE = defineFeature(
-  'messages.calendar',
-  'messages',
-  '会话日历',
-  ['会话总日历', '聊天日期'],
-  {
-    parentId: 'messages.inbox',
-    context: ['account'],
-    navigation: 'search',
-    summary: '按当前会话视图统计本地消息，选择日期可定位原记录。',
-    docs: ['guide/chat-view.md#feature-messages.calendar'],
-  },
-);
+export const CONVERSATION_CALENDAR_FEATURE = NAVIGATION_FEATURES.calendar;
 
 export const MESSAGE_FEATURES = [
   messageFeature(

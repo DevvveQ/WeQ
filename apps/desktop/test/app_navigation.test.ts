@@ -48,16 +48,28 @@ describe('共用功能导航', () => {
       'on-this-day',
       'analysis',
       'export',
+      'calendar',
       'composition',
-      'backfill',
       'announcements',
       'assistant',
     ]);
+    expect(navigationEntries('search').map((entry) => entry.id)).toContain('backfill');
+    expect(navigationEntries('workspace').map((entry) => entry.id)).not.toContain('backfill');
+    expect(APP_NAVIGATION.export.label).toBe('归档与导出');
+    expect(APP_NAVIGATION.calendar.label).toBe('会话日历');
     for (const surface of ['workspace', 'mobile-more', 'search'] as const) {
       expect(navigationEntries(surface).some((entry) => entry.target.kind === 'dressup')).toBe(
         true,
       );
-      for (const view of ['star-orbit', 'meme-museum', 'on-this-day'] as const) {
+      for (const view of [
+        'star-orbit',
+        'meme-museum',
+        'on-this-day',
+        'analysis',
+        'export',
+        'calendar',
+        'composition',
+      ] as const) {
         expect(
           navigationEntries(surface).some(
             (entry) => entry.target.kind === 'view' && entry.target.view === view,
@@ -196,6 +208,10 @@ describe('共用功能导航', () => {
       'star-orbit',
       'meme-museum',
       'on-this-day',
+      'analysis',
+      'export',
+      'calendar',
+      'composition',
       'tools',
       'more',
     ])
@@ -204,8 +220,10 @@ describe('共用功能导航', () => {
     expect(actions.onOpenCollection).toHaveBeenCalledOnce();
     expect(actions.onOpenSettings).toHaveBeenCalledOnce();
     expect(actions.onOpenDressUp).toHaveBeenCalledOnce();
-    for (const tool of ['tasks', 'assistant', 'analysis', 'export', 'backfill', 'composition'])
+    for (const tool of ['tasks', 'assistant', 'backfill'])
       expect(actions.onOpenTool).toHaveBeenCalledWith(tool);
+    activateNavigation({ kind: 'composition' }, actions);
+    expect(actions.onOpenTool).toHaveBeenCalledWith('composition');
     expect(actions.onOpenNotice).toHaveBeenCalledWith('friend');
     expect(actions.onOpenNotice).toHaveBeenCalledWith('group');
     activateNavigation({ kind: 'contact-overview' }, actions);

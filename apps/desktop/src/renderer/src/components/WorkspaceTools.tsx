@@ -736,10 +736,12 @@ export function WorkspaceTools({
         if (target.kind === 'dressup') return Boolean(onOpenDressUp);
         if (target.kind === 'setting') return Boolean(onOpenSettings);
         if (target.kind === 'tool' && target.tool === 'assistant') return Boolean(onOpenAssistant);
-        if (target.kind === 'view')
-          return target.view === 'collections'
-            ? Boolean(onOpenCollection)
-            : Boolean(onNavigateView);
+        if (target.kind === 'view') {
+          if (target.view === 'collections') return Boolean(onOpenCollection);
+          if (target.view === 'composition') return Boolean(onNavigateView || onOpenComposition);
+          if (target.view === 'export' || target.view === 'analysis') return true;
+          return Boolean(onNavigateView);
+        }
         return true;
       })
       .map(({ id, label, icon: Icon, target, workspace: preloadId }) => ({
@@ -765,6 +767,8 @@ export function WorkspaceTools({
           else if (target.kind === 'view') {
             if (target.view === 'collections' && onOpenCollection) leave(onOpenCollection);
             else if (onNavigateView) leave(() => onNavigateView(target.view));
+            else if (target.view === 'composition' && onOpenComposition) leave(onOpenComposition);
+            else if (target.view === 'export' || target.view === 'analysis') select(target.view);
           } else if (
             target.kind === 'tool' &&
             (target.tool === 'export' || target.tool === 'analysis' || target.tool === 'backfill')

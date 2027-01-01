@@ -97,7 +97,7 @@ describe('功能搜索实际导航', () => {
   it('全拼和首字母命中功能与具体设置，命中仍指向现有导航目标', () => {
     for (const keyword of ['hhrl', 'hui hua ri li']) {
       expect(searchAppEntries(keyword)).toContainEqual(
-        expect.objectContaining({ title: '会话日历', target: { kind: 'conversation-calendar' } }),
+        expect.objectContaining({ title: '会话日历', target: { kind: 'view', view: 'calendar' } }),
       );
     }
     expect(searchAppEntries('xgbq')).toContainEqual(
@@ -237,17 +237,18 @@ describe('功能搜索实际导航', () => {
     expect(context.switchConversationView).toHaveBeenCalledOnce();
   });
 
-  it('会话日历打开原有日历，入口名不会被当成会话过滤词', () => {
+  it('会话日历打开会话日历独立主视图，入口名不会被当成会话过滤词', () => {
     const context = {
       ...navigationContext(),
       messageScope: '10001:source-a',
       messageScopeRef: { current: '10001:source-a' },
-      setOverviewCalendar: vi.fn(),
+      shell: { view: 'home', openPage: vi.fn(), switchView: vi.fn() },
     };
     const entry = searchAppEntries('会话总日历')[0]!;
     expect(entry.id).toBe('messages.calendar');
+    expect(entry.target).toEqual({ kind: 'view', view: 'calendar' });
     searchHandler(context)(entry);
-    expect(context.setOverviewCalendar).toHaveBeenCalledWith({ query: '' });
+    expect(context.shell.switchView).toHaveBeenCalledWith('calendar', 'open');
   });
   it('编辑本人资料落在真实编辑页，数据源切换后旧搜索结果不打开新账号的资料', () => {
     const user = { id: 'self:10001', identityValue: '10001', displayName: '本人' };

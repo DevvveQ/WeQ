@@ -6,7 +6,6 @@ import type { DressKind } from '../DressUpDialog';
 import type { ContactWorkspaceTab } from '../../lib/profileNavigation';
 import {
   findFeature,
-  CONVERSATION_CALENDAR_FEATURE,
   CONVERSATION_VIEW_FEATURES,
   QZONE_SECTION_FEATURES,
   OWN_ALBUM_FEATURE,
@@ -24,7 +23,7 @@ import { IS_WEB } from '../../lib/target.shared';
 import { settingFeatureAllowed, type SettingsClient } from '../../../../shared/feature_access';
 import { canLinkToFeature } from '../../../../shared/feature_links';
 import { APP_NAVIGATION, navigationEntries, type NavigationTool } from '../../lib/appNavigation';
-import { CalendarDays, ContactRound, FileText, FolderOpen, Gift } from 'lucide-react';
+import { ContactRound, FileText, FolderOpen, Gift } from 'lucide-react';
 import { DRESS_KIND_ICONS, EXPORT_MODE_ICONS, FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import type { FeatureIcon } from '../../lib/featureIcons';
 import { SETTINGS_PAGE_ICONS } from '../settings/pageIcons.shared';
@@ -133,7 +132,7 @@ export function appSearchIcon(target: AppSearchTarget): FeatureIcon {
     case 'conversation-view':
       return FEATURE_ICONS.messages;
     case 'conversation-calendar':
-      return CalendarDays;
+      return FEATURE_ICONS.calendar;
     case 'contact-notice':
       return target.notice === 'friend' ? FEATURE_ICONS.friendNotice : FEATURE_ICONS.groupNotice;
     case 'contact-overview':
@@ -160,7 +159,6 @@ const appSearchEntries: readonly AppSearchEntry[] = [
   ...navigationEntries('search', true).map(({ featureId, label, target, keywords }) =>
     feature({ id: featureId, label, aliases: keywords }, target),
   ),
-  feature(CONVERSATION_CALENDAR_FEATURE, { kind: 'conversation-calendar' }),
   feature(findFeature('groups.files')!, { kind: 'group-files' }),
   feature(findFeature('groups.albums')!, { kind: 'group-albums' }),
   ...(

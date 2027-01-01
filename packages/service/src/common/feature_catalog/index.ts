@@ -7,11 +7,7 @@ import { SETTING_FEATURES, SETTINGS_PAGE_FEATURES } from './settings';
 import { CONTACT_GROUP_FEATURES } from './contacts';
 import { CONTENT_FEATURES, OWN_ALBUM_FEATURE, QZONE_SECTION_FEATURES } from './content';
 import { OPERATION_FEATURES, TASK_PANEL_FEATURES } from './operations';
-import {
-  CONVERSATION_CALENDAR_FEATURE,
-  CONVERSATION_VIEW_FEATURES,
-  MESSAGE_FEATURES,
-} from './messages';
+import { CONVERSATION_VIEW_FEATURES, MESSAGE_FEATURES } from './messages';
 
 export { DRESS_FEATURES, EXPORT_FEATURES, WORKSPACE_FEATURES } from './entries';
 export {
@@ -41,7 +37,6 @@ const catalog: readonly FeatureDefinition[] = [
   OWN_ALBUM_FEATURE,
   ...Object.values(TASK_PANEL_FEATURES),
   ...OPERATION_FEATURES,
-  CONVERSATION_CALENDAR_FEATURE,
   ...Object.values(CONVERSATION_VIEW_FEATURES),
   ...MESSAGE_FEATURES,
   ...SETTINGS_PAGE_FEATURES,
