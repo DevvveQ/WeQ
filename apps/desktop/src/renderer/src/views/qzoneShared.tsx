@@ -22,6 +22,7 @@ import { CircleDot, Loader2, Lock, Pause, Play, VideoOff, Images, RefreshCw } fr
 import { MediaPreview, type PreviewMedia } from '../components/MediaPreview';
 import { albumMediaUrl, interactiveMediaUrl } from '../lib/resourceUrl';
 import { ShimmerImage } from '../components/ShimmerImage';
+import { MediaPlaceholderBody } from '../components/MediaPlaceholder';
 import { MediaLoadingRing, MediaTransferBadge } from '../components/TransferRing';
 import { useVideoBuffering } from '../hooks/useVideoBuffering';
 import { useAlbumMediaLoadAction, useMediaLoadAction } from '../hooks/useMediaLoadAction';
@@ -244,6 +245,7 @@ export function QzoneVideo({
             reuseRemoteCache
             hint={coverMedia.hint}
             placeholderState={coverMedia.state}
+            placeholderReason={coverMedia.reason}
             onLoad={coverMedia.onLoad}
             onError={() => {
               coverMedia.onError();
@@ -251,14 +253,20 @@ export function QzoneVideo({
             }}
           />
         ) : (
-          !videoMedia.ready && (
-            <span className="weq-qzn-video-placeholder">
-              <span>{label}</span>
-              {videoMedia.hint ? (
-                <span className="weq-image-placeholder-hint" aria-hidden>
-                  {videoMedia.hint}
-                </span>
-              ) : null}
+          !videoMedia.ready &&
+          !videoMedia.loading && (
+            <span
+              className="weq-image-placeholder"
+              data-placeholder-state={videoMedia.state ?? (src ? 'deferred' : 'failed')}
+              data-interactive={src && videoMedia.retryable ? '' : undefined}
+            >
+              <MediaPlaceholderBody
+                state={videoMedia.state ?? (src ? 'deferred' : 'failed')}
+                reason={videoMedia.reason}
+                label={label}
+                hint={videoMedia.hint ?? (src ? '点击加载' : undefined)}
+                interactive={Boolean(src && videoMedia.retryable)}
+              />
             </span>
           )
         )}
@@ -365,6 +373,7 @@ function Picture({
         reuseRemoteCache
         hint={media.hint}
         placeholderState={media.state}
+        placeholderReason={media.reason}
         onLoad={() => {
           setLoadedUrl(displayUrl);
           media.onLoad();

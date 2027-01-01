@@ -9,7 +9,11 @@ import { dressUrl, thumbnailPolicyRequest } from '../lib/resourceUrl';
 import { ShimmerImage } from './ShimmerImage';
 import { MediaLoadingRing } from './TransferRing';
 import { MediaPlaceholderBody } from './MediaPlaceholder';
-import type { MediaPlaceholderState } from '../../../shared/media_placeholder';
+import {
+  isOfflineReasonRetryable,
+  type MediaOfflineReason,
+  type MediaPlaceholderState,
+} from '../../../shared/media_placeholder';
 
 type Props = ImgHTMLAttributes<HTMLImageElement> & {
   src: string;
@@ -17,6 +21,9 @@ type Props = ImgHTMLAttributes<HTMLImageElement> & {
   mediaLoading?: boolean;
   hint?: string;
   placeholderState?: MediaPlaceholderState;
+  placeholderReason?: MediaOfflineReason;
+  placeholderLabel?: string;
+  placeholderInteractive?: boolean;
   onUnavailable?: () => void;
   onLoadFailed?: () => void;
   reuseRemoteCache?: boolean;
@@ -29,6 +36,9 @@ export function DressImage({
   mediaLoading,
   hint,
   placeholderState,
+  placeholderReason,
+  placeholderLabel,
+  placeholderInteractive,
   onUnavailable,
   onLoadFailed,
   reuseRemoteCache,
@@ -51,6 +61,9 @@ export function DressImage({
         mediaLoading={mediaLoading}
         hint={hint}
         placeholderState={placeholderState}
+        placeholderReason={placeholderReason}
+        placeholderLabel={placeholderLabel}
+        placeholderInteractive={placeholderInteractive}
         onUnavailable={onUnavailable}
         onLoadFailed={onLoadFailed}
         onError={onError}
@@ -68,6 +81,9 @@ export function DressImage({
         mediaLoading={mediaLoading}
         hint={hint}
         placeholderState={placeholderState}
+        placeholderReason={placeholderReason}
+        placeholderLabel={placeholderLabel}
+        placeholderInteractive={placeholderInteractive}
         reuseRemoteCache={reuseRemoteCache}
         onError={failed}
         {...rest}
@@ -82,6 +98,9 @@ function CachedDressImage({
   mediaLoading = false,
   hint,
   placeholderState,
+  placeholderReason,
+  placeholderLabel,
+  placeholderInteractive,
   onError,
   onLoad,
   onUnavailable,
@@ -99,8 +118,13 @@ function CachedDressImage({
     if (image.failed) reportFailure();
   }, [image.failed, allowed, source]);
   const ready = Boolean(image.loaded && !image.failed && image.src);
-  const pending = Boolean(source) && !image.failed && !hint;
+  const pending = Boolean(source) && !image.failed && !hint && !placeholderState;
   const showRing = Boolean(mediaLoading && pending);
+  const resolvedPlaceholderInteractive = Boolean(
+    placeholderState &&
+      (placeholderInteractive ?? true) &&
+      (placeholderState !== 'offline' || isOfflineReasonRetryable(placeholderReason)),
+  );
   const img = (
     <img
       {...rest}
@@ -128,7 +152,7 @@ function CachedDressImage({
           className="weq-image-placeholder"
           data-pending={pending ? '' : undefined}
           data-placeholder-state={!showRing ? placeholderState : undefined}
-          data-interactive={!showRing && placeholderState && hint ? '' : undefined}
+          data-interactive={!showRing && resolvedPlaceholderInteractive ? '' : undefined}
           role={showRing ? undefined : 'img'}
           aria-label={image.failed ? `${rest.alt || '图片'}未加载` : rest.alt || '图片'}
         >
@@ -137,9 +161,10 @@ function CachedDressImage({
           ) : placeholderState ? (
             <MediaPlaceholderBody
               state={placeholderState}
-              label={rest.alt || '图片'}
+              reason={placeholderReason}
+              label={placeholderLabel || rest.alt || '图片'}
               hint={hint}
-              interactive={Boolean(hint)}
+              interactive={resolvedPlaceholderInteractive}
             />
           ) : (
             <>

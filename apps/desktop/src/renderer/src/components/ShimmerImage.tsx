@@ -80,6 +80,7 @@ export function ShimmerImage({
   placeholderState,
   placeholderReason,
   placeholderLabel,
+  placeholderInteractive,
   ...rest
 }: ImgHTMLAttributes<HTMLImageElement> & {
   suspendOffscreen?: boolean;
@@ -93,6 +94,7 @@ export function ShimmerImage({
   placeholderState?: MediaPlaceholderState;
   placeholderReason?: MediaOfflineReason;
   placeholderLabel?: string;
+  placeholderInteractive?: boolean;
 }): ReactElement {
   const [loaded, setLoaded] = useState(false);
   const limited = useDataSaver((state) => state.enabled);
@@ -338,7 +340,8 @@ export function ShimmerImage({
     enabled &&
     Boolean(src) &&
     !failed &&
-    !hint;
+    !hint &&
+    !placeholderState;
 
   useEffect(() => {
     if (suspendOffscreen && active) return cache?.activate(cacheKey);
@@ -474,11 +477,14 @@ export function ShimmerImage({
     [],
   );
 
-  const pendingPlaceholder = Boolean((enabled || probingVisibility) && src && !failed && !hint);
-  const placeholderInteractive =
-    Boolean(placeholderState) &&
-    Boolean(hint) &&
-    (placeholderState !== 'offline' || isOfflineReasonRetryable(placeholderReason));
+  const pendingPlaceholder = Boolean(
+    (enabled || probingVisibility) && src && !failed && !hint && !placeholderState,
+  );
+  const resolvedPlaceholderInteractive = Boolean(
+    placeholderState &&
+      (placeholderInteractive ?? true) &&
+      (placeholderState !== 'offline' || isOfflineReasonRetryable(placeholderReason)),
+  );
 
   return (
     <>
@@ -487,7 +493,7 @@ export function ShimmerImage({
           className="weq-image-placeholder"
           data-pending={pendingPlaceholder ? '' : undefined}
           data-placeholder-state={!showRing ? placeholderState : undefined}
-          data-interactive={!showRing && placeholderInteractive ? '' : undefined}
+          data-interactive={!showRing && resolvedPlaceholderInteractive ? '' : undefined}
           role={showRing ? undefined : 'img'}
           aria-label={failed ? `${alt || '图片'}未加载` : alt || '图片'}
         >
@@ -499,7 +505,7 @@ export function ShimmerImage({
               reason={placeholderReason}
               label={placeholderLabel || alt || '图片'}
               hint={hint}
-              interactive={placeholderInteractive}
+              interactive={resolvedPlaceholderInteractive}
             />
           ) : (
             <>

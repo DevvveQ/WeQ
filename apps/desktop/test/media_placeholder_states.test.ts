@@ -1,7 +1,14 @@
 import { act, createElement as h, Fragment } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { QqImage } from '../src/renderer/src/components/QqMedia';
+import { QqImage, QqMarketFace, QqVideo } from '../src/renderer/src/components/QqMedia';
+import { ShimmerImage } from '../src/renderer/src/components/ShimmerImage';
+import { DressImage } from '../src/renderer/src/components/DressImage';
+import { MessageDeviceIcon } from '../src/renderer/src/components/MessageDeviceIcon';
+import { DefaultAvatar } from '../src/renderer/src/im-template/template/defaultAvatar';
+import { aiAssistantAvatarDataUri } from '../src/renderer/src/lib/aiAssistantAvatar';
+import { deviceAvatarDataUri } from '../src/renderer/src/lib/deviceAvatar';
+import { CdnContext } from '../src/renderer/src/lib/cdn';
 import { MediaPreviewHost } from '../src/renderer/src/components/mediaPreviewStore';
 import { closeMediaPreview } from '../src/renderer/src/components/mediaPreviewStore.shared';
 import { describeMediaPlaceholder } from '../src/renderer/src/components/MediaPlaceholder';
@@ -303,4 +310,240 @@ it('浏览器离线时前面候选（如失效 localPath）失败仍会继续尝
   } finally {
     Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => originalOnline });
   }
+});
+
+it('常态动画表情识别主进程返回的 offline 响应头并展示不可点击静态占位', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      async () =>
+        new Response(null, {
+          status: 404,
+          headers: {
+            [MEDIA_STATE_HEADER]: 'offline',
+            [MEDIA_REASON_HEADER]: 'static',
+          },
+        }),
+    ),
+  );
+
+  await act(async () => {
+    root.render(
+      h(QqImage, {
+        data: { fileToken: 'tok-emoji-static', subType: 1, imgWidth: 160, imgHeight: 160 },
+        sendTimeMs: 1000,
+      }),
+    );
+    await Promise.resolve();
+  });
+
+  expect(host.querySelector('button.qq-media-wrap')).toBeNull();
+  const card = host.querySelector('.qq-media-missing')!;
+  expect(card.getAttribute('data-placeholder-state')).toBe('offline');
+  expect(card.hasAttribute('data-interactive')).toBe(false);
+  expect(card.querySelector('.weq-image-placeholder-hint')?.textContent).toBe('离线无法获取');
+});
+
+it('QqMarketFace 识别 offline 态并在可交互态下不叠加冗余 aria-label', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      async () =>
+        new Response(null, {
+          status: 404,
+          headers: {
+            [MEDIA_STATE_HEADER]: 'offline',
+            [MEDIA_REASON_HEADER]: 'static',
+          },
+        }),
+    ),
+  );
+
+  await act(async () => {
+    root.render(
+      h(QqMarketFace, {
+        data: { emojiPackId: 123, marketEmoticonIdHex: 'deadbeef' },
+      }),
+    );
+    await Promise.resolve();
+  });
+
+  expect(host.querySelector('button.qq-mface-wrap')).toBeNull();
+  const offlineCard = host.querySelector('.qq-media-missing')!;
+  expect(offlineCard.getAttribute('data-placeholder-state')).toBe('offline');
+  expect(offlineCard.hasAttribute('data-interactive')).toBe(false);
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      async () =>
+        new Response(null, {
+          status: 409,
+          headers: { [MEDIA_STATE_HEADER]: 'deferred' },
+        }),
+    ),
+  );
+
+  await act(async () => {
+    root.render(
+      h(QqMarketFace, {
+        data: { emojiPackId: 124, marketEmoticonIdHex: 'cafebabe' },
+      }),
+    );
+    await Promise.resolve();
+  });
+
+  const btn = host.querySelector<HTMLButtonElement>('button.qq-mface-wrap')!;
+  expect(btn).not.toBeNull();
+  const inner = btn.querySelector('.qq-media-missing')!;
+  expect(inner.getAttribute('aria-hidden')).toBe('true');
+  expect(inner.getAttribute('aria-label')).toBeNull();
+});
+
+it('QqVideo 识别离线态且普通失败统一使用「点击重试」文案', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      async () =>
+        new Response(null, {
+          status: 404,
+          headers: {
+            [MEDIA_STATE_HEADER]: 'offline',
+            [MEDIA_REASON_HEADER]: 'online-disabled',
+          },
+        }),
+    ),
+  );
+
+  await act(async () => {
+    root.render(
+      h(QqVideo, {
+        data: { fileToken: 'vid-offline', fileName: 'clip.mp4', videoWidth: 320, videoHeight: 240 },
+        sendTimeMs: 1000,
+        bubble: true,
+      }),
+    );
+    await Promise.resolve();
+  });
+
+  await act(async () => {
+    host.querySelector('video')!.dispatchEvent(new Event('error'));
+    await Promise.resolve();
+  });
+
+  expect(host.querySelector('button.qq-media-missing')).toBeNull();
+  const offlineCard = host.querySelector('.qq-media-missing')!;
+  expect(offlineCard.getAttribute('data-placeholder-state')).toBe('offline');
+  expect(offlineCard.querySelector('.weq-image-placeholder-hint')?.textContent).toBe('未启用在线');
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response(null, { status: 404 })),
+  );
+  await act(async () => {
+    root.render(
+      h(QqVideo, {
+        data: { fileToken: 'vid-fail', fileName: 'clip2.mp4', videoWidth: 320, videoHeight: 240 },
+        sendTimeMs: 1000,
+        bubble: true,
+      }),
+    );
+    await Promise.resolve();
+  });
+  await act(async () => {
+    host.querySelector('video')!.dispatchEvent(new Event('error'));
+    await Promise.resolve();
+  });
+  const retryBtn = host.querySelector<HTMLButtonElement>('button.qq-media-missing')!;
+  expect(retryBtn).not.toBeNull();
+  expect(retryBtn.querySelector('.weq-image-placeholder-hint')?.textContent).toBe('点击重试');
+});
+
+it('ShimmerImage 仅传 placeholderState=deferred 时不残留 data-pending 且标为可交互；DressImage 透传 placeholderReason/Label', () => {
+  act(() => {
+    root.render(
+      h(ShimmerImage, {
+        src: '/deferred.png',
+        alt: '相册图',
+        mediaLoading: true,
+        placeholderState: 'deferred',
+      }),
+    );
+  });
+  const placeholder = host.querySelector('.weq-image-placeholder')!;
+  expect(placeholder.hasAttribute('data-pending')).toBe(false);
+  expect(placeholder.hasAttribute('data-interactive')).toBe(true);
+  expect(placeholder.querySelector('.weq-image-placeholder-hint')?.textContent).toBe('点击加载');
+
+  act(() => {
+    root.render(
+      h(
+        CdnContext.Provider,
+        { value: { cdn: false, remote: true, remoteDress: true } },
+        h(DressImage, {
+          placeholder: true,
+          placeholderState: 'offline',
+          placeholderReason: 'static',
+          placeholderLabel: '装扮封面',
+          src: '/_media/dress?src=https%3A%2F%2Ftianquan.gtimg.cn%2Fcard%2Fitem%2F123%2Fnew1.jpg',
+          alt: '名片',
+        }),
+      ),
+    );
+  });
+  const dressPlaceholder = host.querySelector('.weq-image-placeholder')!;
+  expect(dressPlaceholder.getAttribute('data-placeholder-state')).toBe('offline');
+  expect(dressPlaceholder.hasAttribute('data-interactive')).toBe(false);
+  expect(dressPlaceholder.querySelector('.weq-image-placeholder-hint')?.textContent).toBe(
+    '离线无法获取',
+  );
+  expect(
+    dressPlaceholder
+      .querySelector('.weq-image-placeholder-hint')
+      ?.classList.contains('qq-media-missing-text'),
+  ).toBe(false);
+
+  const networkCopy = describeMediaPlaceholder({
+    state: 'offline',
+    reason: 'network',
+    label: '图片',
+    interactive: true,
+  });
+  expect(networkCopy.action).toBe('点击重试');
+  expect(networkCopy.action).not.toContain('·');
+});
+
+it('三套 SVG 头像采用全幅 rect 底盘，MessageDeviceIcon 精简 Finder 并统一线框平板', () => {
+  act(() => {
+    root.render(h(DefaultAvatar, { seed: 'u-1' }));
+  });
+  const defaultSvg = host.querySelector('svg')!;
+  expect(defaultSvg.querySelector('clipPath')).toBeNull();
+  expect(defaultSvg.querySelector('rect[width="96"][height="96"]')).not.toBeNull();
+
+  const aiSvg = decodeURIComponent(aiAssistantAvatarDataUri().replace('data:image/svg+xml,', ''));
+  expect(aiSvg).toContain('<rect width="64" height="64" fill="url(#g)"/>');
+  expect(aiSvg).not.toContain('<circle cx="32" cy="32" r="32"');
+
+  const devSvg = decodeURIComponent(
+    deviceAvatarDataUri('dataline_phone').replace('data:image/svg+xml,', ''),
+  );
+  expect(devSvg).toContain('<rect width="64" height="64" fill="url(#g)"/>');
+  expect(devSvg).not.toContain('<circle cx="32" cy="32" r="32"');
+
+  act(() => {
+    root.render(
+      h(
+        Fragment,
+        null,
+        h(MessageDeviceIcon, { kind: 'macos', label: 'Mac' }),
+        h(MessageDeviceIcon, { kind: 'android', form: 'pad', label: 'Android 平板' }),
+        h(MessageDeviceIcon, { kind: 'ios', form: 'pad', label: 'iPad' }),
+      ),
+    );
+  });
+  const svgs = host.querySelectorAll('svg');
+  expect(svgs[0]!.innerHTML).not.toContain('opacity="0.2"');
+  expect(svgs[1]!.innerHTML).not.toContain('fill-rule="evenodd"');
+  expect(svgs[2]!.innerHTML).toContain('fill="none"');
 });

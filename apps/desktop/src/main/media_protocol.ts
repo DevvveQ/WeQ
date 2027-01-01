@@ -381,6 +381,16 @@ function offlineMediaResponse(reason: MediaOfflineReason): Response {
   });
 }
 
+function resolveAccountOfflineReason(
+  context: ReturnType<typeof getAppContext>,
+  services: NonNullable<ReturnType<typeof getAppContext>['services']>,
+): MediaOfflineReason | null {
+  const onlineAllowed = services.mediaDownload?.isOnlineAllowed?.() ?? true;
+  if (!onlineAllowed) return context.accountIsStatic ? 'static' : 'online-disabled';
+  if (context.accountIsStatic) return 'static';
+  return null;
+}
+
 async function detectFileImageMime(
   handle: Awaited<ReturnType<typeof open>>,
 ): Promise<string | null> {
@@ -1597,6 +1607,9 @@ async function routeMediaRequest(
               checkCover();
               return cachedResponse;
             }
+            const coverOffline = resolveAccountOfflineReason(getAppContext(), accountServices);
+            if (coverOffline) return offlineMediaResponse(coverOffline);
+            if (!scopedNetworkAllowed('video-cover')) return deferredMediaResponse();
             // 封面不是独立文件，而是视频 NTV2 富媒体记录的 files[1] 子文件：
             // 用 videoToken 走与原片同一组 OIDB 命令，节点 subType=100 / type=1。
             const element =
@@ -1818,6 +1831,10 @@ async function routeMediaRequest(
             const response = await fileResponse(cachePath);
             return file ? movPlaybackResponse(response) : response;
           }
+          const videoOffline = resolveAccountOfflineReason(getAppContext(), accountServices);
+          if (videoOffline) return offlineMediaResponse(videoOffline);
+          // 渲染端失败后探针（HEAD）仅用于区分离线不可获取，不重新触发 OIDB 签名与流式下载。
+          if (request.method === 'HEAD') return notFound('video not found');
           const sign = async () => {
             if (file) {
               return file.conv === null
@@ -2011,14 +2028,30 @@ async function routeMediaRequest(
           const pack = q.get('pack') ?? '';
           const hash = q.get('hash') ?? '';
           if (!pack || !hash) return notFound('mface needs pack+hash');
+          const context = getAppContext();
+          const onlineAllowed = services.mediaDownload?.isOnlineAllowed?.() ?? true;
           // enc=tea → 商城表情包浏览器：下载 CDN 加密流，用 packId 恢复的 QQTEA
           // 密钥（或前端手动输入时间戳派生的 key）解密成 GIF。解密失败时回退到
           // 明文 CDN（raw GIF / PNG）与本地缓存路径，保证贴纸仍可显示。
           if (q.get('enc') === 'tea') {
             const key = developmentDressToolsEnabled() ? (q.get('key') ?? '') : '';
+            if (!onlineAllowed) {
+              const local = await services.emoji.getMarketFace(pack, hash, true);
+              if (local) return cachedMediaFileResponse(local);
+              return offlineMediaResponse(context.accountIsStatic ? 'static' : 'online-disabled');
+            }
             let path = await services.emoji.getMarketPackImage(pack, hash, key || undefined);
             if (!path) path = await services.emoji.getMarketFace(pack, hash);
             return path ? cachedMediaFileResponse(path) : notFound('mface not found');
+          }
+          if (!onlineAllowed) {
+            const local = await services.emoji.getMarketFace(pack, hash, true);
+            if (local) return cachedMediaFileResponse(local);
+            return offlineMediaResponse(context.accountIsStatic ? 'static' : 'online-disabled');
+          }
+          if (!scopedNetworkAllowed('emoji')) {
+            const local = await services.emoji.getMarketFace(pack, hash, true);
+            return local ? cachedMediaFileResponse(local) : deferredMediaResponse();
           }
           const path = await services.emoji.getMarketFace(pack, hash);
           return path ? cachedMediaFileResponse(path) : notFound('mface not found');

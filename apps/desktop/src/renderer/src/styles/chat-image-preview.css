@@ -199,14 +199,15 @@ html[data-theme='dark'] .weq-image-placeholder:not([data-placeholder-state]) {
 }
 
 :is(.weq-image-placeholder, .qq-media-missing)[data-placeholder-state='unsafe-preview'] {
-  --weq-mp-bg-top: color-mix(in srgb, #4f6482 4.5%, var(--weq-bg-surface));
-  --weq-mp-bg-bottom: color-mix(in srgb, #4f6482 9%, var(--weq-bg-surface));
-  --weq-mp-border: color-mix(in srgb, #4f6482 22%, transparent);
+  --weq-mp-tone: color-mix(in srgb, var(--weq-list-info-ink) 42%, var(--weq-fg-secondary));
+  --weq-mp-bg-top: color-mix(in srgb, var(--weq-mp-tone) 4.5%, var(--weq-bg-surface));
+  --weq-mp-bg-bottom: color-mix(in srgb, var(--weq-mp-tone) 9%, var(--weq-bg-surface));
+  --weq-mp-border: color-mix(in srgb, var(--weq-mp-tone) 22%, var(--weq-border-subtle));
   --weq-mp-border-hover: color-mix(in srgb, var(--weq-accent-effective) 46%, transparent);
-  --weq-mp-badge-top: color-mix(in srgb, #4f6482 13%, var(--weq-bg-surface));
-  --weq-mp-badge-bottom: color-mix(in srgb, #4f6482 21%, var(--weq-bg-surface));
-  --weq-mp-badge-ring: color-mix(in srgb, #4f6482 16%, transparent);
-  --weq-mp-icon: #4f6482;
+  --weq-mp-badge-top: color-mix(in srgb, var(--weq-mp-tone) 13%, var(--weq-bg-surface));
+  --weq-mp-badge-bottom: color-mix(in srgb, var(--weq-mp-tone) 21%, var(--weq-bg-surface));
+  --weq-mp-badge-ring: color-mix(in srgb, var(--weq-mp-tone) 16%, transparent);
+  --weq-mp-icon: var(--weq-mp-tone);
   --weq-mp-action: var(--weq-accent-effective);
 }
 
@@ -239,27 +240,28 @@ html[data-theme='dark']
 
 html[data-theme='dark']
   :is(.weq-image-placeholder, .qq-media-missing)[data-placeholder-state='failed'] {
-  --weq-mp-bg-top: color-mix(in srgb, #f87171 6%, var(--weq-bg-surface));
-  --weq-mp-bg-bottom: color-mix(in srgb, #f87171 9.5%, var(--weq-bg-surface));
-  --weq-mp-border: color-mix(in srgb, #f87171 22%, rgba(255, 255, 255, 0.08));
-  --weq-mp-border-hover: color-mix(in srgb, #f87171 42%, transparent);
-  --weq-mp-badge-top: color-mix(in srgb, #f87171 16%, var(--weq-bg-surface));
-  --weq-mp-badge-bottom: color-mix(in srgb, #f87171 24%, var(--weq-bg-surface));
-  --weq-mp-badge-ring: color-mix(in srgb, #f87171 22%, transparent);
-  --weq-mp-icon: #fca5a5;
+  --weq-mp-bg-top: color-mix(in srgb, var(--weq-list-alert-ink) 6%, var(--weq-bg-surface));
+  --weq-mp-bg-bottom: color-mix(in srgb, var(--weq-list-alert-ink) 9.5%, var(--weq-bg-surface));
+  --weq-mp-border: color-mix(in srgb, var(--weq-list-alert-ink) 22%, rgba(255, 255, 255, 0.08));
+  --weq-mp-border-hover: color-mix(in srgb, var(--weq-list-alert-ink) 42%, transparent);
+  --weq-mp-badge-top: color-mix(in srgb, var(--weq-list-alert-ink) 16%, var(--weq-bg-surface));
+  --weq-mp-badge-bottom: color-mix(in srgb, var(--weq-list-alert-ink) 24%, var(--weq-bg-surface));
+  --weq-mp-badge-ring: color-mix(in srgb, var(--weq-list-alert-ink) 22%, transparent);
+  --weq-mp-icon: var(--weq-list-alert-ink);
   --weq-mp-action: var(--weq-fg-secondary);
 }
 
 html[data-theme='dark']
   :is(.weq-image-placeholder, .qq-media-missing)[data-placeholder-state='unsafe-preview'] {
-  --weq-mp-bg-top: color-mix(in srgb, #6482ad 11%, var(--weq-bg-surface));
-  --weq-mp-bg-bottom: color-mix(in srgb, #6482ad 17%, var(--weq-bg-surface));
-  --weq-mp-border: color-mix(in srgb, #8fb0dc 24%, transparent);
+  --weq-mp-tone: color-mix(in srgb, var(--weq-list-info-ink) 56%, var(--weq-fg-secondary));
+  --weq-mp-bg-top: color-mix(in srgb, var(--weq-mp-tone) 11%, var(--weq-bg-surface));
+  --weq-mp-bg-bottom: color-mix(in srgb, var(--weq-mp-tone) 17%, var(--weq-bg-surface));
+  --weq-mp-border: color-mix(in srgb, var(--weq-mp-tone) 24%, rgba(255, 255, 255, 0.08));
   --weq-mp-border-hover: color-mix(in srgb, var(--weq-accent-effective) 52%, transparent);
-  --weq-mp-badge-top: color-mix(in srgb, #6482ad 24%, var(--weq-bg-surface));
-  --weq-mp-badge-bottom: color-mix(in srgb, #6482ad 34%, var(--weq-bg-surface));
-  --weq-mp-badge-ring: color-mix(in srgb, #9fb7d8 22%, transparent);
-  --weq-mp-icon: #a9c3e6;
+  --weq-mp-badge-top: color-mix(in srgb, var(--weq-mp-tone) 24%, var(--weq-bg-surface));
+  --weq-mp-badge-bottom: color-mix(in srgb, var(--weq-mp-tone) 34%, var(--weq-bg-surface));
+  --weq-mp-badge-ring: color-mix(in srgb, var(--weq-mp-tone) 22%, transparent);
+  --weq-mp-icon: color-mix(in srgb, var(--weq-list-info-ink) 72%, var(--weq-fg-primary));
   --weq-mp-action: color-mix(in srgb, var(--weq-accent-effective) 82%, #ffffff);
 }
 
@@ -269,7 +271,13 @@ html[data-theme='dark']
   button.weq-media-inline,
   button.qq-mface-wrap,
   button.weq-qzal-media-body,
-  .weq-qzal-album-card
+  .weq-qzal-album-card,
+  button.weq-contact-dress-thumb,
+  button.group-album-media-card,
+  button.group-feed-media-item,
+  button.weq-qzn-video-open,
+  button.weq-qzn-picture,
+  button.weq-otd-lightbox-fallback-btn
 ):hover :is(.weq-image-placeholder, .qq-media-missing)[data-placeholder-state][data-interactive],
 button.qq-media-missing[data-placeholder-state][data-interactive]:hover {
   box-shadow: inset 0 0 0 1px var(--weq-mp-border-hover);
@@ -280,7 +288,13 @@ button.qq-media-missing[data-placeholder-state][data-interactive]:hover {
     button.weq-media-inline,
     button.qq-mface-wrap,
     button.weq-qzal-media-body,
-    .weq-qzal-album-card
+    .weq-qzal-album-card,
+    button.weq-contact-dress-thumb,
+    button.group-album-media-card,
+    button.group-feed-media-item,
+    button.weq-qzn-video-open,
+    button.weq-qzn-picture,
+    button.weq-otd-lightbox-fallback-btn
   ):hover
   :is(.weq-image-placeholder, .qq-media-missing)[data-placeholder-state][data-interactive]
   .weq-mp-affordance-chevron,
@@ -293,7 +307,13 @@ button.qq-media-missing[data-placeholder-state][data-interactive]:hover .weq-mp-
     button.weq-media-inline,
     button.qq-mface-wrap,
     button.weq-qzal-media-body,
-    .weq-qzal-album-card
+    .weq-qzal-album-card,
+    button.weq-contact-dress-thumb,
+    button.group-album-media-card,
+    button.group-feed-media-item,
+    button.weq-qzn-video-open,
+    button.weq-qzn-picture,
+    button.weq-otd-lightbox-fallback-btn
   ):hover
   :is(.weq-image-placeholder, .qq-media-missing)[data-placeholder-state][data-interactive]
   .weq-mp-affordance-retry,
@@ -343,7 +363,7 @@ button.qq-media-missing[data-placeholder-state][data-interactive]:hover .weq-mp-
   max-width: 100%;
 }
 
-.weq-mp-title {
+:is(.weq-image-placeholder, .qq-media-missing)[data-placeholder-state] .weq-mp-title {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -452,8 +472,10 @@ button.qq-media-missing[data-placeholder-state][data-interactive]:hover .weq-mp-
   }
 }
 
-/* 迷你缩略图 / 引用框：仅显示居中图标 */
-@container weq-media-placeholder (width < 80px) or (height < 56px) {
+/* 迷你缩略图 / 引用框：仅显示居中图标（宽横条 width >= 132px 在 36px 以上保留单行文字） */
+@container weq-media-placeholder (width < 80px) or (height < 36px) or (
+  (width < 132px) and (height < 56px)
+) {
   .weq-mp-inner {
     padding: 4px;
   }
@@ -464,7 +486,9 @@ button.qq-media-missing[data-placeholder-state][data-interactive]:hover .weq-mp-
   }
 }
 
-@container weq-media-placeholder (width <= 56px) or (height <= 56px) {
+@container weq-media-placeholder (width <= 56px) or (height <= 36px) or (
+  (width < 132px) and (height <= 56px)
+) {
   .weq-mp-badge {
     width: 24px;
     height: 24px;
@@ -505,7 +529,14 @@ html[data-theme='dark'] .qq-media-missing[role='img']:not([data-placeholder-stat
       button.qq-media-wrap,
       button.weq-media-inline,
       button.qq-mface-wrap,
-      .weq-qzal-album-card
+      button.weq-qzal-media-body,
+      .weq-qzal-album-card,
+      button.weq-contact-dress-thumb,
+      button.group-album-media-card,
+      button.group-feed-media-item,
+      button.weq-qzn-video-open,
+      button.weq-qzn-picture,
+      button.weq-otd-lightbox-fallback-btn
     ):hover
     .weq-mp-affordance,
   button.qq-media-missing:hover .weq-mp-affordance {

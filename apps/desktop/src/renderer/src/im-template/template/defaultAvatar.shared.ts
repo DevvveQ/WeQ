@@ -1,67 +1,80 @@
 type AvatarPalette = {
-  bg: string;
-  ring: string;
+  bgTop: string;
+  bgBottom: string;
   body: string;
+  bodyBottom: string;
   face: string;
   eye: string;
-  accent: string;
+  cheek: string;
   shadow: string;
 };
 
 export const PALETTES: AvatarPalette[] = [
   {
-    bg: '#eef6ff',
-    ring: '#d8ebff',
-    body: '#dce8f3',
-    face: '#f8fbff',
-    eye: '#8aa0b2',
-    accent: '#1298f0',
-    shadow: '#d4e2ee',
+    // 晴空蓝
+    bgTop: '#45c4ff',
+    bgBottom: '#137df5',
+    body: '#ffffff',
+    bodyBottom: '#e7f3ff',
+    face: '#ffffff',
+    eye: '#173866',
+    cheek: '#ff8da1',
+    shadow: '#0848a8',
   },
   {
-    bg: '#effaf4',
-    ring: '#d8f0e2',
-    body: '#dcebe3',
-    face: '#fbfffd',
-    eye: '#83a08d',
-    accent: '#21c978',
-    shadow: '#d3e4da',
+    // 青柠薄荷
+    bgTop: '#3ee0a4',
+    bgBottom: '#0ea375',
+    body: '#ffffff',
+    bodyBottom: '#e6faf2',
+    face: '#ffffff',
+    eye: '#124537',
+    cheek: '#ff9687',
+    shadow: '#075c42',
   },
   {
-    bg: '#fff7e8',
-    ring: '#f4e3bf',
-    body: '#ece0ca',
-    face: '#fffdf8',
-    eye: '#a19379',
-    accent: '#ffb22d',
-    shadow: '#e8d9bb',
+    // 暖阳蜜桃
+    bgTop: '#ffc457',
+    bgBottom: '#f27824',
+    body: '#ffffff',
+    bodyBottom: '#fff2e2',
+    face: '#ffffff',
+    eye: '#542a0e',
+    cheek: '#ff7575',
+    shadow: '#a34408',
   },
   {
-    bg: '#fff0f3',
-    ring: '#f2d7df',
-    body: '#eadce2',
-    face: '#fff9fb',
-    eye: '#a18691',
-    accent: '#ff6b8d',
-    shadow: '#e5d1da',
+    // 樱花粉莓
+    bgTop: '#ff90b3',
+    bgBottom: '#e6427d',
+    body: '#ffffff',
+    bodyBottom: '#ffeaf2',
+    face: '#ffffff',
+    eye: '#541835',
+    cheek: '#ff6691',
+    shadow: '#99184a',
   },
   {
-    bg: '#f3f1ff',
-    ring: '#dedafd',
-    body: '#e0ddf0',
-    face: '#fbfaff',
-    eye: '#8c88aa',
-    accent: '#7c6cf2',
-    shadow: '#d8d3ee',
+    // 星云淡紫
+    bgTop: '#a48eff',
+    bgBottom: '#5f49e6',
+    body: '#ffffff',
+    bodyBottom: '#efeaff',
+    face: '#ffffff',
+    eye: '#271c5c',
+    cheek: '#ff8ab5',
+    shadow: '#322099',
   },
   {
-    bg: '#f1fbfb',
-    ring: '#d8eeee',
-    body: '#dceaea',
-    face: '#fbffff',
-    eye: '#7f9d9d',
-    accent: '#1ab3bd',
-    shadow: '#d3e5e5',
+    // 海盐青碧
+    bgTop: '#36dede',
+    bgBottom: '#0c8fa8',
+    body: '#ffffff',
+    bodyBottom: '#e6f9fa',
+    face: '#ffffff',
+    eye: '#103e4a',
+    cheek: '#ff9682',
+    shadow: '#075266',
   },
 ];
 

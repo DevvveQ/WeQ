@@ -7,10 +7,10 @@
  * rather than `resources/brand/logo.png` — serving that would mean opening an
  * unauthenticated static route.
  *
- * Visually it mirrors the app's own landing screen (`.weq-home-shell`): same
- * accent (#0099ff), same pale multi-stop gradient, same fine dot grid. The
- * aurora blobs are the one addition — a static gradient reads as "unstyled" on
- * an otherwise empty page.
+ * Visually it mirrors the app's own landing screen (`.weq-home-shell`): bright
+ * cobalt accent synced with the inline brand mark (`#1E63FF`–`#18BFFF`), pale
+ * multi-stop gradient, and fine dot grid. The aurora blobs are the one addition
+ * — a static gradient reads as "unstyled" on an otherwise empty page.
  */
 
 export const LOGIN_PAGE = `<!doctype html>
@@ -22,14 +22,14 @@ export const LOGIN_PAGE = `<!doctype html>
 <title>WeQ - 登录</title>
 <style>
   :root {
-    --accent: #0099ff;
-    --action: #006cb8;
-    --action-hover: #005b9c;
+    --accent: #1877ff;
+    --action: #1a68eb;
+    --action-hover: #1456cc;
     --fg: #142235;
     --fg-muted: #5b7d99;
     --field-placeholder: color-mix(in srgb, var(--fg-muted) 88%, var(--fg));
     --card: rgba(255, 255, 255, 0.72);
-    --card-border: rgba(0, 153, 255, 0.16);
+    --card-border: rgba(24, 119, 255, 0.16);
     --field: rgba(255, 255, 255, 0.78);
     --field-border: rgba(20, 34, 53, 0.13);
     --danger: #c0392f;
@@ -42,7 +42,7 @@ export const LOGIN_PAGE = `<!doctype html>
       --fg-muted: #8ba6bd;
       --field-placeholder: var(--fg-muted);
       --card: rgba(23, 29, 37, 0.72);
-      --card-border: rgba(0, 153, 255, 0.2);
+      --card-border: rgba(24, 119, 255, 0.22);
       --field: rgba(13, 17, 23, 0.68);
       --field-border: rgba(255, 255, 255, 0.11);
       --danger: #ff7b70;
@@ -63,7 +63,7 @@ export const LOGIN_PAGE = `<!doctype html>
     font: 15px/1.6 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
     /* Same multi-stop wash as .weq-home-shell in the app. */
     background:
-      radial-gradient(ellipse at 14% 16%, rgba(0, 153, 255, 0.11) 0, transparent 42%),
+      radial-gradient(ellipse at 14% 16%, rgba(24, 119, 255, 0.11) 0, transparent 42%),
       radial-gradient(ellipse at 78% 14%, rgba(255, 220, 83, 0.10) 0, transparent 38%),
       radial-gradient(ellipse at 82% 82%, rgba(83, 206, 144, 0.09) 0, transparent 42%),
       radial-gradient(ellipse at 36% 88%, rgba(132, 126, 224, 0.055) 0, transparent 46%),
@@ -73,7 +73,7 @@ export const LOGIN_PAGE = `<!doctype html>
   @media (prefers-color-scheme: dark) {
     body {
       background:
-        radial-gradient(ellipse at 14% 16%, rgba(0, 153, 255, 0.16) 0, transparent 44%),
+        radial-gradient(ellipse at 14% 16%, rgba(24, 119, 255, 0.16) 0, transparent 44%),
         radial-gradient(ellipse at 80% 84%, rgba(83, 206, 144, 0.10) 0, transparent 44%),
         linear-gradient(150deg, #10161e 0%, #0d1117 52%, #121a22 100%);
     }
@@ -100,7 +100,7 @@ export const LOGIN_PAGE = `<!doctype html>
   }
   .aurora i:nth-child(1) {
     width: 44vmax; height: 44vmax; top: 8%; left: 6%;
-    background: radial-gradient(circle, rgba(0, 153, 255, 0.5), transparent 68%);
+    background: radial-gradient(circle, rgba(24, 119, 255, 0.48), transparent 68%);
     animation: drift-a 26s ease-in-out infinite;
   }
   .aurora i:nth-child(2) {
@@ -136,10 +136,10 @@ export const LOGIN_PAGE = `<!doctype html>
     opacity: 0.2;
     mix-blend-mode: multiply;
     background-image:
-      radial-gradient(circle at 14% 22%, rgba(0, 153, 255, 0.22) 0 0.34px, transparent 0.42px),
+      radial-gradient(circle at 14% 22%, rgba(24, 119, 255, 0.22) 0 0.34px, transparent 0.42px),
       radial-gradient(circle at 73% 31%, rgba(112, 96, 54, 0.18) 0 0.3px, transparent 0.42px),
       radial-gradient(circle at 46% 78%, rgba(31, 104, 79, 0.18) 0 0.32px, transparent 0.44px),
-      radial-gradient(circle at 88% 66%, rgba(0, 153, 255, 0.12) 0 0.28px, transparent 0.42px);
+      radial-gradient(circle at 88% 66%, rgba(24, 119, 255, 0.12) 0 0.28px, transparent 0.42px);
     background-size: 13px 17px, 19px 23px, 29px 31px, 37px 41px;
     background-position: 0 0, 7px 11px, 17px 5px, 23px 29px;
   }
@@ -170,7 +170,7 @@ export const LOGIN_PAGE = `<!doctype html>
   .mark {
     width: 74px; height: 74px;
     margin: 0 auto 16px;
-    filter: drop-shadow(0 12px 22px rgba(0, 122, 204, 0.26));
+    filter: drop-shadow(0 12px 22px rgba(26, 104, 235, 0.26));
     animation: float 6.5s ease-in-out infinite;
   }
   @keyframes float {
@@ -239,12 +239,12 @@ export const LOGIN_PAGE = `<!doctype html>
     border: 0;
     border-radius: 10px;
     cursor: pointer;
-    box-shadow: 0 10px 24px -12px rgba(0, 122, 204, 0.75);
+    box-shadow: 0 10px 24px -12px rgba(26, 104, 235, 0.72);
     transition: box-shadow 220ms ease, background-color 220ms ease;
   }
   button:hover:not(:disabled) {
     background: var(--action-hover);
-    box-shadow: 0 14px 30px -12px rgba(0, 122, 204, 0.85);
+    box-shadow: 0 14px 30px -12px rgba(26, 104, 235, 0.84);
   }
   button:disabled { cursor: default; opacity: 0.62; box-shadow: none; }
 
@@ -294,18 +294,28 @@ export const LOGIN_PAGE = `<!doctype html>
 <form id="f">
   <svg class="mark" viewBox="0 0 64 64" fill="none" aria-hidden="true">
     <defs>
-      <linearGradient id="g" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
-        <stop stop-color="#1f7bff" />
-        <stop offset="1" stop-color="#12b5ff" />
+      <linearGradient id="weq-bg" x1="8" y1="54" x2="54" y2="8" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stop-color="#1E63FF" />
+        <stop offset="52%" stop-color="#138DFF" />
+        <stop offset="100%" stop-color="#18BFFF" />
       </linearGradient>
+      <linearGradient id="weq-lock" x1="44" y1="61" x2="61" y2="38" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stop-color="#1A73FF" />
+        <stop offset="100%" stop-color="#12ADFF" />
+      </linearGradient>
+      <mask id="weq-cutout" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+        <rect width="64" height="64" fill="#fff" />
+        <path d="M48.8 48.0V43.5a4.1 4.1 0 0 1 8.2 0v4.5Z" fill="#000" stroke="#000" stroke-width="6.8" stroke-linejoin="round" />
+        <rect x="44.1" y="47.4" width="17.6" height="14.0" rx="3.4" fill="#000" stroke="#000" stroke-width="4.0" stroke-linejoin="round" />
+      </mask>
     </defs>
-    <circle cx="29" cy="29" r="25" fill="url(#g)" />
-    <path d="m22 44-5.5 10 11-3.4 1.6-6.6H22Z" fill="url(#g)" />
-    <path d="M29 12c-6.9 0-12 5.6-12 13 0 3.3-1.4 5.4-2.6 7.2-1 1.6-1.9 2.9-1.4 4.5.6 1.9 2.9 2.6 5.4 2.9 1.2 2.6 5.4 4.6 10.6 4.6s9.4-2 10.6-4.6c2.5-.3 4.8-1 5.4-2.9.5-1.6-.4-2.9-1.4-4.5-1.2-1.8-2.6-3.9-2.6-7.2 0-7.4-5.1-13-12-13Z" fill="#fff" />
-    <rect x="39" y="41" width="21" height="17" rx="4.5" fill="#fff" />
-    <path d="M44 41v-4a5.5 5.5 0 0 1 11 0v4" stroke="#fff" stroke-width="3.6" stroke-linecap="round" />
-    <circle cx="49.5" cy="48" r="2.5" fill="url(#g)" />
-    <rect x="48.3" y="48" width="2.4" height="4.4" rx="1.2" fill="url(#g)" />
+    <g mask="url(#weq-cutout)">
+      <circle cx="29.4" cy="29.4" r="27.2" fill="url(#weq-bg)" />
+      <path fill="#fff" d="M29.1 11.7c8.3 0 13.5 5.9 13.0 16.4 2.55 2.75 4.55 6.4 4.35 9.65-.12 1.85-1.5 2.05-3.9-.15-1.35 6.55-6.35 10.3-13.45 10.3S17.0 44.15 15.65 37.6c-2.4 2.2-3.78 2.0-3.9.15-.2-3.25 1.8-6.9 4.35-9.65-.5-10.5 4.7-16.4 13.0-16.4Z" />
+    </g>
+    <path d="M48.8 48.2V43.5a4.1 4.1 0 0 1 8.2 0v4.7" stroke="url(#weq-lock)" stroke-width="2.9" stroke-linecap="round" />
+    <rect x="44.1" y="47.4" width="17.6" height="14.0" rx="3.4" fill="url(#weq-lock)" />
+    <path fill="#fff" d="M52.9 51.35a2.1 2.1 0 0 0-1.02 3.93v2.32a1.02 1.02 0 1 0 2.04 0v-2.32a2.1 2.1 0 0 0-1.02-3.93Z" />
   </svg>
 
   <h1>WeQ</h1>

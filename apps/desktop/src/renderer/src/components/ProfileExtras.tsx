@@ -1,5 +1,5 @@
 import { eventTimeFormatter } from '@weq/time';
-import { useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
   ChevronRight,
   GraduationCap,
@@ -29,6 +29,7 @@ import { ContactInlineError, ContactRow, ContactSection } from './contactProfile
 import { useTabActive } from './RetainedTabs.shared';
 import { trpc } from '../trpc/client';
 import { albumMediaUrl } from '../lib/resourceUrl';
+import { MediaPlaceholderBody } from './MediaPlaceholder';
 import { ShimmerImage } from './ShimmerImage';
 import { extrasPageWarning, mergeExtrasPages, nextExtrasCursor } from '../lib/profileExtrasPages';
 import { educationDegree, educationRows, educationYears } from '../lib/profileEducation';
@@ -685,10 +686,32 @@ export function ProfileLabelAlbumContent({
   );
 }
 function ProfilePhoto({ src, alt }: { src: string; alt: string }) {
-  return !src ? (
-    <span className="weq-extras-photo-error">图片暂不可用</span>
-  ) : (
-    <ShimmerImage src={albumMediaUrl(src)} alt={alt} loading="lazy" />
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+  if (!src) {
+    return (
+      <span
+        className="weq-image-placeholder"
+        data-placeholder-state="failed"
+        role="img"
+        aria-label={`${alt || '照片'}加载失败`}
+      >
+        <MediaPlaceholderBody state="failed" label="照片" interactive={false} />
+      </span>
+    );
+  }
+  return (
+    <ShimmerImage
+      src={albumMediaUrl(src)}
+      alt={alt}
+      loading="lazy"
+      placeholderState={failed ? 'failed' : undefined}
+      placeholderLabel="照片"
+      placeholderInteractive={false}
+      onError={() => setFailed(true)}
+    />
   );
 }
 function Photos({

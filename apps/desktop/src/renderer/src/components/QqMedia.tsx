@@ -96,6 +96,7 @@ import {
 } from '../lib/chatMediaSize';
 import {
   isOfflineReasonRetryable,
+  parseMediaUnavailableHeaders,
   type MediaOfflineReason,
   type MediaPlaceholderState,
   type MediaUnavailableState,
@@ -228,6 +229,15 @@ function QqMediaMissing({
     interactive: interactive ?? Boolean(onRetry || hint),
     hint,
   });
+  const retryAriaLabel =
+    hint?.replace(/^点击/, '') ??
+    (state === 'deferred'
+      ? `加载${label}`
+      : state === 'offline'
+        ? `重新检查${label}`
+        : state === 'unsafe-preview'
+          ? `查看${label}原图`
+          : `重试加载${label}`);
   return (
     <Control
       type={onRetry ? 'button' : undefined}
@@ -235,11 +245,9 @@ function QqMediaMissing({
       data-placeholder-state={state}
       data-interactive={copy.interactive ? '' : undefined}
       style={style}
-      role={onRetry || hint ? undefined : 'img'}
+      role={onRetry || copy.interactive ? undefined : 'img'}
       aria-hidden={!onRetry && copy.interactive ? true : undefined}
-      aria-label={
-        onRetry ? copy.action?.replace(/^点击/, '') : copy.interactive ? undefined : copy.tooltip
-      }
+      aria-label={onRetry ? retryAriaLabel : copy.interactive ? undefined : copy.tooltip}
       title={copy.tooltip}
       onClick={onRetry}
       onKeyDown={onRetry ? mediaKeyDown : undefined}
@@ -320,7 +328,6 @@ export function QqImage({
   if (str(data, 'thumbnailUrl')) params.small = str(data, 'thumbnailUrl');
   if (md5) params.md5 = md5;
   const wantThumbnail = !isAnimatedEmoji;
-  const cacheOnlyEmoji = isAnimatedEmoji && limited && !behavior.dataSaverEmoji && !loadMedia;
   const originalProxySrc = mediaUrl('pic', { ...params, intent: 'interactive' });
   const proxySrc = mediaUrl('pic', {
     ...params,
@@ -580,7 +587,7 @@ export function QqImage({
           <ShimmerImage
             suspendOffscreen
             remoteImageSrc={source === proxySrc ? directThumbnail : null}
-            abortableThumbnail={source === proxySrc && (wantThumbnail || cacheOnlyEmoji)}
+            abortableThumbnail={source === proxySrc}
             onThumbnailError={tryNextImage}
             reuseRemoteCache
             mediaLoading={loading || (!isAnimatedEmoji && !usingLocalPreview)}
@@ -657,10 +664,13 @@ export function QqVideo({
   const ownerDocument = useRenderDocument();
   const [playing, setPlaying] = useState(bubble);
   const tabActive = useTabActive();
-  const [videoBroken, setVideoBroken] = useState(false);
+  const [videoUnavailable, setVideoUnavailable] = useState<MediaUnavailableState>();
+  const videoBroken = videoUnavailable != null;
   const [attempt, setAttempt] = useState(0);
   const playerRef = useRef<HTMLVideoElement>(null);
   const focusPlayer = useRef(false);
+  const probeRef = useRef<AbortController | null>(null);
+  useEffect(() => () => probeRef.current?.abort(), []);
   useEffect(() => {
     if (playing && !videoBroken && focusPlayer.current) {
       playerRef.current?.focus({ preventScroll: true });
@@ -706,17 +716,24 @@ export function QqVideo({
 
   // Original couldn't be located locally or downloaded → missing placeholder.
   // bubble mode: show templateName as label so the user knows what it was.
-  const missingVideo = videoBroken ? (
+  const videoCanRetry =
+    interactive &&
+    videoUnavailable != null &&
+    (videoUnavailable.state !== 'offline' || isOfflineReasonRetryable(videoUnavailable.reason));
+  const missingVideo = videoUnavailable ? (
     <QqMediaMissing
-      label={bubble && templateName ? templateName : '该视频'}
+      label={bubble && templateName ? templateName : '视频'}
+      state={videoUnavailable.state}
+      reason={videoUnavailable.reason}
+      interactive={videoCanRetry}
       style={{ ...style, minWidth: 0, minHeight: 0, padding: 0 }}
-      hint={interactive ? '点击重试加载视频' : undefined}
       onRetry={
-        interactive
+        videoCanRetry
           ? () => {
+              probeRef.current?.abort();
               focusPlayer.current = true;
               setAttempt((value) => value + 1);
-              setVideoBroken(false);
+              setVideoUnavailable(undefined);
               setPlaying(true);
             }
           : undefined
@@ -724,6 +741,7 @@ export function QqVideo({
     />
   ) : null;
 
+  const isProxyVideo = !attachment?.src && !localPath && !localPreviewUrl;
   const videoSrc = mediaRetryUrl(
     resourceForRenderDocument(
       attachment?.src ??
@@ -743,6 +761,36 @@ export function QqVideo({
     ),
     attempt,
   );
+  useEffect(() => {
+    probeRef.current?.abort();
+    setVideoUnavailable(undefined);
+  }, [videoSrc]);
+  const reportVideoError = () => {
+    const initial: MediaUnavailableState =
+      typeof navigator !== 'undefined' && navigator.onLine === false
+        ? { state: 'offline', reason: 'network' }
+        : { state: 'failed' };
+    setVideoUnavailable(initial);
+    if (!isProxyVideo || initial.state === 'offline' || typeof fetch !== 'function') return;
+    probeRef.current?.abort();
+    const controller = new AbortController();
+    probeRef.current = controller;
+    void fetch(videoSrc, { method: 'HEAD', signal: controller.signal })
+      .then((response) => {
+        if (controller.signal.aborted) return;
+        const parsed = parseMediaUnavailableHeaders(response.headers);
+        if (parsed) setVideoUnavailable(parsed);
+      })
+      .catch(() => {
+        if (
+          !controller.signal.aborted &&
+          typeof navigator !== 'undefined' &&
+          navigator.onLine === false
+        ) {
+          setVideoUnavailable({ state: 'offline', reason: 'network' });
+        }
+      });
+  };
   const buffering = useVideoBuffering(videoSrc, tabActive && bubble && playing);
 
   // bubble mode: auto-play muted loop, no controls, fill the circle container.
@@ -762,7 +810,7 @@ export function QqVideo({
           {...buffering.events}
           onError={() => {
             buffering.events.onError();
-            setVideoBroken(true);
+            reportVideoError();
           }}
         />
         {buffering.waiting && <MediaLoadingRing label="正在缓冲视频" />}
@@ -833,7 +881,7 @@ export function QqVideo({
               if (!w || !h) previewSize.remember(videoWidth, videoHeight);
             }}
             onError={() => {
-              setVideoBroken(true);
+              reportVideoError();
               setPlaying(false);
             }}
           />
@@ -870,6 +918,8 @@ export function QqVideo({
             suspendOffscreen
             reuseRemoteCache
             mediaLoading
+            abortableThumbnail={coverSrc === proxyCover}
+            onThumbnailError={() => setPosterBroken(true)}
             className="qq-media-video-poster"
             src={coverSrc}
             style={!w || !h ? { objectFit: 'contain' } : undefined}
@@ -1827,21 +1877,22 @@ export function QqMarketFace({ data, interactive = true }: { data: Data; interac
   }
   // 商城表情与普通图片表情的差异：外层包一层带商城角标的容器，点击弹出
   // 贴近消息的整包小浮层（数据同构本地资源页的商城表情包）。
-  const StickerControl = interactive ? 'button' : 'span';
+  const canInteract = interactive && (!media.state || media.retryable);
+  const StickerControl = canInteract ? 'button' : 'span';
   const label = media.ready ? '查看整组商城表情' : media.label;
   return (
     <StickerControl
-      type={interactive ? 'button' : undefined}
-      aria-label={interactive ? label : undefined}
+      type={canInteract ? 'button' : undefined}
+      aria-label={canInteract ? label : undefined}
       aria-busy={media.loading || undefined}
-      data-load-action={interactive && !media.ready ? true : undefined}
-      onKeyDown={interactive ? mediaKeyDown : undefined}
-      className="qq-mface-wrap qq-media-action"
+      data-load-action={canInteract && !media.ready ? true : undefined}
+      onKeyDown={canInteract ? mediaKeyDown : undefined}
+      className={cn('qq-mface-wrap', canInteract && 'qq-media-action')}
       data-favorite-emoji-source={mediaUrl('mface', { pack, hash })}
       style={style}
-      title={interactive ? label : '商城表情'}
+      title={canInteract ? label : '商城表情'}
       onClick={
-        interactive
+        canInteract
           ? (event) => {
               const target = event.currentTarget;
               media.activate(() => openMarketFaceLightbox(String(pack), hash, target));
@@ -1849,17 +1900,21 @@ export function QqMarketFace({ data, interactive = true }: { data: Data; interac
           : undefined
       }
     >
-      {media.hint ? (
+      {media.state ? (
         <QqMediaMissing
-          label="该表情"
+          label="表情"
           state={media.state}
-          hint={interactive ? media.hint : undefined}
+          reason={media.reason}
+          hint={canInteract ? media.hint : undefined}
+          interactive={canInteract}
           style={{ ...style, minWidth: 0, minHeight: 0, padding: 0 }}
         />
       ) : (
         <ShimmerImage
           suspendOffscreen
           reuseRemoteCache
+          abortableThumbnail
+          onThumbnailError={media.onUnavailable}
           mediaLoading={media.loading}
           className="qq-media-mface"
           width={style.width}
@@ -1868,7 +1923,11 @@ export function QqMarketFace({ data, interactive = true }: { data: Data; interac
           alt="[商城表情]"
           draggable={false}
           onLoad={media.onLoad}
-          onError={media.onError}
+          onError={() =>
+            typeof navigator !== 'undefined' && navigator.onLine === false
+              ? media.onUnavailable({ state: 'offline', reason: 'network' })
+              : media.onError()
+          }
         />
       )}
       <span className="qq-mface-badge" aria-hidden>

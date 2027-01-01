@@ -283,49 +283,59 @@ function writeDiskThumbCache(dir: string, file: string, data: Uint8Array): void 
 }
 // 外层跟随图片框尺寸，内层按比例容纳文案，竖图使用 cover 时也不会裁字。
 // 主聊区托管缩图会识别 X-WeQ-Media-State: unsafe-preview 并改由同源前端占位组件渲染；
-// 非托管 <img> 或导出视图仍可直接展示这份自适应浅深色的矢量占位图。
-const PREVIEW_UNAVAILABLE = `<svg xmlns="http://www.w3.org/2000/svg">
+// 非托管 <img> 或导出视图支持显式 `?theme=light|dark` 锁定主题，缺省时采用柔和中性
+// 高对比自包含微卡，并在系统/Electron 暗色下自动切暗，避免 App 切主题错位时刺眼或字糊。
+function previewUnavailableSvg(theme?: 'light' | 'dark'): string {
+  const lightRules = `
+      .card { fill: url(#bg-light); stroke: rgba(100, 116, 139, 0.32); }
+      .badge { fill: url(#badge-light); stroke: rgba(100, 116, 139, 0.22); }
+      .shield { fill: #ffffff; fill-opacity: 0.82; stroke: #475d78; }
+      .mark { stroke: #475d78; }
+      .dot { fill: #475d78; }
+      .title { fill: #243244; }
+      .action { fill: #1d64c8; }
+      .arrow { stroke: #1d64c8; }`;
+  const darkRules = `
+      .card { fill: url(#bg-dark); stroke: rgba(148, 163, 184, 0.28); }
+      .badge { fill: url(#badge-dark); stroke: rgba(148, 163, 184, 0.2); }
+      .shield { fill: #0f172a; fill-opacity: 0.48; stroke: #9fb7d8; }
+      .mark { stroke: #9fb7d8; }
+      .dot { fill: #9fb7d8; }
+      .title { fill: #e2e8f0; }
+      .action { fill: #6cb4ff; }
+      .arrow { stroke: #6cb4ff; }`;
+  const styleBlock =
+    theme === 'dark'
+      ? darkRules
+      : theme === 'light'
+        ? lightRules
+        : `${lightRules}
+      @media (prefers-color-scheme: dark) {${darkRules}
+      }`;
+  return `<svg xmlns="http://www.w3.org/2000/svg">
   <defs>
     <linearGradient id="bg-light" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#f7f9fc"/>
-      <stop offset="100%" stop-color="#edf1f7"/>
+      <stop offset="0%" stop-color="#f1f4f9"/>
+      <stop offset="100%" stop-color="#e8edf5"/>
     </linearGradient>
     <linearGradient id="badge-light" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#e7eef8"/>
-      <stop offset="100%" stop-color="#d9e4f3"/>
+      <stop offset="0%" stop-color="#e4ebf5"/>
+      <stop offset="100%" stop-color="#d7e1ef"/>
     </linearGradient>
     <linearGradient id="bg-dark" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#222a36"/>
-      <stop offset="100%" stop-color="#1b222c"/>
+      <stop offset="0%" stop-color="#252d3a"/>
+      <stop offset="100%" stop-color="#1e2531"/>
     </linearGradient>
     <linearGradient id="badge-dark" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#2c3a4e"/>
-      <stop offset="100%" stop-color="#233043"/>
+      <stop offset="0%" stop-color="#2e3b4e"/>
+      <stop offset="100%" stop-color="#253143"/>
     </linearGradient>
-    <style>
-      .card { fill: url(#bg-light); stroke: #d8e0ec; }
-      .badge { fill: url(#badge-light); }
-      .shield { fill: #ffffff; fill-opacity: 0.78; stroke: #4f6482; }
-      .mark { stroke: #4f6482; }
-      .dot { fill: #4f6482; }
-      .title { fill: #2c3a4f; }
-      .action { fill: #2f74cc; }
-      .arrow { stroke: #2f74cc; }
-      @media (prefers-color-scheme: dark) {
-        .card { fill: url(#bg-dark); stroke: #344155; }
-        .badge { fill: url(#badge-dark); }
-        .shield { fill: #0f172a; fill-opacity: 0.45; stroke: #9fb7d8; }
-        .mark { stroke: #9fb7d8; }
-        .dot { fill: #9fb7d8; }
-        .title { fill: #e2e8f0; }
-        .action { fill: #6cb4ff; }
-        .arrow { stroke: #6cb4ff; }
-      }
+    <style>${styleBlock}
     </style>
   </defs>
   <rect class="card" width="100%" height="100%" stroke-width="2"/>
   <svg width="100%" height="100%" viewBox="0 0 160 72">
-    <rect class="badge" x="14.5" y="21" width="30" height="30" rx="9"/>
+    <rect class="badge" x="14.5" y="21" width="30" height="30" rx="9" stroke-width="1"/>
     <path class="shield" d="M29.5 27.6l6.5 2.4v4.7c0 4.1-2.7 7.5-6.5 9-3.8-1.5-6.5-4.9-6.5-9V30z" stroke-width="1.5" stroke-linejoin="round"/>
     <path class="mark" d="M29.5 32.1v4.1" stroke-width="1.6" stroke-linecap="round"/>
     <circle class="dot" cx="29.5" cy="39.1" r="1"/>
@@ -336,6 +346,18 @@ const PREVIEW_UNAVAILABLE = `<svg xmlns="http://www.w3.org/2000/svg">
     </g>
   </svg>
 </svg>`;
+}
+
+function previewThemeFromRequest(request?: Request): 'light' | 'dark' | undefined {
+  if (!request?.url) return undefined;
+  try {
+    const theme = new URL(request.url).searchParams.get('theme');
+    if (theme === 'light' || theme === 'dark') return theme;
+  } catch {
+    // 忽略非标准 URL。
+  }
+  return undefined;
+}
 
 /**
  * 原生解码整体不可用时的最后兜底：直接把磁盘上已有的文件（QQ 缩略图或原图）
@@ -556,7 +578,7 @@ export async function chatImageResponse(
       }
     }
     currentRequest();
-    return new Response(PREVIEW_UNAVAILABLE, {
+    return new Response(previewUnavailableSvg(previewThemeFromRequest(request)), {
       headers: {
         'Content-Type': 'image/svg+xml; charset=utf-8',
         'Cache-Control': 'no-store',

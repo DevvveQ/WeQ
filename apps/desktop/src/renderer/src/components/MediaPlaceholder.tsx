@@ -24,7 +24,7 @@ export interface MediaPlaceholderCopyInput {
   fileSize?: number;
   expired?: boolean;
   interactive?: boolean;
-  /** 由调用方显式指定的操作短句（如相册/装扮的「点击加载」「点击重试加载」）。 */
+  /** 由调用方显式指定的操作短句（如相册/装扮的「点击加载」「点击重试」）。 */
   hint?: string;
 }
 
@@ -83,8 +83,8 @@ export function describeMediaPlaceholder({
         };
       }
       return {
-        title: '本地未缓存',
-        action: retryable ? '网络离线 · 重试' : '当前无法在线获取',
+        title: reason === 'network' ? '网络离线' : '本地未缓存',
+        action: retryable ? '点击重试' : '当前无法在线获取',
         affordance: retryable ? 'retry' : undefined,
         tooltip: retryable
           ? `${label}不在本地缓存中，当前网络离线，恢复连接后点击重试`
@@ -155,7 +155,7 @@ export function MediaPlaceholderBody({
         <span className="weq-mp-title">{copy.title}</span>
         {copy.action ? (
           <span className="weq-mp-action-row">
-            <span className="weq-image-placeholder-hint qq-media-missing-text" aria-hidden>
+            <span className="weq-image-placeholder-hint" aria-hidden>
               {copy.action}
               {copy.actionMeta ? <span className="weq-mp-meta">{copy.actionMeta}</span> : null}
             </span>

@@ -611,13 +611,13 @@ it('QqMarketFace 省流量待加载使用待加载图标而非裂图图标，Car
     const img = host.querySelector('img')!;
     act(() => img.dispatchEvent(new Event('error')));
     const deferredBtn = host.querySelector('.qq-media-missing')!;
-    expect(deferredBtn.querySelector('.qq-media-missing-text')?.textContent).toBe('点击加载');
+    expect(deferredBtn.querySelector('.weq-image-placeholder-hint')?.textContent).toBe('点击加载');
     const deferredSvg = deferredBtn.querySelector('svg')?.outerHTML;
 
     // 主动点击后再次失败切换为 failed 图标（ImageOff）
     act(() => host.querySelector<HTMLButtonElement>('button.qq-mface-wrap')!.click());
     act(() => host.querySelector('img')!.dispatchEvent(new Event('error')));
-    expect(host.querySelector('.qq-media-missing-text')?.textContent).toBe('点击重试加载');
+    expect(host.querySelector('.weq-image-placeholder-hint')?.textContent).toBe('点击重试');
     expect(host.querySelector('.qq-media-missing svg')?.outerHTML).not.toBe(deferredSvg);
 
     act(() =>

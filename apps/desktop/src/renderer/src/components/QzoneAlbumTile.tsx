@@ -79,6 +79,7 @@ export function QzoneAlbumTile({
               loading={media.loading ? 'eager' : 'lazy'}
               hint={previewVideo ? media.hint : undefined}
               placeholderState={previewVideo ? media.state : undefined}
+              placeholderReason={previewVideo ? media.reason : undefined}
               referrerPolicy="no-referrer"
               onLoad={previewVideo ? media.onLoad : undefined}
               onError={
@@ -90,14 +91,23 @@ export function QzoneAlbumTile({
                   : undefined
               }
             />
+          ) : prepareVideo ? (
+            <span
+              className="weq-image-placeholder"
+              data-placeholder-state={videoPreviewSource ? (media.state ?? 'deferred') : 'failed'}
+              data-interactive={videoPreviewSource && onOpen && media.retryable ? '' : undefined}
+            >
+              <MediaPlaceholderBody
+                state={videoPreviewSource ? (media.state ?? 'deferred') : 'failed'}
+                reason={media.reason}
+                label="视频"
+                hint={videoPreviewSource ? (media.hint ?? '点击加载') : undefined}
+                interactive={Boolean(videoPreviewSource && onOpen && media.retryable)}
+              />
+            </span>
           ) : (
             <span className="weq-qzal-album-cover-empty">
               <Images size={22} aria-hidden />
-              {previewVideo && media.hint ? (
-                <span className="weq-image-placeholder-hint" aria-hidden>
-                  {media.hint}
-                </span>
-              ) : null}
             </span>
           )}
           {prepareVideo && media.loading ? (
@@ -105,17 +115,18 @@ export function QzoneAlbumTile({
               <MediaLoadingRing label="正在加载视频" />
             </span>
           ) : null}
-          {prepareVideo && media.requested && media.hint ? (
+          {prepareVideo && media.requested && media.state ? (
             <span
               className="weq-image-placeholder"
-              data-placeholder-state={media.state ?? 'deferred'}
-              data-interactive=""
+              data-placeholder-state={media.state}
+              data-interactive={onOpen && media.retryable ? '' : undefined}
             >
               <MediaPlaceholderBody
-                state={media.state ?? 'deferred'}
+                state={media.state}
+                reason={media.reason}
                 label="视频"
                 hint={media.hint}
-                interactive
+                interactive={Boolean(onOpen && media.retryable)}
               />
             </span>
           ) : null}

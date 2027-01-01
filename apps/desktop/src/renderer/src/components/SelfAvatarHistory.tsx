@@ -3,8 +3,10 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { ArrowDownWideNarrow, ArrowUpWideNarrow, ImagePlus, RefreshCw, X } from 'lucide-react';
 import type { HistoricalAvatar } from '@weqbot/protocol';
 import { Modal } from './Dialog';
+import { MediaPlaceholderBody } from './MediaPlaceholder';
 import { MediaPreview } from './MediaPreview';
 import { SegmentedControl } from './SegmentedControl';
+import { ShimmerImage } from './ShimmerImage';
 import { useQQWriteSession, type QQWriteBinding } from '../hooks/useQQWriteSession';
 import { useQQReadActivity } from '../hooks/useQQAutoRefresh';
 import { trpc } from '../trpc/client';
@@ -181,7 +183,7 @@ export function AvatarHistoryDialog({
             <article key={item.id}>
               <button
                 type="button"
-                className="weq-avatar-history-image"
+                className="weq-avatar-history-image weq-media-frame"
                 aria-label={`查看头像，最早使用 ${avatarHistoryTime(item.firstUsedAt)}`}
                 onClick={() => setPreview({ items, id: item.id })}
               >
@@ -308,13 +310,30 @@ export function SelfAvatarChange() {
 }
 function HistoryThumbnail({ item }: { item: HistoricalAvatar }) {
   const [failed, setFailed] = useState(false);
-  return failed ? (
-    <span>图片暂不可用</span>
-  ) : (
-    <img
-      src={avatarFetchUrl(item.thumbnailUrl)}
+  const src = item.thumbnailUrl ? avatarFetchUrl(item.thumbnailUrl) : '';
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+  if (!src) {
+    return (
+      <span
+        className="weq-image-placeholder"
+        data-placeholder-state="failed"
+        role="img"
+        aria-label="历史头像加载失败"
+      >
+        <MediaPlaceholderBody state="failed" label="历史头像" interactive={false} />
+      </span>
+    );
+  }
+  return (
+    <ShimmerImage
+      src={src}
       alt="历史头像"
       loading="lazy"
+      placeholderState={failed ? 'failed' : undefined}
+      placeholderLabel="历史头像"
+      placeholderInteractive={false}
       onError={() => setFailed(true)}
     />
   );
