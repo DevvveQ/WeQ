@@ -546,7 +546,7 @@ import { sharedGroupConversation } from '../components/ark/groupShareCard';
 import { openRedBagQrcode } from '../components/RedBagQrcodeDialog.shared';
 import type { GroupLeftMemberRow } from '../components/GroupLeftMembersDialog';
 import type { CompositionBinding } from '../components/mergeForward/workspaceModel';
-import { useCompositionWindow } from '../hooks/useCompositionWindow';
+import { requestCloseToolPopup, useCompositionWindow } from '../hooks/useCompositionWindow';
 import { useGroupResourceWindows } from '../hooks/useGroupResourceWindows.shared';
 import { resolveWorkspaceFeature } from '../lib/workspaceFeature';
 import {
@@ -13616,12 +13616,33 @@ function MainWorkspace(): ReactElement {
     });
   });
 
+  const resetDirectNavigationContext = useStableCallback((nextView: TemplateMainView) => {
+    if (nextView === 'calendar') {
+      setCalendarPageState((previous) => ({
+        query: '',
+        mode: 'overview',
+        person: null,
+        task: null,
+        returnView: null,
+        returnLabel: undefined,
+        revision: previous.revision + 1,
+      }));
+    } else if (nextView === 'analysis') {
+      setAnalysisPageState((previous) =>
+        previous.returnView || previous.returnLabel
+          ? { ...previous, returnView: null, returnLabel: undefined }
+          : previous,
+      );
+    }
+  });
+
   const navigateExperienceView = useStableCallback((nextView: TemplateMainView) => {
     if (nextView === 'home' && !showHome) {
       shell.switchView('messages');
       return;
     }
     if (shell.view === 'messages' && nextView !== 'messages') flushAllDirtyDrafts();
+    resetDirectNavigationContext(nextView);
     shell.switchView(nextView, 'open');
   });
 
@@ -14777,6 +14798,7 @@ function MainWorkspace(): ReactElement {
                 if (shell.view === 'messages' && view !== 'messages') {
                   flushAllDirtyDrafts();
                 }
+                resetDirectNavigationContext(view);
                 shell.switchView(view, navigation);
               })
             }
@@ -15466,15 +15488,20 @@ function MainWorkspace(): ReactElement {
                                 <div style={{ display: 'flex', gap: 8 }}>
                                   <button
                                     type="button"
-                                    className="weq-btn weq-btn-primary"
+                                    className="weq-set-btn weq-set-btn-primary"
                                     onClick={compositionWindow.open}
                                   >
                                     切换到独立窗口
                                   </button>
                                   <button
                                     type="button"
-                                    className="weq-btn"
-                                    onClick={compositionWindow.close}
+                                    className="weq-set-btn"
+                                    onClick={() =>
+                                      void requestCloseToolPopup(
+                                        compositionWindow.popup,
+                                        compositionWindow.close,
+                                      )
+                                    }
                                   >
                                     收回主窗口
                                   </button>

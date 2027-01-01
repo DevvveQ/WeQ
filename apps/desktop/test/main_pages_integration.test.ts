@@ -14,6 +14,11 @@ import type {
 } from '../src/renderer/src/views/export/ArchiveExportPage.shared';
 import type { AnalysisReportRequest } from '../src/renderer/src/views/analysis/model';
 import { useViewState } from '../src/renderer/src/state/view';
+import { requestCloseToolPopup } from '../src/renderer/src/hooks/useCompositionWindow';
+import {
+  TOOL_WINDOW_CLOSE_REQUEST,
+  type ToolWindowCloseRequest,
+} from '../src/shared/tool_window_close';
 
 const fixture = vi.hoisted(() => ({
   exportRequest: null as { selection: ContentSelection; revision: number } | null,
@@ -315,7 +320,7 @@ describe('四大独立主页面主壳集成契约', () => {
     }
   });
 
-  it('MainView 补齐四大独立主页面全幅声明、日历打开判定，且不再双挂载旧报告/日历模态框', () => {
+  it('MainView 补齐四大独立主页面全幅声明、日历打开判定、共享按钮样式与直达清理，且不再双挂载旧报告/日历模态框', () => {
     const source = readFileSync(resolve('src/renderer/src/views/MainView.tsx'), 'utf8');
     expect(source).toContain("shell.view === 'export'");
     expect(source).toContain("shell.view === 'analysis'");
@@ -326,7 +331,39 @@ describe('四大独立主页面主壳集成契约', () => {
     expect(source).toContain('<AnalysisWorkspacePage');
     expect(source).toContain('<CalendarWorkspacePage');
     expect(source).toContain('presentation="page"');
+    expect(source).toContain('weq-set-btn weq-set-btn-primary');
+    expect(source).not.toContain('weq-btn-primary');
+    expect(source).toMatch(
+      /requestCloseToolPopup\(\s*compositionWindow\.popup,\s*compositionWindow\.close,?\s*\)/,
+    );
+    expect(source).toContain('resetDirectNavigationContext(nextView)');
+    expect(source).toContain('resetDirectNavigationContext(view)');
     expect(source).not.toContain('<AnalysisReportPage');
     expect(source).not.toContain('<ConversationOverviewCalendar');
+  });
+
+  it('收回独立合成窗口前遵循 TOOL_WINDOW_CLOSE_REQUEST 未保存草稿保护，拒绝时不强关、放行后才关闭', async () => {
+    const target = new EventTarget();
+    const fakePopup = Object.assign(target, { closed: false }) as unknown as Window;
+    const close = vi.fn();
+
+    // 1) 独立窗未保存保护返回 false：不得调用 close()
+    const rejectListener = (event: Event) => {
+      const { detail } = event as CustomEvent<ToolWindowCloseRequest>;
+      detail.decision = Promise.resolve(false);
+    };
+    target.addEventListener(TOOL_WINDOW_CLOSE_REQUEST, rejectListener);
+    expect(await requestCloseToolPopup(fakePopup, close)).toBe(false);
+    expect(close).not.toHaveBeenCalled();
+    target.removeEventListener(TOOL_WINDOW_CLOSE_REQUEST, rejectListener);
+
+    // 2) 独立窗自动保存完成后返回 true：放行并关闭
+    const allowListener = (event: Event) => {
+      const { detail } = event as CustomEvent<ToolWindowCloseRequest>;
+      detail.decision = Promise.resolve(true);
+    };
+    target.addEventListener(TOOL_WINDOW_CLOSE_REQUEST, allowListener);
+    expect(await requestCloseToolPopup(fakePopup, close)).toBe(true);
+    expect(close).toHaveBeenCalledOnce();
   });
 });
