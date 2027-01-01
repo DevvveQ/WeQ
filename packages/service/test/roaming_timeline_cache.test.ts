@@ -859,7 +859,7 @@ describe('offline roaming timeline cache pages', () => {
     expect(config.getSettings().showMessageDate).toBe('off');
     expect(config.getSettings().showMessageTime).toBe('always');
     expect(config.getSettings().showMessageRoaming).toBe('hover');
-    expect(config.getSettings().showMessageDevice).toBe('always');
+    expect(config.getSettings().showMessageDevice).toBe('hover');
     config.setSettings({ showMessageSeq: 'hover' });
     config.setSettings({ showMessageDate: 'always' });
     config.setSettings({ showMessageTime: 'always' });

@@ -21,6 +21,48 @@ const fixture = vi.hoisted(() => ({
   patches: [] as Array<Record<string, unknown>>,
 }));
 
+vi.mock('../src/renderer/src/views/star-orbit/StarOrbitView', () => ({
+  StarOrbitView: ({ onNavigateView }: { onNavigateView?: (v: string) => void }) =>
+    createElement(
+      'section',
+      { 'data-testid': 'real-star-orbit' },
+      '社交星轨',
+      createElement(
+        'button',
+        { type: 'button', onClick: () => onNavigateView?.('messages') },
+        '返回消息',
+      ),
+    ),
+}));
+
+vi.mock('../src/renderer/src/views/meme-museum/MemeMuseumView', () => ({
+  MemeMuseumView: ({ onNavigateView }: { onNavigateView?: (v: string) => void }) =>
+    createElement(
+      'section',
+      { 'data-testid': 'real-meme-museum' },
+      '表情包博物馆',
+      createElement(
+        'button',
+        { type: 'button', onClick: () => onNavigateView?.('messages') },
+        '返回消息',
+      ),
+    ),
+}));
+
+vi.mock('../src/renderer/src/views/on-this-day/OnThisDayView', () => ({
+  OnThisDayView: ({ onNavigateView }: { onNavigateView?: (v: string) => void }) =>
+    createElement(
+      'section',
+      { 'data-testid': 'real-on-this-day' },
+      '那年今日',
+      createElement(
+        'button',
+        { type: 'button', onClick: () => onNavigateView?.('messages') },
+        '返回消息',
+      ),
+    ),
+}));
+
 vi.mock('../src/renderer/src/trpc/client', () => {
   const proxy = (path: string[] = []): unknown =>
     new Proxy(() => proxy(path), {
@@ -66,13 +108,19 @@ describe('FeatureExperiencesHost 公共独立页宿主', () => {
     ['star-orbit', '社交星轨'],
     ['meme-museum', '表情包博物馆'],
     ['on-this-day', '那年今日'],
-  ] as const)('挂载 %s 并提供可返回消息的兜底视图', (view, label) => {
+  ] as const)('按需懒加载 %s 真实视图并透传导航回调', async (view, label) => {
     const host = document.createElement('div');
     document.body.append(host);
     const root = createRoot(host);
     const onNavigateView = vi.fn();
     try {
-      act(() => root.render(createElement(FeatureExperiencesHost, { view, onNavigateView })));
+      await act(async () => {
+        root.render(createElement(FeatureExperiencesHost, { view, onNavigateView }));
+        await vi.dynamicImportSettled();
+      });
+      await vi.waitFor(() => {
+        expect(host.querySelector(`[data-testid="real-${view}"]`)).not.toBeNull();
+      });
       expect(host.querySelector(`[data-experience-view="${view}"]`)).not.toBeNull();
       expect(host.textContent).toContain(label);
       const backBtn = [...host.querySelectorAll<HTMLButtonElement>('button')].find((btn) =>
