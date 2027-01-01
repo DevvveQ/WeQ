@@ -84,6 +84,32 @@ export const INPUT_STATUS_DISPLAY_MODES = ['off', 'unsent', 'all'] as const;
 export type InputStatusDisplayMode = (typeof INPUT_STATUS_DISPLAY_MODES)[number];
 export const MULTI_IMAGE_LAYOUTS = ['grid', 'sequence'] as const;
 export type MultiImageLayout = (typeof MULTI_IMAGE_LAYOUTS)[number];
+export const COMPONENT_STYLES = [
+  'qqnt',
+  'yunli',
+  'classic',
+  'minimal',
+  'retro',
+  'liuli',
+  's4u',
+  'starrail',
+  'telegram',
+] as const;
+export type ComponentStyleValue = (typeof COMPONENT_STYLES)[number];
+export const BUBBLE_SENDER_NAME_PLACEMENTS = ['outside', 'inside'] as const;
+export type BubbleSenderNamePlacement = (typeof BUBBLE_SENDER_NAME_PLACEMENTS)[number];
+export const MESSAGE_TIME_PLACEMENTS = ['outside', 'inside'] as const;
+export type MessageTimePlacement = (typeof MESSAGE_TIME_PLACEMENTS)[number];
+export const BUBBLE_AVATAR_SCOPES = ['all', 'others', 'group-others'] as const;
+export type BubbleAvatarScope = (typeof BUBBLE_AVATAR_SCOPES)[number];
+export const BUBBLE_AVATAR_ALIGNS = ['top', 'bottom'] as const;
+export type BubbleAvatarAlign = (typeof BUBBLE_AVATAR_ALIGNS)[number];
+export const QUOTE_BLOCK_STYLES = ['standard', 'accent-bar'] as const;
+export type QuoteBlockStyle = (typeof QUOTE_BLOCK_STYLES)[number];
+export const REACTION_PLACEMENTS = ['outside', 'inside'] as const;
+export type ReactionPlacement = (typeof REACTION_PLACEMENTS)[number];
+export const COMPOSER_LAYOUTS = ['classic', 'compact'] as const;
+export type ComposerLayout = (typeof COMPOSER_LAYOUTS)[number];
 const LEGACY_VOICE_TRANSCRIBE_BUTTON_MODES = ['off', 'hover', 'always'] as const;
 export const MESSAGE_META_DISPLAY_MODES = ['off', 'hover', 'always'] as const;
 export type MessageMetaDisplayMode = (typeof MESSAGE_META_DISPLAY_MODES)[number];
@@ -169,6 +195,14 @@ export const preferenceDefaults = {
   showForwardOmittedContext: false,
   groupConsecutiveMessages: true,
   stickyMessageAvatar: true,
+  bubbleSenderNamePlacement: 'outside' as BubbleSenderNamePlacement,
+  coloredGroupSenderName: false,
+  messageTimePlacement: 'outside' as MessageTimePlacement,
+  bubbleAvatarScope: 'all' as BubbleAvatarScope,
+  bubbleAvatarAlign: 'top' as BubbleAvatarAlign,
+  quoteBlockStyle: 'standard' as QuoteBlockStyle,
+  reactionPlacement: 'outside' as ReactionPlacement,
+  composerLayout: 'classic' as ComposerLayout,
   collapseConsecutiveGrayTips: true,
   collapseGrayTipsThreshold: 3,
   showUnreadDivider: true,
@@ -311,10 +345,7 @@ export function validatePreferencePatch(value: unknown): asserts value is Prefer
       valid = typeof entry === 'string' && (entry === '' || /^#[\da-f]{6}$/i.test(entry));
     else if (key === 'background')
       valid = ['plain', 'paper', 'grid', 'dots', 'wash', 'telegram'].includes(String(entry));
-    else if (key === 'componentStyle')
-      valid = ['qqnt', 'yunli', 'classic', 'minimal', 'retro', 'liuli', 's4u', 'starrail'].includes(
-        String(entry),
-      );
+    else if (key === 'componentStyle') valid = COMPONENT_STYLES.some((style) => style === entry);
     else if (key === 'density') valid = entry === 'comfortable' || entry === 'compact';
     else if (key === 'toastDirection') valid = isToastDirection(entry);
     else if (key === 'mainNavigationLayout') valid = isValidMainNavigationLayout(entry);
@@ -368,6 +399,18 @@ export function validatePreferencePatch(value: unknown): asserts value is Prefer
       // 兼容旧客户端及历史备份中已保存的语音转文字按钮偏好。
       valid = LEGACY_VOICE_TRANSCRIBE_BUTTON_MODES.some((mode) => mode === entry);
     else if (key === 'multiImageLayout') valid = MULTI_IMAGE_LAYOUTS.some((mode) => mode === entry);
+    else if (key === 'bubbleSenderNamePlacement')
+      valid = BUBBLE_SENDER_NAME_PLACEMENTS.some((mode) => mode === entry);
+    else if (key === 'messageTimePlacement')
+      valid = MESSAGE_TIME_PLACEMENTS.some((mode) => mode === entry);
+    else if (key === 'bubbleAvatarScope')
+      valid = BUBBLE_AVATAR_SCOPES.some((mode) => mode === entry);
+    else if (key === 'bubbleAvatarAlign')
+      valid = BUBBLE_AVATAR_ALIGNS.some((mode) => mode === entry);
+    else if (key === 'quoteBlockStyle') valid = QUOTE_BLOCK_STYLES.some((mode) => mode === entry);
+    else if (key === 'reactionPlacement')
+      valid = REACTION_PLACEMENTS.some((mode) => mode === entry);
+    else if (key === 'composerLayout') valid = COMPOSER_LAYOUTS.some((mode) => mode === entry);
     else if (MESSAGE_META_DISPLAY_KEYS.some((modeKey) => modeKey === key)) {
       if (typeof entry === 'boolean') {
         if (!Object.isFrozen(value)) value[key] = entry ? 'always' : 'off';

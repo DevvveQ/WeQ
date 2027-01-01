@@ -12,10 +12,17 @@ import type {
 } from '@weq/service';
 import type { AssistantSendMode } from '@weq/service/assistant-config';
 import type {
+  BubbleAvatarAlign,
+  BubbleAvatarScope,
+  BubbleSenderNamePlacement,
   ChatJumpMode,
+  ComposerLayout,
   InputStatusDisplayMode,
   MessageMetaDisplayMode,
+  MessageTimePlacement,
   MultiImageLayout,
+  QuoteBlockStyle,
+  ReactionPlacement,
   StickerClickMode,
 } from '@weq/service/client-preferences';
 import type { DataSaverBehavior, DataSaverMode } from '@weq/service/data-saver';
@@ -47,6 +54,14 @@ import {
 import { historyCapacityLabel } from '@weq/service/settings-catalog';
 import { NOTIFICATION_METHODS, notificationMethodOf } from '../../../shared/notification_method';
 import { CONTACT_CARD_SECTIONS, contactCardFieldGroup } from './contactCardSections';
+
+const BUBBLE_PLACEMENT_LABELS = {
+  outside: '气泡外',
+  inside: '气泡内',
+} as const satisfies Record<
+  BubbleSenderNamePlacement & MessageTimePlacement & ReactionPlacement,
+  string
+>;
 
 const MESSAGE_META_MODE_LABELS = {
   off: '关闭',
@@ -184,6 +199,7 @@ export const RESET_ENUM_VALUE_LABELS: Readonly<Record<string, Readonly<Record<st
     liuli: '琉璃',
     s4u: 'S4U',
     starrail: '星穹铁道',
+    telegram: '电报',
   },
   'toast:toastDirection': {
     'top-to-bottom': '从上到下',
@@ -206,6 +222,26 @@ export const RESET_ENUM_VALUE_LABELS: Readonly<Record<string, Readonly<Record<st
     grid: '九宫格',
     sequence: '逐张顺序',
   } satisfies Record<MultiImageLayout, string>,
+  'message-content:bubbleSenderNamePlacement': BUBBLE_PLACEMENT_LABELS,
+  'message-content:messageTimePlacement': BUBBLE_PLACEMENT_LABELS,
+  'message-content:bubbleAvatarScope': {
+    all: '全部显示',
+    others: '隐藏自己',
+    'group-others': '仅群聊他人',
+  } satisfies Record<BubbleAvatarScope, string>,
+  'message-content:bubbleAvatarAlign': {
+    top: '贴顶',
+    bottom: '贴底',
+  } satisfies Record<BubbleAvatarAlign, string>,
+  'message-content:quoteBlockStyle': {
+    standard: '默认样式',
+    'accent-bar': '彩色竖条',
+  } satisfies Record<QuoteBlockStyle, string>,
+  'message-content:reactionPlacement': BUBBLE_PLACEMENT_LABELS,
+  'chat-composer:composerLayout': {
+    classic: '经典',
+    compact: '单行紧凑',
+  } satisfies Record<ComposerLayout, string>,
   'emoji-shortcuts:stickerClickModeWide': STICKER_CLICK_LABELS,
   'emoji-shortcuts:stickerClickModeNarrow': STICKER_CLICK_LABELS,
   'intent-basic:analysisMode': AI_ANALYSIS_MODE_LABELS,

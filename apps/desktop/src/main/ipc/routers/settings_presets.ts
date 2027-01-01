@@ -72,12 +72,30 @@ const coreAppValues = {
 } as const satisfies PresetRecord<AppSettings>;
 
 const coreClientValues = {
-  componentStyle: { balanced: 'yunli', qq: 'qqnt', tg: 'yunli', dense: 'yunli' },
+  componentStyle: { balanced: 'yunli', qq: 'qqnt', tg: 'telegram', dense: 'yunli' },
   density: { balanced: 'comfortable', qq: 'comfortable', tg: 'comfortable', dense: 'compact' },
   mainNavigationLayout: MAIN_NAVIGATION_PRESET_LAYOUTS,
   showGlobalSearch: { balanced: true, qq: true, tg: true, dense: true },
   groupConsecutiveMessages: { balanced: true, qq: false, tg: true, dense: true },
   stickyMessageAvatar: { balanced: true, qq: false, tg: true, dense: true },
+  bubbleSenderNamePlacement: {
+    balanced: 'outside',
+    qq: 'outside',
+    tg: 'inside',
+    dense: 'outside',
+  },
+  coloredGroupSenderName: { balanced: false, qq: false, tg: true, dense: false },
+  messageTimePlacement: { balanced: 'outside', qq: 'outside', tg: 'inside', dense: 'outside' },
+  bubbleAvatarScope: { balanced: 'all', qq: 'all', tg: 'group-others', dense: 'all' },
+  bubbleAvatarAlign: { balanced: 'top', qq: 'top', tg: 'bottom', dense: 'top' },
+  quoteBlockStyle: {
+    balanced: 'standard',
+    qq: 'standard',
+    tg: 'accent-bar',
+    dense: 'standard',
+  },
+  reactionPlacement: { balanced: 'outside', qq: 'outside', tg: 'inside', dense: 'outside' },
+  composerLayout: { balanced: 'classic', qq: 'classic', tg: 'compact', dense: 'classic' },
   collapseConsecutiveGrayTips: { balanced: true, qq: false, tg: true, dense: true },
   showMessageTimeSeconds: { balanced: false, qq: false, tg: false, dense: true },
   showGroupMemberLevel: { balanced: true, qq: true, tg: false, dense: true },

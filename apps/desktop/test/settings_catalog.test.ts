@@ -320,5 +320,22 @@ describe('feature_search', () => {
         });
       },
     );
+
+    it.each([
+      ['发送者名称位置', 'message-content', 'bubble-sender-name-placement'],
+      ['群发送者彩色昵称', 'message-content', 'colored-group-sender-name'],
+      ['消息时间位置', 'message-content', 'message-time-placement'],
+      ['头像显示范围', 'message-content', 'bubble-avatar-scope'],
+      ['头像对齐方向', 'message-content', 'bubble-avatar-align'],
+      ['引用块样式', 'message-content', 'quote-block-style'],
+      ['表情回应位置', 'message-content', 'reaction-placement'],
+      ['输入框形态', 'chat-interaction', 'composer-layout'],
+    ] as const)('%s 定位到 %s (%s)', (keyword, section, settingId) => {
+      expect(searchAppEntries(keyword)[0]?.target).toMatchObject({
+        kind: 'setting',
+        section,
+        settingId,
+      });
+    });
   });
 });

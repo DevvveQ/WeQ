@@ -1,5 +1,6 @@
 export const WEQ_MENU_CAPTURE_PRIVACY_KEY = 'weq.privacy-menu-capture';
 import {
+  COMPONENT_STYLES,
   legacyPreferenceKeys,
   validatePreferencePatch,
   type PreferencePatch,
@@ -99,7 +100,7 @@ export function validateWeqClientSettings(value: unknown): asserts value is Reco
       fail(key);
     if (
       key === 'weq.theme-component-style' &&
-      !['qqnt', 'yunli', 'classic', 'minimal', 'retro', 'liuli', 's4u', 'starrail'].includes(entry)
+      !(COMPONENT_STYLES as readonly string[]).includes(entry)
     )
       fail(key);
     if (key === 'weq.theme-density' && !['comfortable', 'compact'].includes(entry)) fail(key);

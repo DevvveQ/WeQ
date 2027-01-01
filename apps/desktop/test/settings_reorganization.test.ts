@@ -357,6 +357,27 @@ describe('设置归位后的实际页面', () => {
       );
       expect(row.querySelector('[aria-label="文本消息自动渲染为 Markdown"]')).not.toBeNull();
       expect(row.textContent).toContain('仍可右键手动选择「显示 Markdown」');
+      const bubbleCard = [...f.body().querySelectorAll('.weq-set-card')].find(
+        (card) => card.querySelector('.weq-set-card-title')?.textContent === '气泡排布',
+      );
+      expect(bubbleCard).toBeDefined();
+      for (const id of [
+        'bubble-sender-name-placement',
+        'colored-group-sender-name',
+        'message-time-placement',
+        'bubble-avatar-scope',
+        'bubble-avatar-align',
+        'quote-block-style',
+        'reaction-placement',
+      ]) {
+        expect(bubbleCard?.querySelector(`[data-setting-id="${id}"]`), id).not.toBeNull();
+      }
+      f.render('chat-interaction');
+      const composerRow = f.body().querySelector('[data-setting-id="composer-layout"]');
+      expect(composerRow).not.toBeNull();
+      expect(composerRow?.textContent).toContain('输入框形态');
+      expect(composerRow?.textContent).toContain('经典');
+      expect(composerRow?.textContent).toContain('单行紧凑');
     } finally {
       f.close();
     }
@@ -495,7 +516,7 @@ describe('设置归位后的实际页面', () => {
       const display = f.body();
       expect(
         [...display.querySelectorAll('.weq-set-card-title')].map((node) => node.textContent),
-      ).toEqual(['消息信息', '发送者与装扮', '排版与折叠', '灰条与动态', '正文与预览']);
+      ).toEqual(['消息信息', '发送者与装扮', '气泡排布', '排版与折叠', '灰条与动态', '正文与预览']);
       expect(
         [...display.querySelectorAll('.weq-set-row-label')].map((node) => node.textContent),
       ).toEqual([
@@ -508,6 +529,13 @@ describe('设置归位后的实际页面', () => {
         '显示 QQ 秀头像',
         '群消息发送者',
         '个性装扮',
+        '发送者名称位置',
+        '群发送者彩色昵称',
+        '消息时间位置',
+        '头像显示范围',
+        '头像对齐方向',
+        '引用块样式',
+        '表情回应位置',
         '合并连续发言',
         '头像随滚动贴边跟随',
         '多图排版',

@@ -354,6 +354,23 @@ describe('恢复默认设置的可读预览', () => {
     );
     expect(formatResetValue('light', 'theme-mode:preference')).toBe('浅色');
     expect(formatResetValue('paper', 'theme-background:background')).toBe('纸感');
+    expect(formatResetValue('telegram', 'theme-components:style')).toBe('电报');
+    expect(formatResetValue('inside', 'message-content:bubbleSenderNamePlacement')).toBe('气泡内');
+    expect(formatResetValue('outside', 'message-content:bubbleSenderNamePlacement')).toBe('气泡外');
+    expect(formatResetValue(true, 'message-content:coloredGroupSenderName')).toBe('开启');
+    expect(formatResetValue('inside', 'message-content:messageTimePlacement')).toBe('气泡内');
+    expect(formatResetValue('all', 'message-content:bubbleAvatarScope')).toBe('全部显示');
+    expect(formatResetValue('others', 'message-content:bubbleAvatarScope')).toBe('隐藏自己');
+    expect(formatResetValue('group-others', 'message-content:bubbleAvatarScope')).toBe(
+      '仅群聊他人',
+    );
+    expect(formatResetValue('top', 'message-content:bubbleAvatarAlign')).toBe('贴顶');
+    expect(formatResetValue('bottom', 'message-content:bubbleAvatarAlign')).toBe('贴底');
+    expect(formatResetValue('standard', 'message-content:quoteBlockStyle')).toBe('默认样式');
+    expect(formatResetValue('accent-bar', 'message-content:quoteBlockStyle')).toBe('彩色竖条');
+    expect(formatResetValue('inside', 'message-content:reactionPlacement')).toBe('气泡内');
+    expect(formatResetValue('classic', 'chat-composer:composerLayout')).toBe('经典');
+    expect(formatResetValue('compact', 'chat-composer:composerLayout')).toBe('单行紧凑');
     expect(formatResetValue('keep', 'reading:readingPositionJumpMode')).toBe('切回后仍提示');
     expect(formatResetValue('space', 'qzone-person:qzonePersonClickAction')).toBe('进入对方空间');
     expect(formatResetValue(0, 'logs:logRetentionDays')).toBe('不限时长');

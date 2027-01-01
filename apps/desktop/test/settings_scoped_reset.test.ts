@@ -390,12 +390,20 @@ describe('设置预设', () => {
     expect(tgSettings.showMessageTime).toBe('always');
     expect(tgSettings.showMessageDevice).toBe('off');
     expect({ ...preferenceDefaults, ...tgSettings.sharedPreferences.client }).toMatchObject({
-      componentStyle: 'yunli',
+      componentStyle: 'telegram',
       density: 'comfortable',
       accent: '#2aabee',
       background: 'telegram',
       groupConsecutiveMessages: true,
       stickyMessageAvatar: true,
+      bubbleSenderNamePlacement: 'inside',
+      coloredGroupSenderName: true,
+      messageTimePlacement: 'inside',
+      bubbleAvatarScope: 'group-others',
+      bubbleAvatarAlign: 'bottom',
+      quoteBlockStyle: 'accent-bar',
+      reactionPlacement: 'inside',
+      composerLayout: 'compact',
       showMessageTimeSeconds: false,
       showGroupMemberLevel: false,
       showGroupMemberTitle: false,
@@ -411,6 +419,15 @@ describe('设置预设', () => {
       stickerClickModeWide: 'send',
       stickerClickModeNarrow: 'send',
     });
+    // 修改任一 TG 核心气泡/输入框偏好即导致 tg 预设高亮灭灯
+    config.patchSharedPreference('client', { composerLayout: 'classic' });
+    expect(await api.presetMatch()).toBeNull();
+    config.patchSharedPreference('client', { composerLayout: 'compact' });
+    expect(await api.presetMatch()).toBe('tg');
+    config.patchSharedPreference('client', { bubbleAvatarAlign: 'top' });
+    expect(await api.presetMatch()).toBeNull();
+    config.patchSharedPreference('client', { bubbleAvatarAlign: 'bottom' });
+    expect(await api.presetMatch()).toBe('tg');
     expect(tgSettings.sharedPreferences.client?.mainNavigationLayout).toMatchObject({
       top: ['messages', 'contacts', 'collections'],
       bottom: ['settings'],
@@ -443,6 +460,14 @@ describe('设置预设', () => {
       showMessageTimeSeconds: true,
       collapseLongMessages: false,
       showInputStatusEvents: 'all',
+      bubbleSenderNamePlacement: 'outside',
+      coloredGroupSenderName: false,
+      messageTimePlacement: 'outside',
+      bubbleAvatarScope: 'all',
+      bubbleAvatarAlign: 'top',
+      quoteBlockStyle: 'standard',
+      reactionPlacement: 'outside',
+      composerLayout: 'classic',
     });
     expect(denseSettings.sharedPreferences.client?.mainNavigationLayout?.tasksPlacement).toBe(
       'menu-expanded',
@@ -929,13 +954,25 @@ describe('分级恢复默认', () => {
     [
       'message-display',
       'message-content',
-      { showGroupMemberName: false, showGroupMemberLevel: false, showGroupMemberTitle: false },
+      {
+        bubbleSenderNamePlacement: 'inside',
+        coloredGroupSenderName: true,
+        messageTimePlacement: 'inside',
+        bubbleAvatarScope: 'group-others',
+        bubbleAvatarAlign: 'bottom',
+        quoteBlockStyle: 'accent-bar',
+        reactionPlacement: 'inside',
+        showGroupMemberName: false,
+        showGroupMemberLevel: false,
+        showGroupMemberTitle: false,
+      },
     ],
     [
       'chat-interaction',
       'quote-replies',
       { autoMentionOnQuote: true, backspaceRemovesQuote: false },
     ],
+    ['chat-interaction', 'chat-composer', { composerLayout: 'compact' }],
   ] as const)('%s 恢复包含新增设置且不改其他偏好', async (page, card, patch) => {
     state.settings.sharedPreferences.client = { ...patch, mailListWidth: 400 };
     const preview = await caller().preview({ page, card });
