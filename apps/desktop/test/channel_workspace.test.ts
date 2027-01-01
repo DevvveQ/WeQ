@@ -9,6 +9,8 @@ import { ChannelView } from '../src/renderer/src/views/ChannelView';
 import { GuildDirectDialog } from '../src/renderer/src/components/GuildDirectDialog';
 import type { MessageRenderer } from '../src/renderer/src/im-template/template/messageRenderers';
 import { AppRail } from '../src/renderer/src/im-template/template/rail';
+import { acceptPreferences, retryPreferences } from '../src/renderer/src/lib/clientPreferences';
+import { DEFAULT_MAIN_NAVIGATION_LAYOUT } from '@weq/service/main-navigation';
 import { createTemplateDemoData } from './support/templateDemoData';
 import { useUpdateStore } from '../src/renderer/src/state/update';
 import * as mentionClipboard from '../src/renderer/src/lib/mentionClipboard';
@@ -471,6 +473,35 @@ describe('主聊天区域的频道私聊', () => {
     const dress = vi.fn();
     const settings = vi.fn();
     const changeView = vi.fn();
+    retryPreferences();
+    acceptPreferences(
+      {
+        epoch: 'channel-workspace-rail',
+        revision: 1,
+        values: {
+          mainNavigationLayout: {
+            ...DEFAULT_MAIN_NAVIGATION_LAYOUT,
+            top: [
+              'messages',
+              'contacts',
+              'qzone',
+              'channel',
+              'mail',
+              'collections',
+              'dressup',
+              'group-intersection',
+              'annual',
+            ],
+            menu: DEFAULT_MAIN_NAVIGATION_LAYOUT.menu.filter(
+              (id) => !['channel', 'mail', 'dressup', 'group-intersection', 'annual'].includes(id),
+            ),
+            hidden: ['home'],
+          },
+        },
+        records: {},
+      },
+      false,
+    );
     const f = mount(
       createElement(AppRail, {
         user: createTemplateDemoData().user,
@@ -492,8 +523,8 @@ describe('主聊天区域的频道私聊', () => {
     );
     try {
       expect(
-        [...f.host.querySelectorAll('.rail-nav .rail-tab:not(.rail-mobile-settings)')].map((b) =>
-          b.getAttribute('title'),
+        [...f.host.querySelectorAll('.rail-nav .rail-tab:not(.rail-mobile-settings)')].map(
+          (b) => b.getAttribute('aria-label') ?? b.getAttribute('title'),
         ),
       ).toEqual([
         '消息',
@@ -518,23 +549,29 @@ describe('主聊天区域的频道私聊', () => {
       act(() => useUpdateStore.getState().setPacksAvailable(true));
       expect(settingsButton.title).toContain('有增强包更新');
       expect(settingsButton.querySelector('[aria-label="有增强包更新"]')).not.toBeNull();
-      expect(f.host.querySelector('.rail-mobile-settings')).not.toBeNull();
-      act(() => f.host.querySelector<HTMLButtonElement>('[title="收藏"]')!.click());
+      act(() => f.host.querySelector<HTMLButtonElement>('[aria-label="收藏"]')!.click());
       expect(collection).toHaveBeenCalledOnce();
-      act(() => f.host.querySelector<HTMLButtonElement>('[title="个性装扮"]')!.click());
+      act(() => f.host.querySelector<HTMLButtonElement>('[aria-label="个性装扮"]')!.click());
       expect(dress).toHaveBeenCalledOnce();
-      const mail = f.host.querySelector<HTMLButtonElement>('[title="QQ 邮箱"]')!;
+      const mail = f.host.querySelector<HTMLButtonElement>('[aria-label="QQ 邮箱"]')!;
       expect(mail.querySelector('.rail-badge')?.textContent).toBe('2');
       act(() => mail.click());
       expect(changeView).toHaveBeenCalledWith('mail');
-      expect(f.host.querySelector('[title="更多功能"]')).toBeNull();
-      expect(f.host.querySelector('[title="克隆消息（模拟）"]')).toBeNull();
-      expect(f.host.querySelector('[title="帮助"]')).toBeNull();
-      expect(f.host.querySelector('[title="频道私聊"]')).toBeNull();
-      expect(f.host.querySelector('[title="QQ 频道"]')).not.toBeNull();
+      expect(f.host.querySelector('[aria-label="更多功能"], [title="更多功能"]')).toBeNull();
+      expect(
+        f.host.querySelector('[aria-label="克隆消息（模拟）"], [title="克隆消息（模拟）"]'),
+      ).toBeNull();
+      expect(f.host.querySelector('[aria-label="帮助"], [title="帮助"]')).toBeNull();
+      expect(f.host.querySelector('[aria-label="频道私聊"], [title="频道私聊"]')).toBeNull();
+      expect(f.host.querySelector('[aria-label="QQ 频道"]')).not.toBeNull();
     } finally {
       act(() => useUpdateStore.getState().setPacksAvailable(false));
       f.close();
+      acceptPreferences(
+        { epoch: 'channel-workspace-default', revision: 2, values: {}, records: {} },
+        false,
+      );
+      retryPreferences();
     }
   });
 });

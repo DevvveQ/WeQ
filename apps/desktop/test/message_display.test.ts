@@ -96,7 +96,10 @@ describe('消息元信息', () => {
 
   it('日期独立三态，按北京时间以 yyyy-mm-dd 显示并可与时间组合', () => {
     expect(metadata('off', 'off', false, 'always')).toContain('>2026-10-17</time>');
-    expect(metadata('off', 'always', false, 'always')).toContain('>2026-10-17 01:02:03</time>');
+    expect(metadata('off', 'always', false, 'always')).toContain('>2026-10-17 01:02</time>');
+    expect(metadata('off', 'always', false, 'always')).toContain(
+      'title="2026-10-17 01:02:03（北京时间）"',
+    );
     expect(metadata('always', 'always', true, 'always')).toBe('');
     expect(metadata('off', 'off', false, 'always', '2026-01-02T03:04:05Z')).toContain(
       '>2026-01-02</time>',
@@ -116,7 +119,8 @@ describe('消息元信息', () => {
     const box = document.createElement('div');
     box.innerHTML = html;
     expect(box.textContent).toContain('seq 42');
-    expect(html).toContain('>01:02:03</time>');
+    expect(html).toContain('>01:02</time>');
+    expect(html).toContain('title="2026-10-17 01:02:03（北京时间）"');
     expect(html).toContain('漫游');
     expect(html).toContain('weq-message-device-icon');
     const pickerHtml = renderToStaticMarkup(
@@ -145,12 +149,16 @@ describe('消息元信息', () => {
         ),
       ),
     );
-    expect(pickerHtml).toContain('>2026-10-17 01:02:03</time>');
+    expect(pickerHtml).toContain('>2026-10-17 01:02</time>');
+    expect(pickerHtml).toContain('title="2026-10-17 01:02:03（北京时间）"');
     expect(pickerHtml).not.toContain('seq 42');
     expect(pickerHtml).not.toContain('漫游');
     expect(pickerHtml).not.toContain('weq-message-device-icon');
     expect(metadata('always', 'off', true, 'always', undefined, true)).toContain(
-      '>2026-10-17 01:02:03</time>',
+      '>2026-10-17 01:02</time>',
+    );
+    expect(metadata('always', 'off', true, 'always', undefined, true)).toContain(
+      'title="2026-10-17 01:02:03（北京时间）"',
     );
     expect(metadata('always', 'off', true, 'always', undefined, true)).not.toContain('seq 42');
     expect(metadata('off', 'off', false, 'off', '', true)).toBe('');
@@ -570,6 +578,34 @@ describe('消息元信息', () => {
         actionHeight: 22,
       }),
     ).toEqual({ mode: 'below' });
+  });
+
+  it('悬停快捷条并排外置在 .weq-message-side 中与同侧元信息共存，不隐藏或替换悬停元信息', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    const css = readFileSync(
+      resolve(process.cwd(), 'src/renderer/src/styles/message-hover-actions.css'),
+      'utf8',
+    );
+    expect(css).not.toMatch(/\.weq-message-provenance\.is-side[\s\S]*?opacity:\s*0/);
+    expect(css).toContain('.weq-message-side > .weq-msg-hover-bar');
+    expect(css).toContain("data-hover-bar-edge='above'");
+
+    const html = renderToStaticMarkup(
+      createElement(
+        ShowMessageTimeContext.Provider,
+        { value: 'hover' },
+        createElement(MessageSideSlot, {
+          message: { msgSeq: '42', createdAt: '2026-10-16T17:02:03Z' },
+          hoverActions: createElement('div', { className: 'weq-msg-hover-bar', role: 'toolbar' }),
+        }),
+      ),
+    );
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    expect(
+      doc.querySelector('.weq-message-side > .weq-message-provenance.is-side.is-hover-only'),
+    ).not.toBeNull();
+    expect(doc.querySelector('.weq-message-side > .weq-msg-hover-bar')).not.toBeNull();
   });
 });
 

@@ -182,7 +182,8 @@ describe('GrayTipFoldRow 与 syncPlaceholder 设备图标 DOM 契约', () => {
     act(() => root.render(render(false)));
     expect(host.querySelector('.weq-message-device-icon')).toBeNull();
     expect(host.textContent).toContain('seq 42');
-    expect(host.textContent).toContain('14:38:53');
+    expect(host.textContent).toContain('14:38');
+    expect(host.querySelector('time')?.getAttribute('title')).toContain('14:38:53');
 
     // 对照：showDevice=true 时（非 syncPlaceholder）仍正常显示设备图标。
     act(() => root.render(render(true)));

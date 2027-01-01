@@ -3,12 +3,25 @@
  * 独立于完整页 `on-this-day.css`，避免首屏 ChatHome 急切打包整份页面样式。
  * ========================================================================== */
 
+@keyframes weq-otd-capsule-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .weq-otd-capsule-slot {
   width: 100%;
   display: flex;
   justify-content: center;
   padding-top: 2px;
   padding-bottom: 4px;
+  animation: weq-otd-capsule-in var(--weq-motion-page, 180ms)
+    var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)) backwards;
 }
 
 .weq-otd-capsule {
@@ -20,7 +33,7 @@
   width: min(420px, 100%);
   /* 左侧圆形媒体严格遵守同心几何：上 = 下 = 左 = pad */
   padding: var(--weq-otd-capsule-pad) 12px var(--weq-otd-capsule-pad) var(--weq-otd-capsule-pad);
-  border-radius: var(--weq-otd-capsule-radius);
+  border-radius: var(--weq-radius-pill, 999px);
   border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 22%, var(--weq-border-subtle));
   background: var(--weq-skin-surface, var(--weq-bg-surface));
   color: var(--weq-fg-primary);
@@ -28,14 +41,27 @@
   cursor: pointer;
   text-align: left;
   transition:
-    border-color 140ms ease,
-    background-color 140ms ease,
-    box-shadow 140ms ease;
+    border-color var(--weq-motion-enter, 150ms)
+    var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+    background-color var(--weq-motion-enter, 150ms)
+    var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+    box-shadow var(--weq-motion-enter, 150ms) var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+    transform var(--weq-motion-switch, 105ms) var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .weq-otd-capsule:hover {
   border-color: color-mix(in srgb, var(--weq-accent-effective) 46%, var(--weq-border-subtle));
   background: var(--weq-bg-elevated, var(--weq-bg-surface));
+  transform: translateY(-1px);
+}
+
+.weq-otd-capsule:active {
+  transform: translateY(0) scale(0.992);
+}
+
+.weq-otd-capsule:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
 }
 
 .weq-chathome.is-onphoto .weq-otd-capsule {
@@ -127,16 +153,32 @@
 .weq-otd-capsule-chevron {
   flex: none;
   color: var(--weq-fg-muted);
+  transition:
+    transform var(--weq-motion-switch, 105ms) var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+    color var(--weq-motion-switch, 105ms) ease;
+}
+
+.weq-otd-capsule:hover .weq-otd-capsule-chevron {
+  transform: translateX(2px);
+  color: var(--weq-fg-secondary);
 }
 
 @media (max-width: 680px) {
   .weq-otd-capsule {
     --weq-otd-capsule-radius: min(var(--weq-radius-pill, 16px), 16px);
+    border-radius: var(--weq-otd-capsule-radius);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .weq-otd-capsule {
+  .weq-otd-capsule-slot,
+  .weq-otd-capsule,
+  .weq-otd-capsule:hover,
+  .weq-otd-capsule:active,
+  .weq-otd-capsule-chevron,
+  .weq-otd-capsule:hover .weq-otd-capsule-chevron {
+    animation: none;
     transition: none;
+    transform: none;
   }
 }

@@ -405,7 +405,12 @@ describe('QQ 频道竖屏页面与更多页入口', () => {
       );
       const qzoneIndex = labels.indexOf('QQ 空间');
       expect(qzoneIndex).toBeGreaterThanOrEqual(0);
-      expect(labels.slice(qzoneIndex, qzoneIndex + 3)).toEqual(['QQ 空间', 'QQ 频道', 'QQ 邮箱']);
+      expect(labels.slice(qzoneIndex, qzoneIndex + 4)).toEqual([
+        'QQ 空间',
+        '收藏',
+        'QQ 频道',
+        'QQ 邮箱',
+      ]);
 
       const channelBtn = [...more.querySelectorAll<HTMLButtonElement>(':scope > button')].find(
         (btn) => btn.textContent?.includes('QQ 频道'),

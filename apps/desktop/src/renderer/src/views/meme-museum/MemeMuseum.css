@@ -321,7 +321,7 @@
 .mm-search-box input {
   width: 100%;
   height: 30px;
-  padding: 0 26px 0 28px;
+  padding: 0 28px;
   border-radius: var(--weq-radius-control, 8px);
   border: 1px solid var(--weq-border-subtle);
   background: var(--weq-skin-surface, var(--weq-bg-surface));
@@ -1133,7 +1133,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px 4px 5px;
+  padding: 4px 10px 4px 4px;
   border-radius: var(--weq-radius-pill, 999px);
   background: var(--weq-bg-elevated);
   border: 1px solid var(--weq-border-subtle);

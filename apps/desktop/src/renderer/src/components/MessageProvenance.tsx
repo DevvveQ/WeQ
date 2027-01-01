@@ -332,6 +332,7 @@ function measureAndApplySideMetaLayout(side: HTMLDivElement) {
 export function MessageSideSlot({
   action,
   voiceAction,
+  hoverActions,
   sendingState,
   message,
   conversation,
@@ -345,6 +346,7 @@ export function MessageSideSlot({
 }: {
   action?: ReactNode;
   voiceAction?: MessageSideVoiceAction | null;
+  hoverActions?: ReactNode;
   sendingState?: OutgoingSendProgressState | null;
   message: MessageMetadataSource;
   conversation?: Conversation | null;
@@ -470,12 +472,14 @@ export function MessageSideSlot({
     [],
   );
 
-  if (!effectiveAction && !voiceActionNode && !provenance) return null;
+  if (!effectiveAction && !voiceActionNode && !provenance && !hoverActions) return null;
+  const hoverBarOnly = Boolean(hoverActions && !effectiveAction && !voiceActionNode && !provenance);
   return (
-    <div ref={sideRef} className="weq-message-side">
+    <div ref={sideRef} className={cn('weq-message-side', hoverBarOnly && 'is-hover-bar-only')}>
       {effectiveAction}
       {voiceActionNode}
       {provenance}
+      {hoverActions}
     </div>
   );
 }

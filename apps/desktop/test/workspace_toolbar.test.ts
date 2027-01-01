@@ -12,6 +12,8 @@ import type { GroupConversation } from '../src/renderer/src/im-template/template
 import { PageSnapshots } from '../src/renderer/src/components/PageSnapshots';
 import { usePageState } from '../src/renderer/src/components/PageSnapshots.shared';
 import { pageValue } from '../src/renderer/src/lib/pageSnapshots';
+import { acceptPreferences, retryPreferences } from '../src/renderer/src/lib/clientPreferences';
+import { DEFAULT_MAIN_NAVIGATION_LAYOUT } from '@weq/service/main-navigation';
 
 const fixture = vi.hoisted(() => ({
   selection: null as ContentSelection | null,
@@ -502,6 +504,23 @@ describe('工作菜单与内容工具范围', () => {
     document.body.append(host);
     const root = createRoot(host);
     try {
+      act(() => {
+        retryPreferences();
+        acceptPreferences(
+          {
+            epoch: 'workspace-toolbar-expanded',
+            revision: 1,
+            values: {
+              mainNavigationLayout: {
+                ...DEFAULT_MAIN_NAVIGATION_LAYOUT,
+                tasksPlacement: 'menu-expanded',
+              },
+            },
+            records: {},
+          },
+          false,
+        );
+      });
       act(() => root.render(workspaceTools()));
       openMenu();
       const progress = document.querySelector<HTMLButtonElement>('[data-task-progress]')!;
@@ -528,6 +547,11 @@ describe('工作菜单与内容工具范围', () => {
       expect(fixture.taskUnmounted).toHaveBeenCalledTimes(2);
     } finally {
       act(() => root.unmount());
+      acceptPreferences(
+        { epoch: 'workspace-toolbar-default', revision: 2, values: {}, records: {} },
+        false,
+      );
+      retryPreferences();
       host.remove();
       vi.unstubAllGlobals();
     }
@@ -554,9 +578,12 @@ describe('工作菜单与内容工具范围', () => {
         ...menu.querySelectorAll<HTMLButtonElement>('[aria-label="内容工具"] button'),
       ];
       expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
+        '任务',
         '分析',
         '导出',
         '合成',
+        '拉取漫游消息',
+        '官方公告',
       ]);
       openTool('分析');
       expect(analysis).not.toHaveBeenCalled();

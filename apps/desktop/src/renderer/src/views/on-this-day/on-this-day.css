@@ -553,6 +553,7 @@
   /* 左端圆形头像胶囊遵守同心几何：上 = 下 = 左 = --weq-pill-md-pad */
   padding: var(--weq-pill-md-pad, 3px) var(--weq-pill-md-end, 10px) var(--weq-pill-md-pad, 3px)
     var(--weq-pill-md-pad, 3px);
+  border-radius: var(--weq-radius-pill, 999px);
   border: 0;
   background: transparent;
   color: inherit;
@@ -1189,7 +1190,10 @@
   .weq-otd-skeleton-line,
   .weq-otd-skeleton-pill,
   .weq-otd-skeleton-card,
-  .weq-otd-photo-tile img {
+  .weq-otd-photo-tile img,
+  .weq-otd-photo-tile.is-failed:hover
+    .weq-otd-photo-placeholder[data-placeholder-state][data-interactive]
+    .weq-mp-affordance {
     animation: none;
     transition: none;
     transform: none;

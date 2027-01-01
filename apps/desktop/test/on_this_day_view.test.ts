@@ -470,4 +470,19 @@ describe('OnThisDayView & ChatHomeOnThisDayCapsule', () => {
     await act(async () => root.unmount());
     host.remove();
   });
+
+  it('主页「那年今日」胶囊具备克制入场与悬停/按压微动效，并在 reduced-motion 下关闭', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    const css = readFileSync(
+      resolve(process.cwd(), 'src/renderer/src/views/on-this-day/on-this-day-capsule.css'),
+      'utf8',
+    );
+    expect(css).toContain('@keyframes weq-otd-capsule-in');
+    expect(css).toContain('var(--weq-motion-page');
+    expect(css).toContain('var(--weq-motion-ease');
+    expect(css).toContain('.weq-otd-capsule:hover');
+    expect(css).toContain('.weq-otd-capsule:active');
+    expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*animation:\s*none/);
+  });
 });

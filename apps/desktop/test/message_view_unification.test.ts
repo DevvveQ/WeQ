@@ -303,7 +303,8 @@ describe('统一消息视图与元信息契约', () => {
     expect(forwardCont).not.toContain(`data-message-id="${msg.id}"`);
     expect(forwardCont).toContain('weq-message-provenance is-side');
     expect(forwardDoc.body.textContent).toContain('seq 99');
-    expect(forwardDoc.body.textContent).toContain('01:02:03');
+    expect(forwardDoc.body.textContent).toContain('01:02');
+    expect(forwardDoc.querySelector('time')?.getAttribute('title')).toContain('01:02:03');
     expect(forwardDoc.body.textContent).toContain('漫游');
     expect(forwardCont).toContain('weq-message-device-icon');
 
@@ -350,7 +351,8 @@ describe('统一消息视图与元信息契约', () => {
       ),
     ).not.toBeNull();
     expect(bubbleDoc.body.textContent).toContain('seq 99');
-    expect(bubbleDoc.body.textContent).toContain('01:02:03');
+    expect(bubbleDoc.body.textContent).toContain('01:02');
+    expect(bubbleDoc.querySelector('time')?.getAttribute('title')).toContain('01:02:03');
     expect(bubbleDoc.body.textContent).toContain('漫游');
     expect(independentBubble).toContain('weq-message-device-icon');
   });

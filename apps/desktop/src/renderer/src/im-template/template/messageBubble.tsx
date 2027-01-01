@@ -1020,6 +1020,89 @@ function MessageBubbleBody({
         Number(Boolean(onQuickMore))
       : 0;
   const hasHoverActions = hoverActionCount > 0;
+  const hoverBarRef = useRef<HTMLDivElement | null>(null);
+  const syncHoverBarEdge = () => {
+    const bar = hoverBarRef.current;
+    const side = bar?.parentElement;
+    if (!bar || !side) return;
+    const scroller = side.closest<HTMLElement>('.message-scroll, .chat-messages, .chat-body');
+    if (!scroller) {
+      delete bar.dataset.hoverBarEdge;
+      return;
+    }
+    const sideRect = side.getBoundingClientRect();
+    const scrollerRect = scroller.getBoundingClientRect();
+    if (scrollerRect.width <= 0) {
+      delete bar.dataset.hoverBarEdge;
+      return;
+    }
+    const hasHoverVoice = Boolean(
+      side.querySelector(':scope > .qq-voice-transcribe-btn.is-hover-only'),
+    );
+    const needed = (bar.offsetWidth || hoverActionCount * 26 + 4) + (hasHoverVoice ? 82 : 10);
+    const availableOuter = visualMine
+      ? sideRect.left - scrollerRect.left
+      : scrollerRect.right - sideRect.right;
+    if (availableOuter < needed) bar.dataset.hoverBarEdge = 'above';
+    else delete bar.dataset.hoverBarEdge;
+  };
+  const hoverActionsNode = hasHoverActions ? (
+    <div
+      ref={hoverBarRef}
+      className="weq-msg-hover-bar"
+      role="toolbar"
+      aria-label="消息快捷操作"
+      style={{ '--weq-hover-bar-w': `${hoverActionCount * 26 + 4}px` } as CSSProperties}
+      onFocus={syncHoverBarEdge}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+    >
+      {onQuickReply ? (
+        <button
+          type="button"
+          className="weq-msg-hover-btn"
+          aria-label="引用回复"
+          title="引用"
+          onClick={() => onQuickReply(message)}
+        >
+          <Reply size={14} strokeWidth={2} aria-hidden />
+        </button>
+      ) : null}
+      {onQuickReact ? (
+        <button
+          type="button"
+          className="weq-msg-hover-btn"
+          aria-label="贴表情"
+          title="贴表情"
+          onClick={(event) => onQuickReact(event, message)}
+        >
+          <SmilePlus size={14} strokeWidth={2} aria-hidden />
+        </button>
+      ) : null}
+      {onQuickCopy ? (
+        <button
+          type="button"
+          className="weq-msg-hover-btn"
+          aria-label="复制消息"
+          title="复制"
+          onClick={(event) => onQuickCopy(event, message)}
+        >
+          <Copy size={14} strokeWidth={2} aria-hidden />
+        </button>
+      ) : null}
+      {onQuickMore ? (
+        <button
+          type="button"
+          className="weq-msg-hover-btn"
+          aria-label="更多操作"
+          title="更多"
+          onClick={(event) => onQuickMore(event, message)}
+        >
+          <MoreHorizontal size={14} strokeWidth={2} aria-hidden />
+        </button>
+      ) : null}
+    </div>
+  ) : null;
   return (
     <div
       ref={lineRef}
@@ -1134,7 +1217,10 @@ function MessageBubbleBody({
             {headingExtra}
           </div>
         )}
-        <div className="weq-repeat-content">
+        <div
+          className="weq-repeat-content"
+          onPointerEnter={hasHoverActions ? syncHoverBarEdge : undefined}
+        >
           {collapseEligible ? (
             <div
               className={cn(
@@ -1193,65 +1279,11 @@ function MessageBubbleBody({
           ) : (
             renderedContent
           )}
-          {hasHoverActions ? (
-            <div
-              className="weq-msg-hover-bar"
-              role="toolbar"
-              aria-label="消息快捷操作"
-              style={{ '--weq-hover-bar-w': `${hoverActionCount * 26 + 4}px` } as CSSProperties}
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={(event) => event.stopPropagation()}
-            >
-              {onQuickReply ? (
-                <button
-                  type="button"
-                  className="weq-msg-hover-btn"
-                  aria-label="引用回复"
-                  title="引用"
-                  onClick={() => onQuickReply(message)}
-                >
-                  <Reply size={14} strokeWidth={2} aria-hidden />
-                </button>
-              ) : null}
-              {onQuickReact ? (
-                <button
-                  type="button"
-                  className="weq-msg-hover-btn"
-                  aria-label="贴表情"
-                  title="贴表情"
-                  onClick={(event) => onQuickReact(event, message)}
-                >
-                  <SmilePlus size={14} strokeWidth={2} aria-hidden />
-                </button>
-              ) : null}
-              {onQuickCopy ? (
-                <button
-                  type="button"
-                  className="weq-msg-hover-btn"
-                  aria-label="复制消息"
-                  title="复制"
-                  onClick={(event) => onQuickCopy(event, message)}
-                >
-                  <Copy size={14} strokeWidth={2} aria-hidden />
-                </button>
-              ) : null}
-              {onQuickMore ? (
-                <button
-                  type="button"
-                  className="weq-msg-hover-btn"
-                  aria-label="更多操作"
-                  title="更多"
-                  onClick={(event) => onQuickMore(event, message)}
-                >
-                  <MoreHorizontal size={14} strokeWidth={2} aria-hidden />
-                </button>
-              ) : null}
-            </div>
-          ) : null}
           {hasSideMetadata ? (
             <MessageSideSlot
               action={sideAction}
               voiceAction={sideVoiceAction}
+              hoverActions={hoverActionsNode}
               sendingState={sendingState}
               message={message}
               conversation={conversation}
@@ -1270,9 +1302,15 @@ function MessageBubbleBody({
                 transferId={sendingState.transferId}
                 outgoingToHost={sendingState.outgoingToHost}
               />
+              {hoverActionsNode}
             </div>
           ) : sideAction ? (
-            <div className="weq-message-side">{sideAction}</div>
+            <div className="weq-message-side">
+              {sideAction}
+              {hoverActionsNode}
+            </div>
+          ) : hoverActionsNode ? (
+            <div className="weq-message-side is-hover-bar-only">{hoverActionsNode}</div>
           ) : null}
         </div>
         <MessageExpansion>{textResult}</MessageExpansion>

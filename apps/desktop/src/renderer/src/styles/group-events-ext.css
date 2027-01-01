@@ -405,7 +405,8 @@ html[data-theme='dark'] .weq-ge-paper-vintage {
   font-size: 38px;
   line-height: 0.9;
   font-weight: 800;
-  padding: 4px 8px 2px 0;
+  padding: 4px 0 2px;
+  margin-right: 8px;
   color: var(--ge-paper-stamp);
 }
 
@@ -472,7 +473,7 @@ html[data-theme='dark'] .weq-ge-paper-vintage {
 .weq-ge-vin-pullquote {
   position: relative;
   margin: 0;
-  padding: 14px 16px 12px 20px;
+  padding: 14px 18px 12px;
   border-top: 2px solid var(--ge-paper-rule);
   border-bottom: 1px solid var(--ge-paper-rule);
   background: var(--ge-paper-card);
