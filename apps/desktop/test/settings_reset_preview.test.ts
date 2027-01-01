@@ -66,6 +66,32 @@ describe('恢复默认设置的可读预览', () => {
       { label: '显示主页', text: '关闭 → 开启' },
       { label: '优先展示 QQ 秀', text: '关闭 → 开启' },
     ]);
+    expect(
+      describeSettingsReset(
+        item(
+          'main-navigation-layout:mainNavigationLayout',
+          {
+            top: ['messages'],
+            bottom: [],
+            menu: ['settings'],
+            hidden: [],
+            tasksPlacement: 'hidden',
+          },
+          {
+            top: ['home', 'messages'],
+            bottom: ['settings'],
+            menu: [],
+            hidden: [],
+            tasksPlacement: 'menu-entry',
+          },
+        ),
+      ),
+    ).toEqual([
+      {
+        label: '合成设置',
+        text: '置顶 1、置底 0、菜单 1、隐藏 0（任务：隐藏） → 置顶 2、置底 1、菜单 0、隐藏 0（任务：菜单工具入口）',
+      },
+    ]);
   });
   it('四类默认模型清空与群聊默认回退显示对应能力，不混用聊天文案', () => {
     expect(formatResetValue(null, 'api-default:model')).toBe('未设置默认聊天模型');
@@ -408,6 +434,7 @@ describe('恢复默认设置的可读预览', () => {
     const customFormattedIds = new Set([
       'notification-events:notificationEvents',
       'home:home',
+      'main-navigation-layout:mainNavigationLayout',
       'contact-card:contactCard',
       'message-content:linkPreview',
       'ai-privacy-policy:aiPrivacy',
