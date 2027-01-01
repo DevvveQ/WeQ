@@ -33,6 +33,7 @@ import {
 } from '@weq/service/main-navigation';
 import { useOpenAnnouncement } from '../lib/announcementPresentation';
 import type { ExportAuthorizationIndicatorState } from '../views/export/authorization';
+import type { ArchiveExportPageRequest } from '../views/export/ArchiveExportPage.shared';
 import { Modal } from './Dialog';
 import { SegmentedControl } from './SegmentedControl';
 import { WorkspaceStatusDot } from './WorkspaceStatusDot';
@@ -117,6 +118,7 @@ export function WorkspaceTools({
   activeView,
   legacyShowHome,
   onOpenAnalysis,
+  onOpenExportPage,
   onOpenComposition,
   onNavigateView,
   onOpenDressUp,
@@ -142,6 +144,7 @@ export function WorkspaceTools({
   activeView?: MainView;
   legacyShowHome?: boolean;
   onOpenAnalysis: (report: AnalysisReportRequest) => void;
+  onOpenExportPage?: (request: Omit<ArchiveExportPageRequest, 'revision'>) => void;
   onOpenComposition?: () => void;
   onNavigateView?: (view: MainView) => void;
   onOpenDressUp?: () => void;
@@ -887,7 +890,16 @@ export function WorkspaceTools({
                           <TaskToolbarAction onExpand={() => setExpanded(true)} />
                         ) : null
                       }
-                      onNewSchedule={() => openExport(null, { mode: 'scheduled' })}
+                      onNewSchedule={() =>
+                        onOpenExportPage
+                          ? leave(() =>
+                              onOpenExportPage({
+                                tab: 'export',
+                                exportDraft: { mode: 'scheduled', fixedScope: false },
+                              }),
+                            )
+                          : openExport(null, { mode: 'scheduled' })
+                      }
                       onOpenClone={(id) => leave(() => onOpenClone?.(id))}
                     />
                   </CalendarTaskNavigationContext.Provider>
@@ -1065,6 +1077,15 @@ export function WorkspaceTools({
                 onTabChange={setExportTab}
                 initialBaselineDirectory={exportBaseline}
                 onClose={close}
+                onOpenInPage={
+                  onOpenExportPage
+                    ? (draft) => {
+                        close();
+                        closeWorkspace();
+                        onOpenExportPage({ tab: 'export', exportDraft: draft });
+                      }
+                    : undefined
+                }
                 onIncrementFromViewer={(source) => {
                   if (!source.conversation || !source.baselineDirectory) return;
                   openExport(
@@ -1125,6 +1146,15 @@ export function WorkspaceTools({
               key={JSON.stringify([accountKey, roamingTargets, roamingSeed])}
               initialTargets={roamingTargets}
               targetMode={roamingTargets.length ? 'fixed' : 'select'}
+              onOpenInPage={
+                onOpenExportPage
+                  ? (draft) => {
+                      close();
+                      closeWorkspace();
+                      onOpenExportPage({ tab: 'backfill', roamingDraft: draft });
+                    }
+                  : undefined
+              }
               onSubmitted={(id) => useWorkspaceMenu.getState().focusTask(`roaming:${id}`)}
             />
           ) : null}

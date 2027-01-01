@@ -357,18 +357,103 @@ describe('功能搜索实际导航', () => {
     );
   });
 
-  it('导出请求携带具体种类，重复点击仍有新的 revision', () => {
-    const setToolSearchRequest = vi.fn();
-    searchHandler({ ...navigationContext(), setToolSearchRequest, messageScope: 'fixture' })(
-      searchAppEntries('群文件导出')[0]!,
-    );
-    const update = setToolSearchRequest.mock.calls[0]![0];
+  it('导出请求直达归档与导出独立页并携带具体种类，重复点击仍有新的 revision', () => {
+    const setArchiveExportRequest = vi.fn();
+    const switchView = vi.fn();
+    searchHandler({
+      ...navigationContext(),
+      shell: { view: 'home', openPage: vi.fn(), switchView },
+      setArchiveExportRequest,
+      messageScope: 'fixture',
+    })(searchAppEntries('群文件导出')[0]!);
+    expect(switchView).toHaveBeenCalledWith('export', 'open');
+    const update = setArchiveExportRequest.mock.calls[0]![0];
     expect(update({ revision: 5 })).toEqual({
-      scope: 'fixture',
-      tool: 'export',
-      exportMode: 'groupfile',
+      tab: 'export',
+      exportDraft: { mode: 'groupfile', fixedScope: false },
       revision: 6,
     });
+  });
+  it('搜索拉取漫游消息、导出查看器与分析报告分别直达对应独立页页签', () => {
+    const setArchiveExportRequest = vi.fn();
+    const setAnalysisPageState = vi.fn();
+    const switchView = vi.fn();
+    const open = searchHandler({
+      ...navigationContext(),
+      shell: { view: 'messages', openPage: vi.fn(), switchView },
+      setArchiveExportRequest,
+      setAnalysisPageState,
+      messageScope: 'fixture',
+    });
+
+    open(searchAppEntries('拉取漫游消息')[0]!);
+    expect(switchView).toHaveBeenLastCalledWith('export', 'open');
+    expect(setArchiveExportRequest.mock.calls[0]![0](null)).toEqual({
+      tab: 'backfill',
+      roamingDraft: { targets: [], targetMode: 'select' },
+      revision: 1,
+    });
+
+    open(searchAppEntries('导出查看器')[0]!);
+    expect(switchView).toHaveBeenLastCalledWith('export', 'open');
+    expect(setArchiveExportRequest.mock.calls[1]![0]({ revision: 1 })).toEqual({
+      tab: 'viewer',
+      exportDraft: null,
+      revision: 2,
+    });
+
+    open(searchAppEntries('分析报告')[0]!);
+    expect(switchView).toHaveBeenLastCalledWith('analysis', 'open');
+    expect(
+      setAnalysisPageState.mock.calls[0]![0]({
+        tab: 'create',
+        report: null,
+        returnView: null,
+        revision: 0,
+      }),
+    ).toEqual({
+      tab: 'reports',
+      report: null,
+      returnView: 'messages',
+      returnLabel: '返回原会话',
+      revision: 1,
+    });
+  });
+  it('素材库提示跳转直达合成独立页并递增素材页签请求，若已弹出独立窗则聚焦独立窗', () => {
+    const setMaterialTabRequest = vi.fn();
+    const switchView = vi.fn();
+    const popupOpen = vi.fn();
+    const openInline = searchHandler({
+      ...navigationContext(),
+      shell: { view: 'messages', openPage: vi.fn(), switchView },
+      setMaterialTabRequest,
+      compositionWindow: { popup: null, open: popupOpen },
+    });
+    openInline({
+      id: 'messages.composition',
+      title: '合成',
+      path: '功能',
+      keywords: [],
+      target: { kind: 'composition', tab: 'material' },
+    });
+    expect(setMaterialTabRequest).toHaveBeenCalledOnce();
+    expect(switchView).toHaveBeenCalledWith('composition', 'open');
+    expect(popupOpen).not.toHaveBeenCalled();
+
+    const openPopped = searchHandler({
+      ...navigationContext(),
+      shell: { view: 'messages', openPage: vi.fn(), switchView: vi.fn() },
+      setMaterialTabRequest: vi.fn(),
+      compositionWindow: { popup: { closed: false }, open: popupOpen },
+    });
+    openPopped({
+      id: 'messages.composition',
+      title: '合成',
+      path: '功能',
+      keywords: [],
+      target: { kind: 'composition', tab: 'material' },
+    });
+    expect(popupOpen).toHaveBeenCalledOnce();
   });
   it.each(['scheduled', 'groupfile', 'album', 'generated'] as const)(
     '导出工具采用搜索指定的 %s，不沿用当前聊天或旧选区',
