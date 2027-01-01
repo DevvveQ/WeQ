@@ -1,5 +1,5 @@
 /**
- * 「那年今日」北京时间（UTC+8）纯日历工具。
+ * 「那年今日」与「时光日历」北京时间（UTC+8）纯日历工具。
  *
  * 零 Node / 宿主依赖，浏览器渲染进程可直接从 `@weq/service/on-this-day` 导入，
  * 确保服务端切片与前端展示完全同口径，不受主机本地时区偏移影响。
@@ -37,6 +37,17 @@ export function isValidMonthDay(month: number, day: number): boolean {
   return day >= 1 && day <= maxDay;
 }
 
+/** 将秒或毫秒时间戳安全归一化为 unix 秒；无效或越界返回 0。 */
+export function normalizeUnixSeconds(raw: number | bigint | null | undefined): number {
+  if (raw === null || raw === undefined) return 0;
+  const n = typeof raw === 'bigint' ? Number(raw) : Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  // 大于 1e11 视为毫秒时间戳（2001-09-09 起均为 13 位毫秒）
+  const sec = n >= 100_000_000_000 ? Math.floor(n / 1000) : Math.floor(n);
+  if (sec <= 0 || sec >= MAX_VALID_SEND_TIME_SECONDS) return 0;
+  return sec;
+}
+
 /** 将毫秒时间戳转换为严格北京时间（UTC+8）的年月日时分秒。 */
 export function beijingCalendarParts(timestampMs: number): BeijingCalendarParts {
   const shifted = new Date(timestampMs + BEIJING_OFFSET_MS);
@@ -60,6 +71,16 @@ export function beijingDayUnixRange(
   return { startSec, endSec: startSec + DAY_SECONDS };
 }
 
+/** 北京时间某一整月的半开 unix 秒区间：[当月 1 日 00:00+08:00, 次月 1 日 00:00+08:00)。 */
+export function beijingMonthUnixRange(
+  year: number,
+  month: number,
+): { startSec: number; endSec: number; days: number } {
+  const days = daysInMonth(year, month);
+  const startSec = Math.floor(Date.UTC(year, month - 1, 1) / 1000) - BEIJING_OFFSET_SECONDS;
+  return { startSec, endSec: startSec + days * DAY_SECONDS, days };
+}
+
 /** SQLite `("40050" + 28800) / 86400` 对应的整日序号还原为北京年月日。 */
 export function beijingDayNumberToParts(dayNumber: number): {
   year: number;
@@ -76,6 +97,10 @@ export function beijingDayNumberToParts(dayNumber: number): {
 
 export function formatBeijingDateKey(year: number, month: number, day: number): string {
   return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+export function formatBeijingYmdCompact(year: number, month: number, day: number): string {
+  return `${String(year).padStart(4, '0')}${String(month).padStart(2, '0')}${String(day).padStart(2, '0')}`;
 }
 
 export function formatBeijingMonthDay(month: number, day: number): string {

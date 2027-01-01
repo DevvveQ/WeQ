@@ -409,6 +409,7 @@ describe('那年今日 UTC+8 边界、40050 切片、占位排除与图墙高光
     const nt = createSqliteStub();
     const service = new OnThisDayService(createMockSession(dbPath), {
       msgDb: new QqDb(nt, { dbPath }),
+      hasLocalPhoto: () => true,
       now: () => Date.parse('2026-02-28T10:00:00+08:00'),
     });
 
@@ -493,6 +494,7 @@ describe('那年今日 UTC+8 边界、40050 切片、占位排除与图墙高光
     const service = new OnThisDayService(createMockSession(dbPath), {
       msgDb: new QqDb(nt, { dbPath }),
       cacheDirectory: cacheDir,
+      hasLocalPhoto: () => true,
       now: () => Date.parse('2026-06-01T12:00:00+08:00'),
       random: () => 0.1,
     });
@@ -546,6 +548,7 @@ describe('那年今日 UTC+8 边界、40050 切片、占位排除与图墙高光
     const service1 = new OnThisDayService(createMockSession(dbPath), {
       msgDb,
       cacheDirectory: cacheDir,
+      hasLocalPhoto: () => true,
       now: () => Date.parse('2026-07-20T12:00:00+08:00'),
     });
 
@@ -837,20 +840,18 @@ describe('那年今日 UTC+8 边界、40050 切片、占位排除与图墙高光
       now: () => Date.parse('2026-06-15T12:00:00+08:00'),
     });
 
-    // maxPhotos=4：3 张本地已缓存图必须全部排在最前面，剩余 1 个名额由最早的远程候选补足
+    // maxPhotos=4：仅返回 3 张本地已缓存可展示照片，绝不拿未缓存远端图填充灰卡，改为 expiredPhotoCount=5
     const res = await service.getDay({ month: 6, day: 15, maxPhotos: 4 });
     expect(res.years).toHaveLength(1);
-    expect(res.years[0]!.photos.map((p) => p.md5)).toEqual([
-      md5Ori,
-      md5Thumb,
-      md5MediaCache,
-      '11111111111111111111111111111111',
-    ]);
+    expect(res.years[0]!.photos.map((p) => p.md5)).toEqual([md5Ori, md5Thumb, md5MediaCache]);
+    expect(res.years[0]!.expiredPhotoCount).toBe(5);
+    expect(res.years[0]!.expiredPhotos).toHaveLength(5);
 
-    // summary 封面图也自动优先命中本地缓存图
+    // summary 封面图仅在同会话命中本地缓存图时展示
     const summary = await service.getSummary({ forceRefresh: true });
     expect(summary.hasData).toBe(true);
     expect(summary.thumbnailPhoto?.md5).toBe(md5Ori);
+    expect(summary.candidates.length).toBeGreaterThanOrEqual(1);
   });
 
   it('resolveNames 对退群历史群与缺失资料好友回退 recentContacts，不再裸露纯数字群号', async () => {
