@@ -34,7 +34,7 @@ export function ComposerSendButton({
   label: customLabel,
   sending = false,
 }: {
-  variant: 'desktop' | 'expanded';
+  variant: 'desktop' | 'expanded' | 'compact';
   disabled: boolean;
   title: string;
   restriction: ComposerSpeechRestriction | null;
@@ -65,12 +65,16 @@ export function ComposerSendButton({
       : `禁言 ${muteCountdownText(until)}`
     : (customLabel ?? '发送');
   const hint = muted ? `${label}，暂时无法发送消息` : title;
-  const iconSize = variant === 'desktop' ? 17 : 28;
+  const iconSize = variant === 'desktop' ? 17 : variant === 'compact' ? 20 : 28;
   return (
     <button
       type="button"
       className={cn(
-        variant === 'desktop' ? 'composer-send composer-desktop-tool' : 'composer-send-expanded',
+        variant === 'desktop'
+          ? 'composer-send composer-desktop-tool'
+          : variant === 'compact'
+            ? 'composer-send composer-compact-send'
+            : 'composer-send-expanded',
       )}
       data-muted={muted ? restriction?.kind : undefined}
       title={hint}
@@ -83,7 +87,7 @@ export function ComposerSendButton({
       onKeyDown={onKeyDown}
     >
       {muted ? (
-        <MessageSquareOff size={17} aria-hidden="true" />
+        <MessageSquareOff size={variant === 'compact' ? 16 : 17} aria-hidden="true" />
       ) : sending ? (
         <Loader2 size={iconSize} className="composer-send-spin" aria-hidden="true" />
       ) : (

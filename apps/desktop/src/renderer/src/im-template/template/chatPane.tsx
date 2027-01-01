@@ -49,7 +49,10 @@ import {
   conversationSourceLabel,
 } from '../../lib/conversationActions';
 import { messageDetailsTarget } from '../../lib/messageDetailsTarget';
-import { ConversationActionsMenu } from '../../components/ConversationActionsMenu';
+import {
+  ConversationActionsMenu,
+  type ConversationMenuAction,
+} from '../../components/ConversationActionsMenu';
 import {
   GiftMallPanel,
   GroupGiftPanel,
@@ -174,6 +177,7 @@ import {
   MessageSquareText,
   Mic,
   Newspaper,
+  Paperclip,
   PhoneCall,
   Radio,
   Video,
@@ -190,6 +194,7 @@ import {
   Square,
   Undo2,
   X,
+  type LucideIcon,
 } from 'lucide-react';
 import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { AiOutlineRedEnvelope } from '../../lib/reactIcons';
@@ -237,6 +242,8 @@ import { openMediaPreview } from '../../components/mediaPreviewStore.shared';
 import { releaseObjectUrl } from '../../lib/objectUrl';
 import '../../styles/composer-image-preview.css';
 import '../../styles/composer-grouped-actions.css';
+import '../../styles/compact-composer.css';
+import { useComposerLayoutPreference } from '../../lib/composerLayoutPreference';
 import { ChatBackdrop } from '../../components/ChatBackdrop';
 import { hasChatBackdrop } from '../../components/ChatBackdrop.shared';
 import { useChatBackdrop } from '../../hooks/useDressSkin';
@@ -526,6 +533,12 @@ import {
   composerHeightMin,
   composerHeightMax,
   composerPanelHeightMin,
+  compactDesktopEditorMinHeight,
+  compactDesktopEditorMaxLines,
+  compactDesktopEditorMaxHeight,
+  computeCompactEditorMetrics,
+  resolveCompactDesktopComposerHeight,
+  resolveCompactPrimaryAction,
 } from './composerLayout';
 const groupInfoCollapsedStorageKey = 'chat-template.layout.groupInfoCollapsed';
 const composerCollapsedStorageKey = 'chat-template.layout.composerCollapsed';
@@ -1390,8 +1403,10 @@ function ChatPaneContent({
   }, [composerFontAvailable]);
   const composerFont = useComposerFont(composerFontAvailable && tabActive, fontOpen);
   const canInsertCustomEmoji = conversation?.type === 'group' || conversation?.type === 'direct';
+  const composerLayout = useComposerLayoutPreference();
+  const isCompactComposer = composerLayout === 'compact';
   const [composerMenu, setComposerMenu] = useState<{
-    kind: 'file';
+    kind: 'file' | 'compact';
     x: number;
     y: number;
   } | null>(null);
@@ -2177,6 +2192,9 @@ function ChatPaneContent({
     };
   });
   const [mobileComposerEditorHeight, setMobileComposerEditorHeight] = useState(42);
+  const [compactDesktopEditorHeight, setCompactDesktopEditorHeight] = useState(
+    compactDesktopEditorMinHeight,
+  );
   const [mobileComposerLong, setMobileComposerLong] = useState(false);
   const mobileComposerMeasureFrame = useRef<number | null>(null);
   useLayoutEffect(
@@ -2726,7 +2744,11 @@ function ChatPaneContent({
     },
     [selectionFlow.beforeSelect, selectionAnchor],
   );
-  const hasComposerExtensions = Boolean(composerTools || composerAttachments);
+  const hasComposerExtensions = Boolean(
+    composerTools ||
+      composerAttachments ||
+      (isCompactComposer && (composerToolbar || composerParameters)),
+  );
   const hasComposerParameters = Boolean(composerParameters);
   useLayoutEffect(() => {
     const element = composerExtensionsRef.current;
@@ -3925,8 +3947,30 @@ function ChatPaneContent({
   }, [tabActive, toolsOpen]);
 
   useLayoutEffect(() => {
-    if (tabActive && compactHeader && !voiceOpen) scheduleMobileComposerMeasureRef.current();
-  }, [tabActive, compactHeader, voiceOpen]);
+    if (tabActive && (compactHeader || isCompactComposer) && !voiceOpen && !elementModeOpen)
+      scheduleMobileComposerMeasureRef.current();
+  }, [tabActive, compactHeader, isCompactComposer, voiceOpen, elementModeOpen, conversation?.id]);
+
+  // 紧凑模式从单栏切回桌面宽屏时收起移动端底部工具抽屉，避免切窗后状态残留。
+  useEffect(() => {
+    if (isCompactComposer && !compactHeader && toolsOpen) setToolsOpen(false);
+  }, [isCompactComposer, compactHeader, toolsOpen]);
+
+  // 桌面宽屏紧凑态仅在编辑区宽度变化且有正文时重算换行高度，避免输入路径额外布局测量。
+  useLayoutEffect(() => {
+    if (!tabActive || !isCompactComposer || compactHeader || voiceOpen || elementModeOpen) return;
+    const editor = composerEditorRef.current;
+    if (!editor || typeof ResizeObserver === 'undefined') return;
+    let lastWidth = editor.clientWidth;
+    const observer = new ResizeObserver((entries) => {
+      const nextWidth = Math.round(entries[0]?.contentRect.width ?? editor.clientWidth);
+      if (nextWidth === lastWidth) return;
+      lastWidth = nextWidth;
+      if (bodyRef.current.length > 0) scheduleMobileComposerMeasureRef.current(editor);
+    });
+    observer.observe(editor);
+    return () => observer.disconnect();
+  }, [tabActive, isCompactComposer, compactHeader, voiceOpen, elementModeOpen, conversation?.id]);
 
   useLayoutEffect(() => {
     setVoiceTextState((current) =>
@@ -7769,7 +7813,12 @@ function ChatPaneContent({
   }
 
   function scheduleMobileComposerMeasure(editor: HTMLElement | null = composerEditorRef.current) {
-    if (!editor || !tabActive || !compactHeader || mobileComposerMeasureFrame.current !== null)
+    if (
+      !editor ||
+      !tabActive ||
+      (!compactHeader && !isCompactComposer) ||
+      mobileComposerMeasureFrame.current !== null
+    )
       return;
 
     mobileComposerMeasureFrame.current = window.requestAnimationFrame(() => {
@@ -7781,19 +7830,40 @@ function ChatPaneContent({
       const lineHeight = Number.parseFloat(styles.lineHeight) || 22;
       const paddingTop = Number.parseFloat(styles.paddingTop) || 0;
       const paddingBottom = Number.parseFloat(styles.paddingBottom) || 0;
-      const minHeight = Math.ceil(lineHeight + paddingTop + paddingBottom);
-      const maxHeight = Math.ceil(lineHeight * mobileComposerMaxLines + paddingTop + paddingBottom);
+      const paddingY = paddingTop + paddingBottom;
+      const isDesktopCompact = !compactHeader && isCompactComposer;
+      const minHeightFloor = isDesktopCompact ? compactDesktopEditorMinHeight : 42;
+      const maxLines = isDesktopCompact ? compactDesktopEditorMaxLines : mobileComposerMaxLines;
+      const maxHeightCeiling = isDesktopCompact ? compactDesktopEditorMaxHeight : undefined;
+      const minHeight = Math.max(Math.ceil(lineHeight + paddingY), minHeightFloor);
+      const emptyEditor = !editor.textContent && editor.childElementCount === 0;
       const scrollHeight = editor.scrollHeight;
       // 固定高度会掩盖内容收缩；仅在需要识别多行缩回时测量不受高度限制的副本。
-      const contentHeight =
-        currentHeight <= minHeight || scrollHeight > currentHeight
+      const contentHeight = emptyEditor
+        ? minHeight
+        : currentHeight <= minHeight || scrollHeight > currentHeight
           ? scrollHeight
           : measureComposerContentHeight(editor);
-      const nextHeight = Math.min(Math.max(contentHeight, minHeight), maxHeight);
-      const nextLong = contentHeight >= maxHeight - 1;
+      const metrics = computeCompactEditorMetrics({
+        contentHeight,
+        lineHeight,
+        paddingY,
+        maxLines,
+        minHeightFloor,
+        maxHeightCeiling,
+      });
 
-      setMobileComposerEditorHeight((current) => (current === nextHeight ? current : nextHeight));
-      setMobileComposerLong((current) => (current === nextLong ? current : nextLong));
+      if (isDesktopCompact) {
+        setCompactDesktopEditorHeight((current) =>
+          current === metrics.height ? current : metrics.height,
+        );
+        setMobileComposerLong((current) => (current ? false : current));
+      } else {
+        setMobileComposerEditorHeight((current) =>
+          current === metrics.height ? current : metrics.height,
+        );
+        setMobileComposerLong((current) => (current === metrics.long ? current : metrics.long));
+      }
     });
   }
   scheduleMobileComposerMeasureRef.current = scheduleMobileComposerMeasure;
@@ -7828,6 +7898,7 @@ function ChatPaneContent({
       mobileComposerMeasureFrame.current = null;
     }
     setMobileComposerEditorHeight(42);
+    setCompactDesktopEditorHeight(compactDesktopEditorMinHeight);
     setMobileComposerLong(false);
   }
 
@@ -9076,12 +9147,18 @@ function ChatPaneContent({
     onRemoveForwardSupplement,
   ]);
 
+  const resolvedRegistryForTray = resolveComposerActionRegistry(composerActions);
+  const hasSingleTrayPlusActions =
+    resolvedRegistryForTray.plusPanel.length > 0 ||
+    (isCompactComposer &&
+      compactHeader &&
+      (!restrictedSource || resolvedRegistryForTray.mobileToolbar.length > 0));
   const singleComposerTray: 'emoji' | 'font' | 'plus' | 'voice' | 'element' | null =
     !conversation || !composerVisible || selectionMode || mobileComposerExpanded
       ? null
       : elementModeOpen && !restrictedSource
         ? 'element'
-        : toolsOpen && resolveComposerActionRegistry(composerActions).plusPanel.length > 0
+        : toolsOpen && hasSingleTrayPlusActions
           ? 'plus'
           : composerFontAvailable && fontOpen
             ? 'font'
@@ -9408,26 +9485,41 @@ function ChatPaneContent({
   );
   // 收起时只清空网格占位，保留输入区原高用于退出过渡。把手和新消息提示随占位移动。
   // 多选时输入区让位给操作条 —— 只留一条矮栏（即使输入区本来是收起的也要露出来）。
-  const expandedComposerHeight = selectionMode
-    ? 64
-    : !composerVisible
-      ? 0
-      : desktopComposerHeight + composerExtensionsHeight;
+  const expandedComposerHeight = isCompactComposer
+    ? resolveCompactDesktopComposerHeight({
+        composerVisible,
+        selectionMode,
+        editorHeight: compactDesktopEditorHeight,
+        paneHeight: composerPaneHeight,
+        extensionsHeight: composerExtensionsHeight,
+        hasQuote: !elementModeActive && hasQuote,
+        hasMediaAttachments: !elementModeActive && mediaAttachments.length > 0,
+        hasSuperEmoji: !elementModeActive && pendingSuperEmoji !== null,
+        voicePanelActive,
+        elementModeActive,
+      })
+    : selectionMode
+      ? 64
+      : !composerVisible
+        ? 0
+        : desktopComposerHeight + composerExtensionsHeight;
   const paneStyle = {
     '--composer-height': `${composerCollapsed && !selectionMode ? 0 : expandedComposerHeight}px`,
     '--desktop-composer-height': `${expandedComposerHeight}px`,
     '--mobile-composer-editor-height': `${mobileComposerEditorHeight}px`,
+    '--compact-composer-editor-height': `${compactDesktopEditorHeight}px`,
     '--composer-extensions-height': `${composerExtensionsHeight}px`,
     '--composer-extensions-max-height': `${composerPaneHeight ? Math.min(240, Math.max(40, composerPaneHeight * 0.3)) : 240}px`,
   } as CSSProperties;
-  const hasPlusActions = composerActionRegistry.plusPanel.length > 0;
 
-  function openComposerMenu(kind: 'file', event: ReactMouseEvent<HTMLButtonElement>) {
+  function openComposerMenu(kind: 'file' | 'compact', event: ReactMouseEvent<HTMLButtonElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
     composerActionContext.closePanels();
     setFlashSelection(null);
+    const offset =
+      kind === 'compact' ? Math.min(360, compactDesktopAttachActions.length * 32 + 16) : 144;
     setComposerMenu((current) =>
-      current?.kind === kind ? null : { kind, x: rect.left, y: rect.top - 144 },
+      current?.kind === kind ? null : { kind, x: rect.left, y: rect.top - offset },
     );
   }
 
@@ -9440,7 +9532,7 @@ function ChatPaneContent({
     onSendRandom: stableSendRandomFace,
   };
 
-  const composerMenuActions = dataLine
+  const composerMenuActions: ConversationMenuAction[] = dataLine
     ? [
         {
           label: '发送视频',
@@ -9499,6 +9591,368 @@ function ChatPaneContent({
           action: () => flashFolderRef.current?.click(),
         },
       ];
+
+  const compactDesktopAttachActions: ConversationMenuAction[] = (() => {
+    if (!isCompactComposer) return [];
+    const actions: ConversationMenuAction[] = [];
+    if (!restrictedSource) {
+      const fileToolsDisabled =
+        readOnly || currentPreference.blocked || sending || elementModeActive;
+      for (const item of composerMenuActions) {
+        actions.push({
+          ...item,
+          disabled: fileToolsDisabled || Boolean(item.disabled),
+          reason: elementModeActive
+            ? '请先返回普通输入'
+            : (item.reason ?? (readOnly ? '当前会话只读' : qqUnavailable)),
+        });
+      }
+      const basicBlocked = readOnly || currentPreference.blocked;
+      actions.push({
+        label: '红包 / 礼物',
+        icon: <AiOutlineRedEnvelope size={16} />,
+        separatorBefore: true,
+        disabled: basicBlocked || hasSingleSend,
+        reason: qqUnavailable || (hasSingleSend ? singleSendHint : undefined),
+        children: [
+          {
+            label: '红包',
+            icon: <AiOutlineRedEnvelope size={16} />,
+            disabled: basicBlocked || hasSingleSend,
+            action: () => toggleRedPacketPanel(),
+          },
+          {
+            label: '礼物',
+            icon: <Gift size={16} />,
+            disabled:
+              basicBlocked ||
+              hasSingleSend ||
+              (conversation.type !== 'direct' && conversation.type !== 'group'),
+            reason:
+              conversation.type === 'direct' || conversation.type === 'group'
+                ? undefined
+                : '礼物只支持私聊和群聊',
+            action: () => openGiftPanel(),
+          },
+        ],
+      });
+      if ((conversation.type === 'direct' || conversation.type === 'group') && onStartCall) {
+        actions.push({
+          label: '通话',
+          icon: <PhoneCall size={16} />,
+          disabled: basicBlocked,
+          reason: qqUnavailable,
+          children: [
+            {
+              label: '语音通话',
+              icon: <PhoneCall size={16} />,
+              disabled: basicBlocked,
+              action: () => void startCall('audio'),
+            },
+            {
+              label: '视频通话',
+              icon: <Video size={16} />,
+              disabled: basicBlocked,
+              action: () => void startCall('video'),
+            },
+          ],
+        });
+      }
+      actions.push({
+        label: '推荐好友或群',
+        icon: <UserPlus size={16} />,
+        disabled: basicBlocked || sending || hasSingleSend,
+        reason: qqUnavailable || (hasSingleSend ? singleSendHint : undefined),
+        action: toggleArkPanel,
+      });
+      if (tuwenArkSupported) {
+        actions.push({
+          label: '图文卡片',
+          icon: <Newspaper size={16} />,
+          disabled: basicBlocked || sending || hasSingleSend,
+          reason: qqUnavailable || (hasSingleSend ? singleSendHint : undefined),
+          action: toggleTuwenPanel,
+        });
+      }
+      actions.push({
+        label: '位置',
+        icon: <MapPin size={16} />,
+        disabled: basicBlocked || sending,
+        reason: qqUnavailable,
+        children: [
+          {
+            label: '发送位置',
+            icon: <MapPin size={16} />,
+            disabled: basicBlocked || sending || Boolean(locationCardBlocked) || hasSingleSend,
+            detail: locationCardBlocked ? '临时会话暂不支持' : undefined,
+            reason: locationCardBlocked ?? (hasSingleSend ? singleSendHint : undefined),
+            action: openLocationCardPanel,
+          },
+          {
+            label: locationShareLive.active ? '返回位置共享' : '共享位置',
+            icon: <Radio size={16} />,
+            disabled: basicBlocked || sending || Boolean(locationShareBlocked),
+            detail: groupTemp
+              ? '临时会话暂不支持'
+              : locationShareLive.active
+                ? `共享中 · ${locationShareLive.memberCount || 1} 人`
+                : shareInvitation
+                  ? '有人正在共享'
+                  : undefined,
+            reason: locationShareBlocked,
+            action: () => openLocationSharePanel(shareInvitation ? 'join' : 'open'),
+          },
+        ],
+      });
+      if (composerFontAvailable) {
+        actions.push({
+          label: '个性字体',
+          icon: <Type size={16} />,
+          disabled: basicBlocked || voicePanelActive || elementModeActive,
+          reason: elementModeActive ? '请先返回普通输入' : undefined,
+          action: toggleFontPanel,
+        });
+      }
+      actions.push({
+        label: elementModeActive ? '返回普通输入' : '元素编辑模式',
+        icon: <Blocks size={16} />,
+        disabled: basicBlocked || sending,
+        action: toggleElementMode,
+      });
+    }
+    const seenIds = new Set<string>();
+    let addedCustom = false;
+    for (const action of [
+      ...composerActionRegistry.desktopToolbar,
+      ...composerActionRegistry.plusPanel,
+    ]) {
+      if (seenIds.has(action.id)) continue;
+      seenIds.add(action.id);
+      const Icon = action.icon;
+      actions.push({
+        label: action.label,
+        icon: <Icon size={16} />,
+        separatorBefore: !addedCustom && actions.length > 0,
+        disabled: isComposerActionDisabled(action, composerActionContext),
+        action: () => runComposerAction(action),
+      });
+      addedCustom = true;
+    }
+    return actions;
+  })();
+
+  const compactMobilePlusActions: ComposerButtonAction[] = (() => {
+    if (!isCompactComposer || !compactHeader) return composerActionRegistry.plusPanel;
+    const actions: ComposerButtonAction[] = [];
+    const runAndClose = (fn: () => void) => () => {
+      setToolsOpen(false);
+      fn();
+    };
+    if (!restrictedSource) {
+      const fileBlocked = () => readOnly || sending || elementModeActive;
+      if (dataLine) {
+        actions.push(
+          {
+            id: 'compact-video',
+            label: '发送视频',
+            icon: Video,
+            disabled: fileBlocked,
+            onClick: runAndClose(() => openMediaPicker('video')),
+          },
+          {
+            id: 'compact-image',
+            label: '发送图片',
+            icon: ImageIcon,
+            disabled: fileBlocked,
+            onClick: runAndClose(() => openMediaPicker('image')),
+          },
+          {
+            id: 'compact-file',
+            label: '发送文件',
+            icon: FolderOpen,
+            disabled: fileBlocked,
+            onClick: runAndClose(() => openMediaPicker('file')),
+          },
+        );
+      } else {
+        actions.push(
+          {
+            id: 'compact-image',
+            label: '发送图片',
+            icon: ImageIcon,
+            disabled: () => fileBlocked() || pendingSuperEmoji !== null,
+            onClick: runAndClose(() => openMediaPicker('image')),
+          },
+          {
+            id: 'compact-video',
+            label: '发送视频',
+            icon: Video,
+            disabled: () => fileBlocked() || pendingSuperEmoji !== null,
+            onClick: runAndClose(() => openMediaPicker('video')),
+          },
+          {
+            id: 'compact-file',
+            label: '发送文件',
+            icon: FolderOpen,
+            disabled: fileBlocked,
+            onClick: runAndClose(() => openMediaPicker('file')),
+          },
+          {
+            id: 'compact-flash-photo',
+            label: '闪照',
+            icon: Flame,
+            disabled: () => fileBlocked() || hasSingleSend,
+            onClick: runAndClose(() => flashPhotoInputRef.current?.click()),
+          },
+          {
+            id: 'compact-bubble-video',
+            label: '泡泡消息',
+            icon: Sparkles,
+            disabled: () => fileBlocked() || hasSingleSend,
+            onClick: runAndClose(() => bubbleVideoInputRef.current?.click()),
+          },
+          {
+            id: 'compact-flash-files',
+            label: 'QQ闪传',
+            icon: Zap,
+            disabled: fileBlocked,
+            onClick: runAndClose(() => flashFilesRef.current?.click()),
+          },
+          {
+            id: 'compact-flash-folder',
+            label: '闪传文件夹',
+            icon: FolderOpen,
+            disabled: fileBlocked,
+            onClick: runAndClose(() => flashFolderRef.current?.click()),
+          },
+        );
+      }
+      actions.push({
+        id: 'compact-red-packet',
+        label: '红包',
+        icon: AiOutlineRedEnvelope as unknown as LucideIcon,
+        disabled: () => readOnly || hasSingleSend,
+        onClick: () => toggleRedPacketPanel(),
+      });
+      if (conversation.type === 'direct' || conversation.type === 'group') {
+        actions.push({
+          id: 'compact-gift',
+          label: '礼物',
+          icon: Gift,
+          disabled: () => readOnly || hasSingleSend,
+          onClick: () => openGiftPanel(),
+        });
+      }
+      if ((conversation.type === 'direct' || conversation.type === 'group') && onStartCall) {
+        actions.push(
+          {
+            id: 'compact-audio-call',
+            label: '语音通话',
+            icon: PhoneCall,
+            disabled: () => readOnly,
+            onClick: runAndClose(() => void startCall('audio')),
+          },
+          {
+            id: 'compact-video-call',
+            label: '视频通话',
+            icon: Video,
+            disabled: () => readOnly,
+            onClick: runAndClose(() => void startCall('video')),
+          },
+        );
+      }
+      actions.push({
+        id: 'compact-contact-card',
+        label: '推荐名片',
+        icon: UserPlus,
+        disabled: () => readOnly || sending || hasSingleSend,
+        onClick: () => toggleArkPanel(),
+      });
+      if (tuwenArkSupported) {
+        actions.push({
+          id: 'compact-tuwen',
+          label: '图文卡片',
+          icon: Newspaper,
+          disabled: () => readOnly || sending || hasSingleSend,
+          onClick: () => toggleTuwenPanel(),
+        });
+      }
+      actions.push(
+        {
+          id: 'compact-location-card',
+          label: '发送位置',
+          icon: MapPin,
+          disabled: () => readOnly || sending || Boolean(locationCardBlocked) || hasSingleSend,
+          onClick: () => openLocationCardPanel(),
+        },
+        {
+          id: 'compact-location-share',
+          label: locationShareLive.active ? '位置共享中' : '共享位置',
+          icon: Radio,
+          disabled: () => readOnly || sending || Boolean(locationShareBlocked),
+          onClick: () => openLocationSharePanel(shareInvitation ? 'join' : 'open'),
+        },
+      );
+      if (composerFontAvailable) {
+        actions.push({
+          id: 'compact-font',
+          label: '个性字体',
+          icon: Type,
+          disabled: () => readOnly || voicePanelActive || elementModeActive,
+          onClick: () => toggleFontPanel(),
+        });
+      }
+      actions.push({
+        id: 'compact-element-mode',
+        label: elementModeActive ? '普通输入' : '元素编辑',
+        icon: Blocks,
+        disabled: () => readOnly || sending,
+        onClick: runAndClose(() => toggleElementMode()),
+      });
+    }
+    const seenIds = new Set(actions.map((item) => item.id));
+    for (const action of [
+      ...composerActionRegistry.mobileToolbar,
+      ...composerActionRegistry.plusPanel,
+    ]) {
+      if (seenIds.has(action.id)) continue;
+      seenIds.add(action.id);
+      actions.push(action);
+    }
+    return actions;
+  })();
+
+  const hasPlusActions = compactMobilePlusActions.length > 0;
+  const compactPrimaryAction = resolveCompactPrimaryAction({
+    hasSendableContent,
+    voiceAllowed: !restrictedSource,
+    sending,
+    muted: groupSpeechRestriction !== null,
+    preparingMedia,
+    restoringDraftMedia,
+  });
+  const compactAttachActive = Boolean(
+    (compactHeader ? toolsOpen : composerMenu?.kind === 'compact') ||
+      flashOpen ||
+      fontOpen ||
+      redPacketOpen ||
+      giftOpen ||
+      arkOpen ||
+      tuwenOpen ||
+      locationCardOpen ||
+      locationShareOpen ||
+      locationShareLive.active ||
+      shareInvitation ||
+      elementModeActive,
+  );
+  const compactAttachDisabled =
+    currentPreference.blocked ||
+    (compactHeader
+      ? compactMobilePlusActions.length === 0 || (readOnly && restrictedSource)
+      : compactDesktopAttachActions.length === 0 ||
+        (readOnly &&
+          composerActionRegistry.desktopToolbar.length === 0 &&
+          composerActionRegistry.plusPanel.length === 0));
 
   function runComposerAction(action: ComposerButtonAction) {
     if (isComposerActionDisabled(action, composerActionContext)) {
@@ -9734,6 +10188,7 @@ function ChatPaneContent({
         mobileComposerExpanded ? 'mobile-composer-expanded-open' : '',
       )}
       data-chat-backdrop={hasChatBackdrop(backdrop) ? '' : undefined}
+      data-composer-layout={composerLayout}
       data-group-info-motion={groupInfoMotionId === conversation.id ? '' : undefined}
       style={paneStyle}
       onPointerDownCapture={(event) => {
@@ -10752,6 +11207,14 @@ function ChatPaneContent({
             <div ref={composerExtensionsRef} className="composer-extensions">
               {composerTools}
               {composerAttachments}
+              {isCompactComposer && (composerToolbar || composerParameters) ? (
+                <div className="compact-composer-extras">
+                  {composerToolbar}
+                  {composerParameters ? (
+                    <div className="weq-assistant-parameters">{composerParameters}</div>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           ) : null}
           {selectionMode && selectionMenu ? (
@@ -10824,252 +11287,295 @@ function ChatPaneContent({
               onContinue={batchReview.finish}
             />
           ) : null}
-          <ComposerResizeHandle
-            height={desktopComposerHeight}
-            defaultHeight={composerHeightDefault}
-            minHeight={composerContentMinHeight}
-            maxHeight={composerHeightMax}
-            onHeightChange={updateComposerHeight}
-          />
-          <div className={cn('composer-tools')}>
-            <button
-              ref={emojiButtonRef}
-              type="button"
-              className={cn('composer-tool', emojiOpen && 'active')}
-              title={
-                elementModeActive ? '请先返回普通输入' : hasSingleSend ? singleSendHint : '表情'
-              }
-              aria-expanded={emojiOpen}
-              disabled={readOnly || currentPreference.blocked || hasSingleSend || elementModeActive}
-              onClick={toggleEmojiPanel}
-            >
-              <Smile size={21} strokeWidth={1.5} />
-            </button>
-            {composerFontAvailable ? (
-              <button
-                ref={fontButtonRef}
-                type="button"
-                className={cn('composer-tool', fontOpen && 'active')}
-                title={elementModeActive ? '请先返回普通输入' : '个性字体'}
-                aria-label="个性字体"
-                aria-expanded={fontOpen}
-                disabled={
-                  readOnly || currentPreference.blocked || voicePanelActive || elementModeActive
-                }
-                onClick={toggleFontPanel}
-              >
-                <Type size={21} strokeWidth={1.5} />
-              </button>
-            ) : null}
-            {composerToolbar}
-            {/* 红包 / 礼物：点一下先出两项菜单（与通话按钮同款）。红包群聊三档 / 私聊两档，
+          {!isCompactComposer ? (
+            <>
+              <ComposerResizeHandle
+                height={desktopComposerHeight}
+                defaultHeight={composerHeightDefault}
+                minHeight={composerContentMinHeight}
+                maxHeight={composerHeightMax}
+                onHeightChange={updateComposerHeight}
+              />
+              <div className={cn('composer-tools')}>
+                <button
+                  ref={emojiButtonRef}
+                  type="button"
+                  className={cn('composer-tool', emojiOpen && 'active')}
+                  title={
+                    elementModeActive ? '请先返回普通输入' : hasSingleSend ? singleSendHint : '表情'
+                  }
+                  aria-expanded={emojiOpen}
+                  disabled={
+                    readOnly || currentPreference.blocked || hasSingleSend || elementModeActive
+                  }
+                  onClick={toggleEmojiPanel}
+                >
+                  <Smile size={21} strokeWidth={1.5} />
+                </button>
+                {composerFontAvailable ? (
+                  <button
+                    ref={fontButtonRef}
+                    type="button"
+                    className={cn('composer-tool', fontOpen && 'active')}
+                    title={elementModeActive ? '请先返回普通输入' : '个性字体'}
+                    aria-label="个性字体"
+                    aria-expanded={fontOpen}
+                    disabled={
+                      readOnly || currentPreference.blocked || voicePanelActive || elementModeActive
+                    }
+                    onClick={toggleFontPanel}
+                  >
+                    <Type size={21} strokeWidth={1.5} />
+                  </button>
+                ) : null}
+                {composerToolbar}
+                {/* 红包 / 礼物：点一下先出两项菜单（与通话按钮同款）。红包群聊三档 / 私聊两档，
               下单后弹二维码灯箱；礼物私聊打开商城，群聊打开只读的群礼物面板。 */}
-            {!restrictedSource ? (
-              <button
-                ref={redPacketButtonRef}
-                type="button"
-                className={cn(
-                  'composer-tool',
-                  (redPacketOpen || giftOpen || redPacketMenu) && 'active',
+                {!restrictedSource ? (
+                  <button
+                    ref={redPacketButtonRef}
+                    type="button"
+                    className={cn(
+                      'composer-tool',
+                      (redPacketOpen || giftOpen || redPacketMenu) && 'active',
+                    )}
+                    title={qqUnavailable || (hasSingleSend ? singleSendHint : '红包 / 礼物')}
+                    aria-label="发红包"
+                    aria-haspopup="menu"
+                    aria-expanded={redPacketMenu !== null}
+                    disabled={readOnly || restrictedSource || currentPreference.blocked}
+                    onClick={openRedPacketMenu}
+                  >
+                    <AiOutlineRedEnvelope size={21} />
+                  </button>
+                ) : null}
+                {(conversation?.type === 'direct' || conversation?.type === 'group') &&
+                onStartCall &&
+                !restrictedSource ? (
+                  <button
+                    ref={callButtonRef}
+                    type="button"
+                    className={cn('composer-tool', callMenu && 'active')}
+                    title={qqUnavailable || '通话'}
+                    aria-label="通话"
+                    disabled={readOnly || restrictedSource || currentPreference.blocked}
+                    onClick={(event) => {
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      setCallMenu({ x: rect.left, y: rect.top - 8 });
+                    }}
+                  >
+                    <PhoneCall size={21} strokeWidth={1.5} />
+                  </button>
+                ) : null}
+                {!restrictedSource ? (
+                  <button
+                    type="button"
+                    className={cn('composer-tool', 'composer-desktop-tool', voiceOpen && 'active')}
+                    title={qqUnavailable || (hasSingleSend ? singleSendHint : '语音')}
+                    aria-label="语音"
+                    aria-expanded={voiceOpen}
+                    disabled={
+                      readOnly || restrictedSource || currentPreference.blocked || hasSingleSend
+                    }
+                    onClick={toggleVoicePanel}
+                  >
+                    <Mic size={21} strokeWidth={1.5} />
+                  </button>
+                ) : null}
+                {!restrictedSource ? (
+                  <button
+                    type="button"
+                    className={cn(
+                      'composer-tool',
+                      'composer-desktop-tool',
+                      (flashOpen || composerMenu?.kind === 'file') && 'active',
+                    )}
+                    title={
+                      elementModeActive ? '请先返回普通输入' : qqUnavailable || '发送图片或文件'
+                    }
+                    aria-label="发送图片或文件"
+                    aria-haspopup="menu"
+                    aria-expanded={composerMenu?.kind === 'file'}
+                    disabled={
+                      readOnly ||
+                      restrictedSource ||
+                      currentPreference.blocked ||
+                      sending ||
+                      elementModeActive
+                    }
+                    onClick={(event) => openComposerMenu('file', event)}
+                  >
+                    <FolderOpen size={21} strokeWidth={1.5} />
+                  </button>
+                ) : null}
+                {!restrictedSource ? (
+                  <button
+                    ref={arkButtonRef}
+                    type="button"
+                    className={cn('composer-tool', 'composer-desktop-tool', arkOpen && 'active')}
+                    title={qqUnavailable || (hasSingleSend ? singleSendHint : '推荐好友或群')}
+                    aria-label="推荐好友或群"
+                    disabled={
+                      readOnly ||
+                      restrictedSource ||
+                      currentPreference.blocked ||
+                      sending ||
+                      hasSingleSend
+                    }
+                    onClick={toggleArkPanel}
+                  >
+                    <UserPlus size={21} strokeWidth={1.5} />
+                  </button>
+                ) : null}
+                {tuwenArkSupported && !restrictedSource ? (
+                  <button
+                    ref={tuwenButtonRef}
+                    type="button"
+                    className={cn('composer-tool', 'composer-desktop-tool', tuwenOpen && 'active')}
+                    title={qqUnavailable || (hasSingleSend ? singleSendHint : '图文卡片')}
+                    aria-label="图文卡片"
+                    disabled={
+                      readOnly ||
+                      restrictedSource ||
+                      currentPreference.blocked ||
+                      sending ||
+                      hasSingleSend
+                    }
+                    onClick={toggleTuwenPanel}
+                  >
+                    <Newspaper size={21} strokeWidth={1.5} />
+                  </button>
+                ) : null}
+                {/* 位置：点开两项 —— 发送位置（静态卡片）/ 共享位置（实时、房间靠上报续命）。 */}
+                {!restrictedSource ? (
+                  <button
+                    ref={locationMenuButtonRef}
+                    type="button"
+                    className={cn(
+                      'composer-tool',
+                      'composer-desktop-tool',
+                      (locationMenu ||
+                        locationCardOpen ||
+                        locationShareOpen ||
+                        locationShareLive.active ||
+                        shareInvitation) &&
+                        'active',
+                    )}
+                    title={
+                      qqUnavailable ||
+                      (locationShareLive.active
+                        ? '位置共享进行中（点击展开/管理）'
+                        : shareInvitation
+                          ? '有人正在共享位置'
+                          : '位置')
+                    }
+                    aria-label="位置"
+                    aria-haspopup="menu"
+                    aria-expanded={locationMenu !== null}
+                    disabled={readOnly || restrictedSource || currentPreference.blocked || sending}
+                    onClick={openLocationMenu}
+                  >
+                    <MapPin size={21} strokeWidth={1.5} />
+                  </button>
+                ) : null}
+                {composerActionRegistry.desktopToolbar.map((action) => (
+                  <ComposerToolbarActionButton
+                    key={action.id}
+                    action={action}
+                    className={cn('composer-tool', 'composer-desktop-tool')}
+                    context={composerActionContext}
+                    iconSize={27}
+                    onClick={runComposerAction}
+                  />
+                ))}
+                {composerActionRegistry.mobileToolbar.map((action) => (
+                  <ComposerToolbarActionButton
+                    key={action.id}
+                    action={action}
+                    className={cn('composer-tool', 'composer-mobile-tool')}
+                    context={composerActionContext}
+                    iconSize={24}
+                    onClick={runComposerAction}
+                  />
+                ))}
+                {hasPlusActions ? (
+                  <button
+                    ref={toolsButtonRef}
+                    type="button"
+                    className={cn('composer-tool', 'composer-tools-end', toolsOpen && 'active')}
+                    title="更多功能"
+                    disabled={currentPreference.blocked}
+                    onClick={toggleToolsPanel}
+                  >
+                    <CirclePlus size={28} />
+                  </button>
+                ) : null}
+                {typingUid && (
+                  <TypingStatus
+                    key={conversation.id}
+                    uid={typingUid}
+                    editors={[composerEditorRef, expandedComposerEditorRef]}
+                  />
                 )}
-                title={qqUnavailable || (hasSingleSend ? singleSendHint : '红包 / 礼物')}
-                aria-label="发红包"
-                aria-haspopup="menu"
-                aria-expanded={redPacketMenu !== null}
-                disabled={readOnly || restrictedSource || currentPreference.blocked}
-                onClick={openRedPacketMenu}
-              >
-                <AiOutlineRedEnvelope size={21} />
-              </button>
-            ) : null}
-            {(conversation?.type === 'direct' || conversation?.type === 'group') &&
-            onStartCall &&
-            !restrictedSource ? (
-              <button
-                ref={callButtonRef}
-                type="button"
-                className={cn('composer-tool', callMenu && 'active')}
-                title={qqUnavailable || '通话'}
-                aria-label="通话"
-                disabled={readOnly || restrictedSource || currentPreference.blocked}
-                onClick={(event) => {
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  setCallMenu({ x: rect.left, y: rect.top - 8 });
-                }}
-              >
-                <PhoneCall size={21} strokeWidth={1.5} />
-              </button>
-            ) : null}
-            {!restrictedSource ? (
-              <button
-                type="button"
-                className={cn('composer-tool', 'composer-desktop-tool', voiceOpen && 'active')}
-                title={qqUnavailable || (hasSingleSend ? singleSendHint : '语音')}
-                aria-label="语音"
-                aria-expanded={voiceOpen}
-                disabled={
-                  readOnly || restrictedSource || currentPreference.blocked || hasSingleSend
-                }
-                onClick={toggleVoicePanel}
-              >
-                <Mic size={21} strokeWidth={1.5} />
-              </button>
-            ) : null}
-            {!restrictedSource ? (
-              <button
-                type="button"
-                className={cn(
-                  'composer-tool',
-                  'composer-desktop-tool',
-                  (flashOpen || composerMenu?.kind === 'file') && 'active',
-                )}
-                title={elementModeActive ? '请先返回普通输入' : qqUnavailable || '发送图片或文件'}
-                aria-label="发送图片或文件"
-                aria-haspopup="menu"
-                aria-expanded={composerMenu?.kind === 'file'}
-                disabled={
-                  readOnly ||
-                  restrictedSource ||
-                  currentPreference.blocked ||
-                  sending ||
-                  elementModeActive
-                }
-                onClick={(event) => openComposerMenu('file', event)}
-              >
-                <FolderOpen size={21} strokeWidth={1.5} />
-              </button>
-            ) : null}
-            {!restrictedSource ? (
-              <button
-                ref={arkButtonRef}
-                type="button"
-                className={cn('composer-tool', 'composer-desktop-tool', arkOpen && 'active')}
-                title={qqUnavailable || (hasSingleSend ? singleSendHint : '推荐好友或群')}
-                aria-label="推荐好友或群"
-                disabled={
-                  readOnly ||
-                  restrictedSource ||
-                  currentPreference.blocked ||
-                  sending ||
-                  hasSingleSend
-                }
-                onClick={toggleArkPanel}
-              >
-                <UserPlus size={21} strokeWidth={1.5} />
-              </button>
-            ) : null}
-            {tuwenArkSupported && !restrictedSource ? (
-              <button
-                ref={tuwenButtonRef}
-                type="button"
-                className={cn('composer-tool', 'composer-desktop-tool', tuwenOpen && 'active')}
-                title={qqUnavailable || (hasSingleSend ? singleSendHint : '图文卡片')}
-                aria-label="图文卡片"
-                disabled={
-                  readOnly ||
-                  restrictedSource ||
-                  currentPreference.blocked ||
-                  sending ||
-                  hasSingleSend
-                }
-                onClick={toggleTuwenPanel}
-              >
-                <Newspaper size={21} strokeWidth={1.5} />
-              </button>
-            ) : null}
-            {/* 位置：点开两项 —— 发送位置（静态卡片）/ 共享位置（实时、房间靠上报续命）。 */}
-            {!restrictedSource ? (
-              <button
-                ref={locationMenuButtonRef}
-                type="button"
-                className={cn(
-                  'composer-tool',
-                  'composer-desktop-tool',
-                  (locationMenu ||
-                    locationCardOpen ||
-                    locationShareOpen ||
-                    locationShareLive.active ||
-                    shareInvitation) &&
-                    'active',
-                )}
-                title={
-                  qqUnavailable ||
-                  (locationShareLive.active
-                    ? '位置共享进行中（点击展开/管理）'
-                    : shareInvitation
-                      ? '有人正在共享位置'
-                      : '位置')
-                }
-                aria-label="位置"
-                aria-haspopup="menu"
-                aria-expanded={locationMenu !== null}
-                disabled={readOnly || restrictedSource || currentPreference.blocked || sending}
-                onClick={openLocationMenu}
-              >
-                <MapPin size={21} strokeWidth={1.5} />
-              </button>
-            ) : null}
-            {composerActionRegistry.desktopToolbar.map((action) => (
-              <ComposerToolbarActionButton
-                key={action.id}
-                action={action}
-                className={cn('composer-tool', 'composer-desktop-tool')}
-                context={composerActionContext}
-                iconSize={27}
-                onClick={runComposerAction}
-              />
-            ))}
-            {composerActionRegistry.mobileToolbar.map((action) => (
-              <ComposerToolbarActionButton
-                key={action.id}
-                action={action}
-                className={cn('composer-tool', 'composer-mobile-tool')}
-                context={composerActionContext}
-                iconSize={24}
-                onClick={runComposerAction}
-              />
-            ))}
-            {hasPlusActions ? (
-              <button
-                ref={toolsButtonRef}
-                type="button"
-                className={cn('composer-tool', 'composer-tools-end', toolsOpen && 'active')}
-                title="更多功能"
-                disabled={currentPreference.blocked}
-                onClick={toggleToolsPanel}
-              >
-                <CirclePlus size={28} />
-              </button>
-            ) : null}
-            {typingUid && (
-              <TypingStatus
-                key={conversation.id}
-                uid={typingUid}
-                editors={[composerEditorRef, expandedComposerEditorRef]}
-              />
-            )}
-            {!restrictedSource ? (
-              <button
-                type="button"
-                className={cn(
-                  'composer-tool',
-                  'composer-desktop-tool',
-                  !hasPlusActions && 'composer-tools-end',
-                  elementModeActive && 'active',
-                )}
-                title={elementModeActive ? '返回普通输入' : '元素编辑模式'}
-                aria-label="元素编辑模式"
-                aria-pressed={elementModeActive}
-                disabled={readOnly || restrictedSource || currentPreference.blocked || sending}
-                onClick={toggleElementMode}
-              >
-                <Blocks size={20} strokeWidth={1.5} />
-              </button>
-            ) : null}
-            {composerParameters ? (
-              <div className="weq-assistant-parameters">{composerParameters}</div>
-            ) : null}
-          </div>
+                {!restrictedSource ? (
+                  <button
+                    type="button"
+                    className={cn(
+                      'composer-tool',
+                      'composer-desktop-tool',
+                      !hasPlusActions && 'composer-tools-end',
+                      elementModeActive && 'active',
+                    )}
+                    title={elementModeActive ? '返回普通输入' : '元素编辑模式'}
+                    aria-label="元素编辑模式"
+                    aria-pressed={elementModeActive}
+                    disabled={readOnly || restrictedSource || currentPreference.blocked || sending}
+                    onClick={toggleElementMode}
+                  >
+                    <Blocks size={20} strokeWidth={1.5} />
+                  </button>
+                ) : null}
+                {composerParameters ? (
+                  <div className="weq-assistant-parameters">{composerParameters}</div>
+                ) : null}
+              </div>
+            </>
+          ) : (
+            <>
+              {typingUid && (
+                <TypingStatus
+                  key={conversation.id}
+                  uid={typingUid}
+                  editors={[composerEditorRef, expandedComposerEditorRef]}
+                />
+              )}
+              {!selectionMode && (voicePanelActive || elementModeActive) ? (
+                <div className="compact-composer-mode-bar">
+                  <span className="compact-composer-mode-title">
+                    {elementModeActive ? (
+                      <>
+                        <Blocks size={15} strokeWidth={1.7} aria-hidden="true" />
+                        元素编辑模式
+                      </>
+                    ) : (
+                      <>
+                        <Mic size={15} strokeWidth={1.7} aria-hidden="true" />
+                        语音输入
+                      </>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    className="compact-composer-mode-close"
+                    onClick={elementModeActive ? toggleElementMode : closeVoicePanel}
+                  >
+                    <X size={14} aria-hidden="true" />
+                    <span>{elementModeActive ? '返回普通输入' : '返回输入'}</span>
+                  </button>
+                </div>
+              ) : null}
+            </>
+          )}
           {locationMenu && tabActive ? (
             <ConversationActionsMenu
               label="位置"
@@ -11105,10 +11611,13 @@ function ChatPaneContent({
           ) : null}
           {composerMenu && tabActive ? (
             <ConversationActionsMenu
-              label="发送图片或文件"
+              label={composerMenu.kind === 'compact' ? '附件与工具' : '发送图片或文件'}
+              compact={composerMenu.kind === 'compact'}
               x={composerMenu.x}
               y={composerMenu.y}
-              actions={composerMenuActions}
+              actions={
+                composerMenu.kind === 'compact' ? compactDesktopAttachActions : composerMenuActions
+              }
               onClose={() => setComposerMenu(null)}
             />
           ) : null}
@@ -11420,7 +11929,7 @@ function ChatPaneContent({
           {toolsOpen && hasPlusActions ? (
             <ComposerPlusPanel
               panelRef={toolsPanelRef}
-              actions={composerActionRegistry.plusPanel}
+              actions={compactMobilePlusActions}
               context={composerActionContext}
               onAction={runComposerAction}
             />
@@ -11449,6 +11958,39 @@ function ChatPaneContent({
                 setSlashMenu((current) => (current ? { ...current, activeIndex } : null))
               }
             />
+          ) : null}
+          {isCompactComposer && !selectionMode && !voicePanelActive && !elementModeActive ? (
+            <button
+              ref={toolsButtonRef}
+              type="button"
+              className={cn(
+                'compact-composer-tool',
+                'compact-composer-attach',
+                compactAttachActive && 'active',
+              )}
+              title={
+                compactAttachDisabled
+                  ? readOnly
+                    ? '当前会话只读'
+                    : restrictedSource
+                      ? '当前会话暂不支持更多工具'
+                      : '附件与工具'
+                  : '附件与工具'
+              }
+              aria-label="附件与工具"
+              aria-haspopup={compactHeader ? undefined : 'menu'}
+              aria-expanded={compactHeader ? toolsOpen : composerMenu?.kind === 'compact'}
+              disabled={compactAttachDisabled}
+              onClick={(event) => {
+                if (compactHeader) {
+                  toggleToolsPanel();
+                } else {
+                  openComposerMenu('compact', event);
+                }
+              }}
+            >
+              <Paperclip size={20} strokeWidth={1.7} aria-hidden="true" />
+            </button>
           ) : null}
           <div
             ref={composerEditorRef}
@@ -11499,19 +12041,75 @@ function ChatPaneContent({
             onCopy={handleComposerCopy}
             onCut={handleComposerCopy}
           />
-          {!elementModeActive ? (
+          {isCompactComposer && !selectionMode && !voicePanelActive && !elementModeActive ? (
+            <button
+              ref={emojiButtonRef}
+              type="button"
+              className={cn(
+                'compact-composer-tool',
+                'compact-composer-emoji',
+                emojiOpen && 'active',
+              )}
+              title={
+                elementModeActive ? '请先返回普通输入' : hasSingleSend ? singleSendHint : '表情'
+              }
+              aria-label="表情"
+              aria-expanded={emojiOpen}
+              disabled={readOnly || currentPreference.blocked || hasSingleSend || elementModeActive}
+              onClick={toggleEmojiPanel}
+            >
+              <Smile size={21} strokeWidth={1.6} aria-hidden="true" />
+            </button>
+          ) : null}
+          {!elementModeActive && !(isCompactComposer && voicePanelActive) ? (
             <div className="composer-send-controls">
-              <ComposerSendButton
-                variant="desktop"
-                title={composerSendBlockedReason ?? '发送'}
-                disabled={composerSendBlockedReason !== null}
-                restriction={groupSpeechRestriction}
-                active={tabActive && !mobileComposerExpanded}
-                onSend={requestComposerSend}
-                hasMenu={canSendDraftInBubble}
-                onContextMenu={handleSendButtonContextMenu}
-                onKeyDown={handleSendButtonKeyDown}
-              />
+              {isCompactComposer ? (
+                compactPrimaryAction === 'voice' ? (
+                  <button
+                    type="button"
+                    className={cn(
+                      'compact-composer-tool',
+                      'compact-composer-voice',
+                      voiceOpen && 'active',
+                    )}
+                    title={qqUnavailable || (hasSingleSend ? singleSendHint : '语音')}
+                    aria-label="语音"
+                    aria-expanded={voiceOpen}
+                    disabled={
+                      readOnly || restrictedSource || currentPreference.blocked || hasSingleSend
+                    }
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={toggleVoicePanel}
+                  >
+                    <Mic size={21} strokeWidth={1.6} aria-hidden="true" />
+                  </button>
+                ) : (
+                  <ComposerSendButton
+                    variant="compact"
+                    title={composerSendBlockedReason ?? '发送'}
+                    disabled={composerSendBlockedReason !== null}
+                    restriction={groupSpeechRestriction}
+                    active={tabActive && !mobileComposerExpanded}
+                    sending={sending}
+                    onSend={requestComposerSend}
+                    hasMenu={canSendDraftInBubble}
+                    onContextMenu={handleSendButtonContextMenu}
+                    onKeyDown={handleSendButtonKeyDown}
+                  />
+                )
+              ) : (
+                <ComposerSendButton
+                  variant="desktop"
+                  title={composerSendBlockedReason ?? '发送'}
+                  disabled={composerSendBlockedReason !== null}
+                  restriction={groupSpeechRestriction}
+                  active={tabActive && !mobileComposerExpanded}
+                  onSend={requestComposerSend}
+                  hasMenu={canSendDraftInBubble}
+                  onContextMenu={handleSendButtonContextMenu}
+                  onKeyDown={handleSendButtonKeyDown}
+                />
+              )}
               <ComposerSendNotice
                 text={mobileComposerExpanded ? null : visibleComposerSendNotice}
                 scope={conversation.id}
