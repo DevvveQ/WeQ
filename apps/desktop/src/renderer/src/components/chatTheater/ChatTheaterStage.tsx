@@ -19,7 +19,6 @@ import {
   X,
 } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { formatClock as formatBeijingClock } from '@weq/time';
 import type { Conversation, User } from '../../im-template/template/types';
 import { cn } from '../../im-template/template/classNames';
 import { cachedAvatarUrl } from '../../lib/avatarCache';
@@ -45,11 +44,7 @@ import {
   type TheaterPlaybackSpeed,
   type TheaterPrivacyMode,
 } from './types';
-
-export function formatTheaterClock(sec: number): string {
-  if (!sec) return '--:--';
-  return formatBeijingClock(sec * 1000, 'second') || '--:--';
-}
+import { formatTheaterClock } from './ChatTheaterStage.shared';
 
 function resolveAvatarForSender(
   msg: TheaterMessageItem,

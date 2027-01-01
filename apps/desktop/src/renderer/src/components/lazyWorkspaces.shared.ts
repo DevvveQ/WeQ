@@ -10,9 +10,12 @@ import {
   ArchiveExportPage,
   AnalysisWorkspacePage,
   CalendarWorkspacePage,
-  CompositionWorkspacePreload,
   AgentLabView,
 } from './lazyWorkspaces';
+
+export const CompositionWorkspacePreload = {
+  preload: () => import('./mergeForward/CompositionWorkspace'),
+};
 
 const navigation = {
   settings: SettingsDialog,

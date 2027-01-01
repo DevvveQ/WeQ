@@ -59,7 +59,8 @@ import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { beijingDay, type MessageDay } from '../../lib/messageCalendar';
 import { filterByName } from '../../lib/nameSearch';
 import { client, trpc } from '../../trpc/client';
-import { DayMemorySlice, availableModulesForSlice } from '../on-this-day/DayMemorySlice';
+import { DayMemorySlice } from '../on-this-day/DayMemorySlice';
+import { availableModulesForSlice } from '../on-this-day/DayMemorySlice.shared';
 import { OnThisDayDatePicker } from '../on-this-day/OnThisDayDatePicker';
 import { SourceFilterPopover } from '../on-this-day/SourceFilterPopover';
 import {

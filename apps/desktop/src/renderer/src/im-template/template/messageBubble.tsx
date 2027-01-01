@@ -64,12 +64,14 @@ import { OutgoingSendProgress } from '../../components/OutgoingSendProgress';
 import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import {
   BubbleInsideSlotsContext,
-  defaultMessageRenderers,
-  renderDefaultMessageContent,
   type BubbleInsideSlots,
   type BubbleInsideTimeSlot,
+} from './messageBubbleSlots.shared';
+import {
+  defaultMessageRenderers,
+  renderDefaultMessageContent,
   type MessageRenderer,
-} from './messageRenderers';
+} from './messageRenderers.shared';
 import { TimeLabel } from '../../components/TimeLabel';
 import { SenderAvatar } from '../../components/SenderAvatar';
 import { ProfileAvatar } from '../../components/ProfileAvatar';

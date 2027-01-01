@@ -8,7 +8,6 @@ import {
   Theater,
   Users,
 } from 'lucide-react';
-import { formatClock as formatBeijingClock, formatDate as formatBeijingDate } from '@weq/time';
 import { EmptyState } from '../EmptyState';
 import { LoadingSpinner, PanelLoading } from '../LoadingIndicator';
 import {
@@ -16,15 +15,7 @@ import {
   type ChatTheaterHighlightClip,
   type DetectHighlightsResult,
 } from './types';
-
-export function formatClipTimeRange(startSec: number, endSec: number): string {
-  const startMs = startSec * 1000;
-  const endMs = endSec * 1000;
-  const ymd = formatBeijingDate(startMs);
-  const hm1 = formatBeijingClock(startMs, 'minute');
-  const hm2 = formatBeijingClock(endMs, 'minute');
-  return `${ymd} ${hm1}–${hm2}`;
-}
+import { formatClipTimeRange } from './ChatTheaterHighlightsView.shared';
 
 function formatDurationBadge(sec: number): string {
   if (sec < 60) return `${Math.max(1, sec)} 秒`;

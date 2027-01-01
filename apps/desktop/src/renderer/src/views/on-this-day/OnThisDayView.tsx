@@ -8,7 +8,8 @@ import {
 } from '@weq/service/on-this-day';
 import { EmptyState } from '../../components/EmptyState';
 import { LoadingIndicator } from '../../components/LoadingIndicator';
-import { DayMemorySlice, availableModulesForSlice } from './DayMemorySlice';
+import { DayMemorySlice } from './DayMemorySlice';
+import { availableModulesForSlice } from './DayMemorySlice.shared';
 import { OnThisDayDatePicker } from './OnThisDayDatePicker';
 import { SourceFilterPopover } from './SourceFilterPopover';
 import {

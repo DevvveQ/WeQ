@@ -12,12 +12,12 @@ import {
   type OnThisDayCalendarNavigationPayload,
   type OnThisDayNavigationAnchor,
 } from '../src/renderer/src/views/on-this-day/navigationAnchor';
+import { ChatHomeOnThisDayCapsule } from '../src/renderer/src/views/on-this-day/ChatHomeOnThisDayCapsule';
 import {
-  ChatHomeOnThisDayCapsule,
   isPhotoStrictlyMatched,
   normalizeCapsuleCandidates,
   type OnThisDayCapsuleSummaryPayload,
-} from '../src/renderer/src/views/on-this-day/ChatHomeOnThisDayCapsule';
+} from '../src/renderer/src/views/on-this-day/ChatHomeOnThisDayCapsule.shared';
 
 const state = vi.hoisted(() => ({
   summary: undefined as OnThisDayCapsuleSummaryPayload | undefined,

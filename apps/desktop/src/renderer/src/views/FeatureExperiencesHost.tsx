@@ -24,12 +24,6 @@ export type {
   FeatureGapPreviewTarget,
   FeatureMessageLocateTarget,
 } from './FeatureExperiencesHost.shared';
-export {
-  FEATURE_EXPERIENCE_VIEWS,
-  MAIN_VIEW_NAVIGATE_EVENT,
-  isFeatureExperienceView,
-  requestMainViewNavigation,
-} from './FeatureExperiencesHost.shared';
 
 type ExperienceModule = {
   default?: ComponentType<FeatureExperienceViewProps>;

@@ -89,7 +89,9 @@ export function topSurface(
       // 同层的嵌套语义节点（如搜索面板里的 listbox）仍归属外层浮层；
       // 仅显式声明的 Esc 子层保留独立顶层身份。
       const preserveNested =
-        Boolean(top?.contains(root)) && !(includeEscapeSurfaces && root.matches(ESCAPE_SURFACE));
+        Boolean(top?.contains(root)) &&
+        !(includeEscapeSurfaces && root.matches(ESCAPE_SURFACE)) &&
+        !root.matches('[role="dialog"], [aria-modal="true"]');
       if (!top || order > 0 || (order === 0 && !root.contains(top) && !preserveNested)) top = root;
     }
   }

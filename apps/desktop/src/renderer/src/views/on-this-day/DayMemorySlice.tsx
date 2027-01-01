@@ -755,60 +755,6 @@ function FilesAndEggsModule({
   );
 }
 
-/** 计算某个切片（或单日）当前实际拥有的非空模块集合，用于动态渲染模块筛选筹码。 */
-export function availableModulesForSlice(
-  slice: OnThisDayYearSliceExt | null | undefined,
-  options: {
-    enrichment?: OnThisDayOnlineEnrichmentResponse | null;
-    responseBirthdays?: readonly OnThisDayBirthdayItem[];
-    includeResponseBirthdays?: boolean;
-    hasExternalConversations?: boolean;
-    preferences: OnThisDayPreferences;
-  },
-): Set<OnThisDayModuleKey> {
-  const modules = new Set<OnThisDayModuleKey>();
-  if (options.hasExternalConversations) modules.add('conversations');
-  if (!slice) return modules;
-
-  if (
-    collectSliceMilestones(
-      slice,
-      options.enrichment,
-      options.responseBirthdays,
-      options.includeResponseBirthdays,
-    ).length > 0
-  ) {
-    modules.add('milestones');
-  }
-  if (slice.conversations.length > 0) modules.add('conversations');
-  if (slice.highlights.length > 0) modules.add('highlights');
-  const photos = collectSlicePhotos(slice, options.enrichment);
-  if (photos.length > 0 || (slice.expiredPhotoCount ?? 0) > 0) {
-    modules.add('photos');
-  }
-  if (options.preferences.showQzone && collectSliceQzone(slice, options.enrichment).length > 0) {
-    modules.add('qzone');
-  }
-  if (
-    options.preferences.showCollections &&
-    ((slice.collections?.length ?? 0) > 0 ||
-      (slice.groupEssences?.length ?? 0) > 0 ||
-      (slice.groupBulletins?.length ?? 0) > 0)
-  ) {
-    modules.add('collections');
-  }
-  if (options.preferences.showFilesAndEggs) {
-    const hasFiles = collectSliceFiles(slice).length > 0;
-    const hasEggs = collectSliceEasterEggs(slice).length > 0;
-    const hasMails =
-      options.preferences.includeMail && collectSliceMails(slice, options.enrichment).length > 0;
-    if (hasFiles || hasEggs || hasMails) {
-      modules.add('filesAndEggs');
-    }
-  }
-  return modules;
-}
-
 export function DayMemorySlice({
   slice,
   mode,

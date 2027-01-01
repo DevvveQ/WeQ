@@ -92,7 +92,7 @@ import {
   BubbleInsideSlotsContext,
   renderBubbleInsideFooter,
   renderBubbleInsideTimeInline,
-} from '../im-template/template/messageRenderers';
+} from '../im-template/template/messageBubbleSlots.shared';
 import { ProfileNavigationContext, profileTargetUser } from '../lib/profileNavigation';
 import { cn } from '@renderer/lib/utils';
 import { LinkPreviewContext } from '../state/messageAppearance';

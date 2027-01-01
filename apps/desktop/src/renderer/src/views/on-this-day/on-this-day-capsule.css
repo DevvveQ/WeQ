@@ -82,7 +82,7 @@
   display: inline-flex;
   align-items: center;
   gap: 9px;
-  padding: 0 7px 0 0;
+  padding-inline-end: 7px;
   border-radius: calc(var(--weq-otd-capsule-radius) - var(--weq-otd-capsule-pad));
   cursor: pointer;
   text-align: left;

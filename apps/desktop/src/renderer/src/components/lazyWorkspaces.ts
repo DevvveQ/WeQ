@@ -186,6 +186,3 @@ export const CalendarWorkspacePage = lazyPanel<
     })),
   'inline',
 );
-export const CompositionWorkspacePreload = {
-  preload: () => import('./mergeForward/CompositionWorkspace'),
-};

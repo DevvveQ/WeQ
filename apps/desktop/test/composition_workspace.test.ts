@@ -9,11 +9,11 @@ import {
   acknowledgeCompositionBackup,
   readCompositionBackups,
 } from '../src/renderer/src/components/mergeForward/workspaceRecovery';
+import { CompositionWorkspace } from '../src/renderer/src/components/mergeForward/CompositionWorkspace';
 import {
-  CompositionWorkspace,
   ingestCompositionMaterial,
   prepareCompositionMaterialDraft,
-} from '../src/renderer/src/components/mergeForward/CompositionWorkspace';
+} from '../src/renderer/src/components/mergeForward/workspaceModel';
 import {
   appendCompositionNodes,
   COMPOSITION_DRAG_TYPE,

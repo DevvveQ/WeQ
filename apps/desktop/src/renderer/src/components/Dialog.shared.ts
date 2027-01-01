@@ -12,7 +12,7 @@
 import type { ReactNode } from 'react';
 import { create } from 'zustand';
 import { captureOverlayScopeChain } from '../lib/overlayStack';
-import { userErrorMessage } from '../lib/formatUserError';
+import { formatUserError } from '../lib/formatUserError';
 import '../styles/dialog-layout.css';
 
 export type DialogTone = 'error' | 'warning' | 'info';
@@ -84,8 +84,9 @@ export const useDialog = create<DialogStore>((set, get) => ({
   showError(title, message, opts) {
     get().close();
     const id = get().seq + 1;
-    const normalizedMessage =
-      typeof message === 'string' ? userErrorMessage(message, title) : message;
+    const formatted = typeof message === 'string' ? formatUserError(message, title) : null;
+    // 仅替换需要折叠技术详情的原始异常，普通提示文案保留原始内容（含多行与末尾换行）。
+    const normalizedMessage = formatted?.technicalDetails ? formatted.message : message;
     set({
       seq: id,
       current: {

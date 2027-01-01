@@ -650,7 +650,7 @@ html[data-weq-layout='single']
   > .message-bubble:not(.context-active)
   > .weq-repeat-content:has(
     > :is(.message-content, .weq-collapsible-wrap, .weq-message-side):hover,
-    > .weq-message-side > .weq-msg-hover-bar:is(:hover, :focus-within)
+    > .weq-message-side > .weq-msg-hover-bar:hover
   )
   > .weq-message-side
   > .weq-message-provenance.is-side.is-hover-only,
@@ -658,7 +658,7 @@ html[data-weq-layout='single']
   > .message-bubble:not(.context-active)
   > .weq-repeat-content:has(
     > :is(.message-content, .weq-collapsible-wrap, .weq-message-side):hover,
-    > .weq-message-side > .weq-msg-hover-bar:is(:hover, :focus-within)
+    > .weq-message-side > .weq-msg-hover-bar:hover
   )
   > .weq-message-side
   > .weq-message-provenance.is-side:not(.is-hover-only)
@@ -667,23 +667,46 @@ html[data-weq-layout='single']
   > .message-bubble:not(.context-active)
   > .weq-repeat-content:has(
     > :is(.message-content, .weq-collapsible-wrap, .weq-message-side):hover,
-    > .weq-message-side > .weq-msg-hover-bar:is(:hover, :focus-within)
+    > .weq-message-side > .weq-msg-hover-bar:hover
   )
   > .weq-message-side
   > .weq-message-provenance.is-side
   .weq-meta-hover-item,
-.message-line:not(.selection-mode):focus-visible
+:where(:root:not([data-weq-input-modality='pointer']))
+  .message-line:not(.selection-mode)
+  > .message-bubble:not(.context-active)
+  > .weq-repeat-content:has(> .weq-message-side > .weq-msg-hover-bar:focus-within)
+  > .weq-message-side
+  > .weq-message-provenance.is-side.is-hover-only,
+:where(:root:not([data-weq-input-modality='pointer']))
+  .message-line:not(.selection-mode)
+  > .message-bubble:not(.context-active)
+  > .weq-repeat-content:has(> .weq-message-side > .weq-msg-hover-bar:focus-within)
+  > .weq-message-side
+  > .weq-message-provenance.is-side:not(.is-hover-only)
+  > .weq-meta-hover-group,
+:where(:root:not([data-weq-input-modality='pointer']))
+  .message-line:not(.selection-mode)
+  > .message-bubble:not(.context-active)
+  > .weq-repeat-content:has(> .weq-message-side > .weq-msg-hover-bar:focus-within)
+  > .weq-message-side
+  > .weq-message-provenance.is-side
+  .weq-meta-hover-item,
+:where(:root:not([data-weq-input-modality='pointer']))
+  .message-line:not(.selection-mode):focus-visible
   > .message-bubble:not(.context-active)
   > .weq-repeat-content
   > .weq-message-side
   > .weq-message-provenance.is-side.is-hover-only,
-.message-line:not(.selection-mode):focus-visible
+:where(:root:not([data-weq-input-modality='pointer']))
+  .message-line:not(.selection-mode):focus-visible
   > .message-bubble:not(.context-active)
   > .weq-repeat-content
   > .weq-message-side
   > .weq-message-provenance.is-side:not(.is-hover-only)
   > .weq-meta-hover-group,
-.message-line:not(.selection-mode):focus-visible
+:where(:root:not([data-weq-input-modality='pointer']))
+  .message-line:not(.selection-mode):focus-visible
   > .message-bubble:not(.context-active)
   > .weq-repeat-content
   > .weq-message-side

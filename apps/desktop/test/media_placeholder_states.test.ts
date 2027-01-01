@@ -11,7 +11,7 @@ import { deviceAvatarDataUri } from '../src/renderer/src/lib/deviceAvatar';
 import { CdnContext } from '../src/renderer/src/lib/cdn';
 import { MediaPreviewHost } from '../src/renderer/src/components/mediaPreviewStore';
 import { closeMediaPreview } from '../src/renderer/src/components/mediaPreviewStore.shared';
-import { describeMediaPlaceholder } from '../src/renderer/src/components/MediaPlaceholder';
+import { describeMediaPlaceholder } from '../src/renderer/src/components/MediaPlaceholder.shared';
 import {
   MEDIA_REASON_HEADER,
   MEDIA_STATE_HEADER,

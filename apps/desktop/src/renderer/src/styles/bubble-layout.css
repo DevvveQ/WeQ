@@ -459,7 +459,7 @@ html[data-theme][data-component-style]
   border: 0;
   border-inline-start: 3px solid var(--weq-quote-accent);
   border-radius: 4px 6px 6px 4px;
-  padding: 4px 9px 4px 8px;
+  padding: 4px 8px;
   background: color-mix(in srgb, var(--weq-quote-accent) 11%, transparent);
 }
 
@@ -561,7 +561,7 @@ html:not([data-theme='dark']):not([data-component-style='telegram']):not(
 .msg-reactions.is-inside .msg-reaction {
   min-height: 21px;
   padding-block: 1px;
-  padding-inline: 3px 7px;
+  padding-inline: 5px;
   border-color: transparent;
   background: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
 }

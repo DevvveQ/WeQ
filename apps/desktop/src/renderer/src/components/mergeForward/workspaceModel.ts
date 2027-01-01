@@ -1,4 +1,5 @@
 import type { Message } from '../../im-template/template/types';
+import { client } from '../../trpc/client';
 import {
   createEmptyDraft,
   mfId,
@@ -197,6 +198,43 @@ export function prepareCompositionMaterialDraft(source: MfDraft): MfDraft {
   return {
     ...prepared,
     title: typeof source.title === 'string' ? source.title.trim() : '',
+  };
+}
+
+export interface CompositionSilentMaterialResult {
+  requestId?: string;
+  draft: MfDraft;
+  saved: MfDraft;
+  nodeCount: number;
+}
+
+/**
+ * 独立于界面静默把外部素材并入素材箱：
+ * 即使合成页当前未加载，也可直接调用本函数追加素材并保存，
+ * 不需要挂载任何合成工作区或读取本机现有草稿。
+ */
+export async function ingestCompositionMaterial(options: {
+  binding: CompositionBinding;
+  draft: MfDraft;
+  requestId?: string;
+  appendMaterial?: (
+    input: CompositionBinding & { kind: 'material'; draft: MfDraft },
+  ) => Promise<unknown>;
+}): Promise<CompositionSilentMaterialResult> {
+  const prepared = prepareCompositionMaterialDraft(options.draft);
+  const append =
+    options.appendMaterial ?? ((input) => client.mergeForward.archiveAppend.mutate(input));
+  const rawSaved = await append({
+    ...options.binding,
+    kind: 'material',
+    draft: prepared,
+  });
+  const saved = coerceDraft(rawSaved as Parameters<typeof coerceDraft>[0]);
+  return {
+    ...(options.requestId !== undefined ? { requestId: options.requestId } : {}),
+    draft: prepared,
+    saved,
+    nodeCount: prepared.nodes.length,
   };
 }
 

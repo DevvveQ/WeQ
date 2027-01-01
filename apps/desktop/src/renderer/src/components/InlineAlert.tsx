@@ -13,7 +13,7 @@ import '../styles/inline-alert.css';
 
 export type InlineAlertTone = 'error' | 'warning' | 'info';
 
-export function copyTechnicalText(text: string): Promise<boolean> {
+function copyTechnicalText(text: string): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     return navigator.clipboard.writeText(text).then(
       () => true,
