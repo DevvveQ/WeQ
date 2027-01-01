@@ -132,7 +132,6 @@ html[data-theme='dark'] .weq-weather-trigger[aria-expanded='true'] {
 }
 
 .weq-overlay-layer.weq-weather-layer.weq-nonmodal-layer.is-popover[tabindex] > .weq-weather-card {
-  position: relative;
   isolation: isolate;
   display: flex;
   flex-direction: column;
