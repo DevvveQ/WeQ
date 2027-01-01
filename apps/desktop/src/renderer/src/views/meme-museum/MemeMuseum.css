@@ -718,7 +718,8 @@
 .mm-card-meta {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px 6px;
   font-size: 11px;
   color: var(--weq-fg-secondary);
 }
@@ -731,6 +732,8 @@
   border-radius: 999px;
   background: var(--weq-bg-elevated);
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .mm-meta-pill.is-spread {
@@ -741,6 +744,8 @@
 .mm-meta-date {
   margin-left: auto;
   color: var(--weq-fg-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .mm-load-footer {
@@ -1773,6 +1778,13 @@
   }
   .mm-main {
     padding: 12px 14px 24px;
+  }
+  .mm-masonry,
+  .mm-masonry-col {
+    gap: 10px;
+  }
+  .mm-card-body {
+    padding: 8px 9px 9px;
   }
   .mm-scan-panel {
     flex-direction: column;
