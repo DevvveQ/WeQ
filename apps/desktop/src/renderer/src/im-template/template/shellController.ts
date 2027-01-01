@@ -12,6 +12,7 @@ import {
 } from '../../hooks/useMobileNavigation';
 import { z } from 'zod/v3';
 import { contactWorkspaceTabSchema, type ContactWorkspaceTab } from '../../lib/profileNavigation';
+import { isTimeMachineAllowedView, useTimeMachineStore } from '../../state/timeMachine';
 import type { Contact, ContactNoticeView, ContactTab, Conversation, MainView } from './types';
 
 type GroupConversation = Extract<Conversation, { type: 'group' }>;
@@ -335,11 +336,20 @@ export function useChatShellController({
     view,
   ]);
 
+  const timeMachineActive = useTimeMachineStore((state) => state.active);
+
   useEffect(() => {
+    if (timeMachineActive) return;
     if (view === 'messages' && activeConversationId) {
       onReadConversationRef.current?.(activeConversationId);
     }
-  }, [activeConversationId, view]);
+  }, [activeConversationId, timeMachineActive, view]);
+
+  useEffect(() => {
+    if (timeMachineActive && !isTimeMachineAllowedView(view)) {
+      setView('messages');
+    }
+  }, [timeMachineActive, view, setView]);
 
   useEffect(() => {
     if (isMobileNavigation()) return;
@@ -447,6 +457,9 @@ export function useChatShellController({
 
   const switchView = useCallback(
     (nextView: MainView, navigation?: ShellNavigation) => {
+      if (useTimeMachineStore.getState().active && !isTimeMachineAllowedView(nextView)) {
+        return;
+      }
       if (navigation && isSingleColumnLayout()) {
         if (navigation === 'open' && view === nextView) return;
         history.pushShellDetail();
@@ -476,6 +489,7 @@ export function useChatShellController({
 
   const openPage = useCallback(
     (nextView: 'settings' | 'dressup') => {
+      if (useTimeMachineStore.getState().active) return;
       if (view === nextView) return;
       const restore = restoreRef.current();
       if (isMobileNavigation()) {
