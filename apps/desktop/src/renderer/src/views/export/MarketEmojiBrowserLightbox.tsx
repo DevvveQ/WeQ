@@ -15,6 +15,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { z } from 'zod/v3';
 import { MarketFaceDetail } from '../../components/MarketFaceLightbox';
+import { MarketPackAddButton, MarketPackTitleButton } from '../../components/MarketPackAccount';
 import {
   ArrowLeft,
   Store,
@@ -215,6 +216,7 @@ function PackDetailPane({
   const viewerRef = useRef<HTMLDivElement>(null);
   const fee = FEE_META[detail.data?.feeType ?? 'unknown'];
   const items = detail.data?.items ?? [];
+  const packName = detail.data?.name || name || `表情包 ${packId}`;
   const index = items.findIndex((item) => item.hash === detailHash);
   const current = index >= 0 ? items[index] : undefined;
 
@@ -269,9 +271,12 @@ function PackDetailPane({
     <div className="weq-emb-detail">
       <div ref={observeCompactToolbar} className="weq-emb-detail-head">
         <Store size={15} className="weq-emb-detail-head-icon" />
-        <span className="weq-mface-lb-title">
-          {detail.data?.name || name || `表情包 ${packId}`}
-        </span>
+        <MarketPackTitleButton
+          packId={packId}
+          name={packName}
+          summary={description || detail.data?.summary}
+          coverHash={items[0]?.hash}
+        />
         <em className={`weq-emb-fee is-${fee.tone}`}>{fee.label}</em>
         {detail.data ? (
           <span className="weq-mface-lb-count">
@@ -282,21 +287,26 @@ function PackDetailPane({
           <ComposerPackAddButton
             actions={composerAdd}
             packId={packId}
-            name={detail.data?.name || name || `表情包 ${packId}`}
+            name={packName}
             unavailable={!items.length}
           />
-        ) : canDownload ? (
-          <button
-            type="button"
-            className="weq-emb-download"
-            disabled={saving || busy || !detail.data}
-            onClick={() => void runAction()}
-            title="下载这一整套到本地文件夹"
-          >
-            {saving ? <Loader2 size={14} className="weq-emb-spin" /> : <Download size={14} />}
-            <ToolbarLabel>下载整套</ToolbarLabel>
-          </button>
-        ) : null}
+        ) : (
+          <div className="weq-mpack-detail-actions">
+            <MarketPackAddButton packId={packId} name={packName} />
+            {canDownload ? (
+              <button
+                type="button"
+                className="weq-emb-download"
+                disabled={saving || busy || !detail.data}
+                onClick={() => void runAction()}
+                title="下载这一整套到本地文件夹"
+              >
+                {saving ? <Loader2 size={14} className="weq-emb-spin" /> : <Download size={14} />}
+                <ToolbarLabel>下载整套</ToolbarLabel>
+              </button>
+            ) : null}
+          </div>
+        )}
       </div>
       {description ? <p className="weq-market-description">{description}</p> : null}
       {addError ? (
@@ -379,6 +389,7 @@ function EmojiCell({
 function PackCard({
   entry,
   selected,
+  selecting,
   onSelect,
   selectionProps,
   composerAdd,
@@ -386,6 +397,7 @@ function PackCard({
 }: {
   entry: CatalogEntry;
   selected: boolean;
+  selecting: boolean;
   onSelect: () => void;
   selectionProps?: MultiSelectionItemProps;
   composerAdd?: ComposerPackActions;
@@ -417,19 +429,7 @@ function PackCard({
   const name = entry.name || `表情包 ${entry.id}`;
   const count = detail.data ? <NumericText>{`${detail.data.count} 张`}</NumericText> : '表情包';
   const preview = (
-    <button
-      ref={cardRef}
-      type="button"
-      className={
-        composerAdd
-          ? 'weq-market-pack-open'
-          : `weq-market-pack-card${selected ? ' is-selected' : ''}`
-      }
-      aria-pressed={selected}
-      title={name}
-      {...selectionProps}
-      onClick={onSelect}
-    >
+    <>
       <span className="weq-market-pack-preview">
         {visible && cover && !broken ? (
           <ShimmerImage
@@ -450,24 +450,48 @@ function PackCard({
         <span className="weq-emb-pack-name">{name}</span>
         <span className="weq-emb-pack-mark">{entry.mark || ' '}</span>
       </span>
-      {!composerAdd ? (
+    </>
+  );
+  if (composerAdd) {
+    return (
+      <div className={`weq-market-pack-card${selected ? ' is-selected' : ''}`}>
+        <button
+          ref={cardRef}
+          type="button"
+          className="weq-market-pack-open"
+          aria-pressed={selected}
+          title={name}
+          {...selectionProps}
+          onClick={onSelect}
+        >
+          {preview}
+        </button>
+        <div className="weq-market-pack-foot">
+          <span>{count}</span>
+          <ComposerPackAddButton actions={composerAdd} packId={entry.id} name={name} />
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="weq-market-pack-item">
+      <button
+        ref={cardRef}
+        type="button"
+        className={`weq-market-pack-card${selected ? ' is-selected' : ''}`}
+        aria-pressed={selected}
+        title={name}
+        {...selectionProps}
+        onClick={onSelect}
+      >
+        {preview}
         <span className="weq-market-pack-foot">
           <span>{count}</span>
-          <span>{selected ? '已选中' : '查看表情'}</span>
+          {selecting ? <span>{selected ? '已选中' : '查看表情'}</span> : null}
         </span>
-      ) : null}
-    </button>
-  );
-  return composerAdd ? (
-    <div className={`weq-market-pack-card${selected ? ' is-selected' : ''}`}>
-      {preview}
-      <div className="weq-market-pack-foot">
-        <span>{count}</span>
-        <ComposerPackAddButton actions={composerAdd} packId={entry.id} name={name} />
-      </div>
+      </button>
+      {selecting ? null : <MarketPackAddButton packId={entry.id} name={name} />}
     </div>
-  ) : (
-    preview
   );
 }
 
@@ -963,6 +987,7 @@ function MarketEmojiBrowser({
                           ? selection.selectedIds.has(entry.id)
                           : selectedId === entry.id
                       }
+                      selecting={canDownload && !composerAdd && selection.selectionMode}
                       selectionProps={
                         canDownload && !composerAdd ? packMulti.itemProps(entry.id) : undefined
                       }

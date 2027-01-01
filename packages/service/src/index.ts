@@ -1361,6 +1361,10 @@ export type {
   GiftMallWallItem,
   GiftMallWallOptions,
   GiftMallWallResponse,
+  EmojiMallItem,
+  EmojiMallPackTabInfo,
+  AddEmojiMallPackOptions,
+  AddEmojiMallPackResult,
 } from '@weqbot/protocol';
 
 // ---- account protocol services (oidb/trpc packets) ----

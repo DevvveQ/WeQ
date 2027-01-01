@@ -226,6 +226,12 @@ import type {
   GiftMallWallOptions,
   GiftMallWallResponse,
 } from '@weqbot/protocol';
+import {
+  addEmojiMallPack as submitEmojiMallPack,
+  getEmojiMallItems as fetchEmojiMallItems,
+  type AddEmojiMallPackResult,
+  type EmojiMallItem,
+} from '@weqbot/protocol';
 
 import { projectQzoneArchive } from '../../common/qzone_archive';
 
@@ -634,6 +640,20 @@ export class WebQueryService {
       (cred) => submitGiftMallOrder(cred, request),
       beforeSend,
     );
+  }
+
+  /** 查询表情商城商品详情（`getBatchItemList`；读请求可重试）。 */
+  async getEmojiMallItems(itemIds: number[]): Promise<EmojiMallItem[]> {
+    return withRetry(this.creds, VIP_DOMAIN, (cred) => fetchEmojiMallItems(cred, itemIds));
+  }
+
+  /**
+   * 添加表情商城表情包到当前账号表情面板（`uniSet` + `bq_add`）。
+   *
+   * 两次写请求由协议层单次发送，不自动重放；业务失败原样返回（`ok: false`）。
+   */
+  async addEmojiMallPack(itemId: number): Promise<AddEmojiMallPackResult> {
+    return this.runWriteOnce(VIP_DOMAIN, (cred) => submitEmojiMallPack(cred, { itemId }));
   }
 
   /** 查 `targetUin` 与你之间的互动标识(任务进度/关系标识),按 ti.qq.com 域取 skey/pskey。 */

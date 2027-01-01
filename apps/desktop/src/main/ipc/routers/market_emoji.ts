@@ -193,6 +193,23 @@ export const marketEmojiRouter = router({
   }),
 
   /**
+   * 表情商城商品详细信息（`getBatchItemList`）：名称、预览图、收费类型、上架状态、
+   * 来源馆与有效天数等。需要 web 凭据；包不存在或查询失败时返回 null / 抛错。
+   */
+  getMallItem: procedure.input(composerPackInput).query(async ({ input }) => {
+    const items = await requireServices().webQuery.getEmojiMallItems([Number(input.packId)]);
+    return items[0] ?? null;
+  }),
+
+  /**
+   * 把表情商城表情包添加到当前账号的表情面板（`uniSet` 领取 → `bq_add`）。
+   * 写请求不重试；业务失败以 `{ ok: false, stage, ret, message }` 返回，由前端 toast 展示。
+   */
+  addToAccount: procedure.input(composerPackInput).mutation(async ({ input }) => {
+    return requireServices().webQuery.addEmojiMallPack(Number(input.packId));
+  }),
+
+  /**
    * 恢复一个表情包的图片解密密钥。不给 timestamp → native 自动(读种子/爆破)；
    * 给 timestamp → 本地按 md5(str(ts))[:16] 派生（手动输入体验）。返回 key +
    * 时间戳 + 来源(xydata/brute-force/manual)，供信息条展示解密原理。

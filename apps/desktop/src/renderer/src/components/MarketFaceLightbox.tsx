@@ -16,6 +16,7 @@ import { trpc } from '@renderer/trpc/client';
 import { mediaUrl } from '@renderer/lib/resourceUrl';
 import { useToast } from './Toast.shared';
 import { MarketImageSave } from './MarketImageSave';
+import { MarketPackAddButton, MarketPackTitleButton } from './MarketPackAccount';
 import { useDevelopmentDressTools } from '../hooks/useDevelopmentDressTools';
 import { RenderDocumentContext, useRenderDocument } from '../lib/renderDocument';
 import { useViewState } from '../state/view';
@@ -137,6 +138,7 @@ export function MarketFacePackView({
   const developmentDressTools = useDevelopmentDressTools();
   const fee = FEE_META[detail.data?.feeType ?? 'unknown'];
   const items = detail.data?.items ?? [];
+  const packName = detail.data?.name || `表情包 ${packId}`;
   const index = items.findIndex((item) => item.hash === detailHash);
   const current = index >= 0 ? items[index] : undefined;
 
@@ -160,13 +162,19 @@ export function MarketFacePackView({
     <div className={`weq-mface-lb-panel${embedded ? ' is-embedded' : ''}`}>
       <div className="weq-mface-lb-head">
         <Store size={16} className="weq-mface-lb-head-icon" />
-        <span className="weq-mface-lb-title">{detail.data?.name || `表情包 ${packId}`}</span>
+        <MarketPackTitleButton
+          packId={packId}
+          name={packName}
+          summary={detail.data?.summary}
+          coverHash={items[0]?.hash}
+        />
         <em className={`weq-mpack-fee is-${fee.tone}`}>{fee.label}</em>
         {detail.data ? (
           <span className="weq-mface-lb-count">
             <span className="weq-number weq-number-inherit">{detail.data.count}</span> 张
           </span>
         ) : null}
+        <MarketPackAddButton packId={packId} name={packName} />
         {embedded ? null : (
           <span className="weq-mface-lb-hint">
             {developmentDressTools ? '点击任意表情查看大图与解密参数' : '点击任意表情查看大图'}

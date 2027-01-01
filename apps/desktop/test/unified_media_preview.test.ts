@@ -80,6 +80,40 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       ocrCacheLookup: { useQuery: () => ({ data: undefined }) },
       ocrChatImage: { useMutation: () => ({ mutateAsync: mocks.ocr }) },
       marketEmoji: {
+        getMallItem: {
+          useQuery: () => ({
+            isLoading: false,
+            error: null,
+            data: {
+              appId: 1,
+              itemId: 123,
+              name: '合成表情包',
+              feeType: 1,
+              image: '',
+              price: 0,
+              isOnShelf: true,
+              isSetup: false,
+              validDay: 74400,
+              sourceId: 1110112648,
+              mallName: '原创馆',
+              mallUrl: '',
+              productName: '原创馆',
+              productIcon: '',
+              limitFree: false,
+            },
+          }),
+        },
+        addToAccount: {
+          useMutation: () => ({
+            mutateAsync: async () => ({
+              ok: true,
+              itemId: 123,
+              ret: 0,
+              message: '操作成功',
+              url: '',
+            }),
+          }),
+        },
         getPackDetail: {
           useQuery: () => ({
             data: {

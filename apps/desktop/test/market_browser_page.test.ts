@@ -20,6 +20,13 @@ const saveState = vi.hoisted(() => ({
       intent ?? { mode: 'before' as const, directory: '/fixture/export' },
   ),
   download: vi.fn(async (_input: unknown) => 'task-a'),
+  addToAccount: vi.fn(async (_input: unknown) => ({
+    ok: true,
+    itemId: 250222,
+    ret: 0,
+    message: '操作成功',
+    url: '',
+  })),
 }));
 
 vi.mock('../src/renderer/src/hooks/useDevelopmentDressTools', () => ({
@@ -28,7 +35,12 @@ vi.mock('../src/renderer/src/hooks/useDevelopmentDressTools', () => ({
 
 vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
-    useUtils: () => ({ account: { listExportTasks: { invalidate: async () => {} } } }),
+    useUtils: () => ({
+      account: {
+        listExportTasks: { invalidate: async () => {} },
+        emojiPanel: { marketPackages: { invalidate: async () => {} } },
+      },
+    }),
     bootstrap: {
       enhancementPacks: {
         useQuery: (
@@ -86,6 +98,32 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       },
       marketEmoji: {
         getPackKey: { useQuery: () => ({ data: undefined }) },
+        getMallItem: {
+          useQuery: () => ({
+            isLoading: false,
+            error: null,
+            data: {
+              appId: 1,
+              itemId: 250222,
+              name: '测试表情包',
+              feeType: 1,
+              image: '',
+              price: 0,
+              isOnShelf: true,
+              isSetup: false,
+              validDay: 74400,
+              sourceId: 1110112648,
+              mallName: '原创馆',
+              mallUrl: '',
+              productName: '原创馆',
+              productIcon: '',
+              limitFree: false,
+            },
+          }),
+        },
+        addToAccount: {
+          useMutation: () => ({ mutateAsync: saveState.addToAccount }),
+        },
         getPackDetail: {
           useQuery: vi.fn(() => ({
             isLoading: false,
@@ -467,6 +505,41 @@ it('商城表情使用无标签整页和整页标题栏，关闭后恢复原内�
     expect(host.querySelector('[aria-label="已有报告"]')?.closest('[hidden]')).toBeNull();
     expect(draft.closest('[hidden]')).not.toBeNull();
     expect(draft.value).toBe('原会话草稿');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('整包卡片可点击标题查看商品信息并添加到账号表情面板', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  saveState.addToAccount.mockClear();
+  try {
+    await act(async () =>
+      root.render(h(MarketEmojiBrowserLightbox, { embedded: true, initialPackId: 'test-pack' })),
+    );
+    const title = host.querySelector<HTMLButtonElement>('.weq-mpack-title-btn')!;
+    expect(title.title).toBe('查看商品信息');
+    await act(async () => title.click());
+    const dialog = document.querySelector<HTMLElement>('.weq-mpack-info-dialog')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.textContent).toContain('原创馆');
+    expect(dialog.textContent).toContain('免费');
+    const add = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find((button) =>
+      button.textContent?.includes('添加到账号'),
+    )!;
+    await act(async () => add.click());
+    expect(saveState.addToAccount).toHaveBeenCalledWith({ packId: 'test-pack' });
+    expect(
+      [...dialog.querySelectorAll<HTMLButtonElement>('button')].some((button) =>
+        button.textContent?.includes('已添加'),
+      ),
+    ).toBe(true);
+    expect(host.querySelector('.weq-mpack-add')?.textContent).toContain('已添加');
   } finally {
     act(() => root.unmount());
     host.remove();
