@@ -1,0 +1,116 @@
+.weq-analysis-workspace {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: transparent;
+  color: var(--weq-fg-primary);
+}
+
+.weq-analysis-workspace-body,
+.weq-analysis-workspace-result {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.weq-analysis-workspace-back,
+.weq-analysis-workspace-return {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: var(--weq-radius-control, 8px);
+  background: color-mix(in srgb, var(--weq-bg-surface) 82%, transparent);
+  color: var(--weq-fg-primary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    color 120ms ease-out;
+}
+
+.weq-analysis-workspace-back:hover:not(:disabled),
+.weq-analysis-workspace-return:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 48%, var(--weq-border-subtle));
+  background: color-mix(in srgb, var(--weq-accent-effective) 11%, var(--weq-bg-surface));
+  color: var(--weq-fg-primary);
+}
+
+.weq-analysis-workspace-back:focus-visible,
+.weq-analysis-workspace-return:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
+}
+
+html[data-theme='dark'] .weq-analysis-workspace-back,
+html[data-theme='dark'] .weq-analysis-workspace-return {
+  border-color: var(--weq-border-strong);
+  background: color-mix(in srgb, var(--weq-bg-surface) 88%, transparent);
+}
+
+.weq-analysis-workspace-body > .weq-analysis-tool > .weq-analysis-tool-head,
+.weq-analysis-workspace-body > .weq-analysis-tool > .weq-analysis-foot {
+  padding-inline: 20px;
+}
+
+.weq-analysis-workspace-body > .weq-analysis-tool > .weq-analysis-fields {
+  padding: 16px 20px;
+}
+
+.weq-analysis-workspace-body > .weq-analysis-reports > .weq-analysis-reports-toolbar,
+.weq-analysis-workspace-body > .weq-analysis-reports > .weq-analysis-reports-footer {
+  padding-inline: 20px;
+}
+
+.weq-analysis-workspace-result > .weq-analysis-result-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+@media (max-width: 720px) {
+  .weq-analysis-workspace-body > .weq-analysis-tool > .weq-analysis-tool-head,
+  .weq-analysis-workspace-body > .weq-analysis-tool > .weq-analysis-foot,
+  .weq-analysis-workspace-body > .weq-analysis-reports > .weq-analysis-reports-toolbar,
+  .weq-analysis-workspace-body > .weq-analysis-reports > .weq-analysis-reports-footer {
+    padding-inline: 12px;
+  }
+
+  .weq-analysis-workspace-body > .weq-analysis-tool > .weq-analysis-fields {
+    padding: 12px;
+  }
+}
+
+@media (pointer: coarse) {
+  .weq-analysis-workspace-back,
+  .weq-analysis-workspace-return {
+    min-height: 40px;
+    padding: 0 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-analysis-workspace-back,
+  .weq-analysis-workspace-return {
+    transition: none;
+  }
+}

@@ -1,6 +1,6 @@
 import { useObservedTaskResult } from '../hooks/useObservedTaskResult';
 import type { TaskArchiveRef } from '../hooks/useTaskArchive';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { replaceEqualDeep } from '@tanstack/react-query';
 import { ListTodo, X } from 'lucide-react';
 import {
@@ -51,6 +51,8 @@ const calendarKinds: Record<KindFilter, CalendarKind[]> = {
   group: ['group'],
 };
 
+export type ConversationOverviewCalendarPresentation = 'modal' | 'page';
+
 export function ConversationOverviewCalendar({
   task,
   person,
@@ -61,7 +63,10 @@ export function ConversationOverviewCalendar({
   sourceRevision,
   binding: providedBinding,
   preview,
+  presentation = 'modal',
+  headerSlot,
   onClose,
+  onBackgrounded,
   onLocate,
 }: {
   task?: CalendarTaskOpening;
@@ -73,7 +78,10 @@ export function ConversationOverviewCalendar({
   sourceRevision?: string;
   binding: QQWriteBinding | null;
   preview?: CalendarPreviewContext;
-  onClose: () => void;
+  presentation?: ConversationOverviewCalendarPresentation;
+  headerSlot?: ReactNode;
+  onClose?: () => void;
+  onBackgrounded?: (taskId: string) => void;
   onLocate: (target: CalendarTarget, anchor: CalendarAnchor, record?: Located['record']) => void;
 }) {
   const utils = trpc.useUtils?.();
@@ -438,14 +446,14 @@ export function ConversationOverviewCalendar({
           result.anchor,
           result.record,
         );
-        onClose();
+        if (presentation === 'modal') onClose?.();
       } catch (failure) {
         setError(failure instanceof Error ? failure.message : String(failure));
       } finally {
         setBusy(false);
       }
     },
-    [id, binding, busy, onLocate, onClose, selectedByKey],
+    [id, binding, busy, onLocate, onClose, presentation, selectedByKey],
   );
   async function background() {
     if (!id || !binding || busy) return;
@@ -454,7 +462,10 @@ export function ConversationOverviewCalendar({
     try {
       await client.account.calendarOverview.background.mutate({ ...binding, id });
       void utils?.backgroundTasks?.list?.invalidate?.();
-      if (live.current && latestId.current === id) onClose();
+      if (live.current && latestId.current === id) {
+        if (presentation === 'page') onBackgrounded?.(id);
+        else onClose?.();
+      }
     } catch (failure) {
       backgroundIds.current.delete(id);
       if (live.current && latestId.current === id)
@@ -484,9 +495,9 @@ export function ConversationOverviewCalendar({
   const locateFromPreview = useCallback(
     (target: CalendarTarget, anchor: CalendarAnchor, record?: Located['record']) => {
       onLocate(selectedByKey.get(calendarTargetKey(target)) ?? target, anchor, record);
-      onClose();
+      if (presentation === 'modal') onClose?.();
     },
-    [onLocate, onClose, selectedByKey],
+    [onLocate, onClose, presentation, selectedByKey],
   );
   const activePreviewKey = previewSelection
     ? calendarTargetKey(previewSelection.target)
@@ -522,9 +533,129 @@ export function ConversationOverviewCalendar({
   }, [previewSelection, activePreviewKey, snapshot?.rows]);
   const previewOpen = Boolean(activePreviewTarget && preview && binding);
   const dayError = day > today ? '未来日期不统计' : !ready ? '正在读取会话目录…' : directoryError;
+  const backgroundButton = (
+    <button
+      type="button"
+      className="weq-set-btn weq-set-btn-soft"
+      title="将当月统计加入任务列表，在后台继续"
+      disabled={
+        !id || !snapshot || busy || snapshot.cancelled || snapshot.controls?.month.state === 'empty'
+      }
+      onClick={() => void background()}
+    >
+      <ListTodo size={16} />
+      后台进行
+    </button>
+  );
+  const body = (
+    <>
+      <div className={`weq-overview-calendar-body${previewOpen ? ' is-preview-open' : ''}`}>
+        <div className="weq-overview-calendar-left">
+          <MessageCalendar
+            maxDay={today}
+            fixedWeekCount={false}
+            month={month}
+            onMonthChange={changeMonth}
+            yearOptions={yearOptions}
+            days={snapshot?.days}
+            dayStatus={status}
+            start={day}
+            allowEmpty
+            onPick={pickDay}
+            loading={!ready || !snapshot}
+            statusText=""
+          />
+          <CalendarStatisticsProgress
+            snapshot={snapshot}
+            busy={busy}
+            statusText={
+              month > today.slice(0, 7)
+                ? '未来日期不统计'
+                : !snapshot
+                  ? '正在读取消息数量…'
+                  : errors.length
+                    ? '部分日期统计未完成'
+                    : (calendarReadLabel(snapshot) ?? (dirty ? '数据有变更' : undefined))
+            }
+            logOpen={logOpen}
+            onLogOpenChange={setLogOpen}
+            onControl={(scope, action, day) => void control(scope, action, day)}
+          />
+        </div>
+        <CalendarStatistics
+          snapshot={snapshot}
+          day={day}
+          id={id}
+          busy={busy}
+          error={dayError}
+          targets={selectedByKey}
+          activeKey={previewOpen ? activePreviewKey : undefined}
+          onLocate={selectConversation}
+          onLoadMore={loadMore}
+        >
+          {canFilterKinds ? (
+            <SegmentedControl
+              label="会话类型"
+              options={person ? personKindOptions : kindOptions}
+              value={kindFilter}
+              onChange={changeKindFilter}
+              disabled={busy}
+            />
+          ) : null}
+        </CalendarStatistics>
+        {previewOpen && activePreviewTarget && activePreviewAnchor && preview && binding ? (
+          <CalendarDayPreview
+            key={activePreviewMemoryKey}
+            target={activePreviewTarget}
+            day={day}
+            senderFilter={senderFilter}
+            groupMode={previewGroupMode}
+            onGroupModeChange={setPreviewGroupMode}
+            binding={binding}
+            context={preview}
+            locating={busy || !id}
+            initialScrollTop={
+              savedPreviewScroll?.atBottom === false ? savedPreviewScroll.scrollTop : undefined
+            }
+            onScrollPositionChange={rememberPreviewScroll}
+            onClose={() => setPreviewSelection(null)}
+            onJumpToConversation={() => void locate(activePreviewTarget, activePreviewAnchor)}
+            onLocateMessage={locateFromPreview}
+          />
+        ) : null}
+      </div>
+      <div className="weq-overview-calendar-errors">
+        {[
+          ...new Set([directoryError, error].filter((message) => message && message !== dayError)),
+        ].map((message) => (
+          <p role="alert" key={message}>
+            {message}
+          </p>
+        ))}
+      </div>
+    </>
+  );
+
+  if (presentation === 'page') {
+    return (
+      <div
+        className={`weq-overview-calendar is-page${previewOpen ? ' is-preview-open' : ''}`}
+        data-conversation-view={scope}
+        data-presentation="page"
+      >
+        <div className="weq-overview-calendar-subhead">
+          <span className="weq-overview-calendar-scope">统计范围：{scopeLabel}</span>
+          {headerSlot}
+          {backgroundButton}
+        </div>
+        {body}
+      </div>
+    );
+  }
+
   return (
     <Modal
-      onClose={onClose}
+      onClose={() => onClose?.()}
       width={previewOpen ? 'min(1180px, calc(100vw - 32px))' : 820}
       className={`weq-overview-calendar-modal${previewOpen ? ' is-preview-open' : ''}`}
       labelledBy="conversation-overview-calendar-title"
@@ -532,118 +663,18 @@ export function ConversationOverviewCalendar({
       <div className="weq-overview-calendar" data-conversation-view={scope}>
         <header>
           <h3 id="conversation-overview-calendar-title">会话日历（{scopeLabel}）</h3>
-          <button
-            type="button"
-            className="weq-set-btn weq-set-btn-soft"
-            title="将当月统计加入任务列表，在后台继续"
-            disabled={
-              !id ||
-              !snapshot ||
-              busy ||
-              snapshot.cancelled ||
-              snapshot.controls?.month.state === 'empty'
-            }
-            onClick={() => void background()}
-          >
-            <ListTodo size={16} />
-            后台进行
-          </button>
+          {backgroundButton}
           <button
             type="button"
             className="weq-dialog-x"
             title="关闭"
             aria-label="关闭"
-            onClick={onClose}
+            onClick={() => onClose?.()}
           >
             <X size={16} />
           </button>
         </header>
-        <div className={`weq-overview-calendar-body${previewOpen ? ' is-preview-open' : ''}`}>
-          <div className="weq-overview-calendar-left">
-            <MessageCalendar
-              maxDay={today}
-              fixedWeekCount={false}
-              month={month}
-              onMonthChange={changeMonth}
-              yearOptions={yearOptions}
-              days={snapshot?.days}
-              dayStatus={status}
-              start={day}
-              allowEmpty
-              onPick={pickDay}
-              loading={!ready || !snapshot}
-              statusText=""
-            />
-            <CalendarStatisticsProgress
-              snapshot={snapshot}
-              busy={busy}
-              statusText={
-                month > today.slice(0, 7)
-                  ? '未来日期不统计'
-                  : !snapshot
-                    ? '正在读取消息数量…'
-                    : errors.length
-                      ? '部分日期统计未完成'
-                      : (calendarReadLabel(snapshot) ?? (dirty ? '数据有变更' : undefined))
-              }
-              logOpen={logOpen}
-              onLogOpenChange={setLogOpen}
-              onControl={(scope, action, day) => void control(scope, action, day)}
-            />
-          </div>
-          <CalendarStatistics
-            snapshot={snapshot}
-            day={day}
-            id={id}
-            busy={busy}
-            error={dayError}
-            targets={selectedByKey}
-            activeKey={previewOpen ? activePreviewKey : undefined}
-            onLocate={selectConversation}
-            onLoadMore={loadMore}
-          >
-            {canFilterKinds ? (
-              <SegmentedControl
-                label="会话类型"
-                options={person ? personKindOptions : kindOptions}
-                value={kindFilter}
-                onChange={changeKindFilter}
-                disabled={busy}
-              />
-            ) : null}
-          </CalendarStatistics>
-          {previewOpen && activePreviewTarget && activePreviewAnchor && preview && binding ? (
-            <CalendarDayPreview
-              key={activePreviewMemoryKey}
-              target={activePreviewTarget}
-              day={day}
-              senderFilter={senderFilter}
-              groupMode={previewGroupMode}
-              onGroupModeChange={setPreviewGroupMode}
-              binding={binding}
-              context={preview}
-              locating={busy || !id}
-              initialScrollTop={
-                savedPreviewScroll?.atBottom === false ? savedPreviewScroll.scrollTop : undefined
-              }
-              onScrollPositionChange={rememberPreviewScroll}
-              onClose={() => setPreviewSelection(null)}
-              onJumpToConversation={() => void locate(activePreviewTarget, activePreviewAnchor)}
-              onLocateMessage={locateFromPreview}
-            />
-          ) : null}
-        </div>
-        <div className="weq-overview-calendar-errors">
-          {[
-            ...new Set(
-              [directoryError, error].filter((message) => message && message !== dayError),
-            ),
-          ].map((message) => (
-            <p role="alert" key={message}>
-              {message}
-            </p>
-          ))}
-        </div>
+        {body}
       </div>
     </Modal>
   );

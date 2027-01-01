@@ -15,6 +15,46 @@
   color: var(--weq-fg-primary);
   min-width: 0;
 }
+.weq-overview-calendar.is-page {
+  flex: 1;
+  max-height: none;
+  padding: 14px 20px 18px;
+}
+.weq-overview-calendar-subhead {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.weq-overview-calendar-scope {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--weq-fg-secondary);
+  overflow-wrap: anywhere;
+}
+.weq-overview-calendar.is-page .weq-overview-calendar-body {
+  gap: 24px;
+}
+.weq-overview-calendar.is-page .weq-overview-calendar-body.is-preview-open {
+  grid-template-columns: minmax(300px, 340px) minmax(250px, 320px) minmax(380px, 1fr);
+}
+@media (max-width: 1040px) {
+  .weq-overview-calendar.is-page .weq-overview-calendar-body.is-preview-open {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 20px;
+  }
+}
+@media (max-width: 620px) {
+  .weq-overview-calendar.is-page {
+    padding: 12px;
+  }
+  .weq-overview-calendar-subhead {
+    margin-bottom: 10px;
+  }
+}
 .weq-overview-calendar > header {
   flex-shrink: 0;
   display: flex;
