@@ -68,7 +68,7 @@ it('来源切到失败任务后保留会话入口，两个动作使用任务与�
     action: { label: '打开对话', source, icon: 'conversation', run: vi.fn() },
   });
   expect(buttons()).toHaveLength(1);
-  expect(buttons()[0]!.querySelector('.lucide-messages-square')).not.toBeNull();
+  expect(buttons()[0]!.querySelector('.lucide-message-circle')).not.toBeNull();
   act(() => {
     useToast.getState().update(id, {
       source: notificationSource({ kind: 'task', id: 'background:fixture' }, '查看任务', null),
@@ -79,7 +79,7 @@ it('来源切到失败任务后保留会话入口，两个动作使用任务与�
     '打开对话',
   ]);
   expect(buttons()[0]!.querySelector('.lucide-list-todo')).not.toBeNull();
-  expect(buttons()[1]!.querySelector('.lucide-messages-square')).not.toBeNull();
+  expect(buttons()[1]!.querySelector('.lucide-message-circle')).not.toBeNull();
 });
 
 it('目标相同但文案不同仍合并，目标字段顺序不影响身份', () => {
@@ -111,7 +111,7 @@ it('文案相同但目标不同保留两个动作，附加动作独立执行', a
     },
   });
   expect(buttons()).toHaveLength(2);
-  expect(buttons()[1]!.querySelector('.lucide-messages-square')).not.toBeNull();
+  expect(buttons()[1]!.querySelector('.lucide-message-circle')).not.toBeNull();
   await act(async () => buttons()[1]!.click());
   expect(extra).toHaveBeenCalledOnce();
 });

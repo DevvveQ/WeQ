@@ -9,6 +9,7 @@ import type { TaskLogLine } from '../TaskLogConsole';
 import { ModelRequestLog } from '../ModelRequestLog';
 import { suggestionLogBlocks } from '../../lib/modelRequestLog';
 import { useClientDataSaver } from '../../lib/dataSaver';
+import { userErrorMessage } from '../../lib/formatUserError';
 import { IS_WEB } from '../../lib/target.shared';
 import '../../styles/reply-suggestion-details.css';
 
@@ -160,7 +161,7 @@ export function ReplySuggestionDetailsPanel({
           <p role="status">正在读取推荐详情…</p>
         ) : details.error ? (
           <div className="weq-int-round-error" role="alert">
-            <span>推荐详情读取失败：{details.error.message}</span>
+            <span>推荐详情读取失败：{userErrorMessage(details.error)}</span>
             <button
               type="button"
               className="weq-int-suggest-refresh"

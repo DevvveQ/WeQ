@@ -2,6 +2,7 @@ import { eventTimeFormatter, preciseTimeFormatter, timeDate } from '@weq/time';
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Lightbulb, RefreshCw } from 'lucide-react';
 import type { ReplySuggestionHistoryEntry } from '@weq/service';
+import { userErrorMessage } from '../../lib/formatUserError';
 
 const timestamp = eventTimeFormatter;
 const HISTORY_ROW_HEIGHT = 34;
@@ -305,7 +306,7 @@ export function ReplySuggestionHistory({
       <div ref={contentRef}>
         {history.error ? (
           <div className="weq-int-history-state" role="alert">
-            <span>回复历史读取失败：{history.error.message}</span>
+            <span>回复历史读取失败：{userErrorMessage(history.error)}</span>
             <button
               type="button"
               className="weq-int-suggest-refresh"

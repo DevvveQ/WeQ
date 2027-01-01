@@ -12,6 +12,8 @@ import { useSurfaceRemovalFade } from '../hooks/useSurfaceRemovalFade';
 import '../styles/contact-history.css';
 import { contactHistorySection, type ContactWorkspaceSection } from '../lib/contactWorkspace';
 import { CONTACT_HISTORY_DISPLAY_ENABLED } from '../lib/contactHistoryVisibility';
+import { userErrorMessage } from '../lib/formatUserError';
+import { InlineAlert } from './InlineAlert';
 
 const _time = eventTimeFormatter;
 const labels: Record<string, string> = {
@@ -172,7 +174,7 @@ function EnabledContactHistory({ entity, section }: ContactHistoryProps) {
     />
   ) : (
     <p role={config.error ? 'alert' : 'status'}>
-      {config.error ? `账号读取失败：${config.error.message}` : '正在读取账号…'}
+      {config.error ? `账号读取失败：${userErrorMessage(config.error)}` : '正在读取账号…'}
     </p>
   );
 }
@@ -334,23 +336,22 @@ function HistoryQuery({
         <p role="alert">部分旧缓存尚未迁入，原件已保留：{status.data.migrationErrors.join('；')}</p>
       ) : null}
       {categoriesQuery.error ? (
-        <p role="alert">
-          历史类别读取失败：{categoriesQuery.error.message}
-          <button
-            type="button"
-            onClick={() => void categoriesQuery.refetch()}
-            className="weq-retry-button"
-          >
-            <RefreshCw size={14} aria-hidden />
-            重试
-          </button>
-        </p>
+        <InlineAlert
+          error={categoriesQuery.error}
+          message={<>历史类别读取失败：{userErrorMessage(categoriesQuery.error)}</>}
+          compact
+          onRetry={() => void categoriesQuery.refetch()}
+        />
       ) : section && !selectedCategory && !categoriesQuery.isFetching ? (
         <EmptyState compact role="status" icon={<History />} title="暂无这类资料的历史记录" />
       ) : list.isLoading ? (
         <p role="status">正在读取历史…</p>
       ) : list.error ? (
-        <p role="alert">历史读取失败：{list.error.message}</p>
+        <InlineAlert
+          error={list.error}
+          message={<>历史读取失败：{userErrorMessage(list.error)}</>}
+          compact
+        />
       ) : !list.data?.rows.length ? (
         <EmptyState compact role="status" icon={<History />} title="暂无资料历史" />
       ) : (
@@ -385,7 +386,11 @@ function HistoryQuery({
                   {!difference.data && difference.isFetching ? (
                     <p role="status">正在读取版本…</p>
                   ) : !difference.data && difference.error ? (
-                    <p role="alert">版本读取失败：{difference.error.message}</p>
+                    <InlineAlert
+                      error={difference.error}
+                      message={<>版本读取失败：{userErrorMessage(difference.error)}</>}
+                      compact
+                    />
                   ) : difference.data ? (
                     <>
                       <HistoryChanges

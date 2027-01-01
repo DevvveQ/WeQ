@@ -1,30 +1,38 @@
-/* 日志内容区随主题切换：浅色模式用低对比浅底，深色模式保持深色控制台。 */
+/* 日志内容区随主题与皮肤语义 Token 派生，避免在非冷蓝底纹皮肤下出现突兀的硬编码色块。 */
 :root,
 html[data-theme='light'],
 [data-component-preview] {
-  --weq-log-bg: #f4f6f9;
-  --weq-log-fg: #1f2937;
-  --weq-log-muted: #5c6878;
-  --weq-log-border: rgba(15, 23, 42, 0.14);
-  --weq-log-warn: #8a5300;
-  --weq-log-error: #b42318;
-  --weq-log-info: #1b6fb0;
-  --weq-log-hover: rgba(15, 23, 42, 0.05);
-  --weq-log-scrollbar: rgba(15, 23, 42, 0.22);
-  --weq-log-scrollbar-hover: rgba(15, 23, 42, 0.36);
+  --weq-log-bg: color-mix(
+    in srgb,
+    var(--weq-bg-surface, #f4f6f9) 90%,
+    var(--weq-fg-primary, #1f2937) 4%
+  );
+  --weq-log-fg: var(--weq-fg-primary, #1f2937);
+  --weq-log-muted: var(--weq-fg-secondary, #5c6878);
+  --weq-log-border: var(--weq-border-subtle, rgba(15, 23, 42, 0.14));
+  --weq-log-warn: var(--weq-warn-fg, #8a5300);
+  --weq-log-error: var(--weq-danger-ink, var(--destructive, #b42318));
+  --weq-log-info: var(--weq-accent-effective, #1b6fb0);
+  --weq-log-hover: color-mix(in srgb, var(--weq-fg-primary, #1f2937) 5%, transparent);
+  --weq-log-scrollbar: color-mix(in srgb, var(--weq-fg-muted, #5c6878) 40%, transparent);
+  --weq-log-scrollbar-hover: color-mix(in srgb, var(--weq-fg-muted, #5c6878) 65%, transparent);
 }
 
 html[data-theme='dark'],
 .dark,
 :where(html[data-theme='dark']) [data-component-preview] {
-  --weq-log-bg: #0d1420;
-  --weq-log-fg: #c8d3e0;
-  --weq-log-muted: #8595ac;
-  --weq-log-border: rgba(255, 255, 255, 0.1);
-  --weq-log-warn: #e2b35a;
-  --weq-log-error: #ef6b6b;
-  --weq-log-info: #7cc0ff;
-  --weq-log-hover: rgba(255, 255, 255, 0.05);
-  --weq-log-scrollbar: rgba(255, 255, 255, 0.18);
-  --weq-log-scrollbar-hover: rgba(255, 255, 255, 0.3);
+  --weq-log-bg: color-mix(
+    in srgb,
+    var(--weq-bg-canvas, var(--weq-bg-surface, #12161c)) 78%,
+    #000000 22%
+  );
+  --weq-log-fg: var(--weq-fg-primary, #c8d3e0);
+  --weq-log-muted: var(--weq-fg-secondary, #8595ac);
+  --weq-log-border: var(--weq-border-strong, rgba(255, 255, 255, 0.1));
+  --weq-log-warn: var(--weq-warn-fg, #e2b35a);
+  --weq-log-error: var(--weq-danger-ink, var(--destructive, #ef6b6b));
+  --weq-log-info: var(--weq-accent-effective, #7cc0ff);
+  --weq-log-hover: color-mix(in srgb, var(--weq-fg-primary, #ffffff) 6%, transparent);
+  --weq-log-scrollbar: color-mix(in srgb, var(--weq-fg-muted, #9aa4b2) 34%, transparent);
+  --weq-log-scrollbar-hover: color-mix(in srgb, var(--weq-fg-muted, #9aa4b2) 56%, transparent);
 }

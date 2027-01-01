@@ -1,4 +1,5 @@
 import { isTemporaryGroupFile } from '@weq/service/qq-permissions';
+import { InlineAlert } from './InlineAlert';
 import { NumericText } from './NumericText';
 import {
   useCallback,
@@ -903,8 +904,8 @@ function GroupFileManagerBody({
           </div>
         );
       })()}
-      {error && <p role="alert">{error}</p>}
-      {summary.error && <p role="alert">{summary.error.message}</p>}
+      {error && <InlineAlert error={error} compact />}
+      {summary.error && <InlineAlert error={summary.error} compact />}
       {editor && (
         <div className="weq-file-manager-editor weq-qq-action-form" aria-label="文件操作编辑器">
           <div className="weq-file-manager-editor-heading">
@@ -958,7 +959,7 @@ function GroupFileManagerBody({
                 ))}
               </nav>
               {targets.error ? (
-                <p role="alert">{targets.error.message}</p>
+                <InlineAlert error={targets.error} compact />
               ) : (
                 <div className="weq-file-destination-list">
                   {targets.data?.folders.map((folder) => (

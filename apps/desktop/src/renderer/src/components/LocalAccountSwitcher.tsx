@@ -1,6 +1,7 @@
 import { useId } from 'react';
 import { Database, ExternalLink, LogOut, Plus, RefreshCw, Smartphone, X } from 'lucide-react';
 import { useLocalAccountSwitcher } from '../hooks/useLocalAccountSwitcher';
+import { userErrorMessage } from '../lib/formatUserError';
 import { NumericText } from './NumericText';
 import { Modal } from './Dialog';
 import { LoadingIndicator } from './LoadingIndicator';
@@ -70,7 +71,7 @@ export function LocalAccountSwitcher({
         </header>
         {configs.error ? (
           <div className="weq-remote-account-error" role="alert">
-            <span>账号列表读取失败：{configs.error.message}</span>
+            <span>账号列表读取失败：{userErrorMessage(configs.error)}</span>
             <button
               type="button"
               className="weq-set-btn"

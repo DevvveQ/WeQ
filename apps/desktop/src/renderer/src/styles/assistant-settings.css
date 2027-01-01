@@ -1,6 +1,3 @@
 .weq-assistant-settings .weq-set-text-field {
   padding-block: 6px;
 }
-.weq-assistant-settings [role='alert'] {
-  overflow-wrap: anywhere;
-}

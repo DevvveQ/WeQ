@@ -6,6 +6,7 @@ import { trpc } from '../trpc/client';
 import type { QQWriteBinding } from '../hooks/useQQWriteSession';
 import { OverlayLayer } from './OverlayLayer';
 import { SegmentedControl } from './SegmentedControl';
+import { userErrorMessage } from '../lib/formatUserError';
 import '../styles/qzone-actions.css';
 
 export function QzoneVisibilityDialog({
@@ -80,7 +81,7 @@ export function QzoneVisibilityDialog({
         {query.isError ? (
           <div>
             <p className="weq-qzn-error" role="alert">
-              {query.error.message}
+              {userErrorMessage(query.error)}
             </p>
             <button
               type="button"

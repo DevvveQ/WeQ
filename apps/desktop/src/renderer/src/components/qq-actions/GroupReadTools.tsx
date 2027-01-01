@@ -6,6 +6,7 @@ import { CalendarCheck, ChevronRight, Loader2, RefreshCw } from 'lucide-react';
 import { CalendarDateField } from '../CalendarDateField';
 import { client, trpc } from '../../trpc/client';
 import { useQQAutoRefresh } from '../../hooks/useQQAutoRefresh';
+import { userErrorMessage } from '../../lib/formatUserError';
 import { ContactEmptyState } from '../contactProfile/ContactRow';
 import { ActionFeedback } from './shared';
 import { useQQAction } from './shared.shared';
@@ -236,7 +237,7 @@ export function GroupReadTools({
         )}
         {Boolean(query.error) && (
           <div className="weq-group-sign-load-state" role="alert">
-            <span>{query.error instanceof Error ? query.error.message : String(query.error)}</span>
+            <span>{userErrorMessage(query.error)}</span>
             <button
               type="button"
               className="icon-button"

@@ -14,7 +14,14 @@
   line-height: 1.6;
 }
 
-.weq-settings-query-error button {
+.weq-settings-query-error-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.weq-settings-query-error > button {
   display: grid;
   place-items: center;
   width: 28px;
@@ -58,6 +65,6 @@
   }
 }
 
-html[data-theme='dark'] .weq-settings-query-error button {
+html[data-theme='dark'] .weq-settings-query-error > button {
   background: var(--weq-bg-elevated);
 }

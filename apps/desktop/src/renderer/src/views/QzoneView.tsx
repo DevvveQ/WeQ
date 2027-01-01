@@ -1,5 +1,7 @@
 /** Qzone's known web capabilities, rendered in the local WeQ UI. */
 import { AnimatedDetails } from '../components/AnimatedDetails';
+import { InlineAlert } from '../components/InlineAlert';
+import { userErrorMessage } from '../lib/formatUserError';
 import { ToolbarLabel } from '../components/CompactToolbar';
 import { observeCompactToolbar } from '../components/CompactToolbar.shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -1636,17 +1638,12 @@ function LinkedPost({
           onSpace={onSpace}
         />
       ) : error ? (
-        <p role="alert">
-          {error instanceof Error ? error.message : '读取说说失败。'}
-          <button
-            type="button"
-            onClick={() => void (configId ? query.refetch() : config.refetch())}
-            className="weq-retry-button"
-          >
-            <RefreshCw size={14} aria-hidden />
-            重试
-          </button>
-        </p>
+        <InlineAlert
+          error={error}
+          fallback="读取说说失败。"
+          compact
+          onRetry={() => void (configId ? query.refetch() : config.refetch())}
+        />
       ) : (
         <p role="status">正在读取说说…</p>
       )}
@@ -4797,7 +4794,7 @@ function Composer({
         </footer>
         {error ? (
           <p role="alert" className="weq-qzn-status">
-            {error}
+            {userErrorMessage(error)}
           </p>
         ) : null}
       </section>

@@ -1,6 +1,8 @@
 import { Check, Plus, Trash2, Type } from 'lucide-react';
 import { useId, useRef, useState, type RefObject } from 'react';
 import { EmptyState } from '../../components/EmptyState';
+import { InlineAlert } from '../../components/InlineAlert';
+import { userErrorMessage } from '../../lib/formatUserError';
 import { EditorDialog } from '../../components/EditorDialog';
 import { ConversationActionsMenu } from '../../components/ConversationActionsMenu';
 import { DressSearchForm } from '../../components/DressSearchForm';
@@ -189,7 +191,7 @@ export function ComposerFontPanel({
       ) : null}
       {remove.error || save.error ? (
         <div className="composer-font-error" role="alert">
-          {(remove.error ?? save.error)?.message}
+          {userErrorMessage(remove.error ?? save.error)}
         </div>
       ) : null}
       {adding ? (
@@ -238,7 +240,7 @@ function ComposerFontCatalog({
         onChange={setDraft}
         onSearch={setKeyword}
       />
-      {install.error ? <div role="alert">{install.error.message}</div> : null}
+      {install.error ? <InlineAlert error={install.error} compact /> : null}
       {catalog.isFetching && !items.length ? (
         <div className="emoji-state" role="status">
           加载中…

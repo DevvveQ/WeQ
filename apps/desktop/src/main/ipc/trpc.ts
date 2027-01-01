@@ -14,12 +14,19 @@ import { networkScope } from '@weq/service/network-scope';
 import { transferRestricted } from '@weq/service/transfer-policy';
 import {
   CollectionCloudError,
+  OperationError,
   stopOptionalOnlineRead,
   withHost,
   logRequest,
   type CollectionCloudErrorCode,
   type HostBridge,
 } from '@weq/service';
+import {
+  formatZodIssuesForUser,
+  isZodErrorLike,
+  sanitizeRawErrorMessage,
+  type UserErrorTechnicalDetails,
+} from '../../shared/user_error';
 import { maintenanceProcedures, runtimeMaintenance } from '../runtime_maintenance';
 import { pickedBrowserFiles } from '../browser_files';
 import { type AccountRuntime, currentAccountRuntime } from '../context/account_runtime';
@@ -54,10 +61,47 @@ const t = initTRPC.context<RpcContext>().create({
   transformer: superjson,
   errorFormatter({ shape, error, type }) {
     const cloudCause = error.cause instanceof CollectionCloudError ? error.cause : null;
+    const operationCause = error.cause instanceof OperationError ? error.cause : null;
+    let formattedMessage = shape.message;
+    let technicalDetails: UserErrorTechnicalDetails | undefined;
+
+    if (isZodErrorLike(error.cause)) {
+      const formatted = formatZodIssuesForUser(error.cause.issues, {
+        path: shape.data.path ?? undefined,
+      });
+      formattedMessage = formatted.message;
+      technicalDetails = formatted.technicalDetails;
+    } else if (!operationCause) {
+      const cause = error.cause;
+      const causeObj =
+        cause && typeof cause === 'object' ? (cause as unknown as Record<string, unknown>) : null;
+      const causeName = typeof causeObj?.name === 'string' ? causeObj.name : '';
+      const causeCode = typeof causeObj?.code === 'string' ? causeObj.code : '';
+      const isNativeEngineCause =
+        /^(TypeError|ReferenceError|RangeError|SyntaxError)$/.test(causeName) ||
+        /^SQLITE_[A-Z_]+$/.test(causeCode);
+      const diagnosticSource = isNativeEngineCause
+        ? typeof causeObj?.stack === 'string' && causeObj.stack.trim()
+          ? causeObj.stack
+          : `${causeCode || causeName}: ${typeof causeObj?.message === 'string' ? causeObj.message : shape.message}`
+        : shape.message;
+      const sanitized = sanitizeRawErrorMessage(diagnosticSource);
+      if (sanitized.technicalDetails) {
+        formattedMessage = sanitized.message;
+        technicalDetails = {
+          ...sanitized.technicalDetails,
+          code: sanitized.technicalDetails.code ?? (causeCode || error.code),
+          ...(shape.data.path ? { path: shape.data.path } : {}),
+        };
+      }
+    }
+
     return {
       ...shape,
+      message: formattedMessage,
       data: {
         ...shape.data,
+        ...(technicalDetails ? { technicalDetails } : {}),
         ...(type === 'query' && stopOptionalOnlineRead(error.cause) ? { skipAutoRetry: true } : {}),
         ...(cloudCause
           ? {

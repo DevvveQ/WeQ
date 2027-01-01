@@ -7,6 +7,7 @@ import { useQQWriteSession } from '../hooks/useQQWriteSession';
 import { Modal } from './Dialog';
 import { useDialog } from './Dialog.shared';
 import { QQWriteResult, QQWriteTextRow } from './QQWriteControls';
+import { InlineAlert } from './InlineAlert';
 import { withQQAccountScope } from './qq-actions/shared.shared';
 import { syncRemarkQueryCaches } from '../lib/qqPeerUpdates';
 import '../styles/qq-remark.css';
@@ -74,9 +75,9 @@ function QQRemarkDialogBody({ target, onClose }: { target: RoamingTarget; onClos
         </button>
       </header>
       <div className="weq-set weq-qq-remark-body">
-        {state.error && <p role="alert">{state.error.message}</p>}
+        {state.error && <InlineAlert error={state.error} compact />}
         {target.kind === 'c2c' && friendState.error && (
-          <p role="alert">{friendState.error.message}</p>
+          <InlineAlert error={friendState.error} compact />
         )}
         {!session.available && <p role="status">QQ 在线能力未就绪</p>}
         {session.binding && state.isLoading && <p role="status">正在读取备注…</p>}

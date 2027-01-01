@@ -15,6 +15,7 @@ import { trpc } from '../../trpc/client';
 import { useTabActive } from '../RetainedTabs.shared';
 import { useDialog } from '../Dialog.shared';
 import { Modal } from '../Dialog';
+import { InlineAlert } from '../InlineAlert';
 import { Card, Row, SectionHeader, Toggle } from './controls';
 import { SaveStatusSlotContext } from './controls.shared';
 import { REVEAL_SETTING_EVENT } from './searchTarget';
@@ -107,7 +108,7 @@ export function HomeSettingsSection() {
   return (
     <div className="weq-set">
       <SectionHeader title="主页" page="home" />
-      {settings.isError && <p role="alert">{settings.error.message}</p>}
+      {settings.isError && <InlineAlert error={settings.error} compact />}
       <Card
         title="主页显示"
         icon={<House size={16} strokeWidth={1.8} />}

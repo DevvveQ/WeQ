@@ -1,4 +1,5 @@
 import { NumericText } from '../NumericText';
+import { userErrorMessage } from '../../lib/formatUserError';
 import { EmptyState } from '../EmptyState';
 import { useEffect, useState } from 'react';
 import {
@@ -252,12 +253,12 @@ function GroupTodosBody({
       )}
       {todos.error && (
         <p className="weq-content-error" role="alert">
-          {todos.error.message}
+          {userErrorMessage(todos.error)}
         </p>
       )}
       {localTodos.error && (
         <p className="weq-content-error" role="alert">
-          本地待办读取失败：{localTodos.error.message}
+          本地待办读取失败：{userErrorMessage(localTodos.error)}
         </p>
       )}
       {isEmpty && <EmptyState compact icon={<ListTodo />} title="暂无群待办" />}
@@ -321,7 +322,7 @@ function GroupTodosBody({
       <ActionFeedback action={a} />
       {historyError && (
         <p className="weq-content-error" role="alert">
-          {historyError}
+          {userErrorMessage(historyError)}
         </p>
       )}
       {menu && permissions.data?.canManage && (

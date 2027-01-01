@@ -6,6 +6,7 @@ import { trpc } from '../trpc/client';
 import { QQ_DEBUG_COPY_SWITCH_GUIDE } from './RestrictedQqAction.shared';
 import { useTabActive } from './RetainedTabs.shared';
 import { SettingsNavigateContext } from './settings/controls.shared';
+import { InlineAlert } from './InlineAlert';
 import '../styles/restricted-mode.css';
 
 export function QqProxySettingsLink({
@@ -155,7 +156,7 @@ export function QqProxyRecovery({
       {canRestart && qqProcess.data?.switchingToDebugCopy && (
         <p className="weq-set-note">{QQ_DEBUG_COPY_SWITCH_GUIDE}</p>
       )}
-      {failure && <p role="alert">{failure.message}</p>}
+      {failure && <InlineAlert error={failure} compact />}
       <div className="weq-restricted-actions">
         {recheckButton}
         {canRestart && !needsCurrentLogin ? (

@@ -5,6 +5,7 @@ import { QzonePaginationSettings } from './QzonePaginationSettings';
 import { QzonePublicRefreshSettings } from './QzonePublicRefreshSettings';
 import { QzoneFriendPermissions } from '../qq-actions/QzoneFriendPermissions';
 import { SegmentedControl } from '../SegmentedControl';
+import { InlineAlert } from '../InlineAlert';
 
 export function QzoneSettingsSection() {
   const settings = trpc.bootstrap.getSettings.useQuery();
@@ -42,11 +43,7 @@ export function QzoneSettingsSection() {
             />
           }
         />
-        {saveNamePriority.error ? (
-          <p className="weq-qzn-error" role="alert">
-            {saveNamePriority.error.message}
-          </p>
-        ) : null}
+        {saveNamePriority.error ? <InlineAlert error={saveNamePriority.error} compact /> : null}
         <Row
           settingId="qzone-person-click"
           control={
@@ -64,9 +61,7 @@ export function QzoneSettingsSection() {
             />
           }
         />
-        {savePersonAction.error ? (
-          <p className="weq-qzn-error">{savePersonAction.error.message}</p>
-        ) : null}
+        {savePersonAction.error ? <InlineAlert error={savePersonAction.error} compact /> : null}
       </Card>
       <Card title="转发" icon={<Repeat2 size={15} strokeWidth={1.8} />} settingId="qzone-forward">
         <Row
@@ -80,7 +75,7 @@ export function QzoneSettingsSection() {
             />
           }
         />
-        {save.error ? <p className="weq-qzn-error">{save.error.message}</p> : null}
+        {save.error ? <InlineAlert error={save.error} compact /> : null}
       </Card>
       <QzoneFriendPermissions />
     </div>

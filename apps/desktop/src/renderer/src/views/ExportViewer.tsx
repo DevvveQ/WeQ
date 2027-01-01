@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import type { ExportViewerMessage, ExportViewerPart } from '@weq/service';
 import { client, trpc } from '../trpc/client';
+import { userErrorMessage } from '../lib/formatUserError';
 import { useTabActive } from '../components/RetainedTabs.shared';
 import { openMediaPreview } from '../components/mediaPreviewStore.shared';
 import { mediaUrl } from '../lib/resourceUrl';
@@ -479,7 +480,7 @@ export function ExportViewer({
       </div>
       {error || page.error ? (
         <p className="weq-ev-notice" role="alert">
-          {error || page.error?.message}
+          {userErrorMessage(error || page.error)}
         </p>
       ) : null}
       {notice ? <p className="weq-ev-notice">{notice}</p> : null}

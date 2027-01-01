@@ -4,6 +4,7 @@ import type { QzoneProfile } from '@weqbot/protocol/web';
 import { Pencil, RefreshCw, Save, UserRound } from 'lucide-react';
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { EditorDialog } from '../components/EditorDialog';
+import { InlineAlert } from '../components/InlineAlert';
 import { NumericText } from '../components/NumericText';
 import { QzoneInlineText } from '../components/QzoneEmoji';
 import { ActionFeedback } from '../components/qq-actions/shared';
@@ -275,7 +276,7 @@ function EditSpaceProfile({
   return (
     <EditorDialog title="空间资料" onClose={onClose} draft={draft} busy={action.pending}>
       {query.isFetching && !query.data ? <LoadingStatus /> : null}
-      {query.error ? <p role="alert">{query.error.message}</p> : null}
+      {query.error ? <InlineAlert error={query.error} compact /> : null}
       {profile ? (
         <form
           className="weq-qzn-space-profile-form"

@@ -5,6 +5,7 @@ import { useDialog } from './Dialog.shared';
 import { NumericText } from './NumericText';
 import { useTabActive } from './RetainedTabs.shared';
 import { QqDebugCopyPermissions } from './QqDebugCopyPermissions';
+import { InlineAlert } from './InlineAlert';
 import type { QqDebugCopyAction, QqDebugCopyPhase } from '../../../shared/qq_debug_copy';
 import '../styles/qq-debug-copy.css';
 
@@ -166,7 +167,7 @@ export function QqDebugCopy({
         </p>
       )}
       {notice && <p role="status">{notice}</p>}
-      {(error || status.error) && <p role="alert">{error || status.error?.message}</p>}
+      {(error || status.error) && <InlineAlert error={error || status.error} compact />}
       <div className="weq-qq-debug-actions">
         <button
           type="button"

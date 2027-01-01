@@ -183,10 +183,6 @@
   justify-content: flex-end;
   flex-wrap: wrap;
 }
-.weq-settings-reset-modal [role='alert'] {
-  color: var(--destructive);
-  overflow-wrap: anywhere;
-}
 
 /* 失败提示：给用户一句能行动的话，原始异常折叠进「技术详情」。 */
 .weq-settings-reset-error > p {

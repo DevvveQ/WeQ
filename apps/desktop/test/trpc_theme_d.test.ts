@@ -55,6 +55,50 @@ describe('tRPC 基础设施与协议契约（Theme D）', () => {
     });
   });
 
+  it('errorFormatter 把 ZodError 转为可读中文摘要并把技术详情放入 data.technicalDetails', () => {
+    const { z } = require('zod/v3') as typeof import('zod/v3');
+    const schema = z.union([
+      z.object({ taskId: z.string().uuid() }),
+      z.object({ targets: z.array(z.object({ avatar: z.string().max(8).nullable() })) }),
+    ]);
+    const parsed = schema.safeParse({
+      targets: [{ avatar: 'data:image/svg+xml,too-long-avatar' }],
+    });
+    expect(parsed.success).toBe(false);
+    if (parsed.success) return;
+
+    const shape = router({}).getErrorShape({
+      error: new TRPCError({ code: 'BAD_REQUEST', cause: parsed.error }),
+      type: 'mutation',
+      path: 'account.calendarOverview.start',
+      input: undefined,
+      ctx: undefined,
+    });
+
+    expect(shape.message).toContain('请求参数校验未通过');
+    expect(shape.message).not.toContain('invalid_union');
+    expect(shape.data.technicalDetails).toMatchObject({
+      kind: 'validation',
+      code: 'BAD_REQUEST',
+      path: 'account.calendarOverview.start',
+    });
+    expect(shape.data.technicalDetails?.summary).toContain('targets.0.avatar');
+  });
+
+  it('errorFormatter 拦截未包装的原生 JS 引擎异常并收口为系统错误', () => {
+    const cause = new TypeError("Cannot read properties of undefined (reading 'foo')");
+    const shape = router({}).getErrorShape({
+      error: new TRPCError({ code: 'INTERNAL_SERVER_ERROR', cause }),
+      type: 'query',
+      path: 'account.demo',
+      input: undefined,
+      ctx: undefined,
+    });
+    expect(shape.message).toBe('操作执行失败，请稍后重试。');
+    expect(shape.data.technicalDetails?.kind).toBe('system');
+    expect(shape.data.technicalDetails?.raw).toContain('TypeError');
+  });
+
   it('在线查询被拒绝后告知界面停重试，不暴露原始错误', () => {
     const cause = optionalReadFailure('资料', { status: 429, message: 'raw-upstream' });
     const shape = router({}).getErrorShape({

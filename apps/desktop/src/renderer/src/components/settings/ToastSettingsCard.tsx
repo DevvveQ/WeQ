@@ -19,6 +19,7 @@ import {
 } from '../../lib/clientPreferences';
 import { useToast } from '../Toast.shared';
 import { SegmentedControl } from '../SegmentedControl';
+import { InlineAlert } from '../InlineAlert';
 import { Card, Row } from './controls';
 import { DurationInput } from '../DurationInput';
 import { useTabActive } from '../RetainedTabs.shared';
@@ -48,7 +49,7 @@ export function ToastSettingsCard() {
     normalizeToastDirection(preferenceValue('toastDirection')),
   );
   const [savingDirection, setSavingDirection] = useState(false);
-  const [directionError, setDirectionError] = useState('');
+  const [directionError, setDirectionError] = useState<unknown>(null);
   const saved = settings.data?.toastDurations ?? DEFAULT_TOAST_DURATIONS;
   useEffect(() => {
     if (settings.data?.toastDurations) useToast.getState().setDurations(saved);
@@ -68,17 +69,15 @@ export function ToastSettingsCard() {
             onChange={(next) => {
               if (next === direction) return;
               setSavingDirection(true);
-              setDirectionError('');
+              setDirectionError(null);
               void changePreference('toastDirection', next)
-                .catch((reason: unknown) =>
-                  setDirectionError(reason instanceof Error ? reason.message : String(reason)),
-                )
+                .catch((reason: unknown) => setDirectionError(reason))
                 .finally(() => setSavingDirection(false));
             }}
           />
         }
       />
-      {directionError && <p role="alert">{directionError}</p>}
+      {directionError ? <InlineAlert error={directionError} compact /> : null}
       {TOAST_TIMED_KINDS.map((kind) => (
         <DurationRow
           key={kind}
@@ -92,7 +91,7 @@ export function ToastSettingsCard() {
           }}
         />
       ))}
-      {settings.error && <p role="alert">{settings.error.message}</p>}
+      {settings.error ? <InlineAlert error={settings.error} compact /> : null}
     </Card>
   );
 }

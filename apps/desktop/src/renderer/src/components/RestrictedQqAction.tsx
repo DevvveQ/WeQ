@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { KeyRound, LoaderCircle, Play, RefreshCw, Settings } from 'lucide-react';
 import { client, trpc } from '../trpc/client';
 import { QqDebugCopyDialog } from './QqDebugCopyDialog';
+import { InlineAlert } from './InlineAlert';
 import { QQ_DEBUG_COPY_SWITCH_GUIDE } from './RestrictedQqAction.shared';
 import type { QqDebugCopyPhase } from '../../../shared/qq_debug_copy';
 import '../styles/qq-debug-copy.css';
@@ -186,7 +187,7 @@ export function RestrictedQqAction({
         <p role="alert">尚未检测到 QQ 安装。安装后此处会自动更新。</p>
       )}
       {missingReader && <p role="alert">当前 WeQ 构建缺少调试权限，请使用带调试权限的桌面构建。</p>}
-      {(error || status.error) && <p role="alert">{error || status.error?.message}</p>}
+      {(error || status.error) && <InlineAlert error={error || status.error} compact />}
       <div className="weq-restricted-actions">
         <button
           type="button"

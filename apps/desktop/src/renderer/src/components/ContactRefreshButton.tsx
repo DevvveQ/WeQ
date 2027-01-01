@@ -10,6 +10,8 @@ import { useContactRefreshTask } from '../hooks/useContactRefreshTask';
 import '../styles/contact-directory-order.css';
 import type { ContactMetric } from '@weq/service';
 import { PREFERENCES_CHANGED, changePreference, preferenceValue } from '../lib/clientPreferences';
+import { userErrorMessage } from '../lib/formatUserError';
+import { InlineAlert } from './InlineAlert';
 
 export interface ContactRefreshMenuAction {
   label: string;
@@ -168,7 +170,13 @@ export function ContactCacheRefreshDialog({
               void changePreference('contactOrder', { refreshRange: value });
             }}
           />
-          {config.error && <p role="alert">账号信息读取失败：{config.error.message}</p>}
+          {config.error && (
+            <InlineAlert
+              error={config.error}
+              message={<>账号信息读取失败：{userErrorMessage(config.error)}</>}
+              compact
+            />
+          )}
         </div>
         <div className="weq-dialog-foot weq-contact-refresh-actions">
           <button type="button" className="weq-action-soft" onClick={onClose}>

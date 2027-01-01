@@ -13,6 +13,7 @@ import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import type { IntentProfileProgress, IntentProfileStage } from '@weq/service';
 import { client, trpc } from '../../trpc/client';
 import { useAutomaticAiRestricted } from '../../lib/dataSaver';
+import { userErrorMessage } from '../../lib/formatUserError';
 import { OverlayLayer } from '../OverlayLayer';
 import { useIntentSenseStatus } from './context.shared';
 import { useTabActive } from '../RetainedTabs.shared';
@@ -153,7 +154,7 @@ function ProfileProgress({
       {progress?.note ? <p className="weq-int-profile-progress-note">{progress.note}</p> : null}
       {cancelError ? (
         <p className="weq-int-profile-progress-note is-error" role="alert">
-          取消失败：{cancelError}
+          取消失败：{userErrorMessage(cancelError)}
         </p>
       ) : null}
     </div>
@@ -514,7 +515,7 @@ export function IntentProfileDialog({
         {!cancelledHere && (profile.error || refreshError) ? (
           <p className="weq-int-note" role="alert">
             {data ? '画像更新失败，保留上次结果' : '画像读取失败'}：
-            {refreshError || profile.error?.message}
+            {userErrorMessage(refreshError || profile.error)}
             。可重新计算。
           </p>
         ) : null}

@@ -7,6 +7,7 @@ import { Card, Row, SectionHeader } from './controls';
 import { SETTINGS_PAGE_BADGES } from './pageHeader';
 import { DurationInput } from '../DurationInput';
 import { SegmentedControl } from '../SegmentedControl';
+import { InlineAlert } from '../InlineAlert';
 import { MailNotificationSettings } from './MailNotificationSettings';
 import { NotificationMethodSelect } from './NotificationMethodSelect';
 import { useTabActive } from '../RetainedTabs.shared';
@@ -40,7 +41,7 @@ export function MailSettingsSection() {
     refetchOnMount: 'always',
   });
   const pollInterval = trpc.settings.mail.patch.useMutation();
-  const [imageError, setImageError] = useState('');
+  const [imageError, setImageError] = useState<unknown>(null);
   const savedInterval = preferences.data?.pollIntervalMinutes;
   const savedImageMode = preferences.data?.imageDisplayMode ?? DEFAULT_MAIL_IMAGE_DISPLAY_MODE;
   const [minutes, setMinutes] = useNumericSettingDraft(
@@ -57,12 +58,12 @@ export function MailSettingsSection() {
   const lastSync = lastSyncText(preferences.data?.lastSync);
 
   async function saveImageDisplayMode(mode: MailImageDisplayMode) {
-    setImageError('');
+    setImageError(null);
     try {
       await pollInterval.mutateAsync({ imageDisplayMode: mode });
       await utils.settings.mail.get.invalidate();
     } catch (error) {
-      setImageError(error instanceof Error ? error.message : String(error));
+      setImageError(error);
     }
   }
 
@@ -142,9 +143,7 @@ export function MailSettingsSection() {
         />
       </Card>
       {imageError || preferences.error ? (
-        <p className="weq-set-note" role="alert">
-          {imageError || preferences.error?.message}
-        </p>
+        <InlineAlert error={imageError || preferences.error} compact />
       ) : null}
     </div>
   );

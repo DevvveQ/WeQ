@@ -1,0 +1,262 @@
+/*
+ * 全站错误提示与内联告警基础样式。
+ *
+ * 1. `:where([role='alert'])` 零权重托底：避免任何漏写样式的错误文本退化成普通灰字，
+ *    同时不覆盖页面已显式指定的告警/警告配色。
+ * 2. `.weq-inline-alert` / `.weq-error-state`：共用反馈原语，支持重试按钮与面向校验/系统
+ *    异常的折叠技术详情。
+ */
+
+:where([role='alert']) {
+  color: var(--weq-danger-ink, var(--destructive));
+  overflow-wrap: anywhere;
+}
+
+.weq-inline-alert {
+  --weq-alert-accent: var(--weq-danger-ink, var(--destructive));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--weq-alert-accent) 28%, var(--weq-border-subtle));
+  border-radius: var(--weq-radius-control, 8px);
+  background: color-mix(in srgb, var(--weq-alert-accent) 8%, var(--weq-bg-surface));
+  color: var(--weq-fg-primary);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.weq-inline-alert.is-warning {
+  --weq-alert-accent: var(--weq-warn-fg, #b7791f);
+}
+
+.weq-inline-alert.is-info {
+  --weq-alert-accent: var(--weq-accent-effective);
+}
+
+.weq-inline-alert.is-compact {
+  padding: 7px 10px;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.weq-inline-alert-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.weq-inline-alert-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--weq-alert-accent);
+}
+
+.weq-inline-alert-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.weq-inline-alert-title {
+  font-weight: 600;
+  color: var(--weq-fg-primary);
+}
+
+.weq-inline-alert-message {
+  color: var(--weq-alert-accent);
+  overflow-wrap: anywhere;
+}
+
+.weq-inline-alert-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.weq-inline-alert-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--weq-border-strong, var(--weq-border-subtle));
+  border-radius: 6px;
+  background: var(--weq-bg-surface);
+  color: var(--weq-fg-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.weq-inline-alert-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 55%, var(--weq-border-subtle));
+  background: color-mix(in srgb, var(--weq-accent-effective) 10%, var(--weq-bg-surface));
+}
+
+.weq-inline-alert-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.weq-inline-alert-btn:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
+}
+
+.weq-inline-alert-tech {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.weq-inline-alert-tech-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.weq-inline-alert-tech-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.weq-inline-alert-tech-toggle:hover {
+  color: var(--weq-fg-primary);
+}
+
+.weq-inline-alert-tech-toggle svg {
+  transition: transform 0.16s ease;
+}
+
+.weq-inline-alert-tech-toggle svg.is-open {
+  transform: rotate(180deg);
+}
+
+.weq-inline-alert-tech-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.weq-inline-alert-tech-copy:hover {
+  color: var(--weq-fg-primary);
+  border-color: var(--weq-border-strong, var(--weq-border-subtle));
+}
+
+.weq-inline-alert-tech-pre {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 160px;
+  overflow: auto;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 6px;
+  background: color-mix(
+    in srgb,
+    var(--weq-bg-canvas, var(--weq-bg-surface)) 72%,
+    var(--weq-fg-primary) 5%
+  );
+  color: var(--weq-fg-secondary);
+  font:
+    11px / 1.55 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.weq-error-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 28px 20px;
+  text-align: center;
+  color: var(--weq-fg-primary);
+}
+
+.weq-error-state.is-compact {
+  padding: 18px 14px;
+  gap: 8px;
+}
+
+.weq-error-state-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-danger-ink, var(--destructive)) 12%, transparent);
+  color: var(--weq-danger-ink, var(--destructive));
+}
+
+.weq-error-state-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--weq-fg-primary);
+}
+
+.weq-error-state-message {
+  margin: 0;
+  max-width: 440px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--weq-fg-secondary);
+  overflow-wrap: anywhere;
+}
+
+.weq-error-state-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.weq-error-state-tech {
+  width: min(540px, 100%);
+  text-align: left;
+}
+
+html[data-theme='dark'] .weq-inline-alert {
+  background: color-mix(in srgb, var(--weq-alert-accent) 12%, var(--weq-bg-surface));
+  border-color: color-mix(in srgb, var(--weq-alert-accent) 34%, var(--weq-border-strong));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-inline-alert-tech-toggle svg {
+    transition: none;
+  }
+}

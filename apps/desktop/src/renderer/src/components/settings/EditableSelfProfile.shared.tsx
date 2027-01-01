@@ -6,6 +6,7 @@ import { useQQWriteSession } from '../../hooks/useQQWriteSession';
 import { QQWriteTextRow, QQWriteSelectRow } from '../QQWriteControls';
 import { DisplaySelfProfileField as SelfProfileField } from '../ProfileDisplaySettings';
 import { NumericText } from '../NumericText';
+import { InlineAlert } from '../InlineAlert';
 import type { SelfProfileFields } from '../SelfProfileFields';
 import { BirthdayEditor, RegionEditor } from './EditableSelfProfileEditors';
 
@@ -66,34 +67,43 @@ export function useEditableSelfProfileFields() {
     formatQqRegion(path, directory.data?.regions);
   const feedback = (
     <>
-      {Object.entries(errors).map(([field, message]) => (
-        <p role="alert" key={field}>
-          {message}
-          <button
-            type="button"
-            className="weq-set-iconbtn"
-            aria-label="重新读取资料"
-            title="重新读取资料"
-            disabled={profile.isFetching || a.busy}
-            onClick={() => void profile.refetch()}
-          >
-            <RefreshCw size={16} />
-          </button>
-        </p>
-      ))}
+      {Object.entries(errors).map(([field, message]) =>
+        message ? (
+          <InlineAlert
+            key={field}
+            error={message}
+            compact
+            action={
+              <button
+                type="button"
+                className="weq-set-iconbtn"
+                aria-label="重新读取资料"
+                title="重新读取资料"
+                disabled={profile.isFetching || a.busy}
+                onClick={() => void profile.refetch()}
+              >
+                <RefreshCw size={16} />
+              </button>
+            }
+          />
+        ) : null,
+      )}
       {profile.error && (
-        <p role="alert">
-          {profile.error.message}
-          <button
-            type="button"
-            className="weq-set-iconbtn"
-            aria-label="重新读取资料"
-            title="重新读取资料"
-            onClick={() => void profile.refetch()}
-          >
-            <RefreshCw size={16} />
-          </button>
-        </p>
+        <InlineAlert
+          error={profile.error}
+          compact
+          action={
+            <button
+              type="button"
+              className="weq-set-iconbtn"
+              aria-label="重新读取资料"
+              title="重新读取资料"
+              onClick={() => void profile.refetch()}
+            >
+              <RefreshCw size={16} />
+            </button>
+          }
+        />
       )}
     </>
   );

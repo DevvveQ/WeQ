@@ -12,6 +12,7 @@
 import type { ReactNode } from 'react';
 import { create } from 'zustand';
 import { captureOverlayScopeChain } from '../lib/overlayStack';
+import { userErrorMessage } from '../lib/formatUserError';
 import '../styles/dialog-layout.css';
 
 export type DialogTone = 'error' | 'warning' | 'info';
@@ -83,13 +84,15 @@ export const useDialog = create<DialogStore>((set, get) => ({
   showError(title, message, opts) {
     get().close();
     const id = get().seq + 1;
+    const normalizedMessage =
+      typeof message === 'string' ? userErrorMessage(message, title) : message;
     set({
       seq: id,
       current: {
         id,
         tone: 'error',
         title,
-        message,
+        message: normalizedMessage,
         dismissible: opts?.dismissible ?? true,
         ownerDocument: opts?.ownerDocument,
         parentScopeChain: captureDialogParent(opts?.ownerDocument),

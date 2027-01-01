@@ -182,10 +182,6 @@ html[data-theme='dark'] .weq-qq-action-bar .weq-qq-like-toggle[aria-pressed='tru
     animation: none;
   }
 }
-.weq-qq-actions p[role='alert'] {
-  color: var(--destructive);
-  overflow-wrap: anywhere;
-}
 html[data-theme='dark'] .weq-qq-actions {
   border-color: var(--weq-border-strong);
 }

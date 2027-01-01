@@ -39,7 +39,7 @@ it('公共日志栏在任务内部展开并显示错误，收起后不显示日�
   try {
     act(() => root.render(createElement(Fixture)));
     const button = host.querySelector('button')!;
-    expect(button.className).toBe('weq-exp-detail-tasklog-head');
+    expect(button.className).toBe('weq-task-log-disclosure-head');
     expect(button.getAttribute('aria-expanded')).toBe('false');
     expect(host.querySelector('.weq-exp-log')).toBeNull();
     act(() => button.click());

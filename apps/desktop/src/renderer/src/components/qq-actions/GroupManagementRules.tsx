@@ -1,5 +1,6 @@
 import { Bot, ShieldCheck, UsersRound } from 'lucide-react';
 import { useQQAutoRefresh } from '../../hooks/useQQAutoRefresh';
+import { userErrorMessage } from '../../lib/formatUserError';
 import { client, trpc } from '../../trpc/client';
 import { FormSelect } from '../FormSelect';
 import { Card, Row, Toggle } from '../settings/controls';
@@ -167,7 +168,7 @@ export function GroupManagementRules({
             />
             {query.error ? (
               <p className="weq-qq-write-result" role="alert">
-                群管理设置读取失败：{query.error.message}
+                群管理设置读取失败：{userErrorMessage(query.error)}
               </p>
             ) : null}
           </>

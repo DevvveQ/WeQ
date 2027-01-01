@@ -1,6 +1,7 @@
 import { ChevronDown } from 'lucide-react';
 import { TaskLogConsole, type TaskLogLine } from './TaskLogConsole';
-import '../styles/export.css';
+import { InlineAlert } from './InlineAlert';
+import '../styles/task-log-disclosure.css';
 
 export function TaskLogDisclosure({
   open,
@@ -12,24 +13,24 @@ export function TaskLogDisclosure({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   lines: readonly TaskLogLine[];
-  error?: string;
+  error?: unknown;
   scrollable?: boolean;
 }) {
   return (
-    <div className="weq-exp-detail-tasklog">
+    <div className="weq-task-log-disclosure">
       <button
         type="button"
-        className="weq-exp-detail-tasklog-head"
+        className="weq-task-log-disclosure-head"
         aria-expanded={open}
         onClick={() => onOpenChange(!open)}
       >
-        <span className="weq-exp-detail-tasklog-title">任务日志</span>
+        <span className="weq-task-log-disclosure-title">任务日志</span>
         <ChevronDown size={12} className={open ? 'is-open' : ''} />
       </button>
       {open ? (
         <>
           <TaskLogConsole lines={lines} collapsed={false} history scrollable={scrollable} />
-          {error ? <p role="alert">日志读取失败：{error}</p> : null}
+          {error ? <InlineAlert error={error} compact /> : null}
         </>
       ) : null}
     </div>

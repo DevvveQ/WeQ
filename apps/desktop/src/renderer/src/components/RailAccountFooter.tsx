@@ -16,6 +16,7 @@
 import { useCallback, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { OverlayLayer } from './OverlayLayer';
 import { useQuery } from '@tanstack/react-query';
+import { userErrorMessage } from '../lib/formatUserError';
 import {
   LockKeyhole,
   LockKeyholeOpen,
@@ -335,7 +336,7 @@ export function RailAccountFooter({
             </div>
             {!isAccountGateway && configs.error ? (
               <div className="weq-rail-account-error" role="alert">
-                <span>账号列表读取失败：{configs.error.message}</span>
+                <span>账号列表读取失败：{userErrorMessage(configs.error)}</span>
                 <button
                   type="button"
                   title="重新读取账号列表"

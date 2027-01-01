@@ -14,6 +14,7 @@ import {
 import { client, trpc } from '../../trpc/client';
 import { useQQAutoRefresh } from '../../hooks/useQQAutoRefresh';
 import { mediaUrl } from '../../lib/resourceUrl';
+import { userErrorMessage } from '../../lib/formatUserError';
 import { ConversationActionsMenu } from '../ConversationActionsMenu';
 import { useDialog } from '../Dialog.shared';
 import { useTabActive } from '../RetainedTabs.shared';
@@ -137,7 +138,7 @@ function FavoriteActionsBody() {
         {list.isLoading && <p role="status">读取收藏表情中…</p>}
         {list.error && (
           <div className="weq-qq-action-bar">
-            <p role="alert">{list.error.message}</p>
+            <p role="alert">{userErrorMessage(list.error)}</p>
             <ActionIcon
               label="重试读取收藏表情"
               disabled={list.isFetching || !a.available}

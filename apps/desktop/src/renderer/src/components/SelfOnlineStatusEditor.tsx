@@ -1,5 +1,7 @@
 import { Modal } from './Dialog';
 import { FormSelect } from './FormSelect';
+import { InlineAlert } from './InlineAlert';
+import { userErrorMessage } from '../lib/formatUserError';
 import { useEffect, useId, useRef, useState } from 'react';
 import {
   Activity,
@@ -86,7 +88,7 @@ export default function SelfOnlineStatusEditor({
     <>
       {query.error || query.data?.statusError ? (
         <div className="weq-self-status-error" role="alert">
-          <span>状态读取失败：{query.error?.message || query.data?.statusError}</span>
+          <span>状态读取失败：{userErrorMessage(query.error || query.data?.statusError)}</span>
           <button
             type="button"
             className="weq-set-iconbtn"
@@ -379,7 +381,7 @@ function StatusForm({
             </label>
             <small>保留 Android 可隐藏具体机型。</small>
           </fieldset>
-          {deviceError && <p role="alert">{deviceError}</p>}
+          {deviceError && <InlineAlert error={deviceError} compact />}
           {submitted && <p role="status">设备设置已提交，请在 QQ 中查看。</p>}
           <footer>
             <button
@@ -504,7 +506,13 @@ function StatusForm({
                     />
                   </div>
                 ) : null}
-                {faces.error ? <p role="alert">表情读取失败：{faces.error.message}</p> : null}
+                {faces.error ? (
+                  <InlineAlert
+                    error={faces.error}
+                    message={<>表情读取失败：{userErrorMessage(faces.error)}</>}
+                    compact
+                  />
+                ) : null}
               </div>
             ) : null}
             {base === 10 ? (
@@ -570,8 +578,14 @@ function StatusForm({
               </>
             ) : null}
           </fieldset>
-          {presets.error ? <p role="alert">扩展状态读取失败：{presets.error.message}</p> : null}
-          {error && !detailsOpen ? <p role="alert">{error}</p> : null}
+          {presets.error ? (
+            <InlineAlert
+              error={presets.error}
+              message={<>扩展状态读取失败：{userErrorMessage(presets.error)}</>}
+              compact
+            />
+          ) : null}
+          {error && !detailsOpen ? <InlineAlert error={error} compact /> : null}
           <footer>
             {hasDetails ? (
               <button
@@ -662,7 +676,7 @@ function StatusForm({
                 />
               ) : null}
             </fieldset>
-            {error && <p role="alert">{error}</p>}
+            {error && <InlineAlert error={error} compact />}
             <footer>
               <button
                 type="button"

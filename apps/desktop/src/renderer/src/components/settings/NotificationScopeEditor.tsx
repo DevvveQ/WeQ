@@ -25,6 +25,7 @@ import { convAvatarUrl } from '../../views/export/types';
 import { ToolSurface } from '../ToolSurface';
 import { PageShell } from '../PageShell';
 import { SegmentedControl } from '../SegmentedControl';
+import { InlineAlert } from '../InlineAlert';
 import { useViewState } from '../../state/view';
 import { useAppLock } from '../../state/lock';
 import { useTabActive } from '../RetainedTabs.shared';
@@ -47,7 +48,7 @@ export function NotificationScopeEditor({
   const [mode, setMode] = useState<NotificationScopeMode>('all');
   const [selected, setSelected] = useState(new Set<string>());
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<unknown>(null);
   const [edited, setEdited] = useState(false);
   const source = useRef(accountBinding());
   const active = useTabActive();
@@ -143,7 +144,7 @@ export function NotificationScopeEditor({
     setMode(savedMode);
     setSelected(new Set(savedTargets));
     setEdited(false);
-    setError('');
+    setError(null);
     setOpen(true);
   };
   const scopeSummary = !hasAccount
@@ -213,14 +214,12 @@ export function NotificationScopeEditor({
                         return;
                       }
                       setSaving(true);
-                      setError('');
+                      setError(null);
                       void patchAccountRecords('notifications', {
                         [event]: { mode, targets: [...selected] },
                       })
                         .then(() => setOpen(false))
-                        .catch((reason: unknown) =>
-                          setError(reason instanceof Error ? reason.message : String(reason)),
-                        )
+                        .catch((reason: unknown) => setError(reason))
                         .finally(() => setSaving(false));
                     }}
                   >
@@ -239,7 +238,7 @@ export function NotificationScopeEditor({
                       setMode(next);
                     }}
                   />
-                  {error && <p role="alert">{error}</p>}
+                  {error ? <InlineAlert error={error} compact /> : null}
                   {mode === 'selected' && (
                     <ConversationPicker
                       items={items}
@@ -252,7 +251,7 @@ export function NotificationScopeEditor({
                       emptyText="暂无适用会话"
                     />
                   )}
-                  {query.error && <p role="alert">{query.error.message}</p>}
+                  {query.error ? <InlineAlert error={query.error} compact /> : null}
                 </div>
               </PageShell>
             </div>

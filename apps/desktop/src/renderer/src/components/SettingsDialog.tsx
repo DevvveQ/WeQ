@@ -47,6 +47,7 @@ import { changePreference, usePreferenceValue } from '../lib/clientPreferences';
 import { FormSelect } from './FormSelect';
 import { SegmentedControl } from './SegmentedControl';
 import { EmptyState } from './EmptyState';
+import { InlineAlert } from './InlineAlert';
 import type { MaintenanceTool } from './settings/DataMaintenanceSection';
 import { MissingMessageSettings } from './settings/MissingMessageSettings';
 import { ChatJumpSettings, ReadingPositionJumpSetting } from './settings/ChatJumpSettings';
@@ -438,7 +439,7 @@ function DressToolsSettingCard(): ReactElement | null {
           />
         }
       />
-      {save.error ? <p role="alert">{save.error.message}</p> : null}
+      {save.error ? <InlineAlert error={save.error} compact /> : null}
     </Card>
   );
 }
@@ -642,7 +643,7 @@ function AppearanceSection({
       );
     },
   });
-  const [readingError, setReadingError] = useState<string | null>(null);
+  const [readingError, setReadingError] = useState<unknown>(null);
   const [textMarkdown, setTextMarkdown] = useState(false);
   const [linkPreview, setLinkPreviewDraft] = useState(
     () => settings.data?.linkPreview ?? { enabled: true, autoFetch: false, screenshot: false },
@@ -712,7 +713,7 @@ function AppearanceSection({
                   { enabled },
                   {
                     onSuccess: () => void utils.bootstrap.getSettings.invalidate(),
-                    onError: (error) => setReadingError(error.message),
+                    onError: (error) => setReadingError(error),
                   },
                 );
               }}
@@ -923,7 +924,7 @@ function AppearanceSection({
                   },
                 )}
               </Card>
-              {readingError ? <p role="alert">{readingError}</p> : null}
+              {readingError ? <InlineAlert error={readingError} compact /> : null}
               <Card resetId="missing-messages" icon={<CloudDownload size={15} />}>
                 <MissingMessageSettings />
               </Card>
@@ -957,7 +958,7 @@ function AppearanceSection({
                 }
               />
               {setDefaultMessageFont.error ? (
-                <p role="alert">{setDefaultMessageFont.error.message}</p>
+                <InlineAlert error={setDefaultMessageFont.error} compact />
               ) : null}
             </Card>
           )}

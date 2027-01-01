@@ -25,6 +25,7 @@ import {
   type ToastDurations,
   type ToastTimedKind,
 } from '@weq/service/toast-settings';
+import { userErrorMessage } from '../lib/formatUserError';
 import '../styles/toast-action.css';
 import '../styles/toast-layout.css';
 
@@ -341,8 +342,20 @@ const toastStore = create<ToastStore>((set, get) => ({
     }
     const id = existing?.id ?? state.seq + 1;
     // 兼容旧调用点：只传一个内容时它就是标题；传了 title 时旧 message 变成详情
-    const actualTitle = title ?? message ?? '';
-    const actualDetail = detail ?? (title != null ? message : undefined);
+    const rawTitle = title ?? message ?? '';
+    const rawDetail = detail ?? (title != null ? message : undefined);
+    const actualTitle =
+      tone === 'error' && typeof rawTitle === 'string'
+        ? userErrorMessage(rawTitle, rawTitle)
+        : rawTitle;
+    const actualSummary =
+      tone === 'error' && typeof summary === 'string'
+        ? userErrorMessage(summary, summary)
+        : summary;
+    const actualDetail =
+      tone === 'error' && typeof rawDetail === 'string'
+        ? userErrorMessage(rawDetail, rawDetail)
+        : rawDetail;
     const kind = durationKind ?? defaultDurationKind(tone, ttl, event);
     const dismissedId = key === undefined ? undefined : manuallyDismissedProgress.get(key);
     const actualEvent =
@@ -375,7 +388,7 @@ const toastStore = create<ToastStore>((set, get) => ({
       durationKind: kind,
       loading,
       title: actualTitle,
-      summary,
+      summary: actualSummary,
       detail: actualDetail,
       ttl: toastTtl({ durationKind: kind, loading, dismissible, ttl }, state.durations),
       timerRevision: existing ? existing.timerRevision + 1 : 0,
@@ -393,7 +406,7 @@ const toastStore = create<ToastStore>((set, get) => ({
         (!loading &&
           !existing.loading &&
           (textOf(existing.title) !== textOf(actualTitle) ||
-            textOf(existing.summary) !== textOf(summary) ||
+            textOf(existing.summary) !== textOf(actualSummary) ||
             textOf(existing.detail) !== textOf(actualDetail)))) &&
       ![
         'directMessage',
@@ -415,10 +428,10 @@ const toastStore = create<ToastStore>((set, get) => ({
       publishNotificationSystem(
         toast.event,
         textOf(actualTitle),
-        textOf(summary ?? actualDetail),
+        textOf(actualSummary ?? actualDetail),
         source ? () => openNotificationSource(source) : action?.run,
         appWide && key
-          ? JSON.stringify([key, textOf(actualTitle), textOf(summary)]).slice(0, 512)
+          ? JSON.stringify([key, textOf(actualTitle), textOf(actualSummary)]).slice(0, 512)
           : undefined,
         key ? { dismissKey: key } : undefined,
       );
@@ -437,6 +450,13 @@ const toastStore = create<ToastStore>((set, get) => ({
       toasts: get().toasts.map((t) => {
         if (t.id !== id) return t;
         const next = { ...t, ...patch };
+        if (next.tone === 'error') {
+          if (typeof next.title === 'string') next.title = userErrorMessage(next.title, next.title);
+          if (typeof next.summary === 'string')
+            next.summary = userErrorMessage(next.summary, next.summary);
+          if (typeof next.detail === 'string')
+            next.detail = userErrorMessage(next.detail, next.detail);
+        }
         next.event =
           patch.event ??
           (t.event === 'progress' && patch.loading === false

@@ -13,6 +13,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { userErrorMessage } from '../../lib/formatUserError';
 import {
   Database,
   Table2,
@@ -206,7 +207,7 @@ export function DbExplorer({
           <div className="weq-cache-tree-body">
             {databases.error || objects.error ? (
               <div className="weq-cache-tree-state" role="alert">
-                {databases.error?.message ?? objects.error?.message}
+                {userErrorMessage(databases.error ?? objects.error)}
                 <button
                   type="button"
                   className="weq-cache-btn"

@@ -1,4 +1,5 @@
 import { AnimatedDetails } from './AnimatedDetails';
+import { userErrorMessage } from '../lib/formatUserError';
 import {
   useCallback,
   useEffect,
@@ -984,9 +985,9 @@ export function DbRepairPanel({
         alertSnapshot?.maintenanceError,
         alertSnapshot?.operation?.error,
         alertSnapshot?.reportError,
-        maintenance.error ? `无法读取维护状态：${maintenance.error.message}` : '',
-        status.error?.message,
-        status.data?.error,
+        maintenance.error ? `无法读取维护状态：${userErrorMessage(maintenance.error)}` : '',
+        status.error ? userErrorMessage(status.error) : '',
+        status.data?.error ? userErrorMessage(status.data.error) : '',
       ].filter((value): value is string => !!value),
     ),
   ];
@@ -1382,7 +1383,7 @@ export function DbRepairPanel({
         {alerts.map((message) => (
           <p className="weq-dbm-alert" role="alert" key={message}>
             <AlertTriangle size={15} aria-hidden />
-            <span>{message}</span>
+            <span>{userErrorMessage(message)}</span>
             <button
               type="button"
               className="weq-dbm-text-btn"
@@ -1815,7 +1816,7 @@ export function DbRepairPanel({
               </p>
               {spaceStatus ? (
                 <div className="weq-dbm-repair-space-actions">
-                  {spaceError ? <p role="alert">{spaceError}</p> : null}
+                  {spaceError ? <p role="alert">{userErrorMessage(spaceError)}</p> : null}
                   {tightVolume && !spaceError ? (
                     <p title={tightVolume.paths.join('、')}>
                       {repairVolumeLabel(tightVolume.paths, workspacePath)}
@@ -1876,7 +1877,7 @@ export function DbRepairPanel({
             <div className="weq-set">
               {error ? (
                 <p className="weq-dbm-alert" role="alert">
-                  {error}
+                  {userErrorMessage(error)}
                 </p>
               ) : null}
               <Row
@@ -1912,7 +1913,7 @@ export function DbRepairPanel({
               />
               {checkupSettings.error ? (
                 <p className="weq-dbm-alert" role="alert">
-                  {checkupSettings.error.message}
+                  {userErrorMessage(checkupSettings.error)}
                 </p>
               ) : null}
               <Row
@@ -1934,7 +1935,7 @@ export function DbRepairPanel({
               />
               {repairBackupMode.error ? (
                 <p className="weq-dbm-alert" role="alert">
-                  {repairBackupMode.error.message}
+                  {userErrorMessage(repairBackupMode.error)}
                 </p>
               ) : null}
               <Row
@@ -1977,7 +1978,7 @@ export function DbRepairPanel({
               />
               {cache.error ? (
                 <p className="weq-dbm-alert" role="alert">
-                  {cache.error.message}
+                  {userErrorMessage(cache.error)}
                 </p>
               ) : null}
             </div>
@@ -2010,7 +2011,7 @@ export function DbRepairPanel({
               {restoreProgress}
               {error ? (
                 <p className="weq-dbm-alert" role="alert">
-                  {error}
+                  {userErrorMessage(error)}
                 </p>
               ) : null}
               {legacyId ? (
@@ -2026,7 +2027,7 @@ export function DbRepairPanel({
                   />
                 ) : legacy.error || !legacy.isLoading ? (
                   <p className="weq-dbm-alert" role="alert">
-                    {legacy.error?.message ?? '找不到这份历史修复报告。'}
+                    {legacy.error ? userErrorMessage(legacy.error) : '找不到这份历史修复报告。'}
                   </p>
                 ) : (
                   <p className="weq-dbm-loading" role="status">
@@ -2051,7 +2052,7 @@ export function DbRepairPanel({
                   />
                 ) : report.error || !report.isLoading ? (
                   <p className="weq-dbm-alert" role="alert">
-                    {report.error?.message ?? '找不到这份数据库维护报告。'}
+                    {report.error ? userErrorMessage(report.error) : '找不到这份数据库维护报告。'}
                   </p>
                 ) : (
                   <p className="weq-dbm-loading" role="status">
@@ -2180,7 +2181,7 @@ export function DbRepairPanel({
                   ))}
                   {reports.error || history.error ? (
                     <p className="weq-dbm-alert" role="alert">
-                      历史报告读取失败：{reports.error?.message || history.error?.message}
+                      历史报告读取失败：{userErrorMessage(reports.error || history.error)}
                     </p>
                   ) : null}
                 </>
@@ -2768,7 +2769,7 @@ function ReportView({
       {operation.error ? (
         <p className="weq-dbm-alert" role="alert">
           <AlertTriangle size={15} aria-hidden />
-          {operation.error}
+          {userErrorMessage(operation.error)}
         </p>
       ) : null}
       {rows.length ? (
@@ -2883,7 +2884,7 @@ function LegacyReport({
       {data.error ? (
         <p className="weq-dbm-alert" role="alert">
           <AlertTriangle size={15} aria-hidden />
-          {data.error}
+          {userErrorMessage(data.error)}
         </p>
       ) : null}
       <p className="weq-dbm-note">

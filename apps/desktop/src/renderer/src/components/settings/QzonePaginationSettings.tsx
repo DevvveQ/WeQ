@@ -5,6 +5,7 @@ import { trpc } from '../../trpc/client';
 import { useTabActive } from '../RetainedTabs.shared';
 import { Card } from './controls';
 import { DurationInput } from '../DurationInput';
+import { InlineAlert } from '../InlineAlert';
 import '../../styles/settings-qzone.css';
 
 export function QzonePaginationSettings() {
@@ -36,9 +37,7 @@ export function QzonePaginationSettings() {
       settingId="qzone-pagination"
     >
       {unavailable ? (
-        <p className="weq-set-row-desc" role="alert">
-          {settings.error?.message || '当前主进程未加载限速设置'}
-        </p>
+        <InlineAlert error={settings.error} fallback="当前主进程未加载限速设置" compact />
       ) : null}
       <AutoSave
         value={{

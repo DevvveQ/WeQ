@@ -17,6 +17,8 @@ import {
 } from 'react';
 import { useMultiSelection } from '../../hooks/useMultiSelection';
 import { ChevronRight, LoaderCircle, RefreshCw } from 'lucide-react';
+import { formatUserError } from '../../lib/formatUserError';
+import { TechnicalDetailsDisclosure } from '../InlineAlert';
 import '../../styles/settings-query.css';
 import '../../styles/settings-controls.css';
 import { SettingsResetCardContext, SettingsResetContext } from './resetContext';
@@ -34,19 +36,27 @@ import { SettingsScopeContext, SaveStatusSlotContext } from './controls.shared';
 
 /** 查询失败不冒充空配置；有缓存时由调用方继续展示原数据。 */
 export function QueryError({
+  error,
   message,
   retryLabel,
   retrying,
   onRetry,
 }: {
-  message: string;
+  error?: unknown;
+  message?: string;
   retryLabel: string;
   retrying?: boolean;
   onRetry: () => void;
 }) {
+  const formatted = formatUserError(error ?? message ?? '', '读取失败，请重试。');
   return (
     <div className="weq-settings-query-error" role="alert">
-      <span>{message}</span>
+      <div className="weq-settings-query-error-body">
+        <span>{formatted.message}</span>
+        {formatted.technicalDetails ? (
+          <TechnicalDetailsDisclosure details={formatted.technicalDetails} />
+        ) : null}
+      </div>
       <button
         type="button"
         title={retryLabel}

@@ -4,6 +4,8 @@ import { trpc } from '../trpc/client';
 import { useQQWriteSession } from '../hooks/useQQWriteSession';
 import { useStableAccountScopeKey } from '../hooks/useStableAccountScopeKey';
 import { QQWriteResult, QQWriteTextRow } from './QQWriteControls';
+import { InlineAlert } from './InlineAlert';
+import { userErrorMessage } from '../lib/formatUserError';
 import { useQQAutoRefresh } from '../hooks/useQQAutoRefresh';
 import { groupMemberEditing } from '../lib/groupMemberEditing';
 import { ContactRow } from './contactProfile/ContactRow';
@@ -213,7 +215,7 @@ export function QQGroupMemberEditor({
         <QQWriteResult result={session.result} />
         {state.error ? (
           <p role="alert" className="weq-qq-write-result">
-            {state.error.message}
+            {userErrorMessage(state.error)}
             <button
               type="button"
               className="weq-set-iconbtn"
@@ -235,7 +237,7 @@ export function QQGroupMemberEditor({
     if (state.error)
       return (
         <p role="alert" className="weq-qq-write-result">
-          {state.error.message}
+          {userErrorMessage(state.error)}
           <button
             type="button"
             className="weq-set-iconbtn"
@@ -278,7 +280,7 @@ export function QQGroupMemberEditor({
         <h4 className="weq-qq-member-edit-title">群昵称与头衔</h4>
       )}
       <QQWriteResult result={session.result} />
-      {state.error && <p role="alert">{state.error.message}</p>}
+      {state.error && <InlineAlert error={state.error} compact />}
       <div key={`${scopeKey}:${groupCode}:${uid}`}>
         {field !== 'title' && permissions.card && (
           <QQWriteTextRow

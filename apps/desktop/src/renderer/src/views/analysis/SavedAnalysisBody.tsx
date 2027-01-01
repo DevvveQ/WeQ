@@ -1,4 +1,5 @@
 import { FormSelect } from '../../components/FormSelect';
+import { InlineAlert } from '../../components/InlineAlert';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { ListTodo, Loader2, Play, RefreshCw, Square } from 'lucide-react';
 import { client, trpc } from '../../trpc/client';
@@ -367,9 +368,10 @@ export function SavedAnalysisBody({
         <p className="weq-analysis-period">本次分析范围：{analysisPeriod(saved.request)}</p>
       ) : null}
       {error || query.error || historyError || saved?.error || positionError ? (
-        <p role="alert">
-          {error || query.error?.message || historyError?.message || saved?.error || positionError}
-        </p>
+        <InlineAlert
+          error={error || query.error || historyError || saved?.error || positionError}
+          compact
+        />
       ) : null}
       {data?.report !== undefined ? (
         request.kind === 'buddy' ? (

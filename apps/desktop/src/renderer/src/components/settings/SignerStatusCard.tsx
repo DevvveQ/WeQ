@@ -26,6 +26,7 @@ import { IS_WEB } from '../../lib/target.shared';
 import { useQQAutoRefresh } from '../../hooks/useQQAutoRefresh';
 import { AnimatedDetails } from '../AnimatedDetails';
 import { SegmentedControl } from '../SegmentedControl';
+import { InlineAlert } from '../InlineAlert';
 import { Card, Row } from './controls';
 import '../../styles/signer-status.css';
 
@@ -106,16 +107,8 @@ export function QqSigningSettingsCard({ mode }: { mode?: QqSigningMode }) {
       {!status.data?.runtimeIssue && status.data?.state === 'stale' && (
         <p className="weq-set-note">当前显示上次扫描的 RVA。</p>
       )}
-      {save.error && (
-        <p className="weq-set-note weq-set-note-warn" role="alert">
-          {save.error.message}
-        </p>
-      )}
-      {status.error && (
-        <p className="weq-set-note weq-set-note-warn" role="alert">
-          {status.error.message}
-        </p>
-      )}
+      {save.error && <InlineAlert error={save.error} compact />}
+      {status.error && <InlineAlert error={status.error} compact />}
     </Card>
   );
 }
@@ -156,13 +149,13 @@ export function SignerStatusCard(): ReactElement {
   const autoRefresh = useQQAutoRefresh(true);
   const status = trpc.bootstrap.signerStatus.useQuery(undefined, autoRefresh);
   const rescan = trpc.bootstrap.rescanSigner.useMutation();
-  const [error, setError] = useState('');
+  const [error, setError] = useState<unknown>(null);
   const restartQq = trpc.bootstrap.restartQq.useMutation({
     onSuccess: () => {
-      setError('');
+      setError(null);
       void status.refetch();
     },
-    onError: (err) => setError(err.message),
+    onError: (err) => setError(err),
   });
 
   const data = status.data;
@@ -172,12 +165,12 @@ export function SignerStatusCard(): ReactElement {
   const summary = data && !runtimeIssue ? summarize(data) : null;
 
   async function onRescan(): Promise<void> {
-    setError('');
+    setError(null);
     try {
       await rescan.mutateAsync();
       await status.refetch();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(err);
     }
   }
 
@@ -201,7 +194,7 @@ export function SignerStatusCard(): ReactElement {
           className="weq-set-btn weq-set-btn-primary"
           disabled={busy}
           onClick={() => {
-            setError('');
+            setError(null);
             restartQq.mutate();
           }}
         >
@@ -219,7 +212,7 @@ export function SignerStatusCard(): ReactElement {
         className="weq-set-btn weq-set-btn-soft"
         disabled={busy}
         onClick={() => {
-          setError('');
+          setError(null);
           void status.refetch();
         }}
       >
@@ -288,7 +281,7 @@ export function SignerStatusCard(): ReactElement {
         </p>
       ) : null}
 
-      {error ? <p className="weq-set-note weq-set-note-warn">{error}</p> : null}
+      {error ? <InlineAlert error={error} compact /> : null}
 
       <AnimatedDetails className="weq-disclosure-rows">
         <summary className="weq-disclosure-summary">

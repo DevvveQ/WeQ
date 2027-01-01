@@ -1,5 +1,6 @@
 import { useContext, type ReactElement } from 'react';
-import { ArrowRight, ArrowUpRight, HardDrive, RefreshCw } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, HardDrive } from 'lucide-react';
+import { InlineAlert } from '../InlineAlert';
 import { Row, SectionHeader } from './controls';
 import { BeforeLoginSettingsContext, OPEN_ACCOUNT_SETTINGS_HINT } from './controls.shared';
 import { useTabActive } from '../RetainedTabs.shared';
@@ -43,13 +44,12 @@ export function DataMaintenanceSection({
         />
       ) : null}
       {account.isError ? (
-        <div role="alert" className="weq-maintenance-status">
-          {account.error.message}
-          <button type="button" className="weq-set-btn" onClick={() => void account.refetch()}>
-            <RefreshCw size={14} aria-hidden="true" />
-            重试
-          </button>
-        </div>
+        <InlineAlert
+          className="weq-maintenance-status"
+          error={account.error}
+          compact
+          onRetry={() => void account.refetch()}
+        />
       ) : null}
       <div className="weq-maintenance-rows">
         {visibleTools

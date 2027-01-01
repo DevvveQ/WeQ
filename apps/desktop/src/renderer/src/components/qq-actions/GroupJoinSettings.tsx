@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { client, trpc } from '../../trpc/client';
 import { useQQAutoRefresh } from '../../hooks/useQQAutoRefresh';
 import { useDraftProtection } from '../../lib/draftClose';
+import { userErrorMessage } from '../../lib/formatUserError';
 import { Row } from '../settings/controls';
 import { ActionFeedback } from './shared';
 import { useQQAction } from './shared.shared';
@@ -159,7 +160,7 @@ export function GroupJoinSettings({ groupId, canManage }: { groupId: number; can
       ) : null}
       {query.error ? (
         <p className="weq-qq-write-result" role="alert">
-          入群验证读取失败：{query.error.message}
+          入群验证读取失败：{userErrorMessage(query.error)}
         </p>
       ) : null}
       {canManage && asking && (

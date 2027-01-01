@@ -161,6 +161,3 @@
 .weq-signature-comment-editor .weq-profile-reply-target > button {
   flex-shrink: 0;
 }
-.weq-signature-comment-editor [role='alert'] {
-  overflow-wrap: anywhere;
-}

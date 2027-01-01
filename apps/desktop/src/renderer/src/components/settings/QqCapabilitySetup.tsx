@@ -36,6 +36,7 @@ import {
 import { AuthorizationForm } from '../RestrictedMode';
 import { RestrictedQqAction } from '../RestrictedQqAction';
 import { useTabActive } from '../RetainedTabs.shared';
+import { InlineAlert } from '../InlineAlert';
 import { Card, Row, SettingsStatusBadge, Toggle } from './controls';
 
 const icons = { 'read-only': Eye, local: Database, online: Zap, complete: Network };
@@ -115,7 +116,7 @@ export function QqCapabilitySetup({
   const { changing, error, select } = useQqCapabilityChange(mode);
   const utils = trpc.useUtils();
   const ptLoginMutation = trpc.bootstrap.setPtLoginCredentialsEnabled.useMutation();
-  const [ptLoginError, setPtLoginError] = useState<string | null>(null);
+  const [ptLoginError, setPtLoginError] = useState<unknown>(null);
   const onlineEnabled = mode !== undefined && qqCapabilityAllowsOnline(mode);
   const lowMode = mode === 'read-only' || mode === 'local';
   const status = useQqCapabilityStatus(onlineEnabled);
@@ -141,7 +142,7 @@ export function QqCapabilitySetup({
       await ptLoginMutation.mutateAsync({ enabled });
       await utils.bootstrap.getSettings.invalidate();
     } catch (error) {
-      setPtLoginError(error instanceof Error ? error.message : String(error));
+      setPtLoginError(error);
     }
   }
 
@@ -238,11 +239,7 @@ export function QqCapabilitySetup({
                 />
               }
             />
-            {ptLoginError && (
-              <p className="weq-set-note weq-set-note-warn" role="alert">
-                {ptLoginError}
-              </p>
-            )}
+            {ptLoginError ? <InlineAlert error={ptLoginError} compact /> : null}
           </>
         )}
       </Card>
@@ -438,7 +435,7 @@ function QqCapabilityActions({
             : '调试副本请在运行 QQ 的宿主机 Mac 上管理。'}
         </p>
       )}
-      {(launch.error || copy.error) && <p role="alert">{(launch.error ?? copy.error)?.message}</p>}
+      {(launch.error || copy.error) && <InlineAlert error={launch.error ?? copy.error} compact />}
     </>
   );
 
@@ -615,7 +612,7 @@ function QqCapabilityActions({
                     </button>
                   </div>
                 )}
-                {restartQq.error && <p role="alert">{restartQq.error.message}</p>}
+                {restartQq.error && <InlineAlert error={restartQq.error} compact />}
               </>
             ) : (
               <>
@@ -647,9 +644,7 @@ function QqCapabilityActions({
                   </div>
                 )}
                 {(retryNotice || retryCredentials.error) && (
-                  <p className="weq-set-note weq-set-note-warn" role="alert">
-                    {retryNotice || retryCredentials.error?.message}
-                  </p>
+                  <InlineAlert error={retryNotice || retryCredentials.error} compact />
                 )}
               </>
             )}
@@ -729,9 +724,7 @@ function QqCapabilityActions({
           )}
           {proxy.isError && <p role="alert">无法读取代理状态。</p>}
           {(hostProxy?.error || savePort.error || restartProxy.error) && (
-            <p role="alert">
-              {restartProxy.error?.message ?? savePort.error?.message ?? hostProxy?.error}
-            </p>
+            <InlineAlert error={restartProxy.error ?? savePort.error ?? hostProxy?.error} compact />
           )}
           {hostProxy && (
             <Row

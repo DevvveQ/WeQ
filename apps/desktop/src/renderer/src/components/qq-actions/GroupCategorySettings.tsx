@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { GROUP_SELECTED_TAG_LIMIT } from '@weqbot/protocol/group-tags';
 import { sameGroupTags } from '../../../../shared/group_tags';
 import { useQQAutoRefresh } from '../../hooks/useQQAutoRefresh';
+import { userErrorMessage } from '../../lib/formatUserError';
 import { client, trpc } from '../../trpc/client';
 import { NumericText } from '../NumericText';
 import { Card, Row } from '../settings/controls';
@@ -256,7 +257,7 @@ export function GroupCategorySettings({
       )}
       {info.error && (
         <p className="weq-qq-write-result" role="alert">
-          群分类读取失败：{info.error.message}
+          群分类读取失败：{userErrorMessage(info.error)}
         </p>
       )}
       {canManage && baseline === null && (
@@ -280,7 +281,7 @@ export function GroupCategorySettings({
         <div className="weq-group-management-tag-directory">
           {tags.error && category !== null && (
             <p className="weq-qq-write-result" role="alert">
-              分类标签读取失败：{tags.error.message}
+              分类标签读取失败：{userErrorMessage(tags.error)}
             </p>
           )}
           {names.size === 0 && !tags.error ? (

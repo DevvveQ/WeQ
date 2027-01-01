@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { trpc } from '../../trpc/client';
 import { useTabActive } from '../RetainedTabs.shared';
 import { Row, Toggle } from './controls';
+import { InlineAlert } from '../InlineAlert';
 
 export function OcrPrefilterSetting() {
   const active = useTabActive();
@@ -13,7 +14,7 @@ export function OcrPrefilterSetting() {
   const mutation = trpc.bootstrap.setOcrPrefilterEnabled.useMutation();
   const autoOriginal = trpc.bootstrap.setOcrAutoDownloadOriginal.useMutation();
   const utils = trpc.useUtils();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
 
   async function save(write: () => Promise<unknown>) {
     setError(null);
@@ -21,7 +22,7 @@ export function OcrPrefilterSetting() {
       await write();
       await utils.bootstrap.getSettings.invalidate();
     } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
+      setError(error);
     }
   }
 
@@ -51,8 +52,8 @@ export function OcrPrefilterSetting() {
           />
         }
       />
-      {settings.error ? <p role="alert">{settings.error.message}</p> : null}
-      {error ? <p role="alert">{error}</p> : null}
+      {settings.error ? <InlineAlert error={settings.error} compact /> : null}
+      {error ? <InlineAlert error={error} compact /> : null}
     </>
   );
 }

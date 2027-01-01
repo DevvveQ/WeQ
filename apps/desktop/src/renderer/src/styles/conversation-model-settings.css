@@ -26,10 +26,6 @@ html[data-theme] .weq-conversation-model-settings > .weq-set-row > .weq-set-row-
   min-width: 0;
 }
 
-.weq-conversation-model-settings [role='alert'] {
-  overflow-wrap: anywhere;
-}
-
 @container (max-width: 260px) {
   html[data-theme]
     .weq-conversation-model-settings

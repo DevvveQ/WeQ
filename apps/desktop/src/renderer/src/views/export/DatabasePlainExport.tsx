@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { DatabaseZap, Loader2, ShieldCheck, Zap, RefreshCw } from 'lucide-react';
 import type { ExportSavePolicy } from '@weq/service';
 import { client, trpc } from '../../trpc/client';
+import { userErrorMessage } from '../../lib/formatUserError';
 import { useAppDialog } from '../../lib/dialogUtils';
 import { useExportReportDialog } from './ExportReportControl.shared';
 import { useViewState } from '../../state/view';
@@ -183,7 +184,7 @@ export function DatabasePlainExport({
       )}
       {databases.isError ? (
         <p className="weq-db-cards-error" role="alert">
-          {databases.error.message}
+          {userErrorMessage(databases.error)}
           <button
             type="button"
             onClick={() => void databases.refetch()}
@@ -249,7 +250,7 @@ export function DatabasePlainExport({
         {error ? (
           <p className="weq-db-cards-error" role="alert">
             <DatabaseZap size={14} />
-            {error}
+            {userErrorMessage(error)}
           </p>
         ) : null}
       </div>

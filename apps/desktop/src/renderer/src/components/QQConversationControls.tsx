@@ -15,6 +15,8 @@ import { useQQAutoRefresh } from '../hooks/useQQAutoRefresh';
 import { useQQWriteSession } from '../hooks/useQQWriteSession';
 import { useStableAccountScopeKey } from '../hooks/useStableAccountScopeKey';
 import { useFriendSpecialCare } from '../hooks/useFriendSpecialCare';
+import { userErrorMessage } from '../lib/formatUserError';
+import { InlineAlert } from './InlineAlert';
 import { FEATURE_ICONS } from '../lib/featureIcons.shared';
 import { RelationshipDirectoryContext } from '../lib/contactRelationship';
 import { Card, Row } from './settings/controls';
@@ -246,15 +248,27 @@ export function QQConversationControls({
           </button>
         )}
       </div>
-      {snapshot.error && <p role="alert">{snapshot.error.message}</p>}
+      {snapshot.error && <InlineAlert error={snapshot.error} compact />}
       {kind === 'c2c' && disturbSnapshot.error && (
-        <p role="alert">免打扰状态读取失败：{disturbSnapshot.error.message}</p>
+        <InlineAlert
+          error={disturbSnapshot.error}
+          message={<>免打扰状态读取失败：{userErrorMessage(disturbSnapshot.error)}</>}
+          compact
+        />
       )}
       {kind === 'c2c' && specialCare.error && (
-        <p role="alert">特别关心状态读取失败：{specialCare.reason}</p>
+        <InlineAlert
+          error={specialCare.reason}
+          message={<>特别关心状态读取失败：{userErrorMessage(specialCare.reason)}</>}
+          compact
+        />
       )}
       {kind === 'group' && !management && policySnapshot.error && (
-        <p role="alert">消息策略读取失败：{policySnapshot.error.message}</p>
+        <InlineAlert
+          error={policySnapshot.error}
+          message={<>消息策略读取失败：{userErrorMessage(policySnapshot.error)}</>}
+          compact
+        />
       )}
       {kind === 'group' &&
         !management &&

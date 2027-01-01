@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CalendarClock, RefreshCw, Shuffle, X } from 'lucide-react';
+import { userErrorMessage } from '../lib/formatUserError';
 import { trpc } from '../trpc/client';
 import { useQQWriteSession, type QQWriteBinding } from '../hooks/useQQWriteSession';
 import { LuckyWordCard } from './LuckyWordCard';
@@ -167,7 +168,7 @@ function Library({
       <div className="weq-lucky-word-body" key={String(catalog)}>
         {query.isError ? (
           <div role="alert" className="weq-lucky-word-status">
-            {query.error.message}
+            {userErrorMessage(query.error)}
             <button type="button" className="weq-set-btn" onClick={() => void query.refetch()}>
               重试
             </button>
@@ -217,7 +218,7 @@ function Library({
               )}
               {notice && (
                 <p className="weq-lucky-word-notice" role="alert">
-                  {notice}
+                  {userErrorMessage(notice)}
                 </p>
               )}
               <LuckyWordCard

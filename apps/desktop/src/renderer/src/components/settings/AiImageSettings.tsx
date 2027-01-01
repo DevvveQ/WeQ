@@ -5,6 +5,7 @@ import { useTabActive } from '../RetainedTabs.shared';
 import { Row } from './controls';
 import { DefaultApiModelRow } from './DefaultApiModelRow';
 import { SegmentedControl } from '../SegmentedControl';
+import { InlineAlert } from '../InlineAlert';
 
 const featureLabels: Record<AiImageFeature, string> = {
   assistant: 'WeQ 助手',
@@ -29,16 +30,16 @@ export function AiImagePreferenceSetting({
   });
   const save = trpc.bootstrap.setAiImagePreference.useMutation();
   const utils = trpc.useUtils();
-  const [error, setError] = useState('');
+  const [error, setError] = useState<unknown>(null);
   const required = feature === 'assistant' || feature === 'cloneChat';
   async function change(mode: AiImageMode) {
-    setError('');
+    setError(null);
     try {
       await save.mutateAsync({ feature, mode });
       await utils.bootstrap.getSettings.invalidate();
       await utils.account.intentSense.getStatus.invalidate();
     } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
+      setError(error);
     }
   }
   return (
@@ -69,7 +70,7 @@ export function AiImagePreferenceSetting({
           />
         }
       />
-      {error || settings.error ? <p role="alert">{error || settings.error?.message}</p> : null}
+      {error || settings.error ? <InlineAlert error={error || settings.error} compact /> : null}
     </>
   );
 }

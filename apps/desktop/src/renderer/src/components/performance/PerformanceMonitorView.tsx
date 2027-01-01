@@ -1,4 +1,6 @@
 import { FormSelect } from '../FormSelect';
+import { InlineAlert } from '../InlineAlert';
+import { userErrorMessage } from '../../lib/formatUserError';
 import { NumericText } from '../NumericText';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { formatDateTimeInput, parseDateTimeInput } from '@weq/time';
@@ -292,12 +294,12 @@ export default function PerformanceMonitorView() {
       </div>
       {(status.error || status.data?.error) && (
         <p role="alert" className="weq-perf-error">
-          记录异常：{status.error?.message ?? status.data?.error}
+          记录异常：{userErrorMessage(status.error ?? status.data?.error)}
         </p>
       )}
       {history.error && points.length > 0 && (
         <p role="alert" className="weq-perf-error">
-          历史刷新失败：{history.error.message}
+          历史刷新失败：{userErrorMessage(history.error)}
         </p>
       )}
       {history.data?.pointLimitReached && (
@@ -315,7 +317,7 @@ export default function PerformanceMonitorView() {
           >
             {history.error && !points.length ? (
               <div role="alert" className="weq-perf-empty">
-                历史读取失败：{history.error.message}
+                历史读取失败：{userErrorMessage(history.error)}
                 <button
                   type="button"
                   title="重试"
@@ -447,7 +449,7 @@ export default function PerformanceMonitorView() {
                 {detail.isLoading ? (
                   <p>正在读取采样…</p>
                 ) : detail.error ? (
-                  <p role="alert">{detail.error.message}</p>
+                  <InlineAlert error={detail.error} compact />
                 ) : !detail.data ? (
                   <p>该采样已过期或被清除</p>
                 ) : (

@@ -12,6 +12,7 @@ import {
   type GroupNoticeEntry,
 } from '../../lib/groupNotices';
 import { useDraftClose, useDraftProtection } from '../../lib/draftClose';
+import { userErrorMessage } from '../../lib/formatUserError';
 import { ConversationActionsMenu } from '../ConversationActionsMenu';
 import { GroupBulletinList } from '../GroupBulletinList';
 import { ActionFeedback, ActionIcon, ImageAction } from './shared';
@@ -331,7 +332,7 @@ function GroupNoticeActionsBody({
       )}
       {onlineError && (
         <p role="alert" className="weq-content-error">
-          {onlineError.message}
+          {userErrorMessage(onlineError)}
         </p>
       )}
       {permissions.error && (
@@ -426,7 +427,7 @@ function GroupNoticeActionsBody({
       )}
       {locateError && (
         <p className="weq-content-error" role="alert">
-          {locateError}
+          {userErrorMessage(locateError)}
         </p>
       )}
       {announcementFallback && (

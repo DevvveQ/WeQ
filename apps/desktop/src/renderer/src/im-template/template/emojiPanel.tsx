@@ -14,6 +14,7 @@ import { usePreferenceState } from '../../lib/clientPreferences';
  */
 
 import { EmptyState } from '../../components/EmptyState';
+import { userErrorMessage } from '../../lib/formatUserError';
 import {
   lazy,
   memo,
@@ -853,7 +854,7 @@ function MarketTab({
     <div className={cn('emoji-section', 'composer-preview-section')}>
       {remove.error ? (
         <div className="emoji-state" role="alert">
-          {remove.error.message}
+          {userErrorMessage(remove.error)}
         </div>
       ) : null}
       {packages.isLoading ? (
@@ -1022,7 +1023,7 @@ function EmojiCatalogLightbox({
       <div className="composer-emoji-catalog">
         {addPack.error ? (
           <div className="weq-mface-lb-state is-error" role="alert">
-            {addPack.error.message}
+            {userErrorMessage(addPack.error)}
           </div>
         ) : null}
         {partial ? (

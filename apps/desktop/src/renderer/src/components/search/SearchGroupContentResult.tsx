@@ -1,4 +1,4 @@
-import { RefreshCw } from 'lucide-react';
+import { InlineAlert } from '../InlineAlert';
 import { trpc } from '../../trpc/client';
 import { GroupAnnouncementsDialog } from '../GroupAnnouncementsDialog';
 import { GroupEssenceDialog } from '../GroupEssenceDialog';
@@ -67,13 +67,7 @@ export function SearchGroupContentResult({
   return (
     <div className="weq-search-content-state">
       {query.error ? (
-        <>
-          <p role="alert">{query.error.message}</p>
-          <button type="button" className="weq-set-btn" onClick={() => void query.refetch()}>
-            <RefreshCw size={16} aria-hidden />
-            重试
-          </button>
-        </>
+        <InlineAlert error={query.error} compact onRetry={() => void query.refetch()} />
       ) : (
         <p role="status">
           <LoadingIndicator>正在读取对应内容</LoadingIndicator>

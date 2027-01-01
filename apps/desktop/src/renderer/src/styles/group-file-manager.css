@@ -281,10 +281,6 @@ html[data-weq-input='touch'] .weq-file-row-tools > .weq-set-iconbtn {
   padding: 5px 0;
   overflow-wrap: anywhere;
 }
-.weq-group-file-manager [role='alert'] {
-  color: var(--destructive);
-  overflow-wrap: anywhere;
-}
 .weq-group-file-manager button:focus-visible,
 .weq-file-manager-table tr:focus-visible {
   outline: 2px solid var(--weq-accent-effective);

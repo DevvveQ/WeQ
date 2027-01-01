@@ -1,6 +1,7 @@
 import { EyeOff, Info, UserRound } from 'lucide-react';
 import { resolveAiDisplayName, type AiPrivacySettings } from '@weq/service/ai-privacy';
 import { SegmentedControl } from '../SegmentedControl';
+import { InlineAlert } from '../InlineAlert';
 import { trpc } from '../../trpc/client';
 import { Card, Row, SectionHeader, Toggle } from './controls';
 
@@ -75,11 +76,7 @@ export function AiPrivacySection() {
               : `推荐回复：${sampleSuggestions}；群聊事件与漫画：${sampleGroupEvents}`}
           </p>
         ) : null}
-        {save.error ? (
-          <p className="weq-set-note" role="alert">
-            {save.error.message}
-          </p>
-        ) : null}
+        {save.error ? <InlineAlert error={save.error} compact /> : null}
       </Card>
 
       <Card
