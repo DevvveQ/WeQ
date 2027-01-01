@@ -694,10 +694,11 @@ export async function prepareNative(
           isDev: true,
           installedAt: new Date().toISOString(),
         };
+        const { releaseProof: _staleReleaseProof, ...baseMarker } = marker ?? {};
         await install({
           bundle: staging,
           root,
-          marker: { ...marker, localBuild },
+          marker: { ...baseMarker, localBuild },
           platform,
           local: true,
           verify: (bundle, root, flags) => verify(bundle, root, { ...options, ...flags }),

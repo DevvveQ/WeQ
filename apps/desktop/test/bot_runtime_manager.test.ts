@@ -463,6 +463,32 @@ it('dev 入口同样显式传递 WEQBOT_CACHE_DIR 并保留原 Node 环境', asy
   }
 });
 
+it('daemon 启动后立即崩溃退出时快速失败并带上崩溃摘要与日志路径，不干等连接超时', async () => {
+  const crashingEntry = join(dir, 'crash-daemon.mjs');
+  await writeFile(
+    crashingEntry,
+    `throw new Error('nt_helper initialization failed: [-201] fixture crash');\n`,
+  );
+  // 预先写入旧日志，验证只摘要本次运行新追加的崩溃行。
+  await writeFile(join(dir, 'weqbot-daemon.log'), 'Error: stale error from earlier run\n');
+  const crashing = new BotRuntime({
+    resolvePaths: ({ uin }) => ({
+      node: process.execPath,
+      nodeArgs: [],
+      entry: crashingEntry,
+      nativeDir: dir,
+      socketPath: socketOf(uin),
+    }),
+    logDir: dir,
+    connectTimeoutMs: 15_000,
+  });
+  const startedAt = Date.now();
+  await expect(crashing.ensure('10002')).rejects.toThrow(
+    /启动后立即退出（退出码 1）：Error: nt_helper initialization failed: \[-201\] fixture crash（日志：.*weqbot-daemon\.log）/,
+  );
+  expect(Date.now() - startedAt).toBeLessThan(5_000);
+});
+
 async function waitFor(predicate: () => boolean, timeoutMs = 5_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
