@@ -7,7 +7,6 @@ import {
   EyeOff,
   FileCode2,
   Film,
-  Loader2,
   Pause,
   Play,
   RotateCcw,
@@ -20,13 +19,18 @@ import {
   X,
 } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { formatClock as formatBeijingClock } from '@weq/time';
 import type { Conversation, User } from '../../im-template/template/types';
 import { cn } from '../../im-template/template/classNames';
 import { cachedAvatarUrl } from '../../lib/avatarCache';
+import { resolveAvatar } from '../../lib/avatarResolver';
 import { useMessageRowDress } from '../../hooks/useMessageRowDress';
+import { EmptyState } from '../EmptyState';
+import { LoadingSpinner } from '../LoadingIndicator';
 import { SenderAvatar } from '../SenderAvatar';
 import { SetEmojiReactions } from '../SetEmojiReactions';
 import { FaceEmoji } from '../FaceEmoji';
+import { useToastApi } from '../Toast.shared';
 import { trpc } from '../../trpc/client';
 import { anonymizeTheaterPacket, privacyModeLabel } from './anonymizeTheater';
 import { buildTheaterSchedule, DEFAULT_COLD_GAP_THRESHOLD_SEC } from './coldGap';
@@ -42,10 +46,9 @@ import {
   type TheaterPrivacyMode,
 } from './types';
 
-function formatClock(sec: number): string {
+export function formatTheaterClock(sec: number): string {
   if (!sec) return '--:--';
-  const d = new Date(sec * 1000);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+  return formatBeijingClock(sec * 1000, 'second') || '--:--';
 }
 
 function resolveAvatarForSender(
@@ -67,10 +70,9 @@ function resolveAvatarForSender(
   } else if (conversation.type === 'direct' && !msg.isSelf && conversation.otherUser.avatarUrl) {
     return conversation.otherUser.avatarUrl;
   }
-  if (msg.senderUin && /^\d{5,12}$/.test(msg.senderUin)) {
-    return cachedAvatarUrl(`https://q1.qlogo.cn/g?b=qq&nk=${msg.senderUin}&s=100`, 'small');
-  }
-  return null;
+  const uin = msg.senderUin && /^\d{5,12}$/.test(msg.senderUin) ? msg.senderUin : null;
+  const resolved = resolveAvatar({ uin, size: 100 });
+  return resolved ? cachedAvatarUrl(resolved, 'small') : null;
 }
 
 function blobToBase64(blob: Blob): Promise<string> {
@@ -316,7 +318,7 @@ const TheaterStageRow = memo(function TheaterStageRow({
       ref={rowRef}
       className={cn(
         'message-line weq-ct-msg-line',
-        msg.isSelf ? 'mine' : 'other',
+        msg.isSelf ? 'mine' : 'theirs',
         !instant && 'is-entering',
         recallPhase === 'preview' && shouldPlayEasterEgg && 'is-recall-preview',
         recallPhase === 'morphing' && 'is-recall-morphing',
@@ -351,10 +353,16 @@ const TheaterStageRow = memo(function TheaterStageRow({
           {privacyMode === 'original' && msg.senderTitle ? (
             <span className="weq-ct-title-badge">{msg.senderTitle}</span>
           ) : null}
-          <span className="weq-ct-msg-time weq-number">{formatClock(msg.sendTime)}</span>
+          <span className="weq-ct-msg-time weq-number">{formatTheaterClock(msg.sendTime)}</span>
         </div>
 
-        <div className="weq-ct-bubble-box">
+        <div
+          className={cn(
+            'message-content weq-ct-bubble-box',
+            msg.reply && 'qq-has-reply',
+            dress.dressed && 'is-dressed',
+          )}
+        >
           {msg.reply ? (
             <div className="weq-ct-reply-quote">
               {msg.reply.origSenderName ? (
@@ -438,6 +446,7 @@ export function ChatTheaterStage({
   onBackToHighlights: () => void;
 }) {
   const saveExportMutation = trpc.account.chatTheater?.saveExport?.useMutation?.();
+  const toast = useToastApi();
 
   // 实时脱敏视图（复用 mergeForward/anonymize.ts；同时服务于舞台重播、WebM、离线 HTML 与 PNG）
   const anonView = useMemo(
@@ -453,8 +462,19 @@ export function ChatTheaterStage({
   const [coldGapThresholdSec, setColdGapThresholdSec] = useState(DEFAULT_COLD_GAP_THRESHOLD_SEC);
   const [visibleCount, setVisibleCount] = useState(() => (total > 0 ? 1 : 0));
   const [instantThrough, setInstantThrough] = useState(0);
-  const [coldGapToast, setColdGapToast] = useState<string | null>(null);
   const [userScrolledUp, setUserScrolledUp] = useState(false);
+
+  const pushColdGapToast = useCallback(
+    (label: string) => {
+      toast.push({
+        key: 'chat-theater-cold-gap',
+        tone: 'info',
+        title: label,
+        ttl: 1900,
+      });
+    },
+    [toast],
+  );
 
   // 导出前隐私确认 & 导出状态
   const [pendingExport, setPendingExport] = useState<TheaterExportKind | null>(null);
@@ -486,7 +506,6 @@ export function ChatTheaterStage({
     setInstantThrough(0);
     setPlaying(total > 1);
     setUserScrolledUp(false);
-    setColdGapToast(null);
   }, [packet.conv, packet.startTime, packet.endTime, packet.sourceMode, total]);
 
   // 播控定时器
@@ -500,26 +519,20 @@ export function ChatTheaterStage({
     const waitMs = Math.max(120, Math.round(nextStep.delayMs / speed));
     const timer = window.setTimeout(() => {
       if (nextStep.coldGap) {
-        setColdGapToast(nextStep.coldGap.label);
+        pushColdGapToast(nextStep.coldGap.label);
       }
       setVisibleCount((c) => Math.min(total, c + 1));
     }, waitMs);
     return () => window.clearTimeout(timer);
-  }, [playing, visibleCount, total, schedule, speed]);
+  }, [playing, visibleCount, total, schedule, speed, pushColdGapToast]);
 
-  // 冷场压缩轻提示自动淡出
-  useEffect(() => {
-    if (!coldGapToast) return;
-    const t = window.setTimeout(() => setColdGapToast(null), 1900);
-    return () => window.clearTimeout(t);
-  }, [coldGapToast]);
-
-  // 平滑跟随滚动到底部
+  // 平滑跟随滚动到底部（尊重系统减少动态效果偏好）
   useEffect(() => {
     if (userScrolledUp) return;
     const el = stageRef.current;
     if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    const reduced = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    el.scrollTo({ top: el.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });
   }, [visibleCount, userScrolledUp]);
 
   const handleStageScroll = useCallback(() => {
@@ -532,7 +545,9 @@ export function ChatTheaterStage({
   const scrollToLatest = useCallback(() => {
     setUserScrolledUp(false);
     const el = stageRef.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    if (!el) return;
+    const reduced = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    el.scrollTo({ top: el.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });
   }, []);
 
   const handleScrub = useCallback(
@@ -540,7 +555,6 @@ export function ChatTheaterStage({
       const clamped = Math.max(0, Math.min(total, nextCount));
       setInstantThrough(clamped);
       setVisibleCount(clamped);
-      setColdGapToast(null);
     },
     [total],
   );
@@ -550,7 +564,6 @@ export function ChatTheaterStage({
     setVisibleCount(total > 0 ? 1 : 0);
     setPlaying(total > 1);
     setUserScrolledUp(false);
-    setColdGapToast(null);
   }, [total]);
 
   const handleStepForward = useCallback(() => {
@@ -558,10 +571,10 @@ export function ChatTheaterStage({
     setVisibleCount((c) => {
       const next = Math.min(total, c + 1);
       const step = schedule[c];
-      if (step?.coldGap) setColdGapToast(step.coldGap.label);
+      if (step?.coldGap) pushColdGapToast(step.coldGap.label);
       return next;
     });
-  }, [total, schedule]);
+  }, [total, schedule, pushColdGapToast]);
 
   const persistExportBlob = useCallback(
     async (
@@ -783,6 +796,7 @@ export function ChatTheaterStage({
   useEffect(() => () => exportAbortRef.current?.abort(), []);
 
   const currentMessage = activePacket.messages[Math.max(0, visibleCount - 1)];
+  const finished = total > 0 && visibleCount >= total;
   const exportLabel =
     pendingExport === 'webm'
       ? 'WebM 视频'
@@ -792,25 +806,26 @@ export function ChatTheaterStage({
 
   return (
     <div className="weq-ct-stage-shell">
-      {/* 剧场顶栏：返回 / 脱敏三态切换 / 防撤回彩蛋 / 导出入口 */}
+      {/* 剧场顶栏：返回 / 统计摘要 / 脱敏三态切换 / 防撤回彩蛋 / 导出入口 */}
       <div className="weq-ct-stage-toolbar">
         <div className="weq-ct-stage-left">
           {canBackToHighlights ? (
-            <button type="button" className="weq-ct-btn is-ghost" onClick={onBackToHighlights}>
-              <ChevronLeft size={15} />
+            <button
+              type="button"
+              className="weq-set-btn weq-set-btn-sm weq-ct-btn-ghost"
+              onClick={onBackToHighlights}
+            >
+              <ChevronLeft size={15} aria-hidden />
               片段列表
             </button>
           ) : null}
-          <div className="weq-ct-stage-meta">
-            <span className="weq-ct-stage-title">{activePacket.title}</span>
-            <span className="weq-ct-stage-sub weq-number">
-              <span>{activePacket.stats.totalMessages} 条</span>
-              <span>{activePacket.stats.participantCount} 人</span>
-              {activePacket.stats.recallCount > 0 ? (
-                <span>{activePacket.stats.recallCount} 撤回</span>
-              ) : null}
-            </span>
-          </div>
+          <span className="weq-ct-stage-sub weq-number">
+            <span>{activePacket.stats.totalMessages} 条消息</span>
+            <span>{activePacket.stats.participantCount} 人参与</span>
+            {activePacket.stats.recallCount > 0 ? (
+              <span>{activePacket.stats.recallCount} 撤回</span>
+            ) : null}
+          </span>
         </div>
 
         <div className="weq-ct-stage-actions">
@@ -830,7 +845,7 @@ export function ChatTheaterStage({
                 aria-pressed={privacyMode === id}
                 onClick={() => onChangePrivacyMode(id)}
               >
-                <Icon size={13} />
+                <Icon size={13} aria-hidden />
                 {label}
               </button>
             ))}
@@ -844,42 +859,42 @@ export function ChatTheaterStage({
             onClick={() => onChangeAntiRecallEasterEgg(!antiRecallEasterEgg)}
             title="开启后，有防撤回留存原文的消息会先闪烁展示约 1.2 秒再淡出变为撤回灰条"
           >
-            <RotateCcw size={13} />
+            <RotateCcw size={13} aria-hidden />
             防撤回彩蛋
           </button>
 
-          {/* 导出按钮组 */}
+          {/* 导出按钮组（次级工具按钮，避免与播控主按钮争抢视觉重心） */}
           <div className="weq-ct-export-group">
             <button
               type="button"
-              className="weq-ct-btn"
+              className="weq-set-btn weq-set-btn-sm"
               disabled={Boolean(exportState?.busy) || total === 0}
               onClick={() => setPendingExport('webm')}
               title={
                 webmSupport.supported ? undefined : webmSupport.reason || '当前环境不支持 WebM 录制'
               }
             >
-              <Film size={14} />
+              <Film size={14} aria-hidden />
               导出 WebM
             </button>
             <button
               type="button"
-              className="weq-ct-btn is-primary"
+              className="weq-set-btn weq-set-btn-sm"
               disabled={Boolean(exportState?.busy) || total === 0}
               onClick={() => setPendingExport('html')}
             >
-              <FileCode2 size={14} />
+              <FileCode2 size={14} aria-hidden />
               离线 HTML
             </button>
             <button
               type="button"
-              className="weq-ct-btn is-icon"
+              className="weq-set-btn weq-set-btn-sm weq-ct-btn-icon"
               disabled={Boolean(exportState?.busy) || total === 0}
               onClick={() => setPendingExport('png')}
               title="导出当前舞台 PNG 截图"
               aria-label="导出舞台 PNG 截图"
             >
-              <Camera size={14} />
+              <Camera size={14} aria-hidden />
             </button>
           </div>
         </div>
@@ -888,7 +903,7 @@ export function ChatTheaterStage({
       {/* 脱敏风险提示（来自 mergeForward/anonymize.ts） */}
       {privacyMode !== 'original' && anonView.warnings.length > 0 ? (
         <div className="weq-ct-notice-bar" role="status">
-          <AlertTriangle size={14} />
+          <AlertTriangle size={14} aria-hidden />
           <span>
             已启用「{privacyModeLabel(privacyMode)}」（
             {anonView.warnings.map((w) => w.message).join('；')}）
@@ -901,7 +916,11 @@ export function ChatTheaterStage({
         <div className="weq-ct-export-confirm" role="dialog" aria-label="导出前脱敏状态确认">
           <div className="weq-ct-export-confirm-body">
             <div className="weq-ct-export-confirm-title">
-              {privacyMode === 'original' ? <ShieldAlert size={16} /> : <ShieldCheck size={16} />}
+              {privacyMode === 'original' ? (
+                <ShieldAlert size={16} aria-hidden />
+              ) : (
+                <ShieldCheck size={16} aria-hidden />
+              )}
               <strong>
                 导出{exportLabel}（当前：{privacyModeLabel(privacyMode)}）
               </strong>
@@ -926,18 +945,18 @@ export function ChatTheaterStage({
               <>
                 <button
                   type="button"
-                  className="weq-ct-btn is-primary"
+                  className="weq-set-btn weq-set-btn-primary weq-set-btn-sm"
                   onClick={() => void runExportWithMode('html', privacyMode)}
                 >
-                  <FileCode2 size={14} />
+                  <FileCode2 size={14} aria-hidden />
                   改导离线 HTML
                 </button>
                 <button
                   type="button"
-                  className="weq-ct-btn"
+                  className="weq-set-btn weq-set-btn-sm"
                   onClick={() => void runExportWithMode('png', privacyMode)}
                 >
-                  <Camera size={14} />
+                  <Camera size={14} aria-hidden />
                   改导 PNG 截图
                 </button>
               </>
@@ -945,21 +964,21 @@ export function ChatTheaterStage({
               <>
                 <button
                   type="button"
-                  className="weq-ct-btn is-primary"
+                  className="weq-set-btn weq-set-btn-primary weq-set-btn-sm"
                   onClick={() => void runExportWithMode(pendingExport, 'alias')}
                 >
                   切代号脱敏并导出
                 </button>
                 <button
                   type="button"
-                  className="weq-ct-btn"
+                  className="weq-set-btn weq-set-btn-sm"
                   onClick={() => void runExportWithMode(pendingExport, 'anonymous')}
                 >
                   切彻底匿名并导出
                 </button>
                 <button
                   type="button"
-                  className="weq-ct-btn is-ghost"
+                  className="weq-set-btn weq-set-btn-sm weq-ct-btn-ghost"
                   onClick={() => void runExportWithMode(pendingExport, 'original')}
                 >
                   仍按原样导出
@@ -968,7 +987,7 @@ export function ChatTheaterStage({
             ) : (
               <button
                 type="button"
-                className="weq-ct-btn is-primary"
+                className="weq-set-btn weq-set-btn-primary weq-set-btn-sm"
                 onClick={() => void runExportWithMode(pendingExport, privacyMode)}
               >
                 确认导出{exportLabel}
@@ -976,11 +995,11 @@ export function ChatTheaterStage({
             )}
             <button
               type="button"
-              className="weq-ct-btn is-icon"
+              className="weq-set-btn weq-set-btn-sm weq-ct-btn-icon"
               onClick={() => setPendingExport(null)}
               aria-label="取消导出"
             >
-              <X size={14} />
+              <X size={14} aria-hidden />
             </button>
           </div>
         </div>
@@ -990,7 +1009,7 @@ export function ChatTheaterStage({
       {exportState ? (
         <div className={cn('weq-ct-export-status', exportState.error && 'is-error')} role="status">
           <div className="weq-ct-export-status-text">
-            {exportState.busy ? <Loader2 size={14} className="weq-ct-spin" /> : null}
+            {exportState.busy ? <LoadingSpinner size="sm" /> : null}
             <span>{exportState.error || exportState.message}</span>
           </div>
           {exportState.busy ? (
@@ -1000,7 +1019,7 @@ export function ChatTheaterStage({
               </div>
               <button
                 type="button"
-                className="weq-ct-btn is-ghost"
+                className="weq-set-btn weq-set-btn-sm weq-ct-btn-ghost"
                 onClick={() => exportAbortRef.current?.abort()}
               >
                 取消
@@ -1009,11 +1028,11 @@ export function ChatTheaterStage({
           ) : (
             <button
               type="button"
-              className="weq-ct-btn is-icon"
+              className="weq-set-btn weq-set-btn-sm weq-ct-btn-icon"
               onClick={() => setExportState(null)}
               aria-label="关闭提示"
             >
-              <X size={14} />
+              <X size={14} aria-hidden />
             </button>
           )}
         </div>
@@ -1029,8 +1048,11 @@ export function ChatTheaterStage({
         >
           {total === 0 ? (
             <div className="weq-ct-state">
-              <strong>当前片段没有可回放的消息</strong>
-              <p>请返回挑选其他片段，或在聊天记录中重新选择消息。</p>
+              <EmptyState
+                compact
+                title="当前片段没有可回放的消息"
+                body="请返回挑选其他片段，或在聊天记录中重新选择消息。"
+              />
             </div>
           ) : (
             activePacket.messages.slice(0, visibleCount).map((msg, idx) => {
@@ -1056,18 +1078,10 @@ export function ChatTheaterStage({
           )}
         </div>
 
-        {/* 冷场压缩闪过轻提示 */}
-        {coldGapToast ? (
-          <div className="weq-ct-cold-gap-toast" role="status">
-            <Timer size={13} />
-            <span>{coldGapToast}</span>
-          </div>
-        ) : null}
-
         {/* 手动上翻后一键回到最新出场 */}
         {userScrolledUp ? (
           <button type="button" className="weq-ct-scroll-latest" onClick={scrollToLatest}>
-            <ArrowDown size={14} />
+            <ArrowDown size={14} aria-hidden />
             回到最新出场
           </button>
         ) : null}
@@ -1089,7 +1103,7 @@ export function ChatTheaterStage({
             onChange={(ev) => handleScrub(Number(ev.target.value))}
           />
           <span className="weq-ct-clock weq-number">
-            {currentMessage ? formatClock(currentMessage.sendTime) : '--:--'}
+            {currentMessage ? formatTheaterClock(currentMessage.sendTime) : '--:--'}
           </span>
         </div>
 
@@ -1097,35 +1111,43 @@ export function ChatTheaterStage({
           <div className="weq-ct-controls-group">
             <button
               type="button"
-              className="weq-ct-btn is-primary"
+              className="weq-set-btn weq-set-btn-primary weq-set-btn-sm"
               disabled={total === 0}
               onClick={() => {
-                if (visibleCount >= total) {
+                if (finished) {
                   handleRestart();
                 } else {
                   setPlaying((p) => !p);
                 }
               }}
             >
-              {playing ? <Pause size={14} /> : <Play size={14} />}
-              {playing ? '暂停' : visibleCount >= total ? '重播' : '播放'}
+              {playing ? (
+                <Pause size={14} aria-hidden />
+              ) : finished ? (
+                <RotateCcw size={14} aria-hidden />
+              ) : (
+                <Play size={14} aria-hidden />
+              )}
+              {playing ? '暂停' : finished ? '重播' : '播放'}
             </button>
+            {!finished ? (
+              <button
+                type="button"
+                className="weq-set-btn weq-set-btn-sm"
+                disabled={total === 0}
+                onClick={handleRestart}
+              >
+                <RotateCcw size={14} aria-hidden />
+                重播
+              </button>
+            ) : null}
             <button
               type="button"
-              className="weq-ct-btn"
-              disabled={total === 0}
-              onClick={handleRestart}
-            >
-              <RotateCcw size={14} />
-              重播
-            </button>
-            <button
-              type="button"
-              className="weq-ct-btn"
+              className="weq-set-btn weq-set-btn-sm"
               disabled={visibleCount >= total}
               onClick={handleStepForward}
             >
-              <SkipForward size={14} />
+              <SkipForward size={14} aria-hidden />
               下一条
             </button>
           </div>

@@ -8,6 +8,7 @@
  * - 在不支持 `MediaRecorder` / `captureStream` 的 Web/Remote 环境中优雅探测并提示使用离线 HTML 或 PNG。
  */
 
+import { formatClock as formatBeijingClock } from '@weq/time';
 import { buildTheaterSchedule } from './coldGap';
 import type { TheaterMessageItem, TheaterPacket, TheaterPrivacyMode } from './types';
 
@@ -63,7 +64,7 @@ interface StagePalette {
   pillBg: string;
 }
 
-function readStagePalette(): StagePalette {
+export function readStagePalette(): StagePalette {
   const isDark =
     typeof document !== 'undefined' &&
     (document.documentElement.getAttribute('data-theme') === 'dark' ||
@@ -82,7 +83,12 @@ function readStagePalette(): StagePalette {
     accent: pick('--weq-accent-effective', isDark ? '#3aa0ff' : '#0099ff'),
     bubbleOther: pick('--weq-chat-bubble-other', isDark ? '#1e2736' : '#ffffff'),
     bubbleMine: pick('--weq-chat-bubble-mine', isDark ? '#2578d8' : '#0099ff'),
-    bubbleMineFg: pick('--weq-accent-on', '#ffffff'),
+    bubbleMineFg: pick(
+      '--weq-chat-mine-ink',
+      isDark
+        ? pick('--weq-fg-primary', '#edf2f7')
+        : pick('--weq-accent-solid-foreground', '#ffffff'),
+    ),
     pillBg: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.06)',
   };
 }
@@ -148,8 +154,7 @@ function drawRoundedRect(
 
 function formatClock(sec: number): string {
   if (!sec) return '--:--';
-  const d = new Date(sec * 1000);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+  return formatBeijingClock(sec * 1000, 'second') || '--:--';
 }
 
 interface RenderItem {
@@ -368,13 +373,27 @@ function drawStageFrame(
 
       let textY = bubbleY + 12;
       if (msg.reply) {
-        ctx.fillStyle = mine ? 'rgba(255,255,255,0.16)' : 'rgba(127,127,127,0.12)';
+        ctx.save();
+        if (mine) {
+          ctx.globalAlpha = 0.14;
+          ctx.fillStyle = palette.bubbleMineFg;
+        } else {
+          ctx.fillStyle = 'rgba(127,127,127,0.12)';
+        }
         drawRoundedRect(ctx, bubbleX + 10, textY, block.bubbleW - 20, 26, 8);
         ctx.fill();
+        ctx.restore();
         ctx.font = '12px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-        ctx.fillStyle = mine ? 'rgba(255,255,255,0.9)' : palette.fgMuted;
+        ctx.save();
+        if (mine) {
+          ctx.globalAlpha = 0.88;
+          ctx.fillStyle = palette.bubbleMineFg;
+        } else {
+          ctx.fillStyle = palette.fgMuted;
+        }
         const repStr = `${msg.reply.origSenderName ? `${msg.reply.origSenderName}: ` : ''}${msg.reply.summary}`;
         ctx.fillText(repStr.slice(0, 34), bubbleX + 18, textY + 17);
+        ctx.restore();
         textY += 32;
       }
 
@@ -387,8 +406,15 @@ function drawStageFrame(
 
       if (msg.recall?.hasOriginal && antiRecallEasterEgg) {
         ctx.font = '11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-        ctx.fillStyle = mine ? 'rgba(255,255,255,0.85)' : palette.accent;
+        ctx.save();
+        if (mine) {
+          ctx.globalAlpha = 0.85;
+          ctx.fillStyle = palette.bubbleMineFg;
+        } else {
+          ctx.fillStyle = palette.accent;
+        }
         ctx.fillText('撤回前原文（即将撤回）', bubbleX + 14, textY + 12);
+        ctx.restore();
       }
 
       // Reactions

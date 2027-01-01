@@ -106,8 +106,11 @@ export async function downloadNewspaperCanvasPng(
           accent: '#2563eb',
         };
 
+  const photoById = new Map(draft.allPhotos.map((p) => [p.id, p]));
   const pickedPhotos = showPhotos
-    ? draft.allPhotos.filter((p) => selectedPhotoIds.includes(p.id)).slice(0, 3)
+    ? selectedPhotoIds
+        .map((id) => photoById.get(id))
+        .filter((p): p is NonNullable<typeof p> => Boolean(p))
     : [];
   const loadedImages: Array<{ img: HTMLImageElement; caption: string; credit: string }> = [];
   for (const photo of pickedPhotos) {
@@ -166,8 +169,10 @@ export async function downloadNewspaperCanvasPng(
     y += wrapLines(mctx, body, inner - 28, 6).length * 22 + 34;
   }
 
-  if (loadedImages.length > 1) {
-    y += 230;
+  const extraImages = loadedImages.slice(1);
+  if (extraImages.length > 0) {
+    const rows = Math.ceil(extraImages.length / 2);
+    y += 32 + rows * 212;
   }
 
   y += 130; // trivia + footer
@@ -314,6 +319,43 @@ export async function downloadNewspaperCanvasPng(
       curY += 21;
     }
     curY += 16;
+  }
+
+  // 群内实拍图辑（渲染除主图外的所有已选图，与页面展示保持一致）
+  if (extraImages.length > 0) {
+    ctx.fillStyle = palette.ink;
+    ctx.font = `700 14px ${sans}`;
+    ctx.fillText(`群内实拍图辑（共附图 ${loadedImages.length} 帧）`, pad, curY);
+    curY += 16;
+    const gap = 14;
+    const cellW = Math.floor((inner - gap) / 2);
+    const cellImgH = 156;
+    for (let i = 0; i < extraImages.length; i += 2) {
+      const rowItems = extraImages.slice(i, i + 2);
+      rowItems.forEach((item, colIdx) => {
+        const x = pad + colIdx * (cellW + gap);
+        ctx.save();
+        ctx.fillStyle = palette.card;
+        ctx.fillRect(x, curY, cellW, cellImgH);
+        const scaleCover = Math.max(
+          cellW / item.img.naturalWidth,
+          cellImgH / item.img.naturalHeight,
+        );
+        const sw = cellW / scaleCover;
+        const sh = cellImgH / scaleCover;
+        const sx = (item.img.naturalWidth - sw) / 2;
+        const sy = (item.img.naturalHeight - sh) / 2;
+        ctx.drawImage(item.img, sx, sy, sw, sh, x, curY, cellW, cellImgH);
+        ctx.strokeStyle = palette.border;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x, curY, cellW, cellImgH);
+        ctx.restore();
+        ctx.fillStyle = palette.muted;
+        ctx.font = `400 11.5px ${sans}`;
+        ctx.fillText(`${item.caption}（${item.credit}）`.slice(0, 32), x, curY + cellImgH + 18);
+      });
+      curY += cellImgH + 42;
+    }
   }
 
   // 底部编者按

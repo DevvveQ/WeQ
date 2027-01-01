@@ -1,27 +1,28 @@
 import {
-  Clapperboard,
   Flame,
-  Loader2,
   MessageSquare,
   Play,
   RefreshCw,
   RotateCcw,
   SmilePlus,
+  Theater,
   Users,
 } from 'lucide-react';
+import { formatClock as formatBeijingClock, formatDate as formatBeijingDate } from '@weq/time';
+import { EmptyState } from '../EmptyState';
+import { LoadingSpinner, PanelLoading } from '../LoadingIndicator';
 import {
   THEATER_RANGE_PRESETS,
   type ChatTheaterHighlightClip,
   type DetectHighlightsResult,
 } from './types';
 
-function formatClipTimeRange(startSec: number, endSec: number): string {
-  const start = new Date(startSec * 1000);
-  const end = new Date(endSec * 1000);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const ymd = `${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`;
-  const hm1 = `${pad(start.getHours())}:${pad(start.getMinutes())}`;
-  const hm2 = `${pad(end.getHours())}:${pad(end.getMinutes())}`;
+export function formatClipTimeRange(startSec: number, endSec: number): string {
+  const startMs = startSec * 1000;
+  const endMs = endSec * 1000;
+  const ymd = formatBeijingDate(startMs);
+  const hm1 = formatBeijingClock(startMs, 'minute');
+  const hm2 = formatBeijingClock(endMs, 'minute');
   return `${ymd} ${hm1}–${hm2}`;
 }
 
@@ -141,34 +142,35 @@ export function ChatTheaterHighlightsView({
           ) : (
             <span>正在扫描「{title}」的密集聊天片段…</span>
           )}
-          {fetching && !loading ? (
-            <Loader2 size={14} className="weq-ct-spin" aria-label="正在刷新" />
-          ) : null}
+          {fetching && !loading ? <LoadingSpinner size="sm" ariaLabel="正在刷新" /> : null}
         </div>
       </div>
 
       {loading ? (
-        <div className="weq-ct-state" role="status">
-          <Loader2 size={24} className="weq-ct-spin" />
-          <strong>正在按消息密度查找刷屏片段…</strong>
-          <p>仅只读扫描当前会话索引列，不会写入或修改 QQ 数据库。</p>
-        </div>
+        <PanelLoading>正在按消息密度查找刷屏片段…</PanelLoading>
       ) : error ? (
         <div className="weq-ct-state is-error" role="alert">
-          <strong>扫描失败</strong>
-          <p>{error}</p>
-          <button type="button" className="weq-ct-btn" onClick={onRetry}>
-            <RefreshCw size={14} />
-            重试
-          </button>
+          <EmptyState
+            compact
+            icon={<Theater />}
+            title="扫描失败"
+            body={error}
+            action={
+              <button type="button" className="weq-set-btn weq-set-btn-sm" onClick={onRetry}>
+                <RefreshCw size={14} aria-hidden />
+                重试
+              </button>
+            }
+          />
         </div>
       ) : clips.length === 0 ? (
         <div className="weq-ct-state">
-          <Clapperboard size={28} />
-          <strong>这个时间段没有检测到密集刷屏片段</strong>
-          <p>
-            可以切换更长时间范围（如「近 1 年 / 全历史」），或在聊天里多选任意消息直接开启实况剧场。
-          </p>
+          <EmptyState
+            compact
+            icon={<Theater />}
+            title="这个时间段没有检测到密集刷屏片段"
+            body="可以切换更长时间范围（如「近 1 年 / 全历史」），或在聊天里多选任意消息直接开启实况剧场。"
+          />
         </div>
       ) : (
         <div className="weq-ct-clip-grid" role="list">
@@ -240,10 +242,10 @@ export function ChatTheaterHighlightsView({
                 </div>
                 <button
                   type="button"
-                  className="weq-ct-btn is-primary"
+                  className="weq-set-btn weq-set-btn-sm weq-ct-enter-btn"
                   onClick={() => onSelectClip(clip)}
                 >
-                  <Play size={14} />
+                  <Play size={14} aria-hidden />
                   进入实况剧场
                 </button>
               </div>

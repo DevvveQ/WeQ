@@ -3,9 +3,10 @@
  * 复用 WeQ 既有 `localFileUrl` / `mediaUrl('pic', ...)` 链路，桌面端与 Web 端统一工作。
  */
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
-import { ImageOff } from 'lucide-react';
 import type { GroupEventPhoto } from '@weq/service';
+import { cn } from '../../im-template/template/classNames';
 import { localFileUrl, mediaUrl } from '../../lib/resourceUrl';
+import { MediaPlaceholderBody } from '../MediaPlaceholder';
 
 export function buildGroupEventPhotoCandidates(photo: GroupEventPhoto): string[] {
   const candidates: string[] = [];
@@ -59,13 +60,14 @@ export function GroupEventPhotoImg({
   if (failed || !src) {
     return (
       <div
-        className={`weq-ge-photo-fallback ${className ?? ''}`}
+        className={cn('weq-ge-photo-fallback', className)}
         style={style}
         role="img"
         aria-label={alt}
       >
-        <ImageOff size={18} aria-hidden />
-        <span>图片暂未缓存</span>
+        <span className="weq-image-placeholder" data-placeholder-state="failed">
+          <MediaPlaceholderBody state="failed" label="图片" interactive={false} />
+        </span>
       </div>
     );
   }

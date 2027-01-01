@@ -148,6 +148,11 @@ export function GroupRadioTab({
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
   const [activeLineIdx, setActiveLineIdx] = useState(0);
   const [waveTick, setWaveTick] = useState(0);
+  const [reducedMotion, setReducedMotion] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches),
+  );
   const [exportingAudio, setExportingAudio] = useState(false);
 
   // 音频播放引用
@@ -259,22 +264,32 @@ export function GroupRadioTab({
     };
   }, [stopAllPlayback, revokeAudioUrls]);
 
-  // 监听播放波形动画
+  // 跟踪系统减少动态效果偏好
   useEffect(() => {
-    if (!playing) return;
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => setReducedMotion(mq.matches);
+    sync();
+    mq.addEventListener?.('change', sync);
+    return () => mq.removeEventListener?.('change', sync);
+  }, []);
+
+  // 监听播放波形动画（减少动态效果时保持静态电平，不启定时器）
+  useEffect(() => {
+    if (!playing || reducedMotion) return;
     const timer = window.setInterval(() => {
       setWaveTick((t) => (t + 1) % 10000);
     }, 110);
     return () => window.clearInterval(timer);
-  }, [playing]);
+  }, [playing, reducedMotion]);
 
   // 字幕同步居中滚动
   useEffect(() => {
     const el = lineRefs.current.get(activeLineIdx);
     if (el && playing) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      el.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'nearest' });
     }
-  }, [activeLineIdx, playing]);
+  }, [activeLineIdx, playing, reducedMotion]);
 
   const requestRange = useMemo(
     () => (filterRange.kind === 'bounded' ? { from: filterRange.from, to: filterRange.to } : {}),

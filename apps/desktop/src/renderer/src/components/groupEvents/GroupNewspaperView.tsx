@@ -66,7 +66,7 @@ export function GroupNewspaperView({
 }: GroupNewspaperViewProps) {
   const photos = filterPhotos(draft, showPhotos, selectedPhotoIds);
   const heroPhoto = photos[0];
-  const galleryPhotos = photos.slice(1, 7);
+  const galleryPhotos = photos.slice(1);
   const canLocate = Boolean(onLocateSource && !exportMode);
 
   if (editionStyle === 'magazine') {
@@ -81,9 +81,7 @@ export function GroupNewspaperView({
             <span>{draft.issueNumber}</span>
             <span>{draft.dateLabel}</span>
           </span>
-          <span className="weq-ge-mag-tag">
-            {draft.modeUsed === 'ai' ? 'AI 润色版' : '本地排版'}
-          </span>
+          <span className="weq-ge-mag-tag">{draft.modeUsed === 'ai' ? 'AI 润色' : '本地排版'}</span>
         </header>
 
         <section className="weq-ge-mag-cover">
@@ -188,12 +186,13 @@ export function GroupNewspaperView({
                       <button
                         type="button"
                         className="weq-ge-paper-source-btn"
+                        title="跳转到原消息"
                         onClick={() =>
                           onLocateSource?.(draft.featuredQuotes[0]!.source!.messageKey)
                         }
                       >
                         <MapPin size={11} aria-hidden />
-                        定位
+                        原消息
                       </button>
                     ) : null}
                   </footer>
@@ -276,9 +275,11 @@ export function GroupNewspaperView({
                       <button
                         type="button"
                         className="weq-ge-paper-source-btn"
+                        title={`跳转到原消息 #${col.source.seq || col.source.msgId}`}
                         onClick={() => onLocateSource?.(col.source!.messageKey)}
                       >
-                        <MapPin size={11} aria-hidden />#{col.source.seq || col.source.msgId}
+                        <MapPin size={11} aria-hidden />
+                        原消息
                       </button>
                     ) : null}
                   </div>
@@ -362,10 +363,11 @@ export function GroupNewspaperView({
               <button
                 type="button"
                 className="weq-ge-paper-source-btn"
+                title={`跳转到原消息 #${draft.leadArticle.source.seq || draft.leadArticle.source.msgId}`}
                 onClick={() => onLocateSource?.(draft.leadArticle.source!.messageKey)}
               >
                 <MapPin size={11} aria-hidden />
-                溯源 #{draft.leadArticle.source.seq || draft.leadArticle.source.msgId}
+                原消息
               </button>
             ) : null}
           </div>
@@ -405,10 +407,11 @@ export function GroupNewspaperView({
                   <button
                     type="button"
                     className="weq-ge-paper-source-btn"
+                    title="跳转到原消息"
                     onClick={() => onLocateSource?.(heroPhoto.photo.messageKey)}
                   >
                     <MapPin size={11} aria-hidden />
-                    跳原消息
+                    原消息
                   </button>
                 ) : null}
               </div>
@@ -433,10 +436,11 @@ export function GroupNewspaperView({
                   <button
                     type="button"
                     className="weq-ge-paper-source-btn"
+                    title="跳转到原消息"
                     onClick={() => onLocateSource?.(q.source!.messageKey)}
                   >
                     <MapPin size={11} aria-hidden />
-                    原话
+                    原消息
                   </button>
                 ) : null}
               </footer>
@@ -483,7 +487,7 @@ export function GroupNewspaperView({
             <span>共附图 {photos.length} 帧</span>
           </div>
           <div className="weq-ge-vin-strip-grid">
-            {galleryPhotos.slice(0, 4).map((item) => (
+            {galleryPhotos.map((item) => (
               <figure key={item.photo.id} className="weq-ge-vin-strip-item">
                 <div className="weq-ge-vin-photo-frame is-compact">
                   <GroupEventPhotoImg

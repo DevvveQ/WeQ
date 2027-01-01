@@ -12,6 +12,7 @@ import {
   Search,
   Settings2,
   Sparkles,
+  Theater,
   Users,
   UsersRound,
   Wrench,
@@ -230,7 +231,7 @@ export function ConversationMessageActions({
       ? [
           {
             label: '实况剧场',
-            icon: <Clapperboard size={16} />,
+            icon: <Theater size={16} />,
             action: onChatTheater,
           },
         ]

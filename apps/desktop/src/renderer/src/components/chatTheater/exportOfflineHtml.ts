@@ -219,6 +219,7 @@ button.active { background: color-mix(in srgb, var(--accent) 16%, var(--surface-
 @keyframes popIn { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: scale(1); } }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes recallPulse { 0%,100% { filter: brightness(1); } 50% { filter: brightness(1.08); } }
+@media (prefers-reduced-motion: reduce) { .msg-row, .reaction-chip, .gray-tip, .cold-gap, .bubble.recall-flash { animation: none !important; transition: none !important; } .stage { scroll-behavior: auto; } }
 @media (max-width: 640px) { .app { max-width: 100%; } .col { max-width: 82%; } }
 </style>
 </head>
@@ -293,9 +294,9 @@ button.active { background: color-mix(in srgb, var(--accent) 16%, var(--surface-
   }
   function fmtTime(sec) {
     if (!sec) return '--:--';
-    const d = new Date(sec * 1000);
+    const d = new Date(sec * 1000 + 8 * 3600 * 1000);
     const pad = (n) => String(n).padStart(2, '0');
-    return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+    return pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ':' + pad(d.getUTCSeconds());
   }
   function fmtGap(sec) {
     const s = Math.max(1, Math.round(sec));
@@ -316,7 +317,9 @@ button.active { background: color-mix(in srgb, var(--accent) 16%, var(--surface-
     btnRecall.textContent = easterEgg ? '防撤回彩蛋（开）' : '防撤回彩蛋（关）';
     btnColdGap.classList.toggle('on', compressColdGaps);
     btnColdGap.textContent = compressColdGaps ? '压缩冷场（开）' : '压缩冷场（关）';
-    btnPlay.textContent = playing ? '暂停' : (cursor >= msgs.length ? '重播' : '播放');
+    const finished = cursor >= msgs.length;
+    btnPlay.textContent = playing ? '暂停' : (finished ? '重播' : '播放');
+    btnRestart.hidden = finished;
   }
   function makeGrayTip(text) {
     const div = document.createElement('div');
