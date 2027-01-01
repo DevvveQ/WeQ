@@ -14,6 +14,7 @@ import {
 import { OverlayLayer } from '../components/OverlayLayer';
 import { TabActivity } from '../components/RetainedTabs';
 import { HoverTooltip } from '../components/HoverTooltip';
+import { ToastHost } from '../components/Toast';
 import { WorkspacePages, WorkspaceContent } from '../components/WorkspacePages';
 import '../styles/group-resource-window.css';
 import type { Entry } from './useGroupResourceWindows.shared';
@@ -108,6 +109,7 @@ export function GroupResourceWindow({ entry, onClose }: { entry: Entry; onClose:
         <RenderDocumentContext.Provider value={popup.document}>
           <TabActivity active={!locked}>
             {workspace}
+            <ToastHost ownerDocument={popup.document} />
             {!locked ? <HoverTooltip /> : null}
           </TabActivity>
           {locked ? (
