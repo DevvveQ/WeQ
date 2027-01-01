@@ -452,6 +452,14 @@ html[data-theme][data-component-style='telegram']
 
 /* ── 聊天消息、圆润气泡（无尾巴）与悬浮日期胶囊 ─────────────────── */
 
+html[data-theme][data-component-style='telegram'][data-weq-layout='single'] body .chat-main {
+  background: var(--chat-surface);
+}
+
+html[data-theme][data-component-style='telegram'][data-weq-layout='single'] body .chat-pane {
+  background: transparent;
+}
+
 html[data-theme][data-component-style='telegram'] body .message-scroll {
   background: transparent;
 }

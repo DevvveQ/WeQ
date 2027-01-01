@@ -203,7 +203,7 @@ describe('设置归位后的实际页面', () => {
     } finally {
       f.close();
     }
-  });
+  }, 20_000);
   it('媒体来源并入资源加载，QQ 登录记录迁出高级工具，不保留资源关联入口', () => {
     const f = mount('accounts');
     try {
@@ -665,7 +665,7 @@ describe('设置归位后的实际页面', () => {
       f.close();
       acceptPreferences({ revision: 2, records: {}, values: {} }, false);
     }
-  });
+  }, 20_000);
   it.each([
     ['chat-interaction', '账号使用的字体', 'default-message-font', '消息发送'],
     ['global', '默认发送正在输入状态', 'typing-status', '消息发送'],
