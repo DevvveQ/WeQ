@@ -747,6 +747,19 @@ html[data-theme='dark'] .weq-tm-primary-btn {
   gap: 6px;
 }
 
+/* 浅色默认/云离皮肤下，确保蓝色己方气泡文字高对比度（兼容未注入 --weq-accent-on 场景）。 */
+html:not([data-theme='dark']):not(
+    [data-component-style='qqnt'],
+    [data-component-style='telegram'],
+    [data-component-style='liuli'],
+    [data-component-style='starrail']
+  )
+  .weq-tm-chat
+  .message-line.mine
+  .message-content:not(.qq-card-only, .qq-voice-only, .sticker-only, .markdown-image-only) {
+  color: var(--weq-accent-on, #ffffff);
+}
+
 .weq-tm-load-older {
   display: flex;
   justify-content: center;

@@ -310,9 +310,11 @@ function HighlightCard({
       <footer className="weq-otd-quote-foot">
         <div className="weq-otd-quote-origin">
           <span className="weq-otd-quote-sender">{item.isSelf ? '我' : item.senderName}</span>
-          <span className="weq-otd-quote-conv" title={item.convName}>
-            {item.convName}
-          </span>
+          {item.convName && (item.isSelf || item.senderName.trim() !== item.convName.trim()) ? (
+            <span className="weq-otd-quote-conv" title={item.convName}>
+              {item.convName}
+            </span>
+          ) : null}
           <span className="weq-otd-quote-time">{item.timeText}</span>
         </div>
 
