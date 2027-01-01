@@ -5,6 +5,7 @@ import {
   matchChatPaneShortcut,
   matchMainViewShortcut,
   shouldBlockAltArrow,
+  shouldBlockConversationEscape,
   type KeyEventLike,
 } from '../src/renderer/src/lib/chatShortcuts';
 import type { Conversation } from '../src/renderer/src/im-template/template/types';
@@ -178,5 +179,30 @@ describe('chatShortcuts', () => {
     expect(adjacentSelectableConversation(list, {}, 'pinned', 1)?.id).toBe('newer');
     expect(adjacentSelectableConversation(list, {}, 'newer', 1)?.id).toBe('older');
     expect(adjacentSelectableConversation(list, {}, 'older', 1)).toBeUndefined();
+  });
+
+  it('allows Esc to close conversation from composer or non-editable targets, but blocks other inputs', () => {
+    const pane = document.createElement('section');
+    const composer = document.createElement('div');
+    composer.className = 'composer-editor';
+    composer.setAttribute('contenteditable', 'true');
+    const composerChild = document.createElement('span');
+    composer.append(composerChild);
+    const groupSearch = document.createElement('input');
+    const sidebarButton = document.createElement('button');
+    const sidebarSearch = document.createElement('input');
+    pane.append(composer, groupSearch);
+    document.body.append(pane, sidebarButton, sidebarSearch);
+    try {
+      expect(shouldBlockConversationEscape(composerChild, composer, pane)).toBe(false);
+      expect(shouldBlockConversationEscape(document.body, document.body, pane)).toBe(false);
+      expect(shouldBlockConversationEscape(sidebarButton, sidebarButton, pane)).toBe(false);
+      expect(shouldBlockConversationEscape(groupSearch, groupSearch, pane)).toBe(true);
+      expect(shouldBlockConversationEscape(sidebarSearch, sidebarSearch, pane)).toBe(true);
+    } finally {
+      pane.remove();
+      sidebarButton.remove();
+      sidebarSearch.remove();
+    }
   });
 });

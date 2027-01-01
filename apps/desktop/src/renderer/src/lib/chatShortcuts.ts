@@ -46,6 +46,33 @@ export function isMultiLineComposer(editor: Element): boolean {
   return breaks.length === 1 && text.trim().length > 0;
 }
 
+const NON_COMPOSER_EDITABLE =
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+
+/**
+ * 判断 Esc 关闭当前会话时是否应避让当前焦点控件：
+ * - 当前会话自己的 `.composer-editor` 允许直接关闭会话（草稿保留）；
+ * - 其余输入框/下拉框/可编辑区（如侧栏搜索、群成员搜索、全局搜索）保留自身 Esc 行为。
+ */
+export function shouldBlockConversationEscape(
+  target: EventTarget | null | undefined,
+  activeElement: Element | null | undefined,
+  pane: HTMLElement | null | undefined,
+): boolean {
+  const ElementType =
+    pane?.ownerDocument?.defaultView?.Element ??
+    (typeof Element === 'undefined' ? undefined : Element);
+  if (!ElementType) return false;
+  const check = (node: unknown): boolean => {
+    if (!(node instanceof ElementType)) return false;
+    const editable = node.closest(NON_COMPOSER_EDITABLE);
+    if (!editable) return false;
+    const composer = node.closest('.composer-editor');
+    return !(composer && pane?.contains(composer));
+  };
+  return check(target) || check(activeElement);
+}
+
 /**
  * Alt+Up/Down 与 Alt+Shift+Down 在下拉菜单、普通输入框以及多行草稿中保留原生行为；
  * 单行或空聊天输入框允许直接切换会话，兼顾键盘流与段落移动/选区扩展。

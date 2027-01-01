@@ -433,7 +433,7 @@ describe('名片在线基础资料补全、冷却与强刷', () => {
     const toolbarButtons = [...host.querySelectorAll('.weq-profile-page-toolbar > button')].map(
       (b) => b.getAttribute('title'),
     );
-    expect(toolbarButtons).toEqual(['刷新资料', '会话设置', '关闭资料']);
+    expect(toolbarButtons).toEqual(['刷新资料', '会话设置']);
 
     detailsData = { targetUin: '10002', profession: 1, school: '新云端大学', errors: {} };
     regionData = { targetUin: '10002', regionText: '中国 四川 成都' };

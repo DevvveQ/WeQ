@@ -80,7 +80,7 @@ try {
         await page.keyboard.press('Escape');
         await settings.waitFor({ state: 'detached' });
         await page.getByRole('region', { name: '我的资料', exact: true }).waitFor();
-        await page.getByRole('button', { name: '关闭资料', exact: true }).click();
+        await page.keyboard.press('Escape');
         if (tool) {
           await page.locator('[data-source-tool]').waitFor();
           assert.equal(await page.locator('[data-source-tool]').textContent(), '1');

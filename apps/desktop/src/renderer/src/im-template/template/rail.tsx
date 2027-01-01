@@ -210,7 +210,10 @@ export function AppRail({
       if (!railRef.current?.contains(target)) setProfileOpen(false);
     }
     function closeOnEscape(event: globalThis.KeyboardEvent) {
-      if (event.key === 'Escape') setProfileOpen(false);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setProfileOpen(false);
+      }
     }
     document.addEventListener('pointerdown', closeFloating, true);
     document.addEventListener('keydown', closeOnEscape);

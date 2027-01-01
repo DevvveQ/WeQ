@@ -49,8 +49,8 @@ try {
         await page.goto(
           `http://127.0.0.1:${server.httpServer.address().port}/test/browser/profile-identity.html?short&${kind === 'friend' ? 'friend' : 'group'}`,
         );
-        const close = page.locator('.weq-profile-page-close');
-        await close.waitFor();
+        const toolbar = page.locator('.weq-profile-page-toolbar');
+        await toolbar.waitFor();
         await page.evaluate((theme) => {
           const store = window.profileIdentityQa.store.getState();
           store.setPreference(theme);
@@ -60,8 +60,14 @@ try {
           (theme) => document.documentElement.dataset.theme === theme,
           theme,
         );
-        const box = await close.boundingBox();
-        assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.y >= 0);
+        if (width <= 760) {
+          const back = page.locator('.weq-profile-page-back');
+          const box = await back.boundingBox();
+          assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.y >= 0);
+        } else {
+          assert.equal(await page.locator('.weq-profile-page-back').count(), 0);
+          assert.equal(await page.locator('.weq-profile-page-close').count(), 0);
+        }
         const headerLayout = await page
           .locator('.weq-profile-page-header--split')
           .evaluate((element) => {

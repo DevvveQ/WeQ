@@ -28,7 +28,7 @@ import '../../styles/group-card.css';
 import '../../styles/contact-workspace.css';
 import '../../styles/group-profile.css';
 import { DraftCloseContext, useDraftClose } from '../../lib/draftClose';
-import { useSurfaceEscape } from '../../lib/surfaceEscape';
+import { usePageEscape, useSurfaceEscape } from '../../lib/surfaceEscape';
 import { TabActivity } from '../RetainedTabs';
 import type { OverlayAnchor } from '../../lib/overlayAnchor.shared';
 
@@ -80,13 +80,9 @@ function GroupProfileBody({
   };
   const closing = useDraftClose(close, null);
   const page = useRef<HTMLElement>(null);
-  useSurfaceEscape(
-    page,
-    previewContent ? () => preview?.close() : closing.requestClose,
-    Boolean(embedded),
-    false,
-    20,
-  );
+  const escapeClose = previewContent ? () => preview?.close() : closing.requestClose;
+  useSurfaceEscape(page, escapeClose, Boolean(embedded), false, 20);
+  usePageEscape(page, escapeClose, Boolean(embedded));
   const register = useContext(ProfileNavigationGuardContext);
   const leave = useRef(closing.confirmLeave);
   leave.current = closing.confirmLeave;

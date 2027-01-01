@@ -142,8 +142,8 @@ import { messageImageAvailable, useMessageImage } from '../../hooks/useMessageIm
 import { selectionGapId, parseSelectionGap, type SelectionGap } from '../../lib/messageSelection';
 import { createSelectionGapIndex } from '../../lib/selectionGapIndex';
 import { hasActiveModal } from '../../lib/overlayStack';
-import { topSurface } from '../../lib/surfaceEscape';
-import { matchChatPaneShortcut } from '../../lib/chatShortcuts';
+import { hasVisibleSidecarPage, isSurfaceVisible, topSurface } from '../../lib/surfaceEscape';
+import { matchChatPaneShortcut, shouldBlockConversationEscape } from '../../lib/chatShortcuts';
 import { OverlayLayer } from '../../components/OverlayLayer';
 import { useWorkspaceSidecarOpen } from '../../components/WorkspacePages.shared';
 import { useAtAllMention } from '../../hooks/useAtAllMention';
@@ -2220,6 +2220,7 @@ function ChatPaneContent({
     function onKeyDown(event: KeyboardEvent) {
       if (hasActiveModal() || selectionMenu || event.defaultPrevented) return;
       if (event.key === 'Escape') {
+        event.preventDefault();
         selectionCancelRef.current?.();
         setSelectionMode(false);
       }
@@ -2997,27 +2998,35 @@ function ChatPaneContent({
     if (tabActive && !restrictedSource && !readOnly && message.conversationId === conversation?.id)
       startQuote(message);
   });
-  // 聊天区快捷键：Cmd/Ctrl+F 搜索当前会话聊天记录；无浮层且非多选时按 Esc 取消引用。
+  // 聊天区快捷键：Cmd/Ctrl+F 搜索当前会话聊天记录；
+  // 无浮层/子面板/多选/编辑态时，Esc 先收起扩展输入或取消引用，再直接关闭当前会话。
+  const hasActiveChatEscapeSubstate = Boolean(
+    selectionMode ||
+      contextMenu ||
+      avatarMenu ||
+      toolsOpen ||
+      emojiOpen ||
+      fontOpen ||
+      arkOpen ||
+      tuwenOpen ||
+      redPacketOpen ||
+      locationCardOpen ||
+      locationShareOpen ||
+      mentionMenu ||
+      slashMenu ||
+      voiceOpen ||
+      flashOpen ||
+      (elementModeOpen && !restrictedSource) ||
+      messageHistoryActive,
+  );
   const hasComposerQuoteCancelTarget = Boolean(
-    composerVisible &&
-      !composerCollapsed &&
-      pendingQuote &&
-      !selectionMode &&
-      !contextMenu &&
-      !toolsOpen &&
-      !emojiOpen &&
-      !fontOpen &&
-      !arkOpen &&
-      !tuwenOpen &&
-      !redPacketOpen &&
-      !locationCardOpen &&
-      !locationShareOpen &&
-      !mentionMenu &&
-      !slashMenu,
+    composerVisible && !composerCollapsed && pendingQuote && !hasActiveChatEscapeSubstate,
   );
   const handleChatPaneShortcut = useStableCallback((event: KeyboardEvent) => {
     if (!tabActive || !conversation) return;
     if (hasActiveModal()) return;
+    const pane = chatPaneRef.current;
+    if (pane && (!pane.isConnected || !isSurfaceVisible(pane, pane.ownerDocument))) return;
     const action = matchChatPaneShortcut(event);
     if (!action) return;
     if (action === 'search') {
@@ -3030,9 +3039,30 @@ function ChatPaneContent({
       return;
     }
     if (action === 'cancel-quote') {
-      if (!hasComposerQuoteCancelTarget || topSurface(document)) return;
+      if (topSurface(document) || hasVisibleSidecarPage(pane?.ownerDocument ?? document, pane))
+        return;
+      if (mobileGroupInfoVisible) {
+        event.preventDefault();
+        closeMobileGroupInfo();
+        return;
+      }
+      if (mobileComposerExpanded) {
+        event.preventDefault();
+        closeMobileComposerExpanded();
+        return;
+      }
+      if (hasComposerQuoteCancelTarget) {
+        event.preventDefault();
+        setPendingQuote(null);
+        return;
+      }
+      if (
+        hasActiveChatEscapeSubstate ||
+        shouldBlockConversationEscape(event.target, document.activeElement, pane)
+      )
+        return;
       event.preventDefault();
-      setPendingQuote(null);
+      onBack();
     }
   });
   useEffect(() => {
@@ -3703,6 +3733,7 @@ function ChatPaneContent({
 
     function closeOnEscape(event: globalThis.KeyboardEvent) {
       if (event.key === 'Escape') {
+        event.preventDefault();
         closeMenu();
       }
     }
@@ -3839,6 +3870,7 @@ function ChatPaneContent({
       )
         return;
       if (event.key === 'Escape') {
+        event.preventDefault();
         if (fontOpen && fontPanelRef.current?.contains(document.activeElement))
           (mobileComposerExpanded ? expandedFontButtonRef : fontButtonRef).current?.focus();
         setEmojiOpen(false);
@@ -3877,6 +3909,7 @@ function ChatPaneContent({
 
     function closeToolsOnEscape(event: globalThis.KeyboardEvent) {
       if (event.key === 'Escape') {
+        event.preventDefault();
         setToolsOpen(false);
       }
     }
@@ -3937,6 +3970,7 @@ function ChatPaneContent({
 
     function closeLinkOnEscape(event: globalThis.KeyboardEvent) {
       if (event.key === 'Escape') {
+        event.preventDefault();
         setArkOpen(false);
       }
     }
@@ -3964,7 +3998,10 @@ function ChatPaneContent({
     }
 
     function closeTuwenOnEscape(event: globalThis.KeyboardEvent) {
-      if (event.key === 'Escape') setTuwenOpen(false);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setTuwenOpen(false);
+      }
     }
 
     document.addEventListener('pointerdown', closeTuwenFromOutside, true);
@@ -3996,6 +4033,7 @@ function ChatPaneContent({
 
     function closeRedPacketOnEscape(event: globalThis.KeyboardEvent) {
       if (event.key === 'Escape') {
+        event.preventDefault();
         setRedPacketOpen(false);
       }
     }
@@ -4033,6 +4071,7 @@ function ChatPaneContent({
 
     function closeLocationCardOnEscape(event: globalThis.KeyboardEvent) {
       if (event.key === 'Escape' && !hasActiveModal()) {
+        event.preventDefault();
         setLocationCardOpen(false);
       }
     }
@@ -4077,6 +4116,7 @@ function ChatPaneContent({
 
     function closeLocationShareOnEscape(event: globalThis.KeyboardEvent) {
       if (event.key === 'Escape' && !hasActiveModal()) {
+        event.preventDefault();
         setLocationShareOpen(false);
       }
     }

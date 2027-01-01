@@ -94,6 +94,7 @@ export function SidebarHeader({
 
     function closeOnEscape(event: KeyboardEvent) {
       if (event.key === 'Escape') {
+        event.preventDefault();
         setAddOpen(false);
       }
     }

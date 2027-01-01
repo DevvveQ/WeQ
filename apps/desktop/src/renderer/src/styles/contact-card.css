@@ -943,7 +943,7 @@ html[data-theme='dark'] .weq-profile-dialog.weq-contact-profile-v2 {
 }
 
 /* 页头按钮统一 30px 尺寸、语义前景色与触控热区，避免复用会话图标按钮时尺寸/配色不一致。 */
-.weq-profile-page-close,
+.weq-profile-page-back,
 .weq-profile-page-refresh,
 .weq-profile-page-toolbar .weq-profile-page-settings {
   display: inline-flex;
@@ -960,7 +960,12 @@ html[data-theme='dark'] .weq-profile-dialog.weq-contact-profile-v2 {
   cursor: pointer;
 }
 
-.weq-profile-page-close:hover:not(:disabled),
+.weq-profile-page-toolbar > .weq-profile-page-back {
+  margin-inline-start: -6px;
+  color: var(--weq-fg-primary);
+}
+
+.weq-profile-page-back:hover:not(:disabled),
 .weq-profile-page-refresh:hover:not(:disabled),
 .weq-profile-page-toolbar .weq-profile-page-settings:hover:not(:disabled) {
   background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
@@ -973,7 +978,7 @@ html[data-theme='dark'] .weq-profile-dialog.weq-contact-profile-v2 {
   opacity: 0.65;
 }
 
-.weq-profile-page-close:focus-visible,
+.weq-profile-page-back:focus-visible,
 .weq-profile-page-refresh:focus-visible,
 .weq-profile-page-toolbar .weq-profile-page-settings:focus-visible {
   outline: 2px solid var(--weq-accent-effective);
@@ -1026,7 +1031,7 @@ html[data-theme='dark'] .weq-profile-dialog.weq-contact-profile-v2 {
 }
 
 @media (pointer: coarse) {
-  .weq-profile-page-close,
+  .weq-profile-page-back,
   .weq-profile-page-refresh,
   .weq-profile-page-toolbar .weq-profile-page-settings {
     width: 44px;

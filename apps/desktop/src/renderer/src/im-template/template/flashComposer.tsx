@@ -330,7 +330,10 @@ export function FlashComposer({
       }}
       onKeyDown={(event) => {
         event.stopPropagation();
-        if (event.key === 'Escape' && !event.nativeEvent.isComposing && !sending) onClose();
+        if (event.key === 'Escape' && !event.nativeEvent.isComposing && !sending) {
+          event.preventDefault();
+          onClose();
+        }
         if (
           event.key === 'Enter' &&
           event.target === titleInput.current &&

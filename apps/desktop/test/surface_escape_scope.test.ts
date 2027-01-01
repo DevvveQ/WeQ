@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Modal } from '../src/renderer/src/components/Dialog';
 import { OverlayLayer } from '../src/renderer/src/components/OverlayLayer';
-import { useSurfaceEscape } from '../src/renderer/src/lib/surfaceEscape';
+import { usePageEscape, useSurfaceEscape } from '../src/renderer/src/lib/surfaceEscape';
 
 const cleanups: Array<() => void> = [];
 beforeEach(() => vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true));
@@ -126,6 +126,70 @@ it('普通非模态页面失焦后不响应 Esc，重新聚焦页面才关闭', 
   expect(f.close).not.toHaveBeenCalled();
   act(() => f.host.querySelector<HTMLButtonElement>('button')!.focus());
   pressEscape();
+  expect(f.close).toHaveBeenCalledOnce();
+});
+
+it('usePageEscape 允许失焦或聚焦侧栏按钮时关闭可见详情页，但避让外部输入框与隐藏页面', () => {
+  function DetailPage({ onClose }: { onClose: () => void }) {
+    const ref = useRef<HTMLElement>(null);
+    useSurfaceEscape(ref, onClose, true, false);
+    usePageEscape(ref, onClose, true);
+    return h('section', { ref, tabIndex: -1 }, h('button', null, '详情操作'));
+  }
+  const externalInput = document.createElement('input');
+  document.body.append(externalInput);
+  cleanups.push(() => externalInput.remove());
+  const f = mount((close) => h(DetailPage, { onClose: close }));
+
+  // 外部输入框聚焦时不误关。
+  act(() => externalInput.focus());
+  act(() =>
+    externalInput.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    ),
+  );
+  expect(f.close).not.toHaveBeenCalled();
+
+  // 页面被隐藏或离屏时不误关。
+  f.host.hidden = true;
+  act(() => f.background.focus());
+  act(() =>
+    f.background.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    ),
+  );
+  expect(f.close).not.toHaveBeenCalled();
+
+  f.host.hidden = false;
+  f.host.setAttribute('data-mobile-offscreen', 'true');
+  act(() =>
+    f.background.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    ),
+  );
+  expect(f.close).not.toHaveBeenCalled();
+  f.host.removeAttribute('data-mobile-offscreen');
+
+  // 侧边工作区子页打开时不穿透关闭底层详情页。
+  const sidecar = document.createElement('div');
+  sidecar.className = 'weq-workspace-page weq-workspace-sidecar-page';
+  document.body.append(sidecar);
+  cleanups.push(() => sidecar.remove());
+  act(() =>
+    f.background.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    ),
+  );
+  expect(f.close).not.toHaveBeenCalled();
+  sidecar.remove();
+
+  // 可见且聚焦背景按钮时直接关闭，不重复触发。
+  act(() => f.background.focus());
+  act(() =>
+    f.background.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    ),
+  );
   expect(f.close).toHaveBeenCalledOnce();
 });
 

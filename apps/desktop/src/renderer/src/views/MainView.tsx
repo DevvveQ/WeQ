@@ -8692,7 +8692,8 @@ function MainWorkspace(): ReactElement {
       topSurface(document) ||
       useAppLock.getState().locked ||
       (event.target instanceof Element &&
-        event.target.closest('input, textarea, select, [contenteditable="true"]'))
+        event.target.closest('input, textarea, select, [contenteditable="true"]') &&
+        !event.target.closest('.composer-editor'))
     )
       return;
     returnFromSearchTarget.current = false;
@@ -8700,13 +8701,14 @@ function MainWorkspace(): ReactElement {
     restoreGlobalSearch();
   });
   useEffect(() => {
-    window.addEventListener('keydown', handleSearchReturnKey);
+    // 挂在 document 冒泡阶段，确保从全局搜索跳入会话后按 Esc 先回到搜索，不被 window 阶段的关闭会话兜底抢先消费。
+    document.addEventListener('keydown', handleSearchReturnKey);
     const leaveTarget = () => {
       returnFromSearchTarget.current = false;
     };
     document.addEventListener('pointerdown', leaveTarget, true);
     return () => {
-      window.removeEventListener('keydown', handleSearchReturnKey);
+      document.removeEventListener('keydown', handleSearchReturnKey);
       document.removeEventListener('pointerdown', leaveTarget, true);
     };
   }, [handleSearchReturnKey, searchAccountKey]);
@@ -14231,6 +14233,22 @@ function MainWorkspace(): ReactElement {
   const backSpecialConversation = () => {
     if (!mobileLayout || !mobileBack()) setMobileConversationList(true);
   };
+  const closeSpecialConversation = useStableCallback(() => {
+    if (mobileLayout) {
+      backSpecialConversation();
+      return;
+    }
+    flushAllDirtyDrafts();
+    setSpecialChat(null);
+    setArkFeedState(null);
+    setPhoneBackupChat(null);
+    setVirtualOpen(null);
+    setCloneSearchTarget(null);
+    setGuildSearchTarget(null);
+    setAssistantSearchTarget(null);
+    shell.backConversation();
+    if (shell.view === 'agentlab') shell.switchView('messages');
+  });
   const openPhoneBackupRecord = useStableCallback(async (id: string) => {
     if (!pinSession.binding) throw new Error('当前账号尚未准备就绪，无法打开手机备份');
     await client.phoneBackup.setActive.mutate({ id, ...pinSession.binding });
@@ -15024,11 +15042,13 @@ function MainWorkspace(): ReactElement {
                     deletedSessionIds={deletedAssistantSessions}
                     searchTarget={assistantSearchTarget}
                     active={
+                      !settingsOpen &&
+                      !dressUpOpen &&
                       shell.view === 'messages' &&
                       specialChat === 'assistant' &&
                       (!mobileLayout || !mobileConversationList)
                     }
-                    onBackToDirectory={backSpecialConversation}
+                    onBackToDirectory={closeSpecialConversation}
                     onSessionCreated={(id) => {
                       setAssistantSessionId(id);
                       void utils.account.listAssistantSessions.invalidate();
@@ -15096,7 +15116,7 @@ function MainWorkspace(): ReactElement {
                           renderers={messageRenderers}
                           searchTarget={guildSearchTarget}
                           onActiveSessionChange={setActiveGuildNodeId}
-                          onClose={backSpecialConversation}
+                          onClose={closeSpecialConversation}
                         />
                       ) : shell.view === 'messages' && phoneBackupChat ? (
                         <PhoneBackupConversationPane
@@ -15109,20 +15129,14 @@ function MainWorkspace(): ReactElement {
                           title={phoneBackupChat.title}
                           sourceTag={phoneBackupChat.sourceTag}
                           user={user}
-                          onBack={() => {
-                            if (mobileLayout) backSpecialConversation();
-                            else setPhoneBackupChat(null);
-                          }}
+                          onBack={closeSpecialConversation}
                         />
                       ) : shell.view === 'messages' && arkFeedState?.kind === 'aiAssistant' ? (
                         <AiAssistantConversationPane
                           user={user}
                           conversationId={arkFeedState.conversationId}
                           sessionId={arkFeedState.sessionId}
-                          onBack={() => {
-                            if (mobileLayout) backSpecialConversation();
-                            else setArkFeedState(null);
-                          }}
+                          onBack={closeSpecialConversation}
                         />
                       ) : shell.view === 'messages' && arkFeedState ? (
                         <OfficialConversationPane
@@ -15130,10 +15144,7 @@ function MainWorkspace(): ReactElement {
                           conversationId={arkFeedState.conversationId}
                           anchorId={arkFeedState.anchorId}
                           title={arkFeedState.title}
-                          onBack={() => {
-                            if (mobileLayout) backSpecialConversation();
-                            else setArkFeedState(null);
-                          }}
+                          onBack={closeSpecialConversation}
                         />
                       ) : shell.view === 'home' && showHome ? (
                         <ChatHome nickname={user.displayName} avatarUrl={user.avatarUrl} />
@@ -15144,15 +15155,7 @@ function MainWorkspace(): ReactElement {
                             searchTarget={cloneSearchTarget}
                             openTarget={virtualOpen}
                             embedded
-                            onBackToDirectory={() => {
-                              if (mobileLayout) {
-                                backSpecialConversation();
-                                return;
-                              }
-                              setVirtualOpen(null);
-                              shell.backConversation();
-                              shell.switchView('messages');
-                            }}
+                            onBackToDirectory={closeSpecialConversation}
                           />
                         </Suspense>
                       ) : shell.view === 'collections' ? (

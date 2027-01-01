@@ -130,12 +130,32 @@ it.each(['person', 'group'] as const)('%s 完整资料：Esc 先退出编辑，�
   pressEscape();
   expect(close).toHaveBeenCalledOnce();
 });
-it.each(['person', 'group'] as const)('%s 完整资料：叉号与 Esc 调用同一关闭行为', (kind) => {
-  const close = vi.fn();
-  const host = mount(surface(kind, close));
-  act(() => host.querySelector<HTMLButtonElement>('.weq-profile-page-close')!.click());
-  expect(close).toHaveBeenCalledOnce();
-});
+it.each(['person', 'group'] as const)(
+  '%s 完整资料：桌面端不渲染右上角关闭按钮，失焦或焦点在侧栏列表时 Esc 也可关闭，外部输入框聚焦时不误关',
+  (kind) => {
+    const close = vi.fn();
+    const sidebarButton = document.createElement('button');
+    const externalInput = document.createElement('input');
+    document.body.append(sidebarButton, externalInput);
+    cleanups.push(() => {
+      sidebarButton.remove();
+      externalInput.remove();
+    });
+    const host = mount(surface(kind, close));
+    expect(host.querySelector('.weq-profile-page-close')).toBeNull();
+    expect(host.querySelector('.weq-profile-page-back')).toBeNull();
+
+    // 外部搜索框聚焦时按 Esc 不应关闭资料页。
+    act(() => externalInput.focus());
+    pressEscape();
+    expect(close).not.toHaveBeenCalled();
+
+    // 焦点回到左侧列表项或空白处时按 Esc 直接关闭资料页。
+    act(() => sidebarButton.focus());
+    pressEscape();
+    expect(close).toHaveBeenCalledOnce();
+  },
+);
 it.each(['person', 'group'] as const)('%s 完整资料：Esc 优先关闭上层弹窗', (kind) => {
   const close = vi.fn();
   function Page() {

@@ -1098,7 +1098,10 @@ export const ConversationList = memo(function ConversationList({
         setScopeOpen(false);
     };
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setScopeOpen(false);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setScopeOpen(false);
+      }
     };
     document.addEventListener('pointerdown', close);
     document.addEventListener('keydown', handleEscape);
