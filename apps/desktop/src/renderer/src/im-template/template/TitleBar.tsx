@@ -29,6 +29,7 @@ export function TitleBar({
   user,
   group,
   leadingActions,
+  weather,
   search,
   statusIndicators,
   trailing,
@@ -37,6 +38,7 @@ export function TitleBar({
   user: User;
   group?: ProfileGroup;
   leadingActions?: ReactNode;
+  weather?: ReactNode;
   search?: ReactNode;
   statusIndicators?: ReactNode;
   trailing?: ReactNode;
@@ -141,6 +143,7 @@ export function TitleBar({
           </div>
         </div>
       </div>
+      {!windowOnly && weather}
       {!windowOnly && search}
       <DesktopOnly>
         {controls === 'windows' && (

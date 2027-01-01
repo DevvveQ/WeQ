@@ -206,12 +206,35 @@ html[data-component-style='yunli'] .weq-chathome-moment-holiday {
   font-weight: 500;
   letter-spacing: 0.04em;
 }
+html[data-component-style='yunli'] .weq-chathome-moment-weather {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: color-mix(in srgb, var(--weq-fg-primary) 76%, var(--weq-fg-muted));
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+html[data-component-style='yunli'] .weq-chathome-moment-weather > svg {
+  flex: none;
+  color: var(--weq-home-ink);
+}
+html[data-component-style='yunli'] .weq-chathome-moment-temperature {
+  opacity: 0.82;
+  font-variant-numeric: tabular-nums;
+}
 html[data-component-style='yunli'] .weq-chathome.is-onphoto .weq-chathome-moment {
   color: rgba(255, 255, 255, 0.76);
   text-shadow: 0 1px 8px rgba(0, 0, 0, 0.36);
 }
 html[data-component-style='yunli'] .weq-chathome.is-onphoto .weq-chathome-moment-holiday {
   color: color-mix(in srgb, var(--weq-accent-effective) 35%, #ffffff);
+}
+html[data-component-style='yunli'] .weq-chathome.is-onphoto .weq-chathome-moment-weather {
+  color: rgba(255, 255, 255, 0.86);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.36);
+}
+html[data-component-style='yunli'] .weq-chathome.is-onphoto .weq-chathome-moment-weather > svg {
+  color: color-mix(in srgb, var(--weq-accent-effective) 42%, #ffffff);
 }
 
 /* ② 中央主角舞台（顶锚固定，异步元素到达不推动舞台与问候） */

@@ -11,6 +11,7 @@ import {
 import { isMainNavigationVisible, moveMainNavigationItem } from '@weq/service/main-navigation';
 import { resolveMainNavigationLayout } from '../../lib/appNavigation';
 import { changePreference, usePreferenceValue } from '../../lib/clientPreferences';
+import { useWeatherStore } from '../../state/weather';
 import { trpc } from '../../trpc/client';
 import { useTabActive } from '../RetainedTabs.shared';
 import { useDialog } from '../Dialog.shared';
@@ -32,6 +33,8 @@ export function HomeSettingsSection() {
   });
   const save = trpc.bootstrap.setHomeSettings.useMutation();
   const showError = useDialog((s) => s.showError);
+  const showWeatherOnHome = useWeatherStore((state) => state.showOnHome);
+  const setShowWeatherOnHome = useWeatherStore((state) => state.setShowOnHome);
   const home = settings.data?.home;
   const savedWords = (home?.blockedWords ?? []).join('\n');
   const previous = useRef(savedWords);
@@ -206,6 +209,20 @@ export function HomeSettingsSection() {
               checked={(home ?? DEFAULT_HOME_SETTINGS).showOnThisDay}
               disabled={contentDisabled}
               onChange={(enabled) => void update({ showOnThisDay: enabled })}
+            />
+          }
+        />
+        <Row
+          settingId="home-weather"
+          label="主页天气"
+          desc="授权天气定位后，在主页日期后显示当前天气；关闭不影响顶栏天气入口。"
+          indent
+          control={
+            <Toggle
+              label="主页天气"
+              checked={showWeatherOnHome}
+              disabled={contentDisabled}
+              onChange={setShowWeatherOnHome}
             />
           }
         />

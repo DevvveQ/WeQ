@@ -862,6 +862,7 @@ export type { FileType, SearchResult } from './account/file_search';
 export { OnlineStatusService } from './account/online_status';
 export {
   fetchStatusWeather,
+  fetchStatusWeatherByLocation,
   reverseStatusWeatherLocation,
   type StatusWeatherPlace,
 } from './account/status_weather';

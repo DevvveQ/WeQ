@@ -1,6 +1,9 @@
 import { withNetworkTransport } from '@weq/network';
 import { describe, expect, it } from 'vitest';
-import { reverseStatusWeatherLocation } from '../src/account/status_weather';
+import {
+  fetchStatusWeatherByLocation,
+  reverseStatusWeatherLocation,
+} from '../src/account/status_weather';
 
 describe('status weather location', () => {
   it('按坐标反查大陆区县并优先选择区县级结果', async () => {
@@ -113,5 +116,66 @@ describe('status weather location', () => {
         () => reverseStatusWeatherLocation(35.6762, 139.6503),
       ),
     ).rejects.toThrow('暂不支持自动填写');
+  });
+
+  it('按坐标先反查地区再读取当地实况天气', async () => {
+    const requested: string[] = [];
+    const weather = await withNetworkTransport(
+      async (input) => {
+        const url = String(input);
+        requested.push(url);
+        if (url.startsWith('https://uapis.cn/api/v1/misc/district')) {
+          return new Response(
+            JSON.stringify({
+              results: [
+                {
+                  level: 'district',
+                  country_code: 'CN',
+                  province: '北京市',
+                  city: '北京市',
+                  district: '东城区',
+                  adcode: '110101',
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            status: 200,
+            data: {
+              observe: {
+                weather: '晴',
+                weather_code: '01',
+                degree: '18',
+                update_time: '202612021010',
+              },
+              tips: { observe: { tip: '昼夜温差较大' } },
+            },
+          }),
+          { status: 200 },
+        );
+      },
+      () => fetchStatusWeatherByLocation(39.9042, 116.4074),
+    );
+    expect(requested).toHaveLength(2);
+    const weatherUrl = new URL(requested[1]!);
+    expect(weatherUrl.origin + weatherUrl.pathname).toBe('https://i.news.qq.com/weather/common');
+    expect(weatherUrl.searchParams.get('city')).toBe('北京市');
+    expect(weatherUrl.searchParams.get('county')).toBe('东城区');
+    expect(weather).toEqual({
+      condition: '晴',
+      conditionCode: '01',
+      temperature: 18,
+      tip: '昼夜温差较大',
+      observedAt: Date.parse('2026-12-02T10:10:00+08:00') / 1000,
+      place: {
+        province: '北京市',
+        city: '北京市',
+        district: '东城区',
+        adcode: '110101',
+      },
+    });
   });
 });

@@ -1,7 +1,8 @@
 import { useContext } from 'react';
-import { EyeOff, LockKeyhole } from 'lucide-react';
+import { CloudSun, EyeOff, LockKeyhole, Unlink } from 'lucide-react';
 import { usePrivacyStore } from '../../state/privacy';
-import { Card, Row, SectionHeader, Toggle } from './controls';
+import { useWeatherStore } from '../../state/weather';
+import { Card, Row, SectionHeader, SettingsStatusBadge, Toggle } from './controls';
 import { AppLockSection } from './AppLockSection';
 import { clientSurface } from '../../lib/clientSurface';
 import { IS_WEB } from '../../lib/target.shared';
@@ -16,6 +17,8 @@ export function PrivacySection() {
   const set = usePrivacyStore((state) => state.set);
   const capturePrivacy = usePrivacyStore((state) => state.capturePrivacy);
   const setCapturePrivacy = usePrivacyStore((state) => state.setCapturePrivacy);
+  const weatherAuthorized = useWeatherStore((state) => state.authorized);
+  const revokeWeather = useWeatherStore((state) => state.revoke);
   return (
     <>
       <div className="weq-set">
@@ -41,6 +44,41 @@ export function PrivacySection() {
                 checked={capturePrivacy}
                 onChange={setCapturePrivacy}
               />
+            }
+          />
+        </Card>
+      </div>
+      <div className="weq-set">
+        <Card
+          title="天气定位"
+          icon={<CloudSun size={15} strokeWidth={1.8} />}
+          settingId="weather-location"
+        >
+          <Row
+            settingId="weather-location-auth"
+            label="使用当前位置查询天气"
+            desc={
+              weatherAuthorized
+                ? '已授权读取位置查询天气，顶栏显示天气图标与实况，不保存坐标。'
+                : '未授权。点击顶栏天气卡片并选择「授权并获取天气」后才会读取当前位置。'
+            }
+            control={
+              <div className="weq-set-btn-group">
+                <SettingsStatusBadge
+                  label={weatherAuthorized ? '已授权' : '未授权'}
+                  tone={weatherAuthorized ? 'ready' : 'neutral'}
+                />
+                {weatherAuthorized ? (
+                  <button
+                    type="button"
+                    className="weq-set-btn weq-set-btn-soft weq-set-btn-sm"
+                    onClick={revokeWeather}
+                  >
+                    <Unlink size={14} aria-hidden />
+                    取消授权
+                  </button>
+                ) : null}
+              </div>
             }
           />
         </Card>

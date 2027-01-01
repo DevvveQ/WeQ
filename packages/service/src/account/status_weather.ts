@@ -111,3 +111,18 @@ export async function reverseStatusWeatherLocation(
   if (!place) throw new Error('当前位置暂不支持自动填写，请手动选择地区');
   return place;
 }
+
+/** 按坐标反查地区并读取当地实况天气；只返回地区名称和天气，不保存坐标。 */
+export async function fetchStatusWeatherByLocation(latitude: number, longitude: number) {
+  const place = await reverseStatusWeatherLocation(latitude, longitude);
+  const weather = await fetchStatusWeather(place);
+  return {
+    ...weather,
+    place: {
+      province: place.province,
+      city: place.city,
+      district: place.district,
+      adcode: place.adcode,
+    },
+  };
+}
