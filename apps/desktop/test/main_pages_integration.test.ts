@@ -195,7 +195,7 @@ describe('四大独立主页面主壳集成契约', () => {
       const trigger = host.querySelector<HTMLButtonElement>('.weq-workspace-menu-trigger')!;
       for (const [label, view] of [
         ['归档与导出', 'export'],
-        ['分析', 'analysis'],
+        ['分析与洞察', 'analysis'],
         ['时光日历', 'calendar'],
         ['合成', 'composition'],
       ] as const) {
