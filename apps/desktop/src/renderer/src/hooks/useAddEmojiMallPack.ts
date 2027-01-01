@@ -64,7 +64,13 @@ export function useAddEmojiMallPack() {
       try {
         const result = await mutation.mutateAsync({ packId: pack.id });
         if (!result.ok) {
-          const detail = result.message || `服务端返回错误码 ${result.ret}`;
+          const fallback =
+            result.stage === 'check'
+              ? '当前商品不可添加'
+              : result.stage === 'claim'
+                ? `领取表情包失败（错误码 ${result.ret}）`
+                : `添加表情包失败（错误码 ${result.ret}）`;
+          const detail = result.message || fallback;
           pushToast({
             key: `emoji-mall-add:${key}`,
             tone: 'error',

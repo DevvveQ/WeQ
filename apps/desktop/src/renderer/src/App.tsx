@@ -16,6 +16,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { useViewState } from './state/view';
 import { ClientStateSync } from './components/ClientStateSync';
 import {
@@ -304,13 +305,22 @@ function closeBootstrapSettingsWindow() {
   window.electron?.ipcRenderer.send('bootstrap-settings:close');
 }
 
+/**
+ * 模态对话框会把 `#root` 设为 `inert`（见 modalBackground）；把通知宿主挂到
+ * `body` 作为并列的 4000 层，才能保证对话框打开时 toast 仍能点击。
+ */
+function RootToastHost(): ReactElement | null {
+  if (typeof document === 'undefined') return null;
+  return createPortal(<ToastHost />, document.body);
+}
+
 export function BootstrapSettingsWindow(): ReactElement {
   return (
     <main className="weq-bootstrap-settings weq-web-shell flex h-screen">
       <ClientStateSync />
       <SettingsDialog open beforeLogin nativeWindow onClose={closeBootstrapSettingsWindow} />
       <DialogHost />
-      <ToastHost />
+      <RootToastHost />
       <HoverTooltip />
       <ClientDocumentPreview />
       <DbRepairWindowHost />
@@ -382,7 +392,7 @@ function WorkspaceApp(): ReactElement {
               <StartupProgressReporter />
               <AccountSwitchRequestHost />
               {(view === 'main' || homeStage !== 'booting') && <RemoteRequests />}
-              <ToastHost />
+              <RootToastHost />
               {(view === 'main' || homeStage !== 'booting') && <AppUpdateNotifications />}
               <NotificationClickBridge />
               <RendererRecoveryNotice ready={view === 'bootstrap' && homeStage !== 'booting'} />
