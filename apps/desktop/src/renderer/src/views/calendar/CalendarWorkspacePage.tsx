@@ -64,6 +64,7 @@ import { OnThisDayDatePicker } from '../on-this-day/OnThisDayDatePicker';
 import { SourceFilterPopover } from '../on-this-day/SourceFilterPopover';
 import {
   ON_THIS_DAY_ANCHOR_EVENT,
+  clearPendingAnchorStorage,
   loadOnThisDayPreferences,
   readPendingAnchorFromStorage,
   saveOnThisDayPreferences,
@@ -233,7 +234,18 @@ function buildEmptySingleDaySlice(dateKey: string, todayYear: number): OnThisDay
     activeConversations: 0,
     conversations: [],
     photos: [],
+    expiredPhotoCount: 0,
     highlights: [],
+    collections: [],
+    groupEssences: [],
+    groupBulletins: [],
+    anniversaries: [],
+    datalineItems: [],
+    files: [],
+    guildDms: [],
+    recalledMessages: [],
+    firstSeenMemes: [],
+    contactChanges: [],
   };
 }
 
@@ -435,6 +447,7 @@ export function CalendarWorkspacePage({
     const onAnchorEvent = (event: Event) => {
       const detail = (event as CustomEvent<OnThisDayAnchorPayload | undefined>).detail;
       if (!detail || typeof detail.month !== 'number' || typeof detail.day !== 'number') return;
+      clearPendingAnchorStorage();
       applyAnchorPayload(detail);
     };
     window.addEventListener(ON_THIS_DAY_ANCHOR_EVENT, onAnchorEvent);

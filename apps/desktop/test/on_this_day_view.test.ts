@@ -530,10 +530,20 @@ describe('OnThisDayView & ChatHomeOnThisDayCapsule', () => {
     expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*animation:\s*none/);
   });
 
-  it('DayMemorySlice 多源模块：微上下文对话、折叠彩蛋、默认关闭 QQ 邮箱、过期图片单行提示与 MessageCalendar 记忆圆点', async () => {
+  it('DayMemorySlice 完整消费 @memory-engine 全部五层规范字段、会话胶囊兜底锚点、折叠彩蛋与默认关闭 QQ 邮箱', async () => {
     state.dayData = {
       ...sampleResponse,
-      birthdays: [{ id: 'b1', uid: 'u_alice', uin: '20002', name: '阿狸' }],
+      birthdays: [
+        {
+          id: 'b1',
+          uid: 'u_alice',
+          uin: '20002',
+          name: '阿狸',
+          turningAge: 23,
+          birthMonth: 5,
+          birthDay: 1,
+        },
+      ],
       years: [
         {
           ...sampleResponse.years[0]!,
@@ -545,19 +555,175 @@ describe('OnThisDayView & ChatHomeOnThisDayCapsule', () => {
               contextAfter: [{ senderName: '我', isSelf: true, text: '多拍几张照片！' }],
             },
           ],
-          collections: [{ id: 'col-1', title: '夏日歌单', text: '海边电台精选' }],
+          anniversaries: [
+            {
+              id: 'ann-1',
+              kind: 'friend_added',
+              targetId: 'u_alice',
+              targetUin: '20002',
+              targetName: '阿狸好友',
+              subtitle: '相识 2 周年',
+              verifyMsg: '你好呀，同学！',
+              timestamp: 1714521600,
+              timeText: '08:00',
+            },
+          ],
+          qzoneMemories: [
+            {
+              id: 'qz-1',
+              year: 2024,
+              key: 'k1',
+              uin: '10001',
+              nickname: '空间昵称小王',
+              appid: 311,
+              text: '海边日落空间动态',
+              imageUrls: ['https://example.test/qzone-1.jpg'],
+              timestamp: 1714550000,
+              timeText: '16:00',
+            },
+          ],
+          sportsSteps: [
+            {
+              id: 'step-1',
+              year: 2024,
+              dateKey: '2024-05-01',
+              targetUin: '10001',
+              daySteps: 12840,
+              praiseCount: 7,
+              timestamp: 1714560000,
+            },
+          ],
+          collections: [
+            {
+              id: 'col-1',
+              cid: 'cid-1',
+              title: '夏日歌单',
+              excerpt: '海边电台精选摘录',
+              authorName: '阿狸',
+              timestamp: 1714540000,
+              timeText: '13:00',
+            },
+          ],
           groupEssences: [
             {
               id: 'ess-1',
               groupCode: '777',
               groupName: '测试群',
-              text: '置顶群精华消息',
+              msgSeq: '88',
               msgId: '999',
+              senderUin: '20002',
+              senderName: '阿狸',
+              operatorUin: '10001',
+              operatorName: '群主',
+              messagePreview: '置顶群精华消息正文',
+              timestamp: 1714545000,
+              timeText: '14:30',
             },
           ],
-          files: [{ id: 'f-1', fileName: '行程表.pdf', fileSize: 20480 }],
+          groupBulletins: [
+            {
+              id: 'bul-1',
+              groupCode: '777',
+              groupName: '测试群',
+              fid: 'f-1',
+              publisherUid: 'u_admin',
+              publisherName: '发布者小李',
+              text: '五一出游群公告',
+              timestamp: 1714530000,
+              timeText: '10:20',
+            },
+          ],
+          files: [
+            {
+              id: 'f-1',
+              fileName: '行程表.pdf',
+              fileHash: 'h1',
+              fileSize: 20480,
+              msgId: '301',
+              peerUid: 'u_alice',
+              peerName: '阿狸',
+              senderUid: 'u_alice',
+              senderName: '阿狸',
+              localExists: true,
+              timestamp: 1714531000,
+              timeText: '10:36',
+            },
+          ],
+          datalineItems: [
+            {
+              id: 'dl-1',
+              conv: 'u_dataline',
+              deviceName: '我的 Mac',
+              msgId: '401',
+              msgSeq: '41',
+              text: '同步给电脑的备忘录',
+              hasMedia: false,
+              sendTime: 1714532000,
+              timeText: '10:53',
+            },
+          ],
+          guildDms: [
+            {
+              id: 'gd-1',
+              nodeId: 'guild_node_9',
+              guildName: '摄影频道',
+              peerName: '频道好友',
+              msgId: '501',
+              msgSeq: '51',
+              isSelf: false,
+              text: '频道私聊约拍',
+              sendTime: 1714533000,
+              timeText: '11:10',
+            },
+          ],
           recalledMessages: [{ id: 'r-1', text: '被撤回的悄悄话', senderName: '阿狸' }],
-          mails: [{ id: 'm-1', subject: 'QQ 邮箱同日来信', sender: 'friend@qq.com' }],
+          firstSeenMemes: [
+            {
+              id: 'meme-1',
+              memeKey: 'mk-1',
+              archiveCode: 'M001',
+              label: '震惊猫咪',
+              msgCount: 42,
+              spreadConvCount: 3,
+              firstConvType: 'group',
+              firstConvId: '777',
+              firstConvName: '测试群',
+              firstSenderName: '阿狸',
+              firstMsgId: '601',
+              firstMsgSeq: '61',
+              firstTime: 1714534000,
+              timeText: '11:26',
+            },
+          ],
+          contactChanges: [
+            {
+              id: 'chg-1',
+              entity: 'u_alice',
+              entityKind: 'person',
+              targetId: 'u_alice',
+              targetName: '阿狸',
+              field: 'nick',
+              fieldLabel: '昵称',
+              previousValueText: '旧昵称',
+              valueText: '新昵称',
+              observedAt: 1714535000,
+              timeText: '11:43',
+            },
+          ],
+          mails: [
+            {
+              id: 'm-1',
+              mailId: 'mail-1',
+              folderId: 1,
+              subject: 'QQ 邮箱同日来信',
+              snippet: '机票确认单',
+              senderName: '航旅通知',
+              senderEmail: 'notice@airline.test',
+              hasAttachments: false,
+              timestamp: 1714536000,
+              timeText: '12:00',
+            },
+          ],
         },
       ],
     };
@@ -568,30 +734,62 @@ describe('OnThisDayView & ChatHomeOnThisDayCapsule', () => {
     const root = createRoot(host);
 
     await act(async () => {
-      root.render(createElement(OnThisDayView, { onOpenDayPreview }));
+      root.render(
+        createElement(OnThisDayView, {
+          onOpenDayPreview,
+          anchor: {
+            year: 2024,
+            month: 5,
+            day: 1,
+            source: 'chat_highlight',
+            anchorId: 'c2c:u_alice:100',
+          },
+        }),
+      );
     });
 
-    // 节点 / 微上下文 / 收藏与群精华 / 文件 / 过期图提示可见
+    // 会话胶囊兜底锚点与高亮脉冲命中
+    const convAnchor = host.querySelector('[data-anchor-id="c2c:u_alice:100"]');
+    expect(convAnchor).toBeTruthy();
+    expect(convAnchor!.classList.contains('is-anchor-pulse')).toBe(true);
+
+    // Tier 1/2/3 规范字段完整渲染
     expect(host.textContent).toContain('阿狸 的生日');
+    expect(host.textContent).toContain('23 岁');
+    expect(host.textContent).toContain('阿狸好友');
+    expect(host.textContent).toContain('你好呀，同学！');
+    expect(host.textContent).toContain('12,840 步');
+    expect(host.textContent).toContain('获赞 7');
+    expect(host.textContent).toContain('海边日落空间动态');
+    expect(host.textContent).toContain('空间昵称小王');
+    expect(host.querySelector('img[src="https://example.test/qzone-1.jpg"]')).toBeTruthy();
     expect(host.textContent).toContain('海风大吗？');
-    expect(host.textContent).toContain('夏日歌单');
-    expect(host.textContent).toContain('置顶群精华消息');
+    expect(host.textContent).toContain('海边电台精选摘录');
+    expect(host.textContent).toContain('置顶群精华消息正文');
+    expect(host.textContent).toContain('发布者小李');
     expect(host.textContent).toContain('行程表.pdf');
+    expect(host.textContent).toContain('同步给电脑的备忘录');
+    expect(host.textContent).toContain('频道私聊约拍');
     expect(host.textContent).toContain('另有 4 张历史图片未在本地缓存');
 
-    // 彩蛋默认折叠、QQ 邮箱默认关闭
+    // Tier 4 彩蛋默认折叠、Tier 5 QQ 邮箱默认关闭
     expect(host.textContent).not.toContain('被撤回的悄悄话');
+    expect(host.textContent).not.toContain('震惊猫咪');
+    expect(host.textContent).not.toContain('旧昵称 → 新昵称');
     expect(host.textContent).not.toContain('QQ 邮箱同日来信');
 
-    // 展开彩蛋后可见
+    // 展开彩蛋后防撤回 / 首次表情 / 资料变更均清晰呈现
     const eggsBtn = host.querySelector<HTMLButtonElement>('.weq-otd-eggs-toggle')!;
     expect(eggsBtn).toBeTruthy();
     await act(async () => {
       eggsBtn.click();
     });
     expect(host.textContent).toContain('被撤回的悄悄话');
+    expect(host.textContent).toContain('震惊猫咪');
+    expect(host.textContent).toContain('累计流传 42 次');
+    expect(host.textContent).toContain('旧昵称 → 新昵称');
 
-    // 打开来源偏好弹层并勾选 QQ 邮箱，即时显示邮件
+    // 打开来源偏好弹层并勾选 QQ 邮箱，即时显示邮件与发件人
     const prefsBtn = host.querySelector<HTMLButtonElement>('[aria-label="记忆来源与偏好"]')!;
     await act(async () => {
       prefsBtn.click();
@@ -607,6 +805,7 @@ describe('OnThisDayView & ChatHomeOnThisDayCapsule', () => {
       mailCheckbox!.click();
     });
     expect(host.textContent).toContain('QQ 邮箱同日来信');
+    expect(host.textContent).toContain('航旅通知');
 
     // 点击精选对话「前后文」走统一右侧预览回调并带 msgId
     const previewBtn = [...host.querySelectorAll('button')].find((b) =>

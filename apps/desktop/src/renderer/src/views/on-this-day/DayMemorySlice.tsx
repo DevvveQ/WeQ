@@ -56,6 +56,7 @@ import {
 function ConversationCapsule({
   conv,
   dateKey,
+  highlighted,
   onOpenDayPreview,
   onOpenGapPreview,
   onLocateMessage,
@@ -63,6 +64,7 @@ function ConversationCapsule({
 }: {
   conv: OnThisDayConversation;
   dateKey: string;
+  highlighted?: boolean;
   onOpenDayPreview?: (req: SharedDayPreviewRequest) => void;
   onOpenGapPreview?: (target: FeatureGapPreviewTarget) => void;
   onLocateMessage?: (target: FeatureMessageLocateTarget) => void;
@@ -71,6 +73,7 @@ function ConversationCapsule({
   const msgId = conv.sampleMsgId || conv.firstMsgId || undefined;
   const msgSeq = conv.sampleMsgSeq || conv.firstMsgSeq || undefined;
   const sendTime = conv.sampleSendTime || conv.firstSendTime || undefined;
+  const anchorId = `${conv.kind}:${conv.conv}:${conv.firstMsgId || conv.sampleMsgId}`;
   const avatar = useMemo(
     () => resolveOnThisDayAvatarSource(conv.kind, conv.conv, conv.uin, conv.avatarUrl),
     [conv.kind, conv.conv, conv.uin, conv.avatarUrl],
@@ -103,7 +106,10 @@ function ConversationCapsule({
   };
 
   return (
-    <div className="weq-otd-conv-pill">
+    <div
+      data-anchor-id={anchorId}
+      className={`weq-otd-conv-pill${highlighted ? ' is-anchor-pulse' : ''}`}
+    >
       <button type="button" className="weq-otd-conv-main" onClick={handlePrimaryClick}>
         <span className="weq-otd-avatar" aria-hidden>
           {avatar.url || avatar.uin ? (
@@ -358,8 +364,9 @@ function QzoneModule({
       <div className="weq-otd-card-list">
         {items.map((item, idx) => {
           const anchorId = item.anchorId ?? item.id ?? `qzone-${idx}`;
-          const text = (item.content ?? item.text ?? '').trim();
-          const pics = item.images ?? item.pics ?? [];
+          const text = (item.text ?? item.content ?? '').trim();
+          const pics = item.imageUrls ?? item.images ?? item.pics ?? [];
+          const authorLabel = item.nickname || item.authorName || 'QQ 空间';
           const highlighted = Boolean(highlightAnchorId && highlightAnchorId === anchorId);
           return (
             <article
@@ -382,7 +389,7 @@ function QzoneModule({
                 </div>
               ) : null}
               <footer className="weq-otd-subcard-meta">
-                <span>{item.authorName || 'QQ 空间'}</span>
+                <span>{authorLabel}</span>
                 {item.timeText ? <span>{item.timeText}</span> : null}
                 {typeof item.commentCount === 'number' && item.commentCount > 0 ? (
                   <span>{item.commentCount} 条评论</span>
@@ -425,7 +432,7 @@ function CollectionsAndGroupModule({
       <div className="weq-otd-card-list">
         {collections.map((item, idx) => {
           const anchorId = item.anchorId ?? item.id ?? item.cid ?? `collection-${idx}`;
-          const text = item.text || item.previewText || item.summary || '';
+          const text = item.excerpt || item.text || item.previewText || item.summary || '';
           const highlighted = Boolean(highlightAnchorId && highlightAnchorId === anchorId);
           return (
             <article
@@ -454,7 +461,8 @@ function CollectionsAndGroupModule({
           const anchorId = item.anchorId ?? item.id ?? `essence-${idx}`;
           const groupCode = item.groupCode ?? item.conv ?? '';
           const groupName = item.groupName ?? item.convName ?? groupCode;
-          const text = item.text ?? item.previewText ?? '';
+          const text = item.messagePreview || item.text || item.previewText || '';
+          const sendTime = item.timestamp ?? item.sendTime;
           const highlighted = Boolean(highlightAnchorId && highlightAnchorId === anchorId);
           const canPreview = Boolean(groupCode && (onOpenDayPreview || onOpenGapPreview));
           return (
@@ -482,7 +490,7 @@ function CollectionsAndGroupModule({
                           day: dateKey,
                           msgId: item.msgId,
                           msgSeq: item.msgSeq,
-                          sendTime: item.sendTime,
+                          sendTime,
                         });
                       } else {
                         onOpenGapPreview?.({
@@ -503,6 +511,7 @@ function CollectionsAndGroupModule({
               {text ? <p className="weq-otd-subcard-text">{text}</p> : null}
               <footer className="weq-otd-subcard-meta">
                 {item.senderName ? <span>{item.senderName}</span> : null}
+                {item.operatorName ? <span>{item.operatorName} 设为精华</span> : null}
                 {item.timeText ? <span>{item.timeText}</span> : null}
               </footer>
             </article>
@@ -512,6 +521,7 @@ function CollectionsAndGroupModule({
         {groupBulletins.map((item, idx) => {
           const anchorId = item.anchorId ?? item.id ?? `bulletin-${idx}`;
           const groupName = item.groupName ?? item.convName ?? item.groupCode ?? '群公告';
+          const publisher = item.publisherName || item.senderName;
           const text = item.text ?? item.content ?? '';
           const highlighted = Boolean(highlightAnchorId && highlightAnchorId === anchorId);
           return (
@@ -530,7 +540,7 @@ function CollectionsAndGroupModule({
               {text ? <p className="weq-otd-subcard-text">{text}</p> : null}
               <footer className="weq-otd-subcard-meta">
                 <span>{groupName}</span>
-                {item.senderName ? <span>{item.senderName}</span> : null}
+                {publisher ? <span>{publisher}</span> : null}
                 {item.timeText ? <span>{item.timeText}</span> : null}
               </footer>
             </article>
@@ -585,7 +595,7 @@ function FilesAndEggsModule({
         <div className="weq-otd-file-list">
           {files.map((file, idx) => {
             const anchorId = file.anchorId ?? file.id ?? `file-${idx}`;
-            const title = file.fileName || file.name || file.text || '文件记录';
+            const title = file.fileName || '文件记录';
             const sizeText = formatMemoryFileSize(file.fileSize);
             const highlighted = Boolean(highlightAnchorId && highlightAnchorId === anchorId);
             const canPreview = Boolean(
@@ -640,7 +650,8 @@ function FilesAndEggsModule({
       {visibleMails.length > 0 ? (
         <div className="weq-otd-file-list">
           {visibleMails.map((mail, idx) => {
-            const anchorId = mail.anchorId ?? mail.id ?? `mail-${idx}`;
+            const anchorId = mail.anchorId ?? mail.id ?? mail.mailId ?? `mail-${idx}`;
+            const sender = mail.senderName || mail.senderEmail || mail.sender || mail.from;
             const highlighted = Boolean(highlightAnchorId && highlightAnchorId === anchorId);
             return (
               <div
@@ -652,7 +663,7 @@ function FilesAndEggsModule({
                 <div className="weq-otd-file-meta">
                   <strong>{mail.subject || mail.title || '（无主题邮件）'}</strong>
                   <small>
-                    {[mail.sender || mail.from, mail.snippet || mail.summary, mail.timeText]
+                    {[sender, mail.snippet || mail.summary, mail.timeText]
                       .filter(Boolean)
                       .join(' · ')}
                   </small>
@@ -693,14 +704,8 @@ function FilesAndEggsModule({
                     : egg.kind === 'first-seen-meme'
                       ? '首次表情'
                       : '资料变更';
-                const body =
-                  egg.text ||
-                  egg.previewText ||
-                  egg.summary ||
-                  (egg.oldValue || egg.newValue
-                    ? `${egg.field ?? '资料'}：${egg.oldValue ?? '空'} → ${egg.newValue ?? '空'}`
-                    : '');
                 const highlighted = Boolean(highlightAnchorId && highlightAnchorId === anchorId);
+                const canPreview = Boolean(egg.conv && egg.convKind && onOpenDayPreview);
                 return (
                   <div
                     key={anchorId}
@@ -710,13 +715,33 @@ function FilesAndEggsModule({
                     <span className="weq-otd-source-tag">{badge}</span>
                     <div className="weq-otd-egg-body">
                       {egg.title ? <strong>{egg.title}</strong> : null}
-                      {body ? <p>{body}</p> : null}
+                      {egg.text ? <p>{egg.text}</p> : null}
                       <small>
                         {[egg.senderName, egg.convName, egg.meta, egg.timeText]
                           .filter(Boolean)
                           .join(' · ')}
                       </small>
                     </div>
+                    {canPreview ? (
+                      <button
+                        type="button"
+                        className="weq-otd-mini-btn"
+                        onClick={() =>
+                          onOpenDayPreview?.({
+                            kind: egg.convKind!,
+                            conv: egg.conv!,
+                            name: egg.convName || egg.title || badge,
+                            day: dateKey,
+                            msgId: egg.msgId,
+                            msgSeq: egg.msgSeq,
+                            sendTime: egg.sendTime,
+                          })
+                        }
+                      >
+                        <Eye size={12} aria-hidden />
+                        <span>查看</span>
+                      </button>
+                    ) : null}
                   </div>
                 );
               })}
@@ -943,17 +968,21 @@ export function DayMemorySlice({
               <span className="weq-otd-block-meta">点击预览当日记录</span>
             </div>
             <div className="weq-otd-conv-strip">
-              {slice.conversations.map((conv) => (
-                <ConversationCapsule
-                  key={`${conv.kind}:${conv.conv}`}
-                  conv={conv}
-                  dateKey={slice.dateKey}
-                  onOpenDayPreview={onOpenDayPreview}
-                  onOpenGapPreview={onOpenGapPreview}
-                  onLocateMessage={onLocateMessage}
-                  onOpenConversation={onOpenConversation}
-                />
-              ))}
+              {slice.conversations.map((conv) => {
+                const convAnchorId = `${conv.kind}:${conv.conv}:${conv.firstMsgId || conv.sampleMsgId}`;
+                return (
+                  <ConversationCapsule
+                    key={`${conv.kind}:${conv.conv}`}
+                    conv={conv}
+                    dateKey={slice.dateKey}
+                    highlighted={Boolean(highlightAnchorId && highlightAnchorId === convAnchorId)}
+                    onOpenDayPreview={onOpenDayPreview}
+                    onOpenGapPreview={onOpenGapPreview}
+                    onLocateMessage={onLocateMessage}
+                    onOpenConversation={onOpenConversation}
+                  />
+                );
+              })}
             </div>
           </div>
         ) : null

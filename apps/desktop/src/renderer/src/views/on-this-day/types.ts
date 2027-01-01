@@ -97,25 +97,30 @@ export function saveOnThisDayPreferences(prefs: OnThisDayPreferences): void {
 
 export interface OnThisDayContextMessage {
   msgId?: string;
+  msgSeq?: string;
+  senderUid?: string;
+  senderUin?: string;
   senderName: string;
   isSelf?: boolean;
   text: string;
+  sendTime?: number;
   timeText?: string;
 }
+
+export type OnThisDayPhotoExt = OnThisDayPhoto & {
+  anchorId?: string;
+  source?: 'chat' | 'qzone' | 'collection';
+  isLocalCached?: boolean;
+  directUrl?: string;
+  url?: string;
+  caption?: string;
+};
 
 export type OnThisDayHighlightExt = OnThisDayHighlight & {
   anchorId?: string;
   contextBefore?: readonly OnThisDayContextMessage[];
   contextAfter?: readonly OnThisDayContextMessage[];
   matchedPhoto?: OnThisDayPhotoExt;
-};
-
-export type OnThisDayPhotoExt = OnThisDayPhoto & {
-  anchorId?: string;
-  source?: 'chat' | 'qzone';
-  directUrl?: string;
-  url?: string;
-  caption?: string;
 };
 
 export interface OnThisDayBirthdayItem {
@@ -126,6 +131,9 @@ export interface OnThisDayBirthdayItem {
   name: string;
   avatarUrl?: string | null;
   birthYear?: number;
+  birthMonth?: number;
+  birthDay?: number;
+  turningAge?: number;
   age?: number;
   note?: string;
 }
@@ -135,6 +143,14 @@ export interface OnThisDayAnniversaryItem {
   anchorId?: string;
   kind?: string;
   type?: string;
+  targetId?: string;
+  targetUin?: string;
+  targetName?: string;
+  avatarUrl?: string | null;
+  subtitle?: string;
+  verifyMsg?: string;
+  sourceText?: string;
+  timestamp?: number;
   title?: string;
   name?: string;
   conv?: string;
@@ -154,8 +170,13 @@ export interface OnThisDaySignatureItem {
   anchorId?: string;
   year?: number;
   dateKey?: string;
+  targetUin?: string;
   text?: string;
   content?: string;
+  action?: string | null;
+  location?: string | null;
+  likes?: string | null;
+  timestamp?: number;
   timeText?: string;
 }
 
@@ -165,7 +186,12 @@ export interface OnThisDayAvatarHistoryItem {
   year?: number;
   dateKey?: string;
   url?: string;
+  thumbnailUrl?: string;
   avatarUrl?: string;
+  firstUsedAt?: number | null;
+  lastUsedAt?: number | null;
+  matchKind?: 'changed_on_day' | 'used_on_day';
+  timestamp?: number;
   note?: string;
   timeText?: string;
 }
@@ -175,6 +201,10 @@ export interface OnThisDaySportsStepItem {
   anchorId?: string;
   year?: number;
   dateKey?: string;
+  targetUin?: string;
+  daySteps?: number;
+  praiseCount?: number;
+  timestamp?: number;
   steps?: number;
   count?: number;
   rank?: number;
@@ -207,15 +237,21 @@ export interface OnThisDayQzoneItem {
   id?: string;
   anchorId?: string;
   tid?: string;
+  key?: string;
   year?: number;
   dateKey?: string;
-  timeText?: string;
+  uin?: string;
+  nickname?: string;
+  appid?: number;
   authorName?: string;
   authorUin?: string;
-  content?: string;
   text?: string;
+  content?: string;
+  imageUrls?: readonly string[];
   images?: readonly string[];
   pics?: readonly string[];
+  timestamp?: number;
+  timeText?: string;
   commentCount?: number;
 }
 
@@ -223,14 +259,22 @@ export interface OnThisDayCollectionItem {
   id?: string;
   cid?: string;
   anchorId?: string;
+  kind?: string;
   title?: string;
+  excerpt?: string;
   text?: string;
   previewText?: string;
   summary?: string;
+  url?: string;
+  thumbnailUrl?: string;
+  localPath?: string;
   authorName?: string;
+  authorUid?: string;
+  authorUin?: string;
+  groupCode?: string;
   groupName?: string;
+  timestamp?: number;
   timeText?: string;
-  kind?: string;
   year?: number;
 }
 
@@ -241,11 +285,17 @@ export interface OnThisDayGroupEssenceItem {
   conv?: string;
   groupName?: string;
   convName?: string;
+  groupAvatarUrl?: string | null;
+  msgSeq?: string;
+  msgId?: string;
+  senderUin?: string;
   senderName?: string;
+  operatorUin?: string;
+  operatorName?: string;
+  messagePreview?: string;
   text?: string;
   previewText?: string;
-  msgId?: string;
-  msgSeq?: string;
+  timestamp?: number;
   sendTime?: number;
   timeText?: string;
 }
@@ -257,23 +307,172 @@ export interface OnThisDayGroupBulletinItem {
   conv?: string;
   groupName?: string;
   convName?: string;
+  groupAvatarUrl?: string | null;
+  fid?: string;
+  publisherUid?: string;
+  publisherName?: string;
   senderName?: string;
   title?: string;
   text?: string;
   content?: string;
+  timestamp?: number;
   timeText?: string;
 }
 
-export interface OnThisDayFileItem {
+export interface OnThisDayDatalineRawItem {
+  id?: string;
+  anchorId?: string;
+  conv?: string;
+  deviceName?: string;
+  msgId?: string;
+  msgSeq?: string;
+  text?: string;
+  hasMedia?: boolean;
+  sendTime?: number;
+  timeText?: string;
+  fileName?: string;
+  fileSize?: number;
+  sourceLabel?: string;
+  convKind?: 'c2c' | 'group' | 'dataline' | 'guild';
+  convName?: string;
+}
+
+export interface OnThisDayFileRawItem {
   id?: string;
   anchorId?: string;
   fileName?: string;
+  fileHash?: string;
+  fileSize?: number;
+  msgId?: string;
+  msgSeq?: string;
+  peerUid?: string;
+  peerName?: string;
+  senderUid?: string;
+  senderName?: string;
+  localPath?: string;
+  localExists?: boolean;
+  timestamp?: number;
+  sendTime?: number;
+  timeText?: string;
   name?: string;
   text?: string;
-  fileSize?: number;
-  source?: string;
   sourceLabel?: string;
   convKind?: 'c2c' | 'group' | 'dataline' | 'guild';
+  conv?: string;
+  convName?: string;
+}
+
+export interface OnThisDayGuildDmRawItem {
+  id?: string;
+  anchorId?: string;
+  nodeId?: string;
+  guildName?: string;
+  peerName?: string;
+  msgId?: string;
+  msgSeq?: string;
+  isSelf?: boolean;
+  text?: string;
+  sendTime?: number;
+  timeText?: string;
+  conv?: string;
+  convName?: string;
+  sourceLabel?: string;
+}
+
+/** 归一化后的文件/设备/频道私聊展示条目。 */
+export interface OnThisDayFileItem {
+  id: string;
+  anchorId: string;
+  fileName: string;
+  fileSize?: number;
+  sourceLabel: string;
+  convKind?: 'c2c' | 'group' | 'dataline' | 'guild';
+  conv?: string;
+  convName?: string;
+  senderName?: string;
+  msgId?: string;
+  msgSeq?: string;
+  sendTime?: number;
+  timeText?: string;
+}
+
+export interface OnThisDayRecalledRawItem {
+  id?: string;
+  anchorId?: string;
+  kind?: 'c2c' | 'group' | 'dataline';
+  conv?: string;
+  convName?: string;
+  msgId?: string;
+  msgSeq?: string;
+  senderUid?: string;
+  senderName?: string;
+  revokeUid?: string;
+  revokeName?: string;
+  text?: string;
+  previewText?: string;
+  recallTs?: number;
+  timeText?: string;
+  source?: string;
+  title?: string;
+  meta?: string;
+}
+
+export interface OnThisDayMemeRawItem {
+  id?: string;
+  anchorId?: string;
+  memeKey?: string;
+  archiveCode?: string;
+  label?: string;
+  md5?: string;
+  fileName?: string;
+  fileToken?: string;
+  originalUrl?: string;
+  msgCount?: number;
+  spreadConvCount?: number;
+  firstConvType?: 'c2c' | 'group';
+  firstConvId?: string;
+  firstConvName?: string;
+  firstSenderUid?: string;
+  firstSenderName?: string;
+  firstMsgId?: string;
+  firstMsgSeq?: string;
+  firstTime?: number;
+  timeText?: string;
+  title?: string;
+  text?: string;
+  meta?: string;
+}
+
+export interface OnThisDayContactChangeRawItem {
+  id?: string;
+  anchorId?: string;
+  entity?: string;
+  entityKind?: 'person' | 'group';
+  targetId?: string;
+  targetName?: string;
+  field?: string;
+  fieldLabel?: string;
+  valueText?: string;
+  previousValueText?: string;
+  observedAt?: number;
+  timeText?: string;
+  title?: string;
+  text?: string;
+  oldValue?: string;
+  newValue?: string;
+  meta?: string;
+}
+
+/** 归一化后的彩蛋条目（默认折叠）。 */
+export interface OnThisDayEasterEggItem {
+  id: string;
+  anchorId: string;
+  kind: 'anti-recall' | 'first-seen-meme' | 'contact-change';
+  title?: string;
+  text: string;
+  meta?: string;
+  senderName?: string;
+  convKind?: 'c2c' | 'group' | 'dataline';
   conv?: string;
   convName?: string;
   msgId?: string;
@@ -282,44 +481,48 @@ export interface OnThisDayFileItem {
   timeText?: string;
 }
 
-export interface OnThisDayEasterEggItem {
-  id?: string;
-  anchorId?: string;
-  kind: 'anti-recall' | 'first-seen-meme' | 'contact-change';
-  title?: string;
-  text?: string;
-  previewText?: string;
-  summary?: string;
-  field?: string;
-  oldValue?: string;
-  newValue?: string;
-  meta?: string;
-  senderName?: string;
-  convKind?: 'c2c' | 'group';
-  conv?: string;
-  convName?: string;
-  msgId?: string;
-  msgSeq?: string;
-  timeText?: string;
-  imageUrl?: string;
-}
-
 export interface OnThisDayMailItem {
   id?: string;
+  mailId?: string;
+  folderId?: number;
   anchorId?: string;
   year?: number;
   dateKey?: string;
   subject?: string;
   title?: string;
-  sender?: string;
-  from?: string;
   snippet?: string;
   summary?: string;
+  senderName?: string;
+  senderEmail?: string;
+  sender?: string;
+  from?: string;
+  hasAttachments?: boolean;
+  timestamp?: number;
   timeText?: string;
 }
 
-/** 兼容现有 @weq/service/on-this-day 与 M1 扩展多源切片（对齐 #14 契约）。 */
-export type OnThisDayYearSliceExt = Omit<OnThisDayYearSlice, 'highlights' | 'photos'> & {
+/** 与 @weq/service/on-this-day canonical OnThisDayYearSlice 完全兼容且容忍旧切片结构。 */
+export type OnThisDayYearSliceExt = Omit<
+  OnThisDayYearSlice,
+  | 'highlights'
+  | 'photos'
+  | 'expiredPhotoCount'
+  | 'collections'
+  | 'groupEssences'
+  | 'groupBulletins'
+  | 'anniversaries'
+  | 'datalineItems'
+  | 'files'
+  | 'guildDms'
+  | 'qzoneMemories'
+  | 'signatures'
+  | 'avatars'
+  | 'sportsSteps'
+  | 'recalledMessages'
+  | 'firstSeenMemes'
+  | 'contactChanges'
+  | 'mails'
+> & {
   photos: OnThisDayPhotoExt[];
   highlights: OnThisDayHighlightExt[];
   expiredPhotoCount?: number;
@@ -329,22 +532,22 @@ export type OnThisDayYearSliceExt = Omit<OnThisDayYearSlice, 'highlights' | 'pho
   collections?: OnThisDayCollectionItem[];
   groupEssences?: OnThisDayGroupEssenceItem[];
   groupBulletins?: OnThisDayGroupBulletinItem[];
-  datalineItems?: OnThisDayFileItem[];
-  files?: OnThisDayFileItem[];
-  guildDms?: OnThisDayFileItem[];
+  datalineItems?: OnThisDayDatalineRawItem[];
+  files?: OnThisDayFileRawItem[];
+  guildDms?: OnThisDayGuildDmRawItem[];
   qzoneMemories?: OnThisDayQzoneItem[];
   qzonePhotos?: OnThisDayPhotoExt[];
   signatures?: OnThisDaySignatureItem[];
   avatars?: OnThisDayAvatarHistoryItem[];
   sportsSteps?: OnThisDaySportsStepItem[];
-  recalledMessages?: Omit<OnThisDayEasterEggItem, 'kind'>[];
-  firstSeenMemes?: Omit<OnThisDayEasterEggItem, 'kind'>[];
-  contactChanges?: Omit<OnThisDayEasterEggItem, 'kind'>[];
+  recalledMessages?: OnThisDayRecalledRawItem[];
+  firstSeenMemes?: OnThisDayMemeRawItem[];
+  contactChanges?: OnThisDayContactChangeRawItem[];
   easterEggs?: OnThisDayEasterEggItem[];
   mails?: OnThisDayMailItem[];
 };
 
-export type OnThisDayResponseExt = Omit<OnThisDayResponse, 'years'> & {
+export type OnThisDayResponseExt = Omit<OnThisDayResponse, 'years' | 'birthdays'> & {
   years: OnThisDayYearSliceExt[];
   singleYear?: number;
   scope?: OnThisDayObjectScope;
@@ -391,7 +594,7 @@ export interface OnThisDayOnlineEnrichmentResponse {
   avatars?: OnThisDayAvatarHistoryItem[];
   sportsSteps?: OnThisDaySportsStepItem[];
   mails?: OnThisDayMailItem[];
-  errors?: string[];
+  errors?: Partial<Record<'qzone' | 'signatures' | 'avatars' | 'sports' | 'mail', string>>;
 }
 
 /** 统一预览请求：让单日与历年同日共享右侧 CalendarDayPreview 抽屉。 */
@@ -424,6 +627,15 @@ export interface OnThisDayAnchorPayload {
 
 export const ON_THIS_DAY_ANCHOR_EVENT = 'weq:on-this-day-anchor';
 export const ON_THIS_DAY_PENDING_ANCHOR_STORAGE_KEY = 'weq.onThisDay.pendingAnchor';
+
+export function clearPendingAnchorStorage(): void {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    sessionStorage.removeItem(ON_THIS_DAY_PENDING_ANCHOR_STORAGE_KEY);
+  } catch {
+    // 忽略受限环境存储异常
+  }
+}
 
 export function readPendingAnchorFromStorage(): OnThisDayAnchorPayload | null {
   try {
@@ -470,7 +682,7 @@ function matchesSliceYear(
   return false;
 }
 
-/** 汇总一个年份切片的当日节点（兼顾响应级生日、切片级周年与在线补充的签名/头像/步数）。 */
+/** 汇总一个年份切片的当日节点（严格对齐 @memory-engine 全部 canonical 字段）。 */
 export function collectSliceMilestones(
   slice: OnThisDayYearSliceExt,
   enrichment?: OnThisDayOnlineEnrichmentResponse | null,
@@ -495,12 +707,13 @@ export function collectSliceMilestones(
   ];
   for (const b of birthdays) {
     const id = b.anchorId ?? b.id ?? `birthday:${b.uid || b.uin || b.name}`;
+    const turningAge = b.turningAge ?? b.age;
     push({
       id,
       anchorId: id,
       kind: 'birthday',
       title: `${b.name} 的生日`,
-      subtitle: b.age ? `${b.age} 岁` : '好友生日',
+      subtitle: turningAge && turningAge > 0 && turningAge < 120 ? `${turningAge} 岁` : '好友生日',
       detail: b.note,
       avatarUrl: b.avatarUrl,
       uin: b.uin,
@@ -511,30 +724,38 @@ export function collectSliceMilestones(
   }
 
   for (const a of slice.anniversaries ?? []) {
-    const rawKind = a.kind ?? a.type ?? 'friend-added';
+    const rawKind: string = a.kind ?? a.type ?? 'friend_added';
     const normalizedKind: OnThisDayMilestoneItem['kind'] =
       rawKind === 'group_create' || rawKind === 'group-create'
         ? 'group-create'
         : rawKind === 'group_join' || rawKind === 'group-join' || rawKind === 'group_anniversary'
           ? 'group-join'
           : 'friend-added';
-    const label =
+    const defaultLabel =
       normalizedKind === 'group-create'
         ? '建群周年'
         : normalizedKind === 'group-join'
           ? '入群周年'
           : '相识周年';
-    const conv = a.conv ?? a.groupCode ?? a.uid;
-    const name = a.title || a.name || a.groupName || conv || label;
+    const conv = a.targetId ?? a.conv ?? a.groupCode ?? a.uid;
+    const uin = a.targetUin ?? a.uin;
+    const name = a.targetName || a.title || a.name || a.groupName || conv || defaultLabel;
     const id = a.anchorId ?? a.id ?? `${normalizedKind}:${conv || name}:${slice.year}`;
+    const subtitle =
+      a.subtitle ||
+      (a.yearsAgo && a.yearsAgo > 0 ? `${defaultLabel} · ${a.yearsAgo} 周年` : defaultLabel);
+    const detail = a.verifyMsg
+      ? `验证消息：「${a.verifyMsg}」`
+      : a.sourceText || a.detail || a.text;
     push({
       id,
       anchorId: id,
       kind: normalizedKind,
       title: name,
-      subtitle: a.yearsAgo && a.yearsAgo > 0 ? `${label} · ${a.yearsAgo} 周年` : label,
-      detail: a.detail ?? a.text,
-      uin: a.uin,
+      subtitle,
+      detail,
+      avatarUrl: a.avatarUrl,
+      uin,
       convKind: normalizedKind === 'friend-added' ? 'c2c' : 'group',
       conv,
       timeText: a.timeText,
@@ -550,11 +771,13 @@ export function collectSliceMilestones(
     const text = (sig.text ?? sig.content ?? '').trim();
     if (!text) continue;
     const id = sig.anchorId ?? sig.id ?? `signature:${slice.year}:${text.slice(0, 16)}`;
+    const subtitle = [sig.action, sig.location].filter(Boolean).join(' · ') || undefined;
     push({
       id,
       anchorId: id,
       kind: 'signature',
       title: '当时的个性签名',
+      subtitle,
       detail: text,
       timeText: sig.timeText,
       year: slice.year,
@@ -566,14 +789,14 @@ export function collectSliceMilestones(
     ...(enrichment?.avatars ?? []).filter((a) => matchesSliceYear(a, slice)),
   ];
   for (const av of allAvatars) {
-    const url = (av.url ?? av.avatarUrl ?? '').trim();
+    const url = (av.thumbnailUrl || av.url || av.avatarUrl || '').trim();
     if (!url) continue;
     const id = av.anchorId ?? av.id ?? `avatar:${slice.year}`;
     push({
       id,
       anchorId: id,
       kind: 'avatar',
-      title: '当时使用的头像',
+      title: av.matchKind === 'changed_on_day' ? '当日更换的头像' : '当时使用的头像',
       detail: av.note,
       avatarUrl: url,
       timeText: av.timeText,
@@ -586,15 +809,21 @@ export function collectSliceMilestones(
     ...(enrichment?.sportsSteps ?? []).filter((s) => matchesSliceYear(s, slice)),
   ];
   for (const st of allSteps) {
-    const steps = st.steps ?? st.count ?? 0;
+    const steps = st.daySteps ?? st.steps ?? st.count ?? 0;
     if (steps <= 0) continue;
     const id = st.anchorId ?? st.id ?? `steps:${slice.year}`;
+    const subtitle =
+      st.praiseCount && st.praiseCount > 0
+        ? `获赞 ${st.praiseCount}`
+        : st.rank
+          ? `当日第 ${st.rank} 名`
+          : '运动步数';
     push({
       id,
       anchorId: id,
       kind: 'steps',
       title: `QQ 运动 ${steps.toLocaleString('zh-CN')} 步`,
-      subtitle: st.rank ? `当日第 ${st.rank} 名` : '运动步数',
+      subtitle,
       detail: st.note,
       year: slice.year,
     });
@@ -610,7 +839,7 @@ export function collectSliceQzone(
   const list: OnThisDayQzoneItem[] = [];
   const seen = new Set<string>();
   const add = (item: OnThisDayQzoneItem, idx: number) => {
-    const key = item.anchorId ?? item.id ?? item.tid ?? `qzone:${slice.year}:${idx}`;
+    const key = item.anchorId ?? item.id ?? item.tid ?? item.key ?? `qzone:${slice.year}:${idx}`;
     if (seen.has(key)) return;
     seen.add(key);
     list.push({ ...item, id: key, anchorId: item.anchorId ?? key });
@@ -651,48 +880,162 @@ export function collectSlicePhotos(
 export function collectSliceFiles(slice: OnThisDayYearSliceExt): OnThisDayFileItem[] {
   const list: OnThisDayFileItem[] = [];
   const seen = new Set<string>();
-  const push = (raw: OnThisDayFileItem, fallbackLabel: string, idx: number) => {
-    const id = raw.anchorId ?? raw.id ?? `${fallbackLabel}:${slice.year}:${idx}`;
-    if (seen.has(id)) return;
-    seen.add(id);
-    list.push({
-      ...raw,
-      id,
-      anchorId: raw.anchorId ?? id,
-      sourceLabel: raw.sourceLabel ?? fallbackLabel,
-    });
+  const push = (item: OnThisDayFileItem) => {
+    if (seen.has(item.id)) return;
+    seen.add(item.id);
+    list.push(item);
   };
-  (slice.files ?? []).forEach((f, i) => {
-    push(f, '文件助手', i);
+
+  (slice.files ?? []).forEach((f, idx) => {
+    const id = f.anchorId ?? f.id ?? `file:${slice.year}:${idx}`;
+    const conv = f.conv ?? f.peerUid;
+    push({
+      id,
+      anchorId: id,
+      fileName: f.fileName || f.name || f.text || '文件记录',
+      fileSize: f.fileSize,
+      sourceLabel: f.sourceLabel ?? '文件助手',
+      convKind: f.convKind ?? (conv ? 'c2c' : undefined),
+      conv,
+      convName: f.convName || f.peerName || f.senderName,
+      senderName: f.senderName,
+      msgId: f.msgId,
+      msgSeq: f.msgSeq,
+      sendTime: f.timestamp ?? f.sendTime,
+      timeText: f.timeText,
+    });
   });
-  (slice.datalineItems ?? []).forEach((f, i) => {
-    push(f, '我的设备', i);
+
+  (slice.datalineItems ?? []).forEach((d, idx) => {
+    const id = d.anchorId ?? d.id ?? `dataline:${slice.year}:${idx}`;
+    push({
+      id,
+      anchorId: id,
+      fileName: d.fileName || d.text || (d.hasMedia ? '我的设备媒体' : '我的设备消息'),
+      fileSize: d.fileSize,
+      sourceLabel: d.sourceLabel ?? (d.deviceName || '我的设备'),
+      convKind: d.convKind ?? (d.conv ? 'dataline' : undefined),
+      conv: d.conv,
+      convName: d.convName || d.deviceName || '我的设备',
+      msgId: d.msgId,
+      msgSeq: d.msgSeq,
+      sendTime: d.sendTime,
+      timeText: d.timeText,
+    });
   });
-  (slice.guildDms ?? []).forEach((f, i) => {
-    push(f, '频道私聊', i);
+
+  (slice.guildDms ?? []).forEach((g, idx) => {
+    const id = g.anchorId ?? g.id ?? `guild:${slice.year}:${idx}`;
+    const conv = g.conv ?? g.nodeId;
+    push({
+      id,
+      anchorId: id,
+      fileName: g.text || '频道私聊消息',
+      sourceLabel: g.sourceLabel ?? (g.guildName || '频道私聊'),
+      convKind: conv ? 'guild' : undefined,
+      conv,
+      convName: g.convName || g.peerName || g.guildName || '频道私聊',
+      msgId: g.msgId,
+      msgSeq: g.msgSeq,
+      sendTime: g.sendTime,
+      timeText: g.timeText,
+    });
   });
+
   return list;
 }
 
 export function collectSliceEasterEggs(slice: OnThisDayYearSliceExt): OnThisDayEasterEggItem[] {
   const list: OnThisDayEasterEggItem[] = [];
   const seen = new Set<string>();
-  const add = (item: OnThisDayEasterEggItem, idx: number) => {
-    const id = item.anchorId ?? item.id ?? `${item.kind}:${slice.year}:${idx}`;
-    if (seen.has(id)) return;
-    seen.add(id);
-    list.push({ ...item, id, anchorId: item.anchorId ?? id });
+  const add = (item: OnThisDayEasterEggItem) => {
+    if (seen.has(item.id)) return;
+    seen.add(item.id);
+    list.push(item);
   };
-  (slice.easterEggs ?? []).forEach(add);
-  (slice.recalledMessages ?? []).forEach((item, i) => {
-    add({ ...item, kind: 'anti-recall' }, i);
+
+  for (const item of slice.easterEggs ?? []) {
+    add(item);
+  }
+
+  (slice.recalledMessages ?? []).forEach((r, idx) => {
+    const id = r.anchorId ?? r.id ?? `anti-recall:${slice.year}:${idx}`;
+    add({
+      id,
+      anchorId: id,
+      kind: 'anti-recall',
+      title: r.title,
+      text: r.text || r.previewText || '撤回了一条消息',
+      meta:
+        r.meta ||
+        (r.revokeName && r.revokeName !== r.senderName ? `由 ${r.revokeName} 撤回` : undefined),
+      senderName: r.senderName,
+      convKind: r.kind,
+      conv: r.conv,
+      convName: r.convName,
+      msgId: r.msgId,
+      msgSeq: r.msgSeq,
+      sendTime: r.recallTs,
+      timeText: r.timeText,
+    });
   });
-  (slice.firstSeenMemes ?? []).forEach((item, i) => {
-    add({ ...item, kind: 'first-seen-meme' }, i);
+
+  (slice.firstSeenMemes ?? []).forEach((m, idx) => {
+    const id = m.anchorId ?? m.id ?? `meme:${slice.year}:${idx}`;
+    const memeName = m.label || m.archiveCode || m.title || '表情起源';
+    const spreadParts: string[] = [];
+    if (m.msgCount && m.msgCount > 0) spreadParts.push(`累计流传 ${m.msgCount} 次`);
+    if (m.spreadConvCount && m.spreadConvCount > 1) {
+      spreadParts.push(`跨 ${m.spreadConvCount} 个会话`);
+    }
+    const text =
+      m.text ||
+      (spreadParts.length > 0
+        ? `表情「${memeName}」首次出现，${spreadParts.join(' · ')}`
+        : `表情「${memeName}」首次出现`);
+    add({
+      id,
+      anchorId: id,
+      kind: 'first-seen-meme',
+      title: memeName,
+      text,
+      meta: m.meta,
+      senderName: m.firstSenderName,
+      convKind: m.firstConvType,
+      conv: m.firstConvId,
+      convName: m.firstConvName,
+      msgId: m.firstMsgId,
+      msgSeq: m.firstMsgSeq,
+      sendTime: m.firstTime,
+      timeText: m.timeText,
+    });
   });
-  (slice.contactChanges ?? []).forEach((item, i) => {
-    add({ ...item, kind: 'contact-change' }, i);
+
+  (slice.contactChanges ?? []).forEach((c, idx) => {
+    const id = c.anchorId ?? c.id ?? `contact-change:${slice.year}:${idx}`;
+    const fieldLabel = c.fieldLabel || c.field || '资料';
+    const prevVal = c.previousValueText ?? c.oldValue;
+    const nextVal = c.valueText ?? c.newValue;
+    const title =
+      c.title || [c.targetName, fieldLabel].filter(Boolean).join(' · ') || '联系人资料变更';
+    const text =
+      c.text ||
+      (prevVal && nextVal
+        ? `${prevVal} → ${nextVal}`
+        : nextVal
+          ? `更新为「${nextVal}」`
+          : '记录到资料变化');
+    add({
+      id,
+      anchorId: id,
+      kind: 'contact-change',
+      title,
+      text,
+      meta: c.meta,
+      timeText: c.timeText,
+    });
   });
+
   return list;
 }
 
@@ -703,7 +1046,7 @@ export function collectSliceMails(
   const list: OnThisDayMailItem[] = [];
   const seen = new Set<string>();
   const add = (item: OnThisDayMailItem, idx: number) => {
-    const id = item.anchorId ?? item.id ?? `mail:${slice.year}:${idx}`;
+    const id = item.anchorId ?? item.id ?? item.mailId ?? `mail:${slice.year}:${idx}`;
     if (seen.has(id)) return;
     seen.add(id);
     list.push({ ...item, id, anchorId: item.anchorId ?? id });

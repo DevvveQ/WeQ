@@ -14,6 +14,7 @@ import {
   mergeCalendarGroupOptions,
 } from '../src/renderer/src/views/calendar/CalendarWorkspacePage.shared';
 import {
+  ON_THIS_DAY_ANCHOR_EVENT,
   ON_THIS_DAY_PENDING_ANCHOR_STORAGE_KEY,
   type OnThisDayMonthMarksResponse,
   type OnThisDayResponseExt,
@@ -692,6 +693,34 @@ it('Year-Strip Bridge 支持「历年同日 ↔ 单日」无双层顶栏无缝�
         host.querySelector('.weq-calendar-workspace')?.getAttribute('data-calendar-span'),
       ).toBe('cross-year');
     });
+
+    // 已挂载状态下接收实时锚点事件时，同步清理 sessionStorage 避免后续误消费旧锚点
+    sessionStorage.setItem(
+      ON_THIS_DAY_PENDING_ANCHOR_STORAGE_KEY,
+      JSON.stringify({
+        year: 2025,
+        month: 5,
+        day: 20,
+        source: 'chat_highlight',
+        anchorId: 'c2c:u_lin:200',
+        collapseCalendar: true,
+      }),
+    );
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent(ON_THIS_DAY_ANCHOR_EVENT, {
+          detail: {
+            year: 2025,
+            month: 5,
+            day: 20,
+            source: 'chat_highlight',
+            anchorId: 'c2c:u_lin:200',
+            collapseCalendar: true,
+          },
+        }),
+      );
+    });
+    expect(sessionStorage.getItem(ON_THIS_DAY_PENDING_ANCHOR_STORAGE_KEY)).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();
