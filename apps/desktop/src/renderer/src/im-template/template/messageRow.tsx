@@ -183,6 +183,10 @@ export const MessageRow = memo(function MessageRow({
   onContextMenu,
   onLongPress,
   onSwipeReply,
+  onQuickReply,
+  onQuickReact,
+  onQuickCopy,
+  onQuickMore,
   onAction,
   onReedit,
   onDismissUnsent,
@@ -246,6 +250,10 @@ export const MessageRow = memo(function MessageRow({
   ) => void;
   onAction?: (message: Message, action: MessageAction) => void | Promise<void>;
   onSwipeReply?: (message: Message) => void;
+  onQuickReply?: (message: Message) => void;
+  onQuickReact?: (event: ReactMouseEvent<HTMLButtonElement>, message: Message) => void;
+  onQuickCopy?: (event: ReactMouseEvent<HTMLButtonElement>, message: Message) => void;
+  onQuickMore?: (event: ReactMouseEvent<HTMLButtonElement>, message: Message) => void;
   onReedit?: (message: Message) => Promise<boolean>;
   /** 「可能未送达」占位的移除（见 MessageBubble 的同名 prop）。 */
   onDismissUnsent?: (message: Message) => void;
@@ -406,6 +414,10 @@ export const MessageRow = memo(function MessageRow({
         onContextMenu={noopContextMenu}
         onLongPress={noopLongPress}
         onSwipeReply={onSwipeReply}
+        onQuickReply={onQuickReply}
+        onQuickReact={onQuickReact}
+        onQuickCopy={onQuickCopy}
+        onQuickMore={onQuickMore}
         onAction={onAction}
         onReedit={onReedit}
         onDismissUnsent={onDismissUnsent}

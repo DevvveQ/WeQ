@@ -349,14 +349,20 @@ function ComposerSingleCard({
  * `visible` 只在拖进来的确实是文件（dataTransfer 里带 Files）时才亮，避免拖一段
  * 文本进来也闪一片蓝。
  */
-export function ComposerDropVeil({ visible }: { visible: boolean }) {
+export function ComposerDropVeil({
+  visible,
+  fullPane = false,
+}: {
+  visible: boolean;
+  fullPane?: boolean;
+}) {
   if (!visible) return null;
   return (
-    <div className={cn('composer-drop-veil')} aria-hidden="true">
+    <div className={cn('composer-drop-veil', fullPane && 'is-full-pane')} aria-hidden="true">
       <div className={cn('composer-drop-veil-inner')}>
-        <FolderOpen size={26} strokeWidth={1.6} />
-        <strong>松开即可添加</strong>
-        <span>图片、视频和文件</span>
+        <FolderOpen size={fullPane ? 32 : 26} strokeWidth={1.6} />
+        <strong>松开即可添加到发送区</strong>
+        <span>支持图片、视频和文件</span>
       </div>
     </div>
   );

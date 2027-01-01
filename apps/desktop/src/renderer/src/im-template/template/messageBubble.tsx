@@ -14,18 +14,25 @@ import {
   useClientPreferences,
   usePreferenceValue,
 } from '../../lib/clientPreferences';
-import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
+import type {
+  CSSProperties,
+  MouseEvent as ReactMouseEvent,
+  PointerEvent as ReactPointerEvent,
+} from 'react';
 import {
   Bot,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
   Forward,
+  MoreHorizontal,
   RefreshCw,
   Reply,
   RotateCcw,
   SendHorizontal,
+  SmilePlus,
   TriangleAlert,
   X,
 } from 'lucide-react';
@@ -62,6 +69,7 @@ import {
 import { MessageExpansion, MessageLayoutChange } from '../../components/MessageExpansion';
 import { OutgoingMessageName } from './outgoingMessageName';
 import '../../styles/message-deletion.css';
+import '../../styles/message-hover-actions.css';
 import { useToastApi } from '../../components/Toast.shared';
 import {
   NotificationSourceContext,
@@ -268,6 +276,10 @@ function MessageBubbleBody({
   onContextMenu,
   onLongPress,
   onSwipeReply,
+  onQuickReply,
+  onQuickReact,
+  onQuickCopy,
+  onQuickMore,
   onAction,
   onReedit,
   onDismissUnsent,
@@ -350,6 +362,10 @@ function MessageBubbleBody({
   ) => void;
   onAction?: (message: Message, action: MessageAction) => void | Promise<void>;
   onSwipeReply?: (message: Message) => void;
+  onQuickReply?: (message: Message) => void;
+  onQuickReact?: (event: ReactMouseEvent<HTMLButtonElement>, message: Message) => void;
+  onQuickCopy?: (event: ReactMouseEvent<HTMLButtonElement>, message: Message) => void;
+  onQuickMore?: (event: ReactMouseEvent<HTMLButtonElement>, message: Message) => void;
   onReedit?: (message: Message) => Promise<boolean>;
   /**
    * 「可能未送达」（回执 seq=0）占位的移除出口。这类占位没有可信序号，只能一直挂在
@@ -992,6 +1008,18 @@ function MessageBubbleBody({
       {content}
     </MessageSideVoiceActionContext.Provider>
   );
+  const hoverActionCount =
+    effectiveSurface === 'timeline' &&
+    !selectionMode &&
+    !isDeleted &&
+    !recall &&
+    !message.generatedPending
+      ? Number(Boolean(onQuickReply)) +
+        Number(Boolean(onQuickReact)) +
+        Number(Boolean(onQuickCopy)) +
+        Number(Boolean(onQuickMore))
+      : 0;
+  const hasHoverActions = hoverActionCount > 0;
   return (
     <div
       ref={lineRef}
@@ -1010,6 +1038,7 @@ function MessageBubbleBody({
       data-message-variant={variant !== 'timeline' ? variant : undefined}
       data-weq-dress-mine={align === 'start' && mine ? true : undefined}
       data-swipe-reply={Boolean(onSwipeReply) || undefined}
+      data-hover-actions={hasHoverActions ? '' : undefined}
       data-message-group={dress.dressed ? undefined : groupPosition}
       data-grouped-dress-bubble={dress.dressed ? groupPosition : undefined}
       data-generated-message-id={
@@ -1084,6 +1113,61 @@ function MessageBubbleBody({
         }}
         onDragStart={(event) => event.preventDefault()}
       >
+        {hasHoverActions ? (
+          <div
+            className="weq-msg-hover-bar"
+            role="toolbar"
+            aria-label="消息快捷操作"
+            style={{ '--weq-hover-bar-w': `${hoverActionCount * 26 + 4}px` } as CSSProperties}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {onQuickReply ? (
+              <button
+                type="button"
+                className="weq-msg-hover-btn"
+                aria-label="引用回复"
+                title="引用"
+                onClick={() => onQuickReply(message)}
+              >
+                <Reply size={14} strokeWidth={2} aria-hidden />
+              </button>
+            ) : null}
+            {onQuickReact ? (
+              <button
+                type="button"
+                className="weq-msg-hover-btn"
+                aria-label="贴表情"
+                title="贴表情"
+                onClick={(event) => onQuickReact(event, message)}
+              >
+                <SmilePlus size={14} strokeWidth={2} aria-hidden />
+              </button>
+            ) : null}
+            {onQuickCopy ? (
+              <button
+                type="button"
+                className="weq-msg-hover-btn"
+                aria-label="复制消息"
+                title="复制"
+                onClick={(event) => onQuickCopy(event, message)}
+              >
+                <Copy size={14} strokeWidth={2} aria-hidden />
+              </button>
+            ) : null}
+            {onQuickMore ? (
+              <button
+                type="button"
+                className="weq-msg-hover-btn"
+                aria-label="更多操作"
+                title="更多"
+                onClick={(event) => onQuickMore(event, message)}
+              >
+                <MoreHorizontal size={14} strokeWidth={2} aria-hidden />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         {groupContinuation ? (
           <>
             <span className="sr-only" data-privacy-sensitive>

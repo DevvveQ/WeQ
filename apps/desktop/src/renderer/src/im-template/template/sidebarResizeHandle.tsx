@@ -1,4 +1,5 @@
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react';
+import { DEFAULT_SIDEBAR_WIDTH } from './layoutStorage';
 
 const MIN_WIDTH = 220;
 const MAX_WIDTH = 520;
@@ -6,9 +7,11 @@ const clamp = (width: number) => Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WID
 
 export function SidebarResizeHandle({
   width,
+  defaultWidth = DEFAULT_SIDEBAR_WIDTH,
   onWidthChange,
 }: {
   width: number;
+  defaultWidth?: number;
   onWidthChange: (width: number) => void;
 }) {
   const cancelDrag = useRef<(() => void) | null>(null);
@@ -65,6 +68,12 @@ export function SidebarResizeHandle({
     view.addEventListener('blur', cancel);
   }
 
+  function handleDoubleClick() {
+    cancelDrag.current?.();
+    const resetWidth = clamp(defaultWidth);
+    if (resetWidth !== width) onWidthChange(resetWidth);
+  }
+
   return (
     <div
       className="sidebar-resize"
@@ -75,6 +84,7 @@ export function SidebarResizeHandle({
       aria-valuemax={MAX_WIDTH}
       aria-valuenow={Math.round(width)}
       onPointerDown={handlePointerDown}
+      onDoubleClick={handleDoubleClick}
     />
   );
 }
