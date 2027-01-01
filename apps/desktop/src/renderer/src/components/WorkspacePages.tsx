@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { useSurfaceEscape } from '../lib/surfaceEscape';
+import { usePageEscape, useSurfaceEscape } from '../lib/surfaceEscape';
 import { fadeInSurface, prefersReducedMotion, surfaceMotionTiming } from '../lib/surfaceMotion';
 import { TabActivity } from './RetainedTabs';
 import { PageSnapshotScope } from './PageSnapshots';
@@ -268,6 +268,7 @@ export function WorkspacePage({
   );
   // 页面已登记 onBack；Esc 的关闭动作不再作为高优先级返回覆盖子页。
   useSurfaceEscape(ref, onClose, active, false, false);
+  usePageEscape(ref, onClose, active && placement === 'sidecar');
   const content = (
     <div
       ref={ref}

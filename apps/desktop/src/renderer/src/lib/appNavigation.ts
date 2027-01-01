@@ -1,16 +1,12 @@
 import { NAVIGATION_FEATURES } from '@weq/service/feature-catalog/navigation';
 import {
-  BarChart3,
-  FileStack,
-  Grid2X2,
-  Hash,
-  House,
-  LayoutGrid,
-  ListTodo,
-  Megaphone,
-  Settings,
-  Waypoints,
-} from 'lucide-react';
+  DEFAULT_MAIN_NAVIGATION_LAYOUT,
+  isToolNavigationId,
+  normalizeMainNavigationLayout,
+  type MainNavigationItemId,
+  type MainNavigationLayout,
+} from '@weq/service/main-navigation';
+import { Grid2X2, Hash, House, LayoutGrid, ListTodo, Settings } from 'lucide-react';
 import { FEATURE_ICONS } from './featureIcons.shared';
 import type { FeatureIcon } from './featureIcons';
 import type { MainView } from '../im-template/template/types';
@@ -42,59 +38,59 @@ function navigationMetadata(key: keyof typeof NAVIGATION_FEATURES) {
   return { featureId: id, label, keywords: aliases };
 }
 
-// 共用目录提供名称与检索信息，客户端在这里维护目标、图标和版位。
+// 共用目录提供名称与检索信息，客户端在这里维护目标、图标和默认版位（对应「实用平衡」预设）。
 export const APP_NAVIGATION = {
   announcements: {
     ...navigationMetadata('announcements'),
-    icon: Megaphone,
+    icon: FEATURE_ICONS.announcements,
     target: { kind: 'announcements' },
-    placements: { 'mobile-more': -1, search: 18 },
+    placements: { 'mobile-more': -1, workspace: 12, search: 18 },
   },
   home: {
     ...navigationMetadata('home'),
     icon: House,
     target: { kind: 'view', view: 'home' },
-    placements: { 'mobile-more': 0, search: 0 },
+    placements: { rail: 0, 'mobile-more': 0, search: 0 },
   },
   messages: {
     ...navigationMetadata('messages'),
     icon: FEATURE_ICONS.messages,
     target: { kind: 'view', view: 'messages' },
-    placements: { rail: 0, 'mobile-tabs': 0, search: 1 },
+    placements: { rail: 1, 'mobile-tabs': 0, search: 1 },
   },
   contacts: {
     ...navigationMetadata('contacts'),
     icon: FEATURE_ICONS.contacts,
     target: { kind: 'view', view: 'contacts' },
-    placements: { rail: 1, 'mobile-tabs': 1, search: 2 },
+    placements: { rail: 2, 'mobile-tabs': 1, search: 2 },
   },
   collections: {
     ...navigationMetadata('collections'),
     icon: FEATURE_ICONS.collections,
     target: { kind: 'view', view: 'collections' },
     workspace: 'collections',
-    placements: { rail: 5, 'mobile-more': 4, search: 3 },
+    placements: { rail: 4, 'mobile-more': 4, search: 3 },
   },
   qzone: {
     ...navigationMetadata('qzone'),
     icon: FEATURE_ICONS.qzone,
     target: { kind: 'view', view: 'qzone' },
     workspace: 'qzone',
-    placements: { rail: 2, 'mobile-more': 1, search: 4 },
+    placements: { rail: 3, 'mobile-more': 1, search: 4 },
   },
   mail: {
     ...navigationMetadata('mail'),
     icon: FEATURE_ICONS.mail,
     target: { kind: 'view', view: 'mail' },
     workspace: 'mail',
-    placements: { rail: 4, 'mobile-more': 3, search: 5 },
+    placements: { 'mobile-more': 3, workspace: 1, search: 5 },
   },
   channel: {
     ...navigationMetadata('channel'),
     icon: Hash,
     target: { kind: 'view', view: 'channel' },
     workspace: 'channel',
-    placements: { rail: 3, 'mobile-more': 2, search: 6 },
+    placements: { 'mobile-more': 2, workspace: 0, search: 6 },
   },
   'guild-direct': {
     ...navigationMetadata('guild-direct'),
@@ -108,66 +104,74 @@ export const APP_NAVIGATION = {
     icon: FEATURE_ICONS.annual,
     target: { kind: 'view', view: 'annual' },
     workspace: 'annual',
-    placements: { rail: 8, 'mobile-more': 7, search: 8 },
+    placements: { 'mobile-more': 7, workspace: 4, search: 8 },
   },
   dressup: {
     ...navigationMetadata('dressup'),
     icon: FEATURE_ICONS.dressup,
     target: { kind: 'dressup' },
     workspace: 'dressup',
-    placements: { rail: 6, 'mobile-more': 5, search: 9 },
+    placements: { 'mobile-more': 5, workspace: 2, search: 9 },
   },
   tasks: {
     ...navigationMetadata('tasks'),
     icon: ListTodo,
     target: { kind: 'tool', tool: 'tasks' },
-    placements: { 'mobile-more': 8, search: 10 },
+    placements: { 'mobile-more': 11, search: 10 },
   },
   assistant: {
     ...navigationMetadata('assistant'),
     icon: FEATURE_ICONS.assistant,
     target: { kind: 'tool', tool: 'assistant' },
-    placements: { search: 11 },
+    placements: { 'mobile-more': 16, workspace: 13, search: 11 },
   },
   analysis: {
     ...navigationMetadata('analysis'),
-    icon: BarChart3,
-    target: { kind: 'tool', tool: 'analysis' },
+    icon: FEATURE_ICONS.analysis,
+    target: { kind: 'view', view: 'analysis' },
     workspace: 'analysis',
-    placements: { 'mobile-more': 10, workspace: 0, search: 12 },
+    placements: { 'mobile-more': 12, workspace: 8, search: 12 },
   },
   export: {
     ...navigationMetadata('export'),
     icon: FEATURE_ICONS.export,
-    target: { kind: 'tool', tool: 'export' },
+    target: { kind: 'view', view: 'export' },
     workspace: 'export',
-    placements: { 'mobile-more': 11, workspace: 1, search: 13 },
+    placements: { 'mobile-more': 13, workspace: 9, search: 13 },
+  },
+  calendar: {
+    ...navigationMetadata('calendar'),
+    icon: FEATURE_ICONS.calendar,
+    target: { kind: 'view', view: 'calendar' },
+    workspace: 'calendar',
+    placements: { 'mobile-more': 14, workspace: 10, search: 14 },
   },
   composition: {
     ...navigationMetadata('composition'),
-    icon: FileStack,
-    target: { kind: 'composition' },
-    placements: { 'mobile-more': 12, workspace: 2, search: 14 },
+    icon: FEATURE_ICONS.composition,
+    target: { kind: 'view', view: 'composition' },
+    workspace: 'composition',
+    placements: { 'mobile-more': 15, workspace: 11, search: 15 },
   },
   backfill: {
     ...navigationMetadata('backfill'),
     icon: FEATURE_ICONS.backfill,
     target: { kind: 'tool', tool: 'backfill' },
     workspace: 'backfill',
-    placements: { search: 15 },
+    placements: { search: 16 },
   },
   settings: {
     ...navigationMetadata('settings'),
     icon: Settings,
     target: { kind: 'setting', section: 'startup' },
     workspace: 'settings',
-    placements: { rail: 9, 'mobile-more': 13 },
+    placements: { rail: 5, 'mobile-more': 17 },
   },
   tools: {
     ...navigationMetadata('tools'),
     icon: LayoutGrid,
     target: { kind: 'view', view: 'tools' },
-    placements: { rail: 10 },
+    placements: { rail: 6 },
   },
   more: {
     ...navigationMetadata('more'),
@@ -189,19 +193,138 @@ export const APP_NAVIGATION = {
   },
   'group-intersection': {
     ...navigationMetadata('group-intersection'),
-    icon: Waypoints,
+    icon: FEATURE_ICONS.groupIntersection,
     target: { kind: 'view', view: 'group-intersection' },
     workspace: 'group-intersection',
-    placements: { rail: 7, 'mobile-more': 6, search: 21 },
+    placements: { 'mobile-more': 6, workspace: 3, search: 21 },
+  },
+  'star-orbit': {
+    ...navigationMetadata('star-orbit'),
+    icon: FEATURE_ICONS.starOrbit,
+    target: { kind: 'view', view: 'star-orbit' },
+    workspace: 'star-orbit',
+    placements: { 'mobile-more': 8, workspace: 5, search: 22 },
+  },
+  'meme-museum': {
+    ...navigationMetadata('meme-museum'),
+    icon: FEATURE_ICONS.memeMuseum,
+    target: { kind: 'view', view: 'meme-museum' },
+    workspace: 'meme-museum',
+    placements: { 'mobile-more': 9, workspace: 6, search: 23 },
+  },
+  'on-this-day': {
+    ...navigationMetadata('on-this-day'),
+    icon: FEATURE_ICONS.onThisDay,
+    target: { kind: 'view', view: 'on-this-day' },
+    workspace: 'on-this-day',
+    placements: { 'mobile-more': 10, workspace: 7, search: 24 },
   },
 } satisfies Record<string, Omit<AppNavigationEntry, 'id'>>;
 
 export type AppNavigationId = keyof typeof APP_NAVIGATION;
+
+function navigationEntryById(id: AppNavigationId): AppNavigationEntry {
+  return { id, ...APP_NAVIGATION[id] };
+}
+
+/**
+ * 解析主导航四档布局：当 `usePreferenceValue('mainNavigationLayout')` 返回未写入时的默认引用时，
+ * 才回退应用旧版 `home.showHome === false` 迁移；一旦用户显式保存过四档布局，则以四档布局为唯一真源。
+ */
+export function resolveMainNavigationLayout(
+  raw: MainNavigationLayout | null | undefined,
+  legacyShowHome?: boolean,
+): MainNavigationLayout {
+  return normalizeMainNavigationLayout(raw === DEFAULT_MAIN_NAVIGATION_LAYOUT ? undefined : raw, {
+    legacyShowHome,
+  });
+}
+
+export function railTopEntries(
+  layout?: MainNavigationLayout | null,
+  showHome = true,
+): AppNavigationEntry[] {
+  const resolved = layout
+    ? normalizeMainNavigationLayout(layout)
+    : normalizeMainNavigationLayout(DEFAULT_MAIN_NAVIGATION_LAYOUT, { legacyShowHome: showHome });
+  return resolved.top
+    .filter((id) => showHome || id !== 'home')
+    .map((id) => navigationEntryById(id));
+}
+
+export function railBottomEntries(
+  layout?: MainNavigationLayout | null,
+  showHome = true,
+): AppNavigationEntry[] {
+  const resolved = layout
+    ? normalizeMainNavigationLayout(layout)
+    : normalizeMainNavigationLayout(DEFAULT_MAIN_NAVIGATION_LAYOUT, { legacyShowHome: showHome });
+  return resolved.bottom
+    .filter((id) => showHome || id !== 'home')
+    .map((id) => navigationEntryById(id));
+}
+
 export function navigationEntries(
   surface: NavigationSurface,
   _developmentDressTools = true,
   showHome = true,
+  layout?: MainNavigationLayout | null,
 ): AppNavigationEntry[] {
+  const resolved = layout
+    ? normalizeMainNavigationLayout(layout)
+    : normalizeMainNavigationLayout(DEFAULT_MAIN_NAVIGATION_LAYOUT, { legacyShowHome: showHome });
+  if (surface === 'rail') {
+    const ids: AppNavigationId[] = [
+      ...resolved.top.filter((id) => showHome || id !== 'home'),
+      ...resolved.bottom.filter((id) => showHome || id !== 'home'),
+      'tools',
+    ];
+    return ids.map(navigationEntryById);
+  }
+  if (surface === 'workspace') {
+    return resolved.menu
+      .filter((id) => showHome || id !== 'home')
+      .map((id: MainNavigationItemId) => navigationEntryById(id));
+  }
+  const hiddenSet = new Set<string>(resolved.hidden);
+  const orderedLayoutIds: MainNavigationItemId[] = [
+    ...resolved.top,
+    ...resolved.menu,
+    ...resolved.bottom,
+  ];
+  if (surface === 'mobile-tabs') {
+    const tabIds = orderedLayoutIds.filter(
+      (id): id is 'messages' | 'contacts' =>
+        (id === 'messages' || id === 'contacts') && !hiddenSet.has(id),
+    );
+    return [...tabIds, 'more' as const].map(navigationEntryById);
+  }
+  if (surface === 'mobile-more') {
+    const moreOrder: AppNavigationId[] = [];
+    const seen = new Set<string>();
+    const pushIfAllowed = (id: AppNavigationId) => {
+      if (seen.has(id)) return;
+      if (id === 'messages' || id === 'contacts') return;
+      if (!showHome && id === 'home') return;
+      const placements: Partial<Record<NavigationSurface, number>> = APP_NAVIGATION[id].placements;
+      if (placements['mobile-more'] === undefined) return;
+      seen.add(id);
+      moreOrder.push(id);
+    };
+    const showTasks = resolved.tasksPlacement !== 'hidden';
+    let tasksInserted = false;
+    for (const id of orderedLayoutIds) {
+      if (showTasks && !tasksInserted && isToolNavigationId(id)) {
+        pushIfAllowed('tasks');
+        tasksInserted = true;
+      }
+      pushIfAllowed(id);
+    }
+    if (showTasks && !tasksInserted) {
+      pushIfAllowed('tasks');
+    }
+    return moreOrder.map(navigationEntryById);
+  }
   return Object.entries(APP_NAVIGATION)
     .map(([id, entry]): AppNavigationEntry => ({ id, ...entry }))
     .filter((entry) => entry.placements[surface] !== undefined)

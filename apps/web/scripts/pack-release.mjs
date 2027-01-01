@@ -41,6 +41,7 @@ for (const entry of [
   webHostName,
   'weq-web.sig',
   'attachWorker.mjs',
+  'memeMuseumWorker.mjs',
   'contactHistoryWorker.mjs',
   'auxSqliteWorker.mjs',
   'backupProbeWorker.mjs',

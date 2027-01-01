@@ -38,10 +38,10 @@ import {
   ShieldCheck,
   Image as ImageIcon,
   Images,
+  ContactRound,
   Folder,
   Film,
   AudioLines,
-  Cloud,
   Store,
   Smile,
   Sticker,
@@ -52,6 +52,7 @@ import {
   Layers,
   CircleCheck,
 } from 'lucide-react';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import type { CleanupTargetStat, CleanupVariant, CleanupResult } from '@weq/service';
 import { z } from 'zod/v3';
 import { usePageState } from '../../components/PageSnapshots.shared';
@@ -150,10 +151,10 @@ const CONFIRM_PHRASE = '确认清理';
 
 /** Per-target icon for the 自定义 list + review rows. */
 const TARGET_ICONS: Record<string, ReactNode> = {
-  avatar: <ImageIcon size={15} />,
+  avatar: <ContactRound size={15} />,
   marketface: <Store size={15} />,
   photoWall: <Images size={15} />,
-  qzone: <Cloud size={15} />,
+  qzone: <FEATURE_ICONS.qzone size={15} />,
   emojiRelated: <Smile size={15} />,
   pic: <ImageIcon size={15} />,
   video: <Film size={15} />,

@@ -28,6 +28,7 @@ export function TitleBarSearch({
   onSearchDismiss,
   results,
   persistent = false,
+  hiddenTrigger = false,
 }: {
   query: string;
   onQueryChange: (query: string) => void;
@@ -37,6 +38,8 @@ export function TitleBarSearch({
   onSearchDismiss?: () => void;
   results?: ReactNode;
   persistent?: boolean;
+  /** 隐藏标题栏常驻搜索 UI，仅在 Cmd/Ctrl+K 呼出时临时展开。 */
+  hiddenTrigger?: boolean;
 }) {
   const [pinned, setPinned] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -52,7 +55,9 @@ export function TitleBarSearch({
   const forceInputFocus = useRef(false);
   const lastResults = useRef<ReactNode>(null);
   const shortcutLabel = IS_MAC ? '⌘K' : 'Ctrl+K';
-  const expanded = pinned || (!persistent && hovered && !suppressHover);
+  const effectivePersistent = persistent && !hiddenTrigger;
+  const expanded = pinned || (!hiddenTrigger && !effectivePersistent && hovered && !suppressHover);
+  const triggerHiddenCollapsed = hiddenTrigger && !expanded;
   const panelOpen = expanded && Boolean(results);
   const showPanel = useExitMotion(panel, panelOpen);
   const { layer, scope } = useOverlayLayerScope(showPanel, { elementRef: panel });
@@ -103,12 +108,20 @@ export function TitleBarSearch({
   }, [collapse, results]);
 
   const openKeyboardSearch = useEffectEvent((focusInput: boolean) => {
-    if (!root.current?.getClientRects().length || !root.current.offsetWidth) return false;
+    const el = root.current;
+    if (!el) return false;
+    if (hiddenTrigger) {
+      const host = el.parentElement;
+      if (!host?.getClientRects().length || host.closest('[inert], [hidden], [aria-hidden="true"]'))
+        return false;
+    } else if (!el.getClientRects().length || !el.offsetWidth) {
+      return false;
+    }
     const active = document.activeElement;
     if (
       (focusInput || !returnFocus.current) &&
       active instanceof HTMLElement &&
-      !root.current.contains(active) &&
+      !el.contains(active) &&
       !panel.current?.contains(active)
     )
       returnFocus.current = active;
@@ -244,14 +257,15 @@ export function TitleBarSearch({
   return (
     <div
       ref={root}
-      className={`weq-titlebar-search${persistent || expanded ? ' is-expanded' : ''}${persistent ? ' is-persistent' : ''}`}
+      className={`weq-titlebar-search${effectivePersistent || expanded ? ' is-expanded' : ''}${effectivePersistent ? ' is-persistent' : ''}${triggerHiddenCollapsed ? ' is-trigger-hidden' : hiddenTrigger ? ' is-trigger-hidden-open' : ''}`}
+      aria-hidden={triggerHiddenCollapsed || undefined}
       onPointerEnter={(event) => {
-        if (event.pointerType !== 'mouse') return;
+        if (hiddenTrigger || event.pointerType !== 'mouse') return;
         setHovered(true);
         setSuppressHover(false);
       }}
       onPointerLeave={(event) => {
-        if (event.pointerType !== 'mouse') return;
+        if (hiddenTrigger || event.pointerType !== 'mouse') return;
         setHovered(false);
         setSuppressHover(false);
       }}
@@ -321,6 +335,7 @@ export function TitleBarSearch({
     >
       <button
         type="button"
+        hidden={triggerHiddenCollapsed}
         title={pinned ? '收起全局搜索' : `全局搜索（${shortcutLabel}）`}
         aria-label="全局搜索"
         aria-keyshortcuts={IS_MAC ? 'Meta+K' : 'Control+K'}
@@ -349,7 +364,7 @@ export function TitleBarSearch({
         aria-label="搜索内容、功能与设置"
         aria-keyshortcuts={IS_MAC ? 'Meta+K' : 'Control+K'}
         aria-activedescendant={panelOpen && inputFocused ? activeOptionId : undefined}
-        hidden={!persistent && !expanded}
+        hidden={!effectivePersistent && !expanded}
         value={query}
         placeholder={regexSearch ? '正则搜索 QQ 聊天记录' : '搜索内容、功能与设置'}
         onChange={(event) => onQueryChange(event.target.value)}
@@ -360,7 +375,7 @@ export function TitleBarSearch({
         }}
         onBlur={() => setInputFocused(false)}
       />
-      {(persistent || expanded) && onRegexSearch && (
+      {(effectivePersistent || expanded) && onRegexSearch && (
         <button
           type="button"
           className="weq-regex-toggle"
@@ -375,7 +390,7 @@ export function TitleBarSearch({
           <Regex size={16} aria-hidden />
         </button>
       )}
-      {(persistent || expanded) && query ? (
+      {(effectivePersistent || expanded) && query ? (
         <button
           type="button"
           className="weq-titlebar-search-clear"

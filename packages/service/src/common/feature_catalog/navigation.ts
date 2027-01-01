@@ -67,15 +67,34 @@ export const NAVIGATION_FEATURES = {
     navigation: 'search',
     docs: ['guide/assistant.md'],
   }),
-  analysis: defineFeature('analysis.workspace', 'analysis', '分析', ['聊天分析', '统计'], {
+  analysis: defineFeature(
+    'analysis.workspace',
+    'analysis',
+    '分析',
+    ['数据分析', '聊天分析', '统计'],
+    {
+      context: ['account'],
+      navigation: 'search',
+      docs: ['guide/analytics.md'],
+    },
+  ),
+  export: defineFeature(
+    'export.workspace',
+    'export',
+    '归档与导出',
+    ['导出', '导出聊天记录', '备份聊天', '归档'],
+    {
+      context: ['account'],
+      navigation: 'search',
+      docs: ['guide/export.md'],
+    },
+  ),
+  calendar: defineFeature('messages.calendar', 'messages', '会话日历', ['会话总日历', '聊天日期'], {
+    parentId: 'messages.inbox',
     context: ['account'],
     navigation: 'search',
-    docs: ['guide/analytics.md'],
-  }),
-  export: defineFeature('export.workspace', 'export', '导出', ['导出聊天记录', '备份聊天'], {
-    context: ['account'],
-    navigation: 'search',
-    docs: ['guide/export.md'],
+    summary: '按当前会话视图统计本地消息，选择日期可定位原记录。',
+    docs: ['guide/chat-view.md#feature-messages.calendar'],
   }),
   composition: defineFeature(
     'messages.composition',
@@ -91,7 +110,7 @@ export const NAVIGATION_FEATURES = {
     'messages.history-backfill',
     'messages',
     '拉取漫游消息',
-    ['漫游消息', '补全聊天记录'],
+    ['漫游消息', '补全聊天记录', '漫游补录'],
     {
       navigation: 'search',
       docs: ['guide/chat-view.md'],
@@ -119,6 +138,42 @@ export const NAVIGATION_FEATURES = {
       context: ['account'],
       navigation: 'search',
       docs: ['guide/relation-graph.md#feature-groups.intersection'],
+    },
+  ),
+  'star-orbit': defineFeature(
+    'analysis.star-orbit',
+    'analysis',
+    '社交星轨',
+    ['星轨', '关系星轨', '互动星轨', '延时回放'],
+    {
+      summary: '按月查看好友与群聊的互动轨迹与变化。',
+      context: ['account'],
+      navigation: 'search',
+      docs: ['guide/analytics.md'],
+    },
+  ),
+  'meme-museum': defineFeature(
+    'analysis.meme-museum',
+    'analysis',
+    '表情包博物馆',
+    ['梗图博物馆', '斗图考古', '梗起源', '表情包考古'],
+    {
+      summary: '增量收录表情与高频复用梗图，追踪首发起源与跨群扩散链。',
+      context: ['account'],
+      navigation: 'search',
+      docs: ['guide/emoji-resources.md'],
+    },
+  ),
+  'on-this-day': defineFeature(
+    'analysis.on-this-day',
+    'analysis',
+    '那年今日',
+    ['历史今日', '往年今日', '随机看一天', '同日回顾'],
+    {
+      summary: '按北京时间查看历年同日聊天记录，支持随机抽取一天回顾。',
+      context: ['account'],
+      navigation: 'search',
+      docs: ['guide/homepage.md'],
     },
   ),
 };

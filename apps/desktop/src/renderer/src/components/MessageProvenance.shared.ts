@@ -25,6 +25,9 @@ export const ShowMessageDateContext = createContext<MessageMetaDisplayMode>(
 export const ShowMessageTimeContext = createContext<MessageMetaDisplayMode>(
   preferenceDefaults.showMessageTime,
 );
+export const ShowMessageTimeSecondsContext = createContext<boolean>(
+  preferenceDefaults.showMessageTimeSeconds,
+);
 export const ShowMessageRoamingContext = createContext<MessageMetaDisplayMode>(
   preferenceDefaults.showMessageRoaming,
 );
@@ -33,8 +36,6 @@ export const ShowMessageDeviceContext = createContext<MessageMetaDisplayMode>(
 );
 
 export interface MessageSideVoiceAction {
-  mode: 'hover' | 'always';
-  label: string;
   title: string;
   onActivate: () => void;
 }
@@ -84,6 +85,18 @@ export type MessageDisplaySurface =
   | 'system';
 
 export type MessageMetaFieldPolicy = 'follow' | 'always' | 'off';
+
+/** 元信息字段生效模式解析单源，供 MessageProvenance 与气泡内时间共用。 */
+export function resolveEffectiveMetaMode(
+  policy: MessageMetaFieldPolicy,
+  contextMode: 'off' | 'hover' | 'always',
+  forced: boolean,
+  allowHoverFade: boolean,
+): 'off' | 'hover' | 'always' {
+  if (forced || policy === 'always') return 'always';
+  if (policy === 'off') return 'off';
+  return allowHoverFade ? contextMode : contextMode === 'always' ? 'always' : 'off';
+}
 
 export interface MessageMetaSurfacePolicy {
   placement: 'side' | 'heading';

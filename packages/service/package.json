@@ -32,6 +32,7 @@
     "./contact-card": "./src/common/contact_card.ts",
     "./contact-metric-meta": "./src/common/contact_metric_meta.ts",
     "./client-preferences": "./src/common/client_preferences.ts",
+    "./main-navigation": "./src/common/main_navigation.ts",
     "./live-message": "./src/common/live_message.ts",
     "./client-state": "./src/bootstrap/client_state.ts",
     "./settings-changes": "./src/common/settings_changes.ts",
@@ -89,6 +90,7 @@
     "./report-time": "./src/account/annual_report/time.ts",
     "./report-assets": "./src/account/annual_report/report-assets.ts",
     "./report-mate": "./src/account/annual_report/report-mate.ts",
+    "./on-this-day": "./src/account/on_this_day/shared.ts",
     "./search-index-retirement": "./src/common/search_index_retirement.ts",
     "./signer-cache": "./src/bootstrap/signer_cache.ts",
     "./settings-catalog": "./src/common/settings_catalog/index.ts",
@@ -100,7 +102,8 @@
     "./debug-packet": "./src/common/debug_packet.ts",
     "./compute-worker": "./src/common/compute_worker.ts",
     "./compute-worker-runtime": "./src/common/compute_worker_runtime.ts",
-    "./compute-worker-handlers": "./src/common/compute_worker_service_handlers.ts"
+    "./compute-worker-handlers": "./src/common/compute_worker_service_handlers.ts",
+    "./star-orbit": "./src/account/star_orbit/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

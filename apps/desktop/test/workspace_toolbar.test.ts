@@ -12,6 +12,8 @@ import type { GroupConversation } from '../src/renderer/src/im-template/template
 import { PageSnapshots } from '../src/renderer/src/components/PageSnapshots';
 import { usePageState } from '../src/renderer/src/components/PageSnapshots.shared';
 import { pageValue } from '../src/renderer/src/lib/pageSnapshots';
+import { acceptPreferences, retryPreferences } from '../src/renderer/src/lib/clientPreferences';
+import { DEFAULT_MAIN_NAVIGATION_LAYOUT } from '@weq/service/main-navigation';
 
 const fixture = vi.hoisted(() => ({
   selection: null as ContentSelection | null,
@@ -257,7 +259,7 @@ describe('工作菜单与内容工具范围', () => {
         ),
       );
       expect(document.querySelector('[data-fixed-scope="true"]')).not.toBeNull();
-      openTool('导出');
+      openTool('归档与导出');
       expect(document.querySelector('[data-fixed-scope="false"]')).not.toBeNull();
       act(() => document.querySelector<HTMLButtonElement>('[aria-label="关闭工具"]')!.click());
       openTool('分析');
@@ -408,7 +410,7 @@ describe('工作菜单与内容工具范围', () => {
           .querySelector('.weq-tools-modal [data-export-ids]')
           ?.getAttribute('data-export-ids'),
       ).toBe('a,c');
-      expect(document.querySelector('#weq-tools-title')?.textContent).toBe('导出');
+      expect(document.querySelector('#weq-tools-title')?.textContent).toBe('归档与导出');
       const draft = document.querySelector<HTMLInputElement>(
         '.weq-tools-modal [aria-label="合成导出草稿"]',
       )!;
@@ -417,7 +419,7 @@ describe('工作菜单与内容工具范围', () => {
         draft.dispatchEvent(new Event('input', { bubbles: true }));
       });
       act(() => document.querySelector<HTMLButtonElement>('[aria-label="关闭工具"]')!.click());
-      openTool('导出');
+      openTool('归档与导出');
       expect(
         document.querySelector<HTMLInputElement>('.weq-tools-modal [aria-label="合成导出草稿"]')!
           .value,
@@ -446,7 +448,7 @@ describe('工作菜单与内容工具范围', () => {
         scope: { type: 'items', ids: ['1'] },
       };
       render();
-      openTool('导出');
+      openTool('归档与导出');
       expect(
         document
           .querySelector('.weq-tools-modal [data-export-ids]')
@@ -455,7 +457,7 @@ describe('工作菜单与内容工具范围', () => {
       act(() => document.querySelector<HTMLButtonElement>('[aria-label="关闭工具"]')!.click());
       fixture.selection = { ...fixture.selection, scope: { type: 'items', ids: ['3', '7'] } };
       render();
-      openTool('导出');
+      openTool('归档与导出');
       expect(
         document
           .querySelector('.weq-tools-modal [data-export-ids]')
@@ -483,7 +485,7 @@ describe('工作菜单与内容工具范围', () => {
     const root = createRoot(host);
     try {
       act(() => root.render(workspaceTools()));
-      openTool('导出');
+      openTool('归档与导出');
       const dialog = document.querySelector('.weq-tools-modal')!;
       expect(dialog.getAttribute('aria-modal')).toBe('true');
       expect(dialog.closest('[hidden], [inert]')).toBeNull();
@@ -502,6 +504,23 @@ describe('工作菜单与内容工具范围', () => {
     document.body.append(host);
     const root = createRoot(host);
     try {
+      act(() => {
+        retryPreferences();
+        acceptPreferences(
+          {
+            epoch: 'workspace-toolbar-expanded',
+            revision: 1,
+            values: {
+              mainNavigationLayout: {
+                ...DEFAULT_MAIN_NAVIGATION_LAYOUT,
+                tasksPlacement: 'menu-expanded',
+              },
+            },
+            records: {},
+          },
+          false,
+        );
+      });
       act(() => root.render(workspaceTools()));
       openMenu();
       const progress = document.querySelector<HTMLButtonElement>('[data-task-progress]')!;
@@ -516,7 +535,7 @@ describe('工作菜单与内容工具范围', () => {
       expect(document.querySelector('[data-task-progress]')).toBeNull();
       expect(fixture.taskUnmounted).toHaveBeenCalledOnce();
       expect(progress.isConnected).toBe(false);
-      openTool('导出');
+      openTool('归档与导出');
       expect(hasActiveModal()).toBe(true);
       act(() => document.querySelector<HTMLButtonElement>('[aria-label="关闭工具"]')!.click());
       openMenu();
@@ -528,6 +547,11 @@ describe('工作菜单与内容工具范围', () => {
       expect(fixture.taskUnmounted).toHaveBeenCalledTimes(2);
     } finally {
       act(() => root.unmount());
+      acceptPreferences(
+        { epoch: 'workspace-toolbar-default', revision: 2, values: {}, records: {} },
+        false,
+      );
+      retryPreferences();
       host.remove();
       vi.unstubAllGlobals();
     }
@@ -551,12 +575,26 @@ describe('工作菜单与内容工具范围', () => {
       );
       const menu = openMenu();
       const buttons = [
-        ...menu.querySelectorAll<HTMLButtonElement>('[aria-label="内容工具"] button'),
+        ...menu.querySelectorAll<HTMLButtonElement>(
+          '[aria-label="内容工具"] .weq-workspace-action-btn',
+        ),
       ];
       expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
+        '任务',
         '分析',
-        '导出',
+        '归档与导出',
         '合成',
+        '官方公告',
+      ]);
+      const pinButtons = [
+        ...menu.querySelectorAll<HTMLButtonElement>(
+          '[aria-label="内容工具"] .weq-workspace-pin-btn',
+        ),
+      ];
+      expect(pinButtons.map((button) => button.getAttribute('aria-label'))).toEqual([
+        '将分析固定到左栏',
+        '将归档与导出固定到左栏',
+        '将合成固定到左栏',
       ]);
       openTool('分析');
       expect(analysis).not.toHaveBeenCalled();

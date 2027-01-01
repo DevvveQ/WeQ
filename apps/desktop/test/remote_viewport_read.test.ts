@@ -282,3 +282,158 @@ it('Remote 在 visibilityState 可见但 hasFocus 为 false 时仍清除视口�
     host.remove();
   }
 });
+
+it('折叠灰条组包裹的互动在滚入视口及 WebKit isIntersecting=true/ratio=0 时均可清除红点', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    value: 'visible',
+  });
+  let foldTop = 240;
+  let ioCallback: IntersectionObserverCallback | undefined;
+  class StubIntersectionObserver {
+    constructor(cb: IntersectionObserverCallback) {
+      ioCallback = cb;
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+    takeRecords() {
+      return [];
+    }
+  }
+  vi.stubGlobal('IntersectionObserver', StubIntersectionObserver);
+
+  const data = createTemplateDemoData();
+  const conversation = {
+    ...data.conversations[0]!,
+    id: '10003',
+    type: 'group' as const,
+    unreadCount: 0,
+  };
+  const pokeMessage: Message = {
+    ...data.messages[0]!,
+    id: '301',
+    msgId: '301',
+    msgSeq: '301',
+    conversationId: '10003',
+    optimistic: undefined,
+    source: undefined,
+    ntSeqVerified: true,
+    qqElements: [{ type: 'grayTipPoke', data: {} }],
+  };
+  const recallMessage: Message = {
+    ...pokeMessage,
+    id: '302',
+    msgId: '302',
+    msgSeq: '302',
+    qqElements: [{ type: 'grayTipRevoke', data: {} }],
+    recall: { revokeUid: 'peer', sameSender: true, recallTs: 1 },
+  };
+  const messages = [pokeMessage, recallMessage];
+  const foldRowId = 'fold:301';
+  const collapsedMessageToRowId = new Map([
+    [pokeMessage.id, foldRowId],
+    [recallMessage.id, foldRowId],
+  ]);
+  const pendingInteractions: ConversationInteraction[] = [
+    { kind: 'group', conv: '10003', msgId: '301', action: 'poke' },
+    { kind: 'group', conv: '10003', msgId: '302', action: 'recall' },
+  ];
+  const realBounds = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    if (this.classList.contains('message-scroll')) return new DOMRect(0, 0, 400, 120);
+    if (this.dataset.messageId === foldRowId) return new DOMRect(0, foldTop, 400, 32);
+    return realBounds.call(this);
+  });
+  const onSeeInteractions = vi.fn();
+  function Harness() {
+    const nav = useChatTimelineNavigation({
+      atLatest: true,
+      conversation,
+      initialReadingPosition: undefined,
+      pendingInteractions,
+      collapsedMessageToRowId,
+      jumpRequest: undefined,
+      latestMessageSeq: '302',
+      loadError: null,
+      loading: false,
+      loadingNewer: false,
+      timelineSettings: undefined,
+      messages,
+      onJumpToLatest: undefined,
+      onReadCurrentConversation: undefined,
+      onSeeInteractions,
+      parentJumpToSeq: vi.fn(),
+      tabActive: true,
+      unreadDock: null,
+      unreadDockEntryPending: false,
+      user: data.user,
+      visibleMessages: messages,
+    });
+    const observerRef = useRef<ReturnType<typeof nav.observeMessageVisibility>>(undefined);
+    useLayoutEffect(() => {
+      observerRef.current = nav.observeMessageVisibility();
+      observerRef.current?.syncRows();
+      return () => observerRef.current?.dispose();
+    }, [nav.observeMessageVisibility]);
+    return h(
+      'div',
+      { className: 'message-scroll', ref: nav.messageScrollRef },
+      h(
+        'div',
+        { className: 'weq-virtual-timeline-row', 'data-index': '0' },
+        h(
+          'div',
+          { className: 'weq-graytip-fold-row', 'data-message-id': foldRowId },
+          '已折叠 2 条',
+        ),
+      ),
+    );
+  }
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const expectedIds = pendingInteractions.map(conversationInteractionId);
+  try {
+    await act(async () => root.render(h(Harness)));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(32);
+    });
+    // 初始在视口外，不误确认
+    expect(onSeeInteractions).not.toHaveBeenCalled();
+
+    // 滚动使折叠行进入视口（即使未开启按阅读进度更新未读，scroll 也触发探测）
+    foldTop = 40;
+    const scroll = host.querySelector<HTMLElement>('.message-scroll')!;
+    await act(async () => {
+      scroll.dispatchEvent(new Event('scroll'));
+      await vi.advanceTimersByTimeAsync(32);
+    });
+    expect(onSeeInteractions).toHaveBeenCalledWith(expectedIds);
+    onSeeInteractions.mockClear();
+
+    // WebKit/WKWebView 中 IntersectionObserver 仅返回 isIntersecting: true 且 intersectionRatio: 0 时同样能确认
+    const foldEl = host.querySelector<HTMLElement>(`[data-message-id="${foldRowId}"]`)!;
+    await act(async () => {
+      ioCallback?.(
+        [
+          {
+            target: foldEl,
+            isIntersecting: true,
+            intersectionRatio: 0,
+          } as IntersectionObserverEntry,
+        ],
+        {} as IntersectionObserver,
+      );
+    });
+    expect(onSeeInteractions).toHaveBeenCalledWith(expectedIds);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

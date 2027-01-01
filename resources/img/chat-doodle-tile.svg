@@ -1,232 +1,175 @@
-<svg width="920" height="760" viewBox="0 0 920 760" fill="none" xmlns="http://www.w3.org/2000/svg">
+<svg width="1040" height="860" viewBox="0 0 1040 860" fill="none" overflow="hidden" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <g id="bubble-a">
-      <path d="M0 0h34a12 12 0 0 1 12 12v19a12 12 0 0 1-12 12H15L0 55V12A12 12 0 0 1 12 0Z"/>
+    <g id="chat-bubble">
+      <path d="M -11 -14 H 11 A 8 8 0 0 1 19 -6 V 2 A 8 8 0 0 1 11 10 H -6.5 L -16.5 15.5 L -14.5 9.2 A 8 8 0 0 1 -19 2 V -6 A 8 8 0 0 1 -11 -14 Z"/><path d="M -9.5 -4 H 9.5"/><path d="M -9.5 2 H 2.5"/>
     </g>
-    <g id="circle-a">
-      <path d="M20 0c11 0 20 8 20 18s-9 18-20 18S0 28 0 18 9 0 20 0Z"/>
+    <g id="paper-plane">
+      <path d="M -18 0 L 18 -14 L 7 16 L -1 6 Z"/><path d="M 18 -14 L -1 6"/><path d="M -1 6 L -3 14 L 3.5 9.5"/>
     </g>
-    <g id="star-a">
-      <path d="M25 0l12 24 27 4-19 18 5 28-25-14-24 14 5-28-19-18 27-4L25 0Z"/>
+    <g id="coffee-mug">
+      <path d="M -13.5 -3.5 H 9.5 V 6 A 9.5 9.5 0 0 1 0 15.5 H -4 A 9.5 9.5 0 0 1 -13.5 6 Z"/><path d="M 9.5 -0.5 H 13 A 4.2 4.2 0 0 1 13 7.9 H 9.5"/><path d="M -6 -8.5 C -8 -11.5 -4 -13.5 -6 -16.5"/><path d="M 2 -8.5 C 0 -11.5 4 -13.5 2 -16.5"/>
     </g>
-    <g id="note-a">
-      <path d="M0 23C0 10 10 0 23 0h10v23A23 23 0 0 1 10 46H0V23Z"/>
+    <g id="headphones">
+      <path d="M -14.5 3 V 0 A 14.5 14.5 0 0 1 14.5 0 V 3"/><rect x="-17.5" y="2" width="6.2" height="12.5" rx="3.1"/><rect x="11.3" y="2" width="6.2" height="12.5" rx="3.1"/>
     </g>
-    <g id="capsule-a">
-      <path d="M0 13C0 5 5 0 13 0h13v17c0 8-5 13-13 13S0 25 0 13Z"/>
+    <g id="music-note">
+      <ellipse cx="-10" cy="11.5" rx="4.6" ry="3.5" transform="rotate(-22 -10 11.5)"/><ellipse cx="9.5" cy="8.5" rx="4.6" ry="3.5" transform="rotate(-22 9.5 8.5)"/><path d="M -5.8 10.5 V -11.5 L 13.7 -15 V 7.5"/><path d="M -5.8 -6 L 13.7 -9.5"/>
     </g>
-    <g id="hex-a">
-      <path d="M8 0h42l-8 17 8 18H8L0 17 8 0Z"/>
+    <g id="camera">
+      <path d="M -13 -8 H -7.5 L -5.5 -13 H 5.5 L 7.5 -8 H 13 A 4 4 0 0 1 17 -4 V 10 A 4 4 0 0 1 13 14 H -13 A 4 4 0 0 1 -17 10 V -4 A 4 4 0 0 1 -13 -8 Z"/><circle cx="0" cy="3" r="5.8"/><circle cx="11.5" cy="-3" r="1.4" fill="#8195A9" stroke="none"/>
     </g>
-    <g id="cross-a">
-      <path d="M0 0l15 15"/>
-      <path d="M15 0L0 15"/>
+    <g id="star">
+      <path d="M 0 -17.2 L 4.41 -6.07 L 16.36 -5.32 L 7.13 2.32 L 10.11 13.92 L 0 7.5 L -10.11 13.92 L -7.13 2.32 L -16.36 -5.32 L -4.41 -6.07 Z"/>
     </g>
-    <g id="plus-a">
-      <path d="M0 15h34"/>
-      <path d="M17 0v34"/>
+    <g id="crescent-moon">
+      <path d="M 1.57 -15.42 A 15.5 15.5 0 1 0 14.65 5.06 A 12.2 12.2 0 0 1 1.57 -15.42 Z"/><path d="M 8.2 -8.8 Q 8.7 -5.5 12 -5 Q 8.7 -4.5 8.2 -1.2 Q 7.7 -4.5 4.4 -5 Q 7.7 -5.5 8.2 -8.8 Z"/>
     </g>
-    <g id="smile-a">
-      <path d="M0 13C7 2 15-4 25-4c11 0 19 6 25 17"/>
-      <path d="M3 35c7 8 15 12 25 12 11 0 19-4 25-12"/>
+    <g id="cloud">
+      <path d="M -10 10 A 6.5 6.5 0 1 1 -9.17 -2.95 A 9.2 9.2 0 0 1 9.15 -1.22 A 5.8 5.8 0 1 1 11.2 10 Z"/>
     </g>
-    <g id="lock-a">
-      <path d="M0 0h49v32A16 16 0 0 1 33 48H16A16 16 0 0 1 0 32V0Z"/>
+    <g id="envelope">
+      <rect x="-17" y="-11.5" width="34" height="23" rx="3.5"/><path d="M -15.5 -10 L 0 2 L 15.5 -10"/>
+    </g>
+    <g id="cat-paw">
+      <path d="M -8 7 C -8 1.2 -4.2 -1.8 0 -1.8 C 4.2 -1.8 8 1.2 8 7 C 8 11.4 4.5 13 0 11.4 C -4.5 13 -8 11.4 -8 7 Z"/><ellipse cx="-12.8" cy="-1.5" rx="2.9" ry="4.1" transform="rotate(-24 -12.8 -1.5)"/><ellipse cx="-4.8" cy="-9.2" rx="3" ry="4.3" transform="rotate(-9 -4.8 -9.2)"/><ellipse cx="4.8" cy="-9.2" rx="3" ry="4.3" transform="rotate(9 4.8 -9.2)"/><ellipse cx="12.8" cy="-1.5" rx="2.9" ry="4.1" transform="rotate(24 12.8 -1.5)"/>
+    </g>
+    <g id="open-book">
+      <path d="M 0 -8.5 C -4.5 -11.5 -11 -12 -16.5 -10 V 10 C -11 8 -4.5 8.5 0 12"/><path d="M 0 -8.5 C 4.5 -11.5 11 -12 16.5 -10 V 10 C 11 8 4.5 8.5 0 12"/><path d="M 0 -8.5 V 12"/><path d="M 5 -3.5 C 8 -4.3 10.5 -4.3 12.5 -3.5"/><path d="M 5 2 C 8 1.2 10.5 1.2 12.5 2"/>
+    </g>
+    <g id="heart">
+      <path d="M 0 14 C -3.8 10.6 -15.5 3.4 -15.5 -4.8 C -15.5 -10.8 -10.8 -14.5 -5.8 -14.5 C -2.5 -14.5 -0.8 -12.6 0 -10.2 C 0.8 -12.6 2.5 -14.5 5.8 -14.5 C 10.8 -14.5 15.5 -10.8 15.5 -4.8 C 15.5 3.4 3.8 10.6 0 14 Z"/>
+    </g>
+    <g id="smiley">
+      <circle cx="0" cy="0" r="15.5"/><circle cx="-5.2" cy="-3.4" r="1.6" fill="#8195A9" stroke="none"/><circle cx="5.2" cy="-3.4" r="1.6" fill="#8195A9" stroke="none"/><path d="M -6.2 3.8 C -4.2 8.2 4.2 8.2 6.2 3.8"/>
+    </g>
+    <g id="saturn-planet">
+      <circle cx="0" cy="0" r="9.8"/><path d="M 5.74 -7.94 A 20.5 5.4 -24 1 1 -9.74 -1.04"/>
+    </g>
+    <g id="leaf">
+      <path d="M -11.5 11.5 C -13.5 -2.5 -3.5 -13.5 13.5 -13.5 C 13.5 3.5 2.5 13.5 -11.5 11.5 Z"/><path d="M -15 15 L 5 -5"/><path d="M -4 4 L -5 -2.5"/><path d="M 1 -1 L 7 0"/>
+    </g>
+    <g id="umbrella">
+      <path d="M -16 1 A 16 14.5 0 0 1 16 1"/><path d="M -16 1 Q -10.7 -3 -5.3 1 Q 0 -3 5.3 1 Q 10.7 -3 16 1"/><path d="M 0 -16.5 V -13.5"/><path d="M 0 1 V 12.2 A 3.4 3.4 0 0 1 -6.8 12.2"/>
+    </g>
+    <g id="bell">
+      <path d="M -2.5 -13 A 2.5 2.5 0 0 1 2.5 -13"/><path d="M -10 -2 A 10 10 0 0 1 10 -2 C 10 4.8 12.5 8.2 14.5 9.8 H -14.5 C -12.5 8.2 -10 4.8 -10 -2 Z"/><path d="M -3.5 9.8 A 3.5 3.5 0 0 0 3.5 9.8"/>
+    </g>
+    <g id="sparkle-sm">
+      <path d="M 0 -6.8 Q 0.8 -0.8 6.8 0 Q 0.8 0.8 0 6.8 Q -0.8 0.8 -6.8 0 Q -0.8 -0.8 0 -6.8 Z"/>
+    </g>
+    <g id="ring-sm">
+      <circle cx="0" cy="0" r="4.0"/>
+    </g>
+    <g id="plus-sm">
+      <path d="M -4.8 0 H 4.8 M 0 -4.8 V 4.8"/>
     </g>
   </defs>
 
-  <g stroke="#8EA2B5" stroke-opacity="0.23" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-    <g transform="translate(58 62) rotate(-9) scale(0.76)">
-      <use href="#bubble-a"/>
-    </g>
-    <g transform="translate(172 48) rotate(13) scale(0.74)">
-      <use href="#circle-a"/>
-    </g>
-    <g transform="translate(248 104) rotate(-17) scale(0.72)">
-      <use href="#star-a"/>
-    </g>
-    <g transform="translate(344 62) rotate(11) scale(0.78)">
-      <use href="#note-a"/>
-    </g>
-    <g transform="translate(448 61) rotate(-8) scale(0.81)">
-      <use href="#capsule-a"/>
-    </g>
-    <g transform="translate(544 54) rotate(16) scale(0.7)">
-      <use href="#circle-a"/>
-    </g>
-    <g transform="translate(654 66) rotate(-14) scale(0.72)">
-      <use href="#hex-a"/>
-    </g>
-    <g transform="translate(753 51) rotate(7) scale(0.9)">
-      <use href="#cross-a"/>
-    </g>
-    <g transform="translate(819 61) rotate(-19) scale(0.72)">
-      <use href="#circle-a"/>
-    </g>
-
-    <g transform="translate(94 165) rotate(8) scale(0.84)">
-      <use href="#note-a"/>
-    </g>
-    <g transform="translate(206 168) rotate(-4) scale(0.9)">
-      <use href="#plus-a"/>
-    </g>
-    <g transform="translate(282 145) rotate(12) scale(0.76)">
-      <use href="#bubble-a"/>
-    </g>
-    <g transform="translate(383 166) rotate(-10) scale(0.79)">
-      <use href="#smile-a"/>
-    </g>
-    <g transform="translate(483 152) rotate(15) scale(0.7)">
-      <use href="#star-a"/>
-    </g>
-    <g transform="translate(611 160) rotate(-11) scale(0.82)">
-      <use href="#note-a"/>
-    </g>
-    <g transform="translate(728 150) rotate(18) scale(0.73)">
-      <use href="#circle-a"/>
-    </g>
-    <g transform="translate(804 146) rotate(-6) scale(0.79)">
-      <use href="#lock-a"/>
-    </g>
-
-    <g transform="translate(58 272) rotate(-13) scale(0.68)">
-      <use href="#circle-a"/>
-    </g>
-    <g transform="translate(147 254) rotate(10) scale(0.71)">
-      <use href="#bubble-a"/>
-    </g>
-    <g transform="translate(226 246) rotate(-18) scale(0.76)">
-      <use href="#circle-a"/>
-    </g>
-    <g transform="translate(331 254) rotate(21) scale(0.82)">
-      <use href="#cross-a"/>
-    </g>
-    <g transform="translate(391 247) rotate(-3) scale(0.88)">
-      <use href="#plus-a"/>
-    </g>
-    <g transform="translate(486 240) rotate(9) scale(0.8)">
-      <use href="#note-a"/>
-    </g>
-    <g transform="translate(579 237) rotate(-12) scale(0.78)">
-      <use href="#hex-a"/>
-    </g>
-    <g transform="translate(668 246) rotate(14) scale(0.65)">
-      <use href="#circle-a"/>
-    </g>
-    <g transform="translate(756 232) rotate(-7) scale(0.68)">
-      <use href="#star-a"/>
-    </g>
-    <g transform="translate(838 244) rotate(5) scale(0.77)">
-      <use href="#smile-a"/>
-    </g>
-
-    <g transform="translate(84 352) rotate(4) scale(0.77)">
-      <use href="#lock-a"/>
-    </g>
-    <g transform="translate(190 344) rotate(-16) scale(0.8)">
-      <use href="#capsule-a"/>
-    </g>
-    <g transform="translate(301 332) rotate(11) scale(0.75)">
-      <use href="#bubble-a"/>
-    </g>
-    <g transform="translate(414 328) rotate(-8) scale(0.8)">
-      <use href="#circle-a"/>
-    </g>
-    <g transform="translate(520 321) rotate(3) scale(0.79)">
-      <use href="#plus-a"/>
-    </g>
-    <g transform="translate(586 330) rotate(-24) scale(0.84)">
-      <use href="#cross-a"/>
-    </g>
-    <g transform="translate(650 319) rotate(13) scale(0.84)">
-      <use href="#note-a"/>
-    </g>
-    <g transform="translate(771 331) rotate(-10) scale(0.78)">
-      <use href="#bubble-a"/>
-    </g>
-    <g transform="translate(853 325) rotate(19) scale(0.7)">
-      <use href="#circle-a"/>
-    </g>
-
-    <g transform="translate(41 454) rotate(2) scale(0.73)">
-      <use href="#plus-a"/>
-    </g>
-    <g transform="translate(123 428) rotate(-15) scale(0.83)">
-      <use href="#note-a"/>
-    </g>
-    <g transform="translate(234 413) rotate(9) scale(0.72)">
-      <use href="#star-a"/>
-    </g>
-    <g transform="translate(343 422) rotate(-6) scale(0.79)">
-      <use href="#bubble-a"/>
-    </g>
-    <g transform="translate(453 414) rotate(17) scale(0.72)">
-      <use href="#circle-a"/>
-    </g>
-    <g transform="translate(540 420) rotate(-9) scale(0.78)">
-      <use href="#smile-a"/>
-    </g>
-    <g transform="translate(663 421) rotate(7) scale(0.8)">
-      <use href="#lock-a"/>
-    </g>
-    <g transform="translate(758 410) rotate(-18) scale(0.76)">
-      <use href="#circle-a"/>
-    </g>
-    <g transform="translate(844 419) rotate(12) scale(0.88)">
-      <use href="#cross-a"/>
-    </g>
-
-    <g transform="translate(71 545) rotate(-8) scale(0.76)">
-      <use href="#bubble-a"/>
-    </g>
-    <g transform="translate(181 527) rotate(14) scale(0.7)">
-      <use href="#circle-a"/>
-    </g>
-    <g transform="translate(254 557) rotate(-5) scale(0.88)">
-      <use href="#plus-a"/>
-    </g>
-    <g transform="translate(341 523) rotate(11) scale(0.84)">
-      <use href="#note-a"/>
-    </g>
-    <g transform="translate(460 516) rotate(-16) scale(0.69)">
-      <use href="#star-a"/>
-    </g>
-    <g transform="translate(566 523) rotate(9) scale(0.73)">
-      <use href="#hex-a"/>
-    </g>
-    <g transform="translate(645 517) rotate(-12) scale(0.76)">
-      <use href="#note-a"/>
-    </g>
-    <g transform="translate(741 509) rotate(6) scale(0.79)">
-      <use href="#lock-a"/>
-    </g>
-    <g transform="translate(834 519) rotate(-20) scale(0.74)">
-      <use href="#circle-a"/>
-    </g>
-
-    <g transform="translate(107 642) rotate(10) scale(0.82)">
-      <use href="#note-a"/>
-    </g>
-    <g transform="translate(225 627) rotate(-7) scale(0.76)">
-      <use href="#bubble-a"/>
-    </g>
-    <g transform="translate(327 616) rotate(16) scale(0.72)">
-      <use href="#circle-a"/>
-    </g>
-    <g transform="translate(411 624) rotate(-22) scale(0.82)">
-      <use href="#cross-a"/>
-    </g>
-    <g transform="translate(497 619) rotate(8) scale(0.78)">
-      <use href="#smile-a"/>
-    </g>
-    <g transform="translate(621 610) rotate(-11) scale(0.7)">
-      <use href="#star-a"/>
-    </g>
-    <g transform="translate(741 619) rotate(3) scale(0.82)">
-      <use href="#plus-a"/>
-    </g>
-    <g transform="translate(825 615) rotate(13) scale(0.74)">
-      <use href="#bubble-a"/>
-    </g>
+  <g opacity="0.19" stroke="#8195A9" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+    <use href="#bell" transform="translate(725.67 -24.61) rotate(8.65) scale(1.01)"/>
+    <use href="#heart" transform="translate(835.79 -12.34) rotate(17.91) scale(1.02)"/>
+    <use href="#cloud" transform="translate(568.88 5.66) rotate(-7.81) scale(0.99)"/>
+    <use href="#leaf" transform="translate(461.17 7.66) rotate(4.19) scale(1.01)"/>
+    <use href="#smiley" transform="translate(155.09 8.46) rotate(-6.22) scale(1.02)"/>
+    <use href="#plus-sm" transform="translate(650 10) rotate(20.54) scale(1.04)"/>
+    <use href="#sparkle-sm" transform="translate(310 30) rotate(16.34) scale(1.04)"/>
+    <use href="#star" transform="translate(974.5 47.93) rotate(-4.07)"/>
+    <use href="#sparkle-sm" transform="translate(890 50) rotate(15.93) scale(1.01)"/>
+    <use href="#leaf" transform="translate(48.66 68.71) rotate(5.59) scale(0.98)"/>
+    <use href="#camera" transform="translate(382.83 79.07) rotate(6.06) scale(1.02)"/>
+    <use href="#smiley" transform="translate(682.54 80.87) rotate(-6.63) scale(0.99)"/>
+    <use href="#bell" transform="translate(251.97 81.64) rotate(-4.04) scale(1.1)"/>
+    <use href="#ring-sm" transform="translate(470 90) scale(0.89)"/>
+    <use href="#music-note" transform="translate(558.36 116.74) rotate(4.46) scale(1.02)"/>
+    <use href="#paper-plane" transform="translate(143.5 119.23) rotate(-13.23) scale(1.06)"/>
+    <use href="#chat-bubble" transform="translate(799.59 127.17) rotate(7.8) scale(1.04)"/>
+    <use href="#umbrella" transform="translate(920.69 140.02) rotate(4.56) scale(1.06)"/>
+    <use href="#plus-sm" transform="translate(70 150) rotate(-9.6) scale(1.04)"/>
+    <use href="#open-book" transform="translate(-1.29 165.52) rotate(5.03)"/>
+    <use href="#open-book" transform="translate(1038.71 165.52) rotate(5.03)"/>
+    <use href="#ring-sm" transform="translate(610 170) scale(1.03)"/>
+    <use href="#saturn-planet" transform="translate(324.02 170.26) rotate(16.1) scale(1.04)"/>
+    <use href="#umbrella" transform="translate(445.13 178.57) rotate(4.34) scale(1.09)"/>
+    <use href="#coffee-mug" transform="translate(211.35 201.17) rotate(-7.55) scale(1.04)"/>
+    <use href="#envelope" transform="translate(673.84 202.04) rotate(-7.34) scale(1.03)"/>
+    <use href="#plus-sm" transform="translate(770 210) rotate(-11.36) scale(0.99)"/>
+    <use href="#saturn-planet" transform="translate(850.78 224.14) rotate(-4.1) scale(1.01)"/>
+    <use href="#envelope" transform="translate(102.44 227.58) rotate(-5.14) scale(1.11)"/>
+    <use href="#camera" transform="translate(957.43 242.46) rotate(-4.56) scale(1.07)"/>
+    <use href="#ring-sm" transform="translate(370 250) scale(0.99)"/>
+    <use href="#paper-plane" transform="translate(563.63 251.33) rotate(-12.34) scale(1.03)"/>
+    <use href="#star" transform="translate(293.82 275.01) rotate(7.69) scale(0.99)"/>
+    <use href="#cloud" transform="translate(13.45 277.51) rotate(4.08) scale(1.05)"/>
+    <use href="#cloud" transform="translate(1053.45 277.51) rotate(4.08) scale(1.05)"/>
+    <use href="#sparkle-sm" transform="translate(670 290) rotate(16.63) scale(0.97)"/>
+    <use href="#open-book" transform="translate(457.92 291.19) rotate(-11.12) scale(1.02)"/>
+    <use href="#crescent-moon" transform="translate(780.09 298.9) rotate(7.47) scale(1.02)"/>
+    <use href="#plus-sm" transform="translate(970 310) rotate(0.35) scale(1.03)"/>
+    <use href="#chat-bubble" transform="translate(186.61 312.8) rotate(10.28) scale(1.08)"/>
+    <use href="#cat-paw" transform="translate(896.57 328.63) rotate(7.06) scale(1.03)"/>
+    <use href="#cat-paw" transform="translate(372.99 349.34) rotate(-14.62) scale(1.09)"/>
+    <use href="#headphones" transform="translate(604.33 352.72) rotate(4.5) scale(1.03)"/>
+    <use href="#headphones" transform="translate(1002.58 363.43) rotate(3.14) scale(1.1)"/>
+    <use href="#music-note" transform="translate(80.5 365.73) rotate(-7.27) scale(1.09)"/>
+    <use href="#coffee-mug" transform="translate(708.16 372.61) rotate(8.19) scale(1.02)"/>
+    <use href="#heart" transform="translate(503.43 388.17) rotate(6.67) scale(1.12)"/>
+    <use href="#smiley" transform="translate(279.08 391.73) rotate(3.47)"/>
+    <use href="#star" transform="translate(827.7 408) rotate(-16.68) scale(1.07)"/>
+    <use href="#crescent-moon" transform="translate(177.58 424.62) rotate(-10.39) scale(1.05)"/>
+    <use href="#ring-sm" transform="translate(110 430) scale(1.05)"/>
+    <use href="#heart" transform="translate(936.17 440.77) rotate(-11.07) scale(0.99)"/>
+    <use href="#sparkle-sm" transform="translate(770 450) rotate(-8.37) scale(1.05)"/>
+    <use href="#cloud" transform="translate(410.84 454.28) rotate(7.21) scale(1.11)"/>
+    <use href="#leaf" transform="translate(608.04 457.45) rotate(-19) scale(1.02)"/>
+    <use href="#bell" transform="translate(-0.21 466.18) rotate(-5.94) scale(1.06)"/>
+    <use href="#bell" transform="translate(1039.79 466.18) rotate(-5.94) scale(1.06)"/>
+    <use href="#chat-bubble" transform="translate(701.76 479.24) rotate(10.09) scale(1.11)"/>
+    <use href="#bell" transform="translate(513.35 494.81) rotate(-3.01) scale(1.03)"/>
+    <use href="#camera" transform="translate(304.78 500.26) rotate(-9.41) scale(1.05)"/>
+    <use href="#leaf" transform="translate(92.42 508.27) rotate(-13.93) scale(1.12)"/>
+    <use href="#smiley" transform="translate(793.34 509.77) rotate(9.7) scale(0.99)"/>
+    <use href="#open-book" transform="translate(890.59 528.9) rotate(-4.22) scale(1.09)"/>
+    <use href="#sparkle-sm" transform="translate(450 530) rotate(15.27) scale(0.98)"/>
+    <use href="#paper-plane" transform="translate(196.19 531.02) rotate(-5.27) scale(1.11)"/>
+    <use href="#music-note" transform="translate(606.19 566.04) rotate(4.62) scale(1.11)"/>
+    <use href="#coffee-mug" transform="translate(389.4 568.07) rotate(6.82) scale(1.01)"/>
+    <use href="#umbrella" transform="translate(993.77 574.4) rotate(-12.3) scale(1.06)"/>
+    <use href="#envelope" transform="translate(718.7 586.86) rotate(6.01) scale(1.11)"/>
+    <use href="#umbrella" transform="translate(494.88 598.55) rotate(-14.15) scale(0.98)"/>
+    <use href="#plus-sm" transform="translate(910 610) rotate(0.17) scale(0.94)"/>
+    <use href="#camera" transform="translate(829.09 619.98) rotate(5.89) scale(1.13)"/>
+    <use href="#envelope" transform="translate(243.58 624.22) rotate(3.91) scale(1.03)"/>
+    <use href="#sparkle-sm" transform="translate(330 630) rotate(-12.14) scale(0.9)"/>
+    <use href="#saturn-planet" transform="translate(97.41 637.59) rotate(7.21) scale(0.98)"/>
+    <use href="#ring-sm" transform="translate(10 650) scale(0.88)"/>
+    <use href="#ring-sm" transform="translate(1050 650) scale(0.88)"/>
+    <use href="#saturn-planet" transform="translate(644.37 665.49) rotate(7.92) scale(1.01)"/>
+    <use href="#ring-sm" transform="translate(170 670) scale(0.92)"/>
+    <use href="#plus-sm" transform="translate(470 670) rotate(-2.83) scale(0.92)"/>
+    <use href="#open-book" transform="translate(395.31 679.24) rotate(-4.81) scale(1.09)"/>
+    <use href="#cloud" transform="translate(929.4 684.34) rotate(5.39) scale(1.11)"/>
+    <use href="#star" transform="translate(549.19 691.06) rotate(-22.31) scale(1.01)"/>
+    <use href="#paper-plane" transform="translate(738.55 695.68) rotate(-10.79) scale(1.03)"/>
+    <use href="#chat-bubble" transform="translate(285.84 722.56) rotate(-6.94)"/>
+    <use href="#cat-paw" transform="translate(-4.2 732.26) rotate(4.85) scale(1.07)"/>
+    <use href="#cat-paw" transform="translate(1035.8 732.26) rotate(4.85) scale(1.07)"/>
+    <use href="#crescent-moon" transform="translate(830.55 736.8) rotate(18.87) scale(1.08)"/>
+    <use href="#headphones" transform="translate(147.62 746.22) rotate(12.21) scale(1.09)"/>
+    <use href="#cat-paw" transform="translate(472.35 760.21) rotate(-3.51)"/>
+    <use href="#plus-sm" transform="translate(550 770) rotate(-6.34)"/>
+    <use href="#ring-sm" transform="translate(750 770) scale(0.95)"/>
+    <use href="#headphones" transform="translate(630.75 777.74) rotate(8.11) scale(1.06)"/>
+    <use href="#coffee-mug" transform="translate(941.42 800.82) rotate(11.33) scale(1.05)"/>
+    <use href="#heart" transform="translate(363.79 809.56) rotate(11.66) scale(1.05)"/>
+    <use href="#sparkle-sm" transform="translate(190 810) rotate(-16.95) scale(0.88)"/>
+    <use href="#music-note" transform="translate(56.59 821.18) rotate(14.8) scale(0.99)"/>
+    <use href="#crescent-moon" transform="translate(254.27 828.09) rotate(-7.59) scale(1.07)"/>
+    <use href="#sparkle-sm" transform="translate(1010 830) rotate(-2.56) scale(1.08)"/>
+    <use href="#bell" transform="translate(725.67 835.39) rotate(8.65) scale(1.01)"/>
+    <use href="#heart" transform="translate(835.79 847.66) rotate(17.91) scale(1.02)"/>
+    <use href="#cloud" transform="translate(568.88 865.66) rotate(-7.81) scale(0.99)"/>
+    <use href="#leaf" transform="translate(461.17 867.66) rotate(4.19) scale(1.01)"/>
+    <use href="#smiley" transform="translate(155.09 868.46) rotate(-6.22) scale(1.02)"/>
+    <use href="#plus-sm" transform="translate(650 870) rotate(20.54) scale(1.04)"/>
   </g>
 </svg>

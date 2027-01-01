@@ -1,0 +1,842 @@
+/* 单行紧凑输入框模式（桌面宽屏 + 移动端/窄屏双端生效）。
+ * 所有样式严格限定在 `.chat-pane[data-composer-layout='compact']` 作用域内，
+ * 确保 `classic` 模式零影响、且兼容全部组件风格与深浅色主题。 */
+
+/* ── 共用基础控件 ────────────────────────────────────────────────────────── */
+
+.chat-pane[data-composer-layout='compact'] .composer-resize {
+  display: none;
+}
+
+.chat-pane[data-composer-layout='compact'] .compact-composer-extras {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 0 6px;
+}
+
+.chat-pane[data-composer-layout='compact'] .compact-composer-extras .weq-assistant-parameters {
+  margin-inline-start: auto;
+}
+
+.chat-pane[data-composer-layout='compact'] .compact-composer-mode-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 32px;
+  padding: 0 2px 4px;
+  border-bottom: 1px solid var(--weq-border-subtle);
+}
+
+.chat-pane[data-composer-layout='compact'] .compact-composer-mode-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--weq-fg-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.chat-pane[data-composer-layout='compact'] .compact-composer-mode-close {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--weq-radius-control, 7px);
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+@media (hover: hover) {
+  .chat-pane[data-composer-layout='compact'] .compact-composer-mode-close:hover {
+    background: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
+    color: var(--weq-fg-primary);
+  }
+}
+
+.chat-pane[data-composer-layout='compact'] .compact-composer-mode-close:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 1px;
+}
+
+.chat-pane[data-composer-layout='compact'] .compact-composer-tool {
+  --weq-control-bg: transparent;
+  --weq-control-border-width: 0px;
+  --weq-control-radius: 50%;
+  --weq-control-shadow: none;
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  place-items: center;
+  align-self: end;
+  margin-bottom: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  color: var(--weq-fg-secondary);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    opacity 140ms ease;
+}
+
+/* 覆盖 component-appearance.css 对 button[class*='-tool'] 的通用方框描边与圆角。 */
+html[data-theme][data-component-style]
+  body
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  .compact-composer-tool {
+  --weq-control-bg: transparent;
+  --weq-control-border-width: 0px;
+  --weq-control-radius: 50%;
+  --weq-control-shadow: none;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+}
+
+@media (hover: hover) {
+  .chat-pane[data-composer-layout='compact'] .compact-composer-tool:hover:not(:disabled),
+  html[data-theme][data-component-style]
+    body
+    .chat-pane[data-composer-layout='compact']
+    > .composer:not(.selection-mode)
+    .compact-composer-tool:hover:not(:disabled):not(.active) {
+    --weq-control-bg: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
+    background: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
+    color: var(--weq-fg-primary);
+  }
+}
+
+.chat-pane[data-composer-layout='compact'] .compact-composer-tool.active,
+html[data-theme][data-component-style]
+  body
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  .compact-composer-tool.active {
+  --weq-control-bg: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+}
+
+.chat-pane[data-composer-layout='compact'] .compact-composer-tool:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+
+.chat-pane[data-composer-layout='compact'] .compact-composer-tool:focus-visible,
+.chat-pane[data-composer-layout='compact'] .composer-compact-send:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 1px;
+}
+
+.chat-pane[data-composer-layout='compact'] .composer-compact-send {
+  --weq-control-border-width: 0px;
+  --weq-control-radius: 50%;
+  --weq-control-shadow: none;
+  display: inline-flex;
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  align-self: end;
+  margin-bottom: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--weq-accent-solid, #0099ff);
+  box-shadow: none;
+  color: var(--weq-accent-solid-foreground, var(--primary-foreground, #ffffff));
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    opacity 140ms ease;
+}
+
+/* 覆盖各皮肤对 .composer-send 的方形圆角与主按钮描边，保持紧凑圆形发送键。 */
+html[data-theme][data-component-style]
+  body
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-send-controls
+  > .composer-compact-send:not([data-muted]) {
+  --weq-control-border-width: 0px;
+  --weq-control-radius: 50%;
+  --weq-control-shadow: none;
+  border: 0;
+  border-radius: 50%;
+  box-shadow: none;
+}
+
+@media (hover: hover) {
+  .chat-pane[data-composer-layout='compact'] .composer-compact-send:hover:not(:disabled),
+  html[data-theme][data-component-style]
+    body
+    .chat-pane[data-composer-layout='compact']
+    > .composer:not(.selection-mode)
+    > .composer-send-controls
+    > .composer-compact-send:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--weq-accent-solid, #0099ff) 88%, #000000);
+  }
+}
+
+.chat-pane[data-composer-layout='compact'] .composer-compact-send:disabled,
+html[data-theme][data-component-style]
+  body
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-send-controls
+  > .composer-compact-send:disabled {
+  background: color-mix(in srgb, var(--weq-fg-muted, #858585) 20%, transparent);
+  color: var(--weq-fg-muted, #858585);
+  cursor: not-allowed;
+  opacity: 1;
+}
+
+html[data-theme='dark'] .chat-pane[data-composer-layout='compact'] .composer-compact-send:disabled,
+html[data-theme='dark'][data-component-style]
+  body
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-send-controls
+  > .composer-compact-send:disabled {
+  background: color-mix(in srgb, var(--weq-fg-muted, #9ea3ad) 22%, transparent);
+  color: var(--weq-fg-muted, #9ea3ad);
+}
+
+.chat-pane[data-composer-layout='compact'] .composer-compact-send[data-muted] {
+  --weq-control-radius: 999px;
+  width: auto;
+  min-width: 0;
+  max-width: 152px;
+  gap: 5px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 12.5px;
+}
+
+html[data-theme][data-component-style]
+  body
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-send-controls
+  > .composer-compact-send[data-muted] {
+  --weq-control-border-width: 0px;
+  --weq-control-radius: 999px;
+  --weq-control-shadow: none;
+  border: 0;
+  border-radius: 999px;
+  box-shadow: none;
+}
+
+.chat-pane[data-composer-layout='compact'] .composer-compact-send[data-muted] strong {
+  display: inline;
+}
+
+/* 发送状态提示条与附件报错条浮在紧凑输入框正上方，不挤占单行控件。 */
+.chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-send-controls {
+  position: relative;
+  inset: auto;
+  bottom: auto;
+  display: grid;
+  grid-template-columns: max-content;
+  align-items: end;
+  align-self: end;
+  pointer-events: auto;
+}
+
+.chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-send-controls
+  > button {
+  grid-area: 1 / 1;
+}
+
+.chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-send-controls
+  > .composer-send-notice {
+  grid-area: auto;
+  inset-inline: auto 0;
+  inset-block: auto calc(100% + 10px);
+  translate: none;
+  pointer-events: none;
+}
+
+.chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-attachment-error {
+  top: auto;
+  bottom: calc(100% + 8px);
+  right: 12px;
+}
+
+/* ── 桌面宽屏布局（!single） ─────────────────────────────────────────────── */
+
+html:not([data-weq-layout='single'])
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode) {
+  --composer-side-inset: 12px;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-rows: auto;
+  align-items: end;
+  column-gap: 6px;
+  row-gap: 0;
+  padding: 8px 12px;
+}
+
+html:not([data-weq-layout='single'])
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > :is(
+    .composer-extensions,
+    .compact-composer-mode-bar,
+    .composer-media-tray,
+    .composer-quote-slot,
+    .composer-single-stage,
+    .voice-panel,
+    .composer-element-panel
+  ) {
+  grid-column: 1 / -1;
+}
+
+/* 顶部堆叠条统一排在单行输入区正上方，无固定行号冲突。 */
+html:not([data-weq-layout='single'])
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-extensions {
+  grid-row: 1;
+}
+
+html:not([data-weq-layout='single'])
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .compact-composer-mode-bar {
+  grid-row: 2;
+}
+
+html:not([data-weq-layout='single'])
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > :is(.composer-media-tray, .composer-single-stage) {
+  grid-row: 3;
+}
+
+html:not([data-weq-layout='single'])
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-quote-slot {
+  grid-row: 4;
+}
+
+html:not([data-weq-layout='single'])
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-media-tray {
+  padding: 2px 0 8px;
+}
+
+html:not([data-weq-layout='single'])
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-quote-slot
+  > .composer-quote {
+  margin: 0 0 6px;
+}
+
+/* 桌面端普通输入单行：左回形针、中自动增高编辑区、右表情 + 语音/发送。 */
+html:not([data-weq-layout='single'])
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .compact-composer-attach {
+  grid-row: 5;
+  grid-column: 1;
+}
+
+html:not([data-weq-layout='single'])
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-editor {
+  grid-row: 5;
+  grid-column: 2;
+  width: 100%;
+  height: var(--compact-composer-editor-height, 40px);
+  min-height: 40px;
+  max-height: 148px;
+  margin-right: 0;
+  padding: 9px 10px;
+  font-size: 14px;
+  line-height: 22px;
+  overflow-y: auto;
+  align-self: stretch;
+  box-sizing: border-box;
+}
+
+html:not([data-weq-layout='single'])
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .compact-composer-emoji {
+  grid-row: 5;
+  grid-column: 3;
+}
+
+html:not([data-weq-layout='single'])
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-send-controls {
+  grid-row: 5;
+  grid-column: 4;
+}
+
+/* 桌面端：语音面板与元素编辑面板占满下方区域，保留顶栏返回按钮与引用条。 */
+html:not([data-weq-layout='single'])
+  .chat-pane[data-composer-layout='compact']
+  > .composer.voice-open:not(.selection-mode),
+html:not([data-weq-layout='single'])
+  .chat-pane[data-composer-layout='compact'].has-composer-element-mode
+  > .composer:not(.selection-mode) {
+  grid-template-rows: auto auto auto auto minmax(0, 1fr);
+  align-items: stretch;
+}
+
+html:not([data-weq-layout='single'])
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > :is(.voice-panel, .composer-element-panel) {
+  grid-row: 5;
+  grid-column: 1 / -1;
+  padding-inline-end: 0;
+}
+
+/* 超级表情单发卡片在桌面端位于上方，底部行保留操作与发送键。 */
+html:not([data-weq-layout='single'])
+  .chat-pane[data-composer-layout='compact']
+  > .composer.has-single-send:not(.selection-mode) {
+  grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+  align-items: stretch;
+}
+
+html:not([data-weq-layout='single'])
+  .chat-pane[data-composer-layout='compact']
+  > .composer.has-single-send:not(.selection-mode)
+  > .composer-single-stage {
+  grid-row: 3;
+  padding: 4px 12px 6px;
+}
+
+/* 桌面端表情面板对齐右侧表情按钮上方；个性字体面板由左侧回形针打开，保持靠左；@提及对齐编辑区起点。 */
+html:not([data-weq-layout='single'])
+  .chat-pane[data-composer-layout='compact']
+  > .composer
+  > .emoji-panel:not(.composer-font-panel) {
+  left: auto;
+  right: 12px;
+  bottom: calc(100% + 6px);
+}
+
+html:not([data-weq-layout='single'])
+  .chat-pane[data-composer-layout='compact']
+  > .composer
+  > .emoji-panel.composer-font-panel {
+  left: 12px;
+  right: auto;
+  bottom: calc(100% + 6px);
+}
+
+html:not([data-weq-layout='single'])
+  .chat-pane[data-composer-layout='compact']
+  > .composer
+  > .mention-menu {
+  left: 52px;
+}
+
+/* 覆盖 retro / liuli 等组件风格对桌面编辑区与发送控件的传统定位假设。 */
+html[data-theme]:not([data-weq-layout='single'])
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-editor {
+  margin-right: 0;
+  padding: 9px 10px;
+}
+
+html[data-theme]:not([data-weq-layout='single'])
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-send-controls {
+  inset: auto;
+}
+
+/* 触屏宽窗紧凑视口（平板横屏等）同步紧凑高度，不回退到经典 104px 双行底栏。 */
+html[data-weq-mobile-client='true'][data-weq-layout='wide']
+.chat-pane[data-composer-layout='compact']:not(
+  .composer-collapsed,
+  .selection-mode,
+  .without-composer,
+  .has-composer-media,
+  .has-composer-extensions,
+  .has-composer-panel-replaces-editor
+) {
+  --composer-height: var(--desktop-composer-height, 56px) !important;
+}
+
+html[data-weq-mobile-client='true'][data-weq-layout='wide']
+  .chat-pane[data-composer-layout='compact']:not(.selection-mode)
+  > .composer {
+  padding: 8px 10px
+    calc(
+      8px +
+      var(--weq-mobile-safe-bottom, var(--weq-safe-bottom, env(safe-area-inset-bottom, 0px)))
+    );
+}
+
+/* ── 移动端 / 窄屏单栏布局（html[data-weq-layout='single']） ──────────────── */
+
+html[data-weq-layout='single'] .chat-pane[data-composer-layout='compact'] {
+  --mobile-composer-base-height: calc(
+    var(--mobile-composer-editor-height, 42px) +
+    16px +
+    var(--weq-composer-quote-space, 0px) +
+    var(--mobile-composer-safe-bottom)
+  );
+  --composer-height: var(--mobile-composer-base-height) !important;
+}
+
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact'].has-composer-extensions:not(.selection-mode) {
+  --composer-height: calc(
+    var(--mobile-composer-base-height) +
+    var(--composer-extensions-height, 0px)
+  ) !important;
+}
+
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact'].has-composer-media:not(.selection-mode) {
+  --composer-height: calc(
+    var(--mobile-composer-editor-height, 42px) +
+    92px +
+    var(--weq-composer-quote-space, 0px) +
+    var(--mobile-composer-safe-bottom) +
+    var(--composer-extensions-height, 0px)
+  ) !important;
+}
+
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact'].has-composer-single-send:not(.selection-mode) {
+  --composer-height: calc(
+    182px +
+    var(--weq-composer-quote-space, 0px) +
+    var(--mobile-composer-safe-bottom) +
+    var(--composer-extensions-height, 0px)
+  ) !important;
+}
+
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact'].has-composer-element-mode:not(.selection-mode) {
+  --composer-height: calc(
+    36px +
+    var(--mobile-element-mode-height) +
+    16px +
+    var(--mobile-composer-safe-bottom) +
+    var(--composer-extensions-height, 0px)
+  ) !important;
+}
+
+/* 移动端紧凑态底部抽屉（表情 / 更多工具 / 语音）：平滑贴底展开，精确同步 --mobile-composer-panel-extra。 */
+html[data-weq-layout='single']
+.chat-pane[data-composer-layout='compact']:not(.selection-mode):is(
+  .has-composer-emoji-panel,
+  .has-composer-plus-panel
+) {
+  --mobile-composer-panel-height: min(
+    calc(var(--mobile-composer-editor-height, 42px) + 16px + var(--weq-mobile-panel-height, 348px)),
+    calc(var(--weq-mobile-viewport-height, 100dvh) - 112px)
+  );
+  --mobile-composer-panel-extra: max(
+    0px,
+    calc(var(--mobile-composer-panel-height) - var(--composer-height))
+  );
+}
+
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact'].has-composer-voice:not(
+    .selection-mode,
+    .has-composer-emoji-panel,
+    .has-composer-plus-panel
+  ) {
+  --mobile-voice-panel-height: calc(
+    36px +
+    var(--weq-composer-quote-space, 0px) +
+    var(--mobile-voice-height) +
+    16px +
+    var(--mobile-composer-safe-bottom)
+  );
+  --mobile-composer-panel-extra: max(
+    0px,
+    calc(var(--mobile-voice-panel-height) - var(--composer-height))
+  );
+}
+
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-rows: auto auto auto auto var(--mobile-composer-editor-height, 42px);
+  align-items: end;
+  column-gap: 6px;
+  row-gap: 0;
+  padding: 8px 10px calc(8px + var(--mobile-composer-safe-bottom));
+}
+
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > :is(
+    .composer-extensions,
+    .compact-composer-mode-bar,
+    .composer-media-tray,
+    .composer-quote-slot,
+    .composer-single-stage,
+    .voice-panel,
+    .composer-element-panel,
+    .emoji-panel,
+    .composer-plus-panel
+  ) {
+  grid-column: 1 / -1;
+}
+
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-extensions {
+  grid-row: 1;
+}
+
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .compact-composer-mode-bar {
+  grid-row: 2;
+}
+
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > :is(.composer-media-tray, .composer-single-stage) {
+  grid-row: 3;
+}
+
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-quote-slot {
+  grid-row: 4;
+}
+
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .compact-composer-attach {
+  grid-row: 5;
+  grid-column: 1;
+}
+
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-editor {
+  grid-row: 5;
+  grid-column: 2;
+  padding: 9px 12px;
+  border-radius: var(--weq-radius-control, 20px);
+}
+
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact'].mobile-composer-long
+  > .composer:not(.selection-mode)
+  > .composer-editor {
+  padding-right: 44px;
+}
+
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .mobile-composer-expand-button {
+  grid-row: 5;
+  grid-column: 2;
+  width: 38px;
+  height: 38px;
+  margin: 0 2px 2px 0;
+}
+
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .compact-composer-emoji {
+  grid-row: 5;
+  grid-column: 3;
+}
+
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-send-controls {
+  grid-row: 5;
+  grid-column: 4;
+}
+
+/* 移动端紧凑发送按钮常显（受 resolveCompactPrimaryAction 切换，不依赖经典 has-mobile-send）。 */
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-send-controls
+  > .composer-compact-send {
+  display: inline-flex;
+  width: 38px;
+  min-width: 38px;
+  height: 38px;
+  border-radius: 50%;
+}
+
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact']
+  > .composer:not(.selection-mode)
+  > .composer-send-controls
+  > .composer-compact-send[data-muted] {
+  width: auto;
+  min-width: 0;
+  padding: 0 10px;
+  border-radius: 999px;
+}
+
+html[data-weq-layout='single'] .chat-pane[data-composer-layout='compact'] .compact-composer-tool {
+  width: 38px;
+  height: 38px;
+}
+
+/* 移动端紧凑态：超级表情单发卡片位于上方，底部保留操作与发送按钮。 */
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact']
+  > .composer.has-single-send:not(.selection-mode) {
+  grid-template-rows: auto auto 124px auto 42px;
+}
+
+/* 移动端紧凑态：表情抽屉 / 更多工具抽屉展开时位于单行输入区正下方。 */
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact']:not(.selection-mode):is(
+    .has-composer-emoji-panel,
+    .has-composer-plus-panel
+  )
+  > .composer {
+  grid-template-rows: auto auto auto auto var(--mobile-composer-editor-height, 42px) minmax(0, 1fr);
+}
+
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact']:not(.selection-mode):is(
+    .has-composer-emoji-panel,
+    .has-composer-plus-panel
+  )
+  > .composer
+  > :is(.emoji-panel, .composer-plus-panel) {
+  grid-row: 6;
+  grid-column: 1 / -1;
+  margin-top: 8px;
+}
+
+/* 移动端紧凑工具抽屉支持多工具纵向滚动，不截断内置 QQ 工具与扩展项。 */
+html[data-weq-layout='single'] .chat-pane[data-composer-layout='compact'] .composer-plus-panel {
+  grid-template-rows: minmax(0, 1fr);
+  padding: 12px 4px 10px;
+}
+
+html[data-weq-layout='single'] .chat-pane[data-composer-layout='compact'] .composer-plus-grid {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 4px 8px;
+}
+
+html[data-weq-layout='single'] .chat-pane[data-composer-layout='compact'] .composer-plus-dots {
+  display: none;
+}
+
+/* 移动端紧凑态：语音面板与元素编辑模式，独立保留引用条行（grid-row: 4）不与面板叠压。 */
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact']
+  > .composer.voice-open:not(.selection-mode, .has-emoji-panel, .has-plus-panel) {
+  grid-template-rows: auto 36px auto auto var(--mobile-voice-height);
+  align-items: stretch;
+}
+
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact']
+  > .composer.voice-open:not(.selection-mode, .has-emoji-panel, .has-plus-panel)
+  > .composer-quote-slot {
+  display: block;
+}
+
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact']
+  > .composer.voice-open:not(.selection-mode, .has-emoji-panel, .has-plus-panel)
+  > .voice-panel {
+  grid-row: 5;
+  grid-column: 1 / -1;
+  padding-inline-end: 0;
+}
+
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact'].has-composer-element-mode
+  > .composer:not(.selection-mode) {
+  grid-template-rows: auto 36px auto auto var(--mobile-element-mode-height);
+  align-items: stretch;
+}
+
+html[data-weq-layout='single']
+  .chat-pane[data-composer-layout='compact'].has-composer-element-mode
+  > .composer:not(.selection-mode)
+  > .composer-element-panel {
+  grid-row: 5;
+  grid-column: 1 / -1;
+}
+
+/* 移动端深色模式下紧凑工具按钮继承主题图标色。 */
+html[data-weq-layout='single'][data-theme='dark']
+  .chat-pane[data-composer-layout='compact']
+  .compact-composer-tool {
+  color: var(--weq-fg-secondary, #cfd3da);
+}
+
+html[data-weq-layout='single'][data-theme='dark']
+  .chat-pane[data-composer-layout='compact']
+  .compact-composer-tool.active {
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-pane[data-composer-layout='compact'] .compact-composer-tool,
+  .chat-pane[data-composer-layout='compact'] .compact-composer-mode-close,
+  .chat-pane[data-composer-layout='compact'] .composer-compact-send {
+    transition: none;
+  }
+}

@@ -211,11 +211,16 @@ export function selectiveSettingFields(sections: WeqBackupSection[]) {
     includeServiceTokens: true,
   });
   if (sections.includes('preferences')) {
-    // 旧选择性备份仍可恢复；导出只写合并后的窗口提示字段。
+    // 旧选择性备份仍可恢复；导出只写合并后的窗口提示字段，并兼容已移除的语音转文字按钮偏好。
     Object.assign(template.app, {
       restrictedModeIndicatorEnabled: true,
       qqProxyIndicatorEnabled: true,
     });
+    const shared = (template.app.sharedPreferences ?? {}) as Record<string, unknown>;
+    template.app.sharedPreferences = shared;
+    const client = (shared.client ?? {}) as Record<string, unknown>;
+    shared.client = client;
+    client.voiceTranscribeButtonMode = 'hover';
   }
   const strictGroups = new Set([
     'sharedPreferences',

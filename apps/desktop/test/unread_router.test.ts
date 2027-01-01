@@ -24,6 +24,7 @@ const fixture = vi.hoisted(() => ({
   setReadState: vi.fn(),
   undoReadState: vi.fn(),
   clearLocalReadRecords: vi.fn(),
+  acknowledgeConversations: vi.fn(() => [] as string[]),
   countsChanged: undefined as
     | ((targets: Array<{ chatType: number; uid: string }>) => void)
     | undefined,
@@ -33,6 +34,9 @@ vi.mock('../src/main/context/app_context', async () => {
   const { EventEmitter } = await import('node:events');
   const services = {
     accountConfig: { getRecord: () => ({ configId: fixture.configId }) },
+    interactionBadges: {
+      acknowledgeConversations: fixture.acknowledgeConversations,
+    },
     unreadInfo: {
       getAllUnreadInfos: fixture.getAllUnreadInfos,
       getCachedUnreadInfos: fixture.getCachedUnreadInfos,
@@ -337,6 +341,26 @@ describe('未读 IPC', () => {
       rows: [{ latestSeq: '11', highlights: [{ msgSeq: '11' }] }],
     });
     expect(fixture.setReadState).toHaveBeenCalledWith(targets, true);
+    expect(fixture.acknowledgeConversations).not.toHaveBeenCalled();
+    const batchTargets = [
+      { chatType: 2 as const, uid: '777' },
+      { chatType: 2 as const, uid: '888' },
+    ];
+    fixture.setReadState.mockResolvedValue({
+      undoToken: token,
+      failed: 1,
+      rows: [
+        { chatType: 2, uid: '777', latestSeq: '11', readSeq: '11', unreadCount: 0 },
+        { chatType: 2, uid: '888', latestSeq: '20', readSeq: '20', unreadCount: 0 },
+      ],
+      appliedTargets: [{ chatType: 2, uid: '888' }],
+    });
+    await api.setConversationReadState({
+      expectedAccountUin: '10001',
+      targets: batchTargets,
+      unread: false,
+    });
+    expect(fixture.acknowledgeConversations).toHaveBeenCalledWith([{ chatType: 2, uid: '888' }]);
     await expect(
       api.undoConversationReadState({ expectedAccountUin: '10001', undoToken: token }),
     ).resolves.toMatchObject({ restored: 1, pending: 0 });
@@ -347,7 +371,7 @@ describe('未读 IPC', () => {
     await expect(
       api.undoConversationReadState({ expectedAccountUin: '10001', undoToken: token }),
     ).rejects.toThrow('账号已切换');
-    expect(fixture.setReadState).toHaveBeenCalledTimes(1);
+    expect(fixture.setReadState).toHaveBeenCalledTimes(2);
     expect(fixture.undoReadState).toHaveBeenCalledTimes(1);
     await expect(
       api.setConversationReadState({ expectedAccountUin: '10002', targets: [], unread: true }),

@@ -25,6 +25,8 @@ import {
   firstUnreadMessage,
   findUnreadMessage,
 } from '../lib/unreadNavigation';
+import { adjacentSelectableConversation, matchMainViewShortcut } from '../lib/chatShortcuts';
+import { hasActiveModal } from '../lib/overlayStack';
 import {
   toMessageWire,
   optimisticToTemplate,
@@ -95,7 +97,7 @@ import { flushSync } from 'react-dom';
 import { z } from 'zod/v3';
 import { OverlayScrollbar } from '../components/OverlayScrollbar';
 import { trpc } from '../trpc/client';
-import { IS_WEB } from '../lib/target.shared';
+import { IS_ELECTRON, IS_WEB } from '../lib/target.shared';
 import { isSingleColumnLayout } from '../lib/responsiveLayout';
 import {
   type InfiniteData,
@@ -259,7 +261,7 @@ import { generatedConversationDeletion } from '../lib/generatedConversationDelet
 import { ForwardWindowHost } from '../components/ForwardWindow';
 import { closeForwardWindows } from '../state/forwardWindow';
 import { ArrowLeft, Undo2 } from 'lucide-react';
-import { APP_NAVIGATION } from '../lib/appNavigation';
+import { APP_NAVIGATION, resolveMainNavigationLayout } from '../lib/appNavigation';
 import { useReadStateUndo } from '../hooks/useReadStateUndo';
 import { useAccountNoticeUnread } from '../hooks/useAccountNoticeUnread';
 import {
@@ -442,7 +444,28 @@ import {
   GuildDirectDialog,
   RelationGraphView,
   AnnualReportView,
+  ArchiveExportPage,
+  AnalysisWorkspacePage,
+  CalendarWorkspacePage,
 } from '../components/lazyWorkspaces';
+import type { ArchiveExportPageRequest } from './export/ArchiveExportPage.shared';
+import type { AnalysisWorkspaceTab } from './analysis/AnalysisWorkspacePage.shared';
+import type { CalendarWorkspaceMode } from './calendar/CalendarWorkspacePage.shared';
+import { EmptyState } from '../components/EmptyState';
+import { PageShell } from '../components/PageShell';
+import { FEATURE_ICONS } from '../lib/featureIcons.shared';
+import {
+  firstVisiblePageView,
+  isMainNavigationVisible,
+  isPageNavigationId,
+} from '@weq/service/main-navigation';
+import {
+  FeatureExperiencesHost,
+  MAIN_VIEW_NAVIGATE_EVENT,
+  isFeatureExperienceView,
+  type FeatureGapPreviewTarget,
+  type FeatureMessageLocateTarget,
+} from './FeatureExperiencesHost';
 import type { CloneCreationRequest } from './agentlab/CloneCreationDialog';
 import { RenameCloneDialog, type RenameCloneTarget } from './agentlab/RenameCloneDialog';
 import { useSettingsMaintenance } from '../hooks/useSettingsMaintenance';
@@ -479,7 +502,6 @@ import {
   GroupMemberKickDialog,
   GroupMemberRenameDialog,
   GroupMemberTitleDialog,
-  ConversationOverviewCalendar,
   MemberProfileCard,
   ConversationIdentityCard,
   SpecialConversationPreview,
@@ -524,7 +546,7 @@ import { sharedGroupConversation } from '../components/ark/groupShareCard';
 import { openRedBagQrcode } from '../components/RedBagQrcodeDialog.shared';
 import type { GroupLeftMemberRow } from '../components/GroupLeftMembersDialog';
 import type { CompositionBinding } from '../components/mergeForward/workspaceModel';
-import { useCompositionWindow } from '../hooks/useCompositionWindow';
+import { requestCloseToolPopup, useCompositionWindow } from '../hooks/useCompositionWindow';
 import { useGroupResourceWindows } from '../hooks/useGroupResourceWindows.shared';
 import { resolveWorkspaceFeature } from '../lib/workspaceFeature';
 import {
@@ -645,8 +667,6 @@ import { WorkspaceContent, WorkspacePages } from '../components/WorkspacePages';
 import { WorkspaceStartupLoading } from '../components/WorkspaceStartupLoading';
 import { PanelLoading } from '../components/LoadingIndicator';
 import { DeferredSurfaceLoading } from '../components/DeferredSurfaceLoading';
-import { surfaceLoading } from '../components/DeferredSurfaceLoading.shared';
-import { lazyPanel } from '../lib/lazyPanel';
 import { displayGroupMemberName } from '../im-template/template/user';
 import {
   ChatNavigationContext,
@@ -687,6 +707,7 @@ import type {
   ConversationPreferences,
   UnreadDock,
   GroupMember,
+  MainView as TemplateMainView,
   Message,
   User,
 } from '../im-template/template/types';
@@ -764,19 +785,6 @@ import {
 } from '../state/messageContext';
 import type { ReplyJumpTarget } from '../components/QqMessageContent';
 
-const AnalysisReportPage = lazyPanel<
-  React.ComponentProps<typeof import('./analysis/AnalysisReportPage').AnalysisReportPage>
->(
-  () =>
-    import('./analysis/AnalysisReportPage').then((module) => ({
-      default: module.AnalysisReportPage,
-    })),
-  surfaceLoading('分析报告', {
-    width: 1000,
-    height: 'min(780px, calc(100dvh - 48px))',
-    className: 'weq-tools-modal',
-  }),
-);
 const SearchGroupContentResult = lazy(() =>
   import('../components/search/SearchGroupContentResult').then((module) => ({
     default: module.SearchGroupContentResult,
@@ -1989,6 +1997,24 @@ function MainWorkspace(): ReactElement {
   const [conversationLocate, setConversationLocate] = useState<ConversationLocateRequest | null>(
     null,
   );
+  const [sidebarCollapsed, setSidebarCollapsedState] = useState<boolean>(() => {
+    try {
+      return window.localStorage?.getItem('weq.desktop.sidebarCollapsed.v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const setSidebarCollapsed = useCallback((next: boolean | ((previous: boolean) => boolean)) => {
+    setSidebarCollapsedState((previous) => {
+      const resolved = typeof next === 'function' ? next(previous) : next;
+      try {
+        window.localStorage?.setItem('weq.desktop.sidebarCollapsed.v1', resolved ? '1' : '0');
+      } catch {
+        // 忽略受限环境写入失败
+      }
+      return resolved;
+    });
+  }, []);
   const [unreadConversationCycle] = useState(createUnreadConversationCycle);
   const requestConversationExport = useRequestContentExport();
   const openAssistantConversation = useStableCallback(
@@ -3283,36 +3309,16 @@ function MainWorkspace(): ReactElement {
     groupMemberLookup.load,
     groupMemberResults,
   );
-  const [analysisReports, setAnalysisReports] = useState<AnalysisReportRequest[]>([]);
-  const openAnalysisReport = useStableCallback(async (id: string) => {
-    const binding = messageBindingRef.current;
-    const scope = messageScopeRef.current;
-    const isCurrent = () =>
-      messageScopeRef.current === scope &&
-      useViewState.getState().openedUin === binding?.expectedAccountUin &&
-      !useAppLock.getState().locked;
-    if (!scope || !binding || !isCurrent()) return false;
-    const saved = await client.account.analysisReports.get.query({ ...binding, id });
-    if (!isCurrent()) return false;
-    const request = restoredAnalysisRequest(saved.request);
-    if (!request) throw new Error('暂时无法读取这份分析报告。');
-    setAnalysisReports((previous) => [
-      ...previous.filter((report) => report.id !== request.id),
-      request,
-    ]);
-    return true;
-  });
-  useEffect(() => {
-    const open = (event: Event) => {
-      const id: unknown = (event as CustomEvent<unknown>).detail;
-      if (typeof id !== 'string') return;
-      void openAnalysisReport(id).catch((error: unknown) =>
-        console.error('[analysis-reports] 无法打开报告', error),
-      );
-    };
-    window.addEventListener('weq:open-saved-analysis', open);
-    return () => window.removeEventListener('weq:open-saved-analysis', open);
-  }, [openAnalysisReport]);
+  const [archiveExportRequest, setArchiveExportRequest] = useState<ArchiveExportPageRequest | null>(
+    null,
+  );
+  const [analysisPageState, setAnalysisPageState] = useState<{
+    tab: AnalysisWorkspaceTab;
+    report: AnalysisReportRequest | null;
+    returnView: TemplateMainView | null;
+    returnLabel?: string;
+    revision: number;
+  }>({ tab: 'create', report: null, returnView: null, revision: 0 });
   const [analysisRequest, setAnalysisRequest] = useState<AnalysisToolRequest | null>(null);
   const [roamingRequest, setRoamingRequest] = useState<{
     targets: RoamingTarget[];
@@ -3535,14 +3541,37 @@ function MainWorkspace(): ReactElement {
       }
     };
   });
-  const showHome = displaySettings.data?.home?.showHome ?? true;
-  const defaultMainView = !showHome || (IS_WEB && isMobileShell()) ? 'messages' : 'home';
-  const effectiveStartupView = !showHome && startupView === 'home' ? 'messages' : startupView;
+  const rawMainNavigationLayout = usePreferenceValue('mainNavigationLayout');
+  const mainNavigationLayout = useMemo(
+    () =>
+      resolveMainNavigationLayout(rawMainNavigationLayout, displaySettings.data?.home?.showHome),
+    [rawMainNavigationLayout, displaySettings.data?.home?.showHome],
+  );
+  const showHome = isMainNavigationVisible(mainNavigationLayout, 'home');
+  const fallbackVisibleView = firstVisiblePageView(mainNavigationLayout);
+  const defaultMainView: TemplateMainView =
+    IS_WEB && isMobileShell()
+      ? isMainNavigationVisible(mainNavigationLayout, 'messages')
+        ? 'messages'
+        : fallbackVisibleView
+      : showHome
+        ? 'home'
+        : fallbackVisibleView;
+  const effectiveStartupView =
+    startupView === 'home' && !showHome
+      ? isMainNavigationVisible(mainNavigationLayout, 'messages')
+        ? 'messages'
+        : undefined
+      : startupView === 'messages' && !isMainNavigationVisible(mainNavigationLayout, 'messages')
+        ? showHome
+          ? 'home'
+          : undefined
+        : startupView;
   const shell = useChatShellController({
     conversations: contactDirectoryConversations,
     contacts: profileContacts,
     initialActiveConversationId: null,
-    // 手机或隐藏主页时直接落在消息列表；桌面保留主页，会话均由用户显式点选。
+    // 手机或隐藏主页时落在首个可见页面；桌面保留主页，会话均由用户显式点选。
     initialView: defaultMainView,
     startupView: effectiveStartupView,
     sidebarWidthStorageKey: 'weq.desktop.sidebarWidth.v2',
@@ -3554,8 +3583,13 @@ function MainWorkspace(): ReactElement {
   const openShellPage = useStableCallback((page: 'settings' | 'dressup') => shell.openPage(page));
   const backShellPage = useStableCallback(() => shell.backPage(defaultMainView));
   useEffect(() => {
-    if (!showHome && shell.view === 'home') shell.switchView('messages');
-  }, [showHome, shell]);
+    if (
+      isPageNavigationId(shell.view) &&
+      !isMainNavigationVisible(mainNavigationLayout, shell.view)
+    ) {
+      shell.switchView(fallbackVisibleView);
+    }
+  }, [mainNavigationLayout, fallbackVisibleView, shell]);
   useEffect(() => {
     if (!settingsOpen) setSettingsSearchTarget(null);
   }, [settingsOpen]);
@@ -8631,7 +8665,8 @@ function MainWorkspace(): ReactElement {
       topSurface(document) ||
       useAppLock.getState().locked ||
       (event.target instanceof Element &&
-        event.target.closest('input, textarea, select, [contenteditable="true"]'))
+        event.target.closest('input, textarea, select, [contenteditable="true"]') &&
+        !event.target.closest('.composer-editor'))
     )
       return;
     returnFromSearchTarget.current = false;
@@ -8639,13 +8674,14 @@ function MainWorkspace(): ReactElement {
     restoreGlobalSearch();
   });
   useEffect(() => {
-    window.addEventListener('keydown', handleSearchReturnKey);
+    // 挂在 document 冒泡阶段，确保从全局搜索跳入会话后按 Esc 先回到搜索，不被 window 阶段的关闭会话兜底抢先消费。
+    document.addEventListener('keydown', handleSearchReturnKey);
     const leaveTarget = () => {
       returnFromSearchTarget.current = false;
     };
     document.addEventListener('pointerdown', leaveTarget, true);
     return () => {
-      window.removeEventListener('keydown', handleSearchReturnKey);
+      document.removeEventListener('keydown', handleSearchReturnKey);
       document.removeEventListener('pointerdown', leaveTarget, true);
     };
   }, [handleSearchReturnKey, searchAccountKey]);
@@ -11978,11 +12014,16 @@ function MainWorkspace(): ReactElement {
     shell.view === 'dressup' ||
     shell.view === 'collections' ||
     shell.view === 'guild-direct' ||
+    shell.view === 'export' ||
+    shell.view === 'analysis' ||
+    shell.view === 'calendar' ||
+    shell.view === 'composition' ||
     shell.view === 'qzone' ||
     shell.view === 'mail' ||
     shell.view === 'channel' ||
     shell.view === 'group-intersection' ||
-    shell.view === 'annual';
+    shell.view === 'annual' ||
+    isFeatureExperienceView(shell.view);
   const generatedDirectoryOptions = IS_WEB ? regularDirectoryOptions : onlineOptions;
   const directoryPersonas = trpc.account.listAgentLabPersonas.useQuery(
     undefined,
@@ -12637,32 +12678,64 @@ function MainWorkspace(): ReactElement {
     if (aiApiBlockedReason) return;
     setCloneCreation({ scope: messageScope, request: { kind: 'group' } });
   }
-  const [overviewCalendar, setOverviewCalendar] = useState<{
+  const [calendarPageState, setCalendarPageState] = useState<{
     query: string;
-    task?: CalendarTaskOpening & { accountScope: string };
-    person?: PersonCalendarOpening & { accountScope: string };
-  } | null>(null);
-  const calendarTask = overviewCalendar?.task;
+    mode: CalendarWorkspaceMode;
+    task: (CalendarTaskOpening & { accountScope: string }) | null;
+    person: (PersonCalendarOpening & { accountScope: string }) | null;
+    returnView: TemplateMainView | null;
+    returnLabel?: string;
+    revision: number;
+  }>({
+    query: '',
+    mode: 'overview',
+    task: null,
+    person: null,
+    returnView: null,
+    revision: 0,
+  });
+  const calendarTask =
+    calendarPageState.task?.accountScope === messageScope ? calendarPageState.task : null;
   const calendarPerson =
-    overviewCalendar?.person?.accountScope === messageScope ? overviewCalendar.person : undefined;
+    calendarPageState.person?.accountScope === messageScope ? calendarPageState.person : null;
+  const openOverviewCalendarPage = useStableCallback((query: string = '') => {
+    const originView =
+      shell.view !== 'calendar' ? shell.view : (calendarPageState.returnView ?? null);
+    if (shell.view === 'messages') flushAllDirtyDrafts();
+    setCalendarPageState((previous) => ({
+      query,
+      mode: 'overview',
+      person: null,
+      task: null,
+      returnView: originView,
+      returnLabel: originView === 'messages' ? '返回会话' : originView ? '返回原处' : undefined,
+      revision: previous.revision + 1,
+    }));
+    shell.switchView('calendar', 'open');
+  });
   const openPersonCalendar = useStableCallback((person: PersonCalendarOpening) => {
     if (!messageScope) return;
-    setOverviewCalendar({ query: '', person: { ...person, accountScope: messageScope } });
+    const originView =
+      shell.view !== 'calendar' ? shell.view : (calendarPageState.returnView ?? null);
+    if (shell.view === 'messages') flushAllDirtyDrafts();
+    setCalendarPageState((previous) => ({
+      query: '',
+      mode: 'person',
+      person: { ...person, accountScope: messageScope },
+      task: null,
+      returnView: originView,
+      returnLabel:
+        originView === 'contacts'
+          ? '返回联系人'
+          : originView === 'messages'
+            ? '返回原会话'
+            : originView
+              ? '返回原处'
+              : undefined,
+      revision: previous.revision + 1,
+    }));
+    shell.switchView('calendar', 'open');
   });
-  const personCalendarQuery = trpc.account.calendarOverview.personTargets.useQuery(
-    {
-      ...pinSession.binding!,
-      uid: calendarPerson?.uid,
-      uin: calendarPerson?.uin,
-      allowOnlineCommon: Boolean(calendarPerson?.allowOnlineCommon),
-      knownGroupCodes: calendarPerson?.knownGroupCodes,
-    },
-    {
-      enabled: Boolean(calendarPerson && pinSession.binding),
-      staleTime: 30_000,
-      refetchOnWindowFocus: false,
-    },
-  );
   const openCalendarTask = async (taskId: string) => {
     if (!pinSession.binding || !messageScope) return false;
     const task = await client.account.calendarOverview.openTask.query({
@@ -12670,85 +12743,53 @@ function MainWorkspace(): ReactElement {
       taskId,
     });
     if (messageScopeRef.current !== messageScope) return false;
-    setOverviewCalendar({ query: '', task: { ...task, taskId, accountScope: messageScope } });
+    const originView =
+      shell.view !== 'calendar' ? shell.view : (calendarPageState.returnView ?? null);
+    if (shell.view === 'messages') flushAllDirtyDrafts();
+    setCalendarPageState((previous) => ({
+      query: '',
+      mode: 'overview',
+      person: null,
+      task: { ...task, taskId, accountScope: messageScope },
+      returnView: originView,
+      returnLabel: originView ? '返回原处' : undefined,
+      revision: previous.revision + 1,
+    }));
+    shell.switchView('calendar', 'open');
     return true;
   };
-  calendarOpenRef.current = overviewCalendar !== null;
+  calendarOpenRef.current = shell.view === 'calendar';
   const overviewCalendarTargets = useMemo(() => {
-    if (!overviewCalendar || overviewCalendar.task) return [];
-    if (calendarPerson) {
-      if (!personCalendarQuery.isSuccess) return [];
-      const known = new Map<string, ConcreteConversation>();
-      for (const row of [
-        ...conversations,
-        ...hiddenConversationsById.values(),
-        ...deletedConversationsById.values(),
-        ...Object.values(temporaryConversations).map((entry) => entry.conversation),
-      ]) {
-        if (row.type === 'direct' || row.type === 'group') known.set(row.id, row);
-      }
-      const targets: OverviewCalendarTarget[] = [];
-      const resolvedUid = personCalendarQuery.data.uid || calendarPerson.uid || '';
-      const resolvedUin = personCalendarQuery.data.uin || calendarPerson.uin || '';
-      if (resolvedUid) {
-        const direct = known.get(resolvedUid);
-        if (direct?.type === 'direct') {
-          targets.push(calendarTargetForConversation(direct));
-        } else {
-          targets.push({
-            kind: isDatalineUid(resolvedUid) ? 'dataline' : 'c2c',
-            conv: resolvedUid,
-            name: calendarPerson.name || resolvedUin || resolvedUid,
-            avatar: calendarPerson.avatarUrl ?? (resolvedUin ? avatarFromUin(resolvedUin) : null),
-            ancestors: [],
-          });
-        }
-      }
-      for (const group of personCalendarQuery.data.groups) {
-        const existing = known.get(group.groupCode);
-        if (existing?.type === 'group') {
-          targets.push(calendarTargetForConversation(existing));
-        } else {
-          targets.push({
-            kind: 'group',
-            conv: group.groupCode,
-            name: displayGroupName(group, group.groupCode),
-            avatar: avatarFromGroupCode(group.groupCode) ?? null,
-            ancestors: [],
-          });
-        }
-      }
-      return targets;
-    }
-    const matches = createConversationListMatcher(overviewCalendar.query);
+    if (shell.view !== 'calendar') return [];
+    const matches = createConversationListMatcher(calendarPageState.query);
     const targets: OverviewCalendarTarget[] = [];
     for (const row of currentViewRows) {
       if (row.type !== 'merged' && matches(row)) targets.push(calendarTargetForConversation(row));
     }
     return targets;
+  }, [shell.view, calendarPageState.query, currentViewRows]);
+  const knownCalendarTargets = useMemo(() => {
+    if (shell.view !== 'calendar') return [];
+    const known = new Map<string, OverviewCalendarTarget>();
+    for (const row of [
+      ...conversations,
+      ...hiddenConversationsById.values(),
+      ...deletedConversationsById.values(),
+      ...Object.values(temporaryConversations).map((entry) => entry.conversation),
+    ]) {
+      if (row.type === 'direct' || row.type === 'group') {
+        const target = calendarTargetForConversation(row);
+        known.set(`${target.kind}:${target.conv}`, target);
+      }
+    }
+    return [...known.values()];
   }, [
-    overviewCalendar,
-    calendarPerson,
-    personCalendarQuery.isSuccess,
-    personCalendarQuery.data,
+    shell.view,
     conversations,
     hiddenConversationsById,
     deletedConversationsById,
     temporaryConversations,
-    groupNameByCode,
-    currentViewRows,
   ]);
-  const resolvedCalendarPerson = useMemo(
-    () =>
-      calendarPerson
-        ? {
-            ...calendarPerson,
-            uid: personCalendarQuery.data?.uid || calendarPerson.uid,
-            uin: personCalendarQuery.data?.uin || calendarPerson.uin,
-          }
-        : undefined,
-    [calendarPerson, personCalendarQuery.data?.uid, personCalendarQuery.data?.uin],
-  );
   const sidebarView = shell.view === 'agentlab' ? 'messages' : shell.view;
   useLayoutEffect(() => {
     // 离开消息页后只恢复列表现场，不在列表重新挂载时重放上一次定位。
@@ -12943,6 +12984,7 @@ function MainWorkspace(): ReactElement {
     conversation: Conversation;
     sender?: string;
     senderUin?: string;
+    focusMessageId?: string;
     cursor?: ProfilePreviewCursor;
     rows: MessageWire[];
     deletedIds?: ReadonlySet<string>;
@@ -13065,6 +13107,7 @@ function MainWorkspace(): ReactElement {
     sender?: string,
     anchor?: HTMLElement,
     senderUin?: string,
+    options?: { aroundSeq?: string; focusMessageId?: string },
   ) {
     // 小Q 不在 c2c_msg_table 里，预览读不到消息；不弹空预览。
     if (conversation.type === 'direct' && conversation.directoryKind === 'aiAssistant') {
@@ -13092,6 +13135,7 @@ function MainWorkspace(): ReactElement {
       conversation,
       sender,
       senderUin,
+      focusMessageId: options?.focusMessageId,
       rows: [],
       loading: true,
       loadingMore: false,
@@ -13128,7 +13172,13 @@ function MainWorkspace(): ReactElement {
       if (!isCurrent()) return;
       const target = convFetchKey(conversation);
       const [page, deleted, hidden] = await Promise.all([
-        readProfilePreviewPage({ ...target, binding, sender, senderUin }),
+        readProfilePreviewPage({
+          ...target,
+          binding,
+          sender,
+          senderUin,
+          aroundSeq: options?.aroundSeq,
+        }),
         client.account.deletedMsgIds.query(target),
         client.account.hiddenDeletedMsgIds.query(target),
       ]);
@@ -13142,6 +13192,7 @@ function MainWorkspace(): ReactElement {
         conversation,
         sender,
         senderUin,
+        focusMessageId: options?.focusMessageId,
         cursor: page.cursor,
         rows: page.rows.map(toMessageWire),
         deletedIds: new Set(deleted.map(deletionIdentity)),
@@ -13478,6 +13529,7 @@ function MainWorkspace(): ReactElement {
           )
         }
         onClose={closePrivatePreview}
+        focusMessageId={privatePreview.focusMessageId}
         onLocateMessage={(target) => {
           locatePreviewMessage(target);
         }}
@@ -13549,6 +13601,214 @@ function MainWorkspace(): ReactElement {
   ) : recalls.origin === 'conversation' && recalledConv?.id === selectedUid ? (
     recalledView
   ) : null;
+
+  const openMainNavSettings = useStableCallback(() => {
+    settingsNavigation.navigate(() => {
+      if (shell.view === 'messages') flushAllDirtyDrafts();
+      setMaintenanceTool(null);
+      setSettingsSection('main-navigation');
+      setSettingsSearchTarget({
+        section: 'main-navigation',
+        settingId: 'main-navigation-layout',
+        revision: Date.now(),
+      });
+      shell.openPage('settings');
+    });
+  });
+
+  const resetDirectNavigationContext = useStableCallback((nextView: TemplateMainView) => {
+    if (nextView === 'calendar') {
+      setCalendarPageState((previous) => ({
+        query: '',
+        mode: 'overview',
+        person: null,
+        task: null,
+        returnView: null,
+        returnLabel: undefined,
+        revision: previous.revision + 1,
+      }));
+    } else if (nextView === 'analysis') {
+      setAnalysisPageState((previous) =>
+        previous.returnView || previous.returnLabel
+          ? { ...previous, returnView: null, returnLabel: undefined }
+          : previous,
+      );
+    }
+  });
+
+  const navigateExperienceView = useStableCallback((nextView: TemplateMainView) => {
+    if (nextView === 'home' && !showHome) {
+      shell.switchView('messages');
+      return;
+    }
+    if (shell.view === 'messages' && nextView !== 'messages') flushAllDirtyDrafts();
+    resetDirectNavigationContext(nextView);
+    shell.switchView(nextView, 'open');
+  });
+
+  const openArchiveExportPage = useStableCallback(
+    (request?: Omit<ArchiveExportPageRequest, 'revision'>) => {
+      if (shell.view === 'messages') flushAllDirtyDrafts();
+      if (request) {
+        setArchiveExportRequest((previous) => ({
+          ...request,
+          revision: (previous?.revision ?? 0) + 1,
+        }));
+      }
+      shell.switchView('export', 'open');
+    },
+  );
+
+  const openAnalysisWorkspacePage = useStableCallback(
+    (options?: {
+      tab?: AnalysisWorkspaceTab;
+      report?: AnalysisReportRequest | null;
+      returnView?: TemplateMainView | null;
+      returnLabel?: string;
+    }) => {
+      const originView =
+        options?.returnView !== undefined
+          ? options.returnView
+          : shell.view !== 'analysis'
+            ? shell.view
+            : analysisPageState.returnView;
+      if (shell.view === 'messages') flushAllDirtyDrafts();
+      setAnalysisPageState((previous) => ({
+        tab: options?.tab ?? (options?.report ? 'reports' : 'create'),
+        report: options?.report ?? null,
+        returnView: originView,
+        returnLabel:
+          options?.returnLabel ??
+          (originView === 'messages'
+            ? '返回原会话'
+            : originView === 'contacts'
+              ? '返回联系人'
+              : originView
+                ? '返回原处'
+                : undefined),
+        revision: previous.revision + 1,
+      }));
+      shell.switchView('analysis', 'open');
+    },
+  );
+
+  const openAnalysisReport = useStableCallback(async (id: string) => {
+    const binding = messageBindingRef.current;
+    const scope = messageScopeRef.current;
+    const isCurrent = () =>
+      messageScopeRef.current === scope &&
+      useViewState.getState().openedUin === binding?.expectedAccountUin &&
+      !useAppLock.getState().locked;
+    if (!scope || !binding || !isCurrent()) return false;
+    const saved = await client.account.analysisReports.get.query({ ...binding, id });
+    if (!isCurrent()) return false;
+    const request = restoredAnalysisRequest(saved.request);
+    if (!request) throw new Error('暂时无法读取这份分析报告。');
+    openAnalysisWorkspacePage({ tab: 'reports', report: request });
+    return true;
+  });
+
+  useEffect(() => {
+    const open = (event: Event) => {
+      const id: unknown = (event as CustomEvent<unknown>).detail;
+      if (typeof id !== 'string') return;
+      void openAnalysisReport(id).catch((error: unknown) =>
+        console.error('[analysis-reports] 无法打开报告', error),
+      );
+    };
+    window.addEventListener('weq:open-saved-analysis', open);
+    return () => window.removeEventListener('weq:open-saved-analysis', open);
+  }, [openAnalysisReport]);
+
+  const openCompositionPage = useStableCallback(() => {
+    if (compositionWindow.popup && !compositionWindow.popup.closed) {
+      compositionWindow.open();
+      return;
+    }
+    if (shell.view === 'messages') flushAllDirtyDrafts();
+    shell.switchView('composition', 'open');
+  });
+
+  useEffect(() => {
+    const onNavigate = (event: Event) => {
+      const nextView = (event as CustomEvent<{ view?: TemplateMainView }>).detail?.view;
+      if (nextView) navigateExperienceView(nextView);
+    };
+    window.addEventListener(MAIN_VIEW_NAVIGATE_EVENT, onNavigate);
+    return () => window.removeEventListener(MAIN_VIEW_NAVIGATE_EVENT, onNavigate);
+  }, [navigateExperienceView]);
+
+  const handleFeatureLocateMessage = useStableCallback((target: FeatureMessageLocateTarget) => {
+    jumpToConvSeq(target.kind, target.conv, target.msgSeq, false, undefined, target.msgId);
+  });
+
+  const handleFeatureOpenConversation = useStableCallback(
+    (target: { kind: 'group' | 'c2c'; conv: string }) => {
+      jumpToConvSeq(target.kind, target.conv);
+    },
+  );
+
+  const handleFeatureOpenGapPreview = useStableCallback((target: FeatureGapPreviewTarget) => {
+    const existing = conversations.find((item) => item.id === target.conv);
+    let conversation: Conversation;
+    if (existing && existing.type !== 'merged') {
+      conversation = existing;
+    } else if (target.kind === 'group') {
+      const name = target.title || groupNameByCode.get(target.conv) || target.conv;
+      conversation = {
+        id: target.conv,
+        type: 'group',
+        otherUser: null,
+        group: {
+          id: target.conv,
+          name,
+          identityLabel: '群号',
+          identityValue: target.conv,
+          avatarUrl: null,
+          announcement: null,
+          memberCount: 0,
+          role: 'member',
+        },
+        members: [],
+        updatedAt: new Date(0).toISOString(),
+        preference: fallbackPreference,
+        unreadCount: 0,
+        lastMessage: null,
+      };
+    } else {
+      const profile = profileByUid.get(target.conv);
+      const displayName = target.title || profile?.remark || profile?.nick || target.conv;
+      conversation = {
+        id: target.conv,
+        type: 'direct',
+        otherUser: {
+          id: target.conv,
+          uid: target.conv.startsWith('u_') ? target.conv : undefined,
+          identityLabel: 'QQ',
+          identityValue: profile?.uin || target.conv,
+          username: target.conv,
+          displayName,
+          avatarUrl: null,
+        },
+        group: null,
+        members: [],
+        updatedAt: new Date(0).toISOString(),
+        preference: fallbackPreference,
+        unreadCount: 0,
+        lastMessage: null,
+      };
+    }
+    void previewConversation(
+      conversation,
+      'menu',
+      target.senderUid,
+      undefined,
+      target.senderUin,
+      target.msgSeq || target.msgId
+        ? { aroundSeq: target.msgSeq, focusMessageId: target.msgId }
+        : undefined,
+    );
+  });
 
   const openAnnouncements = useOpenAnnouncement();
   const openAppSearchEntryNow = (entry: AppSearchEntry) => {
@@ -13639,7 +13899,17 @@ function MainWorkspace(): ReactElement {
       }));
     } else if (target.kind === 'conversation-calendar') {
       leaveTransientPage();
-      setOverviewCalendar({ query: readConversationListQuery.current?.() ?? '' });
+      if (shell.view === 'messages') flushAllDirtyDrafts();
+      setCalendarPageState((previous) => ({
+        query: readConversationListQuery.current?.() ?? '',
+        mode: 'overview',
+        person: null,
+        task: null,
+        returnView: shell.view !== 'calendar' ? shell.view : previous.returnView,
+        returnLabel: shell.view === 'messages' ? '返回会话' : undefined,
+        revision: previous.revision + 1,
+      }));
+      shell.switchView('calendar', 'open');
     } else if (target.kind === 'conversation-view') {
       setSurfaceNavigation((value) => value + 1);
       setMobileConversationList(true);
@@ -13671,6 +13941,43 @@ function MainWorkspace(): ReactElement {
         return;
       }
       leaveTransientPage();
+      if (target.tool === 'backfill') {
+        if (shell.view === 'messages') flushAllDirtyDrafts();
+        setArchiveExportRequest((previous) => ({
+          tab: 'backfill',
+          roamingDraft: { targets: [], targetMode: 'select' },
+          revision: (previous?.revision ?? 0) + 1,
+        }));
+        shell.switchView('export', 'open');
+        return;
+      }
+      if (target.tool === 'export') {
+        if (shell.view === 'messages') flushAllDirtyDrafts();
+        setArchiveExportRequest((previous) => ({
+          tab: target.exportTab === 'viewer' ? 'viewer' : 'export',
+          exportDraft:
+            target.exportTab === 'viewer'
+              ? null
+              : target.exportMode
+                ? { mode: target.exportMode, fixedScope: false }
+                : null,
+          revision: (previous?.revision ?? 0) + 1,
+        }));
+        shell.switchView('export', 'open');
+        return;
+      }
+      if (target.tool === 'analysis') {
+        if (shell.view === 'messages') flushAllDirtyDrafts();
+        setAnalysisPageState((previous) => ({
+          tab: target.analysisTab ?? 'create',
+          report: null,
+          returnView: shell.view !== 'analysis' ? shell.view : previous.returnView,
+          returnLabel: shell.view === 'messages' ? '返回原会话' : undefined,
+          revision: previous.revision + 1,
+        }));
+        shell.switchView('analysis', 'open');
+        return;
+      }
       setToolSearchRequest((previous) => ({
         scope: messageScope,
         tool: target.tool,
@@ -13691,7 +13998,12 @@ function MainWorkspace(): ReactElement {
     } else if (target.kind === 'composition') {
       leaveTransientPage();
       if (target.tab === 'material') setMaterialTabRequest((current) => current + 1);
-      compositionWindow.open();
+      if (compositionWindow.popup && !compositionWindow.popup.closed) {
+        compositionWindow.open();
+      } else {
+        if (shell.view === 'messages') flushAllDirtyDrafts();
+        shell.switchView('composition', 'open');
+      }
     } else if (target.kind === 'announcements') {
       leaveTransientPage();
       openAnnouncements();
@@ -13710,6 +14022,17 @@ function MainWorkspace(): ReactElement {
         changeConversationView('guild');
         shell.switchView('messages', 'detail');
         return;
+      }
+      if (target.view === 'calendar') {
+        setCalendarPageState((previous) => ({
+          query: '',
+          mode: 'overview',
+          person: null,
+          task: null,
+          returnView: shell.view !== 'calendar' ? shell.view : previous.returnView,
+          returnLabel: shell.view === 'messages' ? '返回会话' : undefined,
+          revision: previous.revision + 1,
+        }));
       }
       shell.switchView(target.view, 'open');
     }
@@ -14054,6 +14377,22 @@ function MainWorkspace(): ReactElement {
   const backSpecialConversation = () => {
     if (!mobileLayout || !mobileBack()) setMobileConversationList(true);
   };
+  const closeSpecialConversation = useStableCallback(() => {
+    if (mobileLayout) {
+      backSpecialConversation();
+      return;
+    }
+    flushAllDirtyDrafts();
+    setSpecialChat(null);
+    setArkFeedState(null);
+    setPhoneBackupChat(null);
+    setVirtualOpen(null);
+    setCloneSearchTarget(null);
+    setGuildSearchTarget(null);
+    setAssistantSearchTarget(null);
+    shell.backConversation();
+    if (shell.view === 'agentlab') shell.switchView('messages');
+  });
   const openPhoneBackupRecord = useStableCallback(async (id: string) => {
     if (!pinSession.binding) throw new Error('当前账号尚未准备就绪，无法打开手机备份');
     await client.phoneBackup.setActive.mutate({ id, ...pinSession.binding });
@@ -14215,7 +14554,6 @@ function MainWorkspace(): ReactElement {
                   ...current,
                   [conversation.id]: { conversation, appearedAt: Date.now() },
                 }));
-              setOverviewCalendar(null);
               jumpToConvSeq(
                 target.kind,
                 target.conv,
@@ -14261,9 +14599,22 @@ function MainWorkspace(): ReactElement {
     ],
   );
   const canLocateUnreadInView = conversationView === 'regular' || conversationView === 'all';
-  const reselectMessages = useStableCallback(() =>
+  const openSettingsPage = useStableCallback(() => {
+    useWorkspaceMenu.getState().close();
+    if (shell.view === 'settings') return;
     settingsNavigation.navigate(() => {
+      if (shell.view === 'messages') flushAllDirtyDrafts();
+      setMaintenanceTool(null);
+      setSettingsSection(undefined);
+      setSettingsSearchTarget(null);
+      shell.openPage('settings');
+    });
+  });
+  const jumpToNextUnreadConversation = useStableCallback((openTarget: boolean) =>
+    settingsNavigation.navigate(() => {
+      if (!openTarget) setSidebarCollapsed(false);
       if (!canLocateUnreadInView) {
+        setSidebarCollapsed(false);
         setConversationLocate(null);
         switchConversationView('regular');
         return;
@@ -14279,9 +14630,17 @@ function MainWorkspace(): ReactElement {
       shell.switchView('messages');
       setArkFeedState(null);
       shell.setQuery('');
-      if (isMobileShell()) {
-        setMobileConversationList(true);
-        shell.backConversation();
+      if (openTarget && target.type !== 'merged') {
+        setSpecialChat(null);
+        setPhoneBackupChat(null);
+        setMobileConversationList(false);
+        handleSelectConversation(target.id);
+      } else {
+        setSidebarCollapsed(false);
+        if (isMobileShell()) {
+          setMobileConversationList(true);
+          shell.backConversation();
+        }
       }
       setConversationLocate((previous) => ({
         id: target.id,
@@ -14290,6 +14649,66 @@ function MainWorkspace(): ReactElement {
       }));
     }),
   );
+  const reselectMessages = useStableCallback(() => jumpToNextUnreadConversation(false));
+  const handleGlobalWorkspaceShortcut = useStableCallback((event: KeyboardEvent) => {
+    if (useAppLock.getState().locked || hasActiveModal() || topSurface(document)) return;
+    const action = matchMainViewShortcut(event);
+    if (!action) return;
+    if (action === 'open-settings') {
+      event.preventDefault();
+      openSettingsPage();
+      return;
+    }
+    const workspaceMainPageOpen = Boolean(
+      document.querySelector(
+        '.weq-workspace-page:not(.weq-workspace-sidecar-page):not([hidden]):not([inert])',
+      ),
+    );
+    const workspaceAnyPageOpen =
+      workspaceMainPageOpen ||
+      Boolean(document.querySelector('.weq-workspace-page:not([hidden]):not([inert])'));
+    if (action === 'toggle-sidebar') {
+      if (mobileLayout || fullBleedView || workspaceAnyPageOpen) return;
+      if (shell.view !== 'messages' && shell.view !== 'contacts') return;
+      event.preventDefault();
+      setSidebarCollapsed((collapsed) => !collapsed);
+      return;
+    }
+    if (action === 'next-unread') {
+      event.preventDefault();
+      jumpToNextUnreadConversation(true);
+      return;
+    }
+    if (action === 'prev-conversation' || action === 'next-conversation') {
+      if (
+        shell.view !== 'messages' ||
+        settingsOpen ||
+        workspaceMainPageOpen ||
+        maintenanceTool ||
+        arkFeedState ||
+        phoneBackupChat ||
+        specialChat
+      )
+        return;
+      const next = adjacentSelectableConversation(
+        currentViewRows,
+        currentViewPreferences,
+        shell.activeConversationId,
+        action === 'prev-conversation' ? -1 : 1,
+      );
+      if (!next) return;
+      event.preventDefault();
+      handleSelectConversation(next.id);
+      setConversationLocate((previous) => ({
+        id: next.id,
+        revision: Math.max(Date.now(), (previous?.revision ?? 0) + 1),
+      }));
+    }
+  });
+  useEffect(() => {
+    window.addEventListener('keydown', handleGlobalWorkspaceShortcut);
+    return () => window.removeEventListener('keydown', handleGlobalWorkspaceShortcut);
+  }, [handleGlobalWorkspaceShortcut]);
   const replyJump = useStableCallback(jumpToSeq);
   const forwardQzoneShare = useStableCallback(
     async (ark: string, target: MfTarget, binding: QQWriteBinding) => {
@@ -14330,7 +14749,9 @@ function MainWorkspace(): ReactElement {
             contactTab={shell.contactTab}
             activeNotice={shell.contactNotice}
             activeOnlineStatus={shell.contactOnlineStatus}
-            sidebarWidth={fullBleedView ? 0 : shell.sidebarWidth}
+            sidebarWidth={fullBleedView || sidebarCollapsed ? 0 : shell.sidebarWidth}
+            sidebarCollapsed={!fullBleedView && sidebarCollapsed}
+            onToggleSidebar={() => setSidebarCollapsed((collapsed) => !collapsed)}
             mainOpen={
               (shell.view === 'contacts' || !mobileLayout || !mobileConversationList) &&
               (shell.mainOpen ||
@@ -14349,50 +14770,51 @@ function MainWorkspace(): ReactElement {
             mailBadgeCount={mailBadge.count}
             mailBadgePending={mailBadge.pending}
             showTools={false}
-            railFooterContent={<WorkspaceMenuButton />}
+            railFooterContent={
+              <WorkspaceMenuButton
+                activeView={shell.view}
+                legacyShowHome={displaySettings.data?.home?.showHome}
+              />
+            }
             friendNoticeCount={unreadMarkers.requests ? friendNoticeCount : 0}
             groupNoticeCount={unreadMarkers.requests ? groupNoticeCount : 0}
             onViewChange={(view, navigation) =>
               settingsNavigation.navigate(() => {
                 if (view === 'home' && !showHome) {
+                  setSidebarCollapsed(false);
                   shell.switchView('messages', navigation);
                   return;
                 }
                 if (view === 'guild-direct' || view === 'agentlab') {
+                  setSidebarCollapsed(false);
                   setMobileConversationList(true);
                   changeConversationView(view === 'guild-direct' ? 'guild' : 'clone');
                   shell.switchView('messages');
                   return;
                 }
                 setSurfaceNavigation((value) => value + 1);
+                if (view === 'messages' || view === 'contacts') setSidebarCollapsed(false);
                 // 离开消息页 —— 另一个草稿落库时机。
                 if (shell.view === 'messages' && view !== 'messages') {
                   flushAllDirtyDrafts();
                 }
+                resetDirectNavigationContext(view);
                 shell.switchView(view, navigation);
               })
             }
             showHome={showHome}
-            onGoHome={() =>
-              settingsNavigation.navigate(() => {
-                if (!showHome) return;
-                setSurfaceNavigation((value) => value + 1);
-                if (shell.view === 'messages') {
-                  flushAllDirtyDrafts();
-                }
-                shell.switchView('home');
-              })
-            }
-            onOpenSettings={() => {
-              useWorkspaceMenu.getState().close();
-              if (shell.view === 'settings') return;
-              settingsNavigation.navigate(() => {
-                if (shell.view === 'messages') flushAllDirtyDrafts();
-                setMaintenanceTool(null);
-                setSettingsSection(undefined);
-                setSettingsSearchTarget(null);
-                shell.openPage('settings');
-              });
+            onOpenSettings={openSettingsPage}
+            onOpenMainNavSettings={openMainNavSettings}
+            onOpenTool={(tool) => {
+              if (tool === 'composition') openCompositionPage();
+              else if (tool === 'export') openArchiveExportPage({ tab: 'export' });
+              else if (tool === 'backfill')
+                openArchiveExportPage({
+                  tab: 'backfill',
+                  roamingDraft: { targets: [], targetMode: 'select' },
+                });
+              else if (tool === 'analysis') openAnalysisWorkspacePage({ tab: 'create' });
+              else useWorkspaceMenu.getState().openMobileTool(tool);
             }}
             onOpenCollection={() =>
               settingsNavigation.navigate(() => shell.switchView('collections', 'open'))
@@ -14771,11 +15193,13 @@ function MainWorkspace(): ReactElement {
                     deletedSessionIds={deletedAssistantSessions}
                     searchTarget={assistantSearchTarget}
                     active={
+                      !settingsOpen &&
+                      !dressUpOpen &&
                       shell.view === 'messages' &&
                       specialChat === 'assistant' &&
                       (!mobileLayout || !mobileConversationList)
                     }
-                    onBackToDirectory={backSpecialConversation}
+                    onBackToDirectory={closeSpecialConversation}
                     onSessionCreated={(id) => {
                       setAssistantSessionId(id);
                       void utils.account.listAssistantSessions.invalidate();
@@ -14843,7 +15267,7 @@ function MainWorkspace(): ReactElement {
                           renderers={messageRenderers}
                           searchTarget={guildSearchTarget}
                           onActiveSessionChange={setActiveGuildNodeId}
-                          onClose={backSpecialConversation}
+                          onClose={closeSpecialConversation}
                         />
                       ) : shell.view === 'messages' && phoneBackupChat ? (
                         <PhoneBackupConversationPane
@@ -14856,20 +15280,14 @@ function MainWorkspace(): ReactElement {
                           title={phoneBackupChat.title}
                           sourceTag={phoneBackupChat.sourceTag}
                           user={user}
-                          onBack={() => {
-                            if (mobileLayout) backSpecialConversation();
-                            else setPhoneBackupChat(null);
-                          }}
+                          onBack={closeSpecialConversation}
                         />
                       ) : shell.view === 'messages' && arkFeedState?.kind === 'aiAssistant' ? (
                         <AiAssistantConversationPane
                           user={user}
                           conversationId={arkFeedState.conversationId}
                           sessionId={arkFeedState.sessionId}
-                          onBack={() => {
-                            if (mobileLayout) backSpecialConversation();
-                            else setArkFeedState(null);
-                          }}
+                          onBack={closeSpecialConversation}
                         />
                       ) : shell.view === 'messages' && arkFeedState ? (
                         <OfficialConversationPane
@@ -14877,10 +15295,7 @@ function MainWorkspace(): ReactElement {
                           conversationId={arkFeedState.conversationId}
                           anchorId={arkFeedState.anchorId}
                           title={arkFeedState.title}
-                          onBack={() => {
-                            if (mobileLayout) backSpecialConversation();
-                            else setArkFeedState(null);
-                          }}
+                          onBack={closeSpecialConversation}
                         />
                       ) : shell.view === 'home' && showHome ? (
                         <ChatHome nickname={user.displayName} avatarUrl={user.avatarUrl} />
@@ -14891,15 +15306,7 @@ function MainWorkspace(): ReactElement {
                             searchTarget={cloneSearchTarget}
                             openTarget={virtualOpen}
                             embedded
-                            onBackToDirectory={() => {
-                              if (mobileLayout) {
-                                backSpecialConversation();
-                                return;
-                              }
-                              setVirtualOpen(null);
-                              shell.backConversation();
-                              shell.switchView('messages');
-                            }}
+                            onBackToDirectory={closeSpecialConversation}
                           />
                         </Suspense>
                       ) : shell.view === 'collections' ? (
@@ -14976,10 +15383,168 @@ function MainWorkspace(): ReactElement {
                             <RelationGraphView onOpenMember={handleOpenGraphMember} />
                           </Suspense>
                         </div>
+                      ) : shell.view === 'export' ? (
+                        <Suspense fallback={workspaceLoading}>
+                          <ArchiveExportPage
+                            accountScope={messageScope}
+                            request={archiveExportRequest}
+                            onOpenTaskFocus={(taskId) =>
+                              useWorkspaceMenu.getState().focusTask(taskId)
+                            }
+                            onNavigateFromViewer={() => {
+                              if (shell.view === 'export') shell.switchView('messages');
+                            }}
+                          />
+                        </Suspense>
+                      ) : shell.view === 'analysis' ? (
+                        <Suspense fallback={workspaceLoading}>
+                          <AnalysisWorkspacePage
+                            initialTab={analysisPageState.tab}
+                            requestRevision={analysisPageState.revision}
+                            activeReport={analysisPageState.report}
+                            onActiveReportChange={(report) =>
+                              setAnalysisPageState((previous) => ({ ...previous, report }))
+                            }
+                            returnLabel={analysisPageState.returnLabel}
+                            onReturn={
+                              analysisPageState.returnView
+                                ? () => {
+                                    const targetView = analysisPageState.returnView!;
+                                    setAnalysisPageState((previous) => ({
+                                      ...previous,
+                                      report: null,
+                                      returnView: null,
+                                      returnLabel: undefined,
+                                    }));
+                                    shell.switchView(targetView);
+                                  }
+                                : undefined
+                            }
+                          />
+                        </Suspense>
+                      ) : shell.view === 'calendar' ? (
+                        <Suspense fallback={workspaceLoading}>
+                          <CalendarWorkspacePage
+                            targets={overviewCalendarTargets}
+                            knownTargets={knownCalendarTargets}
+                            scope={conversationView}
+                            ready={currentViewCalendarReady}
+                            directoryError={
+                              currentViewError
+                                ? `当前视图部分目录读取失败：${currentViewError}`
+                                : undefined
+                            }
+                            sourceRevision={`${dbRevisionRef.current}:${calendarDataRevision}:${calendarCloneRevision(directoryPersonas.data ?? [], directoryGroups.data ?? [])}:${calendarAssistantRevision(directoryAssistant.data ?? [])}`}
+                            binding={pinSession.binding}
+                            preview={calendarPreviewContext}
+                            initialMode={calendarPageState.mode}
+                            requestRevision={calendarPageState.revision}
+                            person={calendarPerson}
+                            task={calendarTask}
+                            onLocate={locateCalendarMessage}
+                            onBackgrounded={(taskId) =>
+                              useWorkspaceMenu.getState().focusTask(`background:host:${taskId}`)
+                            }
+                            onTaskDismiss={() =>
+                              setCalendarPageState((previous) => ({ ...previous, task: null }))
+                            }
+                            onPersonChange={(person) =>
+                              setCalendarPageState((previous) => ({
+                                ...previous,
+                                mode: person ? 'person' : 'overview',
+                                person:
+                                  person && messageScope
+                                    ? { ...person, accountScope: messageScope }
+                                    : null,
+                              }))
+                            }
+                            returnLabel={calendarPageState.returnLabel}
+                            onReturn={
+                              calendarPageState.returnView
+                                ? () => {
+                                    const targetView = calendarPageState.returnView!;
+                                    setCalendarPageState((previous) => ({
+                                      ...previous,
+                                      returnView: null,
+                                      returnLabel: undefined,
+                                    }));
+                                    shell.switchView(targetView);
+                                  }
+                                : undefined
+                            }
+                          />
+                        </Suspense>
+                      ) : shell.view === 'composition' ? (
+                        compositionWindow.popup && !compositionWindow.popup.closed ? (
+                          <PageShell
+                            icon={<FEATURE_ICONS.composition size={16} aria-hidden />}
+                            title={APP_NAVIGATION.composition.label}
+                          >
+                            <EmptyState
+                              icon={<FEATURE_ICONS.composition size={28} aria-hidden />}
+                              title="合成聊天记录已在独立窗口打开"
+                              body="你可以继续在独立窗口编辑，或将工作区收回主窗口。"
+                              action={
+                                <div style={{ display: 'flex', gap: 8 }}>
+                                  <button
+                                    type="button"
+                                    className="weq-set-btn weq-set-btn-primary"
+                                    onClick={compositionWindow.open}
+                                  >
+                                    切换到独立窗口
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="weq-set-btn"
+                                    onClick={() =>
+                                      void requestCloseToolPopup(
+                                        compositionWindow.popup,
+                                        compositionWindow.close,
+                                      )
+                                    }
+                                  >
+                                    收回主窗口
+                                  </button>
+                                </div>
+                              }
+                            />
+                          </PageShell>
+                        ) : (
+                          <CompositionWorkspace
+                            presentation="page"
+                            active
+                            materialTabRequest={materialTabRequest}
+                            onPopOut={IS_ELECTRON ? compositionWindow.open : undefined}
+                            self={mergeForwardSelf}
+                            targets={mergeForwardTargets}
+                            sendAvailable={mergeForwardSendAvailable}
+                            arkContext={arkContext}
+                            onClose={compositionWindow.close}
+                            onForward={forwardMergeDraft}
+                            onOpenTarget={openForwardTarget}
+                            onSend={async (message, target, signal, binding) => {
+                              await forwardMessage(
+                                message,
+                                target,
+                                signal,
+                                user.identityValue,
+                                binding.expectedAccountConfigId,
+                              );
+                            }}
+                          />
+                        )
                       ) : shell.view === 'annual' ? (
                         <Suspense fallback={workspaceLoading}>
                           <AnnualReportView />
                         </Suspense>
+                      ) : isFeatureExperienceView(shell.view) ? (
+                        <FeatureExperiencesHost
+                          view={shell.view}
+                          onLocateMessage={handleFeatureLocateMessage}
+                          onOpenGapPreview={handleFeatureOpenGapPreview}
+                          onOpenConversation={handleFeatureOpenConversation}
+                          onNavigateView={navigateExperienceView}
+                        />
                       ) : (
                         <div className="weq-template-main-wrap">
                           <div
@@ -15425,6 +15990,29 @@ function MainWorkspace(): ReactElement {
                 key={messageScope}
                 accountScope={messageScope}
                 footerControls={controls}
+                activeView={shell.view}
+                legacyShowHome={displaySettings.data?.home?.showHome}
+                onNavigateView={navigateExperienceView}
+                onOpenDressUp={() =>
+                  settingsNavigation.navigate(() => {
+                    if (shell.view === 'messages') flushAllDirtyDrafts();
+                    setDressUpTarget(null);
+                    shell.openPage('dressup');
+                  })
+                }
+                onOpenCollection={() =>
+                  settingsNavigation.navigate(() => shell.switchView('collections', 'open'))
+                }
+                onOpenSettings={() =>
+                  settingsNavigation.navigate(() => {
+                    if (shell.view === 'messages') flushAllDirtyDrafts();
+                    setMaintenanceTool(null);
+                    setSettingsSection(undefined);
+                    setSettingsSearchTarget(null);
+                    shell.openPage('settings');
+                  })
+                }
+                onOpenMainNavSettings={openMainNavSettings}
                 onOpenCalendarTask={openCalendarTask}
                 onOpenAnalysisReport={openAnalysisReport}
                 onOpenAssistant={(target) => {
@@ -15486,11 +16074,12 @@ function MainWorkspace(): ReactElement {
                 }}
                 analysisRequest={analysisRequest}
                 roamingRequest={roamingRequest}
-                onOpenComposition={compositionWindow.open}
+                onOpenExportPage={openArchiveExportPage}
+                onOpenComposition={openCompositionPage}
                 assistantSearchTarget={assistantSearchTarget}
                 searchRequest={toolSearchRequest}
                 onOpenAnalysis={(request) =>
-                  setAnalysisReports((previous) => [...previous, request])
+                  openAnalysisWorkspacePage({ tab: 'reports', report: request })
                 }
               />
             )}
@@ -15869,28 +16458,32 @@ function MainWorkspace(): ReactElement {
               onClose={() => setForwardedConversations(null)}
             />
           ) : null}
-          <CompositionWorkspace
-            popup={compositionWindow.popup}
-            fallback={compositionWindow.fallback}
-            materialTabRequest={materialTabRequest}
-            onPopOut={compositionWindow.open}
-            self={mergeForwardSelf}
-            targets={mergeForwardTargets}
-            sendAvailable={mergeForwardSendAvailable}
-            arkContext={arkContext}
-            onClose={compositionWindow.close}
-            onForward={forwardMergeDraft}
-            onOpenTarget={openForwardTarget}
-            onSend={async (message, target, signal, binding) => {
-              await forwardMessage(
-                message,
-                target,
-                signal,
-                user.identityValue,
-                binding.expectedAccountConfigId,
-              );
-            }}
-          />
+          {compositionWindow.popup ||
+          (compositionWindow.fallback && shell.view !== 'composition') ? (
+            <CompositionWorkspace
+              presentation={compositionWindow.popup ? 'popup' : 'fallback'}
+              popup={compositionWindow.popup}
+              fallback={compositionWindow.fallback}
+              materialTabRequest={materialTabRequest}
+              onPopOut={IS_ELECTRON ? compositionWindow.open : undefined}
+              self={mergeForwardSelf}
+              targets={mergeForwardTargets}
+              sendAvailable={mergeForwardSendAvailable}
+              arkContext={arkContext}
+              onClose={compositionWindow.close}
+              onForward={forwardMergeDraft}
+              onOpenTarget={openForwardTarget}
+              onSend={async (message, target, signal, binding) => {
+                await forwardMessage(
+                  message,
+                  target,
+                  signal,
+                  user.identityValue,
+                  binding.expectedAccountConfigId,
+                );
+              }}
+            />
+          ) : null}
           {floatingPreview ? conversationPreviewContent : null}
           {specialPreview && messageBindingRef.current ? (
             <SpecialConversationPreview
@@ -15980,19 +16573,6 @@ function MainWorkspace(): ReactElement {
               onClose={() => setForwardBatch(null)}
             />
           ) : null}
-          {analysisReports.map((request) =>
-            request.scope.expectedAccountUin === openedUin ? (
-              <AnalysisReportPage
-                key={request.id}
-                request={request}
-                onClose={() =>
-                  setAnalysisReports((previous) =>
-                    previous.filter((item) => item.id !== request.id),
-                  )
-                }
-              />
-            ) : null,
-          )}
           {cloneCreation?.scope === messageScope ? (
             <CloneCreationDialog
               apiBlockedReason={aiApiBlockedReason}
@@ -16002,44 +16582,6 @@ function MainWorkspace(): ReactElement {
               onClose={() =>
                 setCloneCreation((current) => (current === cloneCreation ? null : current))
               }
-            />
-          ) : null}
-          {overviewCalendar &&
-          (!calendarTask || calendarTask.accountScope === messageScope) &&
-          (!overviewCalendar.person || overviewCalendar.person.accountScope === messageScope) ? (
-            <ConversationOverviewCalendar
-              key={
-                calendarTask?.taskId ??
-                (calendarPerson
-                  ? `person:${calendarPerson.uid ?? ''}:${calendarPerson.uin ?? ''}`
-                  : 'overview')
-              }
-              task={calendarTask}
-              person={resolvedCalendarPerson}
-              targets={overviewCalendarTargets}
-              sourceRevision={
-                calendarTask || calendarPerson
-                  ? undefined
-                  : `${dbRevisionRef.current}:${calendarDataRevision}:${calendarCloneRevision(directoryPersonas.data ?? [], directoryGroups.data ?? [])}:${calendarAssistantRevision(directoryAssistant.data ?? [])}`
-              }
-              scope={conversationView}
-              ready={
-                Boolean(calendarTask) ||
-                (calendarPerson ? personCalendarQuery.isSuccess : currentViewCalendarReady)
-              }
-              directoryError={
-                calendarTask
-                  ? undefined
-                  : calendarPerson
-                    ? personCalendarQuery.error?.message
-                    : currentViewError
-                      ? `当前视图部分目录读取失败：${currentViewError}`
-                      : undefined
-              }
-              binding={pinSession.binding}
-              preview={calendarPreviewContext}
-              onClose={() => setOverviewCalendar(null)}
-              onLocate={locateCalendarMessage}
             />
           ) : null}
           {chatRecordsTarget?.scope === messageScope ? (
@@ -16608,7 +17150,7 @@ function MainWorkspace(): ReactElement {
                               )
                                 prefetchIntent(row);
                             },
-                            onCalendar: (query) => setOverviewCalendar({ query }),
+                            onCalendar: (query) => openOverviewCalendarPage(query),
                             onVirtual: (item) => {
                               flushAllDirtyDrafts();
                               setMobileConversationList(false);

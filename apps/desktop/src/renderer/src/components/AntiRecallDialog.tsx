@@ -13,13 +13,13 @@ import {
   BellRing,
   ChevronRight,
   Pencil,
-  RotateCcw,
   Save,
   ShieldCheck,
   ListFilter,
   MessagesSquare,
   ShieldAlert,
   Trash2,
+  Undo2,
   X,
 } from 'lucide-react';
 import { trpc } from '../trpc/client';
@@ -72,7 +72,7 @@ type Tab = 'protect' | 'notify' | 'records';
 const TABS: { id: Tab; label: string; icon: typeof ShieldCheck }[] = [
   { id: 'protect', label: '保护', icon: ShieldCheck },
   { id: 'notify', label: '通知', icon: BellRing },
-  { id: 'records', label: '记录', icon: RotateCcw },
+  { id: 'records', label: '记录', icon: Undo2 },
 ];
 
 const SCOPE_OPTIONS: { value: AntiRecallScope; label: string }[] = [
@@ -642,7 +642,7 @@ export function AntiRecallDialog({
         </div>
       ) : recordRows.length === 0 ? (
         <div className="weq-ar-empty">
-          <RotateCcw size={26} />
+          <Undo2 size={26} />
           <span>还没有撤回记录</span>
           <small>开启防撤回后，被撤回的消息会保留在原位，并在这里按会话汇总。</small>
         </div>
@@ -777,7 +777,7 @@ export function AntiRecallDialog({
                 disabled={unavailable || !hasAccount}
                 onClick={() => openEditor('records')}
               >
-                <RotateCcw size={14} aria-hidden="true" />
+                <Undo2 size={14} aria-hidden="true" />
                 查看撤回记录
               </button>
             }

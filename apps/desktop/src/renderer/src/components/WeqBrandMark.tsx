@@ -1,63 +1,35 @@
 import type { SVGProps } from 'react';
 
 /**
- * 原创几何 WeQ 品牌水印（空聊天画布占位）：
- * 透明背景 + 纯 `currentColor` 矢量，随明暗主题与任意界面背景（plain/paper/grid/dots/wash/telegram）自然融合，
- * 不遮挡、不压暗、不染色底层 `--chat-surface`。
+ * 与 `resources/brand/logo.png` 同源的单色镂空 WeQ 品牌矢量：
+ * - 透明底 + 纯 `currentColor` + `fillRule="evenodd"` 镂空（企鹅剪影、锁梁内孔、钥匙孔与锁周切口均真正透底）
+ * - 随明暗主题、强调色及任意界面底纹（plain/paper/grid/dots/wash/telegram）自然融合，不泛白、不压暗底层表面
  */
-export function WeqEmptyWatermark(props: SVGProps<SVGSVGElement>) {
+const RING_WITH_PENGUIN_CUTOUT =
+  'M 138.94 91.02 A 18.83 18.83 0 0 0 113.36 108.59 L 113.36 114.43 A 12.89 12.89 0 0 0 105.23 126.41 L 105.23 133.33 A 67.88 67.88 0 1 1 138.94 91.02 Z ' +
+  'M 72.66 29.38 C 96.05 29.38 106.44 47.97 105.08 70.16 C 110.66 76.48 115.59 84.01 115.94 92.81 C 116.03 94.83 115.83 97.55 113.44 97.81 C 110.58 97.67 108.46 95.41 106.33 93.98 C 102.82 110.39 89.7 119.53 72.66 119.53 C 55.61 119.53 42.49 110.39 38.98 93.98 C 36.86 95.41 34.73 97.67 31.88 97.81 C 29.48 97.55 29.29 94.83 29.38 92.81 C 29.73 84.01 34.65 76.48 40.23 70.16 C 38.87 47.97 49.26 29.38 72.66 29.38 Z';
+
+const LOCK_WITH_KEYHOLE_CUTOUT =
+  'M 118.44 118.59 L 118.44 108.59 A 13.75 13.75 0 0 1 145.94 108.59 L 145.94 118.59 L 146.25 118.59 A 7.81 7.81 0 0 1 154.06 126.41 L 154.06 145.47 A 7.81 7.81 0 0 1 146.25 153.28 L 118.12 153.28 A 7.81 7.81 0 0 1 110.31 145.47 L 110.31 126.41 A 7.81 7.81 0 0 1 118.12 118.59 Z ' +
+  'M 125.55 118.59 L 125.55 108.59 A 6.64 6.64 0 0 1 138.83 108.59 L 138.83 118.59 Z ' +
+  'M 134.61 137.98 L 134.61 143.98 A 2.42 2.42 0 0 1 129.77 143.98 L 129.77 137.98 A 5.08 5.08 0 1 1 134.61 137.98 Z';
+
+/** 通用单色镂空 WeQ 品牌图形。 */
+export function WeqBrandMark(props: SVGProps<SVGSVGElement>) {
   return (
     <svg viewBox="0 0 160 160" fill="none" aria-hidden="true" focusable="false" {...props}>
-      {/* 柔和内盘：在纯色与纹理底面上提供轻微层次，同时保持底纹清晰透出 */}
-      <circle cx="80" cy="79" r="43.5" fill="currentColor" fillOpacity="0.24" />
-      {/* 开放式几何 Q 环（右下 45° 留出切口，与斜尾保持清晰间距） */}
-      <path
-        d="M 102.5 121.4 A 48 48 0 1 1 122.4 101.5"
-        stroke="currentColor"
-        strokeWidth="9"
-        strokeLinecap="round"
-      />
-      {/* 几何 Q 短斜尾（对称横跨环缘，保持清晰 Q 字形而非放大镜比例） */}
-      <path d="M 105 104 L 122 121" stroke="currentColor" strokeWidth="9" strokeLinecap="round" />
-      {/* 环内几何 W 折线 */}
-      <path
-        d="M 54 65 L 64.5 91 L 80 71 L 95.5 91 L 106 65"
-        stroke="currentColor"
-        strokeWidth="8.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+      <path fill="currentColor" fillRule="evenodd" d={RING_WITH_PENGUIN_CUTOUT} />
+      <path fill="currentColor" fillRule="evenodd" d={LOCK_WITH_KEYHOLE_CUTOUT} />
     </svg>
   );
 }
 
-/**
- * 环境诊断与版本卡片徽标内的原创 WeQ 几何图标。
- * 在 56×56 卡片与 36×36 诊断弹窗两种尺寸下均保持清晰比例，颜色跟随主题变量。
- */
+/** 空聊天画布居中的单色 WeQ 品牌水印，完整透出底层 `--chat-surface`。 */
+export function WeqEmptyWatermark(props: SVGProps<SVGSVGElement>) {
+  return <WeqBrandMark {...props} />;
+}
+
+/** 环境诊断与版本卡片徽标内的单色 WeQ 品牌图标，颜色跟随主题变量。 */
 export function WeqInstallEmblem(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg viewBox="0 0 40 40" fill="none" aria-hidden="true" focusable="false" {...props}>
-      <circle cx="20" cy="19.5" r="11" fill="currentColor" fillOpacity="0.16" />
-      <path
-        d="M 25.8 30.3 A 12.2 12.2 0 1 1 30.8 25.3"
-        stroke="currentColor"
-        strokeWidth="2.6"
-        strokeLinecap="round"
-      />
-      <path
-        d="M 26.2 25.7 L 30.6 30.1"
-        stroke="currentColor"
-        strokeWidth="2.6"
-        strokeLinecap="round"
-      />
-      <path
-        d="M 13.3 15.9 L 16.1 22.6 L 20 17.4 L 23.9 22.6 L 26.7 15.9"
-        stroke="currentColor"
-        strokeWidth="2.45"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
+  return <WeqBrandMark {...props} />;
 }

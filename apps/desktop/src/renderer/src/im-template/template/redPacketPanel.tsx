@@ -23,6 +23,7 @@
  * 下单后会拿到一张二维码：真正付款由手机 QQ 用当前账号拉起支付页，扫码只是回退。
  */
 
+import { AiOutlineRedEnvelope } from '../../lib/reactIcons';
 import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import { NumericText } from '../../components/NumericText';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -30,7 +31,6 @@ import type { RefObject } from 'react';
 import {
   Check,
   Coins,
-  Gift,
   Image as ImageIcon,
   ImageOff,
   Images,
@@ -455,7 +455,7 @@ export function RedPacketPanel({
     >
       <header className={cn('redpacket-head')}>
         <span className={cn('redpacket-head-title')}>
-          <Gift size={14} strokeWidth={2.1} />
+          <AiOutlineRedEnvelope size={14} aria-hidden />
           红包
         </span>
         <span className={cn('redpacket-head-kind')}>{meta.label}</span>

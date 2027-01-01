@@ -386,7 +386,13 @@ it.each([false, true])(
       expect(results).toHaveLength(4);
       expect(
         results.map((result) => result.querySelector('time')?.textContent?.split(' ').at(-1)),
-      ).toEqual(['08:00:01', '08:00:03', '08:00:05', '08:00:06']);
+      ).toEqual(['08:00', '08:00', '08:00', '08:00']);
+      expect(results.map((result) => result.querySelector('time')?.getAttribute('title'))).toEqual([
+        '1970-01-01 08:00:01（北京时间）',
+        '1970-01-01 08:00:03（北京时间）',
+        '1970-01-01 08:00:05（北京时间）',
+        '1970-01-01 08:00:06（北京时间）',
+      ]);
       expect(
         results.slice(1, 3).every((result) => result.textContent?.includes('同一个发言人')),
       ).toBe(true);

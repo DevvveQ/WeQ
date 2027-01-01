@@ -1566,7 +1566,12 @@ export class UnreadInfoService {
     const undoToken = randomUUID();
     this.readHistory.set(undoToken, applied);
     if (!unread) this.scheduleManualReports(applied);
-    return { undoToken, failed: changes.length - applied.length, rows: this.resultRows(unique) };
+    return {
+      undoToken,
+      failed: changes.length - applied.length,
+      rows: this.resultRows(unique),
+      appliedTargets: applied.map(({ chatType, uid }) => ({ chatType, uid })),
+    };
   }
 
   private resultRows(targets: UnreadInfoTarget[]): ResolvedUnreadInfo[] {

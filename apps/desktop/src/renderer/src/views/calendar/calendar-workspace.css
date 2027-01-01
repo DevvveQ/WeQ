@@ -1,0 +1,382 @@
+.weq-calendar-workspace {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: transparent;
+  color: var(--weq-fg-primary);
+}
+
+.weq-calendar-workspace-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.weq-calendar-workspace-return,
+.weq-calendar-inline-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: var(--weq-radius-control, 8px);
+  background: color-mix(in srgb, var(--weq-bg-surface) 82%, transparent);
+  color: var(--weq-fg-primary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    color 120ms ease-out;
+}
+
+.weq-calendar-workspace-return:hover:not(:disabled),
+.weq-calendar-inline-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 48%, var(--weq-border-subtle));
+  background: color-mix(in srgb, var(--weq-accent-effective) 11%, var(--weq-bg-surface));
+  color: var(--weq-fg-primary);
+}
+
+.weq-calendar-workspace-return:focus-visible,
+.weq-calendar-inline-btn:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
+}
+
+.weq-calendar-task-banner,
+.weq-calendar-person-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--weq-border-subtle);
+  background: color-mix(in srgb, var(--weq-bg-surface) 72%, transparent);
+}
+
+.weq-calendar-task-banner {
+  background: color-mix(in srgb, var(--weq-accent-effective) 8%, var(--weq-bg-surface));
+  color: var(--weq-fg-primary);
+}
+
+.weq-calendar-task-banner > svg {
+  flex: none;
+  color: var(--weq-accent-effective);
+}
+
+.weq-calendar-task-banner-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.weq-calendar-person-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  overflow: hidden;
+}
+
+.weq-calendar-person-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.weq-calendar-person-meta {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.weq-calendar-person-meta strong {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--weq-fg-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weq-calendar-person-meta small {
+  overflow: hidden;
+  font-size: 11.5px;
+  color: var(--weq-fg-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weq-calendar-picker {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  margin: 16px 20px;
+  overflow: hidden;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: var(--weq-radius-card, 12px);
+  background: color-mix(in srgb, var(--weq-bg-surface) 64%, transparent);
+}
+
+.weq-calendar-picker-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--weq-border-subtle);
+}
+
+.weq-calendar-picker-search {
+  display: flex;
+  flex: 1 1 240px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: var(--weq-radius-control, 8px);
+  background: var(--weq-bg-surface);
+  color: var(--weq-fg-muted);
+}
+
+.weq-calendar-picker-search:focus-within {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 55%, transparent);
+}
+
+.weq-calendar-picker-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--weq-fg-primary);
+  font: inherit;
+  font-size: 13px;
+}
+
+.weq-calendar-picker-viewport {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.weq-calendar-contact-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  padding: 4px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--weq-border-subtle);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.weq-calendar-contact-row:hover {
+  background: color-mix(in srgb, var(--weq-accent-effective) 8%, transparent);
+}
+
+.weq-calendar-contact-row.is-selected {
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
+}
+
+.weq-calendar-contact-row:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: -2px;
+}
+
+.weq-calendar-contact-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  overflow: hidden;
+}
+
+.weq-calendar-contact-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.weq-calendar-contact-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.weq-calendar-contact-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.weq-calendar-contact-name strong {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--weq-fg-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weq-calendar-contact-name em {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
+  color: var(--weq-fg-muted);
+  font-size: 10.5px;
+  font-style: normal;
+}
+
+.weq-calendar-contact-body small {
+  overflow: hidden;
+  font-size: 11.5px;
+  color: var(--weq-fg-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weq-calendar-contact-time {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--weq-fg-time);
+  font-variant-numeric: tabular-nums;
+}
+
+.weq-calendar-picker-placeholder {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px 16px;
+  color: var(--weq-fg-secondary);
+  font-size: 13px;
+}
+
+.weq-calendar-picker-skeleton {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.weq-calendar-picker-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 58px;
+  padding: 4px 14px;
+  border-bottom: 1px solid var(--weq-border-subtle);
+}
+
+.weq-calendar-picker-skeleton-avatar,
+.weq-calendar-picker-skeleton-line {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-fg-primary) 9%, transparent);
+}
+
+.weq-calendar-picker-skeleton-avatar {
+  flex: none;
+  width: 34px;
+  height: 34px;
+}
+
+.weq-calendar-picker-skeleton-lines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.weq-calendar-picker-skeleton-line {
+  width: 56%;
+  height: 11px;
+}
+
+.weq-calendar-picker-skeleton-line.is-short {
+  width: 34%;
+  height: 9px;
+}
+
+html[data-theme='dark'] .weq-calendar-workspace-return,
+html[data-theme='dark'] .weq-calendar-inline-btn {
+  border-color: var(--weq-border-strong);
+  background: color-mix(in srgb, var(--weq-bg-surface) 88%, transparent);
+}
+
+html[data-theme='dark'] .weq-calendar-picker {
+  border-color: var(--weq-border-strong);
+  background: color-mix(in srgb, var(--weq-bg-surface) 84%, transparent);
+}
+
+html[data-theme='dark'] .weq-calendar-contact-row.is-selected {
+  background: color-mix(in srgb, var(--weq-accent-effective) 20%, transparent);
+}
+
+@media (max-width: 650px) {
+  .weq-calendar-task-banner,
+  .weq-calendar-person-bar {
+    flex-wrap: wrap;
+    padding: 10px 12px;
+  }
+
+  .weq-calendar-picker {
+    margin: 12px;
+  }
+}
+
+@media (pointer: coarse) {
+  .weq-calendar-workspace-return,
+  .weq-calendar-inline-btn {
+    min-height: 40px;
+    padding: 0 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-calendar-workspace-return,
+  .weq-calendar-inline-btn {
+    transition: none;
+  }
+}

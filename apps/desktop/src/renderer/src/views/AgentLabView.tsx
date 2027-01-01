@@ -8,7 +8,8 @@ import { usePageState } from '../components/PageSnapshots.shared';
 import { LoadingIndicator } from '../components/LoadingIndicator';
 import { pageValue } from '../lib/pageSnapshots';
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { MessageSquarePlus, MessagesSquare, Plus, PanelLeft, Sparkles, Trash2 } from 'lucide-react';
+import { MessageSquarePlus, Plus, PanelLeft, Trash2 } from 'lucide-react';
+import { FEATURE_ICONS } from '../lib/featureIcons.shared';
 import { trpc } from '../trpc/client';
 import { isDefaultModelSelection } from '@weq/agentlab/model-selection';
 import { useModelSelectionLabel } from '../components/settings/useModelSelectionLabel';
@@ -560,7 +561,7 @@ export function AgentLabView({
         {sel.kind === 'assistant' ? (
           <>
             <div className="weq-agentlab-list-head weq-asst-list-head">
-              <Sparkles size={15} /> WeQ 助手对话
+              <FEATURE_ICONS.assistant size={15} /> WeQ 助手对话
             </div>
             <button
               className="weq-agentlab-newclone"
@@ -583,7 +584,7 @@ export function AgentLabView({
                     onClick={() => openAssistantSession(s.id)}
                   >
                     <span className="weq-agentlab-item-avatar is-bot">
-                      <MessagesSquare size={16} />
+                      <FEATURE_ICONS.assistant size={16} />
                     </span>
                     <span className="weq-agentlab-item-text">
                       <strong>{s.title}</strong>
@@ -663,7 +664,7 @@ export function AgentLabView({
                           <GroupMosaicAvatar uins={g.memberUins} size={34} shape="square" />
                         ) : (
                           <span className="weq-agentlab-item-avatar is-bot">
-                            <MessagesSquare size={16} />
+                            <FEATURE_ICONS.cloneGroup size={16} />
                           </span>
                         )}
                         <span className="weq-agentlab-item-text">
@@ -706,7 +707,7 @@ export function AgentLabView({
         {sel.kind === 'home' ? (
           embedded ? null : (
             <EmptyState
-              icon={<MessagesSquare />}
+              icon={<FEATURE_ICONS.clone />}
               title="选择一段克隆对话"
               body="从会话列表打开克隆体或群聊。"
               action={
@@ -790,7 +791,7 @@ export function AgentLabView({
           <div className="weq-agentlab-chat">
             {personas.isError ? (
               <EmptyState
-                icon={<MessagesSquare />}
+                icon={<FEATURE_ICONS.clone />}
                 title="克隆对话未能打开"
                 action={
                   <button

@@ -34,6 +34,11 @@ export class ExternalRkeyService {
     return cfg.servers.find((s) => s.id === cfg.enabledServerId) ?? null;
   }
 
+  /** 是否已启用外部 rkey 服务器。 */
+  isEnabled(): boolean {
+    return this.enabledServer() !== null;
+  }
+
   /**
    * 解析外部服务器当前可用的 rkey（过滤 allowedTypes 后）。先命中全局缓存，
    * 未过期直接返回；缓存缺失/过期则拉取一次并缓存。拉取失败返回空数组，

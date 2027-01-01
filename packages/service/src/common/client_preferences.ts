@@ -13,7 +13,52 @@ import {
 import { isDirectoryPreference } from './contact_directory_preferences';
 import { dataSaverBehaviorDefaults } from './data_saver';
 import { DEFAULT_TOAST_DIRECTION, isToastDirection, type ToastDirection } from './toast_settings';
+import {
+  DEFAULT_MAIN_NAVIGATION_LAYOUT,
+  isValidMainNavigationLayout,
+  type MainNavigationLayout,
+} from './main_navigation';
 import type { SettingsChange } from './settings_changes';
+export {
+  CUSTOMIZABLE_MAIN_NAVIGATION_IDS,
+  DEFAULT_MAIN_NAVIGATION_LAYOUT,
+  LOCKED_MAIN_NAVIGATION_IDS,
+  MAIN_NAVIGATION_ITEM_IDS,
+  MAIN_NAVIGATION_PRESET_LAYOUTS,
+  MAIN_NAVIGATION_ZONES,
+  PAGE_NAVIGATION_IDS,
+  SETTINGS_NAVIGATION_ID,
+  TASKS_PLACEMENTS,
+  TOOL_NAVIGATION_IDS,
+  allowedZonesForMainNavigationId,
+  canPlaceInZone,
+  firstVisiblePageView,
+  isCustomizableMainNavigationId,
+  isMainNavigationItemId,
+  isMainNavigationLayoutEqual,
+  isMainNavigationVisible,
+  isPageNavigationId,
+  isTasksPlacement,
+  isToolNavigationId,
+  isValidMainNavigationLayout,
+  mainNavigationZoneOf,
+  moveMainNavigationItem,
+  normalizeMainNavigationLayout,
+  reorderMainNavigationItem,
+  setTasksPlacement,
+  toggleMainNavigationZone,
+  type CustomizableMainNavigationId,
+  type LockedMainNavigationId,
+  type MainNavigationHideableId,
+  type MainNavigationItemId,
+  type MainNavigationLayout,
+  type MainNavigationRailId,
+  type MainNavigationZone,
+  type PageNavigationId,
+  type SettingsNavigationId,
+  type TasksPlacement,
+  type ToolNavigationId,
+} from './main_navigation';
 export {
   accountOrderDefaults,
   FRIEND_SORTS,
@@ -39,8 +84,33 @@ export const INPUT_STATUS_DISPLAY_MODES = ['off', 'unsent', 'all'] as const;
 export type InputStatusDisplayMode = (typeof INPUT_STATUS_DISPLAY_MODES)[number];
 export const MULTI_IMAGE_LAYOUTS = ['grid', 'sequence'] as const;
 export type MultiImageLayout = (typeof MULTI_IMAGE_LAYOUTS)[number];
-export const VOICE_TRANSCRIBE_BUTTON_MODES = ['off', 'hover', 'always'] as const;
-export type VoiceTranscribeButtonMode = (typeof VOICE_TRANSCRIBE_BUTTON_MODES)[number];
+export const COMPONENT_STYLES = [
+  'qqnt',
+  'yunli',
+  'classic',
+  'minimal',
+  'retro',
+  'liuli',
+  's4u',
+  'starrail',
+  'telegram',
+] as const;
+export type ComponentStyleValue = (typeof COMPONENT_STYLES)[number];
+export const BUBBLE_SENDER_NAME_PLACEMENTS = ['outside', 'inside'] as const;
+export type BubbleSenderNamePlacement = (typeof BUBBLE_SENDER_NAME_PLACEMENTS)[number];
+export const MESSAGE_TIME_PLACEMENTS = ['outside', 'inside'] as const;
+export type MessageTimePlacement = (typeof MESSAGE_TIME_PLACEMENTS)[number];
+export const BUBBLE_AVATAR_SCOPES = ['all', 'others', 'group-others'] as const;
+export type BubbleAvatarScope = (typeof BUBBLE_AVATAR_SCOPES)[number];
+export const BUBBLE_AVATAR_ALIGNS = ['top', 'bottom'] as const;
+export type BubbleAvatarAlign = (typeof BUBBLE_AVATAR_ALIGNS)[number];
+export const QUOTE_BLOCK_STYLES = ['standard', 'accent-bar'] as const;
+export type QuoteBlockStyle = (typeof QUOTE_BLOCK_STYLES)[number];
+export const REACTION_PLACEMENTS = ['outside', 'inside'] as const;
+export type ReactionPlacement = (typeof REACTION_PLACEMENTS)[number];
+export const COMPOSER_LAYOUTS = ['classic', 'compact'] as const;
+export type ComposerLayout = (typeof COMPOSER_LAYOUTS)[number];
+const LEGACY_VOICE_TRANSCRIBE_BUTTON_MODES = ['off', 'hover', 'always'] as const;
 export const MESSAGE_META_DISPLAY_MODES = ['off', 'hover', 'always'] as const;
 export type MessageMetaDisplayMode = (typeof MESSAGE_META_DISPLAY_MODES)[number];
 export const MESSAGE_META_DISPLAY_KEYS = [
@@ -67,6 +137,8 @@ export const preferenceDefaults = {
   ...dataSaverBehaviorDefaults,
   ...menuPreferenceDefaults,
   dataSaverMode: 'auto' as import('./data_saver').DataSaverMode,
+  mainNavigationLayout: DEFAULT_MAIN_NAVIGATION_LAYOUT as MainNavigationLayout,
+  showGlobalSearch: true,
   autoDownloadPreviewOriginal: true,
   autoDownloadPreviewOriginalMaxMiB: 5,
   contactOrder: {} as Record<string, unknown>,
@@ -108,20 +180,29 @@ export const preferenceDefaults = {
   showAvatarPendant: true,
   showChatQqShow: true,
   showMessageTime: 'always' as MessageMetaDisplayMode,
+  showMessageTimeSeconds: false,
   showMessageDate: 'off' as MessageMetaDisplayMode,
   showMessageSeq: 'hover' as MessageMetaDisplayMode,
   showMessageRoaming: 'hover' as MessageMetaDisplayMode,
-  showMessageDevice: 'always' as MessageMetaDisplayMode,
+  showMessageDevice: 'hover' as MessageMetaDisplayMode,
+  showMessageHoverActions: true,
   showEmptyMessages: false,
   showReactionEvents: true,
   showInputStatusEvents: 'unsent' as InputStatusDisplayMode,
   animateInlineFaces: true,
-  voiceTranscribeButtonMode: 'hover' as VoiceTranscribeButtonMode,
   multiImageLayout: 'grid' as MultiImageLayout,
   collapseLongMessages: true,
   showForwardOmittedContext: false,
   groupConsecutiveMessages: true,
   stickyMessageAvatar: true,
+  bubbleSenderNamePlacement: 'outside' as BubbleSenderNamePlacement,
+  coloredGroupSenderName: false,
+  messageTimePlacement: 'outside' as MessageTimePlacement,
+  bubbleAvatarScope: 'all' as BubbleAvatarScope,
+  bubbleAvatarAlign: 'top' as BubbleAvatarAlign,
+  quoteBlockStyle: 'standard' as QuoteBlockStyle,
+  reactionPlacement: 'outside' as ReactionPlacement,
+  composerLayout: 'classic' as ComposerLayout,
   collapseConsecutiveGrayTips: true,
   collapseGrayTipsThreshold: 3,
   showUnreadDivider: true,
@@ -221,6 +302,7 @@ export const displayPreferenceKeys: readonly PreferenceKey[] = [
   'showAvatarPendant',
   'showChatQqShow',
   'showMessageTime',
+  'showMessageTimeSeconds',
   'showMessageDate',
   'showMessageSeq',
   'showMessageRoaming',
@@ -263,12 +345,10 @@ export function validatePreferencePatch(value: unknown): asserts value is Prefer
       valid = typeof entry === 'string' && (entry === '' || /^#[\da-f]{6}$/i.test(entry));
     else if (key === 'background')
       valid = ['plain', 'paper', 'grid', 'dots', 'wash', 'telegram'].includes(String(entry));
-    else if (key === 'componentStyle')
-      valid = ['qqnt', 'yunli', 'classic', 'minimal', 'retro', 'liuli', 's4u', 'starrail'].includes(
-        String(entry),
-      );
+    else if (key === 'componentStyle') valid = COMPONENT_STYLES.some((style) => style === entry);
     else if (key === 'density') valid = entry === 'comfortable' || entry === 'compact';
     else if (key === 'toastDirection') valid = isToastDirection(entry);
+    else if (key === 'mainNavigationLayout') valid = isValidMainNavigationLayout(entry);
     else if (key === 'mailListWidth')
       valid = typeof entry === 'number' && Number.isFinite(entry) && entry >= 280 && entry <= 560;
     else if (key === 'missingMessageContextCount')
@@ -316,8 +396,21 @@ export function validatePreferencePatch(value: unknown): asserts value is Prefer
     else if (key === 'showInputStatusEvents')
       valid = INPUT_STATUS_DISPLAY_MODES.some((mode) => mode === entry);
     else if (key === 'voiceTranscribeButtonMode')
-      valid = VOICE_TRANSCRIBE_BUTTON_MODES.some((mode) => mode === entry);
+      // 兼容旧客户端及历史备份中已保存的语音转文字按钮偏好。
+      valid = LEGACY_VOICE_TRANSCRIBE_BUTTON_MODES.some((mode) => mode === entry);
     else if (key === 'multiImageLayout') valid = MULTI_IMAGE_LAYOUTS.some((mode) => mode === entry);
+    else if (key === 'bubbleSenderNamePlacement')
+      valid = BUBBLE_SENDER_NAME_PLACEMENTS.some((mode) => mode === entry);
+    else if (key === 'messageTimePlacement')
+      valid = MESSAGE_TIME_PLACEMENTS.some((mode) => mode === entry);
+    else if (key === 'bubbleAvatarScope')
+      valid = BUBBLE_AVATAR_SCOPES.some((mode) => mode === entry);
+    else if (key === 'bubbleAvatarAlign')
+      valid = BUBBLE_AVATAR_ALIGNS.some((mode) => mode === entry);
+    else if (key === 'quoteBlockStyle') valid = QUOTE_BLOCK_STYLES.some((mode) => mode === entry);
+    else if (key === 'reactionPlacement')
+      valid = REACTION_PLACEMENTS.some((mode) => mode === entry);
+    else if (key === 'composerLayout') valid = COMPOSER_LAYOUTS.some((mode) => mode === entry);
     else if (MESSAGE_META_DISPLAY_KEYS.some((modeKey) => modeKey === key)) {
       if (typeof entry === 'boolean') {
         if (!Object.isFrozen(value)) value[key] = entry ? 'always' : 'off';

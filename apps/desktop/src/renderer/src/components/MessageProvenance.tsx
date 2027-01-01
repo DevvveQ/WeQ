@@ -1,4 +1,3 @@
-import { FileText } from 'lucide-react';
 import { TimeLabel } from './TimeLabel';
 import { clockFormatter, formatDateTime, timeDate } from '@weq/time';
 import {
@@ -28,15 +27,15 @@ import {
   ShowMessageRoamingContext,
   ShowMessageSeqContext,
   ShowMessageTimeContext,
+  ShowMessageTimeSecondsContext,
   chooseSideMetaLayout,
   messageSequence,
   messageLocatorText,
+  resolveEffectiveMetaMode,
   resolveMessageDeviceView,
   showsRoamingSource,
   type MessageDisplaySurface,
-  type MessageMetaFieldPolicy,
   type MessageProvenanceSource,
-  type MessageSideVoiceAction,
 } from './MessageProvenance.shared';
 
 type MessageMetadataSource = Partial<
@@ -152,16 +151,7 @@ function useSendingSlotTransition(
   };
 }
 
-function effectiveMode(
-  policy: MessageMetaFieldPolicy,
-  contextMode: 'off' | 'hover' | 'always',
-  forced: boolean,
-  allowHoverFade: boolean,
-): 'off' | 'hover' | 'always' {
-  if (forced || policy === 'always') return 'always';
-  if (policy === 'off') return 'off';
-  return allowHoverFade ? contextMode : contextMode === 'always' ? 'always' : 'off';
-}
+const effectiveMode = resolveEffectiveMetaMode;
 
 export function MessageSequenceLabel({
   seq,
@@ -284,9 +274,7 @@ function measureAndApplySideMetaLayout(side: HTMLDivElement) {
   const rowStyle = getComputedStyle(row);
   const sideGap = Number.parseFloat(rowStyle.columnGap) || 6;
   const actionEls = Array.from(
-    side.querySelectorAll<HTMLElement>(
-      ':scope > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always)',
-    ),
+    side.querySelectorAll<HTMLElement>(':scope > :is(.weq-message-repeat, .weq-message-sending)'),
   );
   const actionGap =
     actionEls.length > 0 ? Number.parseFloat(getComputedStyle(side).columnGap) || 6 : 0;
@@ -330,7 +318,7 @@ function measureAndApplySideMetaLayout(side: HTMLDivElement) {
 
 export function MessageSideSlot({
   action,
-  voiceAction,
+  hoverActions,
   sendingState,
   message,
   conversation,
@@ -340,10 +328,12 @@ export function MessageSideSlot({
   animate = false,
   showSequence = true,
   allowHoverFade = true,
+  hideTime = false,
+  hideSending = false,
   onOpenDeviceDetails,
 }: {
   action?: ReactNode;
-  voiceAction?: MessageSideVoiceAction | null;
+  hoverActions?: ReactNode;
   sendingState?: OutgoingSendProgressState | null;
   message: MessageMetadataSource;
   conversation?: Conversation | null;
@@ -353,8 +343,13 @@ export function MessageSideSlot({
   animate?: boolean;
   showSequence?: boolean;
   allowHoverFade?: boolean;
+  /** 气泡内时间模式接管时间时，仅隐藏侧栏时间，保留 seq/漫游/设备/+1/快捷栏。 */
+  hideTime?: boolean;
+  /** 气泡内时间模式接管发送中转圈时，隐藏侧栏发送中指示。 */
+  hideSending?: boolean;
   onOpenDeviceDetails?: () => void;
 }) {
+  const sideSendingState = hideSending ? null : sendingState;
   const {
     node: provenance,
     hasAlwaysMeta,
@@ -370,14 +365,15 @@ export function MessageSideSlot({
     animate,
     showSequence,
     allowHoverFade,
+    hideTime,
     onOpenDeviceDetails,
-    sendingState,
+    sendingState: sideSendingState,
   });
   const effectiveAction =
-    sendingState && !inlineSendingActive ? (
+    sideSendingState && !inlineSendingActive ? (
       <OutgoingSendProgress
-        transferId={sendingState.transferId}
-        outgoingToHost={sendingState.outgoingToHost}
+        transferId={sideSendingState.transferId}
+        outgoingToHost={sideSendingState.outgoingToHost}
       />
     ) : (
       action
@@ -392,26 +388,6 @@ export function MessageSideSlot({
       typeof document !== 'undefined' && document.documentElement.dataset.weqLayout === 'single',
   );
   const hasAction = Boolean(effectiveAction);
-  const alwaysVoiceActionKey =
-    voiceAction?.mode === 'always' ? `${voiceAction.label}:${voiceAction.title}` : '';
-  const voiceActionNode = voiceAction ? (
-    <button
-      type="button"
-      className={cn(
-        'qq-voice-transcribe-btn',
-        voiceAction.mode === 'hover' ? 'is-hover-only' : 'is-always',
-      )}
-      title={voiceAction.title}
-      aria-label={voiceAction.title}
-      onClick={(event) => {
-        event.stopPropagation();
-        voiceAction.onActivate();
-      }}
-    >
-      <FileText size={13} strokeWidth={2} aria-hidden />
-      <span>{voiceAction.label}</span>
-    </button>
-  ) : null;
 
   useLayoutEffect(() => {
     const side = sideRef.current;
@@ -457,7 +433,7 @@ export function MessageSideSlot({
       unsubscribe();
       observer?.disconnect();
     };
-  }, [hasAlwaysMeta, hasAction, alwaysVoiceActionKey, layoutKey, singleLayout]);
+  }, [hasAlwaysMeta, hasAction, layoutKey, singleLayout]);
 
   useLayoutEffect(
     () => () => {
@@ -469,12 +445,13 @@ export function MessageSideSlot({
     [],
   );
 
-  if (!effectiveAction && !voiceActionNode && !provenance) return null;
+  if (!effectiveAction && !provenance && !hoverActions) return null;
+  const hoverBarOnly = Boolean(hoverActions && !effectiveAction && !provenance);
   return (
-    <div ref={sideRef} className="weq-message-side">
+    <div ref={sideRef} className={cn('weq-message-side', hoverBarOnly && 'is-hover-bar-only')}>
       {effectiveAction}
-      {voiceActionNode}
       {provenance}
+      {hoverActions}
     </div>
   );
 }
@@ -493,6 +470,7 @@ export function MessageProvenance(props: {
   showSequence?: boolean;
   showDevice?: boolean;
   allowHoverFade?: boolean;
+  hideTime?: boolean;
   onOpenDeviceDetails?: () => void;
 }) {
   return useMessageProvenanceNode(props).node;
@@ -511,6 +489,7 @@ function useMessageProvenanceNode({
   showSequence = true,
   showDevice = true,
   allowHoverFade = true,
+  hideTime = false,
   onOpenDeviceDetails,
   sendingState = null,
 }: {
@@ -526,12 +505,14 @@ function useMessageProvenanceNode({
   showSequence?: boolean;
   showDevice?: boolean;
   allowHoverFade?: boolean;
+  hideTime?: boolean;
   onOpenDeviceDetails?: () => void;
   sendingState?: OutgoingSendProgressState | null;
 }) {
   const seqMode = useContext(ShowMessageSeqContext);
   const dateMode = useContext(ShowMessageDateContext);
   const timeMode = useContext(ShowMessageTimeContext);
+  const showTimeSeconds = useContext(ShowMessageTimeSecondsContext);
   const roamingMode = useContext(ShowMessageRoamingContext);
   const deviceMode = useContext(ShowMessageDeviceContext);
   const deviceDirectory = useContext(MessageDeviceDirectoryContext);
@@ -549,11 +530,13 @@ function useMessageProvenanceNode({
         ? effectiveMode('follow', dateMode, false, allowHoverFade)
         : 'off'
     : effectiveMode(policy.date, dateMode, alwaysShowDate, allowHoverFade);
-  const effectiveTimeMode = system
-    ? alwaysShowTime
-      ? 'always'
-      : 'off'
-    : effectiveMode(policy.time, timeMode, alwaysShowTime, allowHoverFade);
+  const effectiveTimeMode = hideTime
+    ? 'off'
+    : system
+      ? alwaysShowTime
+        ? 'always'
+        : 'off'
+      : effectiveMode(policy.time, timeMode, alwaysShowTime, allowHoverFade);
   const effectiveRoamingMode = showsRoamingSource(message)
     ? effectiveMode(policy.roaming, roamingMode, false, allowHoverFade)
     : 'off';
@@ -575,7 +558,10 @@ function useMessageProvenanceNode({
 
   const date = timeDate(message.createdAt);
   const day = date && effectiveDateMode !== 'off' ? beijingDay(date) : null;
-  const clock = date && effectiveTimeMode !== 'off' ? clockFormatter.format(date) : null;
+  const clock =
+    date && effectiveTimeMode !== 'off'
+      ? clockFormatter.format(date, showTimeSeconds ? 'second' : 'minute')
+      : null;
   const seqValue = effectiveSeqMode !== 'off' ? messageSequence(message.msgSeq) : null;
 
   const sameTimeGroup = day && clock && effectiveDateMode === effectiveTimeMode;

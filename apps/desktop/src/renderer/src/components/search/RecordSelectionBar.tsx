@@ -1,6 +1,7 @@
 import { messageDetailsTarget } from '../../lib/messageDetailsTarget';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Copy, Download, Forward, ListPlus, Share2, X } from 'lucide-react';
+import { Copy, Forward, ListPlus, Share2, X } from 'lucide-react';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import type { QQWriteBinding } from '../../hooks/useQQWriteSession';
 import { copyTextToClipboard } from '../../im-template/template/clipboard';
 import type { Conversation, Message } from '../../im-template/template/types';
@@ -117,7 +118,7 @@ export function RecordSelectionBar({
               else void withOriginals(forward);
             }}
           >
-            <Share2 size={17} />
+            <Forward size={17} />
           </button>
         ) : null}
         {addMaterial ? (
@@ -143,7 +144,7 @@ export function RecordSelectionBar({
               requestExport({ ...scope, scope: { type: 'items', ids: pick().map(({ id }) => id) } })
             }
           >
-            <Download size={17} />
+            <FEATURE_ICONS.export size={17} />
           </button>
         ) : null}
         <button

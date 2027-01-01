@@ -2,6 +2,9 @@ import { Minimize2, PlayCircle, Power } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { WindowCloseBehavior } from '@weq/service';
 import { resolveEffectiveStartupPage } from '@weq/service/home-settings';
+import { isMainNavigationVisible } from '@weq/service/main-navigation';
+import { resolveMainNavigationLayout } from '../../lib/appNavigation';
+import { usePreferenceValue } from '../../lib/clientPreferences';
 import { trpc } from '../../trpc/client';
 import { useQQAutoRefresh } from '../../hooks/useQQAutoRefresh';
 import { useDialog } from '../Dialog.shared';
@@ -37,10 +40,14 @@ export function StartupSection() {
   const pushToast = useToast((state) => state.push);
   const data = status.data;
   const configuredStartupPage = settings.data?.startupPage ?? 'home';
-  const homeHidden = settings.data?.home?.showHome === false;
+  const rawNavLayout = usePreferenceValue('mainNavigationLayout');
+  const navLayout = resolveMainNavigationLayout(rawNavLayout, settings.data?.home?.showHome);
+  const homeHidden = !isMainNavigationVisible(navLayout, 'home');
+  const messagesHidden = !isMainNavigationVisible(navLayout, 'messages');
   const effectiveStartupPage = resolveEffectiveStartupPage(
     configuredStartupPage,
     settings.data?.home,
+    navLayout,
   );
   useEffect(() => {
     const behavior = settings.data?.windowCloseBehavior;
@@ -181,11 +188,13 @@ export function StartupSection() {
           settingId="startup-page"
           label="启动后打开"
           desc={
-            homeHidden
-              ? configuredStartupPage === 'home'
-                ? '主页已隐藏，启动时将自动打开「消息」；可在「外观 → 主页」重新开启。'
-                : '主页已隐藏，可在「外观 → 主页」重新开启。'
-              : undefined
+            homeHidden && configuredStartupPage === 'home'
+              ? '主页已隐藏，启动时将自动回退到首个可见页面；可在「外观 → 主导航」重新显示。'
+              : messagesHidden && configuredStartupPage === 'messages'
+                ? '消息已隐藏，启动时将自动回退到首个可见页面；可在「外观 → 主导航」重新显示。'
+                : homeHidden
+                  ? '主页已隐藏，可在「外观 → 主导航」重新显示。'
+                  : undefined
           }
           control={
             <SegmentedControl
@@ -198,14 +207,22 @@ export function StartupSection() {
                     value: 'home',
                     label: '主页',
                     disabled: homeHidden,
-                    title: homeHidden ? '主页已隐藏，请先在「外观 → 主页」重新开启' : undefined,
+                    title: homeHidden ? '主页已隐藏，请先在「外观 → 主导航」重新显示' : undefined,
                   },
-                  { value: 'messages', label: '消息' },
+                  {
+                    value: 'messages',
+                    label: '消息',
+                    disabled: messagesHidden,
+                    title: messagesHidden
+                      ? '消息已隐藏，请先在「外观 → 主导航」重新显示'
+                      : undefined,
+                  },
                   { value: 'last', label: '上次退出时所在页面' },
                 ] as const
               }
               onChange={(page) => {
-                if (page === 'home' && homeHidden) return;
+                if ((page === 'home' && homeHidden) || (page === 'messages' && messagesHidden))
+                  return;
                 void pageUpdate.mutateAsync({ page }).then(
                   () => settings.refetch(),
                   (error: unknown) => {

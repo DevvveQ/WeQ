@@ -4,12 +4,16 @@ import { RemotePanel } from './RemotePanel';
 import { useTabActive } from '../RetainedTabs.shared';
 import { Card, Row, Toggle, SectionHeader } from './controls';
 import { useToast } from '../Toast.shared';
-import { Check, Copy, ExternalLink, Globe } from 'lucide-react';
+import { Check, Copy, ExternalLink } from 'lucide-react';
+import { SETTINGS_PAGE_ICONS } from './pageIcons.shared';
 import { IS_WEB } from '../../lib/target.shared';
 import { copyTextToClipboard } from '../../im-template/template/clipboard';
 import { useRemotePairingReview } from '../RemoteRequests.shared';
 import { SETTINGS_PAGE_LABELS } from './navigation';
 import { DEFAULT_REMOTE_LAN_PORT } from '../../../../shared/remote_bootstrap';
+
+const RemoteIcon = SETTINGS_PAGE_ICONS.remote;
+const BrowserAccessIcon = SETTINGS_PAGE_ICONS['browser-access'];
 
 export function RemoteSection() {
   return (
@@ -49,7 +53,7 @@ function RemoteReadOnlySummary() {
         error: '连接失败',
       }[phone.state];
   return (
-    <Card icon={<Globe size={17} />} title={SETTINGS_PAGE_LABELS.remote}>
+    <Card icon={<RemoteIcon size={17} />} title={SETTINGS_PAGE_LABELS.remote}>
       <div className="weq-set-row">
         <div className="weq-set-row-main">
           <span className="weq-set-row-label">服务状态</span>
@@ -91,7 +95,7 @@ function LocalBrowserReadOnlySummary() {
         : '运行中'
       : '已停止';
   return (
-    <Card icon={<Globe size={17} />} title="本机浏览器访问">
+    <Card icon={<BrowserAccessIcon size={17} />} title="本机浏览器访问">
       <div className="weq-set-row">
         <div className="weq-set-row-main">
           <span className="weq-set-row-label">服务状态</span>
@@ -199,7 +203,7 @@ function LocalBrowserSection() {
   const message = error || secret.error || web.error?.message || web.data?.error;
   return (
     <section className="weq-remote-web" aria-label="本机浏览器访问">
-      <Card icon={<Globe size={17} />} title="本机浏览器访问">
+      <Card icon={<BrowserAccessIcon size={17} />} title="本机浏览器访问">
         <div className="weq-remote-web-controls">
           <Row
             settingId="web-enabled"

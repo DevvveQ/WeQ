@@ -7,6 +7,7 @@ import {
   GitCompareArrows,
   Layers,
   ListCollapse,
+  LocateFixed,
   MessageSquare,
   Users,
 } from 'lucide-react';
@@ -248,7 +249,7 @@ export function ForwardSourceBar({
             onClick={handleJump}
           >
             <span>定位原消息</span>
-            <ArrowUpRight size={13} strokeWidth={1.9} aria-hidden="true" />
+            <LocateFixed size={13} strokeWidth={1.9} aria-hidden="true" />
           </button>
         ) : null}
         {!model.canJump && model.openConversationTarget ? (

@@ -171,7 +171,26 @@ describe('feature_search', () => {
     it('空白和未知关键词没有结果，名称匹配优先于别名', () => {
       expect(searchAppEntries('  ')).toEqual([]);
       expect(searchAppEntries('不存在的合成功能')).toEqual([]);
-      expect(searchAppEntries('导出')[0]?.title).toBe('导出');
+      expect(searchAppEntries('归档与导出')[0]).toMatchObject({
+        title: '归档与导出',
+        target: { kind: 'view', view: 'export' },
+      });
+      expect(searchAppEntries('导出')[0]).toMatchObject({
+        title: '归档与导出',
+        target: { kind: 'view', view: 'export' },
+      });
+      expect(searchAppEntries('归档')[0]).toMatchObject({
+        title: '归档与导出',
+        target: { kind: 'view', view: 'export' },
+      });
+      expect(searchAppEntries('数据分析')[0]).toMatchObject({
+        title: '分析',
+        target: { kind: 'view', view: 'analysis' },
+      });
+      expect(searchAppEntries('会话日历')[0]).toMatchObject({
+        title: '会话日历',
+        target: { kind: 'view', view: 'calendar' },
+      });
       expect(searchAppEntries('  oCr  ')).toContainEqual(
         expect.objectContaining({
           title: '识别与转写',
@@ -301,5 +320,22 @@ describe('feature_search', () => {
         });
       },
     );
+
+    it.each([
+      ['发送者名称位置', 'message-content', 'bubble-sender-name-placement'],
+      ['群发送者彩色昵称', 'message-content', 'colored-group-sender-name'],
+      ['消息时间位置', 'message-content', 'message-time-placement'],
+      ['头像显示范围', 'message-content', 'bubble-avatar-scope'],
+      ['头像对齐方向', 'message-content', 'bubble-avatar-align'],
+      ['引用块样式', 'message-content', 'quote-block-style'],
+      ['表情回应位置', 'message-content', 'reaction-placement'],
+      ['输入框形态', 'chat-interaction', 'composer-layout'],
+    ] as const)('%s 定位到 %s (%s)', (keyword, section, settingId) => {
+      expect(searchAppEntries(keyword)[0]?.target).toMatchObject({
+        kind: 'setting',
+        section,
+        settingId,
+      });
+    });
   });
 });

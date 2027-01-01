@@ -14,7 +14,7 @@ import '../../src/renderer/src/styles/mobile-web.css';
 
 ensureThemeInitialized();
 seedMobileSurfaceData({
-  'settingsReset.presetMatch': 'geek',
+  'settingsReset.presetMatch': 'balanced',
   'settingsReset.previewPreset': {
     revision: 'preset-fixture',
     items: [

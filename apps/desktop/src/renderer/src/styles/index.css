@@ -352,7 +352,11 @@ html[data-background='wash'] {
 html[data-background='telegram'] {
   --weq-chat-bg:
     url('../../../../../../resources/img/chat-doodle-tile.svg') 0 0 / 1040px 860px repeat,
-    linear-gradient(180deg, #f9fbff, #f7f9fd);
+    radial-gradient(88% 72% at 14% 12%, rgba(235, 240, 204, 0.72) 0, transparent 58%),
+    radial-gradient(82% 70% at 88% 18%, rgba(169, 207, 181, 0.56) 0, transparent 56%),
+    radial-gradient(78% 74% at 78% 88%, rgba(226, 232, 188, 0.64) 0, transparent 56%),
+    radial-gradient(84% 72% at 18% 86%, rgba(173, 209, 179, 0.52) 0, transparent 58%),
+    linear-gradient(145deg, #dfe9d8 0%, #d4e4d3 48%, #e2ead6 100%);
 }
 
 html[data-theme='dark'][data-background='plain'] {
@@ -391,7 +395,10 @@ html[data-theme='dark'][data-background='wash'] {
 html[data-theme='dark'][data-background='telegram'] {
   --weq-chat-bg:
     url('../../../../../../resources/img/chat-doodle-tile.svg') 0 0 / 1040px 860px repeat,
-    linear-gradient(180deg, #181c21, #14171b);
+    radial-gradient(90% 72% at 12% 10%, rgba(34, 58, 84, 0.52) 0, transparent 58%),
+    radial-gradient(82% 68% at 88% 20%, rgba(24, 46, 68, 0.44) 0, transparent 56%),
+    radial-gradient(78% 72% at 74% 92%, rgba(30, 52, 74, 0.4) 0, transparent 58%),
+    linear-gradient(155deg, #111b26 0%, #0e1722 52%, #131f2c 100%);
 }
 
 @supports (color: color-mix(in srgb, red, red)) {
@@ -454,10 +461,24 @@ html[data-theme='dark'][data-background='telegram'] {
   html[data-background='telegram'] {
     --weq-chat-bg:
       url('../../../../../../resources/img/chat-doodle-tile.svg') 0 0 / 1040px 860px repeat,
+      radial-gradient(88% 72% at 14% 12%, rgba(235, 240, 204, 0.72) 0, transparent 58%),
+      radial-gradient(
+        82% 70% at 88% 18%,
+        color-mix(
+            in srgb,
+            color-mix(in srgb, var(--weq-accent-effective) 8%, #a9cfb5) 56%,
+            transparent
+          )
+          0,
+        transparent 56%
+      ),
+      radial-gradient(78% 74% at 78% 88%, rgba(226, 232, 188, 0.64) 0, transparent 56%),
+      radial-gradient(84% 72% at 18% 86%, rgba(173, 209, 179, 0.52) 0, transparent 58%),
       linear-gradient(
-        180deg,
-        color-mix(in srgb, var(--weq-accent-effective) 2.4%, white),
-        color-mix(in srgb, var(--weq-accent-effective) 1.2%, white)
+        145deg,
+        color-mix(in srgb, var(--weq-accent-effective) 3%, #dfe9d8) 0%,
+        color-mix(in srgb, var(--weq-accent-effective) 4%, #d4e4d3) 48%,
+        color-mix(in srgb, var(--weq-accent-effective) 2.5%, #e2ead6) 100%
       );
   }
 
@@ -520,10 +541,32 @@ html[data-theme='dark'][data-background='telegram'] {
   html[data-theme='dark'][data-background='telegram'] {
     --weq-chat-bg:
       url('../../../../../../resources/img/chat-doodle-tile.svg') 0 0 / 1040px 860px repeat,
+      radial-gradient(
+        90% 72% at 12% 10%,
+        color-mix(
+            in srgb,
+            color-mix(in srgb, var(--weq-accent-effective) 14%, #223a54) 50%,
+            transparent
+          )
+          0,
+        transparent 58%
+      ),
+      radial-gradient(82% 68% at 88% 20%, rgba(24, 46, 68, 0.44) 0, transparent 56%),
+      radial-gradient(
+        78% 72% at 74% 92%,
+        color-mix(
+            in srgb,
+            color-mix(in srgb, var(--weq-accent-effective) 10%, #1e344a) 40%,
+            transparent
+          )
+          0,
+        transparent 58%
+      ),
       linear-gradient(
-        180deg,
-        color-mix(in srgb, var(--weq-accent-effective) 7%, #181c21),
-        color-mix(in srgb, var(--weq-accent-effective) 3.4%, #14171b)
+        155deg,
+        color-mix(in srgb, var(--weq-accent-effective) 6%, #111b26) 0%,
+        color-mix(in srgb, var(--weq-accent-effective) 3%, #0e1722) 52%,
+        color-mix(in srgb, var(--weq-accent-effective) 5%, #131f2c) 100%
       );
   }
 }
@@ -7561,15 +7604,15 @@ html[data-theme='dark'] .chat-empty {
 .chat-empty-logo {
   display: block;
   flex-shrink: 0;
-  width: clamp(108px, 22vmin, 160px);
-  height: clamp(108px, 22vmin, 160px);
-  color: rgba(15, 23, 42, 0.09);
+  width: clamp(88px, 16vmin, 120px);
+  height: clamp(88px, 16vmin, 120px);
+  color: rgba(15, 23, 42, 0.07);
   pointer-events: none;
   user-select: none;
 }
 
 html[data-theme='dark'] .chat-empty-logo {
-  color: rgba(255, 255, 255, 0.105);
+  color: rgba(255, 255, 255, 0.08);
 }
 
 .member-avatar-wrap {

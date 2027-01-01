@@ -12,7 +12,6 @@ import {
 import { createPortal } from 'react-dom';
 import { formatDateTime } from '@weq/time';
 import {
-  BookmarkPlus,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -20,6 +19,7 @@ import {
   Forward,
   FileSearch,
   ListChecks,
+  ListPlus,
   LocateFixed,
   MessageSquare,
   Repeat2,
@@ -30,6 +30,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { MessageMenuFeedbackContext } from '../../lib/messageMenuFeedback';
 import { NumericText } from '../../components/NumericText';
 import { MessageMenuButton } from '../../components/MessageMenuButton';
@@ -84,6 +85,7 @@ export type MessageContextMenuState = {
   forwardTarget?: ForwardCardTarget;
   clipboard?: { text: string; html: string };
   variant?: 'desktop' | 'mobile';
+  initialPicker?: boolean;
   anchorOffsetX?: number;
   anchorOffsetY?: number;
   originElement?: HTMLElement | null;
@@ -202,7 +204,12 @@ export function MessageContextMenu(props: Props) {
   const focusMoreOnReturn = useRef(false);
   const [feedbackHost, setFeedbackHost] = useState<HTMLDivElement | null>(null);
   const [reactionCapacity, setReactionCapacity] = useState(0);
-  const [picker, setPicker] = useState<{ messageId: string; offsetY: number } | null>(null);
+  const [picker, setPicker] = useState<{ messageId: string; offsetY: number } | null>(() =>
+    state.initialPicker ? { messageId: messageKey, offsetY: 0 } : null,
+  );
+  useEffect(() => {
+    setPicker(state.initialPicker ? { messageId: messageKey, offsetY: 0 } : null);
+  }, [messageKey, state.initialPicker]);
   const [locateMenuKey, setLocateMenuKey] = useState<string | null>(null);
   const locateTargets = props.locateTargets ?? [];
   const multiLocateTargets = locateTargets.length >= 2 ? locateTargets : null;
@@ -320,7 +327,8 @@ export function MessageContextMenu(props: Props) {
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        backToActions();
+        if (state.initialPicker) onClose?.();
+        else backToActions();
       }
       return;
     }
@@ -639,7 +647,7 @@ export function MessageContextMenu(props: Props) {
                     action(
                       'collect',
                       '添加到素材库',
-                      <BookmarkPlus {...icon} />,
+                      <ListPlus {...icon} />,
                       call(props.onAddToComposition),
                     ),
                   ])}
@@ -668,7 +676,7 @@ export function MessageContextMenu(props: Props) {
                         ? action(
                             'export',
                             '导出',
-                            <Download {...icon} />,
+                            <FEATURE_ICONS.export {...icon} />,
                             call(props.onExport),
                             props.exportBlockedReason,
                           )

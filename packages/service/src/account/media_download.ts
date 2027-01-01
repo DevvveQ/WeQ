@@ -93,6 +93,8 @@ export interface DownloadOptions {
 export interface ExternalRkeySource {
   /** 解析外部服务器当前可用的 rkey（已过滤 allowedTypes、未过期）。 */
   resolveRkeys(allowedTypes: number[], signal?: AbortSignal): Promise<DownloadRkey[]>;
+  /** 是否已启用外部 rkey 服务器（未实现时按可能可用处理，保持兼容）。 */
+  isEnabled?(): boolean;
 }
 
 const mediaSummary = new Map<string, { count: number; failed: number; durationMs: number }>();
@@ -189,6 +191,52 @@ export class MediaDownloadService {
   /** 当前账号来源是否允许发起在线媒体下载。 */
   isOnlineAllowed(): boolean {
     return this.allowOnline();
+  }
+
+  /**
+   * 判断当前媒体在本地未命中时是否根本不具备在线获取条件。
+   * 返回 `null` 表示至少有一条在线下载路径可尝试（如免 rkey 直链、本机有效 rkey 或已启用外部 rkey）。
+   */
+  onlineUnavailableReason(opts?: {
+    fileToken?: string;
+    originalUrl?: string;
+    thumbnailUrl?: string;
+    thumbnailOnly?: boolean;
+    rkeyTypes?: number[];
+  }): 'online-disabled' | 'no-rkey' | null {
+    if (!this.allowOnline()) return 'online-disabled';
+    const token = opts?.fileToken ?? '';
+    const original = opts?.originalUrl ?? '';
+    const thumbnailUrl = opts?.thumbnailUrl ?? '';
+    const thumb = thumbnailUrl ? parseThumbnailUrl(thumbnailUrl) : null;
+    if (opts?.thumbnailOnly) {
+      if (!thumb) return null;
+      const thumbType = thumbnailRkeyType(thumb);
+      if (thumbType === undefined || thumb.searchParams.get('rkey')) return null;
+      if (this.validRkeys([thumbType]).length > 0) return null;
+      if (this.externalRkey) {
+        if (typeof this.externalRkey.isEnabled !== 'function' || this.externalRkey.isEnabled()) {
+          return null;
+        }
+      }
+      return 'no-rkey';
+    }
+    if (!token && !thumb) return null;
+    if (token && original && (offpicImageUrl(original) || isAllDigits(token))) return null;
+    const thumbType = thumb ? thumbnailRkeyType(thumb) : undefined;
+    if (thumb && (thumbType === undefined || thumb.searchParams.get('rkey'))) return null;
+    const allowed = token
+      ? (opts?.rkeyTypes ?? IMAGE_RKEY_TYPES)
+      : thumbType !== undefined
+        ? [thumbType]
+        : IMAGE_RKEY_TYPES;
+    if (this.validRkeys(allowed).length > 0) return null;
+    if (this.externalRkey) {
+      if (typeof this.externalRkey.isEnabled !== 'function' || this.externalRkey.isEnabled()) {
+        return null;
+      }
+    }
+    return 'no-rkey';
   }
 
   /** 当前活跃的前台图片/媒体下载消费者数量，用于后台预下载主动让行。 */

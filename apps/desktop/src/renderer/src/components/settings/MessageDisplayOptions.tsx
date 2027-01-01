@@ -1,12 +1,19 @@
-import { Info, LayoutList, MessageSquareDashed, UsersRound } from 'lucide-react';
+import { Fragment } from 'react';
+import { Info, LayoutList, MessageSquareDashed, MessageSquareText, UsersRound } from 'lucide-react';
 import {
   MESSAGE_META_DISPLAY_MODES,
   normalizeMessageMetaDisplayMode,
   preferenceDefaults,
+  type BubbleAvatarAlign,
+  type BubbleAvatarScope,
+  type BubbleSenderNamePlacement,
   type InputStatusDisplayMode,
   type MessageMetaDisplayKey,
   type MessageMetaDisplayMode,
+  type MessageTimePlacement,
   type MultiImageLayout,
+  type QuoteBlockStyle,
+  type ReactionPlacement,
 } from '@weq/service/client-preferences';
 import {
   changePreference,
@@ -38,6 +45,30 @@ const multiImageLayoutOptions = [
   { value: 'sequence', label: '逐张顺序' },
 ] as const satisfies readonly { value: MultiImageLayout; label: string }[];
 
+const bubblePlacementOptions = [
+  { value: 'outside', label: '气泡外' },
+  { value: 'inside', label: '气泡内' },
+] as const satisfies readonly {
+  value: BubbleSenderNamePlacement & MessageTimePlacement & ReactionPlacement;
+  label: string;
+}[];
+
+const bubbleAvatarScopeOptions = [
+  { value: 'all', label: '全部显示' },
+  { value: 'others', label: '隐藏自己' },
+  { value: 'group-others', label: '仅群聊他人' },
+] as const satisfies readonly { value: BubbleAvatarScope; label: string }[];
+
+const bubbleAvatarAlignOptions = [
+  { value: 'top', label: '贴顶' },
+  { value: 'bottom', label: '贴底' },
+] as const satisfies readonly { value: BubbleAvatarAlign; label: string }[];
+
+const quoteBlockStyleOptions = [
+  { value: 'standard', label: '默认样式' },
+  { value: 'accent-bar', label: '彩色竖条' },
+] as const satisfies readonly { value: QuoteBlockStyle; label: string }[];
+
 const messageMetaModeOptions = [
   { value: 'off', label: '关闭' },
   { value: 'hover', label: '悬停显示' },
@@ -46,7 +77,7 @@ const messageMetaModeOptions = [
 
 const messageMetaRows: readonly [MessageMetaDisplayKey, string, string, string][] = [
   ['showMessageDate', 'message-date', '日期', '按北京时间显示 yyyy-mm-dd。'],
-  ['showMessageTime', 'message-time', '时间', '按北京时间精确到秒。'],
+  ['showMessageTime', 'message-time', '时间', '按北京时间显示消息发送时间。'],
   ['showMessageSeq', 'message-seq', '消息序号（seq）', '在气泡外侧显示会话内序号，点击可复制。'],
   ['showMessageRoaming', 'message-roaming', '漫游标记', '标注来自漫游缓存且未写入本机原库的消息。'],
   [
@@ -121,6 +152,78 @@ function MultiImageLayoutControl() {
       options={multiImageLayoutOptions}
       value={value}
       onChange={(next) => void changePreference('multiImageLayout', next)}
+    />
+  );
+}
+
+function BubbleSenderNamePlacementControl() {
+  const value = usePreferenceValue('bubbleSenderNamePlacement');
+  return (
+    <ModeSelectControl<BubbleSenderNamePlacement>
+      label="发送者名称位置"
+      options={bubblePlacementOptions}
+      value={value}
+      onChange={(next) => void changePreference('bubbleSenderNamePlacement', next)}
+    />
+  );
+}
+
+function MessageTimePlacementControl() {
+  const value = usePreferenceValue('messageTimePlacement');
+  return (
+    <ModeSelectControl<MessageTimePlacement>
+      label="消息时间位置"
+      options={bubblePlacementOptions}
+      value={value}
+      onChange={(next) => void changePreference('messageTimePlacement', next)}
+    />
+  );
+}
+
+function BubbleAvatarScopeControl() {
+  const value = usePreferenceValue('bubbleAvatarScope');
+  return (
+    <ModeSelectControl<BubbleAvatarScope>
+      label="头像显示范围"
+      options={bubbleAvatarScopeOptions}
+      value={value}
+      onChange={(next) => void changePreference('bubbleAvatarScope', next)}
+    />
+  );
+}
+
+function BubbleAvatarAlignControl() {
+  const value = usePreferenceValue('bubbleAvatarAlign');
+  return (
+    <ModeSelectControl<BubbleAvatarAlign>
+      label="头像对齐方向"
+      options={bubbleAvatarAlignOptions}
+      value={value}
+      onChange={(next) => void changePreference('bubbleAvatarAlign', next)}
+    />
+  );
+}
+
+function QuoteBlockStyleControl() {
+  const value = usePreferenceValue('quoteBlockStyle');
+  return (
+    <ModeSelectControl<QuoteBlockStyle>
+      label="引用块样式"
+      options={quoteBlockStyleOptions}
+      value={value}
+      onChange={(next) => void changePreference('quoteBlockStyle', next)}
+    />
+  );
+}
+
+function ReactionPlacementControl() {
+  const value = usePreferenceValue('reactionPlacement');
+  return (
+    <ModeSelectControl<ReactionPlacement>
+      label="表情回应位置"
+      options={bubblePlacementOptions}
+      value={value}
+      onChange={(next) => void changePreference('reactionPlacement', next)}
     />
   );
 }
@@ -216,6 +319,10 @@ export function MessageDisplayOptions() {
   const settings = trpc.bootstrap.getSettings.useQuery(undefined, { enabled: active });
   const showTypingBadge = usePreferenceValue('showTypingBadge');
   const collapseGrayTips = usePreferenceValue('collapseConsecutiveGrayTips');
+  const showMessageTimeMode = normalizeMessageMetaDisplayMode(
+    preferenceValue('showMessageTime', settings.data?.showMessageTime),
+    preferenceDefaults.showMessageTime,
+  );
   useClientPreferences((state) => state.tick);
   const renderGroup = (group: (typeof groups)[number]) => (
     <Row
@@ -259,26 +366,89 @@ export function MessageDisplayOptions() {
     <>
       <Card title="消息信息" icon={<Info size={15} />}>
         {messageMetaRows.map(([key, settingId, label, desc]) => (
-          <Row
-            key={key}
-            settingId={settingId}
-            label={label}
-            desc={desc}
-            control={
-              <MessageMetaDisplayControl
-                name={key}
-                label={label}
-                initial={settings.data?.[key]}
-                disabled={!settings.data}
+          <Fragment key={key}>
+            <Row
+              settingId={settingId}
+              label={label}
+              desc={desc}
+              control={
+                <MessageMetaDisplayControl
+                  name={key}
+                  label={label}
+                  initial={settings.data?.[key]}
+                  disabled={!settings.data}
+                />
+              }
+            />
+            {key === 'showMessageTime' ? (
+              <Row
+                settingId="message-time-seconds"
+                indent
+                desc="开启后消息时间显示为 HH:mm:ss，关闭时显示为 HH:mm。"
+                control={
+                  <SharedDisplayToggle
+                    name="showMessageTimeSeconds"
+                    label="显示秒"
+                    disabled={showMessageTimeMode === 'off'}
+                  />
+                }
               />
-            }
-          />
+            ) : null}
+          </Fragment>
         ))}
+        <Row
+          settingId="message-hover-actions"
+          desc="桌面端鼠标悬停消息气泡时，在气泡外侧显示引用、贴表情、复制、语音转文字与更多快捷入口。"
+          control={<SharedDisplayToggle name="showMessageHoverActions" label="消息悬停工具栏" />}
+        />
       </Card>
       <Card title="发送者与装扮" icon={<UsersRound size={15} />}>
         <QqShowSettings />
         {renderGroup(groups[1])}
         {renderGroup(groups[0])}
+      </Card>
+      <Card title="气泡排布" icon={<MessageSquareText size={15} />}>
+        <Row
+          settingId="bubble-sender-name-placement"
+          label="发送者名称位置"
+          desc="控制群聊他人消息的发送者名称显示在气泡外侧上方，或移入气泡内首行。"
+          control={<BubbleSenderNamePlacementControl />}
+        />
+        <Row
+          settingId="colored-group-sender-name"
+          desc="在群聊中按发送者固定分配高对比度颜色，气泡内外昵称均生效。"
+          control={<SharedDisplayToggle name="coloredGroupSenderName" label="群发送者彩色昵称" />}
+        />
+        <Row
+          settingId="message-time-placement"
+          label="消息时间位置"
+          desc="将发送时间显示在气泡外侧，或内嵌至气泡右下角；序号、设备等标记仍留在气泡外。"
+          control={<MessageTimePlacementControl />}
+        />
+        <Row
+          settingId="bubble-avatar-scope"
+          label="头像显示范围"
+          desc="选择哪些消息显示头像；隐藏的头像不占空间，己方气泡将直接靠右对齐。"
+          control={<BubbleAvatarScopeControl />}
+        />
+        <Row
+          settingId="bubble-avatar-align"
+          label="头像对齐方向"
+          desc="控制头像贴消息顶边还是底边对齐；开启头像贴边跟随时同步改为吸顶或吸底。"
+          control={<BubbleAvatarAlignControl />}
+        />
+        <Row
+          settingId="quote-block-style"
+          label="引用块样式"
+          desc="控制消息内引用回复的外观；彩色竖条样式会随被引用发送者着色。"
+          control={<QuoteBlockStyleControl />}
+        />
+        <Row
+          settingId="reaction-placement"
+          label="表情回应位置"
+          desc="控制贴表情回应胶囊显示在气泡外侧，或收进气泡内部底行。"
+          control={<ReactionPlacementControl />}
+        />
       </Card>
       <Card title="排版与折叠" icon={<LayoutList size={15} />} settingId="custom-message-display">
         <Row

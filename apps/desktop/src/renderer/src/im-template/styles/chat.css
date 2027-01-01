@@ -3254,15 +3254,15 @@ html[data-theme='dark'] .composer-send:disabled {
 .chat-empty-logo {
   display: block;
   flex-shrink: 0;
-  width: clamp(108px, 22vmin, 160px);
-  height: clamp(108px, 22vmin, 160px);
-  color: rgba(15, 23, 42, 0.09);
+  width: clamp(88px, 16vmin, 120px);
+  height: clamp(88px, 16vmin, 120px);
+  color: rgba(15, 23, 42, 0.07);
   pointer-events: none;
   user-select: none;
 }
 
 html[data-theme='dark'] .chat-empty-logo {
-  color: rgba(255, 255, 255, 0.105);
+  color: rgba(255, 255, 255, 0.08);
 }
 
 /* Native window drag: top header/rail areas drag the frameless window; their

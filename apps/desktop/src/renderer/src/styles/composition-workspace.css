@@ -8,16 +8,78 @@
 html[data-native-window-controls] .weq-composition-window-control {
   display: none;
 }
+
 .weq-composition-workspace {
   display: flex;
   flex-direction: column;
   width: 100%;
   height: 100vh;
   min-width: 0;
+  min-height: 0;
   color: var(--weq-fg-primary);
   background: var(--background);
   font-size: 13px;
 }
+
+/* 主壳独立主页面形态：全页融入内容区，遵循 PageShell 与主题表面层次。 */
+.weq-composition-workspace.is-page {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.weq-composition-workspace.is-page > .weq-page-head {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.weq-composition-popout-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: var(--weq-radius-control, 6px);
+  background: color-mix(in srgb, var(--weq-bg-surface) 84%, transparent);
+  color: var(--weq-fg-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.weq-composition-popout-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 48%, var(--weq-border-subtle));
+  background: color-mix(in srgb, var(--weq-accent-effective) 11%, var(--weq-bg-surface));
+  color: var(--weq-fg-primary);
+}
+
+.weq-composition-popout-btn:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
+}
+
+.weq-composition-popout-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .weq-composition-workspace.is-fallback {
   position: fixed;
   z-index: 1195;
@@ -27,10 +89,12 @@ html[data-native-window-controls] .weq-composition-window-control {
   border-left: 1px solid var(--weq-border-strong);
   box-shadow: var(--weq-shadow-card);
 }
+
 /* 窄屏的占位和正文共用页面位置，切换时不重播整页进场。 */
 .weq-workspace-page:has(.weq-composition-workspace.is-fallback) {
   animation-name: none;
 }
+
 .weq-composition-head {
   display: flex;
   align-items: center;
@@ -42,20 +106,25 @@ html[data-native-window-controls] .weq-composition-window-control {
   -webkit-app-region: drag;
   user-select: none;
 }
+
 .weq-composition-head > strong {
   font-size: 13px;
   font-weight: 600;
 }
+
 .weq-composition-head button {
   -webkit-app-region: no-drag;
 }
+
 .weq-composition-head > span:not(.weq-composition-spacer) {
   font-size: 12px;
   color: var(--weq-fg-muted);
 }
+
 .weq-composition-spacer {
   flex: 1;
 }
+
 :is(
     .weq-composition-head,
     .weq-composition-tabs,
@@ -72,11 +141,12 @@ html[data-native-window-controls] .weq-composition-window-control {
   min-height: 32px;
   padding: 6px;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: var(--weq-radius-control, 6px);
   background: transparent;
   color: var(--weq-fg-primary);
   cursor: pointer;
 }
+
 :is(
     .weq-composition-head,
     .weq-composition-tabs,
@@ -86,6 +156,7 @@ html[data-native-window-controls] .weq-composition-window-control {
   > button:hover:not(:disabled) {
   background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
 }
+
 :is(
     .weq-composition-head,
     .weq-composition-tabs,
@@ -96,6 +167,7 @@ html[data-native-window-controls] .weq-composition-window-control {
   outline: 2px solid var(--weq-accent-effective);
   outline-offset: -2px;
 }
+
 :is(
     .weq-composition-head,
     .weq-composition-tabs,
@@ -106,12 +178,14 @@ html[data-native-window-controls] .weq-composition-window-control {
   opacity: 0.4;
   cursor: default;
 }
+
 .weq-composition-columns {
   display: grid;
   grid-template-columns: minmax(240px, 30%) minmax(0, 1fr);
   flex: 1;
   min-height: 0;
 }
+
 .weq-composition-library,
 .weq-composition-editor {
   display: flex;
@@ -119,36 +193,58 @@ html[data-native-window-controls] .weq-composition-window-control {
   min-width: 0;
   min-height: 0;
 }
+
 .weq-composition-library {
   border-right: 1px solid var(--weq-border-subtle);
 }
+
+.weq-composition-workspace.is-page .weq-composition-library {
+  background: color-mix(in srgb, var(--weq-bg-surface) 74%, transparent);
+}
+
 .weq-composition-tabs {
   display: flex;
+  align-items: center;
   flex: 0 0 42px;
   padding: 4px 8px;
   gap: 4px;
   border-bottom: 1px solid var(--weq-border-subtle);
 }
+
+.weq-composition-workspace.is-page .weq-composition-tabs {
+  padding: 6px 12px;
+}
+
 .weq-composition-tabs button[aria-selected='true'] {
   background: color-mix(in srgb, var(--weq-accent-effective) 15%, transparent);
   color: var(--weq-accent-effective);
+  font-weight: 600;
 }
+
 .weq-composition-entries {
   flex: 1;
   min-height: 0;
   overflow: auto;
   padding: 8px;
+  scrollbar-gutter: stable;
 }
+
+.weq-composition-workspace.is-page .weq-composition-entries {
+  padding: 10px 12px;
+}
+
 .weq-composition-entry {
   border: 1px solid var(--weq-border-subtle);
-  border-radius: 6px;
+  border-radius: var(--weq-radius-card, 6px);
   margin-bottom: 8px;
   background: color-mix(in srgb, var(--weq-bg-surface) 80%, transparent);
 }
+
 .weq-composition-entry.is-selected {
   border-color: var(--weq-accent-effective);
   background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
 }
+
 .weq-composition-entry-open {
   display: block;
   width: 100%;
@@ -162,35 +258,43 @@ html[data-native-window-controls] .weq-composition-window-control {
   background: transparent;
   cursor: pointer;
 }
+
 .weq-composition-entry-open:disabled {
   cursor: default;
 }
+
 .weq-composition-entry-open:focus-visible {
   outline: 2px solid var(--weq-accent-effective);
   outline-offset: -2px;
 }
+
 .weq-composition-entry-title {
   display: block;
   font-weight: 600;
 }
+
 .weq-composition-editor.is-drop-target {
   outline: 2px solid var(--weq-accent-effective);
   outline-offset: -2px;
 }
+
 .weq-composition-editor.is-drop-forbidden {
   cursor: not-allowed;
 }
+
 .weq-composition-drop-line {
   height: 3px;
   background: var(--weq-accent-effective);
   pointer-events: none;
 }
+
 .weq-composition-entry-meta {
   display: block;
   font-size: 12px;
   color: var(--weq-fg-muted);
   margin-top: 4px;
 }
+
 .weq-composition-entry-preview {
   display: block;
   white-space: pre-wrap;
@@ -201,31 +305,50 @@ html[data-native-window-controls] .weq-composition-window-control {
   margin-top: 10px;
   color: var(--weq-fg-secondary);
 }
+
 .weq-composition-entry-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 2px;
   padding: 0 12px 12px;
 }
+
 .weq-composition-title {
+  box-sizing: border-box;
   width: calc(100% - 24px);
   margin: 8px 12px;
-  min-height: 32px;
-  padding: 4px 8px;
-  background: transparent;
+  min-height: 34px;
+  padding: 5px 10px;
+  background: color-mix(in srgb, var(--weq-bg-surface) 72%, transparent);
   color: var(--weq-fg-primary);
   border: 1px solid var(--weq-border-subtle);
-  border-radius: 4px;
+  border-radius: var(--weq-radius-control, 6px);
   font-size: 13px;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
 }
+
+.weq-composition-title:hover:not(:disabled) {
+  border-color: var(--weq-border-strong);
+}
+
+.weq-composition-title:focus-visible {
+  outline: none;
+  border-color: var(--weq-accent-effective);
+}
+
 .weq-composition-canvas {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  scrollbar-gutter: stable;
 }
+
 .weq-composition-canvas .weq-mf-composer {
   min-height: 100%;
 }
+
 .weq-composition-actions {
   display: flex;
   align-items: center;
@@ -234,17 +357,25 @@ html[data-native-window-controls] .weq-composition-window-control {
   padding: 6px 8px;
   border-top: 1px solid var(--weq-border-subtle);
 }
+
+.weq-composition-workspace.is-page .weq-composition-actions,
+.weq-composition-workspace.is-page .weq-composition-status {
+  background: color-mix(in srgb, var(--weq-bg-surface) 82%, transparent);
+}
+
 .weq-composition-actions > span {
   flex: 1;
   min-width: 70px;
   font-size: 12px;
   color: var(--weq-fg-muted);
 }
+
 .weq-composition-actions > button.weq-composition-anon-btn {
   padding-inline: 8px;
   font-size: 12px;
   white-space: nowrap;
 }
+
 .weq-composition-actions > button.weq-composition-anon-btn[aria-pressed='true'],
 .weq-composition-actions
   > button.weq-composition-anon-btn[aria-pressed='true']:hover:not(:disabled) {
@@ -253,6 +384,7 @@ html[data-native-window-controls] .weq-composition-window-control {
   color: var(--weq-accent-effective);
   font-weight: 500;
 }
+
 .weq-composition-status {
   display: flex;
   align-items: center;
@@ -260,12 +392,15 @@ html[data-native-window-controls] .weq-composition-window-control {
   min-height: 28px;
   padding: 4px 12px;
   font-size: 12px;
+  color: var(--weq-fg-secondary);
   overflow-wrap: anywhere;
   border-top: 1px solid var(--weq-border-subtle);
 }
+
 .weq-composition-status[role='alert'] {
   color: var(--destructive);
 }
+
 .weq-composition-status > button {
   display: inline-flex;
   align-items: center;
@@ -274,16 +409,18 @@ html[data-native-window-controls] .weq-composition-window-control {
   height: 28px;
   padding: 0;
   border: 1px solid var(--weq-border-subtle);
-  border-radius: 4px;
+  border-radius: var(--weq-radius-control, 6px);
   color: var(--weq-fg-primary);
   background: transparent;
   cursor: pointer;
 }
+
 .weq-composition-empty,
 .weq-composition-error {
   padding: 20px;
   color: var(--weq-fg-muted);
 }
+
 .weq-composition-send {
   display: flex;
   flex-direction: column;
@@ -291,26 +428,138 @@ html[data-native-window-controls] .weq-composition-window-control {
   height: min(650px, 80vh);
   padding: 12px;
 }
+
 .weq-composition-send > header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
+
 .weq-composition-send > p[role='alert'] {
   margin: 0;
   overflow-wrap: anywhere;
 }
+
 .weq-composition-send .weq-mf-targets {
   flex: 1;
   min-height: 0;
 }
+
+/* 自定义细滚动条：与会话列表、独立页保持一致，深浅色自动适配。 */
+:is(.weq-composition-entries, .weq-composition-entry-preview, .weq-composition-canvas) {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--weq-fg-muted) 28%, transparent) transparent;
+}
+
+:is(
+  .weq-composition-entries,
+  .weq-composition-entry-preview,
+  .weq-composition-canvas
+)::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+:is(
+  .weq-composition-entries,
+  .weq-composition-entry-preview,
+  .weq-composition-canvas
+)::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+:is(
+  .weq-composition-entries,
+  .weq-composition-entry-preview,
+  .weq-composition-canvas
+)::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-fg-muted) 26%, transparent);
+}
+
+:is(
+  .weq-composition-entries,
+  .weq-composition-entry-preview,
+  .weq-composition-canvas
+)::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--weq-fg-muted) 44%, transparent);
+}
+
+html[data-theme='dark'] .weq-composition-workspace.is-page .weq-composition-library {
+  background: color-mix(in srgb, var(--weq-bg-surface) 82%, transparent);
+}
+
+html[data-theme='dark'] .weq-composition-workspace.is-page .weq-composition-actions,
+html[data-theme='dark'] .weq-composition-workspace.is-page .weq-composition-status {
+  background: color-mix(in srgb, var(--weq-bg-surface) 88%, transparent);
+}
+
+html[data-theme='dark'] .weq-composition-title {
+  background: color-mix(in srgb, var(--weq-bg-surface) 82%, transparent);
+}
+
+html[data-theme='dark'] .weq-composition-tabs button[aria-selected='true'] {
+  background: color-mix(in srgb, var(--weq-accent-effective) 20%, transparent);
+}
+
 html[data-theme='dark'] .weq-composition-entry {
   background: color-mix(in srgb, var(--weq-bg-surface) 88%, transparent);
 }
+
 html[data-theme='dark'] .weq-composition-entry.is-selected {
   background: color-mix(in srgb, var(--weq-accent-effective) 16%, transparent);
 }
+
+html[data-theme='dark'] .weq-composition-popout-btn {
+  background: color-mix(in srgb, var(--weq-bg-surface) 90%, transparent);
+}
+
+html[data-theme='dark']
+  :is(.weq-composition-entries, .weq-composition-entry-preview, .weq-composition-canvas) {
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+html[data-theme='dark']
+  :is(
+    .weq-composition-entries,
+    .weq-composition-entry-preview,
+    .weq-composition-canvas
+  )::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+html[data-theme='dark']
+  :is(
+    .weq-composition-entries,
+    .weq-composition-entry-preview,
+    .weq-composition-canvas
+  )::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.34);
+}
+
+:where(html[data-weq-layout='single']) .weq-composition-workspace.is-page .weq-composition-columns {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(150px, 38%) minmax(0, 1fr);
+}
+
+:where(html[data-weq-layout='single']) .weq-composition-workspace.is-page .weq-composition-library {
+  border-right: 0;
+  border-bottom: 1px solid var(--weq-border-subtle);
+}
+
+:where(html[data-weq-layout='single'], html[data-weq-input='touch'])
+  .weq-composition-workspace.is-page
+  :is(.weq-composition-tabs, .weq-composition-actions)
+  > button {
+  min-width: 36px;
+  min-height: 36px;
+}
+
+:where(html[data-weq-layout='single']) .weq-composition-workspace.is-page .weq-composition-actions {
+  padding: 6px 10px;
+}
+
 @media (max-width: 680px) {
   .weq-composition-columns {
     grid-template-columns: minmax(0, 1fr);
@@ -322,5 +571,19 @@ html[data-theme='dark'] .weq-composition-entry.is-selected {
   }
   .weq-composition-workspace.is-fallback {
     width: 100%;
+  }
+  .weq-composition-workspace.is-page .weq-composition-entries {
+    padding: 8px;
+  }
+  .weq-composition-title {
+    width: calc(100% - 16px);
+    margin: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-composition-popout-btn,
+  .weq-composition-title {
+    transition: none;
   }
 }

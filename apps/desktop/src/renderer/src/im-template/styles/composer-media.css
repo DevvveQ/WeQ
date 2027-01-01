@@ -241,12 +241,41 @@ button.composer-single-thumb {
   display: grid;
   place-items: center;
   border: 2px dashed color-mix(in srgb, var(--weq-accent-effective, #0099ff) 62%, transparent);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 12%, var(--popover, #ffffff));
+  border-radius: var(--weq-radius-card, 14px);
+  background: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--weq-accent-effective, #0099ff) 12%, var(--popover, #ffffff)) 76%,
+    transparent
+  );
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   pointer-events: none;
   animation: composer-drop-in 140ms ease-out;
+}
+
+.composer-drop-veil.is-full-pane {
+  z-index: 40;
+  inset: 10px;
+  border-radius: var(--weq-radius-card, 14px);
+  background: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--weq-accent-effective, #0099ff) 10%, var(--popover, #ffffff)) 68%,
+    transparent
+  );
+}
+
+html[data-theme='dark'] .composer-drop-veil.is-full-pane {
+  background: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--weq-accent-effective, #0099ff) 14%, var(--popover, #1e1e1e)) 72%,
+    transparent
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-drop-veil {
+    animation: none;
+  }
 }
 
 @keyframes composer-drop-in {

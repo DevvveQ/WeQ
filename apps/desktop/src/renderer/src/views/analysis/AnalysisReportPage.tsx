@@ -8,14 +8,15 @@ import { SavedAnalysisBody } from './SavedAnalysisBody';
 import '../../styles/analysis-tool.css';
 import '../../styles/page-shell.css';
 import '../../styles/workspace-tools.css';
-import { BarChart3, Users, UserRound, X } from 'lucide-react';
+import { ContactRound, UserRound, UsersRound, X } from 'lucide-react';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 
 /** 年度报告只作旧请求的兼容渲染（新入口在侧栏「年度报告」）。 */
 const REPORT_ICONS = {
-  annual: BarChart3,
+  annual: FEATURE_ICONS.annual,
   buddy: UserRound,
-  group: Users,
-  member: Users,
+  group: UsersRound,
+  member: ContactRound,
 } as const;
 
 export function AnalysisReportPage({
@@ -43,7 +44,7 @@ export function AnalysisReportPage({
         <header className="weq-analysis-result-head">
           <span className="weq-analysis-result-glyph" aria-hidden>
             {(() => {
-              const Icon = REPORT_ICONS[request.kind] ?? BarChart3;
+              const Icon = REPORT_ICONS[request.kind] ?? FEATURE_ICONS.analysis;
               return <Icon size={16} />;
             })()}
           </span>

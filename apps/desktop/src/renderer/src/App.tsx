@@ -87,6 +87,7 @@ import {
   ShowMessageRoamingContext,
   ShowMessageSeqContext,
   ShowMessageTimeContext,
+  ShowMessageTimeSecondsContext,
 } from './components/MessageProvenance.shared';
 import { MessageDeviceDirectoryProvider } from './components/MessageDeviceDirectoryProvider';
 import { ContentSelectionProvider } from './state/contentSelection';
@@ -148,6 +149,7 @@ function TextMarkdownProvider({
   useLayoutEffect(() => {
     resetChatQqShowCache(showChatQqShow ? chatSource : null);
   }, [chatSource, showChatQqShow, settings.data?.qqShowCacheMinutes]);
+  const showMessageTimeSeconds = usePreferenceValue('showMessageTimeSeconds');
   useEffect(() => {
     if (settings.data?.toastDurations)
       useToast.getState().setDurations(settings.data.toastDurations);
@@ -177,26 +179,30 @@ function TextMarkdownProvider({
                     preferenceDefaults.showMessageTime,
                   )}
                 >
-                  <ShowMessageRoamingContext.Provider
-                    value={normalizeMessageMetaDisplayMode(
-                      settings.data?.showMessageRoaming,
-                      preferenceDefaults.showMessageRoaming,
-                    )}
-                  >
-                    <ShowMessageDeviceContext.Provider
+                  <ShowMessageTimeSecondsContext.Provider value={showMessageTimeSeconds}>
+                    <ShowMessageRoamingContext.Provider
                       value={normalizeMessageMetaDisplayMode(
-                        settings.data?.showMessageDevice,
-                        preferenceDefaults.showMessageDevice,
+                        settings.data?.showMessageRoaming,
+                        preferenceDefaults.showMessageRoaming,
                       )}
                     >
-                      <ChatImageCacheProvider
-                        scope={cacheScope}
-                        budgetMiB={settings.data?.chatImageCacheMiB ?? DEFAULT_CHAT_IMAGE_CACHE_MIB}
+                      <ShowMessageDeviceContext.Provider
+                        value={normalizeMessageMetaDisplayMode(
+                          settings.data?.showMessageDevice,
+                          preferenceDefaults.showMessageDevice,
+                        )}
                       >
-                        {children}
-                      </ChatImageCacheProvider>
-                    </ShowMessageDeviceContext.Provider>
-                  </ShowMessageRoamingContext.Provider>
+                        <ChatImageCacheProvider
+                          scope={cacheScope}
+                          budgetMiB={
+                            settings.data?.chatImageCacheMiB ?? DEFAULT_CHAT_IMAGE_CACHE_MIB
+                          }
+                        >
+                          {children}
+                        </ChatImageCacheProvider>
+                      </ShowMessageDeviceContext.Provider>
+                    </ShowMessageRoamingContext.Provider>
+                  </ShowMessageTimeSecondsContext.Provider>
                 </ShowMessageTimeContext.Provider>
               </ShowMessageDateContext.Provider>
             </ShowMessageSeqContext.Provider>

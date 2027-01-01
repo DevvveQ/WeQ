@@ -4,6 +4,12 @@ import { interactiveMediaUrl } from '../lib/resourceUrl';
 import { useDataSaver } from '../lib/dataSaver';
 import { notifyMediaCached, watchMediaCache } from '../lib/mediaCacheArrival';
 import { useRenderDocument } from '../lib/renderDocument';
+import {
+  isOfflineReasonRetryable,
+  type MediaOfflineReason,
+  type MediaPlaceholderState,
+  type MediaUnavailableState,
+} from '../../../shared/media_placeholder';
 
 /** 原位图片加载和预览共用同一个点击目标。 */
 export function useMediaLoadAction(
@@ -18,13 +24,36 @@ export function useMediaLoadAction(
   const attempt = request?.source === source ? request.attempt : 0;
   const src =
     source && mediaRetryUrl(attempt ? interactiveMediaUrl(source) : source, attempt + revision);
-  const [result, setResult] = useState<{ src: string; attempt: number; ready: boolean }>();
+  const [result, setResult] = useState<{
+    src: string;
+    attempt: number;
+    ready: boolean;
+    unavailable?: MediaUnavailableState;
+  }>();
   const current = result?.src === src && result.attempt === attempt;
   const ready = current && result.ready;
   const failed = current && !result.ready;
   const loading = attempt > 0 && !ready && !failed;
   const retry = failed && (attempt > 0 || !deferred);
-  const action = ready ? '查看' : loading ? '正在加载' : retry ? '重试加载' : '加载';
+  const unavailable = failed ? result.unavailable : undefined;
+  const state: MediaPlaceholderState | undefined = failed
+    ? (unavailable?.state ?? (retry ? 'failed' : 'deferred'))
+    : undefined;
+  const reason: MediaOfflineReason | undefined =
+    state === 'offline' ? unavailable?.reason : undefined;
+  const retryable = state !== 'offline' || isOfflineReasonRetryable(reason);
+  const hint = state === 'deferred' ? '点击加载' : state === 'failed' ? '点击重试' : undefined;
+  const action = ready
+    ? '查看'
+    : loading
+      ? '正在加载'
+      : state === 'offline' && !retryable
+        ? '无法获取'
+        : state === 'offline'
+          ? '重新检查'
+          : state === 'failed'
+            ? '重试加载'
+            : '加载';
   useEffect(() => {
     if (ready || (!failed && !shareCache)) return;
     return watchMediaCache(owner, source, () => {
@@ -41,15 +70,20 @@ export function useMediaLoadAction(
     ready,
     loading,
     requested: attempt > 0,
-    state: failed ? (retry ? ('failed' as const) : ('deferred' as const)) : undefined,
-    hint: failed ? (retry ? '点击重试加载' : '点击加载') : undefined,
+    state,
+    reason,
+    retryable,
+    hint,
     label: `${action}${label}`,
     activate(onReady: () => void) {
       if (ready) onReady();
-      else if (source && !loading) setRequest({ source, attempt: attempt + 1 });
+      else if (source && !loading && (!failed || retryable))
+        setRequest({ source, attempt: attempt + 1 });
     },
     onLoad: () => setResult({ src, attempt, ready: true }),
     onError: () => setResult({ src, attempt, ready: false }),
+    onUnavailable: (unavailableState: MediaUnavailableState) =>
+      setResult({ src, attempt, ready: false, unavailable: unavailableState }),
   };
 }
 

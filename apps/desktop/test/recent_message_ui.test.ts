@@ -715,10 +715,11 @@ describe('新增消息交互', () => {
       const actions = [
         ...fixture.host.querySelectorAll<HTMLButtonElement>('.selection-bar-actions button'),
       ];
-      expect(actions.length).toBe(6);
+      expect(actions.length).toBe(7);
       expect(actions.some((action) => action.getAttribute('aria-label') === '撤回所选消息')).toBe(
         true,
       );
+      expect(actions.some((action) => action.getAttribute('aria-label') === '实况剧场')).toBe(true);
       for (const action of actions) {
         expect(action.textContent).toBe('');
         expect(action.getAttribute('title')).toBeTruthy();

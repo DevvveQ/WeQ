@@ -19,6 +19,19 @@
 
 // ---- bootstrap ----
 export { AnalysisReportsService } from './account/analysis_reports';
+export {
+  OnThisDayService,
+  type OnThisDayServiceOptions,
+  type OnThisDayConvKind,
+  type OnThisDayConversation,
+  type OnThisDayHighlight,
+  type OnThisDayPhoto,
+  type OnThisDayQueryOptions,
+  type OnThisDayRandomOptions,
+  type OnThisDayResponse,
+  type OnThisDaySummary,
+  type OnThisDayYearSlice,
+} from './account/on_this_day';
 export type {
   ForwardCardTarget,
   ForwardExportTarget,
@@ -249,6 +262,43 @@ export type {
 } from './bootstrap/sign_policy_runtime';
 
 // ---- account ----
+export {
+  buildArchiveCode,
+  extractMemeOccurrencesFromBatch,
+  extractMemeOccurrencesFromElements,
+  MEME_MUSEUM_SCHEMA_VERSION,
+  MemeMuseumService,
+  MemeMuseumStore,
+  MemeMuseumWorkerClient,
+  resolveMemeMuseumStorePath,
+  type ExtractedMemeOccurrence,
+  type MemeExportItemFailure,
+  type MemeExportPackResult,
+  type MemeFavoriteResult,
+  type MemeFilterCategory,
+  type MemeItemDetail,
+  type MemeItemSummary,
+  type MemeKind,
+  type MemeLeaderboardsResult,
+  type MemeMuseumListRequest,
+  type MemeMuseumListResponse,
+  type MemeMuseumNameResolver,
+  type MemeMuseumServiceOptions,
+  type MemeMuseumSessionLike,
+  type MemeMuseumStats,
+  type MemeMuseumStoreIdentity,
+  type MemeRankEntry,
+  type MemeScanCursorState,
+  type MemeScanMode,
+  type MemeScanPhase,
+  type MemeScanProgress,
+  type MemeSortBy,
+  type MemeSpreadNode,
+  type MemeStoreListOptions,
+  type MemeSubtype,
+  type MemeTopSender,
+} from './account/meme_museum';
+
 export {
   AccountConfigService,
   accountConfigId,
@@ -577,6 +627,7 @@ export {
 export { MsgService } from './account/msg';
 export type { MsgSalvageSource } from './account/msg';
 export * from './account/annual_report';
+export * from './account/chat_theater';
 export {
   GroupInfoService,
   type RelationGraphData,
@@ -847,6 +898,7 @@ export type {
   GroupEventsGlobalConfig,
   GroupEventsStatus,
   GroupEvent,
+  GroupEventMessage,
   GroupEventEvidence,
   GroupEventParticipant,
   GroupEventSegment,
@@ -865,6 +917,39 @@ export type {
   ComicGenerateRequest,
   GroupEventsOptions,
 } from './account/group_events';
+export {
+  GroupEventsMediaService,
+  extractGroupEventPhotos,
+  buildLocalNewspaper,
+  buildLocalRadioScript,
+  buildRadioTimeline,
+  estimateSpeechDurationMs,
+  formatLrc,
+  formatSrt,
+  measureAudioDurationMs,
+  tryConcatAudioBuffers,
+} from './account/group_events_media';
+export type {
+  GroupEventPhoto,
+  NewspaperEditionStyle,
+  GenerationMode,
+  NewspaperSourceRef,
+  NewspaperArticle,
+  NewspaperPhotoItem,
+  NewspaperQuoteBox,
+  NewspaperTriviaCorner,
+  GroupNewspaperDraft,
+  RadioSourceAnchor,
+  RadioScriptLine,
+  GroupRadioScript,
+  RadioTtsProviderOption,
+  RadioCloneRoleOption,
+  RadioTtsOptionsResult,
+  RadioVoiceSelection,
+  RadioAudioSegment,
+  GroupRadioSynthesisResult,
+  GroupEventsMediaDeps,
+} from './account/group_events_media';
 export {
   IntentSenseService,
   INTENT_LABELS,
@@ -2144,3 +2229,33 @@ export {
   type AndroidDalvikUaOverride,
   type AndroidIdentityProfile,
 } from '@weqbot/protocol';
+
+export {
+  StarOrbitService,
+  StarOrbitCacheStore,
+  STAR_ORBIT_CACHE_SCHEMA_VERSION,
+  resolveStarOrbitCachePath,
+  starOrbitDatabaseRevision,
+  beijingMonthUnixRange,
+  computeMonthlyMetrics,
+  extractTextForKeywords,
+  extractTopKeywords,
+} from './account/star_orbit';
+export type {
+  StarOrbitServiceOptions,
+  StarOrbitCacheIdentity,
+  StarOrbitCacheMeta,
+  CachedMonthlyActivityRow,
+  StarOrbitCacheStatus,
+  StarOrbitConversationKind,
+  StarOrbitDataset,
+  StarOrbitKeyword,
+  StarOrbitMonthSummary,
+  StarOrbitMonthlyCell,
+  StarOrbitNode,
+  StarOrbitNodeDetailRequest,
+  StarOrbitNodeMonthDetail,
+  StarOrbitOverviewOptions,
+  StarOrbitSampleMessage,
+  StarOrbitSelfIdentity,
+} from './account/star_orbit';

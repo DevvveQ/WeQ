@@ -126,7 +126,16 @@ export function useConversationBatchActions(conversations: Conversation[]) {
     if (!directory?.onReadState) return [];
     const supported = ids.filter((id) => supports(id, 'read'));
     if (!supported.length) return [];
-    const unread = !supported.some((id) => (rows.get(id)?.unreadCount ?? 0) > 0);
+    const hasInteractionBadge = (id: string) => {
+      const row = rows.get(id);
+      if (!row || row.type === 'merged') return false;
+      return Boolean(
+        directory.interactionBadges?.has(`${row.type === 'group' ? 'group' : 'c2c'}:${row.id}`),
+      );
+    };
+    const unread = !supported.some(
+      (id) => (rows.get(id)?.unreadCount ?? 0) > 0 || hasInteractionBadge(id),
+    );
     return [
       {
         label: unread ? '标为未读' : '标为已读',

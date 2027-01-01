@@ -1,5 +1,5 @@
 import { useContext, useLayoutEffect, useRef, type ReactNode } from 'react';
-import { useSurfaceEscape } from '../../lib/surfaceEscape';
+import { usePageEscape, useSurfaceEscape } from '../../lib/surfaceEscape';
 import { DraftCloseContext, useDraftClose } from '../../lib/draftClose';
 import type { Contact } from '../../im-template/template/types';
 import type { ContactWorkspaceTab } from '../../lib/profileNavigation';
@@ -76,13 +76,9 @@ function ContactProfilePage({
     if (previewing && element && !element.contains(element.ownerDocument.activeElement))
       element.focus({ preventScroll: true });
   }, [previewing]);
-  useSurfaceEscape(
-    page,
-    previewContent && preview ? preview.close : closing.requestClose,
-    true,
-    false,
-    20,
-  );
+  const escapeClose = previewContent && preview ? preview.close : closing.requestClose;
+  useSurfaceEscape(page, escapeClose, true, false, 20);
+  usePageEscape(page, escapeClose, true);
   const person: Contact = { createdAt: '', ...profile };
   const { supportsRefresh, canRefresh, refreshing, refresh } = useContactProfileRefresh(person);
   return (

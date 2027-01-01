@@ -967,6 +967,12 @@ export interface NtHelperBinding {
    * which holder is QQ.
    */
   probeDbLock(dbPath: string): DbLockProbeResult;
+  /**
+   * `probeDbLock` 的异步版本，在原生阻塞工作线程执行，不阻塞主线程。
+   * 可选传入 `processName`（如 `'QQ'`）在 macOS 上先按 `proc_name` 过滤进程再枚举 fd，
+   * 避免扫描全系统进程或拉起外部 `pgrep`/`lsof`。**可选**：旧产物没有此导出。
+   */
+  probeDbLockAsync?(dbPath: string, processName?: string | null): Promise<DbLockProbeResult>;
   decryptLoginDb(loginDbPath: string, algo: DatabaseAlgorithms): LoginAccount[];
   /**
    * 手机 msgbackup 正式库解密：1024 包装头（新 NT protobuf / 旧版 PCQQ TD）+ 8192 字节

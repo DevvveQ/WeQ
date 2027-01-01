@@ -68,6 +68,7 @@ export function useChatTimelineNavigation({
   onSeeReplies,
   pendingInteractions,
   onSeeInteractions,
+  collapsedMessageToRowId,
   parentJumpToSeq,
   tabActive,
   unreadDock,
@@ -97,6 +98,8 @@ export function useChatTimelineNavigation({
   onSeeReplies?: ChatPaneProps['onSeeReplies'];
   pendingInteractions?: ChatPaneProps['pendingInteractions'];
   onSeeInteractions?: ChatPaneProps['onSeeInteractions'];
+  /** 已折叠灰条／屏蔽组把成员 message.id 映射到实际挂载的折叠行 rowId（`fold:...`）。 */
+  collapsedMessageToRowId?: ReadonlyMap<string, string>;
   parentJumpToSeq: ReplyJump;
   tabActive: boolean;
   unreadDock: ChatPaneProps['unreadDock'];
@@ -806,6 +809,10 @@ export function useChatTimelineNavigation({
     }
     return seqsById;
   }, [messages, unreadDock, isVisited]);
+  const visibleMessageById = useMemo(
+    () => new Map(visibleMessages.map((message) => [message.id, message])),
+    [visibleMessages],
+  );
   const interactionConversationId = conversation?.id;
   const interactionConversationType = conversation?.type;
   const interactionTargets = useMemo(() => {
@@ -823,6 +830,17 @@ export function useChatTimelineNavigation({
     );
     if (!pending.size) return;
     const targets = new Map<string, string[]>();
+    const targetRowId = (messageId: string) => collapsedMessageToRowId?.get(messageId) ?? messageId;
+    const addTargetIds = (messageId: string, ids: readonly string[]) => {
+      if (!ids.length) return;
+      const rowId = targetRowId(messageId);
+      const existing = targets.get(rowId);
+      if (!existing) {
+        targets.set(rowId, [...new Set(ids)]);
+        return;
+      }
+      for (const id of ids) if (!existing.includes(id)) existing.push(id);
+    };
     const pendingReactions = [...pending.values()].filter((event) => event.action === 'reaction');
     const matchedReactionIds = new Set<string>();
     for (const message of visibleMessages) {
@@ -857,7 +875,7 @@ export function useChatTimelineNavigation({
           }
         }
       }
-      if (ids.length) targets.set(message.id, ids);
+      addTargetIds(message.id, ids);
     }
     const knownLatestSeq =
       latestMessageSeq && /^[1-9]\d*$/.test(latestMessageSeq) ? BigInt(latestMessageSeq) : 0n;
@@ -879,20 +897,19 @@ export function useChatTimelineNavigation({
       const remaining = pendingReactions
         .map(conversationInteractionId)
         .filter((id) => !matchedReactionIds.has(id));
-      if (remaining.length) {
-        const existing = targets.get(latest.id);
-        targets.set(latest.id, existing ? [...existing, ...remaining] : remaining);
-      }
+      addTargetIds(latest.id, remaining);
     }
     const banners = [...pending.values()]
       .filter((event) => event.bannerPending)
       .map(conversationInteractionId);
     return {
       targets,
-      latestBannerTarget: latest && banners.length ? { id: latest.id, banners } : undefined,
+      latestBannerTarget:
+        latest && banners.length ? { id: targetRowId(latest.id), banners } : undefined,
     };
   }, [
     atLatest,
+    collapsedMessageToRowId,
     interactionConversationId,
     interactionConversationType,
     latestMessageSeq,
@@ -944,16 +961,13 @@ export function useChatTimelineNavigation({
       !loadingNewer;
     const observeReplies =
       unreadDockViewportActive && Boolean(onSeeReplies) && conversation?.type === 'group';
-    if (
-      !observeDock &&
-      !observeRead &&
-      !observeFollow &&
-      !observeReplies &&
-      !interactionTargets?.targets.size &&
-      !interactionTargets?.latestBannerTarget
-    )
-      return;
+    const observeViewportSample = observeRead || observeDock || observeFollow || observeReplies;
+    const hasInteractionTargets = Boolean(
+      interactionTargets?.targets.size || interactionTargets?.latestBannerTarget,
+    );
+    if (!observeViewportSample && !hasInteractionTargets) return;
     let rows = new Map<Element, ObservedTimelineRow>();
+    let hasReportRows = false;
     const replySince = new Map<string, number>();
     let dockTimer: number | undefined;
     const clearVisibleRead = () => {
@@ -1202,38 +1216,32 @@ export function useChatTimelineNavigation({
         }, scheduleRetry);
       }
     };
-    let readFrame: number | undefined;
-    const scheduleRead = () => {
+    const report = (visibleRowIds: string[]) => {
+      const focused = isRemoteClient() || document.hasFocus();
       if (
-        (!observeRead && !observeDock && !observeFollow && !observeReplies) ||
-        readFrame !== undefined
+        !hasInteractionTargets ||
+        !interactionTargets ||
+        document.visibilityState === 'hidden' ||
+        !focused
       )
         return;
-      readFrame = window.requestAnimationFrame(() => {
-        readFrame = undefined;
-        sampleViewport();
-      });
-    };
-    const onViewportScroll = () => {
-      const now = performance.now();
-      if (observeRead && readGestureUntil.current > now)
-        readGestureUntil.current = now + READ_GESTURE_MS;
-      scheduleRead();
-    };
-    const report = (rows: string[]) => {
-      const focused = isRemoteClient() || document.hasFocus();
-      if (!interactionTargets || document.visibilityState === 'hidden' || !focused) return;
-      const visible = rows.flatMap((id) => interactionTargets.targets.get(id) ?? []);
+      const visible = visibleRowIds.flatMap((id) => interactionTargets.targets.get(id) ?? []);
       if (visible.length) onSeeInteractions?.(visible);
       const latest = interactionTargets.latestBannerTarget;
-      if (latest && rows.includes(latest.id)) {
+      if (latest && visibleRowIds.includes(latest.id)) {
         const banners = latest.banners.filter((id) => !visible.includes(id));
         if (banners.length) onSeeInteractions?.(banners, true);
       }
     };
-    const probe = () => {
-      scheduleRead();
-      if (!interactionTargets) return;
+    const probeInteractions = () => {
+      const focused = isRemoteClient() || document.hasFocus();
+      if (
+        !hasInteractionTargets ||
+        !hasReportRows ||
+        document.visibilityState === 'hidden' ||
+        !focused
+      )
+        return;
       const bounds = scroll.getBoundingClientRect();
       if (bounds.height <= 0) return;
       const seen: string[] = [];
@@ -1243,6 +1251,29 @@ export function useChatTimelineNavigation({
         if (rect.height > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom) seen.push(id);
       }
       report(seen);
+    };
+    let readFrame: number | undefined;
+    const scheduleRead = () => {
+      if (
+        (!observeViewportSample && !(hasInteractionTargets && hasReportRows)) ||
+        readFrame !== undefined
+      )
+        return;
+      readFrame = window.requestAnimationFrame(() => {
+        readFrame = undefined;
+        if (observeViewportSample) sampleViewport();
+        probeInteractions();
+      });
+    };
+    const onViewportScroll = () => {
+      const now = performance.now();
+      if (observeRead && readGestureUntil.current > now)
+        readGestureUntil.current = now + READ_GESTURE_MS;
+      scheduleRead();
+    };
+    const probe = () => {
+      if (observeViewportSample) scheduleRead();
+      probeInteractions();
     };
     const intersecting = new Set<Element>();
     let observerDelivered = false;
@@ -1257,29 +1288,28 @@ export function useChatTimelineNavigation({
                   intersecting.add(entry.target);
                 else intersecting.delete(entry.target);
               }
-              scheduleRead();
+              if (observeViewportSample) scheduleRead();
               report(
-                entries.flatMap(({ target, intersectionRatio }) => {
+                entries.flatMap(({ target, isIntersecting, intersectionRatio }) => {
                   const row = rows.get(target);
-                  return intersectionRatio > 0 && row?.report ? [row.id] : [];
+                  return (isIntersecting || intersectionRatio > 0) && row?.report ? [row.id] : [];
                 }),
               );
             },
             {
               root: scroll,
-              threshold:
-                observeDock || observeRead || observeReplies || observeFollow
-                  ? [Number.EPSILON, 0.5]
-                  : Number.EPSILON,
+              threshold: observeViewportSample ? [Number.EPSILON, 0.5] : Number.EPSILON,
             },
           );
     let initialSync = true;
     const syncRows = () => {
       const next = new Map<Element, ObservedTimelineRow>();
+      let nextHasReportRows = false;
       for (const target of scroll.querySelectorAll<HTMLElement>('[data-message-id]')) {
         const existing = rows.get(target);
         if (existing && existing.id === target.dataset.messageId) {
           next.set(target, existing);
+          if (existing.report) nextHasReportRows = true;
           continue;
         }
         const id = target.dataset.messageId ?? '';
@@ -1291,7 +1321,8 @@ export function useChatTimelineNavigation({
         let reply = false;
         if (entryPending || observeRead || observeFollow || observeReplies) {
           const index = target.closest<HTMLElement>('.weq-virtual-timeline-row')?.dataset.index;
-          const message = index === undefined ? undefined : visibleMessages[Number(index)];
+          const byIndex = index === undefined ? undefined : visibleMessages[Number(index)];
+          const message = byIndex?.id === id ? byIndex : visibleMessageById.get(id);
           if (
             message?.id === id &&
             message.conversationId === conversation?.id &&
@@ -1327,8 +1358,10 @@ export function useChatTimelineNavigation({
           (seq &&
             (entryPending || observeRead || (observeFollow && followRead.current?.id === id))) ||
           (observeDock && (id === unreadTargetId || importantTargets?.has(id)))
-        )
+        ) {
+          if (shouldReport) nextHasReportRows = true;
           next.set(target, { id, report: shouldReport, seq, readable, reply });
+        }
       }
       for (const target of rows.keys()) {
         if (!next.has(target)) {
@@ -1338,16 +1371,18 @@ export function useChatTimelineNavigation({
       }
       for (const target of next.keys()) if (!rows.has(target)) observer?.observe(target);
       rows = next;
+      hasReportRows = nextHasReportRows;
       // 预挂载不等于可见。首次及无观察器时直接检查，滚动时复用原有订阅。
       if (initialSync || !observer) probe();
       else scheduleRead();
       initialSync = false;
     };
-    if (observeRead || observeDock || observeFollow || observeReplies)
+    if (hasInteractionTargets || observeViewportSample)
       scroll.addEventListener('scroll', onViewportScroll, { passive: true });
     const remoteClient = isRemoteClient();
-    if (interactionTargets || observeRead || observeDock || observeFollow || observeReplies) {
+    if (hasInteractionTargets || observeViewportSample) {
       window.addEventListener('focus', probe);
+      window.addEventListener('resize', scheduleRead);
       if (!remoteClient) window.addEventListener('blur', clearVisibleRead);
       document.addEventListener('visibilitychange', probe);
     }
@@ -1364,6 +1399,7 @@ export function useChatTimelineNavigation({
           viewportRead.retryTimer = undefined;
         }
         window.removeEventListener('focus', probe);
+        window.removeEventListener('resize', scheduleRead);
         if (!remoteClient) window.removeEventListener('blur', clearVisibleRead);
         document.removeEventListener('visibilitychange', probe);
       },
@@ -1398,6 +1434,7 @@ export function useChatTimelineNavigation({
     user.id,
     user.uid,
     user.identityValue,
+    visibleMessageById,
     visibleMessages,
     visitStops,
   ]);

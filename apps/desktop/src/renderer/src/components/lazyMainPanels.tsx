@@ -62,7 +62,8 @@ function CompositionLoading({ onClose }: { onClose: () => void }) {
 }
 
 export function CompositionWorkspace(props: ComponentProps<typeof CompositionContent>) {
-  const requested = Boolean(props.popup || props.fallback || props.incoming?.length);
+  const isPage = props.presentation === 'page' && props.active !== false;
+  const requested = Boolean(isPage || props.popup || props.fallback || props.incoming?.length);
   const [visited, setVisited] = useState(requested);
   useEffect(() => {
     if (requested) setVisited(true);
@@ -74,6 +75,8 @@ export function CompositionWorkspace(props: ComponentProps<typeof CompositionCon
       fallback={
         props.popup ? (
           createPortal(loading, props.popup.document.body)
+        ) : isPage ? (
+          loading
         ) : props.fallback ? (
           <CompositionLoading onClose={props.onClose} />
         ) : null

@@ -2,7 +2,15 @@ import { FormSelect } from '../../components/FormSelect';
 import { EmptyState } from '../../components/EmptyState';
 import { LoadingIndicator } from '../../components/LoadingIndicator';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ContactRound, FileText, RefreshCw, Search, Trash2, UserRound, Users } from 'lucide-react';
+import {
+  ContactRound,
+  FileText,
+  RefreshCw,
+  Search,
+  Trash2,
+  UserRound,
+  UsersRound,
+} from 'lucide-react';
 import { analysisPeriod } from '@weq/service/analysis-report';
 import type { AnalysisReportSummary } from '@weq/service';
 import { TimeLabel } from '../../components/TimeLabel';
@@ -24,7 +32,7 @@ const reportStatus = {
   failed: '分析失败',
   cancelled: '已取消',
 };
-const reportIcons = { buddy: UserRound, group: Users, member: ContactRound };
+const reportIcons = { buddy: UserRound, group: UsersRound, member: ContactRound };
 
 function reportIdentity(request: AnalysisReportSummary['request']) {
   if (request.kind === 'member')

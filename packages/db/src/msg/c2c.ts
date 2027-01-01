@@ -45,10 +45,13 @@ import {
 } from './device_tally';
 import type {
   C2cInitiationTally,
+  C2cMonthlyPeerTally,
   C2cMsg,
   C2cPeerDayTally,
   ClientClusterTally,
   DressTally,
+  RawMediaScanPage,
+  RawMediaScanRow,
   SentSpeechRow,
   SentWeekdayHourlyGrid,
   SeqWindow,
@@ -1155,6 +1158,80 @@ export class C2cMsgDb {
     return this.qq.annualReportSummarizeVoice(optionsJson);
   }
 
+  /**
+   * 按 `rowid` 升序分批只读扫描私聊消息的原始 `40800` BLOB（供表情包博物馆后台 Worker 流式解析）。
+   * 严格使用 `"40050"` 作为发送时间，自动忽略缺表与空正文行。
+   */
+  async readRawMediaScanPage(afterRowId?: bigint, limit = 256): Promise<RawMediaScanPage> {
+    const pageLimit = Math.max(16, Math.min(1024, Math.floor(limit) || 256));
+    if (!(await this.hasTable())) return { rows: [], hasMore: false };
+    const columns = await this.qq.tableColumns(this.table).catch(() => new Set<string>());
+    if (!columns.size || !columns.has('40800') || !columns.has('40050')) {
+      return { rows: [], hasMore: false };
+    }
+    const colMsgId = columns.has('40001') ? '"40001"' : 'rowid';
+    const colMsgSeq = columns.has('40003') ? '"40003"' : '0';
+    const colSenderUid = columns.has('40020') ? '"40020"' : "''";
+    const colPeerUid = columns.has('40021') ? '"40021"' : "''";
+    const colSenderUin = columns.has('40033') ? '"40033"' : '0';
+    const colMsgType = columns.has('40011') ? '"40011"' : '0';
+    const colSubMsgType = columns.has('40012') ? '"40012"' : '0';
+
+    const conditions: string[] = [`"40050" > 0`, `length("40800") > 0`];
+    if (columns.has('40021')) {
+      conditions.push(`"40021" IS NOT NULL AND "40021" != '' AND CAST("40021" AS TEXT) != '0'`);
+    }
+    const directCond = await this.directChatTypeCondition();
+    if (directCond) conditions.push(directCond);
+
+    const params: SqlValue[] = [];
+    if (afterRowId !== undefined) {
+      conditions.push('rowid > ?');
+      params.push(afterRowId);
+    }
+    params.push(BigInt(pageLimit));
+
+    const sqlRows = await this.qq.query(
+      `SELECT rowid, ${colMsgId}, ${colMsgSeq}, ${colSenderUid}, ${colPeerUid}, ${colSenderUin}, "40050", ${colMsgType}, ${colSubMsgType}, "40800"
+       FROM ${this.table}
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY rowid ASC
+       LIMIT ?`,
+      params,
+    );
+
+    const rows: RawMediaScanRow[] = [];
+    let lastRowId: bigint | undefined;
+    for (const row of sqlRows) {
+      const rowId = toBigint(row[0]);
+      lastRowId = rowId;
+      const body = row[9];
+      if (!(body instanceof Uint8Array) || body.byteLength === 0) continue;
+      const convId = toStr(row[4]);
+      if (!convId || convId === '0') continue;
+      const sendTime = Number(row[6] ?? 0);
+      if (!Number.isFinite(sendTime) || sendTime <= 0) continue;
+      rows.push({
+        rowId,
+        convType: 'c2c',
+        convId,
+        msgId: String(toBigint(row[1])),
+        msgSeq: String(toBigint(row[2])),
+        senderUid: toStr(row[3]),
+        senderUin: String(toBigint(row[5])),
+        sendTime,
+        msgType: Number(row[7] ?? 0),
+        subMsgType: Number(row[8] ?? 0),
+        body,
+      });
+    }
+    return {
+      rows,
+      ...(lastRowId !== undefined ? { lastRowId } : {}),
+      hasMore: sqlRows.length >= pageLimit,
+    };
+  }
+
   async *rawSentSpeechBatches(
     opts: { startTime?: number; endTime?: number } = {},
   ): AsyncGenerator<RawSentSpeechRow[]> {
@@ -1790,6 +1867,125 @@ export class C2cMsgDb {
 
   private async nonSyncPlaceholderClause(): Promise<string> {
     return `NOT (COALESCE("40011", 0) = 1 AND COALESCE("40012", 0) = 1 AND "40800" IS NULL)`;
+  }
+
+  /**
+   * 私聊表最新一条消息的发送时间（列 40050，unix 秒）。
+   */
+  async latestSendTime(): Promise<bigint | null> {
+    const timeIndex = await this.qq.findIndexPrefix(this.table, ['40050']);
+    const rows = timeIndex
+      ? await this.qq.query(
+          `SELECT MAX("40050") FROM ${this.table} INDEXED BY "${timeIndex.replaceAll('"', '""')}" WHERE "40050" > 0`,
+        )
+      : await this.qq.query(`SELECT "40050" FROM ${this.table} ORDER BY rowid DESC LIMIT 1`);
+    const value = rows[0]?.[0];
+    if (value == null) return null;
+    const sec = toBigint(value);
+    return sec > 0n ? sec : null;
+  }
+
+  /**
+   * 按「私聊好友 × 北京自然月（YYYY-MM）」聚合互动强度基础数据。
+   * 时间切片严格走列 40050（绝不使用 40058），并过滤公众号/服务号/数据线/AI 助手。
+   */
+  async monthlyPeerTallies(
+    opts: { startTime?: number; endTime?: number } = {},
+  ): Promise<C2cMonthlyPeerTally[]> {
+    const cols = await this.qq.tableColumns(this.table);
+    const conditions: string[] = [
+      `"40050" > 0`,
+      `"40021" IS NOT NULL`,
+      `"40021" != ''`,
+      `"40021" != '0'`,
+    ];
+    const directCond = await this.directChatTypeCondition();
+    if (directCond) conditions.push(directCond);
+    if (cols.has('40011') && cols.has('40012') && cols.has('40800')) {
+      conditions.push(
+        `("40800" IS NOT NULL OR COALESCE("40011", 0) != 1 OR COALESCE("40012", 0) != 1)`,
+      );
+    }
+    const params: SqlValue[] = [];
+    if (opts.startTime != null && opts.startTime > 0) {
+      conditions.push(`"40050" >= ?`);
+      params.push(BigInt(opts.startTime));
+    }
+    if (opts.endTime != null && opts.endTime > 0) {
+      conditions.push(`"40050" < ?`);
+      params.push(BigInt(opts.endTime));
+    }
+    const sentExpr = cols.has('40013')
+      ? `"40013" IN (1, 2, 4, 5)`
+      : cols.has('40040')
+        ? `"40040" = 1`
+        : `"40020" != "40021" AND "40020" != ''`;
+    const peerUinExpr = cols.has('40030')
+      ? `MAX(CASE WHEN "40030" > 0 THEN "40030" ELSE 0 END)`
+      : `0`;
+    const rows = await this.qq.query(
+      `SELECT "40021",
+              strftime('%Y-%m', "40050", 'unixepoch', '+8 hours') AS month,
+              COUNT(*) AS total,
+              SUM(CASE WHEN ${sentExpr} THEN 1 ELSE 0 END) AS sent,
+              COUNT(DISTINCT strftime('%Y-%m-%d', "40050", 'unixepoch', '+8 hours')) AS active_days,
+              MIN("40050") AS first_time,
+              MAX("40050") AS last_time,
+              ${peerUinExpr} AS peer_uin
+       FROM ${this.table}
+       WHERE ${conditions.join(' AND ')}
+       GROUP BY "40021", month`,
+      params,
+    );
+    const result: C2cMonthlyPeerTally[] = [];
+    for (const row of rows) {
+      const peerUid = toStr(row[0]).trim();
+      const month = toStr(row[1]).trim();
+      const total = Number(row[2] ?? 0);
+      if (!peerUid || !month || total <= 0) continue;
+      const sent = Number(row[3] ?? 0);
+      const uinNum = toBigint(row[7]);
+      result.push({
+        peerUid,
+        peerUin: uinNum > 0n ? uinNum.toString() : '',
+        month,
+        total,
+        sent,
+        received: Math.max(0, total - sent),
+        activeDays: Number(row[4] ?? 0),
+        firstTime: Number(row[5] ?? 0),
+        lastTime: Number(row[6] ?? 0),
+      });
+    }
+    return result;
+  }
+
+  /**
+   * 按列 40050 读取某私聊在指定时间窗（如某月）内的消息样本（最新优先，含解码正文）。
+   * 兼容精简夹具中缺失可选列（40002/40005/40013/40801）的场景。
+   */
+  async monthMessages(
+    part: C2cPartition,
+    opts: { startTime: number; endTime: number; limit?: number },
+  ): Promise<C2cMsg[]> {
+    const cols = await this.qq.tableColumns(this.table);
+    const selectExpr = SELECT_COLUMN_NAMES.map((col) => (cols.has(col) ? `"${col}"` : 'NULL')).join(
+      ',',
+    );
+    const { clause, value } = partitionWhere(part);
+    const limit = Math.max(1, Math.min(2000, Math.floor(opts.limit ?? 500)));
+    const conds: string[] = [clause, `"40050" >= ?`, `"40050" < ?`, `"40800" IS NOT NULL`];
+    if (cols.has('40011') && cols.has('40012')) {
+      conds.push(`NOT (COALESCE("40011", 0) = 1 AND COALESCE("40012", 0) = 1)`);
+    }
+    const rows = await this.qq.query(
+      `SELECT ${selectExpr} FROM ${this.table}
+        WHERE ${conds.join(' AND ')}
+        ORDER BY "40050" DESC, "40001" DESC
+        LIMIT ?`,
+      [value, BigInt(opts.startTime), BigInt(opts.endTime), BigInt(limit)],
+    );
+    return rows.map(rowToC2cMsg);
   }
 
   /** Drop the cached native connection. Call on account switch / shutdown. */

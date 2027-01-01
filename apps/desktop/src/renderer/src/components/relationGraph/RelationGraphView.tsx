@@ -40,6 +40,7 @@ import {
   ChevronUp,
   Crosshair,
   LayoutGrid,
+  Orbit,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -81,6 +82,7 @@ import type {
   RawGroup,
   RawNode,
 } from './types';
+import { requestMainViewNavigation } from '../../views/FeatureExperiencesHost.shared';
 import './relationGraph.css';
 import { FormRange } from '../FormRange';
 import { TaskProgressBar } from '../tasks/TaskProgressBar';
@@ -218,6 +220,7 @@ const isOverlapMode = (mode: GraphMode): mode is 'chord' | 'matrix' =>
 /** 联系人主区域的关系图谱，首次进入后才计算图。 */
 export function RelationGraphView({
   onOpenMember,
+  onOpenStarOrbit,
 }: {
   /** 点共同成员时交给应用层打开标准资料卡（MemberProfileCard）。 */
   onOpenMember?: (
@@ -225,7 +228,16 @@ export function RelationGraphView({
     anchor: { x: number; y: number },
     group?: { code: string; name: string },
   ) => void;
+  /** 跳转到「社交星轨」独立页；未传时通过全局轻跳转事件触发。 */
+  onOpenStarOrbit?: () => void;
 } = {}) {
+  const openStarOrbit = useCallback(() => {
+    if (onOpenStarOrbit) {
+      onOpenStarOrbit();
+      return;
+    }
+    requestMainViewNavigation('star-orbit');
+  }, [onOpenStarOrbit]);
   const [entered, setEntered] = usePageState('entered', false, pageValue.boolean);
   const [settings, setSettings] = usePageState<GraphSettings>(
     'settings',
@@ -448,6 +460,7 @@ export function RelationGraphView({
           refreshDetails={refreshDetails}
           onEnter={() => setEntered(true)}
           onRefresh={refresh}
+          onOpenStarOrbit={openStarOrbit}
         />
       </section>
     );
@@ -509,16 +522,28 @@ export function RelationGraphView({
                 onChange={(next) => patch({ mode: next as GraphMode })}
                 options={MODE_OPTIONS}
               />
-              <button
-                className="weq-graph-icon-btn weq-graph-refresh"
-                type="button"
-                onClick={refresh}
-                disabled={!ready}
-                aria-busy={refreshing}
-                title="更新全部群成员并重新计算"
-              >
-                <RefreshCw size={15} className={refreshing ? 'weq-spin' : ''} />
-              </button>
+              <div className="weq-graph-overlay-actions">
+                <button
+                  className="weq-graph-orbit-btn"
+                  type="button"
+                  onClick={openStarOrbit}
+                  title="社交星轨"
+                  aria-label="社交星轨"
+                >
+                  <Orbit size={14} aria-hidden />
+                  <span>社交星轨</span>
+                </button>
+                <button
+                  className="weq-graph-icon-btn weq-graph-refresh"
+                  type="button"
+                  onClick={refresh}
+                  disabled={!ready}
+                  aria-busy={refreshing}
+                  title="更新全部群成员并重新计算"
+                >
+                  <RefreshCw size={15} className={refreshing ? 'weq-spin' : ''} />
+                </button>
+              </div>
             </div>
             <span className="weq-graph-overlay-stat">
               <span ref={previewStat} className="weq-number weq-number-inherit" hidden />

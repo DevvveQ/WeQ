@@ -11,6 +11,7 @@
 import type { NativeBundle } from '@weq/native';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { QqMultiInstanceConflictError } from '../darwin/online_probe';
 import type { Platform } from '../types';
 import { weqAppDataRoot } from '../app_data_root';
 import { readLauncherCount, readQqVersion } from '../qq_meta';
@@ -88,6 +89,24 @@ export function createWin32Platform(
     return probe.holders.find((holder) => isQqProcessName(holder.name))?.pid ?? null;
   };
 
+  const probeQqPidAsync = async (uin: string): Promise<number | null> => {
+    const dbPath = findNtMsgDb(uin, undefined, override());
+    if (!dbPath) return null;
+    if (typeof native.ntHelper.probeDbLockAsync === 'function') {
+      const probe = await native.ntHelper.probeDbLockAsync(dbPath, 'QQ');
+      if (!probe.success) {
+        if (!existsSync(dbPath)) return null;
+        throw new Error(probe.msg || '无法检查 QQ 消息数据库的占用状态');
+      }
+      const holders = [
+        ...new Set(probe.holders.filter((h) => isQqProcessName(h.name)).map((h) => h.pid)),
+      ].sort((a, b) => a - b);
+      if (holders.length > 1) throw new QqMultiInstanceConflictError(holders);
+      return holders.length === 1 ? holders[0]! : null;
+    }
+    return probeQqPid(uin);
+  };
+
   const resolveQqPid = (uin: string): number | null => {
     try {
       return probeQqPid(uin);
@@ -159,7 +178,7 @@ export function createWin32Platform(
       return readLauncherCount(root);
     },
     resolveQqPid,
-    resolveQqPidAsync: async (uin) => probeQqPid(uin),
+    resolveQqPidAsync: (uin) => probeQqPidAsync(uin),
     rememberQqRuntimeWrapper: (pid, wrapperPath) => {
       try {
         native.ntHelper.rememberQqRuntimeWrapper?.(pid, wrapperPath);

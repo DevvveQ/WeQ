@@ -62,6 +62,25 @@ export function closeToolPopup(popup: Window | null): void {
   popup.close();
 }
 
+/** 先走独立窗的关闭保护（如自动保存未落盘草稿），确认放行后再真正关闭。 */
+export async function requestCloseToolPopup(
+  popup: Window | null,
+  close: () => void,
+): Promise<boolean> {
+  if (!popup || popup.closed) {
+    close();
+    return true;
+  }
+  const detail: ToolWindowCloseRequest = {};
+  popup.dispatchEvent(
+    new CustomEvent<ToolWindowCloseRequest>(TOOL_WINDOW_CLOSE_REQUEST, { detail }),
+  );
+  const allowed = detail.decision ? await detail.decision : true;
+  if (!allowed) return false;
+  close();
+  return true;
+}
+
 export function useToolWindowCloseRequest(
   popup: Window | null,
   canClose: () => Promise<boolean>,

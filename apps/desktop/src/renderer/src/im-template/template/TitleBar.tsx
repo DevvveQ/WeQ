@@ -10,12 +10,10 @@ import '../../styles/titlebar-search.css';
 import '../../styles/window-controls.css';
 import type { User } from './types';
 import { displayUserName } from './user';
-import logoUrl from '@resources/brand/logo.png';
 import { cn } from './classNames';
 import { DesktopOnly } from '../../lib/target';
 import { useWindowControls, useWindowFrameState } from '../../hooks/useWindowControls';
 import type { ProfileGroup } from '../../lib/profileNavigation';
-import { APP_NAVIGATION } from '../../lib/appNavigation';
 
 const LazyProfileExtraDialog = lazy(() =>
   import('../../components/ProfileExtras').then((mod) => ({ default: mod.ProfileExtraDialog })),
@@ -29,9 +27,7 @@ function formatTitleBarSignature(signature?: string | null): string {
 export function TitleBar({
   user,
   group,
-  showHome = true,
-  homeActive = false,
-  onGoHome,
+  leadingActions,
   search,
   statusIndicators,
   trailing,
@@ -39,9 +35,7 @@ export function TitleBar({
 }: {
   user: User;
   group?: ProfileGroup;
-  showHome?: boolean;
-  homeActive?: boolean;
-  onGoHome?: () => void;
+  leadingActions?: ReactNode;
   search?: ReactNode;
   statusIndicators?: ReactNode;
   trailing?: ReactNode;
@@ -79,17 +73,7 @@ export function TitleBar({
         controls === 'native' && !frameState.fullscreen && 'has-native-controls',
       )}
     >
-      {showHome && (
-        <button
-          type="button"
-          className={`app-title-bar-logo-wrap${homeActive ? ' is-active' : ''}`}
-          aria-current={homeActive ? 'page' : undefined}
-          title={APP_NAVIGATION.home.label}
-          onClick={onGoHome}
-        >
-          <img src={logoUrl} className="app-title-bar-logo" alt={APP_NAVIGATION.home.label} />
-        </button>
-      )}
+      {!windowOnly && leadingActions}
       {!windowOnly && (
         <div className="app-title-bar-user">
           <SelfProfileAvatar key={`${user.id}:${user.identityValue}`} user={user} group={group}>

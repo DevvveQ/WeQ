@@ -27,6 +27,7 @@ import { EXPORT_MODE_ICONS } from '../lib/featureIcons.shared';
 import {
   Bookmark,
   CalendarClock,
+  ExternalLink,
   FileCheck,
   FileText,
   Film,
@@ -109,7 +110,8 @@ import { ServerSavePrompt } from '../components/ServerSavePrompt';
 import { SaveResultLocation } from './export/SaveResultLocation';
 import { IS_WEB } from '../lib/target.shared';
 import { presentClientDocument } from '../components/ClientDocumentPreview.shared';
-import type { ContentSelection } from '../../../shared/content_selection';
+import { createToolDraft, type ContentSelection } from '../../../shared/content_selection';
+import type { ExportHandoffDraft } from './export/ArchiveExportPage.shared';
 import { useExportSavePolicy } from '../hooks/useExportSavePolicy';
 import { DatabasePlainExport } from './export/DatabasePlainExport';
 import type { DatabaseExportTarget } from '../../../shared/database_export_target';
@@ -442,8 +444,12 @@ function ScopedExportTool(props: Parameters<typeof ExportToolBody>[0]): ReactEle
     return (
       <ConversationBatchExportPane
         initialSelection={selection}
+        presentation={props.presentation}
         onClose={props.onClose}
         onAuthorizationChange={props.onAuthorizationChange}
+        onOpenInPage={props.onOpenInPage}
+        headerActions={props.headerActions}
+        onTaskCreated={props.onTaskCreated}
       />
     );
   if (
@@ -451,12 +457,23 @@ function ScopedExportTool(props: Parameters<typeof ExportToolBody>[0]): ReactEle
     selection?.scope.type === 'references' &&
     (selection.owner.kind === 'qzone-albums' || selection.owner.kind === 'group-albums')
   )
-    return <ReferenceExportTool initial={selection.scope.items} onClose={props.onClose} />;
+    return (
+      <ReferenceExportTool
+        initial={selection.scope.items}
+        owner={selection.owner}
+        presentation={props.presentation}
+        onClose={props.onClose}
+        onOpenInPage={props.onOpenInPage}
+        headerActions={props.headerActions}
+        onTaskCreated={props.onTaskCreated}
+      />
+    );
   return <ExportToolBody {...props} />;
 }
 
 function ExportToolBody({
   surface = 'export',
+  presentation = 'modal',
   initialSelection,
   initialMode,
   activeTab,
@@ -470,6 +487,9 @@ function ExportToolBody({
   contentListRevision,
   onOpenClone,
   onAuthorizationChange,
+  onOpenInPage,
+  headerActions,
+  onTaskCreated,
   taskLayout = 'inline',
   onTaskExpand,
   onOpenArchivedTasks,
@@ -483,6 +503,8 @@ function ExportToolBody({
   databaseTarget,
 }: {
   surface?: 'export' | 'tasks';
+  /** 呈现形态：`'modal'` 保持原有轻弹窗外观，`'page'` 适配独立主页面布局。 */
+  presentation?: 'modal' | 'page';
   taskLayout?: TaskLayout;
   onTaskExpand?: () => void;
   onOpenArchivedTasks?: () => void;
@@ -514,6 +536,12 @@ function ExportToolBody({
   onAuthorizationChange?: (
     state: import('./export/authorization').ExportAuthorizationIndicatorState | null,
   ) => void;
+  /** 轻弹窗场景一键带着当前范围转入独立「归档与导出」页。 */
+  onOpenInPage?: (draft: ExportHandoffDraft) => void;
+  /** 面板/嵌入式灯箱头部附加动作槽位。 */
+  headerActions?: ReactNode;
+  /** 新建导出任务成功时回传任务 id，供外层聚焦全站任务中心。 */
+  onTaskCreated?: (taskId: string) => void;
 }): ReactElement {
   const utils = trpc.useUtils();
   const accountUin = useViewState((state) => state.openedUin);
@@ -1223,6 +1251,13 @@ function ExportToolBody({
 
   // ---- task actions (existing backend) ----
   const refetchTasks = (): void => void tasks.refetch();
+  const notifyTaskCreated = (taskId: unknown): void => {
+    if (typeof taskId === 'string' && taskId) onTaskCreated?.(taskId);
+  };
+  const onSubPaneStarted = (taskId?: string): void => {
+    refetchTasks();
+    notifyTaskCreated(taskId);
+  };
 
   const onPause = async (t: UiTask): Promise<void> => {
     try {
@@ -1418,11 +1453,12 @@ function ExportToolBody({
         targetCount: targets.length,
       });
       if (!savePolicy) return;
+      let lastTaskId: unknown;
       for (const t of targets) {
         if (!isCurrent()) return;
         if (!t.uin) continue;
         const fmt0 = qzoneFormatOf(formats[0] ?? 'json');
-        await client.account.startQzoneExport.mutate({
+        lastTaskId = await client.account.startQzoneExport.mutate({
           ...binding,
           includeIntegrityReport: options.includeIntegrityReport ?? false,
           savePolicy,
@@ -1445,6 +1481,7 @@ function ExportToolBody({
       setConvSelection(new Set());
       setLightbox(null);
       refetchTasks();
+      notifyTaskCreated(lastTaskId);
     } catch (e) {
       dialog.error('启动空间导出失败', e instanceof Error ? e.message : String(e));
     } finally {
@@ -1500,8 +1537,9 @@ function ExportToolBody({
       });
       if (!savePolicy || !isCurrent()) return;
       // 多格式合并为同一个任务：所有格式写进同一 bundle，头像只带一份。
+      let lastTaskId: unknown;
       if (contactScope === 'groups') {
-        await client.account.startContactsExport.mutate({
+        lastTaskId = await client.account.startContactsExport.mutate({
           ...structuredExportOptions(options, cfmts),
           ...binding,
           includeIntegrityReport: options.includeIntegrityReport ?? false,
@@ -1513,7 +1551,7 @@ function ExportToolBody({
           formats: cfmts.map((f) => (f === 'vcard' ? 'csv' : f)),
         });
       } else if (contactScope === 'friends') {
-        await client.account.startContactsExport.mutate({
+        lastTaskId = await client.account.startContactsExport.mutate({
           ...structuredExportOptions(options, cfmts),
           ...binding,
           includeIntegrityReport: options.includeIntegrityReport ?? false,
@@ -1532,7 +1570,7 @@ function ExportToolBody({
       } else {
         for (const g of selectedGroups) {
           if (!isCurrent()) return;
-          await client.account.startContactsExport.mutate({
+          lastTaskId = await client.account.startContactsExport.mutate({
             ...structuredExportOptions(options, cfmts),
             ...binding,
             includeIntegrityReport: options.includeIntegrityReport ?? false,
@@ -1550,6 +1588,7 @@ function ExportToolBody({
       }
       setLightbox(null);
       refetchTasks();
+      notifyTaskCreated(lastTaskId);
     } catch (e) {
       dialog.error('启动联系人导出失败', e instanceof Error ? e.message : String(e));
     } finally {
@@ -1575,7 +1614,7 @@ function ExportToolBody({
         name: kinds.length ? `收藏_${kinds.length}类` : '全部收藏',
       });
       if (!savePolicy) return;
-      await client.account.startCollectionExport.mutate({
+      const taskId = await client.account.startCollectionExport.mutate({
         ...structured,
         ...binding,
         includeIntegrityReport,
@@ -1586,6 +1625,7 @@ function ExportToolBody({
       });
       setCollectionKinds(new Set());
       refetchTasks();
+      notifyTaskCreated(taskId);
     } catch (e) {
       dialog.error('启动收藏导出失败', e instanceof Error ? e.message : String(e));
     } finally {
@@ -1667,7 +1707,7 @@ function ExportToolBody({
         media: buildChatExportMedia(effectiveOptions, { messageCompletion }),
       });
       if (!savePolicy) return;
-      await startChatExportTasks(targets, effectiveOptions, formats, format, {
+      const taskIds = await startChatExportTasks(targets, effectiveOptions, formats, format, {
         baselineDirectory: opts.baselineDirectory,
         baselineByConversation: opts.baselineByConversation,
         onTaskCreated: opts.onTaskCreated,
@@ -1681,6 +1721,7 @@ function ExportToolBody({
         setLightbox(null);
       }
       refetchTasks();
+      notifyTaskCreated(taskIds[taskIds.length - 1]);
     } catch (e) {
       dialog.error('启动导出失败', e instanceof Error ? e.message : String(e));
     } finally {
@@ -1734,11 +1775,12 @@ function ExportToolBody({
         media,
       });
       if (!savePolicy) return;
+      let lastTaskId: unknown;
       for (const t of targets) {
         // 多格式合并为同一个任务：所有格式写进同一 bundle，媒体/头像/装扮只带一份。
         if (!isCurrent()) return;
         const fmt0 = formats[0] ?? format;
-        await client.account.guildDirectStartExport.mutate({
+        lastTaskId = await client.account.guildDirectStartExport.mutate({
           ...structuredExportOptions(options, formats, options.chatlab),
           ...binding,
           includeIntegrityReport: options.includeIntegrityReport ?? false,
@@ -1761,6 +1803,7 @@ function ExportToolBody({
       setGuildSelection(new Set());
       setLightbox(null);
       refetchTasks();
+      notifyTaskCreated(lastTaskId);
     } catch (e) {
       dialog.error('启动频道私聊导出失败', e instanceof Error ? e.message : String(e));
     } finally {
@@ -1786,7 +1829,7 @@ function ExportToolBody({
       const name = `${group.name} 群相册`;
       const savePolicy = await prepareSave(intent, { kind: 'bundle', name });
       if (!savePolicy || !isCurrent()) return;
-      await client.account.startGroupAlbumExport.mutate({
+      const taskId = await client.account.startGroupAlbumExport.mutate({
         profile: result.profile,
         incrementalSupport: result.incrementalSupport,
         metadataFormat: result.metadataFormat,
@@ -1802,6 +1845,7 @@ function ExportToolBody({
         setAlbumGroupId(null);
         setAlbumExport(null);
         refetchTasks();
+        notifyTaskCreated(taskId);
       }
     } catch (e) {
       dialog.error('群相册导出失败', e instanceof Error ? e.message : String(e));
@@ -1826,7 +1870,7 @@ function ExportToolBody({
       const name = `${group.name} 群文件`;
       const savePolicy = await prepareSave(intent, { kind: 'bundle', name });
       if (!savePolicy || !isCurrent()) return;
-      await client.account.startGroupFileExport.mutate({
+      const taskId = await client.account.startGroupFileExport.mutate({
         profile: result.profile,
         incrementalSupport: result.incrementalSupport,
         metadataFormat: result.metadataFormat,
@@ -1842,6 +1886,7 @@ function ExportToolBody({
         setFileGroupId(null);
         setFileExport(null);
         refetchTasks();
+        notifyTaskCreated(taskId);
       }
     } catch (e) {
       dialog.error('群文件导出失败', e instanceof Error ? e.message : String(e));
@@ -2250,8 +2295,211 @@ function ExportToolBody({
     return () => onTaskDetailOpenChange?.(false);
   }, [taskDetailOverlayOpen, onTaskDetailOpenChange]);
 
+  const buildHandoffDraft = (): ExportHandoffDraft => {
+    const resolvedMode: ExportMode =
+      mode === 'full' && execution === 'scheduled' ? 'scheduled' : mode;
+    const base: ExportHandoffDraft = {
+      mode: resolvedMode,
+      fixedScope: false,
+      ...(initialBaselineDirectory ? { baselineDirectory: initialBaselineDirectory } : {}),
+      ...(databaseTarget ? { databaseTarget: { ...databaseTarget } } : {}),
+    };
+    if (mode === 'database') return base;
+    if (mode === 'full') {
+      const selectedIds = [...chatSelection];
+      if (selectedIds.length === 1) {
+        const id = selectedIds[0]!;
+        const matched = convItems.find((item) => item.id === id);
+        const initialTarget = initialMessageConversationTarget(initialSelection);
+        const kind = matched?.kind ?? (initialTarget?.id === id ? initialTarget.kind : 'c2c');
+        const prefix = kind === 'group' ? 'group' : 'direct';
+        const ids = messageSelections[id];
+        const preserveForward =
+          initialSelection?.owner.kind === 'messages' &&
+          initialSelection.owner.forwardTarget &&
+          initialSelection.scope.type === 'items' &&
+          ids?.length === 1 &&
+          ids[0] === initialSelection.scope.ids[0] &&
+          initialConversationIds(initialSelection)[0] === id;
+        return {
+          ...base,
+          selection: {
+            owner: {
+              kind: 'messages',
+              container: `${prefix}:${id}`,
+              ...(preserveForward && initialSelection?.owner.forwardTarget
+                ? { forwardTarget: structuredClone(initialSelection.owner.forwardTarget) }
+                : {}),
+            },
+            scope: ids !== undefined ? { type: 'items', ids: [...ids] } : { type: 'all' },
+          },
+        };
+      }
+      if (selectedIds.length > 1) {
+        return {
+          ...base,
+          selection: {
+            owner: { kind: 'conversations', container: 'recent' },
+            scope: { type: 'items', ids: selectedIds },
+          },
+        };
+      }
+      return initialSelection
+        ? { ...base, selection: createToolDraft('', initialSelection).selection }
+        : base;
+    }
+    if (mode === 'guild') {
+      const ids = [...guildSelection];
+      if (ids.length === 1) {
+        const nodeId = ids[0]!;
+        const msgIds = guildMessageSelections[nodeId];
+        return {
+          ...base,
+          selection: {
+            owner: { kind: 'guild-direct', container: nodeId },
+            scope: msgIds !== undefined ? { type: 'items', ids: [...msgIds] } : { type: 'all' },
+          },
+        };
+      }
+      if (ids.length > 1) {
+        return {
+          ...base,
+          selection: {
+            owner: { kind: 'guild-conversations', container: 'recent' },
+            scope: { type: 'items', ids },
+          },
+        };
+      }
+    }
+    if (mode === 'qzone') {
+      const uins = [...spaceSelection];
+      if (uins.length === 1) {
+        const uin = uins[0]!;
+        const tids = postSelections[uin];
+        return {
+          ...base,
+          selection: {
+            owner: { kind: 'qzone-posts', container: uin },
+            scope: tids !== undefined ? { type: 'items', ids: [...tids] } : { type: 'all' },
+          },
+        };
+      }
+      if (uins.length > 1) {
+        const refs = uins.flatMap((uin) =>
+          (postSelections[uin] ?? []).map((tid) => ({ kind: 'qzone-post' as const, uin, tid })),
+        );
+        if (refs.length) {
+          return {
+            ...base,
+            selection: {
+              owner: { kind: 'qzone-posts', container: uins[0]! },
+              scope: { type: 'references', items: refs },
+            },
+          };
+        }
+      }
+    }
+    if (mode === 'contacts') {
+      if (contactScope === 'groups') {
+        return {
+          ...base,
+          selection: {
+            owner: { kind: 'contacts', container: 'group-list' },
+            scope:
+              groupListIds !== undefined
+                ? { type: 'items', ids: [...groupListIds] }
+                : { type: 'all' },
+          },
+        };
+      }
+      if (contactScope === 'group') {
+        const groupCodes = [...contactGroupIds];
+        if (groupCodes.length === 1) {
+          const code = groupCodes[0]!;
+          const members = memberUids[code];
+          return {
+            ...base,
+            selection: {
+              owner: { kind: 'contacts', container: `group:${code}` },
+              scope: members !== undefined ? { type: 'items', ids: [...members] } : { type: 'all' },
+            },
+          };
+        }
+        return {
+          ...base,
+          selection: {
+            owner: { kind: 'contacts', container: 'groups' },
+            scope: groupCodes.length ? { type: 'items', ids: groupCodes } : { type: 'all' },
+          },
+        };
+      }
+      return {
+        ...base,
+        selection: {
+          owner: { kind: 'contacts', container: 'friends' },
+          scope:
+            friendUids !== undefined ? { type: 'items', ids: [...friendUids] } : { type: 'all' },
+        },
+      };
+    }
+    if (mode === 'collection') {
+      return {
+        ...base,
+        selection: {
+          owner: { kind: 'collections', container: 'all' },
+          scope:
+            collectionIds !== undefined
+              ? { type: 'items', ids: [...collectionIds] }
+              : { type: 'all' },
+        },
+      };
+    }
+    if (mode === 'album' && albumGroupId) {
+      return {
+        ...base,
+        selection: {
+          owner: { kind: 'group-albums', container: albumGroupId },
+          scope: { type: 'all' },
+        },
+      };
+    }
+    if (mode === 'groupfile' && fileGroupId) {
+      return {
+        ...base,
+        selection: {
+          owner: { kind: 'group-files', container: fileGroupId },
+          scope: { type: 'all' },
+        },
+      };
+    }
+    return initialSelection
+      ? { ...base, selection: createToolDraft('', initialSelection).selection }
+      : base;
+  };
+
+  const openInPageButton = onOpenInPage ? (
+    <button
+      type="button"
+      className="weq-exp-open-in-page"
+      disabled={submitting}
+      onClick={() => onOpenInPage(buildHandoffDraft())}
+    >
+      <ExternalLink size={14} aria-hidden />
+      转到归档与导出页
+    </button>
+  ) : null;
+  const combinedHeaderActions =
+    headerActions || openInPageButton ? (
+      <>
+        {headerActions}
+        {openInPageButton}
+      </>
+    ) : null;
+
   return (
-    <div className={`weq-exp weq-export-tool is-${surface}`}>
+    <div
+      className={`weq-exp weq-export-tool is-${surface}${presentation === 'page' ? ' is-page' : ''}`}
+    >
       {report.dialog}
       {serverLocation && (
         <ServerSavePrompt name={serverLocation.name} onChoose={chooseServerLocation} />
@@ -2320,11 +2568,16 @@ function ExportToolBody({
                   <span>{activeMode.desc}</span>
                 </span>
               </div>
-              {modeLocked ? (
-                <span className="weq-exp-pane-kind">
-                  <Layers size={13} aria-hidden />
-                  {activeMode.label}
-                </span>
+              {modeLocked || combinedHeaderActions ? (
+                <div className="weq-exp-pane-actions">
+                  {modeLocked ? (
+                    <span className="weq-exp-pane-kind">
+                      <Layers size={13} aria-hidden />
+                      {activeMode.label}
+                    </span>
+                  ) : null}
+                  {combinedHeaderActions}
+                </div>
               ) : null}
             </header>
 
@@ -2412,7 +2665,7 @@ function ExportToolBody({
                   initialSelection={initialSelection}
                   prepareSave={prepareSave}
                   isCurrent={isCurrent}
-                  onStarted={refetchTasks}
+                  onStarted={onSubPaneStarted}
                   disabled={pickingSaveDirectory || globalSettings.isLoading}
                 />
               ) : mode === 'persona-bot' ? (
@@ -2422,7 +2675,7 @@ function ExportToolBody({
                   initialSelection={initialSelection}
                   prepareSave={prepareSave}
                   isCurrent={isCurrent}
-                  onStarted={refetchTasks}
+                  onStarted={onSubPaneStarted}
                   disabled={pickingSaveDirectory || globalSettings.isLoading}
                 />
               ) : mode === 'database' ? (
@@ -2431,14 +2684,14 @@ function ExportToolBody({
                     key={accountUin}
                     accountUin={accountUin}
                     target={databaseTarget}
-                    onStarted={refetchTasks}
+                    onStarted={onSubPaneStarted}
                   />
                 ) : (
                   <div role="status">请先进入账号</div>
                 )
               ) : mode === 'emojipack' ? (
                 <EmojiPackExportPane
-                  onStarted={refetchTasks}
+                  onStarted={onSubPaneStarted}
                   prepareSave={prepareSave}
                   disabled={pickingSaveDirectory || globalSettings.isLoading}
                   binding={saveBinding ?? undefined}
@@ -3048,6 +3301,7 @@ function ExportToolBody({
               ? () => setEditingList(true)
               : undefined
           }
+          headerActions={combinedHeaderActions}
           scopeSummary={
             lightbox === 'qzone' &&
             [...spaceSelection].some((id) => postSelections[id] !== undefined)

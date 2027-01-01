@@ -7,7 +7,6 @@ import {
   CircleArrowUp,
   ClockArrowDown,
   Download,
-  Package,
   Palette,
   RefreshCw,
   ScanText,
@@ -18,6 +17,9 @@ import {
   Sticker,
   Wrench,
 } from 'lucide-react';
+import { SETTINGS_PAGE_ICONS } from './pageIcons.shared';
+
+const EnhancementPacksIcon = SETTINGS_PAGE_ICONS['enhancement-packs'];
 import { trpc } from '../../trpc/client';
 import { useTabActive } from '../RetainedTabs.shared';
 import { useTaskPage } from '../../hooks/useTaskPage';
@@ -155,7 +157,7 @@ export function EnhancementPacksSection() {
       ) : null}
       <Card
         title="增强包管理"
-        icon={<Package size={15} />}
+        icon={<EnhancementPacksIcon size={15} />}
         settingId="enhancement-management"
         action={
           <div className="weq-enhancement-batch-actions">

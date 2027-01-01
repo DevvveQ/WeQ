@@ -16,17 +16,8 @@ import { useCallback, useEffect, useRef, useState, type ReactElement, type React
 import { z } from 'zod/v3';
 import { MarketFaceDetail } from '../../components/MarketFaceLightbox';
 import { MarketPackAddButton, MarketPackTitleButton } from '../../components/MarketPackAccount';
-import {
-  ArrowLeft,
-  Store,
-  X,
-  RefreshCw,
-  Loader2,
-  Download,
-  Plus,
-  SearchX,
-  Sticker,
-} from 'lucide-react';
+import { ArrowLeft, Store, X, RefreshCw, Loader2, Download, Plus, SearchX } from 'lucide-react';
+import { DRESS_KIND_ICONS } from '../../lib/featureIcons.shared';
 import type { MarketPackFeeType, ExportSavePolicy } from '@weq/service';
 import { trpc, client } from '../../trpc/client';
 import { useMultiSelection, type MultiSelectionItemProps } from '../../hooks/useMultiSelection';
@@ -319,7 +310,11 @@ function PackDetailPane({
       ) : !detail.data ? (
         <div className="weq-mface-lb-state is-error">无法获取这组表情（网络问题或包不存在）</div>
       ) : items.length === 0 ? (
-        <EmptyState compact icon={<Sticker />} title="这个表情包暂时没有可显示的表情" />
+        <EmptyState
+          compact
+          icon={<DRESS_KIND_ICONS.emoji />}
+          title="这个表情包暂时没有可显示的表情"
+        />
       ) : (
         <div className="weq-mface-lb-scroll weq-emb-emoji-scroll">
           <div className="weq-mface-lb-grid">

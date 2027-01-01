@@ -1,19 +1,26 @@
 import { usePreferenceState } from '../../lib/clientPreferences';
 import { NumericText } from '../../components/NumericText';
-import { useState } from 'react';
-import { Download, X } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { Download, ExternalLink, X } from 'lucide-react';
 import { Modal } from '../../components/Dialog';
 import { client } from '../../trpc/client';
 import { ExportReportControl } from './ExportReportControl';
 import { StructuredExportControls } from './StructuredExportControls';
 import { structuredExportOptions } from './StructuredExportControls.shared';
+import type { ExportHandoffDraft } from './ArchiveExportPage.shared';
 
 export function CollectionExportDialog({
   cids,
   onClose,
+  onOpenInPage,
+  headerActions,
+  onTaskCreated,
 }: {
   cids?: string[];
   onClose: () => void;
+  onOpenInPage?: (draft: ExportHandoffDraft) => void;
+  headerActions?: ReactNode;
+  onTaskCreated?: (taskId: string) => void;
 }) {
   const [format, setFormat] = usePreferenceState('collectionExportFormat');
   const [structured, setStructured] = usePreferenceState('collectionExportDetails');
@@ -25,13 +32,14 @@ export function CollectionExportDialog({
     setBusy(true);
     setError('');
     try {
-      await client.account.startCollectionExport.mutate({
+      const id = await client.account.startCollectionExport.mutate({
         ...structuredExportOptions(structured, [format]),
         name: cids ? `收藏_${cids.length}条` : '全部收藏',
         format,
         cids,
         includeIntegrityReport,
       });
+      if (typeof id === 'string' && id) onTaskCreated?.(id);
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -81,6 +89,27 @@ export function CollectionExportDialog({
         />
         {error ? <p role="alert">{error}</p> : null}
         <div className="weq-dialog-actions">
+          {headerActions}
+          {onOpenInPage ? (
+            <button
+              type="button"
+              className="weq-exp-open-in-page"
+              disabled={busy}
+              onClick={() =>
+                onOpenInPage({
+                  mode: 'collection',
+                  selection: {
+                    owner: { kind: 'collections', container: 'all' },
+                    scope: cids ? { type: 'items', ids: [...cids] } : { type: 'all' },
+                  },
+                  fixedScope: false,
+                })
+              }
+            >
+              <ExternalLink size={14} aria-hidden />
+              转到归档与导出页
+            </button>
+          ) : null}
           <button
             type="button"
             className="weq-action-primary"

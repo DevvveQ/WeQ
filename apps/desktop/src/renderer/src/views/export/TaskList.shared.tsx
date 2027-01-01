@@ -11,16 +11,8 @@
  */
 
 import type { ReactElement } from 'react';
-import {
-  Bookmark,
-  Contact,
-  Globe,
-  FolderOpen,
-  Sticker,
-  Users,
-  UserRound,
-  MessagesSquare,
-} from 'lucide-react';
+import { FolderOpen, UserRound, UsersRound } from 'lucide-react';
+import { DRESS_KIND_ICONS, EXPORT_MODE_ICONS, FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { exportTaskDisplay, taskDisplayTitle, type TaskDisplay } from '@weq/service/task-display';
 import '../../styles/chat-export-continuation.css';
 
@@ -198,14 +190,45 @@ export function taskTitle(t: UiTask): string {
 
 /** 任务类型图标（消息 / 联系人 / QQ 空间 / 收藏 / 商城表情）。 */
 export function taskIcon(t: UiTask): ReactElement {
-  if (t.resource?.kind === 'composition') return <MessagesSquare size={15} />;
-  if (t.resource) return <FolderOpen size={15} />;
-  if (t.isMarketPack) return <Sticker size={15} />;
-  if (t.isEmojiPack) return <Sticker size={15} />;
-  if (t.isQzone) return <Globe size={15} />;
-  if (t.isContacts) return <Contact size={15} />;
-  if (t.isCollection) return <Bookmark size={15} />;
-  return t.kind === 'group' ? <Users size={15} /> : <UserRound size={15} />;
+  switch (t.resource?.kind) {
+    case 'composition':
+      return <FEATURE_ICONS.composition size={15} />;
+    case 'database':
+      return <EXPORT_MODE_ICONS.database size={15} />;
+    case 'group-albums':
+      return <FEATURE_ICONS.groupAlbum size={15} />;
+    case 'group-files':
+      return <FEATURE_ICONS.groupFile size={15} />;
+    case 'mail-messages':
+    case 'mail-attachment':
+      return <FEATURE_ICONS.mail size={15} />;
+    case 'qzone-albums':
+      return <FEATURE_ICONS.qzone size={15} />;
+    case 'annual-report':
+      return <FEATURE_ICONS.annual size={15} />;
+    case 'analytics-report':
+      return <FEATURE_ICONS.analysis size={15} />;
+    case 'persona-bot':
+      return <FEATURE_ICONS.clone size={15} />;
+    case 'assistant-artifact':
+      return <FEATURE_ICONS.assistant size={15} />;
+    case 'decoration':
+      return <FEATURE_ICONS.dressup size={15} />;
+    case 'market-image':
+      return <DRESS_KIND_ICONS.emoji size={15} />;
+    case 'favorite-emoji':
+      return <EXPORT_MODE_ICONS.emojipack size={15} />;
+    default:
+      if (t.resource) return <FolderOpen size={15} />;
+  }
+  if (t.isMarketPack) return <DRESS_KIND_ICONS.emoji size={15} />;
+  if (t.isEmojiPack) return <EXPORT_MODE_ICONS.emojipack size={15} />;
+  if (t.isQzone) return <FEATURE_ICONS.qzone size={15} />;
+  if (t.isContacts) return <FEATURE_ICONS.contacts size={15} />;
+  if (t.isCollection) return <FEATURE_ICONS.collections size={15} />;
+  if (t.isGuild) return <FEATURE_ICONS.guildDirect size={15} />;
+  if (t.isGenerated) return <EXPORT_MODE_ICONS.generated size={15} />;
+  return t.kind === 'group' ? <UsersRound size={15} /> : <UserRound size={15} />;
 }
 
 /** 自动保存中的任务不重复提供手动入口，旧版未保存结果仍可取回。 */

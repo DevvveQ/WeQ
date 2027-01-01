@@ -5,7 +5,10 @@ import { filterByName } from '../lib/nameSearch';
 import { NumericText } from './NumericText';
 import { TimeLabel } from './TimeLabel';
 import { eventTimeFormatter } from '@weq/time';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { z } from 'zod/v3';
+import { usePageState } from './PageSnapshots.shared';
+import { pageValue } from '../lib/pageSnapshots';
 import { TaskProgressBar } from './tasks/TaskProgressBar';
 import { TaskQuickActions, type TaskQuickAction } from './tasks/TaskQuickActions';
 import {
@@ -19,6 +22,7 @@ import {
   CircleSlash,
   Clock3,
   CloudDownload,
+  ExternalLink,
   FlipHorizontal2,
   History,
   Info,
@@ -37,6 +41,10 @@ import {
 } from 'lucide-react';
 import { classifyChatType } from '@weq/codec';
 import type { RoamingTarget } from '@weq/service';
+import type {
+  RoamingBackfillDraftRange,
+  RoamingBackfillHandoffDraft,
+} from '../views/export/ArchiveExportPage.shared';
 import { trpc } from '../trpc/client';
 import { useQQAutoRefresh } from '../hooks/useQQAutoRefresh';
 import { useDialog } from './Dialog.shared';
@@ -91,20 +99,35 @@ const RANGE_PRESETS = [
 export function RoamingBackfillPanel({
   initialTarget,
   initialTargets = [],
+  initialRange,
+  initialBeforeOldest,
+  initialIntervalMs,
   surface = 'all',
+  presentation = 'modal',
   targetMode = 'select',
   taskId,
   onSubmitted,
+  onOpenInPage,
+  headerActions,
   managementActions,
   archived = false,
 }: {
   initialTarget?: RoamingTarget;
   initialTargets?: RoamingTarget[];
+  initialRange?: RoamingBackfillDraftRange;
+  initialBeforeOldest?: boolean;
+  initialIntervalMs?: number;
   surface?: 'all' | 'tasks';
+  /** 呈现形态：`'modal'` 保持轻弹窗布局，`'page'` 适配独立主页面布局。 */
+  presentation?: 'modal' | 'page';
   targetMode?: 'select' | 'fixed';
   /** 统一任务列表仅展开选中任务，沿用原有续作、回执与覆盖口径。 */
   taskId?: string;
   onSubmitted?: (taskId: string) => void;
+  /** 轻弹窗场景一键带着当前目标与范围转入独立「归档与导出」页的漫游补录页签。 */
+  onOpenInPage?: (draft: RoamingBackfillHandoffDraft) => void;
+  /** 顶部状态栏右侧附加动作槽位。 */
+  headerActions?: ReactNode;
   managementActions?: TaskQuickAction[];
   archived?: boolean;
 }) {
@@ -123,18 +146,56 @@ export function RoamingBackfillPanel({
   const singleTarget = fixedTargets.length === 1 ? fixedTargets[0] : undefined;
   const invalidFixedTargets =
     fixed && (!fixedTargets.length || fixedTargets.some((target) => !addressable(target)));
-  const [selected, setSelected] = useState<Set<string>>(
-    new Set(
-      [...initialTargets, ...(initialTarget ? [initialTarget] : [])]
-        .filter(addressable)
-        .map(targetKey),
-    ),
+  const persistInPage =
+    presentation === 'page' &&
+    surface !== 'tasks' &&
+    targetMode !== 'fixed' &&
+    fixedTargets.length === 0 &&
+    !initialRange?.start &&
+    !initialRange?.end &&
+    initialBeforeOldest === undefined &&
+    initialIntervalMs === undefined;
+  const [selected, setSelected] = usePageState<Set<string>>(
+    'roaming:selected',
+    () =>
+      new Set(
+        [...initialTargets, ...(initialTarget ? [initialTarget] : [])]
+          .filter(addressable)
+          .map(targetKey),
+      ),
+    pageValue.stringSet,
+    true,
+    persistInPage,
   );
   const [query, setQuery] = useState('');
-  const [start, setStart] = useState('');
-  const [end, setEnd] = useState('');
-  const [beforeOldest, setBeforeOldest] = useState(false);
-  const [intervalMs, setIntervalMs] = useState(500);
+  const [start, setStart] = usePageState<string>(
+    'roaming:start',
+    initialRange?.start ?? '',
+    z.string(),
+    true,
+    persistInPage,
+  );
+  const [end, setEnd] = usePageState<string>(
+    'roaming:end',
+    initialRange?.end ?? '',
+    z.string(),
+    true,
+    persistInPage,
+  );
+  const [beforeOldest, setBeforeOldest] = usePageState<boolean>(
+    'roaming:before-oldest',
+    initialBeforeOldest ?? false,
+    z.boolean(),
+    true,
+    persistInPage,
+  );
+  const [intervalMs, setIntervalMs] = usePageState<number>(
+    'roaming:interval-ms',
+    initialIntervalMs ?? 500,
+    z.number(),
+    true,
+    persistInPage,
+  );
   const [validInterval, setValidInterval] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const autoRefresh = useQQAutoRefresh(true);
@@ -223,7 +284,7 @@ export function RoamingBackfillPanel({
     setSelected((current) =>
       current.has(initialKey) ? current : new Set([...current, initialKey]),
     );
-  }, [fixed, initialKey]);
+  }, [fixed, initialKey, setSelected]);
   const observedHere = useRef(new Set<string>());
   const jobs = (state.data?.jobs ?? []).filter((job) =>
     taskId
@@ -336,8 +397,22 @@ export function RoamingBackfillPanel({
       targetInfo.get(targetKey(target))?.uin ?? uinByUid.get(target.conv),
     );
 
+  const buildHandoffDraft = (): RoamingBackfillHandoffDraft => ({
+    targets: (fixed
+      ? fixedTargets
+      : targets.filter((target) => selected.has(targetKey(target)))
+    ).map((target) => ({ ...target })),
+    targetMode: 'select',
+    ...(start || end ? { range: { ...(start ? { start } : {}), ...(end ? { end } : {}) } } : {}),
+    beforeOldest,
+    intervalMs,
+  });
+
   return (
-    <div className="weq-roaming-panel" {...multi.rootProps}>
+    <div
+      className={`weq-roaming-panel${presentation === 'page' ? ' is-page' : ''}`}
+      {...multi.rootProps}
+    >
       <div className="weq-roaming-body">
         <div className="weq-roaming-statusline">
           <span
@@ -366,6 +441,18 @@ export function RoamingBackfillPanel({
             </span>
           ) : null}
           <span className="weq-roaming-statusline-spacer" />
+          {surface !== 'tasks' ? headerActions : null}
+          {surface !== 'tasks' && onOpenInPage ? (
+            <button
+              type="button"
+              className="weq-roaming-ghostbtn weq-roaming-open-in-page"
+              disabled={plan.isLoading}
+              onClick={() => onOpenInPage(buildHandoffDraft())}
+            >
+              <ExternalLink size={13} aria-hidden />
+              转到归档与导出页
+            </button>
+          ) : null}
         </div>
         {staleBackend ? (
           <p role="alert" className="weq-roaming-notice is-error">

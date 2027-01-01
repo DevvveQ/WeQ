@@ -23,6 +23,13 @@ export interface CompositionRequest {
   draft: MfDraft;
   pending?: boolean;
   error?: string;
+  /**
+   * 请求去向：
+   * - `'draft'`：追加到当前正在编辑的合成草稿并自动持久化
+   * - `'material'`：静默收入素材箱（素材库），保留当前编辑草稿与持久化记录不覆盖
+   * 未指定时：工作区可见则追加到当前草稿；工作区未打开时静默收入素材箱。
+   */
+  destination?: 'draft' | 'material';
 }
 export const COMPOSITION_DRAG_TYPE = 'application/x-weq-composition-entry';
 
@@ -179,6 +186,18 @@ export function appendCompositionNodes(draft: MfDraft, nodes: readonly MfNode[])
     identify(node.segs);
   }
   return { ...draft, updatedAt: Math.floor(Date.now() / 1000), nodes: [...draft.nodes, ...copies] };
+}
+
+/** 将外部传入的消息草稿归一化为可独立入箱的素材条目（生成新身份并校验内容非空）。 */
+export function prepareCompositionMaterialDraft(source: MfDraft): MfDraft {
+  const prepared = appendCompositionNodes(createEmptyDraft(), source.nodes);
+  if (!prepared.nodes.some((node) => node.segs.some(segHasContent))) {
+    throw new Error('没有可加入素材箱的消息内容');
+  }
+  return {
+    ...prepared,
+    title: typeof source.title === 'string' ? source.title.trim() : '',
+  };
 }
 
 export function compositionText(draft: MfDraft): string {

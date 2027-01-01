@@ -2,8 +2,8 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
 
-const TIMEOUT_MS = 2000;
-const MAX_OUTPUT = 256 * 1024;
+const TIMEOUT_MS = 5000;
+const MAX_OUTPUT = 2 * 1024 * 1024;
 const MAX_ACTIVE_PROBES = 8;
 
 /** 同一账号的 `nt_msg.db` 同时被多个 QQ 进程打开（例如官网版与 App Store 版双开同一账号）。 */
@@ -147,11 +147,28 @@ export function createQqOnlineProbe(
       process.once('close', (code) => {
         output += decoder.end();
         child = null;
-        if (settled || failed || code !== 0) {
+        if (settled || failed) {
           clearTimeout(timer);
+          clear();
+          return;
+        }
+        if (code !== 0) {
           // pgrep/lsof 查无匹配均返回 1；只有无输出、无诊断时才视为确定未发现。
-          if (!settled && !failed && code === 1 && !output && !hasStderr) settle(null);
-          else fail(`QQ 在线探测失败（${stage}，退出码 ${code}），尚未确认是否离线。`);
+          // lsof 在多 PID 之一刚退出时会带有效输出且无 stderr 返回 1，继续按实测输出解析。
+          if (code === 1 && !hasStderr) {
+            if (!output) {
+              clearTimeout(timer);
+              settle(null);
+              clear();
+              return;
+            }
+            if (stage === 'lsof') {
+              done(output);
+              return;
+            }
+          }
+          clearTimeout(timer);
+          fail(`QQ 在线探测失败（${stage}，退出码 ${code}），尚未确认是否离线。`);
           clear();
           return;
         }
@@ -173,9 +190,12 @@ export function createQqOnlineProbe(
         clear();
         return;
       }
+      // -b/-w 跳过挂载表 stat/readlink 及每挂载一次的 fork 子进程（Electron 默认将
+      // RLIMIT_NOFILE 抬到 1,048,575，高负载下多次 fork 极易超时），也避免被异常挂载阻塞；
+      // 仅列出数值 fd，由 parseQqDbHolderPids 按规范路径精确匹配。
       run(
         '/usr/sbin/lsof',
-        ['-nP', '-a', '-p', pids.join(','), '-F0pcn', '--', target],
+        ['-b', '-w', '-nP', '-a', '-p', pids.join(','), '-d', '^txt,^cwd,^rtd', '-F0pcn'],
         (output) => {
           clearTimeout(timer);
           const holders = parseQqDbHolderPids(output, target);

@@ -1,10 +1,12 @@
 import {
   Component,
+  isValidElement,
   useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type CSSProperties,
   type Key,
   type ReactNode,
@@ -15,6 +17,12 @@ import { useVirtualTimeline } from '../../hooks/useVirtualTimeline';
 import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 import { useChatImagePredownload } from '../../hooks/useChatImagePredownload';
 import { usePreferenceValue } from '../../lib/clientPreferences';
+import {
+  shouldShowBubbleAvatar,
+  useBubbleLayoutPreference,
+  type BubbleAvatarAlign,
+  type BubbleAvatarScope,
+} from '../../lib/bubbleLayoutPreferences';
 import { estimateTimelineCharsPerLine, estimateTimelineRowHeight } from '../../lib/timelinePreload';
 import { estimateTimelinePrewarmBytes } from '../../lib/timelinePrewarm';
 import type { Message } from './types';
@@ -22,6 +30,7 @@ import type { TimelineDisplayRow } from './grayTipFold';
 import {
   buildScrollPreviewPlan,
   messageTimelineSpacing,
+  resolveBaseScrollPaddingBottom,
   stickyAvatarSpans,
   stickyAvatarTrackBounds,
   visibleMessageGroupSpans,
@@ -671,6 +680,8 @@ function computeScrollPreviewPlan(
   rowSpacing: (index: number) => number,
   deleted: ReadonlySet<string>,
   ownSenderId: string,
+  avatarScope: BubbleAvatarScope,
+  conversationType?: 'group' | 'direct',
 ): ScrollPreviewPlan | null {
   const { virtualizer, items, margin } = timeline;
   const range = virtualizer.range;
@@ -694,12 +705,15 @@ function computeScrollPreviewPlan(
     rowSpacing,
     deleted,
     ownSenderId,
+    avatarScope,
+    conversationType,
   });
 }
 
 function renderScrollPreview(
   plan: ScrollPreviewPlan,
   selectionMode: boolean,
+  avatarAlign: BubbleAvatarAlign,
   previewLayerRef: RefObject<HTMLDivElement | null>,
   previewRowRefs: RefObject<Map<Key, { el: HTMLDivElement; index: number }>>,
 ) {
@@ -739,9 +753,10 @@ function renderScrollPreview(
               data-self={row.self || undefined}
               data-grouped={row.grouped || undefined}
               data-muted={row.muted || undefined}
+              data-avatar-align={avatarAlign === 'bottom' ? 'bottom' : undefined}
               style={{ top: row.top, maxHeight: row.maxHeight }}
             >
-              {!row.grouped ? (
+              {row.hideAvatar ? null : !row.grouped ? (
                 <span className="weq-timeline-scroll-preview-avatar" />
               ) : (
                 <span className="weq-timeline-scroll-preview-avatar-spacer" />
@@ -799,6 +814,9 @@ function ChatTimelineContent({
   children,
 }: ChatTimelineProps) {
   const multiImageLayout = usePreferenceValue('multiImageLayout');
+  const bubbleAvatarScope = useBubbleLayoutPreference('bubbleAvatarScope');
+  const bubbleAvatarAlign = useBubbleLayoutPreference('bubbleAvatarAlign');
+  const [scrollPaddingBottom, setScrollPaddingBottom] = useState(20);
   const ids = useMemo(
     () => (displayRows ? displayRows.map((row) => row.id) : messages.map(({ id }) => id)),
     [displayRows, messages],
@@ -1091,7 +1109,15 @@ function ChatTimelineContent({
   syncStickyTracksRef.current = syncStickyTracks;
   useLayoutEffect(() => {
     syncStickyTracks(true);
-  }, [syncStickyTracks, renderedItems, scope, selectionMode, timeline.margin]);
+  }, [
+    syncStickyTracks,
+    renderedItems,
+    scope,
+    selectionMode,
+    timeline.margin,
+    bubbleAvatarScope,
+    bubbleAvatarAlign,
+  ]);
   useEffect(() => {
     const contentEl = contentRef.current;
     // 虚拟模式已由 virtualizer 行级 ResizeObserver + onMeasurementsChange 同步轨道，
@@ -1105,37 +1131,88 @@ function ChatTimelineContent({
     return () => ro.disconnect();
   }, [active, contentRef, timeline.enabled, visibleSpans.length]);
 
+  const stickyLayerRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current;
+    if (!scroll || bubbleAvatarAlign !== 'bottom') return;
+    const computed = getComputedStyle(scroll);
+    const rawPaddingBottom = Number.parseFloat(computed.paddingBottom) || 0;
+    const panelExtraRaw = computed.getPropertyValue('--mobile-composer-panel-extra');
+    const resolvedPanelExtraPx = stickyLayerRef.current
+      ? Number.parseFloat(getComputedStyle(stickyLayerRef.current).scrollMarginBottom) || 0
+      : 0;
+    const singleLayout =
+      typeof document !== 'undefined' && document.documentElement.dataset.weqLayout === 'single';
+    const next = resolveBaseScrollPaddingBottom({
+      rawPaddingBottom,
+      panelExtraRaw,
+      resolvedPanelExtraPx,
+      singleLayout,
+    });
+    setScrollPaddingBottom((prev) => (prev === next ? prev : next));
+  }, [bubbleAvatarAlign, mobileWeb, scope, scrollRef, timeline.margin]);
   const stickyLayerStyle = useMemo(
-    () => ({ '--weq-sticky-scroll-padding-top': `${timeline.margin}px` }) as CSSProperties,
-    [timeline.margin],
+    () =>
+      ({
+        '--weq-sticky-scroll-padding-top': `${timeline.margin}px`,
+        '--weq-sticky-scroll-padding-bottom': `${scrollPaddingBottom}px`,
+      }) as CSSProperties,
+    [scrollPaddingBottom, timeline.margin],
   );
-  const stickyAvatar =
-    active && renderStickyAvatar && visibleSpans.length > 0 ? (
-      <div className="weq-sticky-avatar-layer" style={stickyLayerStyle}>
-        {visibleSpans.map((span) => {
-          const message = messages[span.firstMessageIndex];
-          const firstKey = keys[span.firstRowIndex];
-          if (!message || firstKey === undefined) return null;
-          const content = renderStickyAvatar(message);
-          if (!content) return null;
-          return (
-            <div
-              key={firstKey}
-              className="weq-sticky-avatar-track"
-              data-sticky-span={`${span.firstRowIndex}-${span.lastRowIndex}`}
-              ref={(node) => {
-                if (node) stickyTrackRefs.current.set(firstKey, node);
-                else stickyTrackRefs.current.delete(firstKey);
-              }}
-            >
+  const sceneConversationType: 'group' | 'direct' | undefined =
+    predownloadScene === 'group' ? 'group' : predownloadScene === 'c2c' ? 'direct' : undefined;
+  const stickyAvatarTracks =
+    active && renderStickyAvatar && visibleSpans.length > 0
+      ? visibleSpans
+          .map((span) => {
+            const message = messages[span.firstMessageIndex];
+            const firstKey = keys[span.firstRowIndex];
+            if (!message || firstKey === undefined) return null;
+            const content = renderStickyAvatar(message);
+            if (!content) return null;
+            const conversationType =
+              sceneConversationType ??
+              (isValidElement<{ conversation?: { type?: string } }>(content.node)
+                ? content.node.props.conversation?.type
+                : undefined);
+            if (
+              !shouldShowBubbleAvatar({
+                scope: bubbleAvatarScope,
+                mine: content.mine,
+                conversationType,
+              })
+            ) {
+              return null;
+            }
+            return (
               <div
-                className={`weq-sticky-avatar-item${content.mine ? ' is-mine' : ''}${content.deleted ? ' is-deleted' : ''}${selectionMode ? ' is-selection-mode' : ''}`}
+                key={firstKey}
+                className="weq-sticky-avatar-track"
+                data-sticky-span={`${span.firstRowIndex}-${span.lastRowIndex}`}
+                ref={(node) => {
+                  if (node) stickyTrackRefs.current.set(firstKey, node);
+                  else stickyTrackRefs.current.delete(firstKey);
+                }}
               >
-                {content.node}
+                <div
+                  className={`weq-sticky-avatar-item${content.mine ? ' is-mine' : ''}${content.deleted ? ' is-deleted' : ''}${selectionMode ? ' is-selection-mode' : ''}`}
+                >
+                  {content.node}
+                </div>
               </div>
-            </div>
-          );
-        })}
+            );
+          })
+          .filter(Boolean)
+      : [];
+  const stickyAvatar =
+    stickyAvatarTracks.length > 0 ? (
+      <div
+        ref={stickyLayerRef}
+        className="weq-sticky-avatar-layer"
+        data-avatar-align={bubbleAvatarAlign === 'bottom' ? 'bottom' : undefined}
+        style={stickyLayerStyle}
+      >
+        {stickyAvatarTracks}
       </div>
     ) : null;
 
@@ -1151,6 +1228,8 @@ function ChatTimelineContent({
           rowSpacing,
           deleted,
           ownSenderId,
+          bubbleAvatarScope,
+          sceneConversationType,
         )
       : null;
   const previewPlanRef = useRef<ScrollPreviewPlan | null>(previewPlan);
@@ -1184,7 +1263,13 @@ function ChatTimelineContent({
   // 完整行尚未挂载的位置用主题一致的轻量气泡兜底：静止时仅在缓冲区外保留紧凑待命带
   // （避免突然快滚或拖拽滚动条的首帧闪白），滚动中再按视口方向扩展覆盖范围，不挂滤镜层。
   const preview = previewPlan
-    ? renderScrollPreview(previewPlan, Boolean(selectionMode), previewLayerRef, previewRowRefs)
+    ? renderScrollPreview(
+        previewPlan,
+        Boolean(selectionMode),
+        bubbleAvatarAlign,
+        previewLayerRef,
+        previewRowRefs,
+      )
     : null;
   return children(timeline, captureContent, rowSpacing, preview, rowCache, stickyAvatar);
 }

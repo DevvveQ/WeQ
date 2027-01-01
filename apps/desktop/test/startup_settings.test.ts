@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StartupSection } from '../src/renderer/src/components/settings/StartupSection';
 import { useToast } from '../src/renderer/src/components/Toast.shared';
+import { acceptPreferences, retryPreferences } from '../src/renderer/src/lib/clientPreferences';
+import { DEFAULT_MAIN_NAVIGATION_LAYOUT } from '@weq/service/main-navigation';
 
 const fixture = vi.hoisted(() => ({
   data: {
@@ -225,7 +227,7 @@ describe('独立系统自启设置', () => {
       view.close();
     }
   });
-  it('主页隐藏时启动页禁用主页选项并提示自动回退到消息', () => {
+  it('主页隐藏时启动页禁用主页选项并提示自动回退到首个可见页面', () => {
     fixture.settings = {
       showWindowOnAutostart: false,
       startupPage: 'home',
@@ -239,11 +241,45 @@ describe('独立系统自启设置', () => {
       expect(homeRadio.disabled).toBe(true);
       expect(homeRadio.getAttribute('aria-checked')).toBe('false');
       expect(messagesRadio.getAttribute('aria-checked')).toBe('true');
-      expect(view.host.textContent).toContain('主页已隐藏，启动时将自动打开「消息」');
+      expect(view.host.textContent).toContain('主页已隐藏，启动时将自动回退到首个可见页面');
       act(() => homeRadio.click());
       expect(fixture.pageUpdate).not.toHaveBeenCalled();
     } finally {
       view.close();
+    }
+  });
+  it('通过主导航恢复主页后，即使旧 home.showHome 仍为 false 也立即解锁启动页主页选项', () => {
+    fixture.settings = {
+      showWindowOnAutostart: false,
+      startupPage: 'home',
+      home: { showHome: false },
+    };
+    act(() => {
+      retryPreferences();
+      acceptPreferences(
+        {
+          epoch: 'restore-home-nav',
+          revision: 1,
+          values: {
+            mainNavigationLayout: {
+              ...DEFAULT_MAIN_NAVIGATION_LAYOUT,
+              top: [...DEFAULT_MAIN_NAVIGATION_LAYOUT.top],
+            },
+          },
+          records: {},
+        },
+        false,
+      );
+    });
+    const view = mount();
+    try {
+      const radios = [...view.host.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+      const homeRadio = radios.find((button) => button.textContent === '主页')!;
+      expect(homeRadio.disabled).toBe(false);
+      expect(homeRadio.getAttribute('aria-checked')).toBe('true');
+    } finally {
+      view.close();
+      act(() => retryPreferences());
     }
   });
 });

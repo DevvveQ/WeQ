@@ -249,7 +249,7 @@ try {
     await toolbar
       .locator('button')
       .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label'))),
-    ['会话设置', '关闭群资料'],
+    ['会话设置'],
   );
   await settings.click();
   const pane = page.locator('.weq-conversation-settings-pane');

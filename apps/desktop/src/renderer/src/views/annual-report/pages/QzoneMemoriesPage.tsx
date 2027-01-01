@@ -9,7 +9,7 @@ import {
   type CSSProperties,
   type ReactElement,
 } from 'react';
-import { Heart, Lock, Play, Quote } from 'lucide-react';
+import { Lock, Play, Quote, ThumbsUp } from 'lucide-react';
 import type { QzoneMemoriesPageData, ReportQzonePost } from '@weq/service';
 import { isAllTimeYear, reportCalendarParts, reportEraLabel } from '@weq/service/report-time';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
@@ -200,7 +200,7 @@ function GemCover({
       ) : null}
       {post.likeCount != null && post.likeCount > 0 && metricName === '赞' ? (
         <span className="weq-qz-gem-like" aria-hidden>
-          <Heart size={10} fill="currentcolor" />
+          <ThumbsUp size={10} fill="currentcolor" />
           {fmt(post.likeCount)}
         </span>
       ) : null}
@@ -490,7 +490,7 @@ const ReelCard = memo(function ReelCard({
         </span>
         {liked ? (
           <span className="weq-qz-frame-like">
-            <Heart size={8} fill="currentcolor" aria-hidden />
+            <ThumbsUp size={8} fill="currentcolor" aria-hidden />
             {fmt(post.likeCount ?? 0)}
           </span>
         ) : null}

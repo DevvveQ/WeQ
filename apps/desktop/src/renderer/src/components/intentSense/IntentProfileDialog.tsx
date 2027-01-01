@@ -8,7 +8,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { AlertTriangle, BrainCircuit, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, RefreshCw, X } from 'lucide-react';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import type { IntentProfileProgress, IntentProfileStage } from '@weq/service';
 import { client, trpc } from '../../trpc/client';
 import { useAutomaticAiRestricted } from '../../lib/dataSaver';
@@ -431,7 +432,7 @@ export function IntentProfileDialog({
       <header>
         <div className="group-keyword-title">
           <span className="group-keyword-title-icon">
-            <BrainCircuit size={17} />
+            <FEATURE_ICONS.interactionProfile size={17} />
           </span>
           <div>
             <strong>互动画像</strong>

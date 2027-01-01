@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { useMobileBack } from '../hooks/useMobileNavigation';
 import { getInputModality, setInputModality } from './inputModality';
-import { hasOverlayDescendant } from './overlayStack';
+import { hasActiveModal, hasOverlayDescendant } from './overlayStack';
 import { compareSurfaceLayers } from './surfaceOrder';
 
 function captureFocusReturn(document: Document, overridePrevious?: Element | null) {
@@ -36,6 +36,31 @@ const SHELLS = '.weq-dialog-layer, .weq-overlay-layer, .weq-window-layer, .weq-f
 const POPUP_FRAMES =
   '.weq-dialog-layer, .weq-overlay-layer, .weq-window-surface, .weq-forward-window';
 const CONFIRM_BUTTON = 'button[data-weq-dialog-confirm]';
+const EDITABLE_ELEMENT =
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+
+export function isSurfaceVisible(element: HTMLElement, document: Document): boolean {
+  for (let parent: HTMLElement | null = element; parent; parent = parent.parentElement) {
+    if (
+      parent.matches('[hidden], [inert], [data-mobile-offscreen="true"]') ||
+      document.defaultView?.getComputedStyle(parent).display === 'none'
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** 侧边工作区子页（群相册/群文件/聊天分析等）打开时，Esc 不能穿透关闭底层会话或资料页。 */
+export function hasVisibleSidecarPage(document: Document, exclude?: HTMLElement | null): boolean {
+  for (const page of document.querySelectorAll<HTMLElement>(
+    '.weq-workspace-sidecar-page:not([hidden]):not([inert])',
+  )) {
+    if (exclude && (page === exclude || page.contains(exclude))) continue;
+    if (isSurfaceVisible(page, document)) return true;
+  }
+  return false;
+}
 
 export function containingSurface(element: HTMLElement): HTMLElement | null {
   return element.closest<HTMLElement>(`${ESCAPE_SURFACE}, ${SURFACES}`);
@@ -59,17 +84,7 @@ export function topSurface(
     additionalSelector ? `${surfaces}, ${additionalSelector}` : surfaces,
   )) {
     const root = surfaceRoot(item, includeEscapeSurfaces);
-    let visible = true;
-    for (let parent: HTMLElement | null = root; parent; parent = parent.parentElement) {
-      if (
-        parent.matches('[hidden], [inert]') ||
-        document.defaultView?.getComputedStyle(parent).display === 'none'
-      ) {
-        visible = false;
-        break;
-      }
-    }
-    if (visible) {
+    if (isSurfaceVisible(root, document)) {
       const order = top ? compareSurfaceLayers(root, top) : 1;
       if (!top || order > 0 || (order === 0 && !root.contains(top))) top = root;
     }
@@ -315,4 +330,64 @@ export function useSurfaceEscape(
       document.removeEventListener('keydown', handleEscape);
     };
   }, [ref, onClose, active, modal]);
+}
+
+/**
+ * 详情页（资料页等）失焦后的兜底 Esc 关闭：在 window 冒泡阶段运行，
+ * 确保页面内编辑态、菜单、浮层与侧栏弹窗在 document 阶段优先消费 Esc；
+ * 仅在页面可见、无顶层浮层/模态且焦点不在外部可编辑控件时关闭页面。
+ */
+export function usePageEscape(
+  ref: RefObject<HTMLElement | null>,
+  onClose: (() => void) | undefined,
+  active: boolean,
+) {
+  useEffect(() => {
+    const element = ref.current;
+    if (!active || !element || !onClose) return;
+    const ownerDocument = element.ownerDocument;
+    const ownerWindow = ownerDocument.defaultView;
+    if (!ownerWindow) return;
+    const ElementType = ownerWindow.Element;
+    const handleEscape = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.repeat ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey
+      )
+        return;
+      if (!element.isConnected || !isSurfaceVisible(element, ownerDocument)) return;
+      if (hasActiveModal(ownerDocument) || hasVisibleSidecarPage(ownerDocument, element)) return;
+      const top = topSurface(ownerDocument);
+      if (top && surfaceRoot(element) !== top) return;
+      const target =
+        ElementType && event.target instanceof ElementType
+          ? event.target
+          : ownerDocument.activeElement;
+      if (
+        ElementType &&
+        target instanceof ElementType &&
+        !element.contains(target) &&
+        target.closest(EDITABLE_ELEMENT)
+      )
+        return;
+      if (
+        ElementType &&
+        ownerDocument.activeElement instanceof ElementType &&
+        !element.contains(ownerDocument.activeElement) &&
+        ownerDocument.activeElement.closest(EDITABLE_ELEMENT)
+      )
+        return;
+      event.preventDefault();
+      onClose();
+    };
+    ownerWindow.addEventListener('keydown', handleEscape);
+    return () => ownerWindow.removeEventListener('keydown', handleEscape);
+  }, [ref, onClose, active]);
 }

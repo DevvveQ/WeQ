@@ -483,10 +483,13 @@ it.each(['friend', 'group'] as const)(
         expect(host.querySelector('[aria-label="查看群文件"]')).toBeNull();
         expect(host.querySelector('.weq-profile-directory')).toBeNull();
       }
-      // 联系人与群的页头共用 ProfilePageHeader，关闭按钮 aria-label 为「关闭资料 / 关闭群资料」。
-      const entry = host.querySelector<HTMLButtonElement>('button[aria-label^="关闭"]')!;
-      expect(entry).not.toBeNull();
-      act(() => entry.click());
+      // 联系人与群完整资料页桌面端不显示右上角关闭按钮，通过 Esc 关闭。
+      expect(host.querySelector('.weq-profile-page-close')).toBeNull();
+      act(() =>
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+        ),
+      );
       expect(close).toHaveBeenCalledOnce();
 
       const output = process.env.WEQ_CONTACT_LAYOUT_DIR;

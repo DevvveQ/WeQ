@@ -69,7 +69,7 @@ export function EmojiPackExportPane({
   binding,
   isCurrent = () => true,
 }: {
-  onStarted: () => void;
+  onStarted: (taskId?: string) => void;
   prepareSave?: (
     intent?: import('@weq/service').ExportSavePolicy,
     output?: import('@weq/service').ExportOutputPlan,
@@ -119,23 +119,24 @@ export function EmojiPackExportPane({
         ...(format !== 'directory' ? { format: 'zip' } : {}),
       });
       if (savePolicy === null || !isCurrent()) return;
+      let startedTaskId: unknown;
       if (favoriteBackup) {
         if (!binding) throw new Error('请先打开要导出的 QQ 账号');
-        await client.account.qqActions.favoriteExport.mutate({
+        startedTaskId = await client.account.qqActions.favoriteExport.mutate({
           includeIntegrityReport,
           expectedAccountUin: request.expectedAccountUin!,
           expectedAccountConfigId: request.expectedAccountConfigId!,
           savePolicy: savePolicy ?? { mode: 'before' },
         });
       } else {
-        await client.account.emojiPack.startExport.mutate({
+        startedTaskId = await client.account.emojiPack.startExport.mutate({
           ...request,
           savePolicy,
           includeIntegrityReport,
         });
       }
       if (!isCurrent()) return;
-      onStarted();
+      onStarted(typeof startedTaskId === 'string' && startedTaskId ? startedTaskId : undefined);
     } catch (e) {
       dialog.error('启动导出失败', e instanceof Error ? e.message : String(e));
     } finally {

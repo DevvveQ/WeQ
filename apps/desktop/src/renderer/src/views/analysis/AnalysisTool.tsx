@@ -194,7 +194,7 @@ export function AnalysisTool({
   initialTab = 'create',
   onTabChange,
 }: {
-  onGenerate: (request: AnalysisReportRequest) => void;
+  onGenerate?: (request: AnalysisReportRequest) => void;
   onOpenReport?: (request: AnalysisReportRequest) => void;
   initialTarget?: AnalysisTarget;
   messageIds?: string[];
@@ -213,6 +213,7 @@ export function AnalysisTool({
     setLocalTab(next);
     onTabChange?.(next);
   };
+  const handleGenerate = onGenerate ?? onOpenReport ?? (() => undefined);
 
   if (onOpenReport && !messageIds && currentTab === 'reports') {
     return (
@@ -231,7 +232,7 @@ export function AnalysisTool({
     <AnalysisToolForm
       key={JSON.stringify([account, initialTarget, fixedTarget])}
       account={account}
-      onGenerate={onGenerate}
+      onGenerate={handleGenerate}
       initialTarget={initialTarget}
       messageIds={messageIds}
       fixedTarget={fixedTarget}

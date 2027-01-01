@@ -159,3 +159,33 @@ export const AnnualReportView = lazyPanel<
     })),
   'inline',
 );
+export const ArchiveExportPage = lazyPanel<
+  ComponentProps<typeof import('../views/export/ArchiveExportPage').ArchiveExportPage>
+>(
+  () =>
+    import('../views/export/ArchiveExportPage').then((m) => ({
+      default: m.ArchiveExportPage,
+    })),
+  'inline',
+);
+export const AnalysisWorkspacePage = lazyPanel<
+  ComponentProps<typeof import('../views/analysis/AnalysisWorkspacePage').AnalysisWorkspacePage>
+>(
+  () =>
+    import('../views/analysis/AnalysisWorkspacePage').then((m) => ({
+      default: m.AnalysisWorkspacePage,
+    })),
+  'inline',
+);
+export const CalendarWorkspacePage = lazyPanel<
+  ComponentProps<typeof import('../views/calendar/CalendarWorkspacePage').CalendarWorkspacePage>
+>(
+  () =>
+    import('../views/calendar/CalendarWorkspacePage').then((m) => ({
+      default: m.CalendarWorkspacePage,
+    })),
+  'inline',
+);
+export const CompositionWorkspacePreload = {
+  preload: () => import('./mergeForward/CompositionWorkspace'),
+};

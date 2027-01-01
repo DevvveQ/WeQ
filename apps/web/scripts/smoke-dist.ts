@@ -40,6 +40,8 @@ for (const entry of [
   'imageWorker.mjs',
   'coverWorker.mjs',
   'analysisReportsWorker.mjs',
+  'annualReportWorker.mjs',
+  'memeMuseumWorker.mjs',
   'contactHistoryWorker.mjs',
   'auxSqliteWorker.mjs',
   'backupProbeWorker.mjs',

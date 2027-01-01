@@ -310,8 +310,8 @@ export function createQqRuntimeModuleProbe(
   read: (pid: number) => Promise<string> = async (pid) => {
     const { stdout } = await execute(
       '/usr/sbin/lsof',
-      ['-nP', '-a', '-p', String(pid), '-d', 'txt', '-F0pn'],
-      { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024 },
+      ['-b', '-w', '-nP', '-a', '-p', String(pid), '-d', 'txt', '-F0pn'],
+      { encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024 },
     );
     return stdout;
   },

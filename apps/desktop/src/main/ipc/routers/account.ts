@@ -209,15 +209,19 @@ import {
 import { createQQActionsRouter } from './qq_actions';
 import { dbExplorerRouter } from './db_explorer';
 import { annualReportRouter } from './annual_report';
+import { onThisDayRouter } from './on_this_day';
+import { starOrbitRouter } from './star_orbit';
 import { antiRecallRouter } from './anti_recall';
 import { intentSenseRouter } from './intent_sense';
 import { groupEventsRouter } from './group_events';
+import { chatTheaterRouter } from './chat_theater';
 import { avatarResourceRouter } from './avatar_resource';
 import { sysEmojiRouter } from './sys_emoji';
 import { marketEmojiRouter } from './market_emoji';
 import { customEmojiRouter } from './custom_emoji';
 import { relatedEmojiRouter } from './related_emoji';
 import { memeSuggestRouter } from './meme_suggest';
+import { memeMuseumRouter } from './meme_museum';
 import { emojiPanelRouter } from './emoji_panel';
 import { emojiPackRouter } from './emoji_export';
 import { fileResourceRouter } from './file_resource';
@@ -1702,7 +1706,7 @@ export const accountRouter = router({
         expectedAccountUin: z.string().min(1),
         expectedAccountConfigId: z.string().min(1),
         savePolicy: exportSavePolicyInput.optional(),
-        kind: z.enum(['buddy', 'group', 'member']),
+        kind: z.enum(['buddy', 'group', 'member', 'newspaper', 'meme-card']),
         title: z.string().min(1).max(512),
         label: z.string().min(1).max(512),
         periodLabel: z.string().optional(),
@@ -1882,12 +1886,18 @@ export const accountRouter = router({
   dbExplorer: dbExplorerRouter,
   // ---- 年度报告（manifest-first, account-scoped）----
   annualReport: annualReportRouter,
+  // ---- 那年今日（全历史 UTC+8 时光胶囊与盲盒穿越，严格只读 nt_msg.db）----
+  onThisDay: onThisDayRouter,
+  // ---- 社交星轨延时摄影（按月星盘 + 高频词 + 导出）----
+  starOrbit: starOrbitRouter,
   // ---- 防撤回（拦截 QQ 撤回的 SQL 触发器 + 按会话选择）----
   antiRecall: antiRecallRouter,
   // ---- 意图感知（消息意图/情绪分析 + 对方画像 + 回复建议）----
   intentSense: intentSenseRouter,
   // ---- 群聊事件整理与群友出演漫画 ----
   groupEvents: groupEventsRouter,
+  // ---- 高能刷屏探测与聊天实况剧场回放 ----
+  chatTheater: chatTheaterRouter,
   // ---- local avatar cache browser (nt_data/avatar/*) ----
   avatarResource: avatarResourceRouter,
   // ---- built-in system emoji resource browser ----
@@ -1900,6 +1910,8 @@ export const accountRouter = router({
   relatedEmoji: relatedEmojiRouter,
   // ---- 输入框关键词联想梗图（PicSearchSvr.PullPics）----
   memeSuggest: memeSuggestRouter,
+  // ---- 表情包博物馆 & 梗起源考古 ----
+  memeMuseum: memeMuseumRouter,
   // ---- 消息输入框表情面板（系统/字符/最近/收藏/商城/GIF）----
   emojiPanel: emojiPanelRouter,
   // ---- 导出中心 / 导出表情包（自己的 / 收到的）----
@@ -3509,6 +3521,24 @@ export const accountRouter = router({
         input.directoryTargets.some(({ key }) => isQqDirectoryReadKey(key))
       )
         assertQqDatabaseWriteAllowed();
+      // 互动红点属于临时阅读提醒，手动标为已读确认后不随撤销重弹；仅按本次实际成功写入的会话清理。
+      const acknowledgeReadInteractions = (
+        appliedTargets: readonly { chatType: number; uid: string }[] | undefined,
+        failedCount: number,
+      ) => {
+        if (input.unread || !input.targets.length || qqDatabaseReadOnly()) return;
+        const confirmedTargets = appliedTargets ?? (failedCount === 0 ? input.targets : []);
+        if (!confirmedTargets.length) return;
+        const cleared =
+          services.interactionBadges?.acknowledgeConversations(confirmedTargets) ?? [];
+        if (!cleared.length) return;
+        const configId =
+          input.expectedAccountConfigId ?? services.accountConfig.getRecord()?.configId;
+        if (!configId) return;
+        const prefix = interactionBannerPrefix(input.expectedAccountUin, configId);
+        const host = tryGetHost();
+        for (const id of cleared) host?.dismissSystemNotification?.(prefix + id);
+      };
       if (input.directoryTargets.length) {
         const state = currentDraftState();
         let changes: DirectoryReadChange[] = [];
@@ -3528,6 +3558,7 @@ export const accountRouter = router({
                 return undefined;
               })
           : undefined;
+        if (qq) acknowledgeReadInteractions(qq.appliedTargets, qq.failed);
         const token = randomUUID();
         directoryReadUndo.set(services, { token, qqToken: qq?.undoToken, changes });
         return {
@@ -3537,6 +3568,7 @@ export const accountRouter = router({
         };
       }
       const result = await services.unreadInfo.setReadState(input.targets, input.unread);
+      acknowledgeReadInteractions(result.appliedTargets, result.failed);
       directoryReadUndo.delete(services);
       return {
         undoToken: result.undoToken,

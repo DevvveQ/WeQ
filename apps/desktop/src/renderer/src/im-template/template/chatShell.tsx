@@ -1,6 +1,6 @@
 ﻿// @ts-nocheck
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { Plug, ShieldAlert } from 'lucide-react';
+import { PanelLeftOpen, Plug, ShieldAlert } from 'lucide-react';
 import { useMobileWebLayout, useMobileWebViewport } from '../../hooks/useMobileWebViewport';
 import type { ShellNavigation } from './shellController';
 import { TitleBarSearch } from '../../components/TitleBarSearch';
@@ -11,6 +11,8 @@ import {
   useWorkspaceMobilePage,
 } from '../../components/WorkspacePages.shared';
 import { cn } from './classNames';
+import type { NavigationTool } from '../../lib/appNavigation';
+import { usePreferenceValue } from '../../lib/clientPreferences';
 import { AppRail } from './rail';
 import { SidebarHeader, SidebarResizeHandle } from './sidebar';
 import { TitleBar } from './TitleBar';
@@ -36,6 +38,8 @@ export function ChatShell({
   activeNotice,
   activeOnlineStatus = false,
   sidebarWidth,
+  sidebarCollapsed = false,
+  onToggleSidebar,
   mainOpen,
   messageBadgeCount,
   onMessageBadgeClick,
@@ -57,8 +61,10 @@ export function ChatShell({
   children,
   onViewChange,
   onOpenSettings,
+  onOpenMainNavSettings,
   onOpenCollection,
   onOpenDressUp,
+  onOpenTool,
   onOpenProfile,
   onOpenAbout,
   onOpenInvite,
@@ -78,7 +84,6 @@ export function ChatShell({
   refreshingContacts,
   onSidebarWidthChange,
   showHome = true,
-  onGoHome,
 }: {
   user: User;
   selfProfileGroup?: ProfileGroup;
@@ -88,6 +93,8 @@ export function ChatShell({
   activeNotice: ContactNoticeView | null;
   activeOnlineStatus?: boolean;
   sidebarWidth: number;
+  sidebarCollapsed?: boolean;
+  onToggleSidebar?: () => void;
   mainOpen: boolean;
   messageBadgeCount: number;
   onMessageBadgeClick?: () => void;
@@ -110,8 +117,10 @@ export function ChatShell({
   children?: ReactNode;
   onViewChange: (view: MainView, navigation?: ShellNavigation) => void;
   onOpenSettings: (tab?: SettingsTab) => void;
+  onOpenMainNavSettings?: () => void;
   onOpenCollection: () => void;
   onOpenDressUp: () => void;
+  onOpenTool?: (tool: NavigationTool | 'composition') => void;
   onOpenProfile: () => void;
   onOpenAbout: () => void;
   onOpenInvite: () => void;
@@ -131,10 +140,10 @@ export function ChatShell({
   refreshingContacts?: boolean;
   onSidebarWidthChange: (width: number) => void;
   showHome?: boolean;
-  onGoHome?: () => void;
 }) {
   const pageOpen = useWorkspacePageOpen();
   const mobilePage = useWorkspaceMobilePage();
+  const showGlobalSearch = usePreferenceValue('showGlobalSearch');
   const root = useRef<HTMLDivElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
   const sidebarBodyRef = useRef<HTMLDivElement>(null);
@@ -303,15 +312,33 @@ export function ChatShell({
         user={user}
         group={selfProfileGroup}
         windowOnly={!IS_WEB && singleColumn}
-        showHome={showHome}
-        homeActive={view === 'home'}
-        onGoHome={onGoHome}
+        leadingActions={
+          !singleColumn &&
+          sidebarCollapsed &&
+          onToggleSidebar &&
+          !mainPageOpen &&
+          !(view === 'messages' && sidecarOpen) &&
+          (view === 'messages' || view === 'contacts') ? (
+            <button
+              type="button"
+              className="weq-sidebar-expand-btn"
+              title={`展开侧边栏（${IS_MAC ? '⌘\\' : 'Ctrl+\\'}）`}
+              aria-label="展开侧边栏"
+              aria-keyshortcuts={IS_MAC ? 'Meta+\\' : 'Control+\\'}
+              onClick={onToggleSidebar}
+            >
+              <PanelLeftOpen size={15} aria-hidden />
+              <span>展开侧边栏</span>
+            </button>
+          ) : undefined
+        }
         statusIndicators={!singleColumn ? statusIndicators : undefined}
         search={
           <TitleBarSearch
             regexSearch={regexSearch}
             onRegexSearch={onRegexSearch}
-            persistent
+            persistent={showGlobalSearch}
+            hiddenTrigger={!showGlobalSearch}
             query={query}
             onQueryChange={onQueryChange}
             onSearchFocus={onSearchFocus}
@@ -360,10 +387,13 @@ export function ChatShell({
         <AppRail
           user={user}
           view={view}
+          showHome={showHome}
           onViewChange={onViewChange}
           onOpenSettings={onOpenSettings}
+          onOpenMainNavSettings={onOpenMainNavSettings}
           onOpenCollection={onOpenCollection}
           onOpenDressUp={onOpenDressUp}
+          onOpenTool={onOpenTool}
           onOpenProfile={onOpenProfile}
           onOpenAbout={onOpenAbout}
           onOpenInvite={onOpenInvite}

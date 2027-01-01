@@ -1,4 +1,5 @@
-import { CloudDownload, Download, Users, MailOpen, Trash2 } from 'lucide-react';
+import { MailOpen, Trash2 } from 'lucide-react';
+import { FEATURE_ICONS } from '../lib/featureIcons.shared';
 import type { ConversationBatchAction } from '../lib/conversationViews';
 import '../styles/conversation-directory.css';
 
@@ -37,7 +38,7 @@ export function ConversationSelectionToolbar({
           disabled={Boolean(roamingReason)}
           onClick={onRoaming}
         >
-          <CloudDownload size={16} />
+          <FEATURE_ICONS.backfill size={16} />
         </button>
       )}
       {actions.includes('export') && (
@@ -48,7 +49,7 @@ export function ConversationSelectionToolbar({
           disabled={Boolean(exportReason)}
           onClick={onExport}
         >
-          <Download size={16} />
+          <FEATURE_ICONS.export size={16} />
         </button>
       )}
       {actions.includes('roster') && (
@@ -59,7 +60,7 @@ export function ConversationSelectionToolbar({
           disabled={Boolean(rosterReason)}
           onClick={onRoster}
         >
-          <Users size={16} />
+          <FEATURE_ICONS.contacts size={16} />
         </button>
       )}
       {actions.includes('read') && (

@@ -9,7 +9,11 @@ import {
   acknowledgeCompositionBackup,
   readCompositionBackups,
 } from '../src/renderer/src/components/mergeForward/workspaceRecovery';
-import { CompositionWorkspace } from '../src/renderer/src/components/mergeForward/CompositionWorkspace';
+import {
+  CompositionWorkspace,
+  ingestCompositionMaterial,
+  prepareCompositionMaterialDraft,
+} from '../src/renderer/src/components/mergeForward/CompositionWorkspace';
 import {
   appendCompositionNodes,
   COMPOSITION_DRAG_TYPE,
@@ -1441,5 +1445,259 @@ describe('合成工作窗口', () => {
     });
     expect(legacy.nodes[0]?.segs[0]).toMatchObject({ t: 'text', text: '旧版正文' });
     expect(compositionMessages(legacy)[0]?.body).toContain('旧版正文');
+  });
+
+  it('presentation="page" 以主壳独立页渲染：使用 PageShell、无强行关闭按钮、保留桌面端弹出独立窗且锁屏不强关', async () => {
+    vi.useFakeTimers();
+    const close = vi.fn();
+    const popOut = vi.fn();
+    const f = mount(
+      createElement(CompositionWorkspace, {
+        presentation: 'page',
+        onClose: close,
+        onPopOut: popOut,
+        self,
+        targets: [],
+        sendAvailable: false,
+        onForward: vi.fn(),
+        onSend: vi.fn(),
+      }),
+    );
+    try {
+      const root = f.host.querySelector<HTMLElement>('.weq-composition-workspace');
+      expect(root).not.toBeNull();
+      expect(root?.classList.contains('is-page')).toBe(true);
+      expect(root?.classList.contains('is-fallback')).toBe(false);
+      expect(root?.dataset.presentation).toBe('page');
+      // 独立页走 PageShell 统一头部，无旧弹窗控制与强制关闭按钮
+      expect(f.host.querySelector('.weq-page-head')).not.toBeNull();
+      expect(f.host.querySelector('.weq-page-title')?.textContent).toBe('合成聊天记录');
+      expect(f.host.querySelector('.weq-page-close')).toBeNull();
+      expect(f.host.querySelector('[aria-label="关闭合成窗口"]')).toBeNull();
+      expect(f.host.querySelector('[aria-label="最小化合成窗口"]')).toBeNull();
+      expect(f.host.querySelector('[aria-label="最大化合成窗口"]')).toBeNull();
+      // Electron 端顶栏保留「弹出独立窗口」按钮；有未保存修改时点击同步拆窗并触发落盘
+      const titleInput = f.host.querySelector<HTMLInputElement>('[aria-label="聊天记录标题"]')!;
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          titleInput,
+          '待拆窗草稿',
+        );
+        titleInput.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      const popOutBtn = button(f.host, '弹出独立窗口');
+      expect(popOutBtn.textContent).toContain('弹出独立窗口');
+      await act(async () => popOutBtn.click());
+      expect(popOut).toHaveBeenCalledOnce();
+      expect(fixture.current.some((item) => item.title === '待拆窗草稿')).toBe(true);
+      // 全部按钮均有提示与禁用原因
+      for (const btn of f.host.querySelectorAll('button')) {
+        expect(btn.title, btn.outerHTML).not.toBe('');
+        if (btn.disabled) expect(btn.dataset.disabledReason, btn.outerHTML).toBeTruthy();
+      }
+      // 锁屏时隐藏页面但不强行调用 onClose 踢出导航，解锁后恢复展示
+      act(() => useAppLock.getState().lock());
+      expect(close).not.toHaveBeenCalled();
+      expect(f.host.querySelector('.weq-composition-workspace')).toBeNull();
+      act(() => useAppLock.getState().unlock());
+      expect(f.host.querySelector('.weq-composition-workspace.is-page')).not.toBeNull();
+    } finally {
+      f.close();
+    }
+  });
+
+  it('presentation="popup" 独立窗口保留窗口控制栏与关闭保护，不重复显示弹出按钮', () => {
+    const popup = new HappyWindow();
+    const close = vi.fn();
+    const popOut = vi.fn();
+    const f = mount(
+      createElement(CompositionWorkspace, {
+        presentation: 'popup',
+        popup: popup as unknown as Window,
+        onClose: close,
+        onPopOut: popOut,
+        self,
+        targets: [],
+        sendAvailable: false,
+        onForward: vi.fn(),
+        onSend: vi.fn(),
+      }),
+    );
+    try {
+      const root = popup.document.querySelector<HTMLElement>('.weq-composition-workspace');
+      expect(root).not.toBeNull();
+      expect(root?.classList.contains('is-popup')).toBe(true);
+      expect(popup.document.querySelector('.weq-composition-head')).not.toBeNull();
+      expect(popup.document.querySelector('[aria-label="最小化合成窗口"]')).not.toBeNull();
+      expect(popup.document.querySelector('[aria-label="关闭合成窗口"]')).not.toBeNull();
+      expect(popup.document.querySelector('[aria-label="弹出独立窗口"]')).toBeNull();
+      expect(popup.document.querySelector('[aria-label="打开独立窗口"]')).toBeNull();
+      expect(f.host.querySelector('.weq-composition-workspace')).toBeNull();
+    } finally {
+      f.close();
+      popup.close();
+    }
+  });
+
+  it('未处于合成页时静默加入素材箱，保留现有草稿与持久化备份不打断聊天，查看时直达素材库', async () => {
+    vi.useFakeTimers();
+    const handled = vi.fn();
+    const ingested = vi.fn();
+    const materialDraft: MfDraft = {
+      id: 'chat-picked',
+      title: '群聊摘录',
+      createdAt: 10,
+      updatedAt: 10,
+      nodes: [
+        {
+          id: 'pick-1',
+          sender: self,
+          time: 10,
+          segs: [{ t: 'text', id: 'pick-seg-1', text: '静默入箱消息' }],
+        },
+      ],
+    };
+    const baseProps = {
+      presentation: 'page' as const,
+      active: true,
+      materialTabRequest: 0,
+      onClose: vi.fn(),
+      onPopOut: vi.fn(),
+      self,
+      targets: [],
+      sendAvailable: false,
+      onRequestsHandled: handled,
+      onMaterialIngested: ingested,
+      onForward: vi.fn(),
+      onSend: vi.fn(),
+    };
+    const f = mount(createElement(CompositionWorkspace, baseProps));
+    try {
+      // 先在合成页编辑一份草稿并自动持久化
+      const titleInput = f.host.querySelector<HTMLInputElement>('[aria-label="聊天记录标题"]')!;
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          titleInput,
+          '正在编辑的草稿',
+        );
+        titleInput.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(301));
+      expect(fixture.current).toHaveLength(1);
+      expect(fixture.current[0]?.title).toBe('正在编辑的草稿');
+
+      // 切离合成页（active=false）后从聊天静默传入 incoming 请求
+      await act(async () => {
+        f.root.render(
+          createElement(CompositionWorkspace, {
+            ...baseProps,
+            active: false,
+            incoming: [{ id: 'silent-req-1', draft: materialDraft }],
+          }),
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      // 不强行跳页渲染，但已写入素材库并回调通知外层弹轻提示 Toast
+      expect(f.host.querySelector('.weq-composition-workspace')).toBeNull();
+      expect(fixture.material).toHaveLength(1);
+      expect((fixture.material[0] as MfDraft).title).toBe('群聊摘录');
+      expect((fixture.material[0] as MfDraft).nodes[0]?.segs[0]).toMatchObject({
+        t: 'text',
+        text: '静默入箱消息',
+      });
+      expect(handled).toHaveBeenCalledWith(['silent-req-1']);
+      expect(ingested).toHaveBeenCalledWith(
+        expect.objectContaining({
+          requestId: 'silent-req-1',
+          nodeCount: 1,
+        }),
+      );
+      // 原有草稿未被覆盖或清空
+      expect(fixture.current).toHaveLength(1);
+      expect(fixture.current[0]?.title).toBe('正在编辑的草稿');
+
+      // 外层点击 Toast「查看」切回合成页并切到素材库标签
+      await act(async () => {
+        f.root.render(
+          createElement(CompositionWorkspace, {
+            ...baseProps,
+            active: true,
+            materialTabRequest: 1,
+            incoming: [],
+          }),
+        );
+        await Promise.resolve();
+      });
+      const materialTab = [...f.host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+        (item) => item.textContent === '素材库',
+      )!;
+      expect(materialTab.getAttribute('aria-selected')).toBe('true');
+      expect(f.host.querySelector('[role="tabpanel"]')?.textContent).toContain('静默入箱消息');
+      expect(f.host.querySelector<HTMLInputElement>('[aria-label="聊天记录标题"]')?.value).toBe(
+        '正在编辑的草稿',
+      );
+    } finally {
+      f.close();
+    }
+  });
+
+  it('未处于合成页且显式 destination="draft" 时静默追加并保留持久化草稿', async () => {
+    vi.useFakeTimers();
+    const handled = vi.fn();
+    const f = mount(
+      createElement(CompositionWorkspace, {
+        presentation: 'page',
+        active: false,
+        onClose: vi.fn(),
+        self,
+        targets: [],
+        sendAvailable: false,
+        incoming: [{ id: 'bg-draft-1', draft: initial, destination: 'draft' }],
+        onRequestsHandled: handled,
+        onForward: vi.fn(),
+        onSend: vi.fn(),
+      }),
+    );
+    try {
+      expect(f.host.querySelector('.weq-composition-workspace')).toBeNull();
+      expect(handled).toHaveBeenCalledWith(['bg-draft-1']);
+      expect(
+        readCompositionBackups({
+          expectedAccountUin: self.uin,
+          expectedAccountConfigId: fixture.configId,
+        }).drafts,
+      ).toHaveLength(1);
+      await act(async () => vi.advanceTimersByTimeAsync(301));
+      expect(fixture.current).toHaveLength(1);
+      expect(fixture.current[0]?.nodes[0]?.segs[0]).toMatchObject({
+        t: 'text',
+        text: '合成正文',
+      });
+    } finally {
+      f.close();
+    }
+  });
+
+  it('独立辅助函数 ingestCompositionMaterial 可在合成页未挂载时静默入箱且不触碰已有草稿备份', async () => {
+    const binding = { expectedAccountUin: self.uin, expectedAccountConfigId: fixture.configId };
+    const existingDraft = { ...initial, id: 'keep-me', title: '已有持久化草稿' };
+    backupComposition(binding, existingDraft);
+    fixture.current = [structuredClone(existingDraft)];
+
+    const result = await ingestCompositionMaterial({
+      binding,
+      draft: { ...initial, title: '  离线摘录  ' },
+      requestId: 'helper-1',
+    });
+
+    expect(result.requestId).toBe('helper-1');
+    expect(result.nodeCount).toBe(1);
+    expect(result.draft.title).toBe('离线摘录');
+    expect(result.draft.nodes[0]?.id).not.toBe(initial.nodes[0]?.id);
+    expect(fixture.material).toHaveLength(1);
+    expect(fixture.current).toEqual([existingDraft]);
+    expect(readCompositionBackups(binding).drafts).toEqual([existingDraft]);
+    expect(() => prepareCompositionMaterialDraft(createEmptyDraft())).toThrow('没有可加入素材箱');
   });
 });

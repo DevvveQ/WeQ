@@ -1014,7 +1014,7 @@ try {
       await page
         .locator('.weq-profile-page-toolbar button')
         .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label'))),
-      ['刷新资料', '会话设置', '关闭资料'],
+      ['刷新资料', '会话设置'],
     );
     await page.getByRole('button', { name: '刷新资料', exact: true }).click();
     await page.waitForFunction(() =>

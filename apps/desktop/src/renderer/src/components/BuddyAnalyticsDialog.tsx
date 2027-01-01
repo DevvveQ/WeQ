@@ -2,6 +2,7 @@
 import { DurationLabel } from './TimeLabel';
 import { EmptyState } from './EmptyState';
 import {
+  CalendarDays,
   Clock,
   Cloud,
   Flame,
@@ -297,7 +298,7 @@ export function BuddyAnalyticsDialog({
         <section className="ba-section ca-block">
           <div className="ca-block-head">
             <h3>
-              <Clock size={15} />
+              <CalendarDays size={15} />
               活跃时间轴
             </h3>
             <small>所选区间每周一根，拖动下方曲线重排</small>

@@ -24,11 +24,11 @@ import {
 } from 'react';
 import {
   Eye,
+  Heart,
   Loader2,
   MessageCircle,
   RefreshCw,
   Send,
-  Sparkles,
   ThumbsUp,
   UserPlus,
   UserCheck,
@@ -549,7 +549,7 @@ function QzonePublicContent({
     return (
       <div className="weq-qzn-timeline weq-qzn-public-unavailable">
         <EmptyState
-          icon={<Sparkles />}
+          icon={<Heart />}
           title="这个入口还没开通"
           body="当前账号暂未获得「空友爱看」入口，原有空间内容仍可正常浏览。"
         />

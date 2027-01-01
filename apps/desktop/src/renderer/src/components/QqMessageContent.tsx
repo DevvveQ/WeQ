@@ -86,6 +86,13 @@ import {
 } from '../lib/messageFontSize';
 import { parseFlashShareCode } from '../lib/flashShare';
 import { origSenderDisplay } from '../lib/replyPreview';
+import { useBubbleLayoutPreference } from '../lib/bubbleLayoutPreferences';
+import { resolveSenderColorIndex } from '../lib/senderColor';
+import {
+  BubbleInsideSlotsContext,
+  renderBubbleInsideFooter,
+  renderBubbleInsideTimeInline,
+} from '../im-template/template/messageRenderers';
 import { ProfileNavigationContext, profileTargetUser } from '../lib/profileNavigation';
 import { cn } from '@renderer/lib/utils';
 import { LinkPreviewContext } from '../state/messageAppearance';
@@ -1224,6 +1231,17 @@ function replyPreviewElements(origElements: RenderElement[]): RenderElement[] {
 
 type LocalReply = { senderName?: string; sendTime?: number | string; onJump?: () => void };
 
+function canInlineTimeWithBody(
+  bodyElements: RenderElement[],
+  botMarkdownCard = false,
+  botKeyboardCard = false,
+): boolean {
+  if (botMarkdownCard || botKeyboardCard || bodyElements.length === 0) return false;
+  const last = bodyElements[bodyElements.length - 1];
+  if (!last) return false;
+  return isTextLike(last) && standaloneCardKindOf(last) === null;
+}
+
 /**
  * The darker quote box for a `reply` element. Two lines:
  *   line 1 — the original sender's nickname (resolved by the host),
@@ -1243,6 +1261,7 @@ function ReplyQuote({
   localReply?: LocalReply;
 }) {
   const jumpToSeq = useContext(ReplyJumpContext);
+  const quoteBlockStyle = useBubbleLayoutPreference('quoteBlockStyle');
   const replyMsgId = msgId && /^[1-9]\d{0,19}$/.test(msgId) ? msgId : undefined;
   const origElements = Array.isArray(data.origElements)
     ? (data.origElements as RenderElement[])
@@ -1293,9 +1312,23 @@ function ReplyQuote({
       });
   }
 
+  const quoteAccentBar = quoteBlockStyle === 'accent-bar';
+  const quoteColorIndex = quoteAccentBar
+    ? resolveSenderColorIndex({
+        uid: typeof data.origSenderUid === 'string' ? data.origSenderUid : undefined,
+        uin:
+          typeof data.origSenderUin === 'string' || typeof data.origSenderUin === 'number'
+            ? String(data.origSenderUin)
+            : undefined,
+        name: senderName ?? undefined,
+      })
+    : null;
+
   return (
     <div
       className="qq-reply-quote"
+      data-quote-style={quoteAccentBar ? 'accent-bar' : undefined}
+      data-sender-color={quoteColorIndex !== null ? String(quoteColorIndex) : undefined}
       role={canJump ? 'button' : undefined}
       tabIndex={canJump ? 0 : undefined}
       title={canJump ? '跳转到原消息' : undefined}
@@ -1364,13 +1397,16 @@ function TextMarkdownDisplay({
   renderDefault: () => ReactNode;
   fontSizing?: MessageFontSizing;
 }) {
+  const slots = useContext(BubbleInsideSlotsContext);
   const override = useTextMarkdownStore((state) =>
     displayKey ? state.modes.get(displayKey) : undefined,
   );
   if (override === undefined) return renderDefault();
   return (
     <div className="message-content qq-message-inline">
+      {slots?.header}
       {override ? <QqMarkdown text={text} fontSizing={fontSizing} /> : renderRaw()}
+      {renderBubbleInsideFooter(slots?.reactions, slots?.time)}
     </div>
   );
 }
@@ -1467,6 +1503,7 @@ function QqMessageContentBody({
   const groupCode = useContext(ConvContext);
   const textMarkdownOn = useContext(TextMarkdownContext);
   const { enabled: linkPreviewOn } = useContext(LinkPreviewContext);
+  const slots = useContext(BubbleInsideSlotsContext);
   const openGallery = useChatMediaOpen();
   const multiImageLayout = usePreferenceValue('multiImageLayout');
   const groupImages = !preserveOrder && Boolean(openGallery) && multiImageLayout === 'grid';
@@ -1519,6 +1556,12 @@ function QqMessageContentBody({
   const lone = loneEntry?.element ?? null;
 
   if (replyEntries.length > 0) {
+    const inlineTime = Boolean(
+      slots?.time &&
+        !slots?.reactions &&
+        bodyEntries.length > 0 &&
+        canInlineTimeWithBody(bodyElements, botMarkdownCard, botKeyboardCard),
+    );
     return (
       <div
         className={cn(
@@ -1528,6 +1571,7 @@ function QqMessageContentBody({
           botKeyboardCard && 'qq-bot-card',
         )}
       >
+        {slots?.header}
         {replyEntries.map((entry) => (
           <ReplyQuote
             key={`reply-${entry.index}`}
@@ -1538,7 +1582,7 @@ function QqMessageContentBody({
           />
         ))}
         {bodyEntries.length > 0 ? (
-          <div className="qq-reply-body">
+          <div className={cn('qq-reply-body', inlineTime && 'weq-inline-time-body')}>
             {renderElementNodes(bodyElements, sendTimeMs, msgId, isSender, {
               callConv,
               groupImages,
@@ -1547,8 +1591,10 @@ function QqMessageContentBody({
               botMarkdown: botMarkdownCard,
               cardEnv,
             })}
+            {inlineTime ? renderBubbleInsideTimeInline(slots?.time) : null}
           </div>
         ) : null}
+        {renderBubbleInsideFooter(slots?.reactions, inlineTime ? null : slots?.time)}
       </div>
     );
   }
@@ -1566,6 +1612,7 @@ function QqMessageContentBody({
     if (lone.type === 'inlineKeyboard') {
       return (
         <div className={cn('message-content', 'qq-message-inline', 'qq-bot-card')}>
+          {slots?.header}
           <ElementNode
             element={lone}
             sendTimeMs={sendTimeMs}
@@ -1573,6 +1620,7 @@ function QqMessageContentBody({
             isSender={isSender}
             cardEnv={cardEnv}
           />
+          {renderBubbleInsideFooter(slots?.reactions, slots?.time)}
         </div>
       );
     }
@@ -1580,25 +1628,43 @@ function QqMessageContentBody({
     // no bubble background — same treatment as a sticker face.
     if ((lone.type && BORDERLESS_MEDIA.has(lone.type)) || isChatVideoAttachment(lone)) {
       return (
-        <div className={cn('message-content', 'sticker-only')}>
+        <div
+          className={cn(
+            'message-content',
+            'sticker-only',
+            slots?.mediaTimeOverlay && 'weq-has-media-time',
+          )}
+        >
           <MediaNode element={lone} sendTimeMs={sendTimeMs} msgId={msgId} isSender={isSender} />
+          {slots?.mediaTimeOverlay}
         </div>
       );
     }
     if (lone.type === 'face') {
       const data = lone.data ?? {};
       if (isInlineFace(data)) {
+        const inlineTime = Boolean(slots?.time && !slots?.reactions);
         return (
           <div className={cn('message-content', 'qq-message-inline')}>
-            <div className="qq-message-body">
+            {slots?.header}
+            <div className={cn('qq-message-body', inlineTime && 'weq-inline-time-body')}>
               <FaceNode data={data} size={INLINE_SIZE} isSender={isSender} />
+              {inlineTime ? renderBubbleInsideTimeInline(slots?.time) : null}
             </div>
+            {renderBubbleInsideFooter(slots?.reactions, inlineTime ? null : slots?.time)}
           </div>
         );
       }
       return (
-        <div className={cn('message-content', 'sticker-only')}>
+        <div
+          className={cn(
+            'message-content',
+            'sticker-only',
+            slots?.mediaTimeOverlay && 'weq-has-media-time',
+          )}
+        >
           <FaceNode data={data} size={STICKER_SIZE} maxWidth={256} animated isSender={isSender} />
+          {slots?.mediaTimeOverlay}
         </div>
       );
     }
@@ -1624,7 +1690,9 @@ function QqMessageContentBody({
             FILE_CARD_KINDS.has(lone.type) && 'qq-plain-bubble',
           )}
         >
+          {slots?.header}
           <MediaNode element={lone} sendTimeMs={sendTimeMs} msgId={msgId} />
+          {renderBubbleInsideFooter(slots?.reactions, slots?.time)}
         </div>
       );
     }
@@ -1655,12 +1723,14 @@ function QqMessageContentBody({
   if (soleLinkCard) {
     return (
       <div className={cn('message-content', 'qq-message-inline', 'qq-has-linkcard')}>
+        {slots?.header}
         {renderElementNodes(bodyElements, sendTimeMs, msgId, isSender, {
           callConv,
           fontSizing,
           entries: bodyEntries,
         })}
         {soleLinkCard}
+        {renderBubbleInsideFooter(slots?.reactions, slots?.time)}
       </div>
     );
   }
@@ -1671,7 +1741,9 @@ function QqMessageContentBody({
   if (markdownBody !== null) {
     return (
       <div className={cn('message-content', 'qq-message-inline')}>
+        {slots?.header}
         <QqMarkdown text={markdownBody} fontSizing={fontSizing} />
+        {renderBubbleInsideFooter(slots?.reactions, slots?.time)}
       </div>
     );
   }
@@ -1684,9 +1756,19 @@ function QqMessageContentBody({
     botMarkdown: botMarkdownCard,
     cardEnv,
   });
+  const inlineTime = Boolean(
+    slots?.time &&
+      !slots?.reactions &&
+      canInlineTimeWithBody(bodyElements, botMarkdownCard, botKeyboardCard),
+  );
   return (
     <div className={cn('message-content', 'qq-message-inline', botKeyboardCard && 'qq-bot-card')}>
-      <div className="qq-message-body">{nodes}</div>
+      {slots?.header}
+      <div className={cn('qq-message-body', inlineTime && 'weq-inline-time-body')}>
+        {nodes}
+        {inlineTime ? renderBubbleInsideTimeInline(slots?.time) : null}
+      </div>
+      {renderBubbleInsideFooter(slots?.reactions, inlineTime ? null : slots?.time)}
     </div>
   );
 }

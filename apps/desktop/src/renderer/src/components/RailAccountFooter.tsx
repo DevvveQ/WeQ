@@ -18,6 +18,7 @@ import { OverlayLayer } from './OverlayLayer';
 import { useQuery } from '@tanstack/react-query';
 import {
   LockKeyhole,
+  LockKeyholeOpen,
   Eye,
   EyeOff,
   LogOut,
@@ -264,12 +265,17 @@ export function RailAccountFooter({
         <button
           type="button"
           className="weq-workspace-control"
+          data-lock-ready={lockBlockReason() === null ? 'true' : 'false'}
           title={lockBlockReason() ?? '锁定 WeQ'}
           aria-label="锁定 WeQ"
           onClick={() => void lockNow()}
           disabled={busy || lockBlockReason() !== null}
         >
-          <LockKeyhole size={18} strokeWidth={1.8} aria-hidden />
+          {lockBlockReason() === null ? (
+            <LockKeyhole size={18} strokeWidth={1.8} aria-hidden />
+          ) : (
+            <LockKeyholeOpen size={18} strokeWidth={1.6} aria-hidden />
+          )}
         </button>
       ) : null}
       <div ref={wrapRef} className="weq-rail-account-footer">

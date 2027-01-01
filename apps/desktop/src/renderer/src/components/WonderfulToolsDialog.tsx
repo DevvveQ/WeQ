@@ -37,15 +37,12 @@ import {
 } from 'react';
 import {
   Binary,
-  Braces,
   Check,
   Copy,
   Database,
-  Fingerprint,
   FolderOpen,
   KeyRound,
   Loader2,
-  Radio,
   RefreshCw,
   ScanSearch,
   X,
@@ -105,6 +102,11 @@ const TOOLS: { id: ToolId; label: string; desc: string }[] = [
 ];
 
 const TOOL_ICONS = MAINTENANCE_TOOL_ICONS;
+const KeyScanIcon = TOOL_ICONS['key-scan'];
+const OtherDeviceKeyIcon = TOOL_ICONS['other-device-key'];
+const CaptureIcon = TOOL_ICONS.capture;
+const LoginAccountsIcon = TOOL_ICONS['login-accounts'];
+const ReverseIcon = TOOL_ICONS.reverse;
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -677,7 +679,7 @@ export function WonderfulToolsDialog({
                   <>
                     <header className="weq-wtools-pane-head">
                       <div className="weq-wtools-pane-title">
-                        <KeyRound size={17} strokeWidth={1.9} />
+                        <KeyScanIcon size={17} strokeWidth={1.9} />
                         <h2 id="weq-wtools-title">密钥扫描</h2>
                         {!loading && accounts.length > 0 ? (
                           <span className="weq-wtools-total">
@@ -766,7 +768,7 @@ export function WonderfulToolsDialog({
                   <>
                     <header className="weq-wtools-pane-head">
                       <div className="weq-wtools-pane-title">
-                        <Database size={17} strokeWidth={1.9} />
+                        <OtherDeviceKeyIcon size={17} strokeWidth={1.9} />
                         <h2 id="weq-wtools-title">其它设备密钥</h2>
                         <span
                           className={`weq-wtools-online-badge${otherKeyOnline > 0 ? ' is-online' : ''}`}
@@ -936,7 +938,7 @@ export function WonderfulToolsDialog({
                   <>
                     <header className="weq-wtools-pane-head">
                       <div className="weq-wtools-pane-title">
-                        <Radio size={17} strokeWidth={1.9} />
+                        <CaptureIcon size={17} strokeWidth={1.9} />
                         <h2 id="weq-wtools-title">QQNT 抓包</h2>
                       </div>
                     </header>
@@ -958,7 +960,7 @@ export function WonderfulToolsDialog({
                   <>
                     <header className="weq-wtools-pane-head">
                       <div className="weq-wtools-pane-title">
-                        <Fingerprint size={17} strokeWidth={1.9} />
+                        <LoginAccountsIcon size={17} strokeWidth={1.9} />
                         <h2 id="weq-wtools-title">QQ 登录账号管理</h2>
                       </div>
                     </header>
@@ -972,7 +974,7 @@ export function WonderfulToolsDialog({
                   <>
                     <header className="weq-wtools-pane-head">
                       <div className="weq-wtools-pane-title">
-                        <Braces size={17} strokeWidth={1.9} />
+                        <ReverseIcon size={17} strokeWidth={1.9} />
                         <h2 id="weq-wtools-title">Protobuf / JCE 逆向</h2>
                       </div>
                     </header>

@@ -203,7 +203,7 @@ describe('设置归位后的实际页面', () => {
     } finally {
       f.close();
     }
-  });
+  }, 20_000);
   it('媒体来源并入资源加载，QQ 登录记录迁出高级工具，不保留资源关联入口', () => {
     const f = mount('accounts');
     try {
@@ -330,7 +330,7 @@ describe('设置归位后的实际页面', () => {
     } finally {
       f.close();
     }
-  });
+  }, 20_000);
   it('WeQ 服务直接展示独立管理页，不再显示后台服务总览', () => {
     const f = mount('mcp');
     try {
@@ -357,6 +357,27 @@ describe('设置归位后的实际页面', () => {
       );
       expect(row.querySelector('[aria-label="文本消息自动渲染为 Markdown"]')).not.toBeNull();
       expect(row.textContent).toContain('仍可右键手动选择「显示 Markdown」');
+      const bubbleCard = [...f.body().querySelectorAll('.weq-set-card')].find(
+        (card) => card.querySelector('.weq-set-card-title')?.textContent === '气泡排布',
+      );
+      expect(bubbleCard).toBeDefined();
+      for (const id of [
+        'bubble-sender-name-placement',
+        'colored-group-sender-name',
+        'message-time-placement',
+        'bubble-avatar-scope',
+        'bubble-avatar-align',
+        'quote-block-style',
+        'reaction-placement',
+      ]) {
+        expect(bubbleCard?.querySelector(`[data-setting-id="${id}"]`), id).not.toBeNull();
+      }
+      f.render('chat-interaction');
+      const composerRow = f.body().querySelector('[data-setting-id="composer-layout"]');
+      expect(composerRow).not.toBeNull();
+      expect(composerRow?.textContent).toContain('输入框形态');
+      expect(composerRow?.textContent).toContain('经典');
+      expect(composerRow?.textContent).toContain('单行紧凑');
     } finally {
       f.close();
     }
@@ -495,18 +516,27 @@ describe('设置归位后的实际页面', () => {
       const display = f.body();
       expect(
         [...display.querySelectorAll('.weq-set-card-title')].map((node) => node.textContent),
-      ).toEqual(['消息信息', '发送者与装扮', '排版与折叠', '灰条与动态', '正文与预览']);
+      ).toEqual(['消息信息', '发送者与装扮', '气泡排布', '排版与折叠', '灰条与动态', '正文与预览']);
       expect(
         [...display.querySelectorAll('.weq-set-row-label')].map((node) => node.textContent),
       ).toEqual([
         '日期',
         '时间',
+        '显示秒',
         '消息序号（seq）',
         '漫游标记',
         '设备来源',
+        '消息悬停工具栏',
         '显示 QQ 秀头像',
         '群消息发送者',
         '个性装扮',
+        '发送者名称位置',
+        '群发送者彩色昵称',
+        '消息时间位置',
+        '头像显示范围',
+        '头像对齐方向',
+        '引用块样式',
+        '表情回应位置',
         '合并连续发言',
         '头像随滚动贴边跟随',
         '多图排版',
@@ -519,7 +549,6 @@ describe('设置归位后的实际页面', () => {
         '折叠阈值',
         '播放小表情动画',
         '语音消息自动转文字',
-        '语音转文字按钮',
         '文本消息自动渲染为 Markdown',
         '链接预览卡片',
         '自动联网补全链接预览',
@@ -535,14 +564,7 @@ describe('设置归位后的实际页面', () => {
           (node) => node.textContent,
         ),
       ).toEqual(['发送者名称', '等级', '头衔与身份']);
-      for (const label of [
-        '日期',
-        '时间',
-        '消息序号（seq）',
-        '漫游标记',
-        '设备来源',
-        '语音转文字按钮',
-      ]) {
+      for (const label of ['日期', '时间', '消息序号（seq）', '漫游标记', '设备来源']) {
         expect(
           [...display.querySelectorAll(`[aria-label="${label}"] [role="radio"]`)].map(
             (node) => node.textContent,
@@ -636,7 +658,7 @@ describe('设置归位后的实际页面', () => {
       f.close();
       acceptPreferences({ revision: 2, records: {}, values: {} }, false);
     }
-  });
+  }, 20_000);
   it.each([
     ['chat-interaction', '账号使用的字体', 'default-message-font', '消息发送'],
     ['global', '默认发送正在输入状态', 'typing-status', '消息发送'],

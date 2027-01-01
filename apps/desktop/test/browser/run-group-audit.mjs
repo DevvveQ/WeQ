@@ -273,25 +273,24 @@ try {
         height: Math.round(rect.height),
       };
     };
-    const close = box(document.querySelector('.weq-profile-page-close'));
+    const back = box(document.querySelector('.weq-profile-page-back'));
     const name = box(document.querySelector('.weq-profile-name'));
     const overlap = Boolean(
-      close &&
+      back &&
         name &&
-        close.x < name.x + name.width &&
-        close.x + close.width > name.x &&
-        close.y < name.y + name.height &&
-        close.y + close.height > name.y,
+        back.x < name.x + name.width &&
+        back.x + back.width > name.x &&
+        back.y < name.y + name.height &&
+        back.y + back.height > name.y,
     );
-    const element = document.elementFromPoint(
-      close.x + close.width / 2,
-      close.y + close.height / 2,
-    );
+    const element = back
+      ? document.elementFromPoint(back.x + back.width / 2, back.y + back.height / 2)
+      : null;
     return {
-      close,
+      back,
       name,
       overlap,
-      topElementAtClose: element ? `${element.tagName}.${element.className}`.slice(0, 80) : null,
+      topElementAtBack: element ? `${element.tagName}.${element.className}`.slice(0, 80) : null,
       toolbar: box(document.querySelector('.weq-profile-page-toolbar')),
       scrollWidth: document.documentElement.scrollWidth,
       innerWidth,

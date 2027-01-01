@@ -15,6 +15,7 @@
 
 import { useCallback, useState, type ReactElement } from 'react';
 import { ImageOff, Sticker } from 'lucide-react';
+import { DRESS_KIND_ICONS } from '../../lib/featureIcons.shared';
 import { EmptyState } from '../../components/EmptyState';
 import type { MarketFaceEntry } from '@weq/service';
 import { client } from '../../trpc/client';
@@ -46,7 +47,7 @@ export function MarketEmojiExplorer(): ReactElement {
     return <GridSkeleton />;
   }
   if (!loading && entries.length === 0 && done) {
-    return <EmptyState icon={<Sticker />} title="未找到商城表情资源" />;
+    return <EmptyState icon={<DRESS_KIND_ICONS.emoji />} title="未找到商城表情资源" />;
   }
 
   return (

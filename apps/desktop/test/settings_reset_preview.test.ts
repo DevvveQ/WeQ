@@ -66,6 +66,32 @@ describe('恢复默认设置的可读预览', () => {
       { label: '显示主页', text: '关闭 → 开启' },
       { label: '优先展示 QQ 秀', text: '关闭 → 开启' },
     ]);
+    expect(
+      describeSettingsReset(
+        item(
+          'main-navigation-layout:mainNavigationLayout',
+          {
+            top: ['messages'],
+            bottom: [],
+            menu: ['settings'],
+            hidden: [],
+            tasksPlacement: 'hidden',
+          },
+          {
+            top: ['home', 'messages'],
+            bottom: ['settings'],
+            menu: [],
+            hidden: [],
+            tasksPlacement: 'menu-entry',
+          },
+        ),
+      ),
+    ).toEqual([
+      {
+        label: '合成设置',
+        text: '置顶 1、置底 0、菜单 1、隐藏 0（任务：隐藏） → 置顶 2、置底 1、菜单 0、隐藏 0（任务：菜单工具入口）',
+      },
+    ]);
   });
   it('四类默认模型清空与群聊默认回退显示对应能力，不混用聊天文案', () => {
     expect(formatResetValue(null, 'api-default:model')).toBe('未设置默认聊天模型');
@@ -296,11 +322,8 @@ describe('恢复默认设置的可读预览', () => {
     expect(formatResetValue('off', 'message-content:showInputStatusEvents')).toBe('不显示');
     expect(formatResetValue('unsent', 'message-content:showInputStatusEvents')).toBe('仅未发送');
     expect(formatResetValue('all', 'message-content:showInputStatusEvents')).toBe('全部');
-    expect(formatResetValue('off', 'message-content:voiceTranscribeButtonMode')).toBe('关闭');
-    expect(formatResetValue('hover', 'message-content:voiceTranscribeButtonMode')).toBe('悬停显示');
-    expect(formatResetValue('always', 'message-content:voiceTranscribeButtonMode')).toBe(
-      '常驻显示',
-    );
+    expect(formatResetValue(true, 'message-content:showMessageHoverActions')).toBe('开启');
+    expect(formatResetValue(false, 'message-content:showMessageHoverActions')).toBe('关闭');
     expect(formatResetValue('manual', 'mail:image-display')).toBe('手动显示');
     expect(formatResetValue('inline', 'mail:image-display')).toBe('仅内嵌');
     expect(formatResetValue('all', 'mail:image-display')).toBe('全部显示');
@@ -331,6 +354,23 @@ describe('恢复默认设置的可读预览', () => {
     );
     expect(formatResetValue('light', 'theme-mode:preference')).toBe('浅色');
     expect(formatResetValue('paper', 'theme-background:background')).toBe('纸感');
+    expect(formatResetValue('telegram', 'theme-components:style')).toBe('电报');
+    expect(formatResetValue('inside', 'message-content:bubbleSenderNamePlacement')).toBe('气泡内');
+    expect(formatResetValue('outside', 'message-content:bubbleSenderNamePlacement')).toBe('气泡外');
+    expect(formatResetValue(true, 'message-content:coloredGroupSenderName')).toBe('开启');
+    expect(formatResetValue('inside', 'message-content:messageTimePlacement')).toBe('气泡内');
+    expect(formatResetValue('all', 'message-content:bubbleAvatarScope')).toBe('全部显示');
+    expect(formatResetValue('others', 'message-content:bubbleAvatarScope')).toBe('隐藏自己');
+    expect(formatResetValue('group-others', 'message-content:bubbleAvatarScope')).toBe(
+      '仅群聊他人',
+    );
+    expect(formatResetValue('top', 'message-content:bubbleAvatarAlign')).toBe('贴顶');
+    expect(formatResetValue('bottom', 'message-content:bubbleAvatarAlign')).toBe('贴底');
+    expect(formatResetValue('standard', 'message-content:quoteBlockStyle')).toBe('默认样式');
+    expect(formatResetValue('accent-bar', 'message-content:quoteBlockStyle')).toBe('彩色竖条');
+    expect(formatResetValue('inside', 'message-content:reactionPlacement')).toBe('气泡内');
+    expect(formatResetValue('classic', 'chat-composer:composerLayout')).toBe('经典');
+    expect(formatResetValue('compact', 'chat-composer:composerLayout')).toBe('单行紧凑');
     expect(formatResetValue('keep', 'reading:readingPositionJumpMode')).toBe('切回后仍提示');
     expect(formatResetValue('space', 'qzone-person:qzonePersonClickAction')).toBe('进入对方空间');
     expect(formatResetValue(0, 'logs:logRetentionDays')).toBe('不限时长');
@@ -408,6 +448,7 @@ describe('恢复默认设置的可读预览', () => {
     const customFormattedIds = new Set([
       'notification-events:notificationEvents',
       'home:home',
+      'main-navigation-layout:mainNavigationLayout',
       'contact-card:contactCard',
       'message-content:linkPreview',
       'ai-privacy-policy:aiPrivacy',

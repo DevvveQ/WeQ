@@ -815,7 +815,11 @@ html:where([data-weq-layout='single'])[data-density='compact']
   color: var(--weq-accent-solid-foreground);
 }
 html[data-theme='dark'] .weq-style-preview-bubble.is-mine,
-:is([data-component-preview='qqnt'], [data-component-preview='yunli'])
+:is(
+    [data-component-preview='qqnt'],
+    [data-component-preview='yunli'],
+    [data-component-preview='telegram']
+  )
   .weq-style-preview-bubble.is-mine {
   color: var(--weq-fg-primary);
 }
@@ -927,10 +931,24 @@ html[data-component-style='retro'] .weq-background-preview {
 .weq-background-preview[data-background-preview='telegram'] {
   background:
     url('../../../../../../resources/img/chat-doodle-tile.svg') 0 0 / 244px 202px repeat,
+    radial-gradient(88% 72% at 14% 12%, rgba(235, 240, 204, 0.72) 0, transparent 58%),
+    radial-gradient(
+      82% 70% at 88% 18%,
+      color-mix(
+          in srgb,
+          color-mix(in srgb, var(--weq-accent-effective) 8%, #a9cfb5) 56%,
+          transparent
+        )
+        0,
+      transparent 56%
+    ),
+    radial-gradient(78% 74% at 78% 88%, rgba(226, 232, 188, 0.64) 0, transparent 56%),
+    radial-gradient(84% 72% at 18% 86%, rgba(173, 209, 179, 0.52) 0, transparent 58%),
     linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--weq-accent-effective) 2.2%, white),
-      color-mix(in srgb, var(--weq-accent-effective) 1.2%, white)
+      145deg,
+      color-mix(in srgb, var(--weq-accent-effective) 3%, #dfe9d8) 0%,
+      color-mix(in srgb, var(--weq-accent-effective) 4%, #d4e4d3) 48%,
+      color-mix(in srgb, var(--weq-accent-effective) 2.5%, #e2ead6) 100%
     );
 }
 html[data-theme='dark'] .weq-background-preview[data-background-preview='plain'] {
@@ -987,10 +1005,32 @@ html[data-theme='dark'] .weq-background-preview[data-background-preview='wash'] 
 html[data-theme='dark'] .weq-background-preview[data-background-preview='telegram'] {
   background:
     url('../../../../../../resources/img/chat-doodle-tile.svg') 0 0 / 244px 202px repeat,
+    radial-gradient(
+      90% 72% at 12% 10%,
+      color-mix(
+          in srgb,
+          color-mix(in srgb, var(--weq-accent-effective) 14%, #223a54) 50%,
+          transparent
+        )
+        0,
+      transparent 58%
+    ),
+    radial-gradient(82% 68% at 88% 20%, rgba(24, 46, 68, 0.44) 0, transparent 56%),
+    radial-gradient(
+      78% 72% at 74% 92%,
+      color-mix(
+          in srgb,
+          color-mix(in srgb, var(--weq-accent-effective) 10%, #1e344a) 40%,
+          transparent
+        )
+        0,
+      transparent 58%
+    ),
     linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--weq-accent-effective) 7%, #181c21),
-      color-mix(in srgb, var(--weq-accent-effective) 3.4%, #14171b)
+      155deg,
+      color-mix(in srgb, var(--weq-accent-effective) 6%, #111b26) 0%,
+      color-mix(in srgb, var(--weq-accent-effective) 3%, #0e1722) 52%,
+      color-mix(in srgb, var(--weq-accent-effective) 5%, #131f2c) 100%
     );
 }
 @container (max-width: 360px) {

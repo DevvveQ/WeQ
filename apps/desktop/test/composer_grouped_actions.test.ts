@@ -85,6 +85,7 @@ async function mount(
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
+  const onBack = vi.fn();
   const send = vi.fn(async (_body: string) => {});
   const sendFlashPhoto = vi.fn(async () => {});
   const sendBubbleVideo = vi.fn(async () => {});
@@ -104,7 +105,7 @@ async function mount(
         loading: false,
         onDraftChange: vi.fn(),
         onDraftClear: vi.fn(),
-        onBack: vi.fn(),
+        onBack,
         onSend: send,
         onSendFlashPhoto: sendFlashPhoto,
         onSendBubbleVideo: sendBubbleVideo,
@@ -113,7 +114,7 @@ async function mount(
       }),
     ),
   );
-  return { host, send, sendFlashPhoto, sendBubbleVideo };
+  return { host, onBack, send, sendFlashPhoto, sendBubbleVideo };
 }
 
 function clickTitle(host: ParentNode, title: string) {
@@ -507,4 +508,42 @@ it('打开位置共享、位置卡片、推荐好友或红包浮层时隐藏收�
   await pressEscape();
   expect(toggle()).not.toBeNull();
   expect(composer()?.classList.contains('has-overlay')).toBe(false);
+});
+
+it('会话内按 Esc 先收起工具面板，无子面板时输入框聚焦或失焦均直接关闭当前会话，外部输入框不误关', async () => {
+  const { host, onBack } = await mount(true, '保留草稿');
+  const dispatchEscape = async (target: EventTarget) => {
+    await act(async () => {
+      target.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+    });
+  };
+
+  // 打开红包面板后按 Esc：只关面板，不关会话。
+  clickTitle(host, '红包 / 礼物');
+  choose('红包');
+  await act(async () => {});
+  await dispatchEscape(document);
+  expect(onBack).not.toHaveBeenCalled();
+
+  // 外部搜索框聚焦时按 Esc：不关会话。
+  const externalInput = document.createElement('input');
+  document.body.append(externalInput);
+  cleanups.push(() => externalInput.remove());
+  act(() => externalInput.focus());
+  await dispatchEscape(externalInput);
+  expect(onBack).not.toHaveBeenCalled();
+
+  // 聊天输入框聚焦时按 Esc：直接关闭当前会话。
+  const editor = host.querySelector<HTMLElement>('.composer-editor')!;
+  expect(editor).not.toBeNull();
+  act(() => editor.focus());
+  await dispatchEscape(editor);
+  expect(onBack).toHaveBeenCalledTimes(1);
+
+  // 失焦到空白处按 Esc：同样直接关闭当前会话。
+  act(() => editor.blur());
+  await dispatchEscape(document.body);
+  expect(onBack).toHaveBeenCalledTimes(2);
 });

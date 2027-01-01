@@ -212,6 +212,19 @@ export const CLIENT_SETTING_FIELDS = (
     ['message-content', 'stickyMessageAvatar', 'sticky-message-avatar', '头像随滚动贴边跟随'],
     [
       'message-content',
+      'bubbleSenderNamePlacement',
+      'bubble-sender-name-placement',
+      '发送者名称位置',
+    ],
+    ['message-content', 'coloredGroupSenderName', 'colored-group-sender-name', '群发送者彩色昵称'],
+    ['message-content', 'messageTimePlacement', 'message-time-placement', '消息时间位置'],
+    ['message-content', 'bubbleAvatarScope', 'bubble-avatar-scope', '头像显示范围'],
+    ['message-content', 'bubbleAvatarAlign', 'bubble-avatar-align', '头像对齐方向'],
+    ['message-content', 'quoteBlockStyle', 'quote-block-style', '引用块样式'],
+    ['message-content', 'reactionPlacement', 'reaction-placement', '表情回应位置'],
+    ['chat-composer', 'composerLayout', 'composer-layout', '输入框形态'],
+    [
+      'message-content',
       'collapseConsecutiveGrayTips',
       'collapse-consecutive-gray-tips',
       '自动折叠连续灰条',
@@ -231,7 +244,7 @@ export const CLIENT_SETTING_FIELDS = (
       '显示私聊输入状态动态',
     ],
     ['message-content', 'animateInlineFaces', 'animate-inline-faces', '播放小表情动画'],
-    ['message-content', 'voiceTranscribeButtonMode', 'voice-transcribe-button', '语音转文字按钮'],
+    ['message-content', 'showMessageHoverActions', 'message-hover-actions', '消息悬停工具栏'],
     ['message-content', 'multiImageLayout', 'multi-image-layout', '多图排版'],
     ['message-content', 'collapseLongMessages', 'collapse-long-messages', '自动折叠超长消息'],
     [
@@ -252,6 +265,14 @@ export const CLIENT_SETTING_FIELDS = (
     ['emoji-shortcuts', 'stickerClickModeWide', 'sticker-click-wide', '宽屏点击收藏与商城表情'],
     ['emoji-shortcuts', 'stickerClickModeNarrow', 'sticker-click-narrow', '窄屏点击收藏与商城表情'],
     ['application-badge', 'applicationBadge', 'application-unread-badge', '应用图标未读角标'],
+    [
+      'main-navigation-layout',
+      'mainNavigationLayout',
+      'main-navigation-layout',
+      '主导航与菜单布局',
+    ],
+    ['main-navigation-layout', 'showGlobalSearch', 'show-global-search', '显示全局搜索'],
+    ['message-content', 'showMessageTimeSeconds', 'message-time-seconds', '消息时间显示秒'],
     ['navigation-badges', ...CONTACT_NAVIGATION_BADGE_SETTING],
     ['contact-badges', ...CONTACT_REQUEST_BADGE_SETTING],
     ...SETTINGS_BADGE_SETTINGS.map(

@@ -20,7 +20,7 @@ import {
   type ImgHTMLAttributes,
   type ReactElement,
 } from 'react';
-import { Image as ImageIcon, ImageOff } from 'lucide-react';
+import { Image as ImageIcon } from 'lucide-react';
 import { useRenderDocument, resourceForRenderDocument } from '../lib/renderDocument';
 import { useAvatarUrl } from '../hooks/useAvatarUrl';
 import { observePlaceholderAnimation } from '../lib/placeholderAnimation';
@@ -38,7 +38,14 @@ import {
   remoteCachedResource,
   remoteDataCacheStatus,
 } from '../lib/remoteDataCache';
-import { fetchChatThumbnailWithMeta } from '../lib/chatThumbnail';
+import { fetchChatThumbnailWithMeta, isMediaUnavailableReply } from '../lib/chatThumbnail';
+import {
+  isOfflineReasonRetryable,
+  type MediaOfflineReason,
+  type MediaPlaceholderState,
+  type MediaUnavailableState,
+} from '../../../shared/media_placeholder';
+import { MediaPlaceholderBody } from './MediaPlaceholder';
 import {
   captureStaticPoster,
   getAnimatedMediaGovernor,
@@ -71,17 +78,23 @@ export function ShimmerImage({
   animatedTier: explicitAnimatedTier,
   hint,
   placeholderState,
+  placeholderReason,
+  placeholderLabel,
+  placeholderInteractive,
   ...rest
 }: ImgHTMLAttributes<HTMLImageElement> & {
   suspendOffscreen?: boolean;
   mediaLoading?: boolean;
   remoteImageSrc?: string | null;
   abortableThumbnail?: boolean;
-  onThumbnailError?: (state: 'deferred' | 'failed') => void;
+  onThumbnailError?: (state: MediaUnavailableState) => void;
   reuseRemoteCache?: boolean;
   animatedTier?: AnimatedMediaTier;
   hint?: string;
-  placeholderState?: 'deferred' | 'failed';
+  placeholderState?: MediaPlaceholderState;
+  placeholderReason?: MediaOfflineReason;
+  placeholderLabel?: string;
+  placeholderInteractive?: boolean;
 }): ReactElement {
   const [loaded, setLoaded] = useState(false);
   const limited = useDataSaver((state) => state.enabled);
@@ -245,7 +258,7 @@ export function ShimmerImage({
   // 仅在是否走直链/回退通道发生变化（非托管 ↔ 托管、或 blob 失败回退 transportSrc）时重建 <img>
   // 隔离旧请求事件；托管首次等待 → 取得 blob 期间保持同一节点，避免重挂与重启 IntersectionObserver。
   const usingTransport = Boolean(!managed || (result && !blob && result.source !== 'error'));
-  const reportThumbnailError = useEffectEvent((state: 'deferred' | 'failed') => {
+  const reportThumbnailError = useEffectEvent((state: MediaUnavailableState) => {
     setFailed(true);
     onThumbnailError?.(state);
   });
@@ -285,9 +298,9 @@ export function ShimmerImage({
         // Safari 移除图片节点后仍可继续读原响应，显式取消 fetch 才会释放电脑端队列。
         const reply = await fetchChatThumbnailWithMeta(proxyUrl, signal);
         if (signal.aborted) return;
-        if (!reply || reply === 'deferred') {
+        if (!reply || isMediaUnavailableReply(reply)) {
           setFetched({ key: requestKey, blob: null, source: 'error' });
-          reportThumbnailError(reply === 'deferred' ? 'deferred' : 'failed');
+          reportThumbnailError(reply ?? { state: 'failed' });
           return;
         }
         const animatedTier =
@@ -327,8 +340,8 @@ export function ShimmerImage({
     enabled &&
     Boolean(src) &&
     !failed &&
-    !hint;
-  const PlaceholderIcon = placeholderState === 'failed' ? ImageOff : ImageIcon;
+    !hint &&
+    !placeholderState;
 
   useEffect(() => {
     if (suspendOffscreen && active) return cache?.activate(cacheKey);
@@ -464,7 +477,14 @@ export function ShimmerImage({
     [],
   );
 
-  const pendingPlaceholder = Boolean((enabled || probingVisibility) && src && !failed && !hint);
+  const pendingPlaceholder = Boolean(
+    (enabled || probingVisibility) && src && !failed && !hint && !placeholderState,
+  );
+  const resolvedPlaceholderInteractive = Boolean(
+    placeholderState &&
+      (placeholderInteractive ?? true) &&
+      (placeholderState !== 'offline' || isOfflineReasonRetryable(placeholderReason)),
+  );
 
   return (
     <>
@@ -472,17 +492,27 @@ export function ShimmerImage({
         <span
           className="weq-image-placeholder"
           data-pending={pendingPlaceholder ? '' : undefined}
+          data-placeholder-state={!showRing ? placeholderState : undefined}
+          data-interactive={!showRing && resolvedPlaceholderInteractive ? '' : undefined}
           role={showRing ? undefined : 'img'}
           aria-label={failed ? `${alt || '图片'}未加载` : alt || '图片'}
         >
           {showRing ? (
             <MediaLoadingRing label="正在加载图片" />
+          ) : placeholderState ? (
+            <MediaPlaceholderBody
+              state={placeholderState}
+              reason={placeholderReason}
+              label={placeholderLabel || alt || '图片'}
+              hint={hint}
+              interactive={resolvedPlaceholderInteractive}
+            />
           ) : (
             <>
               {enabled && src && !failed && !mediaLoading && !hint ? (
                 <span ref={observePlaceholderAnimation} className="weq-shimmer-block" aria-hidden />
               ) : null}
-              <PlaceholderIcon size={28} strokeWidth={1.5} aria-hidden />
+              <ImageIcon size={28} strokeWidth={1.5} aria-hidden />
               {hint ? (
                 <span className="weq-image-placeholder-hint" aria-hidden>
                   {hint}

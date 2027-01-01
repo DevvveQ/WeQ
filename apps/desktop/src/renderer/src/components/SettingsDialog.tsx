@@ -33,23 +33,25 @@ import {
   Send,
   Smile,
   Sun,
+  TextCursorInput,
   Type,
   UserRound,
 } from 'lucide-react';
+import type { ComposerLayout } from '@weq/service/client-preferences';
 import { TypingStatusSettingsCard } from './settings/TypingStatusSettingsCard';
 import { BackgroundAppearance, ComponentAppearance } from './settings/ComponentAppearance';
 import { WindowAppearanceCard } from './settings/WindowAppearanceCard';
 import { DesktopOnly } from '../lib/target';
+import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
+import { changePreference, usePreferenceValue } from '../lib/clientPreferences';
+import { FormSelect } from './FormSelect';
 import { SegmentedControl } from './SegmentedControl';
 import { EmptyState } from './EmptyState';
 import type { MaintenanceTool } from './settings/DataMaintenanceSection';
 import { MissingMessageSettings } from './settings/MissingMessageSettings';
 import { ChatJumpSettings, ReadingPositionJumpSetting } from './settings/ChatJumpSettings';
 import { SlashEmojiSettings } from './settings/SlashEmojiSettings';
-import {
-  VoiceAutoTranscribeSetting,
-  VoiceTranscribeButtonSetting,
-} from './settings/VoiceAutoTranscribeSetting';
+import { VoiceAutoTranscribeSetting } from './settings/VoiceAutoTranscribeSetting';
 import { MessageDisplayOptions } from './settings/MessageDisplayOptions';
 import { Card, Row, SectionHeader, Toggle } from './settings/controls';
 import {
@@ -928,6 +930,15 @@ function AppearanceSection({
             </>
           )}
           {page === 'chat-interaction' && (
+            <Card resetId="chat-composer" icon={<TextCursorInput size={15} />}>
+              <Row
+                settingId="composer-layout"
+                desc="切换经典多行工具栏或单行紧凑输入框，桌面端与移动端双端生效。"
+                control={<ComposerLayoutControl />}
+              />
+            </Card>
+          )}
+          {page === 'chat-interaction' && (
             <Card resetId="message-send-font" icon={<Type size={15} />}>
               <Row
                 settingId="default-message-font"
@@ -996,7 +1007,6 @@ function AppearanceSection({
                   control={<SharedDisplayToggle name="animateInlineFaces" label="播放小表情动画" />}
                 />
                 <VoiceAutoTranscribeSetting />
-                <VoiceTranscribeButtonSetting />
                 <Row
                   settingId="text-markdown"
                   label="文本消息自动渲染为 Markdown"
@@ -1076,6 +1086,40 @@ function AppearanceSection({
         </>
       )}
     </section>
+  );
+}
+
+const COMPOSER_LAYOUT_OPTIONS = [
+  { value: 'classic', label: '经典' },
+  { value: 'compact', label: '单行紧凑' },
+] as const satisfies readonly { value: ComposerLayout; label: string }[];
+
+function ComposerLayoutControl() {
+  const compact = useMobileWebLayout();
+  const value = usePreferenceValue('composerLayout');
+  return compact ? (
+    <FormSelect
+      className="weq-set-input weq-chat-jump-select"
+      aria-label="输入框形态"
+      value={value}
+      onChange={(event) => {
+        const option = COMPOSER_LAYOUT_OPTIONS.find((entry) => entry.value === event.target.value);
+        if (option) void changePreference('composerLayout', option.value);
+      }}
+    >
+      {COMPOSER_LAYOUT_OPTIONS.map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </FormSelect>
+  ) : (
+    <SegmentedControl<ComposerLayout>
+      label="输入框形态"
+      options={COMPOSER_LAYOUT_OPTIONS}
+      value={value}
+      onChange={(next) => void changePreference('composerLayout', next)}
+    />
   );
 }
 

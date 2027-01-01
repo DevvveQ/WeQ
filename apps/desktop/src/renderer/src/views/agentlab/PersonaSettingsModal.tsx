@@ -18,9 +18,9 @@ import { ApiModelSelect } from '../../components/settings/ApiModelSelect';
 import { CloneGenerationPanel } from '../../components/settings/CloneGenerationPanel';
 import { TabActivity } from '../../components/RetainedTabs';
 import { useTabActive } from '../../components/RetainedTabs.shared';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { DraftCloseContext, useDraftClose, useDraftProtection } from '../../lib/draftClose';
 import {
-  Download,
   Mic,
   Save,
   Trash2,
@@ -32,7 +32,7 @@ import {
   KeyRound,
   UserRound,
   AudioLines,
-  Users,
+  UsersRound,
   Globe,
   ChevronDown,
   ExternalLink,
@@ -138,7 +138,7 @@ const TABS: Array<{ id: Tab; label: string; icon: ReactElement }> = [
   { id: 'reply', label: '回复设置', icon: <Gauge size={15} /> },
   { id: 'voice', label: '语音', icon: <Mic size={15} /> },
   { id: 'memory', label: '对我的记忆', icon: <Brain size={15} /> },
-  { id: 'export', label: '导出与部署', icon: <Download size={15} /> },
+  { id: 'export', label: '导出与部署', icon: <FEATURE_ICONS.export size={15} /> },
   { id: 'management', label: '克隆体管理', icon: <Settings2 size={15} /> },
 ];
 
@@ -711,7 +711,7 @@ export function ExportTab({
 
       <label className="weq-clone-check">
         <Toggle label="参与群聊" checked={groupChat} onChange={setGroupChat} />
-        <Users size={14} />
+        <UsersRound size={14} />
         <span>参与群聊（被 @ 或聊到感兴趣的话题时才接话）</span>
       </label>
 
@@ -741,7 +741,7 @@ export function ExportTab({
           disabled={pending || !save.binding || save.settings.isLoading}
           onClick={() => void doExport()}
         >
-          <Download size={14} aria-hidden="true" />
+          <FEATURE_ICONS.export size={14} aria-hidden />
           {pending ? '准备中…' : '导出机器人'}
         </button>
       </div>

@@ -5,6 +5,7 @@ import {
 } from '../../lib/forwardSupplementUi';
 import { calendarParts, timeDate } from '@weq/time';
 import { messageMediaSize } from '../../lib/chatMediaSize';
+import { shouldShowBubbleAvatar, type BubbleAvatarScope } from '../../lib/bubbleLayoutPreferences';
 import { deletionIdentity } from '../../lib/messageDeletion';
 import type { TimelineDisplayRow } from './grayTipFold';
 import type { Message, UnreadDock } from './types';
@@ -143,6 +144,34 @@ export function stickyAvatarTrackBounds({
     top,
     height: Math.max(0, bottom - top),
   };
+}
+
+/**
+ * 计算 `.message-scroll` 扣除移动端抽屉附加高度（`--mobile-composer-panel-extra`）后的基础
+ * `padding-bottom`，避免抽屉展开期间切换吸底头像或切会话把抽屉高度扣进粘性回补偏移导致头像落到抽屉后。
+ */
+export function resolveBaseScrollPaddingBottom({
+  rawPaddingBottom,
+  panelExtraRaw,
+  resolvedPanelExtraPx = 0,
+  singleLayout = false,
+}: {
+  rawPaddingBottom: number;
+  panelExtraRaw?: string;
+  resolvedPanelExtraPx?: number;
+  singleLayout?: boolean;
+}): number {
+  const baseRaw = Number.isFinite(rawPaddingBottom) && rawPaddingBottom > 0 ? rawPaddingBottom : 0;
+  const trimmed = panelExtraRaw?.trim() ?? '';
+  if (!trimmed || trimmed === '0' || trimmed === '0px') return baseRaw;
+  if (/^[+-]?\d+(?:\.\d+)?px$/i.test(trimmed)) {
+    const extra = Math.max(0, Number.parseFloat(trimmed) || 0);
+    return Math.max(0, baseRaw - extra);
+  }
+  if (Number.isFinite(resolvedPanelExtraPx) && resolvedPanelExtraPx > 0) {
+    return Math.max(0, baseRaw - resolvedPanelExtraPx);
+  }
+  return singleLayout ? 12 : baseRaw;
 }
 
 /**
@@ -464,6 +493,7 @@ export type ScrollPreviewRow =
       self: boolean;
       grouped: boolean;
       muted: boolean;
+      hideAvatar?: boolean;
       text: string;
       media?: {
         width: number;
@@ -546,6 +576,8 @@ export function buildScrollPreviewPlan({
   rowSpacing,
   deleted,
   ownSenderId,
+  avatarScope = 'all',
+  conversationType,
 }: {
   range: { startIndex: number; endIndex: number };
   viewportHeight: number;
@@ -562,6 +594,8 @@ export function buildScrollPreviewPlan({
   rowSpacing: (index: number) => number;
   deleted: ReadonlySet<string>;
   ownSenderId: string;
+  avatarScope?: BubbleAvatarScope;
+  conversationType?: 'group' | 'direct';
 }): ScrollPreviewPlan | null {
   if (!(viewportHeight > 0) || !geometry.length) return null;
   const origin = geometry[firstMounted.index];
@@ -660,6 +694,11 @@ export function buildScrollPreviewPlan({
     const groupPos = groupPositions?.[messageIndex];
     const grouped = groupPos === 'middle' || groupPos === 'last';
     const self = message.senderId === ownSenderId;
+    const hideAvatar = !shouldShowBubbleAvatar({
+      scope: avatarScope,
+      mine: self,
+      conversationType,
+    });
     const isDeleted = Boolean(message.deletedKind || deleted.has(deletionIdentity(message.id)));
     const isRecalled = Boolean(message.recall);
     if (isDeleted || isRecalled) {
@@ -672,6 +711,7 @@ export function buildScrollPreviewPlan({
         self,
         grouped,
         muted: true,
+        hideAvatar,
         text: isDeleted ? '已删除消息' : '已撤回消息',
       });
       continue;
@@ -697,6 +737,7 @@ export function buildScrollPreviewPlan({
       self,
       grouped,
       muted: false,
+      hideAvatar,
       text,
       media,
     });

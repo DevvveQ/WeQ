@@ -365,6 +365,30 @@ it.each([undefined, ['preferences'] as const])('旧窗口提示备份合并为�
   expect(settings).not.toHaveProperty('restrictedModeIndicatorEnabled');
   expect(settings).not.toHaveProperty('qqProxyIndicatorEnabled');
 });
+it.each([undefined, ['preferences'] as const])(
+  '旧备份包含已移除的 voiceTranscribeButtonMode 偏好时仍可正常恢复：%j',
+  (sections) => {
+    const f = fixture();
+    const archive = buildWeqBackup(
+      [
+        file('settings/app.json', {
+          sharedPreferences: {
+            client: {
+              voiceTranscribeButtonMode: 'always',
+              showMessageHoverActions: false,
+            },
+          },
+        }),
+      ],
+      undefined,
+      sections ? [...sections] : undefined,
+    );
+    stageWeqBackupRestore(f.root, archive, { parts: ['settings'], conflict: 'overwrite' });
+    expect(applyPendingWeqBackupRestore(f.root, f.cache)?.status).toBe('applied');
+    const restored = read(join(f.root, 'config.json'));
+    expect(restored.settings.sharedPreferences.client.showMessageHoverActions).toBe(false);
+  },
+);
 it.each([
   [{ autoInstall: true }, { autoUpdatePacks: ['dress'] }, { autoInstall: true }],
   [{ autoInstall: false }, { autoUpdatePacks: ['dress'] }, { autoUpdatePacks: [] }],

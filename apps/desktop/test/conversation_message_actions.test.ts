@@ -13,7 +13,15 @@ vi.mock('../src/renderer/src/components/OverlayLayer', () => ({
   OverlayLayer: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
-  trpc: { account: {} },
+  trpc: {
+    account: {
+      groupEvents: {
+        getGroupSettings: {
+          useQuery: () => ({ data: { settings: { enabled: true } } }),
+        },
+      },
+    },
+  },
 }));
 beforeEach(() => vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true));
 afterEach(() => vi.unstubAllGlobals());
@@ -318,6 +326,25 @@ describe('会话消息与工具菜单', () => {
       expect(onGroupInfo).toHaveBeenCalledWith(moreButton);
     } finally {
       mobile.close();
+    }
+  });
+
+  it('群聊事件分析与实况剧场菜单项使用不同图标，不再撞车', () => {
+    const onGroupEvents = vi.fn();
+    const onChatTheater = vi.fn();
+    const f = mount(group, { onGroupEvents, onChatTheater });
+    try {
+      f.open('工具');
+      const items = [...f.host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+      const groupEventsItem = items.find((node) => node.textContent === '群聊事件分析');
+      const theaterItem = items.find((node) => node.textContent === '实况剧场');
+      expect(groupEventsItem).toBeDefined();
+      expect(theaterItem).toBeDefined();
+      expect(groupEventsItem?.querySelector('.lucide-clapperboard')).not.toBeNull();
+      expect(theaterItem?.querySelector('.lucide-theater')).not.toBeNull();
+      expect(theaterItem?.querySelector('.lucide-clapperboard')).toBeNull();
+    } finally {
+      f.close();
     }
   });
 });

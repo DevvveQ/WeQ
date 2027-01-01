@@ -19,7 +19,15 @@
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, lstatSync, openSync, readFileSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+} from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { weqAppDataRoot } from '@weq/platform';
@@ -64,6 +72,8 @@ export interface BotRuntimeOptions {
   resolvePaths?: typeof resolveDaemonPaths;
   /** daemon 启动后多久内必须能 `ping` 通（默认 20s：要加载 native + 等 socket）。 */
   connectTimeoutMs?: number;
+  /** 覆盖 daemon 日志目录（默认取全局日志目录）。 */
+  logDir?: string;
   /** 事件订阅（宿主把它转成 IPC）。 */
   onEvent?: OneBotEventListener;
 }
@@ -89,10 +99,12 @@ export class BotRuntime {
   private readonly listeners = new Set<OneBotEventListener>();
   private readonly resolvePaths: typeof resolveDaemonPaths;
   private readonly connectTimeoutMs: number;
+  private readonly logDir?: string;
 
   constructor(options: BotRuntimeOptions = {}) {
     this.resolvePaths = options.resolvePaths ?? resolveDaemonPaths;
     this.connectTimeoutMs = options.connectTimeoutMs ?? 20_000;
+    this.logDir = options.logDir;
     if (options.onEvent) this.listeners.add(options.onEvent);
   }
 
@@ -147,8 +159,8 @@ export class BotRuntime {
       const peer = await this.ensureCurrentOrReplace(uin, paths, reconnected, expectedBuildId);
       if (peer) return this.track(uin, paths, peer, null);
     }
-    const child = this.spawnDaemon(paths, uin);
-    const { peer } = await this.connectWithRetry(paths);
+    const { child, logPath, logOffset } = this.spawnDaemon(paths, uin);
+    const { peer } = await this.connectWithRetry(paths, child, logPath, logOffset);
     return this.track(uin, paths, peer, child);
   }
 
@@ -459,9 +471,20 @@ export class BotRuntime {
     return handle;
   }
 
-  private spawnDaemon(paths: DaemonPaths, uin: string): ChildProcess {
-    const logPath = daemonLogPath();
+  private spawnDaemon(
+    paths: DaemonPaths,
+    uin: string,
+  ): { child: ChildProcess; logPath?: string; logOffset: number } {
+    const logPath = daemonLogPath(this.logDir);
     const output = logPath ? daemonLogFd(logPath) : undefined;
+    let logOffset = 0;
+    if (output !== undefined) {
+      try {
+        logOffset = fstatSync(output).size;
+      } catch {
+        logOffset = 0;
+      }
+    }
     const args = paths.fixedHost
       ? ['--serve', '--account', uin, '--socket', paths.socketPath]
       : [...paths.nodeArgs, paths.entry, '--serve', '--account', uin, '--socket', paths.socketPath];
@@ -514,7 +537,7 @@ export class BotRuntime {
     child.once('error', (cause) => {
       logger.error('daemon 启动失败', { uin, cause });
     });
-    return child;
+    return { child, logPath: output !== undefined ? logPath : undefined, logOffset };
   }
 
   private async tryConnect(paths: Pick<DaemonPaths, 'socketPath'>): Promise<PingConnection | null> {
@@ -572,17 +595,76 @@ export class BotRuntime {
     }
   }
 
-  /** spawn 之后等 socket 出现并 ping 通。 */
-  private async connectWithRetry(paths: DaemonPaths): Promise<PingConnection> {
+  /** spawn 之后等 socket 出现并 ping 通；子进程提前退出或拉起失败时立即返回原因。 */
+  private async connectWithRetry(
+    paths: DaemonPaths,
+    child: ChildProcess,
+    logPath?: string,
+    logOffset = 0,
+  ): Promise<PingConnection> {
     const deadline = Date.now() + this.connectTimeoutMs;
     let lastError: unknown;
-    while (Date.now() < deadline) {
-      try {
-        return await this.connectAndPing(paths, 1_000, 2_000);
-      } catch (cause) {
-        lastError = cause;
-        await delay(150);
+    const state: {
+      spawnError?: Error;
+      exited?: { code: number | null; signal: NodeJS.Signals | null };
+    } = {
+      exited:
+        child.exitCode !== null || child.signalCode !== null
+          ? { code: child.exitCode, signal: child.signalCode }
+          : undefined,
+    };
+    let notifyTerminated: (() => void) | undefined;
+    const terminated = new Promise<void>((resolve) => {
+      notifyTerminated = resolve;
+    });
+    if (state.exited) notifyTerminated?.();
+    const onError = (error: Error) => {
+      state.spawnError = error;
+      notifyTerminated?.();
+    };
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+      state.exited = { code, signal };
+      notifyTerminated?.();
+    };
+    const checkTerminated = async (): Promise<PingConnection | undefined> => {
+      if (state.spawnError) {
+        throw new Error(`weqbot daemon 启动失败：${state.spawnError.message}`, {
+          cause: state.spawnError,
+        });
       }
+      if (!state.exited) return undefined;
+      // 进程退出后再探一次，防止外部包装脚本已把 socket 移交给真正监听进程。
+      try {
+        return await this.connectAndPing(paths, 300, 1_000);
+      } catch {
+        throw new Error(formatEarlyDaemonExit(state.exited, logPath, logOffset), {
+          cause: lastError,
+        });
+      }
+    };
+    child.once('error', onError);
+    child.once('exit', onExit);
+    try {
+      while (Date.now() < deadline) {
+        if (state.spawnError) {
+          throw new Error(`weqbot daemon 启动失败：${state.spawnError.message}`, {
+            cause: state.spawnError,
+          });
+        }
+        try {
+          return await this.connectAndPing(paths, 1_000, 2_000);
+        } catch (cause) {
+          lastError = cause;
+        }
+        const handedOff = await checkTerminated();
+        if (handedOff) return handedOff;
+        await Promise.race([delay(150), terminated]);
+      }
+      const handedOff = await checkTerminated();
+      if (handedOff) return handedOff;
+    } finally {
+      child.off('error', onError);
+      child.off('exit', onExit);
     }
     throw new Error(
       `weqbot daemon 未在 ${this.connectTimeoutMs}ms 内就绪（socket ${paths.socketPath}）：` +
@@ -591,8 +673,8 @@ export class BotRuntime {
   }
 }
 
-function daemonLogPath(): string | undefined {
-  const dir = getLogDir();
+function daemonLogPath(overrideDir?: string): string | undefined {
+  const dir = overrideDir ?? getLogDir();
   return dir ? join(dir, 'weqbot-daemon.log') : undefined;
 }
 
@@ -641,6 +723,61 @@ function readExpectedDaemonBuildId(
     .update('\0')
     .update(nativeBytes)
     .digest('hex');
+}
+
+function formatEarlyDaemonExit(
+  exited: { code: number | null; signal: NodeJS.Signals | null },
+  logPath: string | undefined,
+  logOffset: number,
+): string {
+  const status = exited.signal ? `信号 ${exited.signal}` : `退出码 ${exited.code ?? '未知'}`;
+  const detail = logPath ? readDaemonCrashSummary(logPath, logOffset) : undefined;
+  if (detail && logPath) {
+    return `weqbot daemon 启动后立即退出（${status}）：${detail}（日志：${logPath}）`;
+  }
+  if (logPath) {
+    return `weqbot daemon 启动后立即退出（${status}），详见日志：${logPath}`;
+  }
+  return `weqbot daemon 启动后立即退出（${status}）`;
+}
+
+function readDaemonCrashSummary(logPath: string, logOffset: number): string | undefined {
+  let fd: number | undefined;
+  try {
+    fd = openSync(logPath, 'r');
+    const size = fstatSync(fd).size;
+    if (size === 0 || size === logOffset) return undefined;
+    const start = size > logOffset ? Math.max(logOffset, size - 4096) : Math.max(0, size - 4096);
+    const length = size - start;
+    if (length <= 0) return undefined;
+    const buf = Buffer.allocUnsafe(length);
+    const read = readSync(fd, buf, 0, length, start);
+    const lines = buf
+      .subarray(0, read)
+      .toString('utf8')
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const errorLine = [...lines]
+      .reverse()
+      .find((line) => /^(?:\w*Error|DOMException): .+/.test(line));
+    const fallbackLine = [...lines]
+      .reverse()
+      .find(
+        (line) =>
+          !/^at\s+/.test(line) &&
+          !/^Node\.js v\d/.test(line) &&
+          !/^\^+$/.test(line) &&
+          !/^file:\/\/\S+:\d+$/.test(line) &&
+          !/^\d{2}:\d{2}:\d{2}\s+(?:INFO|DEBUG)\s+\[/.test(line),
+      );
+    const picked = errorLine ?? fallbackLine;
+    return picked ? picked.slice(0, 240) : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
 }
 
 function delay(ms: number): Promise<void> {

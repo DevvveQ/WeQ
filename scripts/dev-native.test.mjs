@@ -404,6 +404,13 @@ test('local 按目标编译、移除发布时间戳、保持成套验证，源�
     },
   };
   const config = { mode: 'local', source, jobs: 2 };
+  // 模拟此前跑过 pnpm native:fetch 留下的 releaseProof，切到本地开发构建后不应残留。
+  await writeJson(join(root, 'native/.installed.json'), {
+    tag: 'nt-helper-old',
+    commit: 'a'.repeat(40),
+    releaseProof: { manifest: 'e30=', signature: 'nbp-manifest-sig-v1:old' },
+    files: [],
+  });
   await prepareNative(root, config, options);
   await prepareNative(root, config, options);
   assert.equal(builds, 1);
@@ -413,6 +420,7 @@ test('local 按目标编译、移除发布时间戳、保持成套验证，源�
   assert.equal(await readFile(join(root, platform.directory, platform.helper), 'utf8'), 'helper-1');
   const installed = await readJson(join(root, 'native/.installed.json'));
   assert.equal(installed.localBuild.profile, 'weq-dev');
+  assert.equal(installed.releaseProof, undefined, '本地构建不应残留旧发布签名证明');
   await writeJson(join(root, 'native/.installed.json'), {
     ...installed,
     localBuild: { ...installed.localBuild, profile: 'release' },

@@ -85,7 +85,14 @@ function delay(ms: number): Promise<void> {
 function sanitizePayload(value: unknown): AnalyticsExportPayload | null {
   if (!value || typeof value !== 'object') return null;
   const raw = value as Record<string, unknown>;
-  if (raw.kind !== 'group' && raw.kind !== 'buddy' && raw.kind !== 'member') return null;
+  if (
+    raw.kind !== 'group' &&
+    raw.kind !== 'buddy' &&
+    raw.kind !== 'member' &&
+    raw.kind !== 'newspaper' &&
+    raw.kind !== 'meme-card'
+  )
+    return null;
   if (typeof raw.title !== 'string' || typeof raw.label !== 'string') return null;
   return value as AnalyticsExportPayload;
 }

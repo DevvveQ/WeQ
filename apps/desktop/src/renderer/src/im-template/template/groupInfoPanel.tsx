@@ -1110,6 +1110,7 @@ export function GroupInfoPanel({
           !activeFeature &&
           !memberMenu
         ) {
+          event.preventDefault();
           event.stopPropagation();
           onClose();
         }

@@ -3,7 +3,6 @@ import {
   AtSign,
   Bell,
   File,
-  Gift,
   Layers,
   ListFilter,
   Loader2,
@@ -14,6 +13,7 @@ import {
 } from 'lucide-react';
 import { eventTimeFormatter } from '@weq/time';
 import { FEATURE_ICONS } from '../lib/featureIcons.shared';
+import { AiOutlineRedEnvelope } from '../lib/reactIcons';
 import { client, trpc } from '../trpc/client';
 import { useViewState } from '../state/view';
 import { AutoPageSentinel } from './AutoPageSentinel';
@@ -38,7 +38,7 @@ const icons = {
   groupKeyword: Bell,
   newFile: File,
   groupAnnouncement: Megaphone,
-  redPacket: Gift,
+  redPacket: AiOutlineRedEnvelope,
 };
 type PanelProps = {
   groupCode: string;
@@ -367,7 +367,7 @@ export function ImportantMessagesList({
                 aria-pressed={kinds.has(kind)}
                 {...selection.itemProps(kind)}
               >
-                <Icon size={14} />
+                <Icon size={14} aria-hidden />
                 {highlightLabel(kind)}
               </button>
             );

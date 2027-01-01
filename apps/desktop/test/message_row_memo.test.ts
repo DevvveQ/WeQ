@@ -238,7 +238,7 @@ it('独立消息预览从会话解析实际作者，沿用聊天的时间标签'
       ),
     );
     expect(host.querySelector('.message-name')?.textContent).toBe(sender.displayName);
-    expect(host.querySelector('.weq-message-provenance time')?.textContent).toBe('23:59:59');
+    expect(host.querySelector('.weq-message-provenance time')?.textContent).toBe('23:59');
   } finally {
     act(() => root.unmount());
     host.remove();

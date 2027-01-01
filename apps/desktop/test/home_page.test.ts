@@ -2,7 +2,13 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_HOME_SETTINGS } from '@weq/service/home-settings';
+import { acceptPreferences, retryPreferences } from '../src/renderer/src/lib/clientPreferences';
 import { ChatHome } from '../src/renderer/src/views/ChatHome';
+import {
+  computeSolarRingGeometry,
+  formatHitokotoSource,
+  formatHomeMoment,
+} from '../src/renderer/src/views/chatHome.helpers';
 import { HomeSettingsSection } from '../src/renderer/src/components/settings/HomeSettingsSection';
 import { SETTINGS_GROUPS } from '../src/renderer/src/components/settings/navigation';
 import {
@@ -23,6 +29,7 @@ const fixture = vi.hoisted(() => ({
     showTags: true,
     showGreeting: true,
     showHitokoto: true,
+    showOnThisDay: true,
     blockedWords: [] as string[],
   },
   qqShow: { hasShow: false, url: '', displayStatus: 0 as number | null | undefined, expiresAt: 1 },
@@ -65,6 +72,17 @@ vi.mock('../src/renderer/src/components/DataSaverMenu', () => ({
   DataSaverMenu: () => null,
 }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
+  client: {
+    clientState: {
+      patch: {
+        mutate: async (patch: Record<string, unknown>) => ({
+          revision: 1,
+          values: patch,
+          records: {},
+        }),
+      },
+    },
+  },
   trpc: {
     useUtils: () => ({
       bootstrap: {
@@ -93,8 +111,13 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
   },
 }));
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  await act(async () => {
+    retryPreferences();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    acceptPreferences({ epoch: `home-${Date.now()}`, revision: 0, values: {}, records: {} }, false);
+  });
   fixture.home = { ...DEFAULT_HOME_SETTINGS, blockedWords: [] };
   fixture.qqShow = { ...fixture.qqShow, hasShow: false, url: '', displayStatus: 0 };
   fixture.hitokoto = {
@@ -219,6 +242,14 @@ describe('主页显示与偏好', () => {
       section: 'home',
       settingId: 'home-show',
     });
+    expect(
+      searchAppEntries('往年今日').some(
+        (e) =>
+          e.target.kind === 'setting' &&
+          e.target.section === 'home' &&
+          e.target.settingId === 'home-on-this-day',
+      ),
+    ).toBe(true);
   });
   it('关闭显示主页禁用子开关并收起屏蔽词浮层，同时联动搜索、移动更多与顶栏图标', async () => {
     const view = mount(HomeSettingsSection);
@@ -236,7 +267,7 @@ describe('主页显示与偏好', () => {
       )!;
       expect(showSwitch.disabled).toBe(false);
       expect(showSwitch.getAttribute('aria-checked')).toBe('false');
-      for (const label of ['优先展示 QQ 秀', '个性标签', '问候语', '一言']) {
+      for (const label of ['优先展示 QQ 秀', '个性标签', '问候语', '一言', '那年今日']) {
         expect(
           view.host.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)
             ?.disabled,
@@ -264,7 +295,7 @@ describe('主页显示与偏好', () => {
     expect(findLinkedAppEntry('general.home', true)).toBeDefined();
     expect(findLinkedAppEntry('general.home', false)).toBeUndefined();
 
-    // 顶栏 Logo 按钮：关闭显示主页时完全移除，保留用户信息与拖拽区
+    // 顶栏已移除重复 Logo 按钮，保留用户信息与拖拽区
     const host = document.createElement('div');
     document.body.append(host);
     const root = createRoot(host);
@@ -277,10 +308,7 @@ describe('主页显示与偏好', () => {
       avatarUrl: null,
     };
     try {
-      act(() => root.render(createElement(TitleBar, { user, showHome: true })));
-      expect(host.querySelector('.app-title-bar-logo-wrap')).not.toBeNull();
-      expect(host.querySelector('.app-title-bar-drag')).not.toBeNull();
-      act(() => root.render(createElement(TitleBar, { user, showHome: false })));
+      act(() => root.render(createElement(TitleBar, { user })));
       expect(host.querySelector('.app-title-bar-logo-wrap')).toBeNull();
       expect(host.querySelector('.app-title-bar-user')).not.toBeNull();
       expect(host.querySelector('.app-title-bar-drag')).not.toBeNull();
@@ -359,6 +387,21 @@ describe('主页显示与偏好', () => {
       view.render();
       expect(view.host.querySelector<HTMLImageElement>('.weq-chathome-qqshow')!.hidden).toBe(true);
       expect(view.host.querySelector('[data-avatar]')).not.toBeNull();
+    } finally {
+      view.close();
+    }
+  });
+  it('那年今日开关默认开启并按单字段即时保存', async () => {
+    const view = mount(HomeSettingsSection);
+    try {
+      const toggle = view.host.querySelector<HTMLButtonElement>(
+        '[role="switch"][aria-label="那年今日"]',
+      )!;
+      expect(toggle.getAttribute('aria-checked')).toBe('true');
+      await act(async () => toggle.click());
+      expect(fixture.save).toHaveBeenLastCalledWith({ showOnThisDay: false });
+      view.render();
+      expect(toggle.getAttribute('aria-checked')).toBe('false');
     } finally {
       view.close();
     }
@@ -475,5 +518,51 @@ describe('主页显示与偏好', () => {
     } finally {
       view.close();
     }
+  });
+  it('一言自动隐藏泛出处，多条候选时点击句子可原地切换下一句', () => {
+    fixture.hitokoto = {
+      data: [
+        { text: '可以回头看，但不能回头走。', from: '网络' },
+        { text: '樱花下落的速度，依然是每秒五厘米。', from: '《秒速五厘米》' },
+      ],
+      isFetching: false,
+      isFetchedAfterMount: true,
+    };
+    const view = mount(ChatHome);
+    try {
+      expect(view.host.textContent).toContain('可以回头看，但不能回头走。');
+      expect(view.host.querySelector('.weq-chathome-from')).toBeNull();
+      const btn = view.host.querySelector<HTMLButtonElement>('.weq-chathome-verse-btn')!;
+      expect(btn).not.toBeNull();
+      act(() => btn.click());
+      expect(view.host.textContent).toContain('樱花下落的速度，依然是每秒五厘米。');
+      expect(view.host.querySelector('.weq-chathome-from')?.textContent).toBe('— 《秒速五厘米》');
+    } finally {
+      view.close();
+    }
+  });
+  it('主页此刻天头、24 小时日光环与泛出处过滤计算准确', () => {
+    expect(formatHitokotoSource('网络')).toBe('');
+    expect(formatHitokotoSource('佚名')).toBe('');
+    expect(formatHitokotoSource(' 《秒速五厘米》 ')).toBe('《秒速五厘米》');
+
+    // 2027-01-01 13:26 北京时间（周五 · 元旦）
+    const newYear = formatHomeMoment(Date.parse('2027-01-01T13:26:00+08:00'));
+    expect(newYear).toEqual({ dateText: '1 月 1 日', weekdayText: '周五', holiday: '元旦' });
+    // 2026-02-16 北京时间（农历腊月廿九 · 除夕）
+    const eve = formatHomeMoment(Date.parse('2026-02-16T12:00:00+08:00'));
+    expect(eve?.holiday).toBe('除夕');
+    // 2026-02-17 北京时间（农历正月初一 · 春节）
+    const springFestival = formatHomeMoment(Date.parse('2026-02-17T12:00:00+08:00'));
+    expect(springFestival?.holiday).toBe('春节');
+
+    // 12:00 光珠在正顶 (120, 24)，18:00 在正右 (216, 120)
+    const noon = computeSolarRingGeometry(12, 0);
+    expect(noon.clockLabel).toBe('12:00');
+    expect(noon.beadX).toBeCloseTo(120, 1);
+    expect(noon.beadY).toBeCloseTo(24, 1);
+    const dusk = computeSolarRingGeometry(18, 0);
+    expect(dusk.beadX).toBeCloseTo(216, 1);
+    expect(dusk.beadY).toBeCloseTo(120, 1);
   });
 });

@@ -10,7 +10,11 @@
 export { C2cMsgDb, CONVERSATION_GAP_SECONDS } from './c2c';
 export type { C2cMsgDbOptions, C2cPartition } from './c2c';
 
-export { GroupMsgDb } from './group';
+export {
+  GroupMsgDb,
+  NOT_GROUP_SYNC_PLACEHOLDER_SQL,
+  hasGroupSyncPlaceholderColumns,
+} from './group';
 export { withRecordedGroupSenderNames } from './group_sender_history';
 export { isSenderUid } from './group';
 export type { GroupMsgDbOptions } from './group';
@@ -84,7 +88,14 @@ export {
   type RawInteractionRow,
   type RawSentSpeechRow,
 } from './group_interactions_agg';
-export { decodeBody, decodeDress, emptyDressTally, mergeDressTally, tallyDressBlobs } from './util';
+export {
+  decodeBody,
+  decodeDress,
+  decodeEmoji,
+  emptyDressTally,
+  mergeDressTally,
+  tallyDressBlobs,
+} from './util';
 export {
   classifyRawClientClusterGroups,
   emptyBotSourceCounts,
@@ -98,6 +109,7 @@ export {
 export type {
   BotSourceCounts,
   C2cMsg,
+  C2cMonthlyPeerTally,
   C2cPeerDayTally,
   C2cInitiationTally,
   ClientClusterCounts,
@@ -108,12 +120,15 @@ export type {
   DressTally,
   DressOutfitTally,
   GroupMsg,
+  GroupMonthlyTally,
   GroupTargetTop,
   GroupAtMeTop,
   GroupEchoLongest,
   GroupInteractionTally,
   BuddyMsgFtsHit,
   SeqWindow,
+  RawMediaScanRow,
+  RawMediaScanPage,
 } from './types';
 
 export type { AppendMsgFields, AppendMsgResult } from './append';

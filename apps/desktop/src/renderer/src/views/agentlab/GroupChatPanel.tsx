@@ -6,16 +6,8 @@
 import { EmptyState } from '../../components/EmptyState';
 import { createPinyinMatcher } from '@weq/codec/pinyin-search';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import {
-  Save,
-  Trash2,
-  Users,
-  UserMinus,
-  UserPlus,
-  Settings2,
-  Square,
-  UsersRound,
-} from 'lucide-react';
+import { Save, Trash2, UserMinus, UserPlus, Settings2, Square, UsersRound } from 'lucide-react';
+import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { ChatPane } from '../../im-template/template/chatPane';
 import { ChatRecordsModal } from '../../components/search/ChatRecordsModal';
 import type { MessageRenderer } from '../../im-template/template/messageRenderers';
@@ -589,7 +581,7 @@ export function GroupChatPanel({
           onValueChange={setSettingsSection}
           onClose={() => setMembersOpen(false)}
           sections={[
-            { id: 'members', label: '群成员', icon: <Users size={16} /> },
+            { id: 'members', label: '群成员', icon: <UsersRound size={16} /> },
             { id: 'management', label: '群聊管理', icon: <Settings2 size={16} /> },
           ]}
         >
@@ -616,7 +608,7 @@ export function GroupChatPanel({
                 </p>
                 <div className="weq-group-members">
                   {personaMembers.length === 0 ? (
-                    <EmptyState compact icon={<UsersRound />} title="群里还没有克隆体。" />
+                    <EmptyState compact icon={<FEATURE_ICONS.clone />} title="群里还没有克隆体。" />
                   ) : (
                     personaMembers.map((m) => {
                       const meta = metaFor(m.memberId, 'persona', m.displayName);

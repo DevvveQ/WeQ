@@ -8,6 +8,9 @@ import {
   normalizeHomeSettings,
   type HomeSettings,
 } from '@weq/service/home-settings';
+import { isMainNavigationVisible, moveMainNavigationItem } from '@weq/service/main-navigation';
+import { resolveMainNavigationLayout } from '../../lib/appNavigation';
+import { changePreference, usePreferenceValue } from '../../lib/clientPreferences';
 import { trpc } from '../../trpc/client';
 import { useTabActive } from '../RetainedTabs.shared';
 import { useDialog } from '../Dialog.shared';
@@ -47,8 +50,12 @@ export function HomeSettingsSection() {
       : undefined,
   );
   const valid = blockedWords.length <= 1000 && blockedWords.every((word) => word.length <= 200);
+  const rawLayout = usePreferenceValue('mainNavigationLayout');
+  const navLayout = resolveMainNavigationLayout(rawLayout, home?.showHome);
   const disabled = !home;
-  const showHome = (home ?? DEFAULT_HOME_SETTINGS).showHome;
+  const showHome = home
+    ? isMainNavigationVisible(navLayout, 'home')
+    : DEFAULT_HOME_SETTINGS.showHome;
   const contentDisabled = disabled || !showHome;
   const showHitokoto = showHome && (home?.showHitokoto ?? false);
   const [wordsOpen, setWordsOpen] = useState(false);
@@ -84,6 +91,14 @@ export function HomeSettingsSection() {
       utils.bootstrap.getSettings.setData(undefined, (current) =>
         current ? { ...current, home: result } : current,
       );
+      if (patch.showHome !== undefined) {
+        const nextZone = patch.showHome ? 'top' : 'hidden';
+        const nextIndex = patch.showHome ? 0 : undefined;
+        void changePreference(
+          'mainNavigationLayout',
+          moveMainNavigationItem(navLayout, 'home', nextZone, nextIndex),
+        );
+      }
     } catch (error) {
       showError('保存主页设置失败', error instanceof Error ? error.message : String(error));
     }
@@ -102,7 +117,7 @@ export function HomeSettingsSection() {
         <Row
           settingId="home-show"
           label="显示主页"
-          desc="关闭后隐藏顶栏主页图标和导航入口，启动或默认打开将自动进入消息。"
+          desc="关闭后隐藏顶栏主页图标和导航入口，启动或默认打开将自动回退到首个可见页面。"
           control={
             <Toggle
               label="显示主页"
@@ -177,6 +192,20 @@ export function HomeSettingsSection() {
                 onChange={(enabled) => void update({ showHitokoto: enabled })}
               />
             </div>
+          }
+        />
+        <Row
+          settingId="home-on-this-day"
+          label="那年今日"
+          desc="在主页底部显示往年同日聊天摘录，当天无记录时自动隐藏。"
+          indent
+          control={
+            <Toggle
+              label="那年今日"
+              checked={(home ?? DEFAULT_HOME_SETTINGS).showOnThisDay}
+              disabled={contentDisabled}
+              onChange={(enabled) => void update({ showOnThisDay: enabled })}
+            />
           }
         />
         <Modal

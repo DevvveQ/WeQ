@@ -291,4 +291,62 @@ describe('设置统一注册表', () => {
         'autoDownloadPreviewOriginalMaxMiB',
       );
   });
+
+  it('还原 TG 共享偏好默认值、枚举校验与设置目录归属一致', () => {
+    expect(preferenceDefaults).toMatchObject({
+      bubbleSenderNamePlacement: 'outside',
+      coloredGroupSenderName: false,
+      messageTimePlacement: 'outside',
+      bubbleAvatarScope: 'all',
+      bubbleAvatarAlign: 'top',
+      quoteBlockStyle: 'standard',
+      reactionPlacement: 'outside',
+      composerLayout: 'classic',
+    });
+
+    expect(() =>
+      validatePreferencePatch({
+        componentStyle: 'telegram',
+        bubbleSenderNamePlacement: 'inside',
+        coloredGroupSenderName: true,
+        messageTimePlacement: 'inside',
+        bubbleAvatarScope: 'group-others',
+        bubbleAvatarAlign: 'bottom',
+        quoteBlockStyle: 'accent-bar',
+        reactionPlacement: 'inside',
+        composerLayout: 'compact',
+      }),
+    ).not.toThrow();
+
+    for (const [key, invalid] of [
+      ['componentStyle', 'unknown-style'],
+      ['bubbleSenderNamePlacement', 'top'],
+      ['coloredGroupSenderName', 'yes'],
+      ['messageTimePlacement', 'center'],
+      ['bubbleAvatarScope', 'self'],
+      ['bubbleAvatarAlign', 'middle'],
+      ['quoteBlockStyle', 'pill'],
+      ['reactionPlacement', 'bottom'],
+      ['composerLayout', 'minimal'],
+    ] as const) {
+      expect(() => validatePreferencePatch({ [key]: invalid }), key).toThrow(key);
+    }
+
+    const messageContentIds = new Set(listSettings({ page: 'message-content' }).map((s) => s.id));
+    for (const id of [
+      'bubble-sender-name-placement',
+      'colored-group-sender-name',
+      'message-time-placement',
+      'bubble-avatar-scope',
+      'bubble-avatar-align',
+      'quote-block-style',
+      'reaction-placement',
+    ]) {
+      expect(messageContentIds.has(id), id).toBe(true);
+    }
+    expect(listSettings({ page: 'chat-interaction' }).map((s) => s.id)).toContain(
+      'composer-layout',
+    );
+    expect(listSettings({ query: '电报' }).map((s) => s.id)).toContain('component-style');
+  });
 });

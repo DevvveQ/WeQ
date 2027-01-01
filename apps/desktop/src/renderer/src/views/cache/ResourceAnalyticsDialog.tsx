@@ -22,7 +22,7 @@ import {
   Smile,
   Film,
   AudioLines,
-  Cloud,
+  ContactRound,
   Folder,
   HardDrive,
   Layers,
@@ -31,6 +31,7 @@ import {
   ChartPie,
   List,
 } from 'lucide-react';
+import { FEATURE_ICONS, MAINTENANCE_TOOL_ICONS } from '../../lib/featureIcons.shared';
 import type { ResourceStat, ResourceTreeKey } from '@weq/service';
 import { client } from '../../trpc/client';
 import { ACCENT_MUTED, ACCENT_SERIES, formatNumber } from '../../components/analyticsCharts.shared';
@@ -47,9 +48,9 @@ const TREE_ICONS: Record<ResourceTreeKey, ReactElement> = {
   video: <Film size={15} />,
   ptt: <AudioLines size={15} />,
   emoji: <Smile size={15} />,
-  avatar: <ImageIcon size={15} />,
+  avatar: <ContactRound size={15} />,
   photoWall: <Images size={15} />,
-  qzone: <Cloud size={15} />,
+  qzone: <FEATURE_ICONS.qzone size={15} />,
   file: <Folder size={15} />,
 };
 const TREES = RESOURCE_CATEGORIES.map((category, index) => ({
@@ -379,7 +380,11 @@ export function ResourceAnalyticsDialog({
   );
   return embedded ? (
     <>
-      <Card title="占用概览" icon={<HardDrive size={15} strokeWidth={1.8} />} action={rescan}>
+      <Card
+        title="占用概览"
+        icon={<MAINTENANCE_TOOL_ICONS.storage size={15} strokeWidth={1.8} />}
+        action={rescan}
+      >
         {scanStatus}
         {summary}
       </Card>
@@ -391,7 +396,7 @@ export function ResourceAnalyticsDialog({
         <div className="weq-ra-dialog" onMouseDown={(e) => e.stopPropagation()}>
           <header className="weq-ra-head">
             <div className="weq-ra-head-title">
-              <Layers size={18} />
+              <MAINTENANCE_TOOL_ICONS.storage size={18} />
               <div>
                 <strong>本地资源整体分析</strong>
                 <small>遍历全部缓存目录，统计数量、大小与分布</small>

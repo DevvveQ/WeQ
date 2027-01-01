@@ -280,273 +280,205 @@ describe('设置预设', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  it('默认配置与「极客」预设保持同步，且前端预设顺序为极客在前、亲切在后', async () => {
+  it('默认配置与「实用平衡（balanced）」预设 0 差异同步，四套新预设顺序完整且完全移除旧极客/亲切', async () => {
     const api = rawCaller();
-    expect(Object.keys(SETTINGS_PRESETS)).toEqual(['geek', 'friendly']);
-    expect(await api.presetMatch()).toBe('geek');
-    expect((await api.previewPreset('geek')).items).toEqual([]);
+    expect(Object.keys(SETTINGS_PRESETS)).toEqual(['balanced', 'qq', 'tg', 'dense']);
+    expect(await api.presetMatch()).toBe('balanced');
+    const preview = await api.previewPreset('balanced');
+    expect(preview.coreItems).toEqual([]);
+    expect(preview.optionalItems).toEqual([]);
+    expect(preview.items).toEqual([]);
   });
 
-  it('应用指定字段，忽略档位、资源、应用级通知和名片顺序', async () => {
+  it('两层结构：修改可选覆盖项不导致预设高亮灭灯，修改核心项才灭灯，且支持按选定可选项应用', async () => {
     const api = rawCaller();
-    expect(await api.presetMatch()).toBe('geek');
+    expect(await api.presetMatch()).toBe('balanced');
+
+    // 修改可选覆盖项（主题色、背景、自动转文字、通知渠道）：presetMatch 依然命中 balanced
+    config.setSettings({
+      voiceTranscribe: { autoTranscribe: false },
+      notificationEvents: { directMessage: { banner: false } },
+      sharedPreferences: {
+        client: { accent: '#ff5500', background: 'plain' },
+      },
+    });
+    expect(await api.presetMatch()).toBe('balanced');
+    const balancedPreview = await api.previewPreset('balanced');
+    expect(balancedPreview.coreItems).toEqual([]);
+    expect(balancedPreview.optionalItems.map((item) => item.id)).toEqual(
+      expect.arrayContaining([
+        'theme-accent:accent',
+        'theme-background:background',
+        'message-content:autoTranscribe',
+      ]),
+    );
+
+    // 修改核心项（密度 / 消息时间显示秒）：presetMatch 变为 null
+    config.patchSharedPreference('client', { density: 'compact' });
+    expect(await api.presetMatch()).toBeNull();
+
+    // 切到「还原 QQ」预设，但仅勾选核心项（selectedOptionalKeys: []），验证可选项不被覆盖
+    const qqPreview = await api.previewPreset('qq');
+    expect(qqPreview.coreItems.length).toBeGreaterThan(0);
+    expect(qqPreview.optionalItems.length).toBeGreaterThan(0);
+    for (const item of qqPreview.items) {
+      const lines = describeSettingsReset(item, '应用后');
+      expect(lines.length, item.id).toBeGreaterThan(0);
+      for (const line of lines) {
+        expect(line.text.trim().length, `${item.id}:${line.label}`).toBeGreaterThan(0);
+      }
+    }
+    await api.applyPreset({
+      preset: 'qq',
+      revision: qqPreview.revision,
+      selectedOptionalKeys: [],
+    });
+    expect(await api.presetMatch()).toBe('qq');
+    expect(config.getSharedPreference('client')?.accent).toBe('#ff5500');
+    expect(config.getSettings().home.showOnThisDay).toBe(false);
+    expect(config.getSettings().home.showHome).toBe(false);
+    expect(config.getSettings().showMessageBubble).toBe(false);
+    expect(config.getSettings().showChatQqShow).toBe(false);
+    expect(config.getSharedPreference('client')?.mainNavigationLayout).toMatchObject({
+      top: ['messages', 'contacts', 'qzone', 'channel'],
+      bottom: ['mail'],
+      tasksPlacement: 'menu-entry',
+    });
+    expect(config.getSharedPreference('client')?.mainNavigationLayout?.menu).toContain('settings');
+    expect(config.getSharedPreference('client')?.mainNavigationLayout?.menu).toContain(
+      'collections',
+    );
+    expect(config.getSharedPreference('client')?.mainNavigationLayout?.hidden).toContain('home');
+    expect(config.getSharedPreference('client')?.mainNavigationLayout?.hidden).toContain('dressup');
+
+    // 再次应用「还原 QQ」并勾选主题色 + 贴纸交互可选项，确认精确落盘
+    const qqOptPreview = await api.previewPreset('qq');
+    await api.applyPreset({
+      preset: 'qq',
+      revision: qqOptPreview.revision,
+      selectedOptionalKeys: [
+        'theme-accent:accent',
+        'emoji-shortcuts:stickerClickModeWide',
+        'emoji-shortcuts:stickerClickModeNarrow',
+      ],
+    });
+    expect(config.getSharedPreference('client')).toMatchObject({
+      accent: '#0099ff',
+      stickerClickModeWide: 'insert',
+      stickerClickModeNarrow: 'send',
+    });
+  });
+
+  it('还原 TG 与展示最大信息量预设完整覆盖各自原生行为与信息密度', async () => {
+    const api = rawCaller();
     const order = [...config.getSetting('contactCard').order].reverse();
     const source = config.setSettings({
       qqCapabilityMode: 'complete',
       contactCard: { visible: { signature: false }, order },
       modelResources: { ocr: 'ppocr-v5-mobile' },
-      notificationEvents: {
-        specialCare: { system: false },
-        directMessage: { banner: false },
-        update: { system: true },
-      },
-      sharedPreferences: {
-        client: { density: 'compact' },
-        intent: { featureSettingsVersion: 2, suggestionCount: 5 },
-      },
     });
-    expect(await api.presetMatch()).toBeNull();
-    const friendlyPreview = await api.previewPreset('friendly');
-    expect(friendlyPreview.items).toHaveLength(102);
-    expect(
-      friendlyPreview.items.some((item) => item.id === 'message-content:animateInlineFaces'),
-    ).toBe(false);
-    expect(
-      friendlyPreview.items.some((item) => item.id === 'message-content:showEmptyMessages'),
-    ).toBe(false);
-    expect(friendlyPreview.items.every((item) => item.current !== item.defaultValue)).toBe(true);
-    for (const item of friendlyPreview.items) {
-      const lines = describeSettingsReset(item, '应用后');
-      expect(lines.length, item.id).toBeGreaterThan(0);
-      for (const line of lines) {
-        expect(line.text.trim().length, `${item.id}:${line.label}`).toBeGreaterThan(0);
-        if (typeof item.current === 'string' && !item.current.startsWith('#'))
-          expect(line.text, `${item.id} 当前值不应原样泄露`).not.toBe(item.current);
-        if (typeof item.defaultValue === 'string' && !item.defaultValue.startsWith('#'))
-          expect(line.text, `${item.id} 应用后值不应原样泄露`).not.toBe(item.defaultValue);
-      }
-    }
-    expect(
-      describeSettingsReset(
-        friendlyPreview.items.find((item) => item.id === 'message-content:showInputStatusEvents')!,
-        '应用后',
-      ),
-    ).toEqual([
-      { label: '当前', text: '仅未发送' },
-      { label: '应用后', text: '不显示' },
-    ]);
-    expect(
-      describeSettingsReset(
-        friendlyPreview.items.find(
-          (item) => item.id === 'message-content:voiceTranscribeButtonMode',
-        )!,
-        '应用后',
-      ),
-    ).toEqual([
-      { label: '当前', text: '悬停显示' },
-      { label: '应用后', text: '关闭' },
-    ]);
-    expect(config.getSetting('startupPage')).toBe('home');
-    await api.applyPreset({ preset: 'friendly', revision: friendlyPreview.revision });
-    expect(await api.presetMatch()).toBe('friendly');
-    expect(config.getSetting('startupPage')).toBe('messages');
-    expect(config.getSettings().contactCard.visible).toMatchObject({
-      signature: false,
-      sports: false,
-      senderNameHistory: false,
-      clientHistory: false,
-    });
-    expect(config.getSettings().sharedPreferences.client).toMatchObject({
-      collapseConsecutiveGrayTips: false,
-      stickyMessageAvatar: false,
+
+    // 1. 还原 TG（全选核心 + 可选）
+    const tgPreview = await api.previewPreset('tg');
+    await api.applyPreset({ preset: 'tg', revision: tgPreview.revision });
+    expect(await api.presetMatch()).toBe('tg');
+    const tgSettings = config.getSettings();
+    expect(tgSettings.startupPage).toBe('messages');
+    expect(tgSettings.home.showOnThisDay).toBe(false);
+    expect(tgSettings.showMessageBubble).toBe(false);
+    expect(tgSettings.showChatQqShow).toBe(false);
+    expect(tgSettings.showMessageTime).toBe('always');
+    expect(tgSettings.showMessageDevice).toBe('off');
+    expect({ ...preferenceDefaults, ...tgSettings.sharedPreferences.client }).toMatchObject({
+      componentStyle: 'telegram',
+      density: 'comfortable',
+      accent: '#2aabee',
+      background: 'telegram',
+      groupConsecutiveMessages: true,
+      stickyMessageAvatar: true,
+      bubbleSenderNamePlacement: 'inside',
+      coloredGroupSenderName: true,
+      messageTimePlacement: 'inside',
+      bubbleAvatarScope: 'group-others',
+      bubbleAvatarAlign: 'bottom',
+      quoteBlockStyle: 'accent-bar',
+      reactionPlacement: 'inside',
+      composerLayout: 'compact',
+      showMessageTimeSeconds: false,
+      showGroupMemberLevel: false,
+      showGroupMemberTitle: false,
+      multiImageLayout: 'grid',
+      collapseLongMessages: false,
+      showUnreadDivider: true,
+      showTypingBadge: true,
+      showInteractionBadge: false,
       showReactionEvents: false,
       showInputStatusEvents: 'off',
-      voiceTranscribeButtonMode: 'off',
-      multiImageLayout: 'sequence',
-      collapseLongMessages: false,
-      stickerClickModeWide: 'insert',
+      sendBareReply: false,
+      autoMentionOnQuote: false,
+      stickerClickModeWide: 'send',
       stickerClickModeNarrow: 'send',
     });
-    expect(config.getSettings().notificationEvents).toMatchObject({
-      directMessage: { banner: false, system: true },
-      groupMessage: { banner: false, system: true },
-      specialCare: { banner: false, system: false },
-      groupMemberFocus: { banner: false, system: true },
-      redPacket: { banner: false, system: false },
-      recall: { banner: false, system: false },
-      poke: { banner: false, system: false },
-      reaction: { banner: false, system: false },
-      inputStatus: { banner: false, system: false },
-      update: { banner: true, system: true },
+    // 修改任一 TG 核心气泡/输入框偏好即导致 tg 预设高亮灭灯
+    config.patchSharedPreference('client', { composerLayout: 'classic' });
+    expect(await api.presetMatch()).toBeNull();
+    config.patchSharedPreference('client', { composerLayout: 'compact' });
+    expect(await api.presetMatch()).toBe('tg');
+    config.patchSharedPreference('client', { bubbleAvatarAlign: 'top' });
+    expect(await api.presetMatch()).toBeNull();
+    config.patchSharedPreference('client', { bubbleAvatarAlign: 'bottom' });
+    expect(await api.presetMatch()).toBe('tg');
+    expect(tgSettings.sharedPreferences.client?.mainNavigationLayout).toMatchObject({
+      top: ['messages', 'contacts', 'collections'],
+      bottom: ['settings'],
+      menu: ['analysis', 'export'],
+      tasksPlacement: 'menu-entry',
     });
+    // 不影响档位、模型资源与名片排序
+    expect(tgSettings.qqCapabilityMode).toBe('complete');
+    expect(tgSettings.contactCard.order).toEqual(source.contactCard.order);
+    expect(tgSettings.modelResources).toEqual(source.modelResources);
 
-    const { items, revision } = await api.previewPreset('geek');
-    expect(items).toHaveLength(103);
-    for (const item of items) {
-      const lines = describeSettingsReset(item, '应用后');
-      expect(lines.length, item.id).toBeGreaterThan(0);
-      for (const line of lines) {
-        expect(line.text.trim().length, `${item.id}:${line.label}`).toBeGreaterThan(0);
-        if (typeof item.current === 'string' && !item.current.startsWith('#'))
-          expect(line.text, `${item.id} 当前值不应原样泄露`).not.toBe(item.current);
-        if (typeof item.defaultValue === 'string' && !item.defaultValue.startsWith('#'))
-          expect(line.text, `${item.id} 应用后值不应原样泄露`).not.toBe(item.defaultValue);
-      }
-    }
-    expect(
-      describeSettingsReset(
-        items.find((item) => item.id === 'message-content:showInputStatusEvents')!,
-        '应用后',
-      ),
-    ).toEqual([
-      { label: '当前', text: '不显示' },
-      { label: '应用后', text: '仅未发送' },
-    ]);
-    await api.applyPreset({ preset: 'geek', revision });
-    expect(await api.presetMatch()).toBe('geek');
-    const result = config.getSettings();
-    expect(result.sharedPreferences.client).toMatchObject({
-      componentStyle: 'yunli',
-      showInteractionBadge: true,
-      showTypingBadge: true,
-      stickyMessageAvatar: true,
-      collapseConsecutiveGrayTips: true,
-      showReactionEvents: true,
-      showInputStatusEvents: 'unsent',
-      voiceTranscribeButtonMode: 'hover',
-      multiImageLayout: 'grid',
-      collapseLongMessages: true,
-      sendBareReply: true,
-      stickerClickModeWide: 'smart',
-      stickerClickModeNarrow: 'smart',
-    });
-    expect(result.sharedPreferences.client?.showEmptyMessages).toBeUndefined();
-    expect(result.sharedPreferences.client?.animateInlineFaces).toBeUndefined();
-    expect(result.ocr.autoMode).toBe('cached');
-    expect(result.qqCapabilityMode).toBe('complete');
-    expect(result).toMatchObject({
-      showMessageDate: 'off',
+    // 2. 展示最大信息量（dense）
+    const densePreview = await api.previewPreset('dense');
+    await api.applyPreset({ preset: 'dense', revision: densePreview.revision });
+    expect(await api.presetMatch()).toBe('dense');
+    const denseSettings = config.getSettings();
+    expect(denseSettings.startupPage).toBe('home');
+    expect(denseSettings.home.showOnThisDay).toBe(true);
+    expect(denseSettings).toMatchObject({
       showMessageTime: 'always',
       showMessageDevice: 'always',
-      showMessageSeq: 'hover',
-      showMessageRoaming: 'hover',
+      showMessageSeq: 'always',
+      showMessageRoaming: 'always',
+      showMessageBubble: true,
+      showChatQqShow: true,
     });
-    expect(result.contactCard.visible).toMatchObject({
-      signature: false,
-      qid: true,
-      sports: true,
-      groupTitle: true,
-      intimacy: true,
-      intimacyScore: true,
-    });
-    // 长期约定：默认配置与极客预设的名片字段保持全开，应用后仅保留测试前手动关闭的共同项 signature。
-    expect(
-      Object.entries(result.contactCard.visible)
-        .filter(([, enabled]) => !enabled)
-        .map(([key]) => key),
-    ).toEqual(['signature']);
-    expect(result.contactCard.order).toEqual(source.contactCard.order);
-    expect(result.modelResources).toEqual(source.modelResources);
-    expect(result.notificationEvents).toMatchObject({
-      directMessage: { banner: true, system: true },
-      groupMessage: { banner: true, system: true },
-      specialCare: { banner: true, system: false },
-      groupMemberFocus: { banner: true, system: true },
-      redPacket: { banner: true, system: true },
-      recall: { banner: true, system: true },
-      poke: { banner: true, system: true },
-      reaction: { banner: true, system: true },
-      inputStatus: { banner: true, system: true },
-      update: { banner: true, system: true },
-    });
-    expect(result.sharedPreferences.client).toMatchObject({
+    expect(denseSettings.sharedPreferences.client).toMatchObject({
+      accent: '#10b981',
       density: 'compact',
-      readingPositionJumpMode: 'entry',
-      autoFetchMissingContext: true,
+      showMessageTimeSeconds: true,
+      collapseLongMessages: false,
+      showInputStatusEvents: 'all',
+      bubbleSenderNamePlacement: 'outside',
+      coloredGroupSenderName: false,
+      messageTimePlacement: 'outside',
+      bubbleAvatarScope: 'all',
+      bubbleAvatarAlign: 'top',
+      quoteBlockStyle: 'standard',
+      reactionPlacement: 'outside',
+      composerLayout: 'classic',
     });
-    expect(result.sharedPreferences.intent).toMatchObject({
-      suggestionCount: 5,
-      persistentDisplay: true,
-      enabled: true,
-      suggestionsEnabled: true,
-      profileEnabled: true,
-    });
-    expect(result.sharedPreferences.groupEvents).toMatchObject({
-      enabled: true,
-    });
-    config.patchSharedPreference('client', { accent: '#8B5CF6' });
-    expect(await api.presetMatch()).toBe('geek');
-    config.patchSharedPreference('client', { componentStyle: 'minimal' });
-    expect(await api.presetMatch()).toBeNull();
-    expect((await api.previewPreset('geek')).items).toEqual([
-      expect.objectContaining({
-        id: 'theme-components:style',
-        current: 'classic',
-        defaultValue: 'yunli',
-      }),
-    ]);
+    expect(denseSettings.sharedPreferences.client?.mainNavigationLayout?.tasksPlacement).toBe(
+      'menu-expanded',
+    );
+    expect(denseSettings.sharedPreferences.client?.mainNavigationLayout?.hidden).toEqual([]);
   });
 
-  it('共同项不参与预设匹配和应用，其他窗口改动后仍保留无关修改', async () => {
+  it('开启 AI 入口的预设会将旧自动模式、高思考与 API 画像钉回安全默认值，且 revision 冲突检测生效', async () => {
     const api = rawCaller();
-    expect(await api.presetMatch()).toBe('geek');
-
-    // 共同项改成非默认值：仍是极客，应用极客也没有待改项。
-    otherWindow.patchSharedPreference('client', {
-      firstUnreadJumpMode: 'off',
-      mergeChatJumpButtons: false,
-      autoFetchMissingMessages: true,
-      showEmptyMessages: true,
-      animateInlineFaces: false,
-      preference: 'dark',
-    });
-    config.reload();
-    expect(await api.presetMatch()).toBe('geek');
-    expect((await api.previewPreset('geek')).items).toEqual([]);
-
-    // 预览后其他窗口又改共同项，不应让 friendly 的确认失效；应用也不改写共同项。
-    const preview = await api.previewPreset('friendly');
-    otherWindow.patchSharedPreference('client', { importantJumpMode: 'off' });
-    await api.applyPreset({ preset: 'friendly', revision: preview.revision });
-    expect(await api.presetMatch()).toBe('friendly');
-    expect(config.getSharedPreference('client')).toMatchObject({
-      firstUnreadJumpMode: 'off',
-      importantJumpMode: 'off',
-      mergeChatJumpButtons: false,
-      autoFetchMissingMessages: true,
-      showEmptyMessages: true,
-      animateInlineFaces: false,
-      preference: 'dark',
-    });
-
-    // 两套预设取值不同的项仍参与匹配：改动后选中态消失，旧预览需重新确认。
-    otherWindow.patchSharedPreference('client', { componentStyle: 'yunli' });
-    config.reload();
-    expect(await api.presetMatch()).toBeNull();
-    await expect(
-      api.applyPreset({ preset: 'friendly', revision: preview.revision }),
-    ).rejects.toMatchObject({ code: 'CONFLICT' });
-    expect((await api.previewPreset('friendly')).items.map((item) => item.id)).toEqual([
-      'theme-components:style',
-    ]);
-
-    const updated = await api.previewPreset('friendly');
-    otherWindow.patchSharedPreference('client', { privacyMode: true });
-    await api.applyPreset({ preset: 'friendly', revision: updated.revision });
-    expect(await api.presetMatch()).toBe('friendly');
-    expect(config.getSharedPreference('client')).toMatchObject({
-      firstUnreadJumpMode: 'off',
-      importantJumpMode: 'off',
-      autoFetchMissingContext: false,
-      preference: 'dark',
-      privacyMode: true,
-    });
-  });
-
-  it('极客预设开启 AI 入口时将旧的自动模式、高思考与 API 画像钉回安全默认值', async () => {
-    const api = rawCaller();
-    const friendly = await api.previewPreset('friendly');
-    await api.applyPreset({ preset: 'friendly', revision: friendly.revision });
+    const qq = await api.previewPreset('qq');
+    await api.applyPreset({ preset: 'qq', revision: qq.revision });
     config.setSettings({
       sharedPreferences: {
         intent: {
@@ -569,66 +501,52 @@ describe('设置预设', () => {
         },
       },
     });
-    // 亲切预设下 AI 入口均为关闭，旧模式值不影响亲切匹配。
-    expect(await api.presetMatch()).toBe('friendly');
-    expect((await api.previewPreset('friendly')).items).toEqual([]);
+    expect(await api.presetMatch()).toBe('qq');
 
-    const preview = await api.previewPreset('geek');
-    const guards = [
-      ['intent-basic:analysisMode', 'auto', 'manual'],
-      ['suggestion-basic:suggestionMode', 'auto', 'manual'],
-      ['profile-basic:profileMode', 'auto', 'manual'],
-      ['profile-basic:profileEngine', 'api', 'heuristic'],
-      ['intent-display:loadingAnimation', true, false],
-      ['intent-basic:analysisReasoningEffort', 'high', 'prefer_off'],
-      ['suggestion-basic:suggestionReasoningEffort', 'high', 'lowest'],
-      ['profile-basic:profileReasoningEffort', 'high', 'lowest'],
-      ['group-events-model:analysisMode', 'auto', 'manual'],
-      ['group-events-model:textReasoningEffort', 'high', 'balanced'],
-    ] as const;
-    for (const [id, current, defaultValue] of guards) {
-      expect(preview.items).toContainEqual(expect.objectContaining({ id, current, defaultValue }));
+    const preview = await api.previewPreset('balanced');
+    for (const id of [
+      'intent-basic:analysisMode',
+      'suggestion-basic:suggestionMode',
+      'profile-basic:profileMode',
+      'profile-basic:profileEngine',
+      'intent-display:loadingAnimation',
+      'group-events-model:analysisMode',
+    ]) {
+      expect(preview.optionalItems).toContainEqual(
+        expect.objectContaining({ id, tier: 'optional' }),
+      );
     }
 
-    await api.applyPreset({ preset: 'geek', revision: preview.revision });
-    expect(await api.presetMatch()).toBe('geek');
+    // 其他窗口修改预设相关项后，旧 revision 必须触发 CONFLICT
+    otherWindow.patchSharedPreference('client', { componentStyle: 'yunli' });
+    config.reload();
+    await expect(
+      api.applyPreset({ preset: 'balanced', revision: preview.revision }),
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+
+    const fresh = await api.previewPreset('balanced');
+    await api.applyPreset({ preset: 'balanced', revision: fresh.revision });
+    expect(await api.presetMatch()).toBe('balanced');
     expect(config.getSharedPreference('intent')).toMatchObject({
       enabled: true,
-      suggestionsEnabled: true,
-      profileEnabled: true,
-      persistentDisplay: true,
       analysisMode: 'manual',
       suggestionMode: 'manual',
       profileMode: 'manual',
       profileEngine: 'heuristic',
       loadingAnimation: false,
-      analysisReasoningEffort: 'prefer_off',
-      suggestionReasoningEffort: 'lowest',
-      profileReasoningEffort: 'lowest',
     });
     expect(config.getSharedPreference('groupEvents')).toMatchObject({
       enabled: true,
       analysisMode: 'manual',
       textReasoningEffort: 'balanced',
     });
-
-    // 应用极客后用户仍可手动切回自动，此时不再匹配极客预设，重新应用会再次提示钉回手动。
-    config.patchSharedPreference('intent', { analysisMode: 'auto' });
-    expect(await api.presetMatch()).toBeNull();
-    expect((await api.previewPreset('geek')).items).toEqual([
-      expect.objectContaining({
-        id: 'intent-basic:analysisMode',
-        current: 'auto',
-        defaultValue: 'manual',
-      }),
-    ]);
   });
 
-  it('恢复全局默认设置后匹配「极客」预设，无需再勾选本机启动与保存设置', async () => {
+  it('恢复全局默认设置后匹配「实用平衡（balanced）」预设', async () => {
     const api = rawCaller();
-    const preview = await api.previewPreset('friendly');
-    await api.applyPreset({ preset: 'friendly', revision: preview.revision });
-    expect(await api.presetMatch()).toBe('friendly');
+    const preview = await api.previewPreset('qq');
+    await api.applyPreset({ preset: 'qq', revision: preview.revision });
+    expect(await api.presetMatch()).toBe('qq');
     expect(config.getSetting('startupPage')).toBe('messages');
 
     const backup = new WeqBackupService(root, config);
@@ -637,8 +555,8 @@ describe('设置预设', () => {
     config.reload();
 
     expect(config.getSetting('startupPage')).toBe('home');
-    expect((await api.previewPreset('geek')).items).toEqual([]);
-    expect(await api.presetMatch()).toBe('geek');
+    expect((await api.previewPreset('balanced')).items).toEqual([]);
+    expect(await api.presetMatch()).toBe('balanced');
   });
 });
 
@@ -1036,13 +954,25 @@ describe('分级恢复默认', () => {
     [
       'message-display',
       'message-content',
-      { showGroupMemberName: false, showGroupMemberLevel: false, showGroupMemberTitle: false },
+      {
+        bubbleSenderNamePlacement: 'inside',
+        coloredGroupSenderName: true,
+        messageTimePlacement: 'inside',
+        bubbleAvatarScope: 'group-others',
+        bubbleAvatarAlign: 'bottom',
+        quoteBlockStyle: 'accent-bar',
+        reactionPlacement: 'inside',
+        showGroupMemberName: false,
+        showGroupMemberLevel: false,
+        showGroupMemberTitle: false,
+      },
     ],
     [
       'chat-interaction',
       'quote-replies',
       { autoMentionOnQuote: true, backspaceRemovesQuote: false },
     ],
+    ['chat-interaction', 'chat-composer', { composerLayout: 'compact' }],
   ] as const)('%s 恢复包含新增设置且不改其他偏好', async (page, card, patch) => {
     state.settings.sharedPreferences.client = { ...patch, mailListWidth: 400 };
     const preview = await caller().preview({ page, card });
@@ -1195,7 +1125,9 @@ describe('分级恢复默认', () => {
       ]),
     );
     expect(
-      navigation.items.every((item) => /^(navigation|menu|settings)-badges:/.test(item.id)),
+      navigation.items.every((item) =>
+        /^(main-navigation-layout|(navigation|menu|settings)-badges):/.test(item.id),
+      ),
     ).toBe(true);
     const menu = await caller().preview({ page: 'main-navigation', card: 'menu-badges' });
     expect(menu.items.map((item) => item.id)).toEqual([

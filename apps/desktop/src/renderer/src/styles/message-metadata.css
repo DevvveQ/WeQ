@@ -280,36 +280,7 @@ html[data-weq-layout='single'] .message-line.mine .weq-message-side[data-has-alw
 
 html[data-weq-layout='single']
   .weq-message-side:has(> .weq-message-provenance.is-side:not(.is-hover-only))
-  > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always) {
-  position: relative;
-  inset: auto;
-  transform: none;
-}
-
-/* 单栏无常驻元数据时，常驻语音转文字按钮允许随行换行，避免挤出窄屏边界。 */
-html[data-weq-layout='single']
-.weq-repeat-content:not([data-has-always-meta]):has(
-  > .weq-message-side > .qq-voice-transcribe-btn.is-always
-) {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-html[data-weq-layout='single']
-  .message-line.mine
-  .weq-repeat-content:not([data-has-always-meta]):has(
-    > .weq-message-side > .qq-voice-transcribe-btn.is-always
-  ) {
-  flex-direction: row-reverse;
-}
-
-html[data-weq-layout='single']
-  .weq-repeat-content:not([data-has-always-meta])
-  > .weq-message-side
-  > .qq-voice-transcribe-btn.is-always {
+  > :is(.weq-message-repeat, .weq-message-sending) {
   position: relative;
   inset: auto;
   transform: none;
@@ -401,11 +372,11 @@ html[data-weq-layout='single']
     padding-inline-end: var(--weq-msg-meta-side-gap);
   }
 
-  /* 无常驻元数据、仅有 +1／发送圈／常驻语音转文字按钮时保持垂直居中于正文，并沿用 6px 紧邻间距。 */
+  /* 无常驻元数据、仅有 +1／发送圈时保持垂直居中于正文，并沿用 6px 紧邻间距。 */
   html:not([data-weq-layout='single'])
-  .weq-message-side:has(
-    > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always)
-  ):not(:has(> .weq-message-provenance.is-side:not(.is-hover-only))) {
+  .weq-message-side:has(> :is(.weq-message-repeat, .weq-message-sending)):not(
+    :has(> .weq-message-provenance.is-side:not(.is-hover-only))
+  ) {
     top: 50%;
     inset-block-end: auto;
     transform: translateY(-50%);
@@ -414,9 +385,9 @@ html[data-weq-layout='single']
 
   html:not([data-weq-layout='single'])
     .message-line.mine
-    .weq-message-side:has(
-      > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always)
-    ):not(:has(> .weq-message-provenance.is-side:not(.is-hover-only))) {
+    .weq-message-side:has(> :is(.weq-message-repeat, .weq-message-sending)):not(
+      :has(> .weq-message-provenance.is-side:not(.is-hover-only))
+    ) {
     padding-inline-start: 0;
     padding-inline-end: 6px;
   }
@@ -424,7 +395,7 @@ html[data-weq-layout='single']
   html:not([data-weq-layout='single'])
     .message-line
     .weq-message-side
-    > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always) {
+    > :is(.weq-message-repeat, .weq-message-sending) {
     position: relative;
     inset: auto;
     transform: none;
@@ -433,7 +404,7 @@ html[data-weq-layout='single']
   /* 与常驻单行时间同行时微调下沿，使时间基准线与无操作按钮的相邻消息完全齐平。 */
   html:not([data-weq-layout='single'])
     .weq-message-side:has(> .weq-message-provenance.is-side:not(.is-hover-only))
-    > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always) {
+    > :is(.weq-message-repeat, .weq-message-sending) {
     margin-block-end: -2px;
   }
 
@@ -474,7 +445,7 @@ html[data-weq-layout='single']
   justify-content: flex-end;
 }
 
-/* 纯悬停模式：绝对定位淡入，不撑高气泡、不占空宽。 */
+/* 纯悬停模式：绝对定位淡入，不撑高气泡、不占空宽；过渡节奏与桌面悬停快捷条保持一致。 */
 .weq-message-provenance.is-side.is-hover-only {
   position: absolute;
   inset-block-end: 2px;
@@ -485,7 +456,8 @@ html[data-weq-layout='single']
   padding-inline-start: var(--weq-msg-meta-side-gap);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 140ms ease;
+  transition: opacity var(--weq-motion-enter, 150ms)
+    var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .message-line.mine .weq-message-provenance.is-side.is-hover-only {
@@ -521,7 +493,8 @@ html[data-weq-layout='single']
   padding-block-end: 4px;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 140ms ease;
+  transition: opacity var(--weq-motion-enter, 150ms)
+    var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .message-line.mine .weq-message-provenance.is-side:not(.is-hover-only) > .weq-meta-hover-group {
@@ -539,9 +512,7 @@ html[data-weq-layout='single']
   }
 
   html:not([data-weq-layout='single'])
-    .weq-message-side:has(
-      > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always)
-    )
+    .weq-message-side:has(> :is(.weq-message-repeat, .weq-message-sending))
     > .weq-message-provenance.is-side.is-hover-only {
     position: absolute;
     inset-block-end: 100%;
@@ -551,9 +522,7 @@ html[data-weq-layout='single']
 
   html:not([data-weq-layout='single'])
     .message-line.mine
-    .weq-message-side:has(
-      > :is(.weq-message-repeat, .weq-message-sending, .qq-voice-transcribe-btn.is-always)
-    )
+    .weq-message-side:has(> :is(.weq-message-repeat, .weq-message-sending))
     > .weq-message-provenance.is-side.is-hover-only {
     inset-inline-start: auto;
     inset-inline-end: 6px;
@@ -581,310 +550,90 @@ html[data-weq-layout='single']
   gap: 6px;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 140ms ease;
+  transition: opacity var(--weq-motion-enter, 150ms)
+    var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
-/* 悬停热区覆盖消息行与微信息位本身；聚焦态仅在非指针模式下视同悬停，避免重按/Esc 归还焦点或点击复制后常驻。 */
-.message-line:hover .weq-message-provenance.is-side.is-hover-only,
-.message-line:has(> .message-bubble.context-active) .weq-message-provenance.is-side.is-hover-only,
-.weq-message-side:hover > .weq-message-provenance.is-side.is-hover-only,
-.weq-message-provenance.is-side.is-hover-only:hover,
-.message-line:hover .weq-message-provenance.is-side:not(.is-hover-only) > .weq-meta-hover-group,
-.message-line:has(> .message-bubble.context-active)
-  .weq-message-provenance.is-side:not(.is-hover-only)
-  > .weq-meta-hover-group,
-.weq-message-side:hover
-  > .weq-message-provenance.is-side:not(.is-hover-only)
-  > .weq-meta-hover-group,
-.weq-message-provenance.is-side:not(.is-hover-only):hover > .weq-meta-hover-group,
-.message-line:hover .weq-message-provenance .weq-meta-hover-item,
-.weq-message-provenance:hover .weq-meta-hover-item,
-:where(:root:not([data-weq-input-modality='pointer']))
-  .message-line:focus-visible
-  .weq-message-provenance.is-side.is-hover-only,
-:where(:root:not([data-weq-input-modality='pointer']))
-  .weq-message-side:focus-within
+/* 侧边悬停元信息与消息悬停快捷条（.weq-msg-hover-bar）共用完全一致的触发条件、焦点态与过渡节奏：
+ * 仅在悬停气泡正文 / 外侧边栏 / 快捷条（或键盘聚焦）且未展开右键菜单时同步显现，
+ * 鼠标在气泡、元信息与工具栏之间移动时同步淡入淡出、不闪烁、不错拍；
+ * 非侧边 heading 场景保留标题区悬停与键盘聚焦显示。 */
+.message-line:not(.selection-mode)
+  > .message-bubble:not(.context-active)
+  > .weq-repeat-content:has(
+    > :is(.message-content, .weq-collapsible-wrap, .weq-message-side):hover,
+    > .weq-message-side > .weq-msg-hover-bar:is(:hover, :focus-within)
+  )
+  > .weq-message-side
   > .weq-message-provenance.is-side.is-hover-only,
-:where(:root:not([data-weq-input-modality='pointer']))
-  .weq-message-provenance.is-side.is-hover-only:focus-within,
-:where(:root:not([data-weq-input-modality='pointer']))
-  .message-line:focus-visible
-  .weq-message-provenance.is-side:not(.is-hover-only)
-  > .weq-meta-hover-group,
-:where(:root:not([data-weq-input-modality='pointer']))
-  .weq-message-side:focus-within
+.message-line:not(.selection-mode)
+  > .message-bubble:not(.context-active)
+  > .weq-repeat-content:has(
+    > :is(.message-content, .weq-collapsible-wrap, .weq-message-side):hover,
+    > .weq-message-side > .weq-msg-hover-bar:is(:hover, :focus-within)
+  )
+  > .weq-message-side
   > .weq-message-provenance.is-side:not(.is-hover-only)
   > .weq-meta-hover-group,
-:where(:root:not([data-weq-input-modality='pointer']))
-  .weq-message-provenance.is-side:not(.is-hover-only):focus-within
+.message-line:not(.selection-mode)
+  > .message-bubble:not(.context-active)
+  > .weq-repeat-content:has(
+    > :is(.message-content, .weq-collapsible-wrap, .weq-message-side):hover,
+    > .weq-message-side > .weq-msg-hover-bar:is(:hover, :focus-within)
+  )
+  > .weq-message-side
+  > .weq-message-provenance.is-side
+  .weq-meta-hover-item,
+.message-line:not(.selection-mode):focus-visible
+  > .message-bubble:not(.context-active)
+  > .weq-repeat-content
+  > .weq-message-side
+  > .weq-message-provenance.is-side.is-hover-only,
+.message-line:not(.selection-mode):focus-visible
+  > .message-bubble:not(.context-active)
+  > .weq-repeat-content
+  > .weq-message-side
+  > .weq-message-provenance.is-side:not(.is-hover-only)
   > .weq-meta-hover-group,
-:where(:root:not([data-weq-input-modality='pointer']))
-  .message-line:focus-visible
-  .weq-message-provenance
+.message-line:not(.selection-mode):focus-visible
+  > .message-bubble:not(.context-active)
+  > .weq-repeat-content
+  > .weq-message-side
+  > .weq-message-provenance.is-side
   .weq-meta-hover-item,
 :where(:root:not([data-weq-input-modality='pointer']))
-  .weq-message-provenance:focus-within
+  .message-line:not(.selection-mode)
+  > .message-bubble:not(.context-active)
+  > .weq-repeat-content
+  > .weq-message-side:focus-within
+  > .weq-message-provenance.is-side.is-hover-only,
+:where(:root:not([data-weq-input-modality='pointer']))
+  .message-line:not(.selection-mode)
+  > .message-bubble:not(.context-active)
+  > .weq-repeat-content
+  > .weq-message-side:focus-within
+  > .weq-message-provenance.is-side:not(.is-hover-only)
+  > .weq-meta-hover-group,
+:where(:root:not([data-weq-input-modality='pointer']))
+  .message-line:not(.selection-mode)
+  > .message-bubble:not(.context-active)
+  > .weq-repeat-content
+  > .weq-message-side:focus-within
+  > .weq-message-provenance.is-side
+  .weq-meta-hover-item,
+.weq-message-heading:hover > .weq-message-provenance .weq-meta-hover-item,
+:where(:root:not([data-weq-input-modality='pointer']))
+  .weq-message-heading
+  > .weq-message-provenance:focus-within
   .weq-meta-hover-item {
   opacity: 1;
   pointer-events: auto;
 }
 
-/* 外侧语音转文字悬停按钮：脱离文档流不占宽，不顶偏时间与设备图标。 */
-.weq-message-side > .qq-voice-transcribe-btn.is-hover-only {
-  position: absolute;
-  inset-inline-start: calc(100% + 6px);
-  top: 50%;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-50%) scale(0.94);
-  z-index: 2;
-}
-
-.message-line.mine .weq-message-side > .qq-voice-transcribe-btn.is-hover-only {
-  inset-inline-start: auto;
-  inset-inline-end: calc(100% + 6px);
-}
-
-/* 窄屏/单栏无常驻元数据但有 +1／发送圈时，将悬停语音按钮排在 +1 外侧，避免重叠。 */
-.weq-message-side:not([data-has-always-meta]):has(> :is(.weq-message-repeat, .weq-message-sending))
-> .qq-voice-transcribe-btn.is-hover-only {
-  inset-inline-start: calc(100% + 42px);
-}
-
-.message-line.mine
-  .weq-message-side:not([data-has-always-meta]):has(
-    > :is(.weq-message-repeat, .weq-message-sending)
-  )
-  > .qq-voice-transcribe-btn.is-hover-only {
-  inset-inline-start: auto;
-  inset-inline-end: calc(100% + 42px);
-}
-
-/* 窄屏/单栏无常驻元数据与 +1 时，纯悬停元数据抬至悬停语音按钮上方避免重叠。 */
-.weq-message-side:not([data-has-always-meta]):not(
-  :has(> :is(.weq-message-repeat, .weq-message-sending))
-):has(> .qq-voice-transcribe-btn.is-hover-only) > .weq-message-provenance.is-side.is-hover-only {
-  inset-block-end: max(100%, 50% + 14px);
-  padding-block-end: 4px;
-}
-
-/* 宽屏存在常驻侧栏元数据时，悬停转文字按钮在时间/设备外侧淡入，避免与上方悬停 seq 重叠。 */
-@media (min-width: 521px) {
-  html:not([data-weq-layout='single'])
-    .weq-message-side:has(> .weq-message-provenance.is-side:not(.is-hover-only))
-    > .qq-voice-transcribe-btn.is-hover-only {
-    top: auto;
-    inset-block-end: -2px;
-    transform: scale(0.94);
-  }
-
-  /* 宽屏无常驻元数据且有 +1／发送圈时，沿用默认 calc(100% + 6px) + 垂直居中，贴在 +1 外侧。 */
-  html:not([data-weq-layout='single'])
-    .weq-message-side:not([data-has-always-meta]):has(
-      > :is(.weq-message-repeat, .weq-message-sending)
-    )
-    > .qq-voice-transcribe-btn.is-hover-only {
-    inset-inline-start: calc(100% + 6px);
-  }
-
-  html:not([data-weq-layout='single'])
-    .message-line.mine
-    .weq-message-side:not([data-has-always-meta]):has(
-      > :is(.weq-message-repeat, .weq-message-sending)
-    )
-    > .qq-voice-transcribe-btn.is-hover-only {
-    inset-inline-start: auto;
-    inset-inline-end: calc(100% + 6px);
-  }
-
-  /* 宽屏既无常驻元数据又无 +1／发送圈时，贴近语音条外侧居中显示，纯悬停 seq 上移避让。 */
-  html:not([data-weq-layout='single'])
-    .weq-message-side:not(
-      :has(
-        > :is(
-            .weq-message-provenance.is-side:not(.is-hover-only),
-            .weq-message-repeat,
-            .weq-message-sending
-          )
-      )
-    )
-    > .qq-voice-transcribe-btn.is-hover-only {
-    inset-inline-start: 6px;
-    top: auto;
-    inset-block-end: 7px;
-    transform: scale(0.94);
-  }
-
-  html:not([data-weq-layout='single'])
-    .message-line.mine
-    .weq-message-side:not(
-      :has(
-        > :is(
-            .weq-message-provenance.is-side:not(.is-hover-only),
-            .weq-message-repeat,
-            .weq-message-sending
-          )
-      )
-    )
-    > .qq-voice-transcribe-btn.is-hover-only {
-    inset-inline-start: auto;
-    inset-inline-end: 6px;
-  }
-
-  html:not([data-weq-layout='single'])
-    .weq-message-side:not(
-      :has(
-        > :is(
-            .weq-message-provenance.is-side:not(.is-hover-only),
-            .weq-message-repeat,
-            .weq-message-sending,
-            .qq-voice-transcribe-btn.is-always
-          )
-      )
-    ):has(> .qq-voice-transcribe-btn.is-hover-only)
-    > .weq-message-provenance.is-side.is-hover-only {
-    position: absolute;
-    inset-block-end: 34px;
-    inset-inline-start: 6px;
-    padding-block-end: 4px;
-  }
-
-  html:not([data-weq-layout='single'])
-    .message-line.mine
-    .weq-message-side:not(
-      :has(
-        > :is(
-            .weq-message-provenance.is-side:not(.is-hover-only),
-            .weq-message-repeat,
-            .weq-message-sending,
-            .qq-voice-transcribe-btn.is-always
-          )
-      )
-    ):has(> .qq-voice-transcribe-btn.is-hover-only)
-    > .weq-message-provenance.is-side.is-hover-only {
-    inset-inline-start: auto;
-    inset-inline-end: 6px;
-  }
-}
-
-/* 单栏有常驻侧栏元数据时，悬停转文字按钮在侧栏上方（有悬停 seq 时再上移一层）淡入，不挤占窄屏宽度。 */
-html[data-weq-layout='single']
-  .weq-message-side[data-has-always-meta]
-  > .qq-voice-transcribe-btn.is-hover-only {
-  inset-inline-start: 0;
-  inset-block-end: calc(100% + 4px);
-  top: auto;
-  transform: scale(0.94);
-}
-
-html[data-weq-layout='single']
-  .weq-message-side[data-has-always-meta]:has(
-    > .weq-message-provenance.is-side > .weq-meta-hover-group
-  )
-  > .qq-voice-transcribe-btn.is-hover-only {
-  inset-block-end: calc(100% + 24px);
-}
-
-html[data-weq-layout='single']
-  .message-line.mine
-  .weq-message-side[data-has-always-meta]
-  > .qq-voice-transcribe-btn.is-hover-only {
-  inset-inline-start: auto;
-  inset-inline-end: 0;
-}
-
-/* 单栏元数据落至气泡下方（below）时，悬停按钮同步翻至元信息下方，避免向上盖住语音条。 */
-html[data-weq-layout='single']
-  .weq-message-side[data-side-meta-layout='below']
-  > .qq-voice-transcribe-btn.is-hover-only {
-  inset-block-end: auto;
-  inset-block-start: calc(100% + 4px);
-}
-
-html[data-weq-layout='single']
-  .weq-message-side[data-side-meta-layout='below']:has(
-    > .weq-message-provenance.is-side > .weq-meta-hover-group
-  )
-  > .qq-voice-transcribe-btn.is-hover-only {
-  inset-block-start: calc(100% + 24px);
-}
-
-.message-line:hover .weq-message-side > .qq-voice-transcribe-btn.is-hover-only,
-.message-line:has(> .message-bubble.context-active)
-  .weq-message-side
-  > .qq-voice-transcribe-btn.is-hover-only,
-.weq-message-side:hover > .qq-voice-transcribe-btn.is-hover-only,
-:where(:root:not([data-weq-input-modality='pointer']))
-  .weq-message-side
-  > .qq-voice-transcribe-btn.is-hover-only:focus-visible,
-:where(:root:not([data-weq-input-modality='pointer']))
-  .message-line:focus-visible
-  .weq-message-side
-  > .qq-voice-transcribe-btn.is-hover-only {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateY(-50%) scale(1);
-}
-
-@media (min-width: 521px) {
-  html:not([data-weq-layout='single'])
-    .message-line:hover
-    .weq-message-side:not(
-      :not([data-has-always-meta]):has(> :is(.weq-message-repeat, .weq-message-sending))
-    )
-    > .qq-voice-transcribe-btn.is-hover-only,
-  html:not([data-weq-layout='single'])
-    .message-line:has(> .message-bubble.context-active)
-    .weq-message-side:not(
-      :not([data-has-always-meta]):has(> :is(.weq-message-repeat, .weq-message-sending))
-    )
-    > .qq-voice-transcribe-btn.is-hover-only,
-  html:not([data-weq-layout='single'])
-    .weq-message-side:not(
-      :not([data-has-always-meta]):has(> :is(.weq-message-repeat, .weq-message-sending))
-    ):hover
-    > .qq-voice-transcribe-btn.is-hover-only,
-  html:not([data-weq-layout='single'])
-    .weq-message-side:not(
-      :not([data-has-always-meta]):has(> :is(.weq-message-repeat, .weq-message-sending))
-    )
-    > .qq-voice-transcribe-btn.is-hover-only:focus-visible,
-  :where(html:not([data-weq-input-modality='pointer']):not([data-weq-layout='single']))
-    .message-line:focus-visible
-    .weq-message-side:not(
-      :not([data-has-always-meta]):has(> :is(.weq-message-repeat, .weq-message-sending))
-    )
-    > .qq-voice-transcribe-btn.is-hover-only {
-    transform: scale(1);
-  }
-}
-
-html[data-weq-layout='single']
-  .message-line:hover
-  .weq-message-side[data-has-always-meta]
-  > .qq-voice-transcribe-btn.is-hover-only,
-html[data-weq-layout='single']
-  .message-line:has(> .message-bubble.context-active)
-  .weq-message-side[data-has-always-meta]
-  > .qq-voice-transcribe-btn.is-hover-only,
-html[data-weq-layout='single']
-  .weq-message-side[data-has-always-meta]:hover
-  > .qq-voice-transcribe-btn.is-hover-only,
-html[data-weq-layout='single']
-  .weq-message-side[data-has-always-meta]
-  > .qq-voice-transcribe-btn.is-hover-only:focus-visible,
-:where(html:not([data-weq-input-modality='pointer'])[data-weq-layout='single'])
-  .message-line:focus-visible
-  .weq-message-side[data-has-always-meta]
-  > .qq-voice-transcribe-btn.is-hover-only {
-  transform: scale(1);
-}
-
 @media (hover: none) {
   .weq-message-provenance.is-side.is-hover-only,
   .weq-message-provenance.is-side:not(.is-hover-only) > .weq-meta-hover-group,
-  .weq-message-provenance .weq-meta-hover-item,
-  .weq-message-side > .qq-voice-transcribe-btn.is-hover-only {
+  .weq-message-provenance .weq-meta-hover-item {
     display: none;
   }
 }

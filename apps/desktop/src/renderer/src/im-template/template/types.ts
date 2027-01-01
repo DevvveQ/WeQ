@@ -595,6 +595,9 @@ export type MainView =
   | 'collections'
   | 'guild-direct'
   | 'export'
+  | 'analysis'
+  | 'calendar'
+  | 'composition'
   | 'agentlab'
   | 'cache'
   | 'tools'
@@ -603,6 +606,9 @@ export type MainView =
   | 'channel'
   | 'group-intersection'
   | 'annual'
+  | 'star-orbit'
+  | 'meme-museum'
+  | 'on-this-day'
   | 'settings'
   | 'dressup';
 export type ContactTab = 'friends' | 'groups';

@@ -42,8 +42,10 @@ import { useWebConnection } from '../state/webConnection';
 import {
   activateNavigation,
   navigationEntries,
+  resolveMainNavigationLayout,
   type AppNavigationTarget,
 } from '../lib/appNavigation';
+import { usePreferenceValue } from '../lib/clientPreferences';
 import '../styles/mobile-web.css';
 import '../styles/titlebar-search.css';
 
@@ -104,6 +106,9 @@ export function MobileWebNavigation({
   const entryBadges = useWorkspaceEntryBadges();
   const mobile = useMobileWebLayout();
   const dataSaver = useDataSaver((state) => state.enabled);
+  const rawMainNavigationLayout = usePreferenceValue('mainNavigationLayout');
+  const mainNavigationLayout = resolveMainNavigationLayout(rawMainNavigationLayout, showHome);
+  const showGlobalSearch = usePreferenceValue('showGlobalSearch');
   const viewChange = useRef(onViewChange);
   viewChange.current = onViewChange;
   useEffect(() => {
@@ -150,7 +155,7 @@ export function MobileWebNavigation({
     };
     return subscribeResponsiveLayout(leaveMobile);
   }, [moreOpen, switchingAccount, onViewChange]);
-  const tabs = navigationEntries('mobile-tabs', false, showHome);
+  const tabs = navigationEntries('mobile-tabs', false, showHome, mainNavigationLayout);
   const primary = tabs.some((entry) => entry.id === view && entry.id !== 'more');
   const active = primary ? view : view === 'home' ? undefined : 'more';
   const locateUnread = active === 'messages' && !mobilePage ? onMessageBadgeClick : undefined;
@@ -173,10 +178,12 @@ export function MobileWebNavigation({
       navigationBadge('unread', mailBadgeCount, `${mailBadgeCount} 封未读邮件`) ??
       navigationBadge('notice', Number(mailBadgePending), '有新邮件'),
   };
-  const moreEntries = navigationEntries('mobile-more', true, showHome).map((entry) => ({
-    ...entry,
-    badge: moreBadges[entry.id],
-  }));
+  const moreEntries = navigationEntries('mobile-more', true, showHome, mainNavigationLayout).map(
+    (entry) => ({
+      ...entry,
+      badge: moreBadges[entry.id],
+    }),
+  );
   const { badge: moreBadge, description: moreBadgeDescription } = summarizeNavigationBadges(
     moreEntries.map(({ badge }) => badge),
   );
@@ -267,6 +274,7 @@ export function MobileWebNavigation({
         <TitleBarSearch
           regexSearch={regexSearch}
           onRegexSearch={onRegexSearch}
+          hiddenTrigger={!showGlobalSearch}
           query={query}
           onQueryChange={onQueryChange}
           onSearchFocus={onSearchFocus}

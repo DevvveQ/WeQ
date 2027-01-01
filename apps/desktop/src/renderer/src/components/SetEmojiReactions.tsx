@@ -66,6 +66,7 @@ export function SetEmojiReactions({
   groupId,
   sequence,
   interaction,
+  placement = 'outside',
 }: {
   list?: SetEmojiItem[];
   /** 群号；非群聊不传 —— 没有它就没有回应人名单可查。 */
@@ -73,6 +74,8 @@ export function SetEmojiReactions({
   /** 被回应消息的 msgSeq；0 / 缺省表示这条消息没有会话内序号。 */
   sequence?: number;
   interaction?: ReactionInteraction;
+  /** 渲染位置：`'outside'` 为气泡外侧下方行，`'inside'` 为气泡内部底行。 */
+  placement?: 'outside' | 'inside';
 }) {
   const [open, setOpen] = useState<OpenState | null>(null);
   const openRef = useRef<OpenState | null>(null);
@@ -143,8 +146,16 @@ export function SetEmojiReactions({
     <>
       <div
         ref={reactionsRef}
-        className="weq-message-followup weq-message-chip-row msg-reactions"
-        style={{ gridTemplateColumns: `repeat(${Math.min(displayItems.length, 7)}, max-content)` }}
+        className={cn(
+          'weq-message-chip-row',
+          'msg-reactions',
+          placement === 'inside' ? 'is-inside' : 'weq-message-followup',
+        )}
+        style={
+          placement === 'inside'
+            ? undefined
+            : { gridTemplateColumns: `repeat(${Math.min(displayItems.length, 7)}, max-content)` }
+        }
         // 回应人名单独立处理手势，不再触发父消息的长按或右键菜单。
         onPointerDown={(event) => event.stopPropagation()}
         onContextMenu={(event) => {

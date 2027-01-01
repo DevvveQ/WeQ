@@ -1,0 +1,612 @@
+/* ─────────────────────────────────────────────────────────────────────────
+   气泡排布自由度设置样式（全部作用域限定在新增类名与 data 属性，默认关闭零侵入）
+   涵盖：
+   1. 群发送者 8 色高可读性色板（浅色 / 深色双调校，复用于内外昵称与 TG 风格引用块）
+   2. 气泡内首行昵称与弱化靠右群头衔/等级（bubbleSenderNamePlacement: 'inside'）
+   3. 气泡内右下角时间与轻状态（文字末行同行右贴/自动换行、媒体右下角半透深色胶囊、折叠长消息固定底角）
+   4. 气泡头像贴底对齐与粘性头像吸底（bubbleAvatarAlign: 'bottom'）及隐藏空槽
+   5. TG 风格左侧 3px 彩色竖条引用块（quoteBlockStyle: 'accent-bar'）
+   6. 气泡内部底行贴表情胶囊（reactionPlacement: 'inside'）
+   ───────────────────────────────────────────────────────────────────────── */
+
+/* ── 1. 群发送者稳定色板（浅色对比度 >= 4.5:1，深色明亮通透不刺眼） ── */
+:root {
+  --weq-sender-palette-0: #cc3b3b;
+  --weq-sender-palette-1: #b85d00;
+  --weq-sender-palette-2: #7c3aed;
+  --weq-sender-palette-3: #1c8440;
+  --weq-sender-palette-4: #0b7e91;
+  --weq-sender-palette-5: #1e6fd9;
+  --weq-sender-palette-6: #c12b73;
+  --weq-sender-palette-7: #4b4fd1;
+}
+
+html[data-theme='dark'] {
+  --weq-sender-palette-0: #ff7b7b;
+  --weq-sender-palette-1: #f5a756;
+  --weq-sender-palette-2: #b794ff;
+  --weq-sender-palette-3: #5dd388;
+  --weq-sender-palette-4: #4dd0e1;
+  --weq-sender-palette-5: #6eb2ff;
+  --weq-sender-palette-6: #f47cb4;
+  --weq-sender-palette-7: #99a4ff;
+}
+
+[data-sender-color='0'] {
+  --weq-sender-color: var(--weq-sender-palette-0);
+}
+[data-sender-color='1'] {
+  --weq-sender-color: var(--weq-sender-palette-1);
+}
+[data-sender-color='2'] {
+  --weq-sender-color: var(--weq-sender-palette-2);
+}
+[data-sender-color='3'] {
+  --weq-sender-color: var(--weq-sender-palette-3);
+}
+[data-sender-color='4'] {
+  --weq-sender-color: var(--weq-sender-palette-4);
+}
+[data-sender-color='5'] {
+  --weq-sender-color: var(--weq-sender-palette-5);
+}
+[data-sender-color='6'] {
+  --weq-sender-color: var(--weq-sender-palette-6);
+}
+[data-sender-color='7'] {
+  --weq-sender-color: var(--weq-sender-palette-7);
+}
+
+.weq-sender-name-colored[data-sender-color],
+.weq-sender-name-colored[data-sender-color] .weq-message-name-profile {
+  color: var(--weq-sender-color);
+}
+
+/* ── 2. 气泡内顶部发送者首行 ── */
+.weq-bubble-inside-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 2px;
+  line-height: 1.3;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.weq-bubble-inside-sender {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  color: var(--weq-sender-color, var(--weq-accent-ink, var(--weq-accent-effective, #12a8ff)));
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.weq-bubble-inside-sender > span,
+.weq-bubble-inside-sender > .weq-message-name-profile {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: inherit;
+  font: inherit;
+}
+
+.weq-bubble-inside-sender .bot-badge {
+  flex: 0 0 auto;
+  color: var(--weq-fg-muted);
+}
+
+.weq-bubble-inside-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  margin-inline-start: auto;
+}
+
+/* 气泡内群头衔/等级弱化为 TG 风格靠右标签，不喧宾夺主 */
+.weq-bubble-inside-badge > .member-badge {
+  max-inline-size: 100%;
+  padding: 0;
+  border-radius: 0;
+  background-color: transparent;
+  color: var(--weq-fg-muted);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.25;
+  opacity: 0.82;
+}
+
+:where(html[data-weq-layout='single']) .weq-bubble-inside-header {
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+:where(html[data-weq-layout='single']) .weq-bubble-inside-sender {
+  font-size: 13px;
+}
+
+/* ── 3. 气泡内右下角时间与轻状态 ── */
+.qq-message-body.weq-inline-time-body,
+.qq-reply-body.weq-inline-time-body {
+  position: relative;
+}
+
+.weq-bubble-time-spacer {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  white-space: nowrap;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  margin-inline-start: 8px;
+  height: 1em;
+  vertical-align: baseline;
+}
+
+.weq-bubble-time-spacer-icon {
+  display: inline-block;
+  width: 13px;
+  height: 11px;
+  flex: 0 0 auto;
+}
+
+.weq-bubble-inside-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--weq-fg-time, var(--weq-fg-muted));
+  font-family: var(--im-font-body, Inter, ui-sans-serif, system-ui, sans-serif);
+  font-size: 11px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  letter-spacing: 0;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+  opacity: 0.82;
+}
+
+.weq-bubble-inside-time.is-inline {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-end: -1px;
+}
+
+.weq-bubble-inside-time .weq-time-label {
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+}
+
+.weq-bubble-inside-time .weq-message-sending {
+  position: relative;
+  inset: auto;
+  transform: none;
+  width: 13px;
+  height: 13px;
+  color: currentColor;
+  flex: 0 0 auto;
+}
+
+.weq-bubble-inside-time .weq-message-sending svg {
+  width: 12px;
+  height: 12px;
+}
+
+.weq-bubble-time-status {
+  flex: 0 0 auto;
+}
+
+.weq-bubble-time-status.is-failed {
+  color: var(--weq-msg-status-danger-fg, #dc2626);
+}
+
+.weq-bubble-time-status.is-queued {
+  opacity: 0.85;
+}
+
+/* 己方气泡内时间颜色：深实色底走半透白色，浅染底/深色走低对比中性/强调前景色 */
+.message-line.mine .weq-bubble-inside-time {
+  color: color-mix(in srgb, currentColor 76%, transparent);
+  opacity: 1;
+}
+
+.message-line.mine .weq-bubble-time-status.is-failed {
+  color: #ffe2e2;
+}
+
+html:is(
+    [data-component-style='telegram'],
+    [data-component-style='qqnt'],
+    [data-component-style='yunli'],
+    [data-component-style='liuli'],
+    [data-component-style='s4u'],
+    [data-component-style='starrail'],
+    [data-theme='dark']
+  )
+  .message-line.mine
+  .weq-bubble-inside-time {
+  color: color-mix(in srgb, currentColor 62%, transparent);
+}
+
+html:is(
+    [data-component-style='telegram'],
+    [data-component-style='qqnt'],
+    [data-component-style='yunli'],
+    [data-component-style='liuli'],
+    [data-component-style='s4u'],
+    [data-component-style='starrail'],
+    [data-theme='dark']
+  )
+  .message-line.mine
+  .weq-bubble-time-status.is-failed {
+  color: var(--weq-msg-status-danger-fg, #dc2626);
+}
+
+/* 气泡内底行（承载气泡内贴表情与/或块底时间） */
+.weq-bubble-inside-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 4px 8px;
+  margin-top: 4px;
+  min-width: 0;
+}
+
+.weq-bubble-inside-footer:has(> .msg-reactions.is-inside) {
+  justify-content: space-between;
+}
+
+.weq-bubble-inside-footer > .weq-bubble-inside-time {
+  margin-inline-start: auto;
+  flex: 0 0 auto;
+}
+
+/* 悬停显示模式（showMessageTime === 'hover'） */
+.weq-bubble-inside-time.is-hover-only,
+.weq-bubble-inside-time .weq-bubble-time-hover-part,
+.weq-bubble-time-media.is-hover-only,
+.weq-collapsible-inside-time.is-hover-only {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--weq-motion-enter, 150ms)
+    var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.message-line:not(.selection-mode):hover .weq-bubble-inside-time.is-hover-only,
+.message-line:not(.selection-mode):hover .weq-bubble-inside-time .weq-bubble-time-hover-part,
+.message-line:not(.selection-mode):hover .weq-bubble-time-media.is-hover-only,
+.message-line:not(.selection-mode):hover .weq-collapsible-inside-time.is-hover-only,
+.message-line:not(.selection-mode):focus-visible .weq-bubble-inside-time.is-hover-only,
+.message-line:not(.selection-mode):focus-visible
+  .weq-bubble-inside-time
+  .weq-bubble-time-hover-part,
+.message-line:not(.selection-mode):focus-visible .weq-bubble-time-media.is-hover-only,
+.message-line:not(.selection-mode):focus-visible .weq-collapsible-inside-time.is-hover-only,
+.message-bubble.context-active .weq-bubble-inside-time.is-hover-only,
+.message-bubble.context-active .weq-bubble-inside-time .weq-bubble-time-hover-part,
+.message-bubble.context-active .weq-bubble-time-media.is-hover-only,
+.message-bubble.context-active .weq-collapsible-inside-time.is-hover-only {
+  opacity: 0.92;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .weq-bubble-inside-time.is-hover-only,
+  .weq-bubble-inside-time .weq-bubble-time-hover-part,
+  .weq-bubble-time-media.is-hover-only,
+  .weq-collapsible-inside-time.is-hover-only {
+    display: none;
+  }
+}
+
+/* ── 纯图 / 视频 / 贴纸右下角半透深色胶囊时间 ── */
+.message-content.sticker-only.weq-has-media-time,
+.message-content.markdown-image-only.weq-has-media-time {
+  position: relative;
+}
+
+.weq-bubble-time-media {
+  position: absolute;
+  inset-inline-end: 6px;
+  inset-block-end: 6px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(15, 20, 28, 0.58);
+  color: #ffffff;
+  font-family: var(--im-font-body, Inter, ui-sans-serif, system-ui, sans-serif);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  pointer-events: auto;
+}
+
+.weq-bubble-time-media .weq-bubble-inside-time {
+  color: #ffffff;
+  opacity: 1;
+}
+
+.weq-bubble-time-media .weq-bubble-time-status.is-failed {
+  color: #ff9c9c;
+}
+
+/* 避免与视频右下角时长标和商城表情右下角标重叠 */
+.message-content.sticker-only.weq-has-media-time .qq-media-video-duration {
+  left: 6px;
+  right: auto;
+}
+
+.message-content.sticker-only.weq-has-media-time .qq-mface-badge {
+  top: -3px;
+  bottom: auto;
+}
+
+/* ── 折叠长消息固定底角时间（位于 .weq-collapsible-body 之外，不被 maxHeight 裁切） ── */
+.weq-collapsible-inside-time {
+  position: absolute;
+  inset-inline-end: 10px;
+  inset-block-end: 5px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-chat-bubble-other, #ffffff) 82%, transparent);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  pointer-events: auto;
+}
+
+.message-line.mine .weq-collapsible-inside-time {
+  background: color-mix(in srgb, var(--weq-chat-bubble-mine, #12a8ff) 82%, transparent);
+  color: var(--weq-chat-mine-ink, #ffffff);
+}
+
+.weq-collapsible-inside-time.is-media {
+  inset-inline-end: 6px;
+  inset-block-end: 6px;
+  padding: 0;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* ── 4 & 5. 头像贴底对齐与粘性头像吸底 ── */
+.message-line[data-avatar-align='bottom'] {
+  align-items: flex-end;
+}
+
+.message-line[data-avatar-align='bottom']
+  > .message-avatar-slot
+  > :is(.message-avatar-wrap, .message-avatar-button) {
+  inset-block-start: auto;
+  inset-block-end: 0;
+}
+
+/* 吸底粘性头像层启用时，同步隐藏组末行原位头像，横滑引用时交回原行 */
+.weq-virtual-timeline[data-sticky-avatars]:not([data-swipe-dragging])
+  .message-line[data-avatar-align='bottom']:is(
+    [data-message-group='last'],
+    [data-grouped-dress-bubble='last']
+  )
+  > .message-avatar-slot
+  > :is(.message-avatar-wrap, .message-avatar-button) {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.weq-sticky-avatar-layer[data-avatar-align='bottom'] {
+  /* 将移动端抽屉附加高度投影到标准 length 属性，供 JS 在抽屉展开期间准确扣除，不污染基础 padding-bottom。 */
+  scroll-margin-bottom: var(--mobile-composer-panel-extra, 0px);
+}
+
+.weq-sticky-avatar-layer[data-avatar-align='bottom'] > .weq-sticky-avatar-track {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.weq-sticky-avatar-layer[data-avatar-align='bottom'] .weq-sticky-avatar-item {
+  top: auto;
+  bottom: calc(8px - var(--weq-sticky-scroll-padding-bottom, 20px));
+  flex: 0 0 auto;
+}
+
+.weq-sticky-avatar-layer[data-avatar-align='bottom'] .weq-sticky-avatar-item.is-mine {
+  align-self: flex-end;
+}
+
+.weq-timeline-scroll-preview-row[data-avatar-align='bottom'] {
+  align-items: flex-end;
+}
+
+/* ── 6. TG 风格左侧 3px 彩色竖条引用块（quoteBlockStyle: 'accent-bar'） ── */
+.qq-reply-quote[data-quote-style='accent-bar'],
+html[data-theme][data-component-style]
+  body
+  .message-line
+  .message-content
+  .qq-reply-quote[data-quote-style='accent-bar'] {
+  --weq-quote-accent: var(--weq-sender-color, var(--weq-accent-effective, #12a8ff));
+  border: 0;
+  border-inline-start: 3px solid var(--weq-quote-accent);
+  border-radius: 4px 6px 6px 4px;
+  padding: 4px 9px 4px 8px;
+  background: color-mix(in srgb, var(--weq-quote-accent) 11%, transparent);
+}
+
+.qq-reply-quote[data-quote-style='accent-bar']:hover,
+.qq-reply-quote[data-quote-style='accent-bar']:focus-visible,
+html[data-theme][data-component-style]
+  body
+  .message-line
+  .message-content
+  .qq-reply-quote[data-quote-style='accent-bar']:hover,
+html[data-theme][data-component-style]
+  body
+  .message-line
+  .message-content
+  .qq-reply-quote[data-quote-style='accent-bar']:focus-visible {
+  background: color-mix(in srgb, var(--weq-quote-accent) 18%, transparent);
+}
+
+.qq-reply-quote[data-quote-style='accent-bar'] .qq-reply-quote-sender {
+  color: var(--weq-quote-accent);
+  opacity: 1;
+}
+
+html[data-theme='dark'] .qq-reply-quote[data-quote-style='accent-bar'],
+html[data-theme='dark'][data-component-style]
+  body
+  .message-line
+  .message-content
+  .qq-reply-quote[data-quote-style='accent-bar'] {
+  background: color-mix(in srgb, var(--weq-quote-accent) 16%, transparent);
+}
+
+html[data-theme='dark'] .qq-reply-quote[data-quote-style='accent-bar']:hover,
+html[data-theme='dark'] .qq-reply-quote[data-quote-style='accent-bar']:focus-visible,
+html[data-theme='dark'][data-component-style]
+  body
+  .message-line
+  .message-content
+  .qq-reply-quote[data-quote-style='accent-bar']:hover,
+html[data-theme='dark'][data-component-style]
+  body
+  .message-line
+  .message-content
+  .qq-reply-quote[data-quote-style='accent-bar']:focus-visible {
+  background: color-mix(in srgb, var(--weq-quote-accent) 24%, transparent);
+}
+
+/* 浅色实心主题色己方气泡（如简约/立体）下，引用竖条与昵称向前景高亮靠拢确保高对比 */
+html:not([data-theme='dark']):not([data-component-style='telegram']):not(
+    [data-component-style='qqnt']
+  ):not([data-component-style='yunli']):not([data-component-style='liuli']):not(
+    [data-component-style='s4u']
+  ):not([data-component-style='starrail'])
+  body
+  .message-line.mine
+  .message-content
+  .qq-reply-quote[data-quote-style='accent-bar'] {
+  border-inline-start-color: color-mix(in srgb, currentColor 88%, var(--weq-quote-accent));
+  background: color-mix(in srgb, currentColor 16%, transparent);
+}
+
+html:not([data-theme='dark']):not([data-component-style='telegram']):not(
+    [data-component-style='qqnt']
+  ):not([data-component-style='yunli']):not([data-component-style='liuli']):not(
+    [data-component-style='s4u']
+  ):not([data-component-style='starrail'])
+  body
+  .message-line.mine
+  .message-content
+  .qq-reply-quote[data-quote-style='accent-bar']:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, currentColor 24%, transparent);
+}
+
+html:not([data-theme='dark']):not([data-component-style='telegram']):not(
+    [data-component-style='qqnt']
+  ):not([data-component-style='yunli']):not([data-component-style='liuli']):not(
+    [data-component-style='s4u']
+  ):not([data-component-style='starrail'])
+  body
+  .message-line.mine
+  .message-content
+  .qq-reply-quote[data-quote-style='accent-bar']
+  .qq-reply-quote-sender {
+  color: currentColor;
+  opacity: 0.96;
+}
+
+/* ── 7. 气泡内部底行贴表情胶囊 ── */
+.msg-reactions.is-inside {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+}
+
+.msg-reactions.is-inside .msg-reaction {
+  min-height: 21px;
+  padding-block: 1px;
+  padding-inline: 3px 7px;
+  border-color: transparent;
+  background: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
+}
+
+.msg-reactions.is-inside .msg-reaction.is-self {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 38%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective) 16%, transparent);
+}
+
+.message-line.mine .msg-reactions.is-inside .msg-reaction {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  color: inherit;
+}
+
+.message-line.mine .msg-reactions.is-inside .msg-reaction .msg-reaction-count {
+  color: inherit;
+  opacity: 0.88;
+}
+
+.message-line.mine .msg-reactions.is-inside .msg-reaction.is-self {
+  border-color: color-mix(in srgb, currentColor 38%, transparent);
+  background: color-mix(in srgb, currentColor 24%, transparent);
+}
+
+html:is(
+    [data-component-style='telegram'],
+    [data-component-style='qqnt'],
+    [data-component-style='yunli'],
+    [data-component-style='liuli'],
+    [data-component-style='s4u'],
+    [data-component-style='starrail'],
+    [data-theme='dark']
+  )
+  .message-line.mine
+  .msg-reactions.is-inside
+  .msg-reaction.is-self {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 46%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective) 20%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-bubble-inside-time.is-hover-only,
+  .weq-bubble-inside-time .weq-bubble-time-hover-part,
+  .weq-bubble-time-media.is-hover-only,
+  .weq-collapsible-inside-time.is-hover-only {
+    transition: none;
+  }
+}

@@ -1,0 +1,209 @@
+import { isDatalineUid } from '@weq/codec';
+import type { CalendarTarget } from '@weq/service/conversation-calendar';
+import type { CalendarPreviewContext } from '../../components/CalendarDayPreview.shared';
+import type { QQWriteBinding } from '../../hooks/useQQWriteSession';
+import { avatarFromGroupCode, avatarFromUin } from '../../lib/avatarResolver';
+import type {
+  CalendarNavigate,
+  CalendarTaskOpening,
+  PersonCalendarOpening,
+} from '../../lib/calendarNavigation';
+import type { ConversationView } from '../../lib/conversationViews';
+
+export type CalendarWorkspaceMode = 'overview' | 'person';
+
+export const CALENDAR_WORKSPACE_MODES: readonly {
+  value: CalendarWorkspaceMode;
+  label: string;
+}[] = [
+  { value: 'overview', label: '全会话' },
+  { value: 'person', label: '指定联系人' },
+] as const;
+
+export interface CalendarContactOption {
+  uid?: string;
+  uin?: string;
+  name: string;
+  avatarUrl?: string | null;
+  detail?: string;
+  badge?: string;
+  lastMessageTime?: number;
+  allowOnlineCommon?: boolean;
+  knownGroupCodes?: string[];
+}
+
+export interface CalendarWorkspacePageProps {
+  /** 全会话总览使用的目标列表（当前视图会话）。 */
+  targets: CalendarTarget[];
+  /** 可选的全量已知会话目标（含隐藏/已删/临时会话），供单人日历复用会话名称与头像。 */
+  knownTargets?: CalendarTarget[];
+  /** 当前会话视图范围。 */
+  scope: ConversationView;
+  /** 全会话目录是否已就绪。 */
+  ready: boolean;
+  /** 全会话目录读取错误。 */
+  directoryError?: string;
+  /** 全会话数据源版本号，用于温和自动刷新。 */
+  sourceRevision?: string;
+  /** 当前账号绑定信息。 */
+  binding: QQWriteBinding | null;
+  /** 预览上下文（支持页内三栏消息预览）。 */
+  preview?: CalendarPreviewContext;
+  /** 外部初始模式（未传时若有 person 自动落 'person'，否则 'overview'）。 */
+  initialMode?: CalendarWorkspaceMode;
+  /** 外部请求版本号：递增时重新应用 task / person / initialMode。 */
+  requestRevision?: number;
+  /** 从名片等入口带入的单人日历目标；传入时自动切到「指定联系人」并选中该人。 */
+  person?: PersonCalendarOpening | null;
+  /** 从任务中心带入的日历统计结果任务；传入时在同页直接展示该任务回执。 */
+  task?: CalendarTaskOpening | null;
+  /** 可选的预加载联系人候选列表（好友或群成员），与内置目录合并去重。 */
+  contacts?: CalendarContactOption[];
+  /** 定位到某会话消息时的回调。 */
+  onLocate: CalendarNavigate;
+  /** 点击「后台进行」将当月统计转入后台后的回调。 */
+  onBackgrounded?: (taskId: string) => void;
+  /** 退出任务回执视图（切回全会话或指定联系人）时的通知回调。 */
+  onTaskDismiss?: () => void;
+  /** 选中的联系人变化时通知外层（切换到全会话时为 null）。 */
+  onPersonChange?: (person: PersonCalendarOpening | null) => void;
+  /** 带来源进入时顶部一键返回按钮文案（默认「返回原处」）。 */
+  returnLabel?: string;
+  /** 带来源进入时点击一键返回的回调；未传时不显示返回按钮。 */
+  onReturn?: () => void;
+}
+
+export interface PersonTargetsPayload {
+  uid: string;
+  uin: string;
+  groups: ReadonlyArray<{ groupCode: string; name?: string }>;
+}
+
+export function calendarPersonIdentityKey(
+  person: Pick<PersonCalendarOpening, 'uid' | 'uin' | 'name'> | null | undefined,
+): string {
+  if (!person) return '';
+  const uid = person.uid?.trim();
+  if (uid) return `uid:${uid}`;
+  const uin = person.uin?.trim();
+  if (uin) return `uin:${uin}`;
+  return `name:${person.name.trim()}`;
+}
+
+export function isDirectQqSearchQuery(query: string): boolean {
+  return /^[1-9]\d{4,19}$/.test(query.trim());
+}
+
+export function mergeCalendarContactOptions(
+  sources: ReadonlyArray<ReadonlyArray<CalendarContactOption>>,
+): CalendarContactOption[] {
+  const byKey = new Map<string, CalendarContactOption>();
+  const uinToKey = new Map<string, string>();
+  const uidToKey = new Map<string, string>();
+
+  for (const list of sources) {
+    for (const raw of list) {
+      const uid = raw.uid?.trim() || undefined;
+      const uin = raw.uin?.trim() || undefined;
+      const name = raw.name.trim() || uin || uid || '';
+      if (!name || (!uid && !uin)) continue;
+
+      const existingKey = (uid && uidToKey.get(uid)) || (uin && uinToKey.get(uin));
+      if (existingKey) {
+        const current = byKey.get(existingKey)!;
+        const merged: CalendarContactOption = {
+          ...current,
+          uid: current.uid || uid,
+          uin: current.uin || uin,
+          name: current.name || name,
+          avatarUrl: current.avatarUrl || raw.avatarUrl || null,
+          detail: current.detail || raw.detail || uin || uid,
+          badge: current.badge ?? raw.badge,
+          lastMessageTime: Math.max(current.lastMessageTime ?? 0, raw.lastMessageTime ?? 0),
+          allowOnlineCommon: current.allowOnlineCommon ?? raw.allowOnlineCommon,
+          knownGroupCodes: current.knownGroupCodes ?? raw.knownGroupCodes,
+        };
+        byKey.set(existingKey, merged);
+        if (merged.uid) uidToKey.set(merged.uid, existingKey);
+        if (merged.uin) uinToKey.set(merged.uin, existingKey);
+      } else {
+        const key = uid ? `uid:${uid}` : `uin:${uin}`;
+        const item: CalendarContactOption = {
+          ...raw,
+          uid,
+          uin,
+          name,
+          avatarUrl: raw.avatarUrl || null,
+          detail: raw.detail || uin || uid || '',
+          lastMessageTime: raw.lastMessageTime ?? 0,
+        };
+        byKey.set(key, item);
+        if (uid) uidToKey.set(uid, key);
+        if (uin) uinToKey.set(uin, key);
+      }
+    }
+  }
+
+  return [...byKey.values()]
+    .map((item) => ({
+      ...item,
+      avatarUrl: item.avatarUrl || (item.uin ? avatarFromUin(item.uin) : null),
+    }))
+    .sort((a, b) => {
+      const timeDiff = (b.lastMessageTime ?? 0) - (a.lastMessageTime ?? 0);
+      if (timeDiff !== 0) return timeDiff;
+      return a.name.localeCompare(b.name, 'zh-CN');
+    });
+}
+
+export function buildPersonCalendarTargets(
+  person: PersonCalendarOpening,
+  data: PersonTargetsPayload,
+  knownTargets: readonly CalendarTarget[],
+): CalendarTarget[] {
+  const knownByKindAndConv = new Map<string, CalendarTarget>();
+  for (const target of knownTargets) {
+    if (target.kind === 'c2c' || target.kind === 'dataline' || target.kind === 'group') {
+      knownByKindAndConv.set(`${target.kind}:${target.conv}`, target);
+    }
+  }
+
+  const result: CalendarTarget[] = [];
+  const resolvedUid = data.uid || person.uid?.trim() || '';
+  const resolvedUin = data.uin || person.uin?.trim() || '';
+
+  if (resolvedUid) {
+    const directKind = isDatalineUid(resolvedUid) ? 'dataline' : 'c2c';
+    const existing =
+      knownByKindAndConv.get(`${directKind}:${resolvedUid}`) ??
+      knownByKindAndConv.get(`c2c:${resolvedUid}`);
+    if (existing) {
+      result.push(existing);
+    } else {
+      result.push({
+        kind: directKind,
+        conv: resolvedUid,
+        name: person.name || resolvedUin || resolvedUid,
+        avatar: person.avatarUrl ?? (resolvedUin ? avatarFromUin(resolvedUin) : null),
+        ancestors: [],
+      });
+    }
+  }
+
+  for (const group of data.groups) {
+    const existing = knownByKindAndConv.get(`group:${group.groupCode}`);
+    if (existing) {
+      result.push(existing);
+    } else {
+      result.push({
+        kind: 'group',
+        conv: group.groupCode,
+        name: group.name?.trim() || group.groupCode,
+        avatar: avatarFromGroupCode(group.groupCode) ?? null,
+        ancestors: [],
+      });
+    }
+  }
+
+  return result;
+}

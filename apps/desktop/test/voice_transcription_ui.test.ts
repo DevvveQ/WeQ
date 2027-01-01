@@ -7,9 +7,10 @@ import {
   MessageSideVoiceActionContext,
   type MessageSideVoiceAction,
 } from '../src/renderer/src/components/MessageProvenance.shared';
+import { MessageBubble } from '../src/renderer/src/im-template/template/messageBubble';
 import { acceptPreferences } from '../src/renderer/src/lib/clientPreferences';
 import { MessageContextMenu } from '../src/renderer/src/im-template/template/messageContextMenu';
-import type { Message } from '../src/renderer/src/im-template/template/types';
+import type { Conversation, Message } from '../src/renderer/src/im-template/template/types';
 import { useViewState } from '../src/renderer/src/state/view';
 import { queueVoiceTranscription } from '../src/renderer/src/hooks/useVoiceTranscription';
 import { VoiceAutoTranscribeSetting } from '../src/renderer/src/components/settings/VoiceAutoTranscribeSetting';
@@ -17,6 +18,7 @@ import {
   resolveSettingsTarget,
   settingsGroupFor,
 } from '../src/renderer/src/components/settings/navigation';
+import { preferenceDefaults, validatePreferencePatch } from '@weq/service/client-preferences';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -35,37 +37,51 @@ const state = vi.hoisted(() => ({
   setAutomatic: vi.fn(async (_input: { enabled: boolean }) => true),
   invalidate: vi.fn(async () => {}),
 }));
-vi.mock('../src/renderer/src/trpc/client', () => ({
-  client: {
-    account: {
-      transcribeVoice: { mutate: state.transcribe },
-      cancelTranscribe: { mutate: state.cancelTranscribe },
-    },
-  },
-  trpc: {
-    useUtils: () => ({ bootstrap: { getSettings: { invalidate: state.invalidate } } }),
-    bootstrap: {
-      getSettings: {
-        useQuery: () => ({
-          data: { voiceTranscribe: { modelId: state.model, autoTranscribe: state.automatic } },
-        }),
+vi.mock('../src/renderer/src/trpc/client', () => {
+  const fallbackProxy = (): unknown =>
+    new Proxy(() => fallbackProxy(), {
+      get: (_target, key) => {
+        if (key === 'useQuery') return () => ({ data: undefined, isLoading: false });
+        if (key === 'useMutation') return () => ({ mutate: vi.fn(), isLoading: false });
+        return fallbackProxy();
       },
-      setAutoTranscribeVoice: { useMutation: () => ({ mutateAsync: state.setAutomatic }) },
+    });
+  const accountBase = {
+    _def: () => ({ path: ['account'] }),
+    getGroupAlbumAccessState: {
+      useQuery: () => ({
+        data: {
+          voiceOnlineAvailable: state.voiceOnlineAvailable,
+          source: { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' },
+        },
+      }),
     },
-    account: {
-      _def: () => ({ path: ['account'] }),
-      getGroupAlbumAccessState: {
-        useQuery: () => ({
-          data: {
-            voiceOnlineAvailable: state.voiceOnlineAvailable,
-            source: { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' },
-          },
-        }),
+    getAccountConfig: { useQuery: () => ({ data: { uin: '10001', configId: 'fixture' } }) },
+  };
+  return {
+    client: {
+      account: {
+        transcribeVoice: { mutate: state.transcribe },
+        cancelTranscribe: { mutate: state.cancelTranscribe },
       },
-      getAccountConfig: { useQuery: () => ({ data: { uin: '10001', configId: 'fixture' } }) },
     },
-  },
-}));
+    trpc: {
+      useUtils: () => ({ bootstrap: { getSettings: { invalidate: state.invalidate } } }),
+      bootstrap: {
+        getSettings: {
+          useQuery: () => ({
+            data: { voiceTranscribe: { modelId: state.model, autoTranscribe: state.automatic } },
+          }),
+        },
+        setAutoTranscribeVoice: { useMutation: () => ({ mutateAsync: state.setAutomatic }) },
+      },
+      account: new Proxy(accountBase, {
+        get: (target, key) =>
+          key in target ? target[key as keyof typeof target] : fallbackProxy(),
+      }),
+    },
+  };
+});
 vi.mock('../src/renderer/src/components/MediaSaveControls', () => ({
   MediaSourceSave: () => null,
   MediaSaveControls: () => null,
@@ -86,8 +102,23 @@ const message: Message = {
   createdAt: '2026-10-28T10:00:00+08:00',
   qqElements: [{ type: 'ptt', data: { fileName: 'fixture.silk', pttDuration: 5 } }],
 };
+const testConversation: Conversation = {
+  id: 'u_sender',
+  type: 'direct',
+  otherUser: {
+    id: 'sender',
+    username: 'sender',
+    displayName: '发送者',
+    identityLabel: 'QQ号',
+    identityValue: '20002',
+    avatarUrl: null,
+  },
+  unreadCount: 0,
+  lastActivityAt: '2026-10-28T10:00:00+08:00',
+};
 function Chat({ stored, identity = 'fixture.silk' }: { stored?: string; identity?: string }) {
   const [menu, setMenu] = useState(false);
+  const [voiceAction, setVoiceAction] = useState<MessageSideVoiceAction | null>(null);
   const data = { ...message.qqElements![0]!.data, fileName: identity, pttTranscript: stored };
   return h(
     'div',
@@ -97,7 +128,29 @@ function Chat({ stored, identity = 'fixture.silk' }: { stored?: string; identity
         setMenu(true);
       },
     },
-    h(QqVoice, { data, sendTimeMs: Date.parse(message.createdAt), msgId: message.msgId }),
+    h(
+      MessageSideVoiceActionContext.Provider,
+      { value: setVoiceAction },
+      h(QqVoice, {
+        data,
+        sendTimeMs: Date.parse(message.createdAt),
+        msgId: message.msgId,
+        useMessageSideSlot: true,
+      }),
+    ),
+    voiceAction
+      ? h(
+          'div',
+          { className: 'weq-msg-hover-bar', role: 'toolbar' },
+          h('button', {
+            type: 'button',
+            className: 'weq-msg-hover-btn',
+            title: voiceAction.title,
+            'aria-label': voiceAction.title,
+            onClick: () => voiceAction.onActivate(),
+          }),
+        )
+      : null,
     menu
       ? h(MessageContextMenu, {
           state: { x: 10, y: 10, message: { ...message, qqElements: [{ type: 'ptt', data }] } },
@@ -152,10 +205,7 @@ beforeEach(() => {
     },
   );
   useViewState.setState({ openedUin: '10001' });
-  acceptPreferences(
-    { revision: 1, values: { voiceTranscribeButtonMode: 'hover' }, records: {} },
-    false,
-  );
+  acceptPreferences({ revision: 1, values: { showMessageHoverActions: true }, records: {} }, false);
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   host = document.createElement('div');
   document.body.append(host);
@@ -306,7 +356,10 @@ describe('语音消息转换入口', () => {
     state.model = '';
     state.voiceOnlineAvailable = true;
     await render();
-    const button = host.querySelector<HTMLButtonElement>('.qq-voice-transcribe-btn');
+    expect(host.querySelector('.qq-voice-transcribe-btn')).toBeNull();
+    const button = host.querySelector<HTMLButtonElement>(
+      '.weq-msg-hover-bar button[title="转文字"]',
+    );
     expect(button).not.toBeNull();
     await act(async () => button?.click());
     await settle();
@@ -409,47 +462,107 @@ describe('语音消息转换入口', () => {
       act(() => state.intersection?.([{ isIntersecting: true }]));
       await settle();
       expect(transcript()?.textContent).toContain('正在转文字…');
-      expect(host.querySelector('.qq-voice-transcribe-btn')).toBeNull();
+      expect(host.querySelector('.weq-msg-hover-bar button[title="转文字"]')).toBeNull();
       expect(document.querySelector('button[title="取消语音转写"]')).not.toBeNull();
       await act(async () => finish?.({ success: true, text: '自动完成' }));
       finish = undefined;
       await settle();
       expect(transcript()?.textContent).toBe('自动完成');
-      expect(host.querySelector('.qq-voice-transcribe-btn')).toBeNull();
+      expect(host.querySelector('.weq-msg-hover-bar button[title="转文字"]')).toBeNull();
     } finally {
       finish?.({ success: true, text: '清理队列' });
     }
   });
 
-  it('转文字按钮设置支持关闭、悬停与常驻；关闭后收起结果可从右键菜单展开', async () => {
-    act(() =>
-      acceptPreferences(
-        { revision: 2, values: { voiceTranscribeButtonMode: 'off' }, records: {} },
-        false,
-      ),
-    );
-    render({ identity: 'mode-off.silk' });
+  it('语音转文字以纯图标并入消息悬停工具栏，不再渲染独立按钮，且支持工具栏开关与旧偏好兼容', async () => {
+    expect(preferenceDefaults.showMessageHoverActions).toBe(true);
+    expect(() => validatePreferencePatch({ showMessageHoverActions: false })).not.toThrow();
+    expect(() => validatePreferencePatch({ showMessageHoverActions: 'yes' })).toThrow();
+    expect(() => validatePreferencePatch({ voiceTranscribeButtonMode: 'hover' })).not.toThrow();
+    expect(
+      resolveSettingsTarget({ section: 'chat-messages', settingId: 'message-hover-actions' }),
+    ).toMatchObject({ section: 'message-content', item: '消息悬停工具栏' });
+    expect(
+      resolveSettingsTarget({ section: 'message-content', settingId: 'voice-transcribe-button' }),
+    ).toMatchObject({
+      section: 'message-content',
+      settingId: 'message-hover-actions',
+      item: '消息悬停工具栏',
+    });
+
+    const voiceMessage: Message = {
+      ...message,
+      qqElements: [{ type: 'ptt', data: { fileName: 'toolbar-voice.silk', pttDuration: 5 } }],
+    };
+    const renderBubble = (
+      withToolbar: boolean,
+      overrides?: { optimistic?: Message['optimistic']; selectionMode?: boolean },
+    ) =>
+      act(() =>
+        root.render(
+          h(
+            QueryClientProvider,
+            { client: cache },
+            h(MessageBubble, {
+              conversation: testConversation,
+              message: overrides?.optimistic
+                ? { ...voiceMessage, optimistic: overrides.optimistic }
+                : voiceMessage,
+              sender: testConversation.otherUser,
+              senderName: testConversation.otherUser.displayName,
+              senderSeed: testConversation.otherUser.id,
+              mine: false,
+              active: false,
+              selectionMode: overrides?.selectionMode ?? false,
+              onContextMenu: () => {},
+              onQuickReply: withToolbar ? () => {} : undefined,
+              onQuickCopy: withToolbar ? () => {} : undefined,
+              onQuickMore: withToolbar ? () => {} : undefined,
+              renderers: [
+                {
+                  id: 'qq-elements',
+                  match: () => true,
+                  render: () =>
+                    h(
+                      'div',
+                      { className: 'message-content qq-message-inline qq-voice-only' },
+                      h(QqVoice, {
+                        data: { fileName: 'toolbar-voice.silk', pttDuration: 5 },
+                        sendTimeMs: Date.parse(message.createdAt),
+                        msgId: message.msgId,
+                        useMessageSideSlot: true,
+                      }),
+                    ),
+                },
+              ],
+            }),
+          ),
+        ),
+      );
+
+    renderBubble(true);
     expect(host.querySelector('.qq-voice-transcribe-btn')).toBeNull();
+    const toolbar = host.querySelector<HTMLElement>('.weq-msg-hover-bar');
+    expect(toolbar).not.toBeNull();
+    const transcribeBtn = toolbar!.querySelector<HTMLButtonElement>(
+      'button.weq-msg-hover-btn[title="转文字"]',
+    );
+    expect(transcribeBtn).not.toBeNull();
+    // 纯图标按钮，不渲染文字文案，并排在「更多」按钮前
+    expect(transcribeBtn!.textContent).toBe('');
+    expect(transcribeBtn!.querySelector('svg')).not.toBeNull();
+    const buttons = Array.from(
+      toolbar!.querySelectorAll<HTMLButtonElement>('button.weq-msg-hover-btn'),
+    );
+    expect(buttons.map((btn) => btn.title)).toEqual(['引用', '复制', '转文字', '更多']);
 
-    act(() =>
-      acceptPreferences(
-        { revision: 3, values: { voiceTranscribeButtonMode: 'always' }, records: {} },
-        false,
-      ),
-    );
-    render({ identity: 'mode-always.silk' });
-    expect(host.querySelector('.qq-voice-transcribe-btn')?.classList.contains('is-always')).toBe(
-      true,
-    );
+    await act(async () => transcribeBtn!.click());
+    await settle();
+    expect(state.transcribe).toHaveBeenCalledOnce();
+    expect(transcript()?.textContent).toBe('合成语音文字');
+    expect(toolbar!.querySelector('button[title="转文字"]')).toBeNull();
 
-    act(() =>
-      acceptPreferences(
-        { revision: 4, values: { voiceTranscribeButtonMode: 'off' }, records: {} },
-        false,
-      ),
-    );
-    state.model = '';
-    render({ identity: 'mode-off-expand.silk', stored: '已有文字' });
+    // 收起结果后工具栏纯图标按钮切换为「展开转文字结果」
     act(() =>
       transcript()!.dispatchEvent(
         new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
@@ -458,46 +571,32 @@ describe('语音消息转换入口', () => {
     click('收起');
     await settle();
     expect(transcript()).toBeNull();
-    expect(host.querySelector('.qq-voice-transcribe-btn')).toBeNull();
-    rightClick();
-    click('展开转文字结果');
-    await settle();
-    expect(transcript()?.textContent).toBe('已有文字');
-    expect(state.transcribe).not.toHaveBeenCalled();
-  });
+    const expandBtn = host.querySelector<HTMLButtonElement>(
+      '.weq-msg-hover-bar button.weq-msg-hover-btn[title="展开转文字结果"]',
+    );
+    expect(expandBtn).not.toBeNull();
+    expect(expandBtn!.textContent).toBe('');
 
-  it('气泡侧栏上下文接管单语音按钮后，语音行内不留按钮占位', async () => {
-    let registered: MessageSideVoiceAction | null = null;
-    act(() =>
-      acceptPreferences(
-        { revision: 5, values: { voiceTranscribeButtonMode: 'hover' }, records: {} },
-        false,
-      ),
+    // 关闭消息悬停工具栏后再重新打开，能正确隐藏且重新注册回工具栏，不渲染独立按钮
+    renderBubble(false);
+    expect(host.querySelector('.weq-msg-hover-bar')).toBeNull();
+    expect(host.querySelector('.qq-voice-transcribe-btn')).toBeNull();
+
+    // 发送中隐藏语音转文字按钮、多选态隐藏整个工具栏
+    renderBubble(true, { optimistic: 'sending' });
+    expect(host.querySelector('.weq-msg-hover-bar button[title="展开转文字结果"]')).toBeNull();
+    renderBubble(true, { selectionMode: true });
+    expect(host.querySelector('.weq-msg-hover-bar')).toBeNull();
+
+    renderBubble(true);
+    const expandBtnAgain = host.querySelector<HTMLButtonElement>(
+      '.weq-msg-hover-bar button.weq-msg-hover-btn[title="展开转文字结果"]',
     );
-    act(() =>
-      root.render(
-        h(
-          QueryClientProvider,
-          { client: cache },
-          h(
-            MessageSideVoiceActionContext.Provider,
-            {
-              value: (action) => {
-                registered = action;
-              },
-            },
-            h(QqVoice, {
-              data: { fileName: 'side-slot.silk', pttDuration: 5 },
-              sendTimeMs: Date.parse(message.createdAt),
-              msgId: message.msgId,
-              useMessageSideSlot: true,
-            }),
-          ),
-        ),
-      ),
-    );
-    expect(host.querySelector('.qq-voice-row .qq-voice-transcribe-btn')).toBeNull();
-    expect(registered).toMatchObject({ mode: 'hover', label: '转文字', title: '转文字' });
+    expect(expandBtnAgain).not.toBeNull();
+    await act(async () => expandBtnAgain!.click());
+    await settle();
+    expect(transcript()?.textContent).toBe('合成语音文字');
+    expect(state.transcribe).toHaveBeenCalledOnce();
   });
 
   it('识别队列串行执行，取消排队项目不妨碍后续转换', async () => {

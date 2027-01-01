@@ -17,8 +17,13 @@ import type { AnalyticsExportPayload } from '../../../shared/analytics_export';
 import { BuddyAnalyticsDialog } from '../components/BuddyAnalyticsDialog';
 import { GroupAnalyticsDialog } from '../components/GroupAnalyticsDialog';
 import { MemberAnalyticsDialog } from '../components/MemberAnalyticsDialog';
+import { GroupNewspaperView } from '../components/groupEvents/GroupNewspaperView';
+import type { GroupNewspaperDraft, NewspaperEditionStyle } from '@weq/service';
+import { MemeIdCard } from '../views/meme-museum/MemeIdCard';
+import type { MemeIdCardExportData } from '../views/meme-museum/types';
 import { ensureThemeInitialized } from '../state/theme';
 import '../styles/index.css';
+import '../styles/group-events-ext.css';
 
 interface CardRect {
   x: number;
@@ -68,7 +73,19 @@ function ExportCard({ payload }: { payload: AnalyticsExportPayload | null }) {
 
   return (
     <div className="weq-export-root" ref={ref}>
-      {payload.kind === 'group' ? (
+      {payload.kind === 'newspaper' && initialData?.draft ? (
+        <GroupNewspaperView
+          draft={initialData.draft as GroupNewspaperDraft}
+          editionStyle={(initialData.editionStyle as NewspaperEditionStyle) ?? 'vintage'}
+          showPhotos={initialData.showPhotos !== false}
+          selectedPhotoIds={
+            Array.isArray(initialData.selectedPhotoIds)
+              ? (initialData.selectedPhotoIds as string[])
+              : undefined
+          }
+          exportMode
+        />
+      ) : payload.kind === 'group' ? (
         <GroupAnalyticsDialog
           groupCode={payload.groupCode ?? ''}
           groupName={payload.groupName ?? payload.title}
@@ -88,6 +105,8 @@ function ExportCard({ payload }: { payload: AnalyticsExportPayload | null }) {
           exportMode
           initialData={initialData}
         />
+      ) : payload.kind === 'meme-card' && payload.data ? (
+        <MemeIdCard data={payload.data as MemeIdCardExportData} exportMode />
       ) : (
         <MemberAnalyticsDialog
           groupCode={payload.groupCode ?? ''}

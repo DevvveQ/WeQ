@@ -202,6 +202,7 @@ export interface ResolvedSettingsTarget extends SettingsTarget {
 function chatMessagePageFor(settingId: string): SettingsPageId {
   if (
     [
+      'composer-layout',
       'typing-status',
       'swipe-to-quote',
       'quote-auto-mention',
@@ -220,6 +221,13 @@ function chatMessagePageFor(settingId: string): SettingsPageId {
       'custom-message-display',
       'group-consecutive-messages',
       'sticky-message-avatar',
+      'bubble-sender-name-placement',
+      'colored-group-sender-name',
+      'message-time-placement',
+      'bubble-avatar-scope',
+      'bubble-avatar-align',
+      'quote-block-style',
+      'reaction-placement',
       'collapse-consecutive-gray-tips',
       'collapse-gray-tips-threshold',
       'show-empty-messages',
@@ -232,8 +240,10 @@ function chatMessagePageFor(settingId: string): SettingsPageId {
       'message-seq',
       'message-date',
       'message-time',
+      'message-time-seconds',
       'message-roaming',
       'message-device',
+      'message-hover-actions',
       'group-message-name',
       'group-message-level',
       'group-message-title',
@@ -247,7 +257,6 @@ function chatMessagePageFor(settingId: string): SettingsPageId {
       'link-preview-auto-fetch',
       'link-screenshot',
       'auto-transcribe-voice',
-      'voice-transcribe-button',
     ].includes(settingId)
   ) {
     return 'message-content';
@@ -296,7 +305,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     id: 'overview-presets',
     section: 'overview',
     label: '设置预设',
-    aliases: ['极客', '亲切'],
+    aliases: ['实用平衡', '还原 QQ', '还原 TG', '展示最大信息量'],
     from: ['overview'],
   },
   { id: 'notification-events', section: 'global', label: '事件通知', from: ['global'] },
@@ -333,6 +342,27 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       'agentlab',
       'version',
     ],
+  },
+  {
+    id: 'main-navigation-layout',
+    section: 'main-navigation',
+    label: '主导航与菜单布局',
+    aliases: ['左栏自定义', '置顶', '置底', '菜单工具区', '隐藏入口', '任务栏形态', '主导航排序'],
+    from: ['main-navigation'],
+  },
+  {
+    id: 'show-global-search',
+    section: 'main-navigation',
+    label: '显示全局搜索',
+    aliases: ['全局搜索开关', '顶部搜索框', '隐藏搜索框', 'Cmd+K', 'Ctrl+K'],
+    from: ['main-navigation', 'appearance'],
+  },
+  {
+    id: 'message-time-seconds',
+    section: 'message-content',
+    label: '显示秒',
+    aliases: ['消息时间显示秒', '时间精度', '精确到秒', 'HH:mm:ss'],
+    from: ['message-content', 'message-display', 'chat-messages'],
   },
   ...[...SETTINGS_BADGE_SETTINGS, ...MENU_BADGE_SETTINGS].map(
     ([, id, label]): ItemRedirect => ({
@@ -798,6 +828,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['home-prefer-qqshow', '优先展示 QQ 秀'],
       ['home-greeting', '问候语'],
       ['home-hitokoto', '一言'],
+      ['home-on-this-day', '那年今日'],
       ['home-blocked-words', '一言屏蔽词'],
     ] as const
   ).map(([id, label]): ItemRedirect => ({ id, label, section: 'home', from: ['home', 'startup'] })),
@@ -1251,6 +1282,15 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
         '按阅读进度标为已读',
       ],
       ['unread-divider', '显示未读分界线', '以下为未读消息', '未读起点'],
+      [
+        'composer-layout',
+        '输入框形态',
+        '单行紧凑输入框',
+        '紧凑输入框',
+        '单行输入框',
+        'TG 输入框',
+        '经典输入框',
+      ],
       ['swipe-to-quote', '左滑引用消息', '触屏左滑引用', '滑动回复', '左滑回复'],
       [
         'auto-fetch-missing-messages',
@@ -1309,7 +1349,15 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['quote-backspace-remove', '按退格键移除引用', '退格取消引用', 'Backspace'],
       ['quote-bare-reply', '允许发送裸引用', '空引用', '单独引用', '裸 reply'],
       ['auto-transcribe-voice', '语音消息自动转文字', '语音自动识别'],
-      ['voice-transcribe-button', '语音转文字按钮', '显示转文字按钮', '转文字按钮'],
+      [
+        'message-hover-actions',
+        '消息悬停工具栏',
+        '消息快捷操作',
+        '悬停快捷条',
+        '悬停工具栏',
+        '气泡工具栏',
+        '语音转文字按钮',
+      ],
       ['custom-message-display', '消息样式与预览', '内容显示', '自定义消息显示'],
       ['group-consecutive-messages', '合并连续发言', '连续发言分组', '消息分组'],
       [
@@ -1321,6 +1369,57 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
         '头像恒显示',
         '头像跟随',
         '固定头像',
+      ],
+      [
+        'bubble-sender-name-placement',
+        '发送者名称位置',
+        '昵称位置',
+        '气泡内昵称',
+        '气泡昵称',
+        'TG 昵称',
+        '群昵称位置',
+      ],
+      [
+        'colored-group-sender-name',
+        '群发送者彩色昵称',
+        '彩色昵称',
+        '群聊彩色昵称',
+        '昵称颜色',
+        'TG 彩色昵称',
+      ],
+      [
+        'message-time-placement',
+        '消息时间位置',
+        '时间位置',
+        '气泡内时间',
+        '右下角时间',
+        '内嵌时间',
+        'TG 时间',
+      ],
+      [
+        'bubble-avatar-scope',
+        '头像显示范围',
+        '气泡头像范围',
+        '隐藏自己头像',
+        '私聊隐藏头像',
+        'TG 头像范围',
+      ],
+      [
+        'bubble-avatar-align',
+        '头像对齐方向',
+        '气泡头像对齐',
+        '头像贴底',
+        '头像吸底',
+        'TG 吸底头像',
+      ],
+      ['quote-block-style', '引用块样式', '引用样式', '引用竖条', '彩色引用条', 'TG 引用样式'],
+      [
+        'reaction-placement',
+        '表情回应位置',
+        '贴表情位置',
+        '气泡内表情回应',
+        'TG 表情回应',
+        '表态位置',
       ],
       [
         'collapse-consecutive-gray-tips',
@@ -1760,9 +1859,11 @@ export function resolveSettingsTarget(target: SettingsTarget): ResolvedSettingsT
       ? 'qq-status-indicator'
       : target.settingId === 'message-decoration'
         ? 'message-bubble'
-        : target.settingId === 'enhancement-auto-install'
-          ? 'enhancement-management'
-          : target.settingId;
+        : target.settingId === 'voice-transcribe-button'
+          ? 'message-hover-actions'
+          : target.settingId === 'enhancement-auto-install'
+            ? 'enhancement-management'
+            : target.settingId;
   const redirect = targetId
     ? SETTINGS_ITEM_TARGETS.find((entry) => entry.id === targetId)
     : SETTINGS_ITEM_TARGETS.find(

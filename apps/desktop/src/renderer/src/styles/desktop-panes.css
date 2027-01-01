@@ -136,66 +136,63 @@ html[data-component-style='yunli'] {
   & .app-title-bar {
     border: 0;
   }
-  .app-title-bar-logo-wrap {
-    display: grid;
-    place-items: center;
-    width: var(--im-rail-width);
-    height: 100%;
-    flex-shrink: 0;
-    border: 0;
-    padding: 0;
-    background: transparent;
-    cursor: pointer;
-    -webkit-app-region: no-drag;
-  }
 
-  /* 保留整格点击范围，底色和焦点框只围住主页图标。 */
-  .app-title-bar-logo-wrap::before {
-    content: '';
-    grid-area: 1 / 1;
-    width: 36px;
-    height: 36px;
-    border-radius: 11px;
-    pointer-events: none;
-  }
-
-  .app-title-bar-logo-wrap:hover::before {
-    background: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
-  }
-
-  .app-title-bar-logo-wrap.is-active::before {
-    background: color-mix(in srgb, var(--weq-accent-effective) 16%, transparent);
-  }
-
-  .app-title-bar-logo-wrap:focus-visible {
-    outline: none;
-  }
-
-  &:not([data-weq-input-modality='pointer']) .app-title-bar-logo-wrap:focus-visible::before {
-    outline: 2px solid var(--weq-accent-ink, var(--weq-accent-effective));
-    outline-offset: -1px;
-  }
-
-  .app-title-bar-logo,
   .app-title-bar-user .avatar {
     width: 30px;
     height: 30px;
   }
+}
 
-  .app-title-bar-logo {
-    grid-area: 1 / 1;
-    filter: drop-shadow(0 1px 2px rgba(0, 122, 204, 0.15));
-  }
+/* 折叠侧边栏后的可见展开按钮，与顶栏微状态芯片统一风格。 */
+.weq-sidebar-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  margin-inline-start: 6px;
+  padding: 0 9px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: var(--weq-radius-pill, 999px);
+  background: color-mix(in srgb, var(--weq-bg-surface) 88%, transparent);
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  -webkit-app-region: no-drag;
+  transition:
+    background-color var(--weq-motion-switch, 150ms) ease,
+    border-color var(--weq-motion-switch, 150ms) ease,
+    color var(--weq-motion-switch, 150ms) ease;
+}
 
-  @media (prefers-reduced-motion: no-preference) {
-    .app-title-bar-logo-wrap::before {
-      transition: background-color var(--weq-motion-switch) ease-out;
-    }
-    .app-title-bar-logo {
-      transition: scale var(--weq-motion-switch) var(--weq-motion-ease);
-    }
-    .app-title-bar-logo-wrap:active .app-title-bar-logo {
-      scale: 0.94;
-    }
-  }
+.weq-sidebar-expand-btn:hover {
+  border-color: var(--weq-border-strong);
+  background: color-mix(in srgb, var(--weq-fg-primary) 7%, var(--weq-bg-surface));
+  color: var(--weq-fg-primary);
+}
+
+.weq-sidebar-expand-btn:focus-visible {
+  outline: 2px solid var(--weq-accent-ink, var(--weq-accent-effective));
+  outline-offset: 2px;
+}
+
+/* 隐藏顶部全局搜索框 UI 时仍保留挂载，仅在按 Cmd/Ctrl+K 临时唤出时展示。 */
+.weq-titlebar-search.is-trigger-hidden {
+  width: 0;
+  min-width: 0;
+  height: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.weq-titlebar-search.is-trigger-hidden-open {
+  min-width: 200px;
+  width: min(280px, 42vw);
 }
