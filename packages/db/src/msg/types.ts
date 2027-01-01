@@ -383,3 +383,28 @@ export interface BuddyMsgFtsHit {
   /** Optional file name (column 41702). */
   fileName?: string;
 }
+
+/** 按「私聊好友 × 北京自然月」聚合的互动基础计数（基于 40050，只读）。 */
+export interface C2cMonthlyPeerTally {
+  peerUid: string;
+  peerUin: string;
+  month: string;
+  total: number;
+  sent: number;
+  received: number;
+  activeDays: number;
+  firstTime: number;
+  lastTime: number;
+}
+
+/** 按「群聊 × 北京自然月」聚合的互动基础计数（基于 40050，已排除群同步占位）。 */
+export interface GroupMonthlyTally {
+  groupCode: string;
+  month: string;
+  total: number;
+  sent: number;
+  received: number;
+  activeDays: number;
+  firstTime: number;
+  lastTime: number;
+}

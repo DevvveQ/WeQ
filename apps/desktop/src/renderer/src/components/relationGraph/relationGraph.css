@@ -151,8 +151,65 @@
   pointer-events: auto;
 }
 
-.weq-graph-overlay-bar .weq-graph-refresh {
+.weq-graph-overlay-actions {
   margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.weq-graph-overlay-bar .weq-graph-refresh {
+  margin-inline-start: 0;
+}
+
+.weq-graph-orbit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid var(--weq-skin-border, var(--weq-border-strong));
+  background: var(--weq-skin-surface, var(--weq-bg-surface));
+  color: var(--weq-fg-primary);
+  font-size: 12.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--weq-shadow-soft);
+  backdrop-filter: blur(8px);
+  transition:
+    border-color 140ms ease,
+    color 140ms ease,
+    background-color 140ms ease;
+}
+
+.weq-graph-orbit-btn svg {
+  color: var(--weq-accent-effective);
+  flex: none;
+}
+
+.weq-graph-orbit-btn:hover {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 46%, var(--weq-border-strong));
+  color: var(--weq-accent-ink, var(--weq-fg-primary));
+  background: color-mix(in srgb, var(--weq-accent-effective) 8%, var(--weq-bg-surface));
+}
+
+.weq-graph-orbit-btn:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
+}
+
+@container (max-width: 600px) {
+  .weq-graph-orbit-btn {
+    width: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+  .weq-graph-orbit-btn span {
+    display: none;
+  }
 }
 
 .weq-graph-overlay .weq-graph-seg {

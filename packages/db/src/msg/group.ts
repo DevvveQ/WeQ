@@ -50,6 +50,7 @@ import type {
   ClientClusterTally,
   DressTally,
   GroupInteractionTally,
+  GroupMonthlyTally,
   GroupMsg,
   SentSpeechRow,
   SentWeekdayHourlyGrid,
@@ -3106,6 +3107,107 @@ export class GroupMsgDb {
     // total_seq 同步空壳满足 40011=1, 40012=1, 40009=1 且 40800 IS NULL；
     // WeQ 已删行会改写 40011/40012=(1,1) 但保留原 40800 BLOB，因此必须以 "40800" IS NULL 区分。
     return NOT_GROUP_SYNC_PLACEHOLDER_SQL;
+  }
+
+  /**
+   * 按「群聊 × 北京自然月（YYYY-MM）」聚合互动强度基础数据。
+   * 时间切片严格走列 40050（绝不使用 40058），并严格排除群同步占位空壳
+   * （`NOT_GROUP_SYNC_PLACEHOLDER_SQL`）。
+   */
+  async monthlyGroupTallies(
+    opts: { startTime?: number; endTime?: number; senderUid?: string; selfUin?: bigint } = {},
+  ): Promise<GroupMonthlyTally[]> {
+    const signal = databaseRequestSignal();
+    signal?.throwIfAborted();
+    const cols = await this.qq.tableColumns('group_msg_table');
+    const conditions: string[] = [`"40050" > 0`, VALID_GROUP_PARTITION_SQL];
+    if (cols.has('40011') && cols.has('40012') && cols.has('40800')) {
+      conditions.push(NOT_GROUP_SYNC_PLACEHOLDER_SQL);
+    }
+    const params: SqlValue[] = [];
+    if (opts.startTime != null && opts.startTime > 0) {
+      conditions.push(`"40050" >= ?`);
+      params.push(BigInt(opts.startTime));
+    }
+    if (opts.endTime != null && opts.endTime > 0) {
+      conditions.push(`"40050" < ?`);
+      params.push(BigInt(opts.endTime));
+    }
+    let sentExpr: string;
+    const sentParams: SqlValue[] = [];
+    if (cols.has('40013')) {
+      sentExpr = `"40013" IN (1, 2, 4, 5)`;
+    } else if (opts.senderUid) {
+      sentExpr = `"40020" = ?`;
+      sentParams.push(opts.senderUid);
+    } else if (opts.selfUin && opts.selfUin > 0n) {
+      sentExpr = `"40033" = ?`;
+      sentParams.push(opts.selfUin);
+    } else if (cols.has('40040')) {
+      sentExpr = `"40040" = 1`;
+    } else {
+      sentExpr = `0`;
+    }
+    const rows = await this.qq.query(
+      `SELECT "40027",
+              strftime('%Y-%m', "40050", 'unixepoch', '+8 hours') AS month,
+              COUNT(*) AS total,
+              SUM(CASE WHEN ${sentExpr} THEN 1 ELSE 0 END) AS sent,
+              COUNT(DISTINCT strftime('%Y-%m-%d', "40050", 'unixepoch', '+8 hours')) AS active_days,
+              MIN("40050") AS first_time,
+              MAX("40050") AS last_time
+       FROM group_msg_table
+       WHERE ${conditions.join(' AND ')}
+       GROUP BY "40027", month`,
+      [...sentParams, ...params],
+    );
+    const result: GroupMonthlyTally[] = [];
+    for (const row of rows) {
+      const groupCode = toStr(row[0]).trim();
+      const month = toStr(row[1]).trim();
+      const total = Number(row[2] ?? 0);
+      if (!groupCode || groupCode === '0' || !month || total <= 0) continue;
+      const sent = Number(row[3] ?? 0);
+      result.push({
+        groupCode,
+        month,
+        total,
+        sent,
+        received: Math.max(0, total - sent),
+        activeDays: Number(row[4] ?? 0),
+        firstTime: Number(row[5] ?? 0),
+        lastTime: Number(row[6] ?? 0),
+      });
+    }
+    return result;
+  }
+
+  /**
+   * 按列 40050 读取某群在指定时间窗（如某月）内的消息样本（最新优先，含解码正文），
+   * 严格排除群同步占位空壳（`NOT_GROUP_SYNC_PLACEHOLDER_SQL`）。
+   */
+  async monthMessages(
+    groupCode: string,
+    opts: { startTime: number; endTime: number; limit?: number },
+  ): Promise<GroupMsg[]> {
+    const cols = await this.qq.tableColumns('group_msg_table');
+    const selectFields = SELECT_COLUMN_NAMES.map((col) => (cols.has(col) ? `"${col}"` : 'NULL'));
+    if (cols.has('40013')) {
+      selectFields.push('NULL', 'NULL', '"40013"');
+    }
+    const limit = Math.max(1, Math.min(2000, Math.floor(opts.limit ?? 500)));
+    const conds: string[] = [`"40027" = ?`, `"40050" >= ?`, `"40050" < ?`, `"40800" IS NOT NULL`];
+    if (cols.has('40011') && cols.has('40012') && cols.has('40800')) {
+      conds.push(NOT_GROUP_SYNC_PLACEHOLDER_SQL);
+    }
+    const rows = await this.qq.query(
+      `SELECT ${selectFields.join(',')} FROM group_msg_table
+        WHERE ${conds.join(' AND ')}
+        ORDER BY "40050" DESC, "40001" DESC
+        LIMIT ?`,
+      [groupCode, BigInt(opts.startTime), BigInt(opts.endTime), BigInt(limit)],
+    );
+    return rows.map(rowToGroupMsg);
   }
 
   /** Drop the cached native connection. Call on account switch / shutdown. */

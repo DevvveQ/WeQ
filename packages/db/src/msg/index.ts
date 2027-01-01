@@ -109,6 +109,7 @@ export {
 export type {
   BotSourceCounts,
   C2cMsg,
+  C2cMonthlyPeerTally,
   C2cPeerDayTally,
   C2cInitiationTally,
   ClientClusterCounts,
@@ -119,6 +120,7 @@ export type {
   DressTally,
   DressOutfitTally,
   GroupMsg,
+  GroupMonthlyTally,
   GroupTargetTop,
   GroupAtMeTop,
   GroupEchoLongest,

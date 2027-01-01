@@ -9,7 +9,7 @@
  */
 
 import type { RelationGraphSummary } from '@weq/service';
-import { ArrowRight, ScanLine, Sparkles, Users, Waypoints } from 'lucide-react';
+import { ArrowRight, Orbit, ScanLine, Sparkles, Users, Waypoints } from 'lucide-react';
 import { CardBackdrop } from '../dressPieces';
 import { dressUrl } from '../../lib/resourceUrl';
 import { trpc } from '../../trpc/client';
@@ -22,6 +22,7 @@ export function RelationHome({
   refreshDetails,
   onEnter,
   onRefresh,
+  onOpenStarOrbit,
 }: {
   stats: RelationGraphSummary | undefined;
   loading: boolean;
@@ -30,6 +31,7 @@ export function RelationHome({
   refreshDetails?: import('react').ReactNode;
   onEnter: () => void;
   onRefresh: () => void;
+  onOpenStarOrbit?: () => void;
 }) {
   const dress = trpc.account.getHomeDress.useQuery(undefined, {
     refetchOnWindowFocus: false,
@@ -69,6 +71,17 @@ export function RelationHome({
             <ScanLine size={14} className={refreshing ? 'weq-spin' : undefined} />
             {refreshing ? '更新中' : '更新成员'}
           </button>
+          {onOpenStarOrbit ? (
+            <button
+              className="weq-relhome-refresh"
+              type="button"
+              onClick={onOpenStarOrbit}
+              title="查看好友与群聊按月演变的社交星轨"
+            >
+              <Orbit size={14} />
+              社交星轨
+            </button>
+          ) : null}
         </div>
 
         {refreshDetails}

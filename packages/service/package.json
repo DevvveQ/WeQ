@@ -101,7 +101,8 @@
     "./debug-packet": "./src/common/debug_packet.ts",
     "./compute-worker": "./src/common/compute_worker.ts",
     "./compute-worker-runtime": "./src/common/compute_worker_runtime.ts",
-    "./compute-worker-handlers": "./src/common/compute_worker_service_handlers.ts"
+    "./compute-worker-handlers": "./src/common/compute_worker_service_handlers.ts",
+    "./star-orbit": "./src/account/star_orbit/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

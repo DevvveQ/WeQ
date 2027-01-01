@@ -2188,3 +2188,33 @@ export {
   type AndroidDalvikUaOverride,
   type AndroidIdentityProfile,
 } from '@weqbot/protocol';
+
+export {
+  StarOrbitService,
+  StarOrbitCacheStore,
+  STAR_ORBIT_CACHE_SCHEMA_VERSION,
+  resolveStarOrbitCachePath,
+  starOrbitDatabaseRevision,
+  beijingMonthUnixRange,
+  computeMonthlyMetrics,
+  extractTextForKeywords,
+  extractTopKeywords,
+} from './account/star_orbit';
+export type {
+  StarOrbitServiceOptions,
+  StarOrbitCacheIdentity,
+  StarOrbitCacheMeta,
+  CachedMonthlyActivityRow,
+  StarOrbitCacheStatus,
+  StarOrbitConversationKind,
+  StarOrbitDataset,
+  StarOrbitKeyword,
+  StarOrbitMonthSummary,
+  StarOrbitMonthlyCell,
+  StarOrbitNode,
+  StarOrbitNodeDetailRequest,
+  StarOrbitNodeMonthDetail,
+  StarOrbitOverviewOptions,
+  StarOrbitSampleMessage,
+  StarOrbitSelfIdentity,
+} from './account/star_orbit';
