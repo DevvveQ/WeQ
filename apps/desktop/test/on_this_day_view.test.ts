@@ -223,9 +223,9 @@ describe('OnThisDayView & ChatHomeOnThisDayCapsule', () => {
       expect.objectContaining({ kind: 'c2c', conv: 'u_alice', msgId: '105', msgSeq: '15' }),
     );
 
-    // 点击「随机穿越一天」盲盒按钮
+    // 点击「随机看一天」抽签按钮
     const blindBtn = [...host.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('随机穿越一天'),
+      b.textContent?.includes('随机看一天'),
     );
     expect(blindBtn).toBeTruthy();
     await act(async () => {
@@ -233,7 +233,7 @@ describe('OnThisDayView & ChatHomeOnThisDayCapsule', () => {
       await Promise.resolve();
     });
     expect(state.randomCalls).toHaveLength(1);
-    expect(host.textContent).toContain('盲盒落点');
+    expect(host.textContent).toContain('抽中年份');
     expect(host.textContent).toContain('2023');
 
     await act(async () => root.unmount());

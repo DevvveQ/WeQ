@@ -2,13 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
-  Compass,
   Dices,
   LocateFixed,
   MessageSquareText,
   RefreshCw,
   RotateCcw,
-  Sparkles,
   Users,
   User as UserIcon,
 } from 'lucide-react';
@@ -123,12 +121,7 @@ function ConversationCapsule({
 
   return (
     <div className="weq-otd-conv-pill">
-      <button
-        type="button"
-        className="weq-otd-conv-main"
-        onClick={handlePrimaryClick}
-        title={`预览 ${conv.name} 当天聊天记录`}
-      >
+      <button type="button" className="weq-otd-conv-main" onClick={handlePrimaryClick}>
         <span className="weq-otd-avatar">
           <ConvAvatar
             kind={conv.kind}
@@ -156,7 +149,6 @@ function ConversationCapsule({
           type="button"
           className="weq-otd-conv-locate"
           onClick={handleLocate}
-          title={`在消息中定位 ${conv.name}`}
           aria-label={`定位到 ${conv.name} 的原消息`}
         >
           <LocateFixed size={13} aria-hidden />
@@ -187,9 +179,6 @@ function HighlightCard({
       <footer className="weq-otd-quote-foot">
         <div className="weq-otd-quote-origin">
           <span className="weq-otd-quote-sender">{item.isSelf ? '我' : item.senderName}</span>
-          <span className="weq-otd-quote-sep" aria-hidden>
-            ·
-          </span>
           <span className="weq-otd-quote-conv" title={item.convName}>
             {item.convName}
           </span>
@@ -212,7 +201,6 @@ function HighlightCard({
                   senderUin: item.senderUin,
                 })
               }
-              title="在只读浮窗中预览前后文"
             >
               <MessageSquareText size={13} aria-hidden />
               <span>前后文</span>
@@ -231,7 +219,6 @@ function HighlightCard({
                   sendTime: item.sendTime,
                 })
               }
-              title="直跳该条原消息"
             >
               <LocateFixed size={13} aria-hidden />
               <span>定位</span>
@@ -266,28 +253,17 @@ function YearSpread({
       </div>
 
       <article className="weq-otd-spread">
-        <span className="weq-otd-watermark" aria-hidden>
-          {slice.year}
-        </span>
-
         <header className="weq-otd-spread-head">
           <div className="weq-otd-spread-title-row">
             <h2 className="weq-otd-year-num">{slice.year}</h2>
             <span className={`weq-otd-era-badge${slice.yearsAgo === 0 ? ' is-current' : ''}`}>
               {slice.eraLabel}
             </span>
-            {isBlindBoxFocus && (
-              <span className="weq-otd-blindbox-badge">
-                <Sparkles size={11} aria-hidden />
-                <span>盲盒落点</span>
-              </span>
-            )}
+            {isBlindBoxFocus && <span className="weq-otd-blindbox-badge">抽中年份</span>}
           </div>
           <div className="weq-otd-spread-stats">
             <span>{slice.dateKey}</span>
-            <span aria-hidden>·</span>
             <span>{slice.totalMessages} 条消息</span>
-            <span aria-hidden>·</span>
             <span>{slice.activeConversations} 个活跃会话</span>
           </div>
         </header>
@@ -296,7 +272,7 @@ function YearSpread({
           <div className="weq-otd-block">
             <div className="weq-otd-block-head">
               <span className="weq-otd-block-label">活跃会话</span>
-              <span className="weq-otd-block-meta">点击胶囊可预览当日上下文</span>
+              <span className="weq-otd-block-meta">点击可预览当日记录</span>
             </div>
             <div className="weq-otd-conv-strip">
               {slice.conversations.map((conv) => (
@@ -324,7 +300,7 @@ function YearSpread({
           <div className="weq-otd-block">
             <div className="weq-otd-block-head">
               <span className="weq-otd-block-label">精选片段</span>
-              <span className="weq-otd-block-meta">{slice.highlights.length} 条高光</span>
+              <span className="weq-otd-block-meta">{slice.highlights.length} 条</span>
             </div>
             <div className="weq-otd-quote-grid">
               {slice.highlights.map((item) => (
@@ -437,7 +413,7 @@ export function OnThisDayView({
       }, 520);
     } catch (error) {
       setTravelState('idle');
-      setBlindBoxError(error instanceof Error ? error.message : '开启时光盲盒失败，请稍后再试');
+      setBlindBoxError(error instanceof Error ? error.message : '随机抽取日期失败，请稍后再试');
     }
   }, [drawnKeys, includeCurrentYear, randomMutation]);
 
@@ -455,14 +431,14 @@ export function OnThisDayView({
     (!blindBoxData && dayQuery.error instanceof Error ? dayQuery.error.message : null);
 
   const mastheadSubtitle = useMemo(() => {
-    if (!data) return '正在翻阅北京时间同日历史切片…';
+    if (!data) return '正在读取往年同日记录…';
     if (data.isBlindBox && data.blindBoxYear) {
-      return `盲盒穿越至 ${data.blindBoxYear} 年 ${formatBeijingMonthDay(data.month, data.day)} · 该日跨越 ${data.totalYears} 年共 ${data.totalMessagesAcrossYears} 条记忆`;
+      return `随机抽到 ${data.blindBoxYear} 年 ${formatBeijingMonthDay(data.month, data.day)}，跨 ${data.totalYears} 年共 ${data.totalMessagesAcrossYears} 条消息`;
     }
     if (data.totalYears > 0) {
-      return `跨越 ${data.totalYears} 年的记忆 · 共 ${data.totalMessagesAcrossYears} 条聊天切片`;
+      return `跨 ${data.totalYears} 年，共 ${data.totalMessagesAcrossYears} 条消息`;
     }
-    return '北京时间全历史同月同日切片';
+    return '按北京时间整理历年同日消息';
   }, [data]);
 
   return (
@@ -470,11 +446,7 @@ export function OnThisDayView({
       <div className="weq-otd-shell">
         <header className={`weq-otd-masthead${blindBoxData ? ' is-blindbox' : ''}`}>
           <div className="weq-otd-masthead-top">
-            <span className="weq-otd-kicker">
-              <Compass size={13} aria-hidden />
-              <span>{blindBoxData ? 'BLIND BOX · 盲盒穿越' : 'ON THIS DAY · 那年今日'}</span>
-              <span className="weq-otd-kicker-tz">北京时间 UTC+8</span>
-            </span>
+            <span className="weq-otd-kicker">{blindBoxData ? '随机抽签' : '那年今日'}</span>
 
             <div className="weq-otd-top-toggles">
               <button
@@ -482,11 +454,6 @@ export function OnThisDayView({
                 className={`weq-otd-chip-toggle${includeCurrentYear ? ' is-on' : ''}`}
                 aria-pressed={includeCurrentYear}
                 onClick={handleToggleCurrentYear}
-                title={
-                  includeCurrentYear
-                    ? '当前包含今年记录，点击切换为仅看往年'
-                    : '当前仅看往年记录，点击包含今年'
-                }
               >
                 {includeCurrentYear ? '含今年' : '仅往年'}
               </button>
@@ -509,7 +476,6 @@ export function OnThisDayView({
                 <button
                   type="button"
                   className="weq-otd-icon-btn"
-                  title="前一天"
                   aria-label="前一天"
                   onClick={() => {
                     const prev = shiftMonthDay(activeMonth, activeDay, -1);
@@ -528,7 +494,6 @@ export function OnThisDayView({
                 <button
                   type="button"
                   className="weq-otd-icon-btn"
-                  title="后一天"
                   aria-label="后一天"
                   onClick={() => {
                     const next = shiftMonthDay(activeMonth, activeDay, 1);
@@ -546,7 +511,7 @@ export function OnThisDayView({
                   onClick={handleBackToday}
                 >
                   <RotateCcw size={14} aria-hidden />
-                  <span>回到今日</span>
+                  <span>回到今天</span>
                 </button>
               )}
 
@@ -558,11 +523,7 @@ export function OnThisDayView({
               >
                 <Dices size={15} className="weq-otd-dice-icon" aria-hidden />
                 <span>
-                  {randomMutation.isLoading
-                    ? '正在穿越…'
-                    : blindBoxData
-                      ? '再换一天'
-                      : '随机穿越一天'}
+                  {randomMutation.isLoading ? '抽取中…' : blindBoxData ? '再换一天' : '随机看一天'}
                 </span>
               </button>
             </div>
@@ -572,7 +533,7 @@ export function OnThisDayView({
         <main className={`weq-otd-stage is-${travelState}`}>
           {queryError ? (
             <div className="weq-otd-state-card" role="alert">
-              <p className="weq-otd-state-title">翻阅记忆时遇到一点波折</p>
+              <p className="weq-otd-state-title">读取记录失败</p>
               <p className="weq-otd-state-desc">{queryError}</p>
               <button
                 type="button"
@@ -601,25 +562,20 @@ export function OnThisDayView({
                 </div>
               </div>
               <span className="weq-otd-loading-hint">
-                {travelState === 'flipping'
-                  ? '正在开启时光盲盒，寻找一个值得重温的日子…'
-                  : '正在翻阅历年今日的聊天片段…'}
+                {travelState === 'flipping' ? '正在随机抽取有记录的一天…' : '正在读取历年今日消息…'}
               </span>
             </div>
           ) : !data || data.years.length === 0 ? (
             <div className="weq-otd-empty-card">
-              <span className="weq-otd-empty-emblem" aria-hidden>
-                <Sparkles size={22} />
-              </span>
               <h2 className="weq-otd-empty-title">
                 {data && !data.hasAnyHistory
-                  ? '这里还没有本地聊天记忆'
-                  : `历史上的 ${formatBeijingMonthDay(activeMonth, activeDay)}，安静地留白了`}
+                  ? '暂无本地聊天记录'
+                  : `往年 ${formatBeijingMonthDay(activeMonth, activeDay)} 没有聊天记录`}
               </h2>
               <p className="weq-otd-empty-desc">
                 {data && !data.hasAnyHistory
-                  ? '当前账号库里暂未读取到可切片的历史消息，打开包含记录的账号或静态备份后即可重温往昔。'
-                  : '这一天没有留下聊过天的痕迹。不如拆开一枚时光盲盒，随机穿越去看看历史里热闹的一天。'}
+                  ? '当前账号还没有可读取的历史消息，切换有记录的账号或导入备份后即可查看。'
+                  : '这一天没有留下消息记录，可以试试随机抽一天看看。'}
               </p>
               {(!data || data.hasAnyHistory) && (
                 <div className="weq-otd-empty-actions">
@@ -630,7 +586,7 @@ export function OnThisDayView({
                     onClick={() => void handleBlindBox()}
                   >
                     <Dices size={15} aria-hidden />
-                    <span>随机穿越一天</span>
+                    <span>随机看一天</span>
                   </button>
                   {!isToday && (
                     <button

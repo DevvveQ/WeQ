@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronRight, Sparkles } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import type { OnThisDayPhoto } from '@weq/service/on-this-day';
 import { trpc } from '../../trpc/client';
 import { buildPhotoCandidates, initialChar, resolveOnThisDayAvatar } from './types';
@@ -108,7 +108,7 @@ function ChatHomeOnThisDayCapsuleInner() {
         type="button"
         className="weq-otd-capsule"
         onClick={openOnThisDay}
-        aria-label={`${summary.eraLabel} · ${summary.convName}：${summary.excerpt}，点击查看那年今日`}
+        aria-label={`${summary.eraLabel} ${summary.convName}：${summary.excerpt}，点击查看那年今日`}
       >
         <CapsuleThumb
           photo={summary.thumbnailPhoto}
@@ -118,11 +118,7 @@ function ChatHomeOnThisDayCapsuleInner() {
 
         <span className="weq-otd-capsule-body">
           <span className="weq-otd-capsule-meta">
-            <Sparkles size={12} className="weq-otd-capsule-sparkle" aria-hidden />
             <span className="weq-otd-capsule-era">{summary.eraLabel}</span>
-            <span className="weq-otd-capsule-dot" aria-hidden>
-              ·
-            </span>
             <span className="weq-otd-capsule-conv">{summary.convName}</span>
             {summary.yearCount > 1 && (
               <span className="weq-otd-capsule-years">等 {summary.yearCount} 年</span>

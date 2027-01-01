@@ -33,7 +33,6 @@ function PhotoTile({ photo, onClick }: { photo: OnThisDayPhoto; onClick: () => v
       type="button"
       className={`weq-otd-photo-tile${loaded ? ' is-loaded' : ''}${failed ? ' is-failed' : ''}`}
       onClick={onClick}
-      title={`${photo.convName} · ${photo.senderName} · ${photo.timeText}`}
     >
       {!failed && currentSrc ? (
         <img
@@ -133,8 +132,8 @@ export function OnThisDayPhotoWall({
   return (
     <div className="weq-otd-block">
       <div className="weq-otd-block-head">
-        <span className="weq-otd-block-label">当日实拍图墙</span>
-        <span className="weq-otd-block-meta">{photos.length} 张影像</span>
+        <span className="weq-otd-block-label">当日图片</span>
+        <span className="weq-otd-block-meta">{photos.length} 张</span>
       </div>
 
       <div className="weq-otd-photo-grid">
@@ -155,9 +154,12 @@ export function OnThisDayPhotoWall({
             <header className="weq-otd-lightbox-head">
               <div className="weq-otd-lightbox-meta">
                 <strong>{activePhoto.convName}</strong>
-                <span>
-                  {activePhoto.senderName} · {dateKey} {activePhoto.timeText}
-                </span>
+                <div className="weq-otd-lightbox-sub">
+                  <span>{activePhoto.senderName}</span>
+                  <span>
+                    {dateKey} {activePhoto.timeText}
+                  </span>
+                </div>
               </div>
               <div className="weq-otd-lightbox-actions">
                 {onOpenGapPreview && (

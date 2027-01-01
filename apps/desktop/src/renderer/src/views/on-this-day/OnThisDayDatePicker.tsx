@@ -56,7 +56,6 @@ export function OnThisDayDatePicker({
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={() => setOpen((prev) => !prev)}
-        title="按月日手动切换"
       >
         <CalendarDays size={15} aria-hidden />
         <span>
