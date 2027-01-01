@@ -2,7 +2,7 @@
  * 出版级报纸版面渲染组件：支持「经典复古油墨报」与「现代杂志特刊」两套截然不同的视觉版式。
  * 同时用于 GroupEventsDialog「报纸」页签实时阅读与 export.html 隐藏窗口高清长图导出。
  */
-import { Clock, MapPin, MessageSquareQuote, Sparkles, Users } from 'lucide-react';
+import { Clock, MapPin, MessageSquareQuote, Users } from 'lucide-react';
 import type { GroupNewspaperDraft, NewspaperEditionStyle, NewspaperPhotoItem } from '@weq/service';
 import { cn } from '../../im-template/template/classNames';
 import { GroupEventPhotoImg } from './photoUrl';
@@ -76,21 +76,18 @@ export function GroupNewspaperView({
         aria-label={`${draft.groupName} 现代杂志特刊`}
       >
         <header className="weq-ge-mag-topbar">
-          <span className="weq-ge-mag-brand">WEQ EDITORIAL</span>
+          <span className="weq-ge-mag-brand">WeQ 群聊特刊</span>
           <span className="weq-ge-mag-meta">
-            {draft.issueNumber} · {draft.dateLabel}
+            <span>{draft.issueNumber}</span>
+            <span>{draft.dateLabel}</span>
           </span>
           <span className="weq-ge-mag-tag">
-            {draft.modeUsed === 'ai' ? 'AI 编辑精修版' : '本地瞬时特刊'}
+            {draft.modeUsed === 'ai' ? 'AI 润色版' : '本地排版'}
           </span>
         </header>
 
         <section className="weq-ge-mag-cover">
           <div className="weq-ge-mag-cover-copy">
-            <span className="weq-ge-mag-kicker">
-              <Sparkles size={12} aria-hidden />
-              {draft.groupName} · SPECIAL ISSUE
-            </span>
             <h1 className="weq-ge-mag-headline">{draft.headline}</h1>
             <p className="weq-ge-mag-subhead">{draft.subheadline}</p>
             <div className="weq-ge-mag-accent-rule" aria-hidden />
@@ -148,7 +145,7 @@ export function GroupNewspaperView({
 
         <section className="weq-ge-mag-lead-section">
           <div className="weq-ge-mag-section-eyebrow">
-            <span>01 / COVER STORY · 封面专题</span>
+            <span>头版专题</span>
             <time>{draft.leadArticle.timeLabel}</time>
           </div>
           <div className="weq-ge-mag-lead-body">
@@ -209,8 +206,8 @@ export function GroupNewspaperView({
         {galleryPhotos.length > 0 ? (
           <section className="weq-ge-mag-gallery-section" aria-label="群内实拍画廊">
             <div className="weq-ge-mag-section-eyebrow">
-              <span>02 / VISUAL ARCHIVE · 群内现场画廊</span>
-              <span>{galleryPhotos.length} FRAMES</span>
+              <span>群内图片</span>
+              <span>{galleryPhotos.length} 张</span>
             </div>
             <div
               className={cn(
@@ -253,8 +250,8 @@ export function GroupNewspaperView({
         {draft.columns.length > 0 ? (
           <section className="weq-ge-mag-columns-section" aria-label="专题简讯">
             <div className="weq-ge-mag-section-eyebrow">
-              <span>{galleryPhotos.length > 0 ? '03' : '02'} / DISPATCH · 群内专题速递</span>
-              <span>{draft.columns.length} STORIES</span>
+              <span>更多动态</span>
+              <span>{draft.columns.length} 条</span>
             </div>
             <div className="weq-ge-mag-articles-grid">
               {draft.columns.map((col, idx) => (
@@ -274,7 +271,7 @@ export function GroupNewspaperView({
                     </p>
                   ))}
                   <div className="weq-ge-mag-article-foot">
-                    <span>{col.participants.slice(0, 4).join(' · ') || '群内讨论'}</span>
+                    <span>{col.participants.slice(0, 4).join('、') || '群内讨论'}</span>
                     {canLocate && col.source ? (
                       <button
                         type="button"
@@ -293,7 +290,7 @@ export function GroupNewspaperView({
 
         <footer className="weq-ge-mag-footer">
           <div className="weq-ge-mag-editor-note">
-            <strong>编者按 · EDITOR&apos;S NOTE</strong>
+            <strong>编者按</strong>
             <p>{draft.triviaCorner.editorNote}</p>
           </div>
           {draft.triviaCorner.topSpeakers.length > 0 ? (
@@ -310,7 +307,7 @@ export function GroupNewspaperView({
           ) : null}
           <div className="weq-ge-mag-colophon">
             <span>{draft.mastheadTitle}</span>
-            <span>{draft.issueNumber} · PAGE 01</span>
+            <span>{draft.issueNumber}</span>
           </div>
         </footer>
       </article>
@@ -327,15 +324,15 @@ export function GroupNewspaperView({
         <div className="weq-ge-vin-ears">
           <span className="weq-ge-vin-ear-box">
             <strong>{draft.issueNumber}</strong>
-            <small>{draft.modeUsed === 'ai' ? '编辑部精编版' : '本地瞬时版'}</small>
+            <small>{draft.modeUsed === 'ai' ? 'AI 润色' : '本地排版'}</small>
           </span>
           <div className="weq-ge-vin-title-wrap">
             <h1 className="weq-ge-vin-title">{draft.mastheadTitle}</h1>
             <p className="weq-ge-vin-subtitle">{draft.mastheadSubtitle}</p>
           </div>
           <span className="weq-ge-vin-ear-box is-right">
-            <strong>{draft.weatherTag.split(' · ')[0]}</strong>
-            <small>{draft.weatherTag.split(' · ')[1] ?? '群内快报'}</small>
+            <strong>{draft.weatherTag.split(' / ')[0]}</strong>
+            <small>{draft.weatherTag.split(' / ')[1] ?? '群内动态'}</small>
           </span>
         </div>
         <div className="weq-ge-vin-dateline">
@@ -430,7 +427,7 @@ export function GroupNewspaperView({
               <p>{q.text}</p>
               <footer>
                 <span>
-                  —— {q.speaker} · {q.note}
+                  —— {q.speaker}（{q.note}）
                 </span>
                 {canLocate && q.source ? (
                   <button
@@ -507,25 +504,25 @@ export function GroupNewspaperView({
 
       <footer className="weq-ge-vin-trivia">
         <div className="weq-ge-vin-trivia-box">
-          <h4>✦ 群聊花絮角</h4>
+          <h4>群聊花絮</h4>
           <p>{draft.triviaCorner.editorNote}</p>
           <div className="weq-ge-vin-trivia-stats">
             <span>热议时段：{draft.triviaCorner.peakPeriodLabel}</span>
             <span>参与群友：{draft.triviaCorner.participantCount} 位</span>
             {draft.triviaCorner.topSpeakers.length > 0 ? (
               <span>
-                活跃之星：
+                活跃群友：
                 {draft.triviaCorner.topSpeakers
                   .slice(0, 3)
                   .map((s) => `${s.name}(${s.count})`)
-                  .join(' · ')}
+                  .join('、')}
               </span>
             ) : null}
           </div>
         </div>
         <div className="weq-ge-vin-colophon">
-          <span>{draft.mastheadTitle} · WeQ 群聊事件馆</span>
-          <span>本地归档 · 绝不自动外发</span>
+          <span>{draft.mastheadTitle}</span>
+          <span>仅本地生成与保存</span>
         </div>
       </footer>
     </article>

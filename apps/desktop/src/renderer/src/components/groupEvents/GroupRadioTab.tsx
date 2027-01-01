@@ -655,7 +655,7 @@ export function GroupRadioTab({
           compact
           icon={<Radio />}
           title="还没有可播报的群聊事件"
-          body="先在「时间线」整理聊天记录，再回来一键生成双人播客电台与同步字幕。"
+          body="先在「时间线」整理聊天记录，再回来生成双人播客电台与同步字幕。"
           action={
             <button
               type="button"
@@ -695,7 +695,7 @@ export function GroupRadioTab({
                 <optgroup key={p.id} label={`${p.name}（固定音色）`}>
                   {p.presetVoices.map((v) => (
                     <option key={`${p.id}:${v.id}`} value={`tts:${p.id}:${v.id}`}>
-                      {p.name} · {v.label}
+                      {p.name}（{v.label}）
                     </option>
                   ))}
                 </optgroup>
@@ -746,7 +746,7 @@ export function GroupRadioTab({
                 void runGenerateScript('local');
               }}
             >
-              纯本地串词 0 AI
+              本地串词
             </button>
             <button
               type="button"
@@ -862,7 +862,7 @@ export function GroupRadioTab({
               <div className="weq-ge-radio-browser-card">
                 <div className="weq-ge-radio-browser-head">
                   <span className="weq-ge-host-dot is-a" aria-hidden />
-                  <strong>{hostAName || '主播 A'} · 浏览器声线</strong>
+                  <strong>{hostAName || '主播 A'}（浏览器声线）</strong>
                   <span className="weq-group-events-muted">
                     音调 {browserVoiceA.pitch.toFixed(2)}
                   </span>
@@ -899,7 +899,7 @@ export function GroupRadioTab({
               <div className="weq-ge-radio-browser-card">
                 <div className="weq-ge-radio-browser-head">
                   <span className="weq-ge-host-dot is-b" aria-hidden />
-                  <strong>{hostBName || '主播 B'} · 浏览器声线</strong>
+                  <strong>{hostBName || '主播 B'}（浏览器声线）</strong>
                   <span className="weq-group-events-muted">
                     音调 {browserVoiceB.pitch.toFixed(2)}
                   </span>
@@ -973,7 +973,7 @@ export function GroupRadioTab({
             <div className="weq-ge-radio-show-meta">
               <span className="weq-ge-radio-live-pill">
                 <Radio size={12} aria-hidden />
-                {isCloudAudioReady ? '云端 TTS 精编音频' : '浏览器双声调电台'}
+                {isCloudAudioReady ? '云端语音合成' : '浏览器双声调电台'}
               </span>
               <h3>{script.title}</h3>
               <p>{script.subtitle}</p>
@@ -1055,7 +1055,6 @@ export function GroupRadioTab({
               <button
                 type="button"
                 className="icon-button"
-                title="上一句"
                 aria-label="上一句"
                 disabled={activeLineIdx <= 0}
                 onClick={() => handleJumpLinePlay(Math.max(0, activeLineIdx - 1))}
@@ -1073,7 +1072,6 @@ export function GroupRadioTab({
               <button
                 type="button"
                 className="icon-button"
-                title="下一句"
                 aria-label="下一句"
                 disabled={activeLineIdx >= activeLines.length - 1}
                 onClick={() =>
@@ -1138,7 +1136,7 @@ export function GroupRadioTab({
           <div className="weq-ge-radio-subtitles-head">
             <h4>同步字幕（共 {activeLines.length} 句）</h4>
             <span className="weq-group-events-muted">
-              点击字幕直跳群内原消息 · 点击右侧播放图标从该句续播
+              点击字幕跳回原消息，右侧播放按钮可从该句续播
             </span>
           </div>
           <ol className="weq-ge-radio-subtitle-list">
@@ -1161,11 +1159,6 @@ export function GroupRadioTab({
                   <button
                     type="button"
                     className="weq-ge-radio-sub-main"
-                    title={
-                      hasSource
-                        ? `点击跳转到群内原消息（#${line.source!.seq || line.source!.msgId}）`
-                        : '点击从本句开始播放'
-                    }
                     onClick={() => {
                       if (hasSource && line.source) {
                         onLocateSource(line.source.messageKey);
@@ -1193,7 +1186,6 @@ export function GroupRadioTab({
                   <button
                     type="button"
                     className="icon-button weq-ge-radio-sub-play"
-                    title="从这句开始播"
                     aria-label={`从第 ${idx + 1} 句开始播放`}
                     onClick={() => handleJumpLinePlay(idx)}
                   >

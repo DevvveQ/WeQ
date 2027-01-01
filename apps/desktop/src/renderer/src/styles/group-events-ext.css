@@ -175,10 +175,9 @@
   border-radius: 999px;
   font-size: 12px;
   color: var(--weq-fg-primary);
-  background: color-mix(in srgb, var(--weq-bg-elevated) 92%, transparent);
+  background: var(--weq-bg-elevated);
   border: 1px solid var(--weq-border);
   box-shadow: 0 6px 20px color-mix(in srgb, var(--weq-fg-primary) 16%, transparent);
-  backdrop-filter: blur(10px);
 }
 
 .weq-ge-paper {
@@ -554,7 +553,6 @@ html[data-theme='dark'] .weq-ge-paper-vintage {
 
 .weq-ge-vin-col-note {
   color: var(--ge-paper-muted) !important;
-  font-style: italic;
 }
 
 .weq-ge-vin-col-foot {
@@ -763,6 +761,13 @@ html[data-theme='dark'] .weq-ge-paper-vintage {
   display: block;
 }
 
+.weq-ge-mag-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
 .weq-ge-mag-photo-pill {
   position: absolute;
   right: 14px;
@@ -771,8 +776,7 @@ html[data-theme='dark'] .weq-ge-paper-vintage {
   border-radius: 999px;
   font-size: 11px;
   color: var(--weq-bg-elevated);
-  background: color-mix(in srgb, var(--weq-fg-primary) 72%, transparent);
-  backdrop-filter: blur(8px);
+  background: color-mix(in srgb, var(--weq-fg-primary) 82%, transparent);
 }
 
 .weq-ge-mag-caption {
@@ -1202,18 +1206,7 @@ html[data-theme='dark'] .weq-ge-paper-vintage {
 .weq-ge-radio-deck {
   padding: 16px 18px;
   border-radius: 14px;
-  background:
-    radial-gradient(
-      circle at 12% 0%,
-      color-mix(in srgb, var(--weq-accent-effective) 14%, transparent),
-      transparent 52%
-    ),
-    radial-gradient(
-      circle at 92% 100%,
-      color-mix(in srgb, var(--weq-warning, #d97706) 11%, transparent),
-      transparent 48%
-    ),
-    var(--weq-bg-subtle);
+  background: var(--weq-bg-subtle);
   border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 24%, var(--weq-border));
   display: grid;
   gap: 14px;

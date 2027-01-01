@@ -209,7 +209,7 @@ export function GroupNewspaperTab({
           compact
           icon={<Newspaper />}
           title="还没有可用于排版的事件"
-          body="先在「时间线」整理群聊消息，就能 0 AI 秒出出版级群聊日报与杂志特刊。"
+          body="先在「时间线」整理群聊消息，就可以在本地直接排出群聊日报或特刊。"
           action={
             <button
               type="button"
@@ -263,7 +263,7 @@ export function GroupNewspaperTab({
               className={cn('weq-ge-tab', mode === 'local' && 'is-active')}
               onClick={() => handleModeSwitch('local')}
             >
-              纯本地 0 AI
+              本地排版
             </button>
             <button
               type="button"
@@ -412,7 +412,7 @@ export function GroupNewspaperTab({
                     </span>
                   </button>
                   <div className="weq-ge-photo-pick-meta">
-                    <span title={photo.captionHint}>{photo.senderName}</span>
+                    <span>{photo.senderName}</span>
                     <button
                       type="button"
                       className="weq-ge-paper-source-btn"
@@ -433,7 +433,7 @@ export function GroupNewspaperTab({
       {generateMutation.isPending && !draft ? (
         <div className="weq-group-events-loading">
           <Loader2 size={16} className="is-spin" aria-hidden />
-          {mode === 'ai' ? '编辑部正在润色标题与图注…' : '正在抽取群图并瞬时排版…'}
+          {mode === 'ai' ? '编辑部正在润色标题与图注…' : '正在整理图片和版面…'}
         </div>
       ) : draft ? (
         <div className="weq-ge-paper-stage">

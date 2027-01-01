@@ -651,12 +651,12 @@ export function buildLocalNewspaper(input: BuildNewspaperInput): GroupNewspaperD
 
   const weatherTag =
     sortedEvents.length >= 6
-      ? '热议飙升 · 爆梗频发'
+      ? '热闹 / 讨论密集'
       : sortedEvents.length >= 3
-        ? '话题活跃 · 多云转晴'
+        ? '活跃 / 话题不少'
         : sortedEvents.length >= 1
-          ? '微风和煦 · 精选速览'
-          : '晴朗宁静 · 暂无大事件';
+          ? '清淡 / 几条动态'
+          : '安静 / 暂无新事';
 
   // 头条与副栏文章
   const leadSource = sortedEvents[0];
@@ -687,7 +687,7 @@ export function buildLocalNewspaper(input: BuildNewspaperInput): GroupNewspaperD
         kicker: '号外简讯',
         title: `${groupName} 近期风平浪静`,
         lead: '当前所选时间范围内尚未整理出群聊事件。',
-        paragraphs: ['可以先在「时间线」页签整理群聊记录，再回到「报纸」一键排版成刊。'],
+        paragraphs: ['可以先在「时间线」页签整理群聊记录，再回到「报纸」排版。'],
         conclusion: '',
         participants: [],
         timeLabel: formatDate(nowMs),
@@ -719,7 +719,7 @@ export function buildLocalNewspaper(input: BuildNewspaperInput): GroupNewspaperD
     photo,
     caption:
       photo.captionHint || `${photo.senderName} 于 ${formatTimeShort(photo.sendTime)} 拍下现场画面`,
-    credit: `供图：${photo.senderName} · ${formatTimeShort(photo.sendTime)}`,
+    credit: `${photo.senderName} 发于 ${formatTimeShort(photo.sendTime)}`,
     featured: idx === 0,
   }));
 
@@ -755,24 +755,21 @@ export function buildLocalNewspaper(input: BuildNewspaperInput): GroupNewspaperD
     }
   }
 
-  const mastheadTitle = editionStyle === 'magazine' ? `${groupName} · 特刊` : `${groupName}日报`;
-  const mastheadSubtitle =
-    editionStyle === 'magazine'
-      ? 'GROUP CHRONICLE & VISUAL EDITION · 群聊专题画报'
-      : '记录群内大事小情 · 本地瞬时排版典藏版';
+  const mastheadTitle = editionStyle === 'magazine' ? `${groupName}特刊` : `${groupName}日报`;
+  const mastheadSubtitle = editionStyle === 'magazine' ? '群聊动态画报' : '群聊日常记录';
 
   const headline = leadSource ? leadSource.title : `${groupName} 近期动态专刊`;
   const subheadline = leadSource
     ? [
         leadSource.conclusion,
         sortedEvents.length > 1
-          ? `本期共收录 ${sortedEvents.length} 桩焦点事件${photos.length > 0 ? `与 ${photos.length} 张群内实拍` : ''}，带你一版读完`
-          : `由 ${
+          ? `本期共 ${sortedEvents.length} 件事${photos.length > 0 ? `、${photos.length} 张群图` : ''}`
+          : `${
               leadSource.participants
                 .slice(0, 3)
                 .map((p) => p.name)
                 .join('、') || '群友'
-            } 共同见证`,
+            } 参与讨论`,
       ]
         .filter(Boolean)
         .join('；')
@@ -781,11 +778,13 @@ export function buildLocalNewspaper(input: BuildNewspaperInput): GroupNewspaperD
   const peakPeriodLabel = computePeakPeriodLabel(sortedEvents);
   const editorNote =
     topSpeakers.length > 0
-      ? `本期最活跃的当属 ${topSpeakers
+      ? `本期发言较多的是 ${topSpeakers
           .slice(0, 2)
           .map((s) => s.name)
-          .join(' 与 ')}，群内讨论集中在${peakPeriodLabel}。本报由本地记录实时编排，仅存本机。`
-      : '本报由群聊事件记录本地瞬时编排，所有引用与配图均保留原消息定位。';
+          .join(
+            ' 与 ',
+          )}，群内讨论主要集中在${peakPeriodLabel}。本报基于本地记录生成，仅保存在本机。`
+      : '本报基于本地群聊事件记录生成，所有引用与配图均保留原消息定位。';
 
   return {
     id: `paper_${sha1Short(`${input.groupId}:${from}:${to}:${sortedEvents.map((e) => e.id).join(',')}`)}`,
@@ -986,12 +985,12 @@ export function buildLocalRadioScript(input: BuildRadioScriptInput): GroupRadioS
     : undefined;
 
   // 开场报幕
-  pushLine('A', `欢迎收听「${groupName}」双人小电台，我是${hostAName}！`, '开心', firstAnchor);
+  pushLine('A', `这里是「${groupName}」双人电台，我是${hostAName}。`, '开心', firstAnchor);
   pushLine(
     'B',
     sortedEvents.length > 0
-      ? `大家好，我是${hostBName}。本期我们挑出了群里最有意思的 ${sortedEvents.length} 件事，直接开聊！`
-      : `大家好，我是${hostBName}。今天群里暂时风平浪静，我们先来报个平安！`,
+      ? `我是${hostBName}。这期从群里挑了 ${sortedEvents.length} 件事，按顺序聊聊。`
+      : `我是${hostBName}。最近群里比较安静，暂时没有新整理的事件。`,
     '自然',
     firstAnchor,
   );
@@ -1029,9 +1028,9 @@ export function buildLocalRadioScript(input: BuildRadioScriptInput): GroupRadioS
     const followSpeaker: 'A' | 'B' = leadSpeaker === 'A' ? 'B' : 'A';
     const ordinal =
       idx === 0
-        ? '先看头号热点'
+        ? '先看第一件事'
         : idx === sortedEvents.length - 1
-          ? '最后压轴的是'
+          ? '最后一件事是'
           : `第 ${idx + 1} 件事是`;
     const names = event.participants
       .slice(0, 3)
@@ -1040,7 +1039,7 @@ export function buildLocalRadioScript(input: BuildRadioScriptInput): GroupRadioS
 
     pushLine(
       leadSpeaker,
-      `${ordinal}「${event.title}」。${names ? `当时 ${names} 都在场，` : ''}${event.progress}`,
+      `${ordinal}「${event.title}」。${names ? `${names} 参与了这段讨论，` : ''}${event.progress}`,
       idx === 0 ? '兴奋' : '自然',
       leadAnchor,
     );
@@ -1057,7 +1056,7 @@ export function buildLocalRadioScript(input: BuildRadioScriptInput): GroupRadioS
       usedQuoteIds.add(matchedQuote.id);
       pushLine(
         followSpeaker,
-        `这里必须插播一句 ${matchedQuote.senderName} 的原话：“${matchedQuote.content}”。${matchedQuote.reason ? `${matchedQuote.reason}！` : '节目效果直接拉满。'}`,
+        `${matchedQuote.senderName} 当时说过一句：“${matchedQuote.content}”。${matchedQuote.reason ? `${matchedQuote.reason}。` : '这句话当时被不少人提起来。'}`,
         '开心',
         {
           messageKey: matchedQuote.evidence.id,
@@ -1083,7 +1082,7 @@ export function buildLocalRadioScript(input: BuildRadioScriptInput): GroupRadioS
         const excerpt = cleanMessageForCaption(candidateMsg.text).slice(0, 60);
         pushLine(
           followSpeaker,
-          `而且群友 ${candidateMsg.senderName} 当时直接说了句：“${excerpt}”。${event.conclusion ? `最后的结果是：${event.conclusion}` : '现场气氛一下子就热起来了。'}`,
+          `${candidateMsg.senderName} 当时发了句：“${excerpt}”。${event.conclusion ? `大家最后聊出的结果是：${event.conclusion}` : '后面大家顺着这句话聊开不少。'}`,
           '自然',
           {
             messageKey: candidateMsg.key,
@@ -1098,14 +1097,14 @@ export function buildLocalRadioScript(input: BuildRadioScriptInput): GroupRadioS
       } else if (event.conclusion) {
         pushLine(
           followSpeaker,
-          `说到底大家最后聊出的结论是：${event.conclusion}，这一波信息量不小。`,
+          `大家最后聊出的结果是：${event.conclusion}`,
           '平静',
           conclusionAnchor,
         );
       } else {
         pushLine(
           followSpeaker,
-          `看来这话题在群里挺有共鸣，一共牵出 ${Math.max(1, event.evidence.length)} 条相关讨论，后续值得继续围观。`,
+          `这件事一共关联了 ${Math.max(1, event.evidence.length)} 条群内讨论，点字幕可以回看原话。`,
           '自然',
           conclusionAnchor,
         );
@@ -1113,12 +1112,12 @@ export function buildLocalRadioScript(input: BuildRadioScriptInput): GroupRadioS
     }
   });
 
-  // 额外金句彩蛋
+  // 额外金句补充
   const extraQuote = input.quotes.find((q) => !usedQuoteIds.has(q.id));
   if (extraQuote) {
     pushLine(
       'A',
-      `临近尾声再补一个金句彩蛋，${extraQuote.senderName} 曾经留下神评：“${extraQuote.content}”。`,
+      `最后补一句 ${extraQuote.senderName} 说过的话：“${extraQuote.content}”。`,
       '开心',
       {
         messageKey: extraQuote.evidence.id,
@@ -1134,18 +1133,18 @@ export function buildLocalRadioScript(input: BuildRadioScriptInput): GroupRadioS
   // 收尾
   pushLine(
     'B',
-    `以上就是本期「${groupName}」群聊电台的全部内容啦，点击任意字幕都能直接跳回群里原消息。`,
+    `这期「${groupName}」的几件事就聊到这，点字幕可以直接跳回原消息。`,
     '自然',
     firstAnchor,
   );
-  pushLine('A', `感谢收听，我是${hostAName}，和${hostBName}一起，咱们下期群聊再见！`, '开心');
+  pushLine('A', `我是${hostAName}，和${hostBName}一起，下期再聊。`, '开心');
 
   const { lines, totalDurationMs } = buildRadioTimeline(draftLines);
-  const title = `${groupName} · 双人电台`;
+  const title = `${groupName} 双人电台`;
   const subtitle =
     sortedEvents.length > 0
-      ? `本期共 ${sortedEvents.length} 桩焦点事件 · ${formatRangeLabel(from, to)}`
-      : `本地即时串词 · ${formatDate(nowMs)}`;
+      ? `共 ${sortedEvents.length} 件事（${formatRangeLabel(from, to)}）`
+      : `本地串词（${formatDate(nowMs)}）`;
 
   return {
     id: `radio_${sha1Short(`${input.groupId}:${from}:${to}:${hostAName}:${hostBName}`)}`,
@@ -1583,7 +1582,7 @@ export class GroupEventsMediaService {
     const endpoint = this.deps.groupEvents.resolveTextEndpoint();
     if (!endpoint) {
       localDraft.aiFallbackReason =
-        '未配置文本模型，已无缝保持纯本地 0 AI 报纸稿；可在「设置 → 群聊事件」配置后开启 AI 润色。';
+        '未配置文本模型，已保持本地排版报纸稿；可在「设置 → 群聊事件」配置后开启 AI 润色。';
       return localDraft;
     }
 
@@ -1596,7 +1595,7 @@ export class GroupEventsMediaService {
       };
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      localDraft.aiFallbackReason = `AI 润色暂未完成（${msg.slice(0, 80)}），已无缝保留纯本地报纸稿。`;
+      localDraft.aiFallbackReason = `AI 润色暂未完成（${msg.slice(0, 80)}），已保留本地报纸稿。`;
       return localDraft;
     }
   }
@@ -1806,7 +1805,7 @@ export class GroupEventsMediaService {
     const endpoint = this.deps.groupEvents.resolveTextEndpoint();
     if (!endpoint) {
       localScript.aiFallbackReason =
-        '未配置文本模型，已无缝使用纯本地双人串词档；可在「设置 → 群聊事件」配置后开启 AI 双人互动脚本。';
+        '未配置文本模型，已使用本地串词档；可在「设置 → 群聊事件」配置后开启 AI 双人互动脚本。';
       return localScript;
     }
 
@@ -1825,7 +1824,7 @@ export class GroupEventsMediaService {
       };
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      localScript.aiFallbackReason = `AI 双人脚本暂未完成（${msg.slice(0, 80)}），已无缝保留本地串词档。`;
+      localScript.aiFallbackReason = `AI 双人脚本暂未完成（${msg.slice(0, 80)}），已保留本地串词档。`;
       return localScript;
     }
   }

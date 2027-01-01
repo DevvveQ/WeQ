@@ -188,7 +188,7 @@ export async function downloadNewspaperCanvasPng(
   let curY = 48;
   ctx.fillStyle = palette.muted;
   ctx.font = `500 12px ${sans}`;
-  ctx.fillText(`${draft.issueNumber} · ${draft.dateLabel}`, pad, curY);
+  ctx.fillText(`${draft.issueNumber}  ${draft.dateLabel}`, pad, curY);
   ctx.textAlign = 'right';
   ctx.fillText(draft.weatherTag, width - pad, curY);
   ctx.textAlign = 'left';
@@ -201,7 +201,7 @@ export async function downloadNewspaperCanvasPng(
   curY += 22;
   ctx.fillStyle = palette.muted;
   ctx.font = `400 13px ${sans}`;
-  ctx.fillText(`${draft.mastheadSubtitle} · ${draft.rangeLabel}`, pad, curY);
+  ctx.fillText(`${draft.mastheadSubtitle}（${draft.rangeLabel}）`, pad, curY);
 
   curY += 16;
   ctx.strokeStyle = palette.border;
@@ -293,7 +293,7 @@ export async function downloadNewspaperCanvasPng(
     ctx.fillText(`“${q.text.slice(0, 48)}”`, pad + 16, curY + 34);
     ctx.fillStyle = palette.muted;
     ctx.font = `400 12.5px ${sans}`;
-    ctx.fillText(`—— ${q.speaker} · ${q.note}`.slice(0, 62), pad + 16, curY + 62);
+    ctx.fillText(`—— ${q.speaker}（${q.note}）`.slice(0, 62), pad + 16, curY + 62);
     curY += 100;
   }
 
@@ -301,7 +301,7 @@ export async function downloadNewspaperCanvasPng(
   for (const col of draft.columns.slice(0, 6)) {
     ctx.fillStyle = palette.accent;
     ctx.font = `600 11.5px ${sans}`;
-    ctx.fillText(`${col.kicker} · ${col.timeLabel}`, pad, curY);
+    ctx.fillText(`${col.kicker}  ${col.timeLabel}`, pad, curY);
     curY += 22;
     ctx.fillStyle = palette.ink;
     ctx.font = `700 17px ${titleFont}`;
@@ -331,7 +331,7 @@ export async function downloadNewspaperCanvasPng(
   }
   curY += 14;
   ctx.font = `500 11.5px ${sans}`;
-  ctx.fillText(`${draft.mastheadTitle} · WeQ 群聊事件特刊（本地生成）`, pad, curY);
+  ctx.fillText(`${draft.mastheadTitle}（本地生成）`, pad, curY);
 
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
   if (!blob) throw new Error('浏览器未能生成 PNG 图像');

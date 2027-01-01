@@ -297,7 +297,7 @@ describe('buildLocalRadioScript & LRC/SRT', () => {
 
     // LRC & SRT 格式校验
     const lrc = formatLrc(script.lines, { title: script.title });
-    expect(lrc).toContain('[ti:研发冲刺群 · 双人电台]');
+    expect(lrc).toContain('[ti:研发冲刺群 双人电台]');
     expect(lrc).toMatch(/\[\d{2}:\d{2}\.\d{2}\]阿南：/);
 
     const srt = formatSrt(script.lines);
