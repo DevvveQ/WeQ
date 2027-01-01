@@ -35,7 +35,9 @@ it('主页、设置与菜单内页面平级互斥高亮，顶栏无重复 Logo�
     onOpenDbRepair: noop,
     onOpenQzoneAlbum: noop,
   };
-  const renderShellChrome = (view: 'home' | 'messages' | 'settings' | 'dressup' | 'on-this-day') =>
+  const renderShellChrome = (
+    view: 'home' | 'messages' | 'settings' | 'dressup' | 'analysis' | 'calendar',
+  ) =>
     act(() =>
       root.render(
         h(
@@ -62,10 +64,11 @@ it('主页、设置与菜单内页面平级互斥高亮，顶栏无重复 Logo�
     expect(host.querySelector('.weq-rail-settings')?.getAttribute('aria-current')).toBe('page');
     expect(host.querySelectorAll('.weq-rail-button[aria-current="page"]')).toHaveLength(1);
 
-    // 装扮 / 那年今日默认收纳在菜单区：左下角「菜单」按钮保持激活高亮并标明当前页
+    // 装扮 / 分析与洞察 / 会话日历默认收纳在菜单区：左下角「菜单」按钮保持激活高亮并标明当前页
     for (const [view, label] of [
       ['dressup', '个性装扮'],
-      ['on-this-day', '那年今日'],
+      ['analysis', '分析与洞察'],
+      ['calendar', '会话日历'],
     ] as const) {
       renderShellChrome(view);
       const menuBtn = host.querySelector<HTMLButtonElement>('.weq-workspace-menu-trigger')!;

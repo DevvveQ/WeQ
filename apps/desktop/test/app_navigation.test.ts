@@ -41,11 +41,6 @@ describe('共用功能导航', () => {
       'channel',
       'mail',
       'dressup',
-      'group-intersection',
-      'annual',
-      'star-orbit',
-      'meme-museum',
-      'on-this-day',
       'analysis',
       'export',
       'calendar',
@@ -55,21 +50,14 @@ describe('共用功能导航', () => {
     ]);
     expect(navigationEntries('search').map((entry) => entry.id)).toContain('backfill');
     expect(navigationEntries('workspace').map((entry) => entry.id)).not.toContain('backfill');
+    expect(APP_NAVIGATION.analysis.label).toBe('分析与洞察');
     expect(APP_NAVIGATION.export.label).toBe('归档与导出');
     expect(APP_NAVIGATION.calendar.label).toBe('会话日历');
     for (const surface of ['workspace', 'mobile-more', 'search'] as const) {
       expect(navigationEntries(surface).some((entry) => entry.target.kind === 'dressup')).toBe(
         true,
       );
-      for (const view of [
-        'star-orbit',
-        'meme-museum',
-        'on-this-day',
-        'analysis',
-        'export',
-        'calendar',
-        'composition',
-      ] as const) {
+      for (const view of ['analysis', 'export', 'calendar', 'composition'] as const) {
         expect(
           navigationEntries(surface).some(
             (entry) => entry.target.kind === 'view' && entry.target.view === view,
@@ -78,10 +66,25 @@ describe('共用功能导航', () => {
         ).toBe(true);
       }
     }
+    // 已收拢至聚合页的二级功能不再占主导航或菜单位，但全局搜索依然可直达
+    for (const consolidated of [
+      'group-intersection',
+      'annual',
+      'star-orbit',
+      'meme-museum',
+      'on-this-day',
+    ] as const) {
+      expect(navigationEntries('workspace').map((e) => e.id)).not.toContain(consolidated);
+      expect(navigationEntries('mobile-more').map((e) => e.id)).not.toContain(consolidated);
+      expect(navigationEntries('search').map((e) => e.id)).toContain(consolidated);
+    }
     for (const query of [
       '个性装扮',
       '商城表情',
       '聊天背景',
+      '分析与洞察',
+      '群交集',
+      '年度报告',
       '社交星轨',
       '表情包博物馆',
       '那年今日',
@@ -105,14 +108,14 @@ describe('共用功能导航', () => {
       'collections',
     );
 
-    // 隐藏消息和把星轨置顶
+    // 隐藏消息并把「分析与洞察」置顶
     const custom = moveMainNavigationItem(
       moveMainNavigationItem(DEFAULT_MAIN_NAVIGATION_LAYOUT, 'messages', 'hidden'),
-      'star-orbit',
+      'analysis',
       'top',
       0,
     );
-    expect(railTopEntries(custom)[0]?.id).toBe('star-orbit');
+    expect(railTopEntries(custom)[0]?.id).toBe('analysis');
     expect(navigationEntries('rail', true, true, custom).map((e) => e.id)).not.toContain(
       'messages',
     );
@@ -156,13 +159,8 @@ describe('共用功能导航', () => {
       'messages',
       'more',
     ]);
-    const reordered = moveMainNavigationItem(
-      DEFAULT_MAIN_NAVIGATION_LAYOUT,
-      'on-this-day',
-      'top',
-      0,
-    );
-    expect(navigationEntries('mobile-more', true, true, reordered)[0]?.id).toBe('on-this-day');
+    const reordered = moveMainNavigationItem(DEFAULT_MAIN_NAVIGATION_LAYOUT, 'calendar', 'top', 0);
+    expect(navigationEntries('mobile-more', true, true, reordered)[0]?.id).toBe('calendar');
   });
 
   it('搜索与导航展示同名功能并指向相同目标', () => {
@@ -193,6 +191,7 @@ describe('共用功能导航', () => {
       onOpenTool: vi.fn(),
       onOpenNotice: vi.fn(),
       onOpenContactOverview: vi.fn(),
+      onOpenCalendar: vi.fn(),
     };
     for (const entry of Object.values(APP_NAVIGATION)) activateNavigation(entry.target, actions);
     for (const view of [
@@ -203,11 +202,6 @@ describe('共用功能导航', () => {
       'mail',
       'channel',
       'guild-direct',
-      'group-intersection',
-      'annual',
-      'star-orbit',
-      'meme-museum',
-      'on-this-day',
       'analysis',
       'export',
       'calendar',
@@ -220,13 +214,14 @@ describe('共用功能导航', () => {
     expect(actions.onOpenCollection).toHaveBeenCalledOnce();
     expect(actions.onOpenSettings).toHaveBeenCalledOnce();
     expect(actions.onOpenDressUp).toHaveBeenCalledOnce();
-    for (const tool of ['tasks', 'assistant', 'backfill'])
+    for (const tool of ['tasks', 'assistant', 'backfill', 'analysis'])
       expect(actions.onOpenTool).toHaveBeenCalledWith(tool);
+    expect(actions.onOpenCalendar).toHaveBeenCalledWith('on-this-day');
     activateNavigation({ kind: 'composition' }, actions);
     expect(actions.onOpenTool).toHaveBeenCalledWith('composition');
     expect(actions.onOpenNotice).toHaveBeenCalledWith('friend');
     expect(actions.onOpenNotice).toHaveBeenCalledWith('group');
     activateNavigation({ kind: 'contact-overview' }, actions);
-    expect(actions.onOpenContactOverview).toHaveBeenCalledOnce();
+    expect(actions.onOpenContactOverview).toHaveBeenCalledTimes(2);
   });
 });

@@ -3,17 +3,26 @@ import type { MainView } from '../im-template/template/types';
 export const FEATURE_EXPERIENCE_VIEWS = ['star-orbit', 'meme-museum', 'on-this-day'] as const;
 export type FeatureExperienceViewId = (typeof FEATURE_EXPERIENCE_VIEWS)[number];
 
-export function isFeatureExperienceView(view: MainView): view is FeatureExperienceViewId {
+/** 跨模块轻跳转目标：支持一级主视图及聚合页内直达子模块别名。 */
+export type MainViewNavigationTarget =
+  | MainView
+  | FeatureExperienceViewId
+  | 'group-intersection'
+  | 'annual';
+
+export function isFeatureExperienceView(view: string): view is FeatureExperienceViewId {
   return (FEATURE_EXPERIENCE_VIEWS as readonly string[]).includes(view);
 }
 
 /** 跨独立视图/主页胶囊/群交集顶栏轻跳转事件名，避免跨模块硬依赖 MainView 内部状态。 */
 export const MAIN_VIEW_NAVIGATE_EVENT = 'weq:navigate-view';
 
-export function requestMainViewNavigation(view: MainView): void {
+export function requestMainViewNavigation(view: MainViewNavigationTarget): void {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(
-    new CustomEvent<{ view: MainView }>(MAIN_VIEW_NAVIGATE_EVENT, { detail: { view } }),
+    new CustomEvent<{ view: MainViewNavigationTarget }>(MAIN_VIEW_NAVIGATE_EVENT, {
+      detail: { view },
+    }),
   );
 }
 

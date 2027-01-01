@@ -1,29 +1,19 @@
-.weq-modal.weq-overview-calendar-modal {
-  padding: 0;
-  height: min(760px, calc(100dvh - 32px));
-  max-height: calc(100dvh - 32px);
-  overflow: hidden;
-}
 .weq-overview-calendar {
   display: flex;
   flex-direction: column;
+  flex: 1;
   height: 100%;
-  max-height: inherit;
   min-height: 0;
-  padding: 16px;
+  min-width: 0;
+  padding: 14px 20px 18px;
   box-sizing: border-box;
   color: var(--weq-fg-primary);
-  min-width: 0;
-}
-.weq-overview-calendar.is-page {
-  flex: 1;
-  max-height: none;
-  padding: 14px 20px 18px;
 }
 .weq-overview-calendar-subhead {
   flex-shrink: 0;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
   margin-bottom: 14px;
@@ -35,45 +25,31 @@
   color: var(--weq-fg-secondary);
   overflow-wrap: anywhere;
 }
-.weq-overview-calendar.is-page .weq-overview-calendar-body {
-  gap: 24px;
-}
-.weq-overview-calendar.is-page .weq-overview-calendar-body.is-preview-open {
-  grid-template-columns: minmax(300px, 340px) minmax(250px, 320px) minmax(380px, 1fr);
-}
-@media (max-width: 1040px) {
-  .weq-overview-calendar.is-page .weq-overview-calendar-body.is-preview-open {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 20px;
-  }
-}
-@media (max-width: 620px) {
-  .weq-overview-calendar.is-page {
-    padding: 12px;
-  }
-  .weq-overview-calendar-subhead {
-    margin-bottom: 10px;
-  }
-}
-.weq-overview-calendar > header {
-  flex-shrink: 0;
+.weq-overview-calendar-scope-toggles {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 16px;
+  flex-wrap: wrap;
+  gap: 14px;
 }
-.weq-overview-calendar > header > .weq-dialog-x {
-  width: 32px;
-  height: 32px;
+.weq-overview-calendar-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--weq-fg-secondary);
+  cursor: pointer;
+  user-select: none;
 }
-.weq-overview-calendar h3 {
+.weq-overview-calendar-toggle input {
   margin: 0;
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.5;
+  accent-color: var(--weq-accent-effective);
+}
+.weq-overview-calendar-subhead-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-inline-start: auto;
 }
 .weq-overview-calendar-progress {
   flex-shrink: 0;
@@ -90,11 +66,7 @@
   min-width: 0;
   margin-bottom: 5px;
 }
-.weq-overview-calendar-progress > .weq-exp-log {
-  margin: 0;
-  overflow-y: auto;
-}
-.weq-calendar-statistics-progress > .weq-exp-detail-tasklog {
+.weq-calendar-statistics-progress > .weq-task-log-disclosure {
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -102,10 +74,10 @@
   min-width: 0;
   margin-bottom: 0;
 }
-.weq-calendar-statistics-progress .weq-exp-detail-tasklog-head {
+.weq-calendar-statistics-progress .weq-task-log-disclosure-head {
   flex-shrink: 0;
 }
-.weq-calendar-statistics-progress > .weq-exp-detail-tasklog .weq-exp-log.is-scrollable {
+.weq-calendar-statistics-progress > .weq-task-log-disclosure .weq-exp-log.is-scrollable {
   flex: 1;
   height: auto;
   min-height: 80px;
@@ -158,19 +130,19 @@
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
+/* 全宽工作区布局：左侧定宽日历柱，右侧弹性列表，展开预览时切为三栏。 */
 .weq-overview-calendar-body {
   flex: 1;
   min-height: 0;
   overflow: hidden;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(310px, 356px) minmax(0, 1fr);
   gap: 24px;
   grid-template-rows: minmax(0, 1fr);
-  scrollbar-gutter: stable;
   overflow-anchor: none;
 }
 .weq-overview-calendar-body.is-preview-open {
-  grid-template-columns: minmax(290px, 330px) minmax(230px, 290px) minmax(360px, 1fr);
+  grid-template-columns: minmax(296px, 340px) minmax(260px, 340px) minmax(360px, 1fr);
   gap: 20px;
 }
 .weq-overview-calendar-preview {
@@ -229,9 +201,11 @@
 .weq-overview-calendar-left {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   min-height: 0;
   min-width: 0;
+  overflow-y: auto;
+  padding-inline-end: 2px;
 }
 .weq-overview-calendar-left .weq-density-calendar-status:empty {
   display: none;
@@ -239,14 +213,12 @@
 .weq-calendar-statistics-progress {
   display: flex;
   flex-direction: column;
-  flex: 1;
-  min-height: 0;
+  gap: 6px;
   min-width: 0;
-  contain: layout;
 }
 .weq-calendar-read-status {
   min-height: 18px;
-  margin: 2px 0;
+  margin: 0;
   line-height: 18px;
 }
 .weq-calendar-statistics-progress > :is(h4, p, .weq-overview-calendar-progress) {
@@ -254,14 +226,6 @@
 }
 .weq-calendar-statistics-progress > .weq-overview-calendar-scan-label:empty {
   display: none;
-}
-.weq-calendar-statistics-progress > p[role='alert'] {
-  margin: 6px 0 0;
-}
-.weq-overview-calendar-errors {
-  flex-shrink: 0;
-  max-height: 120px;
-  overflow: auto;
 }
 .weq-overview-calendar-conversations {
   display: flex;
@@ -274,6 +238,7 @@
 }
 .weq-overview-calendar-conversations > .weq-segmented {
   align-self: flex-start;
+  max-width: 100%;
   margin-bottom: 12px;
 }
 .weq-overview-calendar-conversations > p[role='status'] {
@@ -289,11 +254,14 @@
   height: 200px;
 }
 .weq-calendar-task-details {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   min-width: 0;
   color: var(--weq-fg-primary);
 }
 .weq-calendar-task-details h4 {
-  margin: 8px 0;
+  margin: 4px 0;
   font-size: 14px;
 }
 .weq-calendar-task-details p {
@@ -416,12 +384,9 @@ html[data-theme='dark'] .weq-overview-calendar-preview {
   border-color: var(--weq-border-strong);
 }
 @media (max-width: 1040px) {
-  .weq-modal.weq-overview-calendar-modal.is-preview-open {
-    width: min(820px, calc(100vw - 32px)) !important;
-  }
   .weq-overview-calendar-body.is-preview-open {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 24px;
+    grid-template-columns: minmax(290px, 340px) minmax(0, 1fr);
+    gap: 20px;
   }
   .weq-overview-calendar-body.is-preview-open > .weq-overview-calendar-conversations {
     display: none;
@@ -437,23 +402,12 @@ html[data-theme='dark'] .weq-overview-calendar-preview {
     display: none;
   }
 }
-@media (max-width: 420px) {
-  .weq-overview-calendar > header {
-    flex-wrap: wrap;
+@media (max-width: 760px) {
+  .weq-overview-calendar {
+    padding: 12px;
   }
-  .weq-overview-calendar h3 {
-    flex-basis: 100%;
-  }
-  .weq-overview-calendar > header > button:first-of-type {
-    margin-left: auto;
-  }
-}
-@media (max-width: 620px) {
-  .weq-calendar-statistics-progress .weq-exp-log-line {
-    display: block;
-  }
-  .weq-calendar-statistics-progress .weq-exp-log-time {
-    display: block;
+  .weq-overview-calendar-subhead {
+    margin-bottom: 10px;
   }
   .weq-overview-calendar-body {
     display: flex;
@@ -472,15 +426,12 @@ html[data-theme='dark'] .weq-overview-calendar-preview {
     flex: 1;
     min-height: 0;
   }
-  .weq-overview-calendar-left,
-  .weq-overview-calendar-left .weq-calendar-statistics-progress,
-  .weq-overview-calendar-left .weq-exp-detail-tasklog,
-  .weq-overview-calendar-body > .weq-overview-calendar-conversations {
+  .weq-overview-calendar-left {
+    overflow: visible;
     flex: none;
   }
-  .weq-overview-calendar-left .weq-exp-detail-tasklog .weq-exp-log.is-scrollable {
+  .weq-overview-calendar-body > .weq-overview-calendar-conversations {
     flex: none;
-    height: 200px;
   }
   .weq-overview-calendar-body > .weq-overview-calendar-conversations > .weq-overview-calendar-rows {
     flex: none;
@@ -488,11 +439,5 @@ html[data-theme='dark'] .weq-overview-calendar-preview {
   }
   .weq-overview-calendar-rows {
     height: 210px;
-  }
-}
-@media (min-width: 621px) and (max-height: 700px) {
-  .weq-overview-calendar-body {
-    overflow-y: auto;
-    grid-template-rows: minmax(600px, 1fr);
   }
 }

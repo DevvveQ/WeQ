@@ -8,7 +8,7 @@ import {
 import { backgroundTasks } from '../src/main/background_tasks';
 import { taskArchiveStore } from '../src/main/task_archive';
 import { backgroundResult } from '../src/shared/task_archive';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { waitForCalendarWrites } from '@weq/service/conversation-calendar-store';
@@ -63,6 +63,33 @@ const fixture = vi.hoisted(() => ({
   root: undefined as string | undefined,
   read: vi.fn(),
   browseDay: vi.fn(),
+  recentContacts: vi.fn(
+    async () =>
+      [] as Array<{
+        chatType: number;
+        targetUid: string;
+        targetRemark?: string;
+        targetDisplayName?: string;
+        targetGroupNick?: string;
+      }>,
+  ),
+  hiddenSessions: vi.fn(
+    async () =>
+      [] as Array<{
+        chatType: number;
+        targetUid: string;
+        targetUin?: string;
+        resolvable: boolean;
+      }>,
+  ),
+  deletedSessions: vi.fn(
+    async () =>
+      [] as Array<{
+        chatType: number;
+        targetUid: string;
+        resolvable: boolean;
+      }>,
+  ),
   hasCalendarCache: vi.fn(() => false),
   calendarConversations: vi.fn(async () => [] as string[]),
   calendarPage: vi.fn(async () => [] as Array<Record<string, unknown>>),
@@ -90,21 +117,39 @@ vi.mock('../src/main/context/app_context', () => ({
     account: fixture.session,
     services: {
       accountConfig: { getRecord: () => ({ configId: 'live' }) },
+      recentContacts: { getRecentContact: fixture.recentContacts },
+      hiddenSessions: { listHiddenSessions: fixture.hiddenSessions },
+      deletedSessions: { listDeletedSessions: fixture.deletedSessions },
       msgs: {
         getHiddenDeletedMsgIds: () => [],
         getDeletedMsgIds: () => [],
         browseDay: fixture.browseDay,
       },
-      officialAccount: { listDayMessages: fixture.listOfficialDay },
-      serviceAccount: { listDayMessages: fixture.listOfficialDay },
-      guildDirect: { listDayMessages: fixture.listGuildDay },
+      officialAccount: {
+        listAccounts: async () => [],
+        listDayMessages: fixture.listOfficialDay,
+      },
+      serviceAccount: {
+        listAccounts: async () => [],
+        listDayMessages: fixture.listOfficialDay,
+      },
+      guildDirect: {
+        listSessions: async () => [],
+        listDayMessages: fixture.listGuildDay,
+      },
       agentLab: {
+        listPersonas: () => [],
+        listGroups: () => [],
         listPersonaSessions: fixture.listPersonaSessions,
         getConversation: fixture.getPersonaConversation,
         getPersonaSessionConversation: fixture.getPersonaSessionConversation,
         listGroupSessions: () => [],
         getGroupMessages: () => [],
         getGroupSessionConversation: () => [],
+      },
+      assistant: {
+        listSessions: () => [],
+        getConversation: () => [],
       },
       groupInfo: {
         listUserGroupCodes: fixture.listUserGroupCodes,
@@ -146,6 +191,11 @@ beforeEach(() => {
   fixture.session.datalineMsgs.listBySeqsInPartition.mockReset().mockResolvedValue([]);
   fixture.read.mockReset();
   fixture.browseDay.mockReset().mockResolvedValue({ items: [], cursor: null, hasMore: false });
+  fixture.recentContacts
+    .mockReset()
+    .mockResolvedValue([{ chatType: 1, targetUid: '42', targetDisplayName: '测试会话' }]);
+  fixture.hiddenSessions.mockReset().mockResolvedValue([]);
+  fixture.deletedSessions.mockReset().mockResolvedValue([]);
   fixture.hasCalendarCache.mockReset().mockReturnValue(false);
   fixture.calendarConversations.mockReset().mockResolvedValue([]);
   fixture.calendarPage.mockReset().mockResolvedValue([]);
@@ -164,26 +214,46 @@ beforeEach(() => {
   fixture.commonRelationships.mockReset().mockResolvedValue({ groups: [] });
 });
 
+afterEach(async () => {
+  emitAccountClosing(fixture.session as never);
+  await waitForCalendarWrites();
+  if (fixture.root) await rm(fixture.root, { recursive: true, force: true });
+  fixture.root = undefined;
+  for (const task of backgroundTasks.snapshot()) {
+    backgroundTasks.finish(task.id, 'cancelled');
+    backgroundTasks.remove(task.id);
+  }
+  vi.useRealTimers();
+});
+
 it('后台任务重开先恢复原任务，打开详情不扫描，继续后才读取；移除不会重新出现', async () => {
   fixture.root = await mkdtemp(join(tmpdir(), 'weq-calendar-background-'));
   const firstRead = Promise.withResolvers<{ rows: never[]; done: boolean }>();
   fixture.read.mockReturnValueOnce(firstRead.promise).mockResolvedValue({ rows: [], done: true });
   const caller = conversationCalendarRouter.createCaller({});
   const scope = { uin: binding.expectedAccountUin, configId: binding.expectedAccountConfigId };
-  const targets = [
-    { kind: 'c2c' as const, conv: '42', name: '测试会话', avatar: null, ancestors: [] },
-  ];
   const { id } = await caller.start({
     ...binding,
+    mode: 'overview',
     month: '2026-10',
     day: '2026-10-10',
-    targets,
     kinds: ['c2c'],
-    scopeLabel: '常规视图',
   });
   const { taskId } = await caller.background({ ...binding, id });
   await vi.advanceTimersByTimeAsync(100);
   expect(fixture.read).toHaveBeenCalledOnce();
+
+  // v2 回执只保存瘦意图，不含 targets / avatar
+  const files = await readdir(join(fixture.root, 'conversation-calendar'));
+  const receiptFile = files.find((name) => name.startsWith('tasks-v2-'))!;
+  expect(receiptFile).toBeTruthy();
+  const receiptRaw = await readFile(
+    join(fixture.root, 'conversation-calendar', receiptFile),
+    'utf8',
+  );
+  expect(receiptRaw).not.toContain('"targets"');
+  expect(receiptRaw).not.toContain('"avatar"');
+
   emitAccountClosing(fixture.session as never);
   firstRead.resolve({ rows: [], done: true });
   await waitForCalendarWrites();
@@ -197,13 +267,15 @@ it('后台任务重开先恢复原任务，打开详情不扫描，继续后才�
   const detail = await caller.task({ ...taskInput, limit: 0 });
   expect(detail.snapshot.controls.month.state).toBe('paused');
   await expect(caller.openTask(taskInput)).resolves.toEqual({
+    mode: 'overview',
     month: '2026-10',
     day: '2026-10-10',
-    targets,
     kinds: ['c2c'],
-    scopeLabel: '常规视图',
+    includeHidden: false,
+    includeDeleted: false,
+    scopeLabel: '全会话',
   });
-  await expect(caller.start(taskInput)).resolves.toEqual({
+  await expect(caller.start({ ...taskInput, mode: 'task' })).resolves.toEqual({
     id: detail.id,
     day: '2026-10-10',
     background: true,
@@ -220,6 +292,73 @@ it('后台任务重开先恢复原任务，打开详情不扫描，继续后才�
   expect(backgroundTasks.snapshot().some((task) => task.id === taskId)).toBe(false);
 });
 
+it('后端目录解析默认排除隐藏与已删除会话，显式勾选开关后才纳入统计范围', async () => {
+  const date = '2026-10-08';
+  const time = Date.parse(`${date}T12:00:00+08:00`) / 1000;
+  fixture.recentContacts.mockResolvedValue([
+    { chatType: 1, targetUid: 'u_normal', targetDisplayName: '正常好友' },
+    { chatType: 1, targetUid: 'u_resurrected', targetDisplayName: '复活好友' },
+    { chatType: 45, targetUid: 'u_ai_bot', targetDisplayName: '小Q助手' },
+    { chatType: 1, targetUid: 'u_hidden', targetDisplayName: '隐藏好友' },
+    { chatType: 1, targetUid: 'u_deleted', targetDisplayName: '已删好友' },
+  ]);
+  fixture.hiddenSessions.mockResolvedValue([
+    { chatType: 1, targetUid: 'u_hidden', targetUin: '888', resolvable: true },
+  ]);
+  fixture.deletedSessions.mockResolvedValue([
+    { chatType: 1, targetUid: 'u_deleted', resolvable: true },
+    { chatType: 1, targetUid: 'u_resurrected', resolvable: false },
+  ]);
+  fixture.read.mockResolvedValue({
+    rows: [
+      { conv: 'u_normal', time, anchor: { id: '1', seq: '1', time } },
+      { conv: 'u_resurrected', time, anchor: { id: '4', seq: '4', time } },
+      { conv: 'u_ai_bot', time, anchor: { id: '5', seq: '5', time } },
+      { conv: 'u_hidden', time, anchor: { id: '2', seq: '2', time } },
+      { conv: 'u_deleted', time, anchor: { id: '3', seq: '3', time } },
+    ],
+    done: true,
+  });
+
+  const caller = conversationCalendarRouter.createCaller({});
+  const normal = await caller.start({ ...binding, mode: 'overview', month: '2026-10', day: date });
+  await vi.runAllTimersAsync();
+  const normalPoll = await caller.poll({ ...binding, id: normal.id, day: date });
+  expect(normalPoll.rows.map((r) => r.target.conv).sort()).toEqual(['u_normal', 'u_resurrected']);
+
+  const withHidden = await caller.start({
+    ...binding,
+    mode: 'overview',
+    month: '2026-10',
+    day: date,
+    includeHidden: true,
+  });
+  await vi.runAllTimersAsync();
+  const hiddenPoll = await caller.poll({ ...binding, id: withHidden.id, day: date });
+  expect(hiddenPoll.rows.map((r) => r.target.conv).sort()).toEqual([
+    'u_hidden',
+    'u_normal',
+    'u_resurrected',
+  ]);
+
+  const withAll = await caller.start({
+    ...binding,
+    mode: 'overview',
+    month: '2026-10',
+    day: date,
+    includeHidden: true,
+    includeDeleted: true,
+  });
+  await vi.runAllTimersAsync();
+  const allPoll = await caller.poll({ ...binding, id: withAll.id, day: date });
+  expect(allPoll.rows.map((r) => r.target.conv).sort()).toEqual([
+    'u_deleted',
+    'u_hidden',
+    'u_normal',
+    'u_resurrected',
+  ]);
+});
+
 it('重启后从后台任务详情继续，关闭详情后仍完成余下统计', async () => {
   vi.setSystemTime(new Date('2026-11-09T12:00:00+08:00'));
   fixture.root = await mkdtemp(join(tmpdir(), 'weq-calendar-background-resume-'));
@@ -232,9 +371,9 @@ it('重启后从后台任务详情继续，关闭详情后仍完成余下统计'
   const caller = conversationCalendarRouter.createCaller({});
   const initial = await caller.start({
     ...binding,
+    mode: 'overview',
     month: '2026-11',
     day: '2026-11-08',
-    targets: [],
   });
   const { taskId } = await caller.background({ ...binding, id: initial.id });
   await vi.advanceTimersByTimeAsync(100);
@@ -251,42 +390,26 @@ it('重启后从后台任务详情继续，关闭详情后仍完成余下统计'
   expect(backgroundTasks.snapshot().find((task) => task.id === taskId)?.status).toBe('completed');
 });
 
-afterEach(async () => {
-  emitAccountClosing(fixture.session as never);
-  await waitForCalendarWrites();
-  if (fixture.root) await rm(fixture.root, { recursive: true, force: true });
-  fixture.root = undefined;
-  for (const task of backgroundTasks.snapshot()) {
-    backgroundTasks.finish(task.id, 'cancelled');
-    backgroundTasks.remove(task.id);
-  }
-  vi.useRealTimers();
-});
-
 it('账号关闭保存后，新账号实例打开同一来源恢复结果，不再调用已完成来源；进度按钮也沿用句柄', async () => {
   fixture.root = await mkdtemp(join(tmpdir(), 'weq-calendar-router-'));
   const date = '2026-10-08',
     time = Date.parse(`${date}T00:00:00+08:00`) / 1000;
-  const target = { kind: 'c2c' as const, conv: 'peer', name: '测试', avatar: null, ancestors: [] };
-  const second = { ...target, conv: 'another-peer' };
+  fixture.recentContacts.mockResolvedValue([
+    { chatType: 1, targetUid: 'peer', targetDisplayName: '测试' },
+    { chatType: 1, targetUid: 'another-peer', targetDisplayName: '另一会话' },
+  ]);
   fixture.read.mockResolvedValue({
-    rows: [{ conv: target.conv, time, anchor: { id: '1', seq: '1', time } }],
+    rows: [{ conv: 'peer', time, anchor: { id: '1', seq: '1', time } }],
     done: true,
   });
   const caller = conversationCalendarRouter.createCaller({});
-  const input = { ...binding, month: '2026-10', day: date, targets: [target, second] };
+  const input = { ...binding, mode: 'overview' as const, month: '2026-10', day: date };
   const first = await caller.start(input);
   await vi.runAllTimersAsync();
   await caller.stop({ ...binding, id: first.id });
   emitAccountClosing(fixture.session as never);
   await waitForCalendarWrites();
   fixture.session = { ...fixture.session };
-  const narrowed = await caller.start({ ...input, targets: [target] });
-  const reused = await caller.poll({ ...binding, id: narrowed.id, day: date, includeLogs: true });
-  expect(reused.rows[0]?.count).toBe(1);
-  expect(reused.logs?.some((line) => line.text.includes('复用其他会话范围'))).toBe(true);
-  expect(fixture.read).toHaveBeenCalledTimes(1);
-  await caller.stop({ ...binding, id: narrowed.id });
   const next = await caller.start(input);
   const restored = await caller.poll({ ...binding, id: next.id, day: date });
   expect(restored.rows[0]?.count).toBe(1);
@@ -308,7 +431,7 @@ it('账号关闭保存后，新账号实例打开同一来源恢复结果，不�
 it('同月同范围重开复用原统计和后台任务；切换来源选择不创建新任务', async () => {
   fixture.read.mockResolvedValue({ rows: [], done: true });
   const caller = conversationCalendarRouter.createCaller({});
-  const input = { ...binding, month: '2027-01', day: '2027-01-10', targets: [] };
+  const input = { ...binding, mode: 'overview' as const, month: '2027-01', day: '2027-01-10' };
   const first = await caller.start(input);
   const task = await caller.background({ ...binding, id: first.id });
   const second = await caller.start({ ...input, day: '2027-01-01', kinds: [] });
@@ -328,7 +451,7 @@ it('同月同范围重开复用原统计和后台任务；切换来源选择不�
 it('普通关闭再打开仍复用原句柄；账号与月份不混用', async () => {
   fixture.read.mockResolvedValue({ rows: [], done: true });
   const caller = conversationCalendarRouter.createCaller({});
-  const input = { ...binding, month: '2027-02', day: '2027-02-10', targets: [] };
+  const input = { ...binding, mode: 'overview' as const, month: '2027-02', day: '2027-02-10' };
   const first = await caller.start(input);
   await caller.stop({ ...binding, id: first.id });
   await vi.runAllTimersAsync();
@@ -354,9 +477,9 @@ it('打开日历不注册任务，明确后台进行才注册一次；无需续�
   const caller = conversationCalendarRouter.createCaller({});
   const { id } = await caller.start({
     ...binding,
+    mode: 'overview',
     month: '2026-11',
     day: '2026-11-10',
-    targets: [],
   });
   expect(backgroundTasks.snapshot()).toHaveLength(0);
   const first = await caller.background({ ...binding, id });
@@ -384,9 +507,9 @@ it('直接关闭仍取消读取，不生成任务记录', async () => {
   const caller = conversationCalendarRouter.createCaller({});
   const { id } = await caller.start({
     ...binding,
+    mode: 'overview',
     month: '2026-11',
     day: '2026-11-10',
-    targets: [],
   });
   await caller.stop({ ...binding, id });
   release({ rows: [], done: true });
@@ -407,9 +530,9 @@ it('后台统计取消后提供重试，沿用同一任务且拒绝旧账号动�
   const caller = conversationCalendarRouter.createCaller({});
   const { id } = await caller.start({
     ...binding,
+    mode: 'overview',
     month: '2026-04',
     day: '2026-04-10',
-    targets: [],
   });
   const { taskId } = await caller.background({ ...binding, id });
   await vi.advanceTimersByTimeAsync(100);
@@ -428,12 +551,12 @@ it('后台统计取消后提供重试，沿用同一任务且拒绝旧账号动�
   expect(backgroundTasks.snapshot()[0]?.status).toBe('completed');
 });
 
-it('已归档的日历任务再次点击后台进行会注册新任务到当前列表', async () => {
+it('已归档的日历任务再次后台进行会注册新任务到当前列表', async () => {
   vi.setSystemTime(new Date('2026-11-09T12:00:00+08:00'));
   fixture.root = await mkdtemp(join(tmpdir(), 'weq-calendar-archived-rebackground-'));
   fixture.read.mockResolvedValue({ rows: [], done: true });
   const caller = conversationCalendarRouter.createCaller({});
-  const input = { ...binding, month: '2026-11', day: '2026-11-08', targets: [] };
+  const input = { ...binding, mode: 'overview' as const, month: '2026-11', day: '2026-11-08' };
   const first = await caller.start(input);
   const { taskId: firstTaskId } = await caller.background({ ...binding, id: first.id });
   await vi.runAllTimersAsync();
@@ -463,9 +586,8 @@ it('重启恢复后普通打开日历再切月（stop），不会把暂停或已
   fixture.read.mockReturnValueOnce(firstRead.promise).mockResolvedValue({ rows: [], done: true });
   const caller = conversationCalendarRouter.createCaller({});
   const scope = { uin: binding.expectedAccountUin, configId: binding.expectedAccountConfigId };
-  const input = { ...binding, month: '2026-11', day: '2026-11-08', targets: [] };
+  const input = { ...binding, mode: 'overview' as const, month: '2026-11', day: '2026-11-08' };
 
-  // 1. 暂停中的后台任务在重启并普通打开该月后切月，保持 paused，不变成 cancelled
   const first = await caller.start(input);
   const { taskId: pausedTaskId } = await caller.background({ ...binding, id: first.id });
   await vi.advanceTimersByTimeAsync(100);
@@ -485,7 +607,6 @@ it('重启恢复后普通打开日历再切月（stop），不会把暂停或已
     'paused',
   );
 
-  // 2. 已完成的后台任务在其他日期未扫描详情时被普通打开再切月，保持 completed，不变成 cancelled
   await backgroundTasks.act(pausedTaskId!, 'resume');
   await vi.runAllTimersAsync();
   expect(backgroundTasks.snapshot().find((task) => task.id === pausedTaskId)?.status).toBe(
@@ -515,7 +636,7 @@ it('取消或已归档的后台任务所在月份再次打开并切月时，不�
   fixture.read.mockReturnValueOnce(firstRead.promise).mockResolvedValue({ rows: [], done: true });
   const caller = conversationCalendarRouter.createCaller({});
   const scope = { uin: binding.expectedAccountUin, configId: binding.expectedAccountConfigId };
-  const input = { ...binding, month: '2026-11', day: '2026-11-08', targets: [] };
+  const input = { ...binding, mode: 'overview' as const, month: '2026-11', day: '2026-11-08' };
 
   const first = await caller.start(input);
   const { taskId } = await caller.background({ ...binding, id: first.id });
@@ -525,7 +646,6 @@ it('取消或已归档的后台任务所在月份再次打开并切月时，不�
   await vi.runAllTimersAsync();
   expect(backgroundTasks.snapshot().find((task) => task.id === taskId)?.status).toBe('cancelled');
 
-  // 重启恢复后普通打开同一月份再切月，不应把 cancelled 翻成 paused 再翻回 cancelled
   emitAccountClosing(fixture.session as never);
   await waitForCalendarWrites();
   fixture.session = { ...fixture.session };
@@ -552,6 +672,9 @@ it('personTargets 合并本地成员、漫游缓存与在线共同群，且带 s
   fixture.session.uidMap.uidByUin.mockImplementation((uin) =>
     uin === 10002n ? 'u_peer' : undefined,
   );
+  fixture.recentContacts.mockResolvedValue([
+    { chatType: 1, targetUid: 'u_peer', targetDisplayName: '林同学' },
+  ]);
   fixture.listUserGroupCodes.mockResolvedValue(['101']);
   fixture.calendarSenderGroups.mockResolvedValue(['102']);
   fixture.listAllGroups.mockResolvedValue([
@@ -576,37 +699,39 @@ it('personTargets 合并本地成员、漫游缓存与在线共同群，且带 s
     ],
   });
   expect(fixture.listUserGroupCodes).toHaveBeenCalledWith('u_peer', '10002', true);
-  // 对机器人/不可在线查询账号禁用在线共同关系时，不调用 commonRelationships
   fixture.commonRelationships.mockClear();
   await caller.personTargets({ ...binding, uid: 'u_bot', uin: '20002', allowOnlineCommon: false });
   expect(fixture.commonRelationships).not.toHaveBeenCalled();
 
   const date = '2026-10-08';
   const time = Date.parse(`${date}T12:00:00+08:00`) / 1000;
-  const targets = [
-    { kind: 'c2c' as const, conv: 'u_peer', name: '林同学', avatar: null, ancestors: [] },
-  ];
   fixture.read.mockResolvedValueOnce({
     rows: [{ conv: 'u_peer', time, anchor: { id: '1', seq: '1', time } }],
     done: true,
   });
-  const unfiltered = await caller.start({ ...binding, month: '2026-10', day: date, targets });
+  const unfiltered = await caller.start({
+    ...binding,
+    mode: 'overview',
+    month: '2026-10',
+    day: date,
+  });
   await vi.runAllTimersAsync();
   expect((await caller.poll({ ...binding, id: unfiltered.id, day: date })).rows[0]?.count).toBe(1);
 
   fixture.read.mockResolvedValueOnce({ rows: [], done: true });
   const filtered = await caller.start({
     ...binding,
+    mode: 'person',
     month: '2026-10',
     day: date,
-    targets,
-    scopeLabel: '林同学，私聊与共同群',
+    personName: '林同学',
     senderFilter: { uid: 'u_peer', uin: '10002' },
   });
   expect(filtered.id).not.toBe(unfiltered.id);
   const { taskId } = await caller.background({ ...binding, id: filtered.id });
   await vi.runAllTimersAsync();
   expect(await caller.openTask({ ...binding, taskId: taskId! })).toMatchObject({
+    mode: 'person',
     scopeLabel: '林同学，私聊与共同群',
     senderFilter: { uid: 'u_peer', uin: '10002' },
   });
@@ -620,8 +745,6 @@ it('dayPreview 支持群聊本地与漫游缓存从当日最晚向上分页归�
     kind: 'group' as const,
     conv: '42',
     name: '共同群',
-    avatar: null,
-    ancestors: [],
   };
   const makeLocalGroup = (id: bigint, seq: bigint, sendTime: bigint) => ({
     message: {
@@ -664,7 +787,6 @@ it('dayPreview 支持群聊本地与漫游缓存从当日最晚向上分页归�
   ]);
   fixture.browseDay
     .mockResolvedValueOnce({
-      // browseDay 按新到旧返回：seq 4 在前，seq 1 在后
       items: [
         makeLocalGroup(200n, 4n, BigInt(start + 180)),
         makeLocalGroup(100n, 1n, BigInt(start + 60)),
@@ -688,7 +810,6 @@ it('dayPreview 支持群聊本地与漫游缓存从当日最晚向上分页归�
   });
   expect(first.mode).toBe('qq');
   if (first.mode === 'qq') {
-    // 第一页取当日最晚 2 条（seq 4 与 roaming seq 2），并按旧到新返回用于底部展示
     expect(first.items.map((item) => item.msgSeq)).toEqual(['2', '4']);
     expect(first.hasMore).toBe(true);
     expect(first.nextCursor).toEqual({
@@ -725,8 +846,6 @@ it('dayPreview 支持群聊本地与漫游缓存从当日最晚向上分页归�
       kind: 'persona',
       conv: 'p1',
       name: '克隆体',
-      avatar: null,
-      ancestors: [],
       hiddenIds: { draft: ['draft-hidden'] },
     },
     day,

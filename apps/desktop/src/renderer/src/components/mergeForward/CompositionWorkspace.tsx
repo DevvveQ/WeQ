@@ -1,5 +1,7 @@
 import { acknowledgeForwardTask } from '../../state/backgroundTasks';
 import { EmptyState } from '../EmptyState';
+import { InlineAlert } from '../InlineAlert';
+import { ErrorState } from '../ErrorState';
 import { eventTimeFormatter } from '@weq/time';
 import { CompositionButton } from './CompositionButton';
 import { LoadingIndicator } from '../LoadingIndicator';
@@ -817,7 +819,26 @@ function CompositionWorkspaceBody({
     <>
       {!binding || config.isError ? (
         <div className="weq-composition-error" role={config.isError ? 'alert' : 'status'}>
-          {config.isError ? config.error.message : '正在读取当前账号…'}
+          {config.isError ? (
+            <ErrorState
+              error={config.error}
+              title="读取当前账号配置失败"
+              onRetry={() => void config.refetch()}
+              retrying={config.isFetching}
+              compact
+            />
+          ) : config.isFetched &&
+            !config.isFetching &&
+            !(config.data?.uin === self.uin && config.data.configId) ? (
+            <ErrorState
+              message="当前账号配置尚未就绪或已切换，请重试。"
+              title="账号绑定未就绪"
+              onRetry={() => void config.refetch()}
+              compact
+            />
+          ) : (
+            '正在读取当前账号…'
+          )}
         </div>
       ) : (
         <div className="weq-composition-columns">
@@ -858,19 +879,15 @@ function CompositionWorkspaceBody({
                 </p>
               ))}
               {entries.isError || (kind === 'history' && (saved.isError || history.isError)) ? (
-                <p role="alert">
-                  {entries.error?.message || saved.error?.message || history.error?.message}
-                  <CompositionButton
-                    type="button"
-                    onClick={() => {
-                      void entries.refetch();
-                      void saved.refetch();
-                      void history.refetch();
-                    }}
-                  >
-                    重试
-                  </CompositionButton>
-                </p>
+                <InlineAlert
+                  error={entries.error ?? saved.error ?? history.error}
+                  compact
+                  onRetry={() => {
+                    void entries.refetch();
+                    void saved.refetch();
+                    void history.refetch();
+                  }}
+                />
               ) : entries.isLoading ||
                 (kind === 'history' && (saved.isLoading || history.isLoading)) ? (
                 <p role="status">

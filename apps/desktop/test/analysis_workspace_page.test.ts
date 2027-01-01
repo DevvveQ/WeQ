@@ -87,9 +87,30 @@ vi.mock('../src/renderer/src/components/MemberAnalyticsDialog', () => ({
   MemberAnalyticsDialog: () =>
     createElement('div', { className: 'group-album-body' }, '成员报告正文'),
 }));
+vi.mock('../src/renderer/src/components/relationGraph/RelationGraphView', () => ({
+  RelationGraphView: ({ onOpenStarOrbit }: { onOpenStarOrbit?: () => void }) =>
+    createElement(
+      'div',
+      { className: 'weq-relgraph-fixture' },
+      '群交集图谱正文',
+      createElement('button', { type: 'button', onClick: onOpenStarOrbit }, '前往社交星轨'),
+    ),
+}));
+vi.mock('../src/renderer/src/views/star-orbit/StarOrbitView', () => ({
+  StarOrbitView: () =>
+    createElement('div', { className: 'weq-star-orbit-fixture' }, '社交星轨正文'),
+}));
+vi.mock('../src/renderer/src/views/meme-museum/MemeMuseumView', () => ({
+  MemeMuseumView: () =>
+    createElement('div', { className: 'weq-meme-museum-fixture' }, '表情包博物馆正文'),
+}));
 vi.mock('../src/renderer/src/views/annual-report/AnnualReportView', () => ({
   AnnualReportView: ({ configuredYear }: { configuredYear?: number }) =>
-    createElement('div', { className: 'weq-annual-fixture' }, `年度报告正文：${configuredYear}`),
+    createElement(
+      'div',
+      { className: 'weq-annual-fixture' },
+      `年度报告正文：${configuredYear ?? '默认'}`,
+    ),
 }));
 
 const sampleBuddyRequest: AnalysisReportRequest = {
@@ -150,6 +171,134 @@ function findButton(container: ParentNode, text: string): HTMLButtonElement {
   return button;
 }
 
+it('默认落地全宽「分析与洞察」总览门面，按需切入五大子模块并支持快捷切换与返回', async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const onSectionChange = vi.fn();
+  try {
+    await act(async () => root.render(createElement(AnalysisWorkspacePage, { onSectionChange })));
+
+    expect(host.querySelector('[data-analysis-surface="hub"]')).not.toBeNull();
+    expect(host.textContent).toContain('分析与洞察');
+    for (const id of [
+      'targeted',
+      'annual',
+      'group-intersection',
+      'star-orbit',
+      'meme-museum',
+    ] as const) {
+      expect(host.querySelector(`[data-insight-card="${id}"]`), id).not.toBeNull();
+    }
+    // 总览态不提前挂载重子模块
+    expect(host.querySelector('.weq-relgraph-fixture')).toBeNull();
+    expect(host.querySelector('.weq-annual-fixture')).toBeNull();
+
+    // 进入群交集，并从群交集内按钮直接切到社交星轨
+    await act(async () => {
+      host
+        .querySelector<HTMLButtonElement>('[data-insight-card="group-intersection"] button')!
+        .click();
+      await vi.dynamicImportSettled();
+    });
+    await vi.waitFor(() => {
+      expect(host.querySelector('.weq-relgraph-fixture')).not.toBeNull();
+    });
+    expect(onSectionChange).toHaveBeenLastCalledWith('group-intersection');
+
+    await act(async () => {
+      findButton(host, '前往社交星轨').click();
+      await vi.dynamicImportSettled();
+    });
+    await vi.waitFor(() => {
+      expect(host.querySelector('.weq-star-orbit-fixture')).not.toBeNull();
+    });
+    expect(onSectionChange).toHaveBeenLastCalledWith('star-orbit');
+
+    // 通过顶部快捷切换切到表情包博物馆与年度报告
+    const switcher = host.querySelector('[aria-label="切换分析与洞察模块"]')!;
+    await act(async () => {
+      findButton(switcher, '表情包博物馆').click();
+      await vi.dynamicImportSettled();
+    });
+    await vi.waitFor(() => {
+      expect(host.querySelector('.weq-meme-museum-fixture')).not.toBeNull();
+    });
+
+    await act(async () => {
+      findButton(switcher, '年度报告').click();
+      await vi.dynamicImportSettled();
+    });
+    await vi.waitFor(() => {
+      expect(host.querySelector('.weq-annual-fixture')).not.toBeNull();
+    });
+
+    // 返回总览
+    await act(async () => findButton(host, '分析与洞察').click());
+    expect(host.querySelector('[data-analysis-surface="hub"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it('父组件受控回写 initialSection / activeReport 时，从总览点「已保存报告」与退出报告不会被打回「新建分析」', async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  let currentSection:
+    | 'hub'
+    | 'targeted'
+    | 'annual'
+    | 'group-intersection'
+    | 'star-orbit'
+    | 'meme-museum' = 'hub';
+  let currentReport: AnalysisReportRequest | null = null;
+  const renderWrapped = () =>
+    root.render(
+      createElement(AnalysisWorkspacePage, {
+        initialSection: currentSection,
+        onSectionChange: (next) => {
+          currentSection = next;
+          renderWrapped();
+        },
+        initialTab: 'create',
+        requestRevision: 1,
+        activeReport: currentReport,
+        onActiveReportChange: (next) => {
+          currentReport = next;
+          renderWrapped();
+        },
+      }),
+    );
+  try {
+    await act(async () => renderWrapped());
+    expect(host.querySelector('[data-analysis-surface="hub"]')).not.toBeNull();
+
+    // 从总览点击「查看已保存报告」，父级回写 initialSection='targeted' 时仍保持在「已保存报告」页签
+    await act(async () => findButton(host, '查看已保存报告').click());
+    expect(
+      host.querySelector('[role="radiogroup"][aria-label="数据分析视图"] [aria-checked="true"]')
+        ?.textContent,
+    ).toBe('已保存报告');
+
+    // 打开报告后再点「返回报告列表」，父级回写 activeReport=null 时仍停留在「已保存报告」页签
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="查看报告 林同学"]')!.click(),
+    );
+    expect(host.querySelector('.weq-analysis-workspace.is-reading')).not.toBeNull();
+    await act(async () => findButton(host, '返回报告列表').click());
+    expect(host.querySelector('.weq-analysis-workspace.is-reading')).toBeNull();
+    expect(
+      host.querySelector('[role="radiogroup"][aria-label="数据分析视图"] [aria-checked="true"]')
+        ?.textContent,
+    ).toBe('已保存报告');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
 it('顶部 SegmentedControl 切换「新建分析 / 已保存报告」，点报告页内全宽直读且无套娃 Modal', async () => {
   const host = document.createElement('div');
   document.body.append(host);
@@ -157,7 +306,12 @@ it('顶部 SegmentedControl 切换「新建分析 / 已保存报告」，点报�
   const onActiveReportChange = vi.fn();
   try {
     await act(async () =>
-      root.render(createElement(AnalysisWorkspacePage, { onActiveReportChange })),
+      root.render(
+        createElement(AnalysisWorkspacePage, {
+          initialSection: 'targeted',
+          onActiveReportChange,
+        }),
+      ),
     );
 
     const tabs = host.querySelector('[role="radiogroup"][aria-label="数据分析视图"]')!;
@@ -226,7 +380,9 @@ it('新建分析生成后直接在页内打开报告，前台运行中点击返�
   };
 
   try {
-    await act(async () => root.render(createElement(AnalysisWorkspacePage, {})));
+    await act(async () =>
+      root.render(createElement(AnalysisWorkspacePage, { initialSection: 'targeted' })),
+    );
     await act(async () =>
       host.querySelector<HTMLButtonElement>('[data-analysis-choice="777"]')!.click(),
     );

@@ -36,6 +36,9 @@
 .weq-reference-export {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   gap: 12px;
   padding: 16px;
   min-width: 0;

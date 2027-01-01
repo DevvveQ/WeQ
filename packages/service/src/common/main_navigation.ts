@@ -10,7 +10,9 @@
  * 边界规则：
  * - 菜单按钮（`tools`）唯一固定在左栏最底，不在可配列表中、不可隐藏或移出。
  * - `settings`（设置）可在 `top` / `bottom` / `menu` 三档自由摆放与排序，但不可放入 `hidden`。
- * - 17 个有独立页面的入口支持全部四档（`top` / `bottom` / `menu` / `hidden`）。
+ * - 12 个有独立页面的入口支持全部四档（`top` / `bottom` / `menu` / `hidden`）。
+ *   其中 `analysis`（「分析与洞察」）收拢定向分析、年度报告、群交集、社交星轨与表情包博物馆；
+ *   `calendar`（「会话日历」）收拢全会话、指定联系人与那年今日。
  * - 2 个无独立页面的工具（`announcements` / `assistant`）
  *   严禁放入 `top` / `bottom` 主导航，仅允许 `menu` / `hidden`。
  * - 任务（`tasks`）严禁放入主导航，独立由 `tasksPlacement` 控制三态：
@@ -29,17 +31,26 @@ export const PAGE_NAVIGATION_IDS = [
   'mail',
   'collections',
   'dressup',
-  'group-intersection',
-  'annual',
-  'star-orbit',
-  'meme-museum',
-  'on-this-day',
   'analysis',
   'export',
   'calendar',
   'composition',
 ] as const;
 export type PageNavigationId = (typeof PAGE_NAVIGATION_IDS)[number];
+
+/** 旧版独立一级入口折叠映射：读取历史偏好时平滑归并至新聚合页。 */
+const LEGACY_CONSOLIDATED_NAVIGATION_MAP: Readonly<Record<string, PageNavigationId>> = {
+  'group-intersection': 'analysis',
+  annual: 'analysis',
+  'star-orbit': 'analysis',
+  'meme-museum': 'analysis',
+  'on-this-day': 'calendar',
+};
+const LEGACY_CONSOLIDATED_IDS = Object.keys(LEGACY_CONSOLIDATED_NAVIGATION_MAP);
+
+function isLegacyConsolidatedNavigationId(value: unknown): value is string {
+  return typeof value === 'string' && Object.hasOwn(LEGACY_CONSOLIDATED_NAVIGATION_MAP, value);
+}
 
 export const SETTINGS_NAVIGATION_ID = 'settings' as const;
 export type SettingsNavigationId = typeof SETTINGS_NAVIGATION_ID;
@@ -53,6 +64,7 @@ export const MAIN_NAVIGATION_ITEM_IDS = [
   ...TOOL_NAVIGATION_IDS,
 ] as const;
 export type MainNavigationItemId = (typeof MAIN_NAVIGATION_ITEM_IDS)[number];
+const MAX_STORED_ZONE_ITEMS = MAIN_NAVIGATION_ITEM_IDS.length + LEGACY_CONSOLIDATED_IDS.length;
 
 /** 兼容旧引用别名 */
 export const CUSTOMIZABLE_MAIN_NAVIGATION_IDS = MAIN_NAVIGATION_ITEM_IDS;
@@ -83,11 +95,6 @@ export const MAIN_NAVIGATION_PRESET_LAYOUTS = {
       'channel',
       'mail',
       'dressup',
-      'group-intersection',
-      'annual',
-      'star-orbit',
-      'meme-museum',
-      'on-this-day',
       'analysis',
       'export',
       'calendar',
@@ -110,16 +117,7 @@ export const MAIN_NAVIGATION_PRESET_LAYOUTS = {
       'composition',
       'announcements',
     ],
-    hidden: [
-      'home',
-      'dressup',
-      'group-intersection',
-      'annual',
-      'star-orbit',
-      'meme-museum',
-      'on-this-day',
-      'assistant',
-    ],
+    hidden: ['home', 'dressup', 'assistant'],
     tasksPlacement: 'menu-entry',
   },
   tg: {
@@ -132,11 +130,6 @@ export const MAIN_NAVIGATION_PRESET_LAYOUTS = {
       'channel',
       'mail',
       'dressup',
-      'group-intersection',
-      'annual',
-      'star-orbit',
-      'meme-museum',
-      'on-this-day',
       'calendar',
       'composition',
       'announcements',
@@ -145,22 +138,9 @@ export const MAIN_NAVIGATION_PRESET_LAYOUTS = {
     tasksPlacement: 'menu-entry',
   },
   dense: {
-    top: [
-      'home',
-      'messages',
-      'contacts',
-      'qzone',
-      'channel',
-      'mail',
-      'collections',
-      'group-intersection',
-      'annual',
-      'star-orbit',
-      'meme-museum',
-      'on-this-day',
-    ],
+    top: ['home', 'messages', 'contacts', 'qzone', 'channel', 'mail', 'collections', 'analysis'],
     bottom: ['dressup', 'settings'],
-    menu: ['analysis', 'export', 'calendar', 'composition', 'announcements', 'assistant'],
+    menu: ['export', 'calendar', 'composition', 'announcements', 'assistant'],
     hidden: [],
     tasksPlacement: 'menu-expanded',
   },
@@ -225,7 +205,8 @@ function cloneLayout(layout: MainNavigationLayout): MainNavigationLayout {
 /**
  * 校验跨端共享偏好 patch。
  * 严格拒绝越界分区（如工具放进 top/bottom、设置放进 hidden）、未知/锁定 ID 及重复 ID；
- * 同时兼容旧两区格式 `{ rail, workspace }` 以便平滑升级，实际读取统一走 `normalizeMainNavigationLayout`。
+ * 同时兼容旧两区格式 `{ rail, workspace }` 与历史已折叠的一级页 ID 以便老用户平滑读库与恢复备份，
+ * 实际读取统一走 `normalizeMainNavigationLayout`。
  */
 export function isValidMainNavigationLayout(value: unknown): value is MainNavigationLayout {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -237,9 +218,13 @@ export function isValidMainNavigationLayout(value: unknown): value is MainNaviga
     if (!Array.isArray(record.rail) || !Array.isArray(record.workspace)) return false;
     const seen = new Set<string>();
     for (const list of [record.rail, record.workspace]) {
-      if (list.length > MAIN_NAVIGATION_ITEM_IDS.length) return false;
+      if (list.length > MAX_STORED_ZONE_ITEMS) return false;
       for (const item of list) {
-        if (!isMainNavigationItemId(item) || seen.has(item)) return false;
+        if (
+          (!isMainNavigationItemId(item) && !isLegacyConsolidatedNavigationId(item)) ||
+          seen.has(item)
+        )
+          return false;
         seen.add(item);
       }
     }
@@ -259,11 +244,19 @@ export function isValidMainNavigationLayout(value: unknown): value is MainNaviga
 
   const seen = new Set<string>();
   const checkZone = (zone: MainNavigationZone, list: unknown[]): boolean => {
-    if (list.length > MAIN_NAVIGATION_ITEM_IDS.length) return false;
+    if (list.length > MAX_STORED_ZONE_ITEMS) return false;
     for (const item of list) {
-      if (!isMainNavigationItemId(item) || seen.has(item) || !canPlaceInZone(item, zone))
-        return false;
-      seen.add(item);
+      if (seen.has(String(item))) return false;
+      if (isMainNavigationItemId(item)) {
+        if (!canPlaceInZone(item, zone)) return false;
+        seen.add(item);
+        continue;
+      }
+      if (isLegacyConsolidatedNavigationId(item)) {
+        seen.add(item);
+        continue;
+      }
+      return false;
     }
     return true;
   };
@@ -278,8 +271,9 @@ export function isValidMainNavigationLayout(value: unknown): value is MainNaviga
 /**
  * 归一化四档布局：
  * - 支持四档结构、旧两区 `{ rail, workspace }` 迁移与旧 `home.showHome === false` 兼容；
+ * - 平滑折叠旧版独立一级项（群交集/年度报告/社交星轨/表情包博物馆 → `analysis`，那年今日 → `calendar`）；
  * - 强制守住边界：工具不进 `top`/`bottom`，`settings` 不进 `hidden`，`tools` 不进任何分区；
- * - 补回升级新增的入口到默认分区末尾，确保全量 20 项唯一完整。
+ * - 补回升级新增的入口到默认分区末尾，确保全量 15 项唯一完整。
  */
 export function normalizeMainNavigationLayout(
   value: unknown,
@@ -321,7 +315,13 @@ export function normalizeMainNavigationLayout(
 
   const pushToZone = (zone: MainNavigationZone, raw: unknown) => {
     if (!Array.isArray(raw)) return;
-    for (const item of raw) {
+    for (const rawItem of raw) {
+      // hidden 中的旧折叠项不反向隐藏新聚合页（如旧版无 calendar 一级项但隐藏了 on-this-day）；
+      // 仅当原配置显式隐藏了 analysis / calendar 本身时才保留在 hidden。
+      if (zone === 'hidden' && isLegacyConsolidatedNavigationId(rawItem)) continue;
+      const item = isLegacyConsolidatedNavigationId(rawItem)
+        ? LEGACY_CONSOLIDATED_NAVIGATION_MAP[rawItem]
+        : rawItem;
       if (!isMainNavigationItemId(item) || seen.has(item)) continue;
       if (!canPlaceInZone(item, zone)) {
         // 越界旧数据安全落回：工具落 menu，设置落 bottom
@@ -397,7 +397,7 @@ export function isMainNavigationVisible(
   return mainNavigationZoneOf(layout, id) !== 'hidden';
 }
 
-/** 获取首个可见的独立页面（用于隐藏当前页/启动页时自动回退；若 17 页全隐藏则回退至设置页）。 */
+/** 获取首个可见的独立页面（用于隐藏当前页/启动页时自动回退；若 12 页全隐藏则回退至设置页）。 */
 export function firstVisiblePageView(
   layout: MainNavigationLayout,
 ): PageNavigationId | SettingsNavigationId {

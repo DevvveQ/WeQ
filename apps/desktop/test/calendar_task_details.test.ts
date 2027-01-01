@@ -96,7 +96,7 @@ it('任务详情读取按天进度和日志，保留暂停操作', async () => {
     expect(host.querySelector('progress[aria-label="当月进度"]')?.getAttribute('value')).toBe('0');
     expect(host.textContent).toContain('等待可用读取连接，将自动继续');
     expect(host.textContent).toContain('漫游缓存');
-    const logs = host.querySelector<HTMLButtonElement>('.weq-exp-detail-tasklog-head')!;
+    const logs = host.querySelector<HTMLButtonElement>('.weq-task-log-disclosure-head')!;
     await act(async () => logs.click());
     expect(fixture.query.mock.lastCall?.[0].includeLogs).toBe(false);
     await act(async () => logs.click());

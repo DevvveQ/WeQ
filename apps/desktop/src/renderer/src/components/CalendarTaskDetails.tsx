@@ -3,6 +3,7 @@ import type { CalendarControlAction } from '@weq/service/conversation-calendar';
 import type { BackgroundTaskScope } from '../../../shared/background_task';
 import { client, trpc } from '../trpc/client';
 import { CalendarStatisticsProgress } from './CalendarStatisticsProgress';
+import { InlineAlert } from './InlineAlert';
 
 export function CalendarTaskDetails({
   taskId,
@@ -14,7 +15,7 @@ export function CalendarTaskDetails({
   running: boolean;
 }) {
   const [open, setOpen] = useState(true);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const binding = { expectedAccountUin: scope?.uin, expectedAccountConfigId: scope?.configId };
   const query = trpc.account.calendarOverview.task.useQuery(
@@ -31,11 +32,11 @@ export function CalendarTaskDetails({
     },
   );
   const value = query.data;
-  const failure = error || query.error?.message;
+  const failure = error ?? query.error;
   async function control(scope: 'month' | 'day', action: CalendarControlAction, day?: string) {
     if (!value || busy) return;
     setBusy(true);
-    setError('');
+    setError(null);
     try {
       await client.account.calendarOverview.control.mutate({
         ...binding,
@@ -46,20 +47,29 @@ export function CalendarTaskDetails({
       });
       await query.refetch();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setError(failure);
     } finally {
       setBusy(false);
     }
   }
   return (
     <div className="weq-calendar-task-details" data-privacy-sensitive>
-      {failure ? <p role="alert">{failure}</p> : null}
+      {failure ? (
+        <InlineAlert
+          error={failure}
+          compact
+          onRetry={query.error ? () => void query.refetch() : undefined}
+        />
+      ) : null}
       {value || !failure ? (
         <CalendarStatisticsProgress
           onControl={(scope, action, day) => void control(scope, action, day)}
           snapshot={value?.snapshot}
           busy={busy}
+          error={failure}
+          onRetry={query.error ? () => void query.refetch() : undefined}
           statusText={!value ? '正在读取统计…' : undefined}
+          showLogs
           logOpen={open}
           onLogOpenChange={setOpen}
         />

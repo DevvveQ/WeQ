@@ -76,31 +76,39 @@ export function useChatShellController({
   const [view, setView] = usePageState<MainView>(
     'shell:view',
     startupView ?? initialView,
-    z.enum([
-      'home',
-      'messages',
-      'contacts',
-      'more',
-      'collections',
-      'guild-direct',
-      'export',
-      'analysis',
-      'calendar',
-      'composition',
-      'agentlab',
-      'cache',
-      'tools',
-      'qzone',
-      'mail',
-      'channel',
-      'group-intersection',
-      'annual',
-      'star-orbit',
-      'meme-museum',
-      'on-this-day',
-      'settings',
-      'dressup',
-    ]),
+    z.preprocess(
+      (raw) => {
+        if (
+          raw === 'group-intersection' ||
+          raw === 'annual' ||
+          raw === 'star-orbit' ||
+          raw === 'meme-museum'
+        )
+          return 'analysis';
+        if (raw === 'on-this-day') return 'calendar';
+        return raw;
+      },
+      z.enum([
+        'home',
+        'messages',
+        'contacts',
+        'more',
+        'collections',
+        'guild-direct',
+        'export',
+        'analysis',
+        'calendar',
+        'composition',
+        'agentlab',
+        'cache',
+        'tools',
+        'qzone',
+        'mail',
+        'channel',
+        'settings',
+        'dressup',
+      ]),
+    ),
   );
   const viewSnapshotKey = usePageSnapshotKey('shell:view');
   const startupRecorded = useRef(false);
@@ -137,7 +145,7 @@ export function useChatShellController({
     false,
     pageValue.boolean,
   );
-  const contactOverviewOpen = view === 'group-intersection';
+  const contactOverviewOpen = view === 'analysis';
   const [selectedContactId, setSelectedContactId] = usePageState<string | null>(
     'shell:contact',
     null,
@@ -595,7 +603,7 @@ export function useChatShellController({
   ]);
 
   const openContactOverview = useCallback(() => {
-    switchView('group-intersection', 'open');
+    switchView('analysis', 'open');
   }, [switchView]);
 
   const selectConversation = useCallback(

@@ -44,7 +44,7 @@ function Fixture() {
         query={shell.query}
         contactTab={shell.contactTab}
         activeNotice={shell.contactNotice}
-        sidebarWidth={shell.view === 'group-intersection' ? 0 : shell.sidebarWidth}
+        sidebarWidth={shell.view === 'analysis' ? 0 : shell.sidebarWidth}
         mainOpen={shell.mainOpen}
         messageBadgeCount={0}
         contactBadgeCount={2}
@@ -63,7 +63,7 @@ function Fixture() {
           </div>
         }
         mainContent={
-          shell.view === 'group-intersection' ? (
+          shell.view === 'analysis' ? (
             <div className="weq-contact-overview">
               <header className="weq-contact-overview-toolbar">
                 <button

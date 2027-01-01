@@ -52,6 +52,7 @@ export const NAVIGATION_FEATURES = {
     docs: ['guide/album-qzone.md#feature-channels.direct-messages'],
   }),
   annual: defineFeature('analysis.annual-report', 'analysis', '年度报告', ['年度总结'], {
+    parentId: 'analysis.workspace',
     navigation: 'search',
     docs: ['guide/analytics.md'],
   }),
@@ -70,9 +71,10 @@ export const NAVIGATION_FEATURES = {
   analysis: defineFeature(
     'analysis.workspace',
     'analysis',
-    '分析',
-    ['数据分析', '聊天分析', '统计'],
+    '分析与洞察',
+    ['分析', '数据分析', '聊天分析', '统计', '洞察'],
     {
+      summary: '聚合定向分析、年度报告、群交集、社交星轨与表情包博物馆。',
       context: ['account'],
       navigation: 'search',
       docs: ['guide/analytics.md'],
@@ -135,6 +137,7 @@ export const NAVIGATION_FEATURES = {
     '群交集',
     ['群成员重合', '关系图谱', '群友圈子', '群聊网络'],
     {
+      parentId: 'analysis.workspace',
       context: ['account'],
       navigation: 'search',
       docs: ['guide/relation-graph.md#feature-groups.intersection'],
@@ -146,6 +149,7 @@ export const NAVIGATION_FEATURES = {
     '社交星轨',
     ['星轨', '关系星轨', '互动星轨', '延时回放'],
     {
+      parentId: 'analysis.workspace',
       summary: '按月查看好友与群聊的互动轨迹与变化。',
       context: ['account'],
       navigation: 'search',
@@ -158,6 +162,7 @@ export const NAVIGATION_FEATURES = {
     '表情包博物馆',
     ['梗图博物馆', '斗图考古', '梗起源', '表情包考古'],
     {
+      parentId: 'analysis.workspace',
       summary: '增量收录表情与高频复用梗图，追踪首发起源与跨群扩散链。',
       context: ['account'],
       navigation: 'search',
@@ -170,6 +175,7 @@ export const NAVIGATION_FEATURES = {
     '那年今日',
     ['历史今日', '往年今日', '随机看一天', '同日回顾'],
     {
+      parentId: 'messages.calendar',
       summary: '按北京时间查看历年同日聊天记录，支持随机抽取一天回顾。',
       context: ['account'],
       navigation: 'search',

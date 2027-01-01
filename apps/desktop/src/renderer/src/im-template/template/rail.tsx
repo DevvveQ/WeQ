@@ -5,12 +5,9 @@ import { UsersIcon } from '@phosphor-icons/react/dist/csr/Users';
 import { HashIcon } from '@phosphor-icons/react/dist/csr/Hash';
 import { EnvelopeSimpleIcon } from '@phosphor-icons/react/dist/csr/EnvelopeSimple';
 import { BookmarkSimpleIcon } from '@phosphor-icons/react/dist/csr/BookmarkSimple';
-import { GraphIcon } from '@phosphor-icons/react/dist/csr/Graph';
-import { BookOpenTextIcon } from '@phosphor-icons/react/dist/csr/BookOpenText';
 import { PaletteIcon } from '@phosphor-icons/react/dist/csr/Palette';
-import { PlanetIcon } from '@phosphor-icons/react/dist/csr/Planet';
-import { SmileyStickerIcon } from '@phosphor-icons/react/dist/csr/SmileySticker';
-import { CalendarHeartIcon } from '@phosphor-icons/react/dist/csr/CalendarHeart';
+import { ChartBarIcon } from '@phosphor-icons/react/dist/csr/ChartBar';
+import { CalendarDotsIcon } from '@phosphor-icons/react/dist/csr/CalendarDots';
 import { SquaresFourIcon } from '@phosphor-icons/react/dist/csr/SquaresFour';
 import { GearSixIcon } from '@phosphor-icons/react/dist/csr/GearSix';
 import { ArrowDownToLine, ArrowUpToLine, EyeOff, FolderInput } from 'lucide-react';
@@ -123,12 +120,9 @@ const railGlyphs = {
   channel: HashIcon,
   mail: EnvelopeSimpleIcon,
   collections: BookmarkSimpleIcon,
-  'group-intersection': GraphIcon,
-  annual: BookOpenTextIcon,
   dressup: PaletteIcon,
-  'star-orbit': PlanetIcon,
-  'meme-museum': SmileyStickerIcon,
-  'on-this-day': CalendarHeartIcon,
+  analysis: ChartBarIcon,
+  calendar: CalendarDotsIcon,
   settings: GearSixIcon,
   tools: SquaresFourIcon,
 };

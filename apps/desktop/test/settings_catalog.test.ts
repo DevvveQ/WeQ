@@ -184,7 +184,7 @@ describe('feature_search', () => {
         target: { kind: 'view', view: 'export' },
       });
       expect(searchAppEntries('数据分析')[0]).toMatchObject({
-        title: '分析',
+        title: '分析与洞察',
         target: { kind: 'view', view: 'analysis' },
       });
       expect(searchAppEntries('会话日历')[0]).toMatchObject({
@@ -222,7 +222,15 @@ describe('feature_search', () => {
     });
 
     it('功能指向真实入口，设置别名指向具体控件而不是执行配置变更', () => {
-      expect(searchAppEntries('年度报告')[0]?.target).toEqual({ kind: 'view', view: 'annual' });
+      expect(searchAppEntries('年度报告')[0]?.target).toEqual({
+        kind: 'tool',
+        tool: 'analysis',
+        analysisSection: 'annual',
+      });
+      expect(searchAppEntries('那年今日')[0]?.target).toEqual({
+        kind: 'conversation-calendar',
+        mode: 'on-this-day',
+      });
       expect(searchAppEntries('导出查看器')[0]?.target).toEqual({
         kind: 'tool',
         tool: 'export',
@@ -231,6 +239,7 @@ describe('feature_search', () => {
       expect(searchAppEntries('分析报告')[0]?.target).toEqual({
         kind: 'tool',
         tool: 'analysis',
+        analysisSection: 'targeted',
         analysisTab: 'reports',
       });
       for (const keyword of ['主题模式', '基础模式', '深色模式']) {

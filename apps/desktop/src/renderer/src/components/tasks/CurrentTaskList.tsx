@@ -1,4 +1,5 @@
 import { ToolbarLabel } from '../CompactToolbar';
+import { userErrorMessage } from '../../lib/formatUserError';
 import { observeCompactToolbar } from '../CompactToolbar.shared';
 import { NumericText } from '../NumericText';
 import {
@@ -1354,7 +1355,7 @@ export function CurrentTaskList({
     Boolean(active && (roaming.isInitialLoading ?? roaming.isLoading)) ||
     Boolean(active && (flash.isInitialLoading ?? flash.isLoading)) ||
     background.loading ||
-    !archive.ready;
+    (!archive.ready && !archive.error);
   const selectedId = ordered.some((item) => item.id === selected) ? selected : null;
   const missingFocusedTask =
     layout !== 'compact' &&
@@ -1577,22 +1578,22 @@ export function CurrentTaskList({
       ) : null}
       {roaming.error && !roamingConnectionError ? (
         <p role="alert" className="weq-current-tasks-notice">
-          漫游任务读取失败：{roaming.error.message}
+          漫游任务读取失败：{userErrorMessage(roaming.error)}
         </p>
       ) : null}
       {flash.error && !flashConnectionError ? (
         <p role="alert" className="weq-current-tasks-notice">
-          闪传任务读取失败：{flash.error.message}
+          闪传任务读取失败：{userErrorMessage(flash.error)}
         </p>
       ) : null}
       {background.error && !backgroundConnectionError ? (
         <p role="alert" className="weq-current-tasks-notice">
-          后台任务读取失败：{background.error.message}
+          后台任务读取失败：{userErrorMessage(background.error)}
         </p>
       ) : null}
       {archive.error && !archiveConnectionError ? (
         <p role="alert" className="weq-current-tasks-notice">
-          任务归档读取失败：{archive.error.message}
+          任务归档读取失败：{userErrorMessage(archive.error)}
         </p>
       ) : null}
       {!visibleItems.length && hasConnectionError ? (

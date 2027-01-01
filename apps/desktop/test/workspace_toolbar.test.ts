@@ -262,7 +262,7 @@ describe('工作菜单与内容工具范围', () => {
       openTool('归档与导出');
       expect(document.querySelector('[data-fixed-scope="false"]')).not.toBeNull();
       act(() => document.querySelector<HTMLButtonElement>('[aria-label="关闭工具"]')!.click());
-      openTool('分析');
+      openTool('分析与洞察');
       expect(document.querySelector('[aria-label="报告类型"]')).toBeNull();
       expect(document.querySelector('[aria-label="搜索分析对象"]')).toBeNull();
       expect(document.querySelector('[aria-label="分析时间范围"]')).not.toBeNull();
@@ -301,13 +301,13 @@ describe('工作菜单与内容工具范围', () => {
           }),
         ),
       );
-      openTool('分析');
+      openTool('分析与洞察');
       expect(document.querySelector('[aria-label="报告类型"]')).toBeNull();
       expect(document.querySelector('[aria-label="搜索分析对象"]')).toBeNull();
       expect(document.querySelector('[aria-label="分析时间范围"]')).not.toBeNull();
       act(() => document.querySelector<HTMLButtonElement>('[aria-label="关闭工具"]')!.click());
       act(() => root.render(workspaceTools({ workspace: { view: 'settings' } })));
-      openTool('分析');
+      openTool('分析与洞察');
       expect(document.querySelector('[aria-label="报告类型"]')).not.toBeNull();
       expect(document.querySelector('[aria-label="搜索分析对象"]')).not.toBeNull();
     } finally {
@@ -581,7 +581,7 @@ describe('工作菜单与内容工具范围', () => {
       ];
       expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
         '任务',
-        '分析',
+        '分析与洞察',
         '归档与导出',
         '合成',
         '官方公告',
@@ -592,13 +592,13 @@ describe('工作菜单与内容工具范围', () => {
         ),
       ];
       expect(pinButtons.map((button) => button.getAttribute('aria-label'))).toEqual([
-        '将分析固定到左栏',
+        '将分析与洞察固定到左栏',
         '将归档与导出固定到左栏',
         '将合成固定到左栏',
       ]);
-      openTool('分析');
+      openTool('分析与洞察');
       expect(analysis).not.toHaveBeenCalled();
-      expect(document.querySelector('#weq-tools-title')?.textContent).toBe('分析');
+      expect(document.querySelector('#weq-tools-title')?.textContent).toBe('分析与洞察');
       expect(document.querySelector('[aria-label="报告类型"]')).not.toBeNull();
       expect(activeMenu()).toBeUndefined();
       const reportsTab = [

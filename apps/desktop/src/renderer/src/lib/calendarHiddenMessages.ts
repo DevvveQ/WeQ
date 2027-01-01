@@ -1,5 +1,41 @@
 import type { CalendarTarget } from '@weq/service/conversation-calendar';
 
+/** 读取本地克隆会话的隐藏消息 ID 映射（仅含纯 ID，供后端统计过滤）。 */
+export function readCloneHiddenIds(
+  storage: Pick<Storage, 'length' | 'key' | 'getItem'>,
+): Record<string, Record<string, string[]>> | undefined {
+  const prefix = 'chat-template.hiddenMessages.virtual:clone:';
+  const map: Record<string, Record<string, string[]>> = {};
+  let count = 0;
+  try {
+    for (let index = 0; index < storage.length; index++) {
+      const key = storage.key(index);
+      if (!key?.startsWith(prefix)) continue;
+      const tail = key.slice(prefix.length);
+      const separator = tail.lastIndexOf(':');
+      if (separator < 0) continue;
+      const ownerKey = tail.slice(0, separator);
+      const sessionKey = tail.slice(separator + 1);
+      if (!ownerKey || !sessionKey) continue;
+      let value: unknown;
+      try {
+        value = JSON.parse(storage.getItem(key) ?? '[]');
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(value)) continue;
+      const ids = value.filter((id): id is string => typeof id === 'string');
+      if (!ids.length) continue;
+      map[ownerKey] ??= {};
+      map[ownerKey]![sessionKey] = ids;
+      count++;
+    }
+  } catch {
+    return undefined;
+  }
+  return count > 0 ? map : undefined;
+}
+
 /** 克隆的本地隐藏标记与 ChatPane 使用同一持久身份，不读取消息正文。 */
 export async function calendarTargetsWithHiddenMessages(
   targets: CalendarTarget[],

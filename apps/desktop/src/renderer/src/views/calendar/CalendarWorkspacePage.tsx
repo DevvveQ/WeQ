@@ -1,5 +1,18 @@
 import * as timeFormat from '@weq/time';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  Component,
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ErrorInfo,
+  type ReactNode,
+} from 'react';
 import {
   ArrowLeft,
   CalendarDays,
@@ -12,6 +25,8 @@ import {
 } from 'lucide-react';
 import { ConversationOverviewCalendar } from '../../components/ConversationOverviewCalendar';
 import { EmptyState } from '../../components/EmptyState';
+import { InlineAlert } from '../../components/InlineAlert';
+import { LoadingIndicator } from '../../components/LoadingIndicator';
 import { PageShell } from '../../components/PageShell';
 import { QqAvatar } from '../../components/QqAvatar';
 import { useTabActive } from '../../components/RetainedTabs.shared';
@@ -22,7 +37,6 @@ import type { CalendarTaskOpening, PersonCalendarOpening } from '../../lib/calen
 import { filterByName } from '../../lib/nameSearch';
 import { trpc } from '../../trpc/client';
 import {
-  buildPersonCalendarTargets,
   CALENDAR_WORKSPACE_MODES,
   calendarPersonIdentityKey,
   isDirectQqSearchQuery,
@@ -32,6 +46,57 @@ import {
   type CalendarWorkspacePageProps,
 } from './CalendarWorkspacePage.shared';
 import './calendar-workspace.css';
+
+const LazyOnThisDayView = lazy(() =>
+  import('../on-this-day/OnThisDayView').then((mod) => ({ default: mod.OnThisDayView })),
+);
+
+class OnThisDayErrorBoundary extends Component<
+  { resetKey: string; onFallbackOverview: () => void; children: ReactNode },
+  { error: Error | null }
+> {
+  override state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  override componentDidCatch(_error: Error, _info: ErrorInfo) {
+    // 边界内隔离异常，避免击穿会话日历页。
+  }
+
+  override componentDidUpdate(prevProps: { resetKey: string }) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.error) {
+      this.setState({ error: null });
+    }
+  }
+
+  override render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="weq-calendar-picker-placeholder" role="alert">
+        <p>那年今日暂时无法展示，请重试或切回全会话日历。</p>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button
+            type="button"
+            className="weq-calendar-inline-btn"
+            onClick={() => this.setState({ error: null })}
+          >
+            <RefreshCw size={14} aria-hidden />
+            <span>重试加载</span>
+          </button>
+          <button
+            type="button"
+            className="weq-calendar-inline-btn"
+            onClick={this.props.onFallbackOverview}
+          >
+            <span>返回全会话</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+}
 
 interface PeerDirectoryRow {
   uid: string;
@@ -65,10 +130,9 @@ function toPersonOpening(option: CalendarContactOption): PersonCalendarOpening {
 }
 
 export function CalendarWorkspacePage({
-  targets,
+  targets = [],
   knownTargets,
-  scope,
-  ready,
+  ready = true,
   directoryError,
   sourceRevision,
   binding,
@@ -79,11 +143,13 @@ export function CalendarWorkspacePage({
   task,
   contacts,
   onLocate,
-  onBackgrounded,
   onTaskDismiss,
   onPersonChange,
   returnLabel = '返回原处',
   onReturn,
+  onLocateMessage,
+  onOpenGapPreview,
+  onOpenConversation,
 }: CalendarWorkspacePageProps) {
   const titleId = useId();
   const tabActive = useTabActive();
@@ -99,6 +165,15 @@ export function CalendarWorkspacePage({
   );
   const [pickerOpen, setPickerOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [onThisDayJump, setOnThisDayJump] = useState<{
+    month: number;
+    day: number;
+    revision: number;
+  } | null>(null);
+  const [calendarDayJump, setCalendarDayJump] = useState<{
+    day: string;
+    revision: number;
+  } | null>(null);
   const previousScopeKey = useRef(bindingScopeKey);
 
   useEffect(() => {
@@ -109,6 +184,8 @@ export function CalendarWorkspacePage({
     setMode(initialMode ?? (person ? 'person' : 'overview'));
     setPickerOpen(false);
     setSearchQuery('');
+    setOnThisDayJump(null);
+    setCalendarDayJump(null);
   }, [bindingScopeKey, initialMode, person, task]);
 
   const appliedSignature = useRef<string | undefined>(undefined);
@@ -125,6 +202,8 @@ export function CalendarWorkspacePage({
     }
     if (appliedSignature.current === externalSignature) return;
     appliedSignature.current = externalSignature;
+    setOnThisDayJump(null);
+    setCalendarDayJump(null);
 
     if (task) {
       setActiveTask(task);
@@ -140,7 +219,7 @@ export function CalendarWorkspacePage({
     }
     if (initialMode) {
       setMode(initialMode);
-      if (initialMode === 'overview') setPickerOpen(false);
+      if (initialMode !== 'person') setPickerOpen(false);
     }
   }, [externalSignature, initialMode, person, task]);
 
@@ -263,11 +342,6 @@ export function CalendarWorkspacePage({
     };
   }, [selectedPerson, personTargetsQuery.data?.uid, personTargetsQuery.data?.uin]);
 
-  const resolvedPersonTargets = useMemo(() => {
-    if (!selectedPerson || !personTargetsQuery.isSuccess || !personTargetsQuery.data) return [];
-    return buildPersonCalendarTargets(selectedPerson, personTargetsQuery.data, referenceTargets);
-  }, [selectedPerson, personTargetsQuery.isSuccess, personTargetsQuery.data, referenceTargets]);
-
   const pickerViewport = useRef<HTMLDivElement>(null);
   const [pickerHeight, setPickerHeight] = useState(420);
   useLayoutEffect(() => {
@@ -286,10 +360,14 @@ export function CalendarWorkspacePage({
         setActiveTask(null);
         onTaskDismiss?.();
       }
+      setOnThisDayJump(null);
+      setCalendarDayJump(null);
       setMode(next);
       if (next === 'overview') {
         setPickerOpen(false);
         onPersonChange?.(null);
+      } else if (next === 'on-this-day') {
+        setPickerOpen(false);
       } else {
         setPickerOpen(!selectedPerson);
       }
@@ -312,23 +390,59 @@ export function CalendarWorkspacePage({
 
   const handleExitTask = useCallback(() => {
     setActiveTask(null);
+    setOnThisDayJump(null);
+    setCalendarDayJump(null);
     setMode('overview');
     setPickerOpen(false);
     onTaskDismiss?.();
   }, [onTaskDismiss]);
 
+  const handleOpenOnThisDay = useCallback(
+    (month: number, day: number) => {
+      if (activeTask) {
+        setActiveTask(null);
+        onTaskDismiss?.();
+      }
+      setPickerOpen(false);
+      setOnThisDayJump((previous) => ({
+        month,
+        day,
+        revision: (previous?.revision ?? 0) + 1,
+      }));
+      setMode('on-this-day');
+    },
+    [activeTask, onTaskDismiss],
+  );
+
+  const handleOpenDateInCalendar = useCallback(
+    (dateKey: string) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return;
+      if (activeTask) {
+        setActiveTask(null);
+        onTaskDismiss?.();
+      }
+      setPickerOpen(false);
+      setSelectedPerson(null);
+      onPersonChange?.(null);
+      setCalendarDayJump((previous) => ({
+        day: dateKey,
+        revision: (previous?.revision ?? 0) + 1,
+      }));
+      setMode('overview');
+    },
+    [activeTask, onPersonChange, onTaskDismiss],
+  );
+
   const selectedContactKey = calendarPersonIdentityKey(selectedPerson);
   const pickerLoading =
     (peerDirectory.isLoading || profileDirectory.isLoading) && allContacts.length === 0;
   const pickerError =
-    peerDirectory.isError && allContacts.length === 0
-      ? peerDirectory.error?.message || '读取联系人目录失败'
-      : '';
+    peerDirectory.isError && allContacts.length === 0 ? peerDirectory.error : null;
 
   const calendarKey = activeTask
     ? `task:${activeTask.taskId}`
-    : mode === 'person' && resolvedPerson
-      ? `person:${resolvedPerson.uid ?? ''}:${resolvedPerson.uin ?? ''}`
+    : mode === 'person' && selectedPerson
+      ? `person:${calendarPersonIdentityKey(selectedPerson)}`
       : 'overview';
 
   const personGroupCount = personTargetsQuery.isSuccess
@@ -409,7 +523,40 @@ export function CalendarWorkspacePage({
         ) : null}
 
         <div className="weq-calendar-workspace-body">
-          {showPicker ? (
+          {!activeTask && mode === 'on-this-day' ? (
+            <div className="weq-calendar-on-this-day-stage">
+              <OnThisDayErrorBoundary
+                resetKey={bindingScopeKey}
+                onFallbackOverview={() => handleModeChange('overview')}
+              >
+                <Suspense
+                  fallback={
+                    <div
+                      className="weq-calendar-picker-placeholder"
+                      role="status"
+                      aria-live="polite"
+                    >
+                      <LoadingIndicator>正在载入那年今日…</LoadingIndicator>
+                    </div>
+                  }
+                >
+                  <LazyOnThisDayView
+                    key={bindingScopeKey}
+                    initialDate={
+                      onThisDayJump
+                        ? { month: onThisDayJump.month, day: onThisDayJump.day }
+                        : undefined
+                    }
+                    dateRevision={onThisDayJump?.revision}
+                    onOpenInCalendar={handleOpenDateInCalendar}
+                    onLocateMessage={onLocateMessage}
+                    onOpenGapPreview={onOpenGapPreview}
+                    onOpenConversation={onOpenConversation}
+                  />
+                </Suspense>
+              </OnThisDayErrorBoundary>
+            </div>
+          ) : showPicker ? (
             <div className="weq-calendar-picker" aria-label="选择联系人">
               <div className="weq-calendar-picker-head">
                 <label className="weq-calendar-picker-search">
@@ -448,15 +595,12 @@ export function CalendarWorkspacePage({
                   </div>
                 ) : pickerError ? (
                   <div className="weq-calendar-picker-placeholder">
-                    <p role="alert">{pickerError}</p>
-                    <button
-                      type="button"
-                      className="weq-calendar-inline-btn"
-                      onClick={() => void peerDirectory.refetch()}
-                    >
-                      <RefreshCw size={14} aria-hidden />
-                      <span>重试</span>
-                    </button>
+                    <InlineAlert
+                      error={pickerError}
+                      fallback="读取联系人目录失败"
+                      onRetry={() => void peerDirectory.refetch()}
+                      retrying={peerDirectory.isFetching}
+                    />
                   </div>
                 ) : filteredContacts.length ? (
                   <WindowedList
@@ -520,31 +664,19 @@ export function CalendarWorkspacePage({
           ) : (
             <ConversationOverviewCalendar
               key={calendarKey}
-              presentation="page"
               task={activeTask ?? undefined}
               person={!activeTask && mode === 'person' ? resolvedPerson : undefined}
-              targets={
-                activeTask
-                  ? activeTask.targets
-                  : mode === 'person'
-                    ? resolvedPersonTargets
-                    : targets
-              }
-              scope={scope}
-              ready={
-                Boolean(activeTask) || (mode === 'person' ? personTargetsQuery.isSuccess : ready)
-              }
-              directoryError={
-                activeTask
-                  ? undefined
-                  : mode === 'person'
-                    ? personTargetsQuery.error?.message
-                    : directoryError
-              }
+              knownTargets={referenceTargets}
+              ready={Boolean(activeTask) || (mode === 'person' ? Boolean(resolvedPerson) : ready)}
+              directoryError={activeTask || mode === 'person' ? undefined : directoryError}
               sourceRevision={activeTask || mode === 'person' ? undefined : sourceRevision}
               binding={binding}
               preview={preview}
-              onBackgrounded={onBackgrounded}
+              initialDay={!activeTask && mode === 'overview' ? calendarDayJump?.day : undefined}
+              daySelectionRevision={
+                !activeTask && mode === 'overview' ? calendarDayJump?.revision : undefined
+              }
+              onOpenOnThisDay={handleOpenOnThisDay}
               onLocate={onLocate}
             />
           )}

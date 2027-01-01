@@ -69,13 +69,18 @@ const experienceModuleLoaders = import.meta.glob<ExperienceModule>([
 function ExperienceFallback({
   view,
   onNavigateView,
+  onBack,
+  backLabel = '返回消息',
 }: {
   view: FeatureExperienceViewId;
   onNavigateView?: FeatureExperienceViewProps['onNavigateView'];
+  onBack?: () => void;
+  backLabel?: string;
 }) {
   const Icon = APP_NAVIGATION[view].icon;
   const label = APP_NAVIGATION[view].label;
   const description = NAVIGATION_FEATURES[view].summary ?? '';
+  const handleBack = onBack ?? (onNavigateView ? () => onNavigateView('messages') : undefined);
   return (
     <section className="weq-experience-fallback" aria-label={label}>
       <div className="weq-experience-fallback-card">
@@ -86,15 +91,11 @@ function ExperienceFallback({
           <h2>{label}</h2>
           {description ? <p className="weq-experience-fallback-desc">{description}</p> : null}
         </div>
-        {onNavigateView ? (
+        {handleBack ? (
           <div className="weq-experience-fallback-actions">
-            <button
-              type="button"
-              className="weq-set-btn"
-              onClick={() => onNavigateView('messages')}
-            >
+            <button type="button" className="weq-set-btn" onClick={handleBack}>
               <ArrowLeft size={15} aria-hidden />
-              返回消息
+              {backLabel}
             </button>
           </div>
         ) : null}
@@ -134,6 +135,8 @@ class ExperienceErrorBoundary extends Component<
   {
     view: FeatureExperienceViewId;
     onNavigateView?: FeatureExperienceViewProps['onNavigateView'];
+    onBack?: () => void;
+    backLabel?: string;
     children: ReactNode;
   },
   { error: Error | null }
@@ -157,13 +160,17 @@ class ExperienceErrorBoundary extends Component<
   override render() {
     if (!this.state.error) return this.props.children;
     const label = APP_NAVIGATION[this.props.view].label;
+    const handleBack =
+      this.props.onBack ??
+      (this.props.onNavigateView ? () => this.props.onNavigateView?.('messages') : undefined);
+    const backLabel = this.props.backLabel ?? '返回消息';
     return (
       <section className="weq-experience-fallback" role="alert" aria-label={`${label}加载失败`}>
         <div className="weq-experience-fallback-card">
           <div className="weq-experience-fallback-copy">
             <h2>{label}暂时无法展示</h2>
             <p className="weq-experience-fallback-desc">
-              页面加载或渲染遇到异常，可重试或返回消息。
+              页面加载或渲染遇到异常，可重试或{backLabel}。
             </p>
             {this.state.error.message ? (
               <AnimatedDetails className="weq-experience-error-detail">
@@ -184,14 +191,10 @@ class ExperienceErrorBoundary extends Component<
               <RefreshCw size={15} aria-hidden />
               重试加载
             </button>
-            {this.props.onNavigateView ? (
-              <button
-                type="button"
-                className="weq-set-btn"
-                onClick={() => this.props.onNavigateView?.('messages')}
-              >
+            {handleBack ? (
+              <button type="button" className="weq-set-btn" onClick={handleBack}>
                 <ArrowLeft size={15} aria-hidden />
-                返回消息
+                {backLabel}
               </button>
             ) : null}
           </div>
@@ -219,8 +222,12 @@ export function FeatureExperiencesHost({
   onOpenGapPreview,
   onOpenConversation,
   onNavigateView,
+  onBack,
+  backLabel,
 }: FeatureExperienceViewProps & {
   view: FeatureExperienceViewId;
+  onBack?: () => void;
+  backLabel?: string;
 }) {
   const LazyView = LAZY_EXPERIENCES[view];
   const viewProps = useMemo<FeatureExperienceViewProps>(
@@ -236,13 +243,23 @@ export function FeatureExperiencesHost({
   return (
     <div className="weq-experience-host" data-experience-view={view}>
       <div key={view} className="weq-experience-stage">
-        <ExperienceErrorBoundary view={view} onNavigateView={onNavigateView}>
+        <ExperienceErrorBoundary
+          view={view}
+          onNavigateView={onNavigateView}
+          onBack={onBack}
+          backLabel={backLabel}
+        >
           {LazyView ? (
             <Suspense fallback={<ExperienceLoading view={view} />}>
               <LazyView {...viewProps} />
             </Suspense>
           ) : (
-            <ExperienceFallback view={view} onNavigateView={onNavigateView} />
+            <ExperienceFallback
+              view={view}
+              onNavigateView={onNavigateView}
+              onBack={onBack}
+              backLabel={backLabel}
+            />
           )}
         </ExperienceErrorBoundary>
       </div>

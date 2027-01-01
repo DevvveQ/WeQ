@@ -12,6 +12,10 @@ import {
   SCOPED_NOTIFICATION_EVENTS,
 } from '../common/notification_settings';
 import {
+  isValidMainNavigationLayout,
+  normalizeMainNavigationLayout,
+} from '../common/main_navigation';
+import {
   isRecord,
   validReadPosition,
   newerReadPosition,
@@ -141,6 +145,14 @@ export class ClientStateStore {
       data.values.search.version === undefined
     )
       data.values.search = normalizeSearchPreferences(data.values.search);
+    if (
+      isRecord(data) &&
+      isRecord(data.values) &&
+      isValidMainNavigationLayout(data.values.mainNavigationLayout)
+    )
+      data.values.mainNavigationLayout = normalizeMainNavigationLayout(
+        data.values.mainNavigationLayout,
+      );
     validateClientState(data);
     // 旧副本也可能随备份恢复；按保留键清理，不扫描或读取其他草稿正文。
     const retiredKeys = [

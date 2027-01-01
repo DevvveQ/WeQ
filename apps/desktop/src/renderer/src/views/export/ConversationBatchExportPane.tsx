@@ -19,6 +19,7 @@ import { trpc, client } from '../../trpc/client';
 import { useAppDialog } from '../../lib/dialogUtils';
 import { useExportSavePolicy } from '../../hooks/useExportSavePolicy';
 import { ServerSavePrompt } from '../../components/ServerSavePrompt';
+import { InlineAlert } from '../../components/InlineAlert';
 import { LoadingIndicator } from '../../components/LoadingIndicator';
 import { CheckPillGroup } from '../../components/settings/controls';
 import type { ExportAuthorizationIndicatorState } from './authorization';
@@ -180,8 +181,8 @@ export function ConversationBatchExportPane({
 
   if (parsed.error || !parsed.targets.length)
     return (
-      <div className="weq-conversation-batch-export" role="alert">
-        {parsed.error || '没有选中的会话。'}
+      <div className="weq-conversation-batch-export" style={{ padding: 16 }}>
+        <InlineAlert message={parsed.error || '没有选中的会话。'} compact />
       </div>
     );
 
@@ -293,6 +294,15 @@ export function ConversationBatchExportPane({
         </div>
       ) : presets.isLoading ? (
         <LoadingIndicator>读取导出配置</LoadingIndicator>
+      ) : presets.isError ? (
+        <div className="weq-conversation-batch-generated">
+          <InlineAlert
+            error={presets.error}
+            fallback="读取导出配置失败"
+            onRetry={() => void presets.refetch()}
+            retrying={presets.isFetching}
+          />
+        </div>
       ) : (
         <LazyExportLightbox
           embedded

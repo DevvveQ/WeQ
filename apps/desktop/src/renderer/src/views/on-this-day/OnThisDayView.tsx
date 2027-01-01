@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  CalendarDays,
   ChevronLeft,
   ChevronRight,
   Dices,
@@ -206,12 +207,14 @@ function YearSpread({
   onOpenGapPreview,
   onLocateMessage,
   onOpenConversation,
+  onOpenInCalendar,
 }: {
   slice: OnThisDayYearSlice;
   isBlindBoxFocus: boolean;
   onOpenGapPreview?: (target: FeatureGapPreviewTarget) => void;
   onLocateMessage?: (target: FeatureMessageLocateTarget) => void;
   onOpenConversation?: (target: { kind: 'group' | 'c2c'; conv: string }) => void;
+  onOpenInCalendar?: (dateKey: string) => void;
 }) {
   return (
     <section
@@ -235,6 +238,16 @@ function YearSpread({
             <span>{slice.dateKey}</span>
             <span>{slice.totalMessages} 条消息</span>
             <span>{slice.activeConversations} 个活跃会话</span>
+            {onOpenInCalendar ? (
+              <button
+                type="button"
+                className="weq-otd-mini-btn weq-otd-calendar-link"
+                onClick={() => onOpenInCalendar(slice.dateKey)}
+              >
+                <CalendarDays size={12} aria-hidden />
+                <span>当日日历</span>
+              </button>
+            ) : null}
           </div>
         </header>
 
@@ -293,12 +306,19 @@ export function OnThisDayView({
   onLocateMessage,
   onOpenGapPreview,
   onOpenConversation,
+  initialDate,
+  dateRevision,
+  onOpenInCalendar,
 }: OnThisDayViewProps = {}) {
   const initialToday = useMemo(() => beijingCalendarParts(Date.now()), []);
-  const [selected, setSelected] = useState<{ month: number; day: number }>({
-    month: initialToday.month,
-    day: initialToday.day,
-  });
+  const [selected, setSelected] = useState<{ month: number; day: number }>(() =>
+    initialDate
+      ? { month: initialDate.month, day: initialDate.day }
+      : {
+          month: initialToday.month,
+          day: initialToday.day,
+        },
+  );
   const [includeCurrentYear, setIncludeCurrentYear] = useState(true);
   const [blindBoxData, setBlindBoxData] = useState<OnThisDayResponse | null>(null);
   const [drawnKeys, setDrawnKeys] = useState<string[]>([]);
@@ -306,6 +326,19 @@ export function OnThisDayView({
   const [blindBoxError, setBlindBoxError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const revealTimerRef = useRef<number | null>(null);
+  const appliedExternalDate = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (!initialDate) return;
+    const signature = `${dateRevision ?? 0}:${initialDate.month}-${initialDate.day}`;
+    if (appliedExternalDate.current === signature) return;
+    appliedExternalDate.current = signature;
+    setBlindBoxError(null);
+    setBlindBoxData(null);
+    setTravelState('idle');
+    setSelected({ month: initialDate.month, day: initialDate.day });
+    scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [initialDate, dateRevision]);
 
   useEffect(() => {
     return () => {
@@ -587,6 +620,7 @@ export function OnThisDayView({
                   onOpenGapPreview={onOpenGapPreview}
                   onLocateMessage={onLocateMessage}
                   onOpenConversation={onOpenConversation}
+                  onOpenInCalendar={onOpenInCalendar}
                 />
               ))}
             </div>

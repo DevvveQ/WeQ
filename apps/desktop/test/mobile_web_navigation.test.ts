@@ -329,8 +329,8 @@ it('更多保留其余次级入口，选中后关闭列表并调用原有操作'
   expect(more.textContent).toContain('QQ 频道');
   expect(more.textContent).toContain('WeQ 助手');
   expect(more.textContent).not.toContain('频道私聊');
-  await click('年度报告');
-  expect(props.onViewChange).toHaveBeenCalledWith('annual');
+  await click('分析与洞察');
+  expect(props.onViewChange).toHaveBeenCalledWith('analysis');
   expect(host.querySelector('[aria-label="更多功能"]')).toBeNull();
   await openMore();
   await click('设置');

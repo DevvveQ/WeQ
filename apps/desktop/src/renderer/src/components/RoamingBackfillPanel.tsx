@@ -1,4 +1,5 @@
 import { DurationInput } from './DurationInput';
+import { userErrorMessage } from '../lib/formatUserError';
 import { AnimatedDetails } from './AnimatedDetails';
 import { acknowledgeVisibleTaskResult } from '../hooks/useObservedTaskResult';
 import { filterByName } from '../lib/nameSearch';
@@ -463,7 +464,7 @@ export function RoamingBackfillPanel({
         {state.error || error ? (
           <p role="alert" className="weq-roaming-notice is-error">
             <CircleAlert size={14} />
-            {error ?? state.error?.message}
+            {userErrorMessage(error ?? state.error)}
             {state.error ? (
               <button
                 type="button"
@@ -481,7 +482,7 @@ export function RoamingBackfillPanel({
         {!fixed && contacts.error ? (
           <p role="alert" className="weq-roaming-notice is-error">
             <CircleAlert size={14} />
-            会话列表读取失败：{contacts.error.message}
+            会话列表读取失败：{userErrorMessage(contacts.error)}
           </p>
         ) : null}
 

@@ -20,6 +20,16 @@
   overflow: hidden;
 }
 
+.weq-calendar-on-this-day-stage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .weq-calendar-workspace-return,
 .weq-calendar-inline-btn {
   display: inline-flex;

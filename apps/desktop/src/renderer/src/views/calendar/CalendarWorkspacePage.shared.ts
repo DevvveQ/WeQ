@@ -8,9 +8,13 @@ import type {
   CalendarTaskOpening,
   PersonCalendarOpening,
 } from '../../lib/calendarNavigation';
+import type {
+  FeatureGapPreviewTarget,
+  FeatureMessageLocateTarget,
+} from '../FeatureExperiencesHost.shared';
 import type { ConversationView } from '../../lib/conversationViews';
 
-export type CalendarWorkspaceMode = 'overview' | 'person';
+export type CalendarWorkspaceMode = 'overview' | 'person' | 'on-this-day';
 
 export const CALENDAR_WORKSPACE_MODES: readonly {
   value: CalendarWorkspaceMode;
@@ -18,6 +22,7 @@ export const CALENDAR_WORKSPACE_MODES: readonly {
 }[] = [
   { value: 'overview', label: '全会话' },
   { value: 'person', label: '指定联系人' },
+  { value: 'on-this-day', label: '那年今日' },
 ] as const;
 
 export interface CalendarContactOption {
@@ -33,16 +38,16 @@ export interface CalendarContactOption {
 }
 
 export interface CalendarWorkspacePageProps {
-  /** 全会话总览使用的目标列表（当前视图会话）。 */
-  targets: CalendarTarget[];
-  /** 可选的全量已知会话目标（含隐藏/已删/临时会话），供单人日历复用会话名称与头像。 */
+  /** 可选的全量已知会话目标（仅用于前端补全展示名与头像，不再发往后端）。 */
   knownTargets?: CalendarTarget[];
-  /** 当前会话视图范围。 */
-  scope: ConversationView;
-  /** 全会话目录是否已就绪。 */
-  ready: boolean;
-  /** 全会话目录读取错误。 */
-  directoryError?: string;
+  /** 兼容历史调用方的可选目录列表（同 knownTargets，仅用于前端展示补全）。 */
+  targets?: CalendarTarget[];
+  /** 已废弃的视图范围占位（日历已解耦消息页视图）。 */
+  scope?: ConversationView;
+  /** 兼容参数；后端驱动模式下始终可启动。 */
+  ready?: boolean;
+  /** 可选目录读取错误提示。 */
+  directoryError?: unknown;
   /** 全会话数据源版本号，用于温和自动刷新。 */
   sourceRevision?: string;
   /** 当前账号绑定信息。 */
@@ -71,6 +76,12 @@ export interface CalendarWorkspacePageProps {
   returnLabel?: string;
   /** 带来源进入时点击一键返回的回调；未传时不显示返回按钮。 */
   onReturn?: () => void;
+  /** 「那年今日」内定位到原消息的回调。 */
+  onLocateMessage?: (target: FeatureMessageLocateTarget) => void;
+  /** 「那年今日」内打开前后文只读预览弹窗的回调。 */
+  onOpenGapPreview?: (target: FeatureGapPreviewTarget) => void;
+  /** 「那年今日」内直接打开对应会话的回调。 */
+  onOpenConversation?: (target: { kind: 'group' | 'c2c'; conv: string }) => void;
 }
 
 export interface PersonTargetsPayload {

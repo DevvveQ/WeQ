@@ -190,21 +190,57 @@ describe('功能搜索实际导航', () => {
     ['群成员重合', null],
   ] as const)('按 %s 打开对应入口并拦截旧来源结果', (query, notice) => {
     const messageScope = '10001:source-a';
+    const openAnalysisWorkspacePage = vi.fn();
     const context = {
       ...navigationContext(),
       messageScope,
       messageScopeRef: { current: messageScope },
+      openAnalysisWorkspacePage,
       shell: { openContactNotice: vi.fn(), switchView: vi.fn() },
     };
     const entry = searchAppEntries(query)[0]!;
     const open = searchHandler(context);
     open(entry);
     if (notice) expect(context.shell.openContactNotice).toHaveBeenCalledWith(notice);
-    else expect(context.shell.switchView).toHaveBeenCalledWith('group-intersection', 'open');
+    else expect(openAnalysisWorkspacePage).toHaveBeenCalledWith({ section: 'group-intersection' });
     context.messageScopeRef.current = '10001:source-b';
     open(entry);
     expect(context.shell.openContactNotice).toHaveBeenCalledTimes(notice ? 1 : 0);
-    expect(context.shell.switchView).toHaveBeenCalledTimes(notice ? 0 : 1);
+    expect(openAnalysisWorkspacePage).toHaveBeenCalledTimes(notice ? 0 : 1);
+  });
+
+  it('聚合页二级功能（年度报告 / 社交星轨 / 表情包博物馆 / 那年今日）通过全局搜索直达对应子视图', () => {
+    const messageScope = '10001:source-a';
+    const openAnalysisWorkspacePage = vi.fn();
+    const openOverviewCalendarPage = vi.fn();
+    const context = {
+      ...navigationContext(),
+      messageScope,
+      messageScopeRef: { current: messageScope },
+      openAnalysisWorkspacePage,
+      openOverviewCalendarPage,
+      shell: { view: 'messages', switchView: vi.fn() },
+    };
+    const open = searchHandler(context);
+    for (const [query, section] of [
+      ['年度报告', 'annual'],
+      ['社交星轨', 'star-orbit'],
+      ['表情包博物馆', 'meme-museum'],
+    ] as const) {
+      open(searchAppEntries(query)[0]!);
+      expect(openAnalysisWorkspacePage).toHaveBeenLastCalledWith({
+        section,
+        tab: 'create',
+      });
+    }
+    open(searchAppEntries('那年今日')[0]!);
+    expect(openOverviewCalendarPage).toHaveBeenCalledWith('', 'on-this-day', undefined);
+    open(searchAppEntries('分析与洞察')[0]!);
+    expect(openAnalysisWorkspacePage).toHaveBeenLastCalledWith({
+      section: 'hub',
+      tab: 'create',
+      report: null,
+    });
   });
   it.each([
     ['全部会话', 'all'],
@@ -238,17 +274,19 @@ describe('功能搜索实际导航', () => {
   });
 
   it('会话日历打开会话日历独立主视图，入口名不会被当成会话过滤词', () => {
+    const openOverviewCalendarPage = vi.fn();
     const context = {
       ...navigationContext(),
       messageScope: '10001:source-a',
       messageScopeRef: { current: '10001:source-a' },
+      openOverviewCalendarPage,
       shell: { view: 'home', openPage: vi.fn(), switchView: vi.fn() },
     };
     const entry = searchAppEntries('会话总日历')[0]!;
     expect(entry.id).toBe('messages.calendar');
     expect(entry.target).toEqual({ kind: 'view', view: 'calendar' });
     searchHandler(context)(entry);
-    expect(context.shell.switchView).toHaveBeenCalledWith('calendar', 'open');
+    expect(openOverviewCalendarPage).toHaveBeenCalledWith('', 'overview', undefined);
   });
   it('编辑本人资料落在真实编辑页，数据源切换后旧搜索结果不打开新账号的资料', () => {
     const user = { id: 'self:10001', identityValue: '10001', displayName: '本人' };
@@ -376,13 +414,13 @@ describe('功能搜索实际导航', () => {
   });
   it('搜索拉取漫游消息、导出查看器与分析报告分别直达对应独立页页签', () => {
     const setArchiveExportRequest = vi.fn();
-    const setAnalysisPageState = vi.fn();
+    const openAnalysisWorkspacePage = vi.fn();
     const switchView = vi.fn();
     const open = searchHandler({
       ...navigationContext(),
       shell: { view: 'messages', openPage: vi.fn(), switchView },
       setArchiveExportRequest,
-      setAnalysisPageState,
+      openAnalysisWorkspacePage,
       messageScope: 'fixture',
     });
 
@@ -403,20 +441,9 @@ describe('功能搜索实际导航', () => {
     });
 
     open(searchAppEntries('分析报告')[0]!);
-    expect(switchView).toHaveBeenLastCalledWith('analysis', 'open');
-    expect(
-      setAnalysisPageState.mock.calls[0]![0]({
-        tab: 'create',
-        report: null,
-        returnView: null,
-        revision: 0,
-      }),
-    ).toEqual({
+    expect(openAnalysisWorkspacePage).toHaveBeenCalledWith({
+      section: 'targeted',
       tab: 'reports',
-      report: null,
-      returnView: 'messages',
-      returnLabel: '返回原会话',
-      revision: 1,
     });
   });
   it('素材库提示跳转直达合成独立页并递增素材页签请求，若已弹出独立窗则聚焦独立窗', () => {

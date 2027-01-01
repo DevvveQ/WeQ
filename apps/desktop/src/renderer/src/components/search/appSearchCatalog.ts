@@ -1,6 +1,8 @@
 import { searchNameRank, type ConversationScope } from '@weq/service/search-policy';
 import { createPinyinMatcher } from '@weq/codec/pinyin-search';
 import type { MainView } from '../../im-template/template/types';
+import type { AnalysisSubSection } from '../../views/analysis/AnalysisWorkspacePage.shared';
+import type { CalendarWorkspaceMode } from '../../views/calendar/CalendarWorkspacePage.shared';
 import type { ExportMode } from '../../views/export/types';
 import type { DressKind } from '../DressUpDialog';
 import type { ContactWorkspaceTab } from '../../lib/profileNavigation';
@@ -46,7 +48,7 @@ export type AppSearchTarget =
   | { kind: 'view'; view: MainView }
   | { kind: 'conversation-directory'; scope: ConversationScope }
   | { kind: 'conversation-view'; view: keyof typeof CONVERSATION_VIEW_FEATURES }
-  | { kind: 'conversation-calendar' }
+  | { kind: 'conversation-calendar'; mode?: CalendarWorkspaceMode }
   | { kind: 'contact-notice'; notice: 'friend' | 'group' }
   | { kind: 'contact-overview' }
   | { kind: 'group-files' }
@@ -59,6 +61,7 @@ export type AppSearchTarget =
       tool: SearchableTool;
       exportMode?: ExportMode;
       exportTab?: ExportWorkspaceTab;
+      analysisSection?: AnalysisSubSection;
       analysisTab?: AnalysisWorkspaceTab;
     }
   | { kind: 'setting'; section: SectionId; item?: string; settingId?: string }
@@ -113,7 +116,13 @@ export function appSearchIcon(target: AppSearchTarget): FeatureIcon {
       return SETTINGS_PAGE_ICONS[resolveSettingsTarget(target).section];
     case 'tool':
       if (target.tool === 'export' && target.exportTab === 'viewer') return FolderOpen;
-      if (target.tool === 'analysis' && target.analysisTab === 'reports') return FileText;
+      if (target.tool === 'analysis') {
+        if (target.analysisSection === 'annual') return FEATURE_ICONS.annual;
+        if (target.analysisSection === 'group-intersection') return FEATURE_ICONS.groupIntersection;
+        if (target.analysisSection === 'star-orbit') return FEATURE_ICONS.starOrbit;
+        if (target.analysisSection === 'meme-museum') return FEATURE_ICONS.memeMuseum;
+        if (target.analysisTab === 'reports') return FileText;
+      }
       return target.tool === 'export' && target.exportMode
         ? EXPORT_MODE_ICONS[target.exportMode]
         : APP_NAVIGATION[target.tool].icon;
@@ -132,7 +141,7 @@ export function appSearchIcon(target: AppSearchTarget): FeatureIcon {
     case 'conversation-view':
       return FEATURE_ICONS.messages;
     case 'conversation-calendar':
-      return FEATURE_ICONS.calendar;
+      return target.mode === 'on-this-day' ? FEATURE_ICONS.onThisDay : FEATURE_ICONS.calendar;
     case 'contact-notice':
       return target.notice === 'friend' ? FEATURE_ICONS.friendNotice : FEATURE_ICONS.groupNotice;
     case 'contact-overview':
@@ -156,9 +165,15 @@ export function appSearchIcon(target: AppSearchTarget): FeatureIcon {
 }
 
 const appSearchEntries: readonly AppSearchEntry[] = [
-  ...navigationEntries('search', true).map(({ featureId, label, target, keywords }) =>
-    feature({ id: featureId, label, aliases: keywords }, target),
-  ),
+  ...navigationEntries('search', true).map(({ id, featureId, label, target, keywords }) => {
+    const path =
+      id === 'annual' || id === 'group-intersection' || id === 'star-orbit' || id === 'meme-museum'
+        ? APP_NAVIGATION.analysis.label
+        : id === 'on-this-day'
+          ? APP_NAVIGATION.calendar.label
+          : '功能';
+    return feature({ id: featureId, label, aliases: keywords }, target, path);
+  }),
   feature(findFeature('groups.files')!, { kind: 'group-files' }),
   feature(findFeature('groups.albums')!, { kind: 'group-albums' }),
   ...(
@@ -179,7 +194,7 @@ const appSearchEntries: readonly AppSearchEntry[] = [
   ),
   feature(
     WORKSPACE_FEATURES.savedAnalysisReports,
-    { kind: 'tool', tool: 'analysis', analysisTab: 'reports' },
+    { kind: 'tool', tool: 'analysis', analysisSection: 'targeted', analysisTab: 'reports' },
     [APP_NAVIGATION.analysis.label, WORKSPACE_FEATURES.savedAnalysisReports.label].join(' / '),
   ),
   feature(

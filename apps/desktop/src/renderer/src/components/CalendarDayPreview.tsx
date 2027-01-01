@@ -18,6 +18,7 @@ import type { CalendarLocated } from '../lib/calendarNavigation';
 import { deletionIdentity } from '../lib/messageDeletion';
 import { createMemberUinLookup } from '../lib/messageSender';
 import { readonlyConversationMessages, type ReadonlyWire } from '../lib/readonlyConversation';
+import { userErrorMessage } from '../lib/formatUserError';
 import { createReplyPreviewIndex } from '../lib/replyPreview';
 import type { MessageRenderer } from '../im-template/template/messageRenderers';
 import type { DirectConversation, Message } from '../im-template/template/types';
@@ -146,7 +147,12 @@ export function CalendarDayPreview({
           })
         : client.account.calendarOverview.dayPreview.query({
             ...binding,
-            target,
+            target: {
+              kind: target.kind,
+              conv: target.conv,
+              name: target.name,
+              ...(target.hiddenIds ? { hiddenIds: target.hiddenIds } : {}),
+            },
             day,
             ...(effectiveSender ? { senderFilter: effectiveSender } : {}),
             ...(pageParam ? { cursor: pageParam } : {}),
@@ -534,8 +540,7 @@ export function CalendarDayPreview({
     : `${day} ${CALENDAR_SOURCE_LABELS[target.kind]}${
         canToggleGroupScope ? (effectiveSender ? '（仅 TA 发言）' : '（群全部消息）') : ''
       }`;
-  const errorText =
-    query.error instanceof Error ? query.error.message : query.isError ? '读取消息失败' : null;
+  const errorText = query.isError ? userErrorMessage(query.error, '读取消息失败') : null;
 
   return (
     <section

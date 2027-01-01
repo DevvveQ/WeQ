@@ -12,8 +12,6 @@ import {
   CalendarWorkspacePage,
   CompositionWorkspacePreload,
   AgentLabView,
-  RelationGraphView,
-  AnnualReportView,
 } from './lazyWorkspaces';
 
 const navigation = {
@@ -31,8 +29,11 @@ const navigation = {
   composition: CompositionWorkspacePreload,
   backfill: ArchiveExportPage,
   agentlab: AgentLabView,
-  'group-intersection': RelationGraphView,
-  annual: AnnualReportView,
+  'group-intersection': AnalysisWorkspacePage,
+  annual: AnalysisWorkspacePage,
+  'star-orbit': AnalysisWorkspacePage,
+  'meme-museum': AnalysisWorkspacePage,
+  'on-this-day': CalendarWorkspacePage,
 };
 // 打开更多后只预热常用子页；其余按导航意图加载。
 export const mobileMorePageLoaders = [

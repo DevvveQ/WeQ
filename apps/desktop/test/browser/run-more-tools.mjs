@@ -139,7 +139,7 @@ async function checkMoreTools(page, { chrome, swipeBack, output, url }) {
       for (const [name, view] of [
         ['主页', 'home'],
         ['QQ 邮箱', 'mail'],
-        ['年度报告', 'annual'],
+        ['分析与洞察', 'analysis'],
       ]) {
         await page.locator('.weq-mobile-more').getByRole('button', { name, exact: true }).click();
         await page.locator(`[data-secondary-page="${view}"]`).waitFor();

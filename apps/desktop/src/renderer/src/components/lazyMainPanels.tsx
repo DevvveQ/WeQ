@@ -837,19 +837,6 @@ export const GroupMemberTitleDialog = lazyPanel<
     />
   ),
 );
-export const ConversationOverviewCalendar = lazyPanel<
-  ComponentProps<typeof import('./ConversationOverviewCalendar').ConversationOverviewCalendar>
->(
-  () =>
-    import('./ConversationOverviewCalendar').then((m) => ({
-      default: m.ConversationOverviewCalendar,
-    })),
-  surfaceLoading('会话总日历', {
-    width: 820,
-    height: 'min(760px, calc(100dvh - 32px))',
-    className: 'weq-overview-calendar-modal',
-  }),
-);
 export const MutualMarkDialog = lazyPanel<
   ComponentProps<typeof import('./MutualMarkDialog').MutualMarkDialog>
 >(

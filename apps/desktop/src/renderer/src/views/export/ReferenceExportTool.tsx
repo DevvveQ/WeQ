@@ -12,6 +12,7 @@ import {
 import { client } from '../../trpc/client';
 import { useExportSavePolicy } from '../../hooks/useExportSavePolicy';
 import { ServerSavePrompt } from '../../components/ServerSavePrompt';
+import { InlineAlert } from '../../components/InlineAlert';
 import { ExportReportControl } from './ExportReportControl';
 import { WindowedList } from '../../components/WindowedList';
 import {
@@ -46,7 +47,7 @@ export function ReferenceExportTool({
   const [selected, setSelected] = useState(() => new Set(pool.map(contentReferenceKey)));
   const [includeIntegrityReport, setIncludeIntegrityReport] =
     usePreferenceState('exportIntegrityReport');
-  const [error, setError] = useState('');
+  const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const save = useExportSavePolicy();
@@ -54,7 +55,7 @@ export function ReferenceExportTool({
     if (pending.current || !selected.size || !save.binding) return;
     pending.current = true;
     setBusy(true);
-    setError('');
+    setError(null);
     const binding = { ...save.binding };
     const items = pool
       .filter((item) => selected.has(contentReferenceKey(item)))
@@ -76,7 +77,7 @@ export function ReferenceExportTool({
         onClose?.();
       }
     } catch (reason) {
-      if (save.isCurrent()) setError(reason instanceof Error ? reason.message : String(reason));
+      if (save.isCurrent()) setError(reason);
     } finally {
       pending.current = false;
       setBusy(false);
@@ -211,7 +212,7 @@ export function ReferenceExportTool({
         onChange={setIncludeIntegrityReport}
         disabled={busy}
       />
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <InlineAlert error={error} compact /> : null}
       <footer className="weq-exp-dialog-foot">
         <button
           type="button"

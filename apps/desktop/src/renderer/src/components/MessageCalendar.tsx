@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { beijingDay, messageDensity, type MessageDay } from '../lib/messageCalendar';
+import { InlineAlert } from './InlineAlert';
 import '../styles/message-calendar.css';
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
@@ -27,6 +28,7 @@ export const MessageCalendar = memo(function MessageCalendar({
   loading = false,
   busy = false,
   error,
+  hasError = false,
   leading,
   trailing,
   month: controlledMonth,
@@ -47,7 +49,8 @@ export const MessageCalendar = memo(function MessageCalendar({
   allowEmpty?: boolean;
   loading?: boolean;
   busy?: boolean;
-  error?: string;
+  error?: unknown;
+  hasError?: boolean;
   leading?: ReactNode;
   trailing?: ReactNode;
   month?: string;
@@ -159,10 +162,21 @@ export const MessageCalendar = memo(function MessageCalendar({
   const leadingDays = new Date(Date.UTC(year, mon - 1, 1)).getUTCDay();
   const length = new Date(Date.UTC(year, mon, 0)).getUTCDate();
   const cellCount = fixedWeekCount ? 42 : Math.ceil((leadingDays + length) / 7) * 7;
+  const minMonth = minDay?.slice(0, 7);
+  const maxMonth = maxDay?.slice(0, 7);
+  const canMovePrev = !minMonth || month > minMonth;
+  const canMoveNext = !maxMonth || month < maxMonth;
+  const clampMonth = (candidate: string) => {
+    if (minMonth && candidate < minMonth) return minMonth;
+    if (maxMonth && candidate > maxMonth) return maxMonth;
+    return candidate;
+  };
   const years = [
     ...new Set([...(yearOptions ?? []), ...days.map((day) => day.day.slice(0, 4)), String(year)]),
   ].sort();
   function move(delta: -1 | 1) {
+    if (delta < 0 && !canMovePrev) return;
+    if (delta > 0 && !canMoveNext) return;
     initialized.current = true;
     setMonth(new Date(Date.UTC(year, mon - 1 + delta, 1)).toISOString().slice(0, 7), delta);
   }
@@ -170,7 +184,13 @@ export const MessageCalendar = memo(function MessageCalendar({
     <div className="weq-density-calendar">
       <div className="weq-density-calendar-tools">
         {leading}
-        <button type="button" title="上个月" aria-label="上个月" onClick={() => move(-1)}>
+        <button
+          type="button"
+          title="上个月"
+          aria-label="上个月"
+          disabled={!canMovePrev}
+          onClick={() => move(-1)}
+        >
           <ChevronLeft size={16} />
         </button>
         <FormSelect
@@ -178,7 +198,7 @@ export const MessageCalendar = memo(function MessageCalendar({
           value={year}
           onChange={(e) => {
             initialized.current = true;
-            setMonth(e.target.value + month.slice(4));
+            setMonth(clampMonth(e.target.value + month.slice(4)));
           }}
         >
           {years.map((y) => (
@@ -190,16 +210,28 @@ export const MessageCalendar = memo(function MessageCalendar({
           value={mon}
           onChange={(e) => {
             initialized.current = true;
-            setMonth(`${year}-${e.target.value.padStart(2, '0')}`);
+            setMonth(clampMonth(`${year}-${e.target.value.padStart(2, '0')}`));
           }}
         >
-          {Array.from({ length: 12 }, (_, i) => i + 1).map((monthNumber) => (
-            <option key={monthNumber} value={monthNumber}>
-              {monthNumber} 月
-            </option>
-          ))}
+          {Array.from({ length: 12 }, (_, i) => i + 1).map((monthNumber) => {
+            const candidate = `${year}-${String(monthNumber).padStart(2, '0')}`;
+            const outOfBounds = Boolean(
+              (minMonth && candidate < minMonth) || (maxMonth && candidate > maxMonth),
+            );
+            return (
+              <option key={monthNumber} value={monthNumber} disabled={outOfBounds}>
+                {monthNumber} 月
+              </option>
+            );
+          })}
         </FormSelect>
-        <button type="button" title="下个月" aria-label="下个月" onClick={() => move(1)}>
+        <button
+          type="button"
+          title="下个月"
+          aria-label="下个月"
+          disabled={!canMoveNext}
+          onClick={() => move(1)}
+        >
           <ChevronRight size={16} />
         </button>
         {trailing}
@@ -226,21 +258,28 @@ export const MessageCalendar = memo(function MessageCalendar({
             const reason = dayStatus?.[day]?.reason;
             const paused = dayStatus?.[day]?.paused;
             const count = counts.get(day) ?? 0;
-            const pending = dayStatus ? !dayStatus[day]?.complete : loading && !counts.has(day);
+            const failed = Boolean(hasError || error);
+            const pending = failed
+              ? false
+              : dayStatus
+                ? !dayStatus[day]?.complete
+                : loading && !counts.has(day);
             const selected = day === start || day === end;
             const inRange = Boolean(start && end && day >= start && day <= end);
             const countText =
               outside || reason
                 ? ''
-                : pending
-                  ? count > 0
-                    ? `${compactCount.format(count)}+`
-                    : paused
-                      ? '暂停'
-                      : '…'
-                  : count || suppliedDays || dayStatus
-                    ? compactCount.format(count)
-                    : '';
+                : failed && !counts.has(day)
+                  ? ''
+                  : pending
+                    ? count > 0
+                      ? `${compactCount.format(count)}+`
+                      : paused
+                        ? '暂停'
+                        : '…'
+                    : count || suppliedDays || dayStatus
+                      ? compactCount.format(count)
+                      : '';
             return (
               <button
                 {...dayProps?.(day)}
@@ -311,7 +350,7 @@ export const MessageCalendar = memo(function MessageCalendar({
           </NumericText>
         )}
       </div>
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <InlineAlert error={error} compact /> : null}
     </div>
   );
 });

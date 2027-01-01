@@ -1060,6 +1060,7 @@ export function WorkspaceTools({
           {open && tool !== 'backfill' ? (
             tool === 'export' ? (
               <ExportTool
+                presentation={toolPage ? 'page' : 'modal'}
                 onAuthorizationChange={setExportAuthorization}
                 key={JSON.stringify([
                   exportDraft?.draft.accountId === accountKey ? exportDraft.key : 'empty',

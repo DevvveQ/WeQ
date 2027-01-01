@@ -604,11 +604,6 @@ export type MainView =
   | 'qzone'
   | 'mail'
   | 'channel'
-  | 'group-intersection'
-  | 'annual'
-  | 'star-orbit'
-  | 'meme-museum'
-  | 'on-this-day'
   | 'settings'
   | 'dressup';
 export type ContactTab = 'friends' | 'groups';

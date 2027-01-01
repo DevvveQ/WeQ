@@ -59,7 +59,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-it.each(['mail', 'home', 'guild-direct', 'annual'] as const)(
+it.each(['mail', 'home', 'guild-direct', 'analysis', 'calendar'] as const)(
   '%s 页面数据刷新不重播导航动画，返回仍调用最新回调',
   async (view) => {
     const previous = vi.fn();

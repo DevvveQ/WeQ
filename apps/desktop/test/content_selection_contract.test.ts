@@ -390,7 +390,7 @@ describe('tool_targets', () => {
 
   it('普通导出入口在没有当前内容时打开机器人的导出页', () => {
     expect(initialExportMode()).toBe('persona-bot');
-    for (const view of ['home', 'messages', 'mail', 'annual', 'settings']) {
+    for (const view of ['home', 'messages', 'mail', 'analysis', 'calendar', 'settings']) {
       const entry = exportEntryForWorkspace(ctx({ view }));
       expect(entry.mode).toBe('persona-bot');
       expect(entry.selection).toBeUndefined();

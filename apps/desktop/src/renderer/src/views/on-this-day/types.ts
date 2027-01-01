@@ -12,7 +12,14 @@ export type { FeatureGapPreviewTarget, FeatureMessageLocateTarget };
 export type OnThisDayViewProps = Pick<
   FeatureExperienceViewProps,
   'onLocateMessage' | 'onOpenGapPreview' | 'onOpenConversation'
->;
+> & {
+  /** 从会话日历等外部入口指定打开的月日。 */
+  initialDate?: { month: number; day: number } | null;
+  /** 外部日期跳转版本号：递增时重新应用 initialDate。 */
+  dateRevision?: number;
+  /** 在会话日历中查看某一天的全部会话记录（dateKey 为 YYYY-MM-DD）。 */
+  onOpenInCalendar?: (dateKey: string) => void;
+};
 
 /** 构建与主聊天时间线同源的图片候选 URL 列表（补齐 interactive 意图，支持缩略图与原图回源）。 */
 export function buildPhotoCandidates(

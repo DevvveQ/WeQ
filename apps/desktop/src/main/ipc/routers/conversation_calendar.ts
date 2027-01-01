@@ -1,3 +1,4 @@
+import { classifyChatType, isDatalineUid } from '@weq/codec';
 import {
   backgroundResult,
   isTaskArchived,
@@ -59,32 +60,35 @@ import {
 import { backgroundTasks } from '../../background_tasks';
 import type { BackgroundTask, BackgroundTaskScope } from '../../../shared/background_task';
 
-const targetInput = z.object({
-  kind: z.enum([
-    'c2c',
-    'group',
-    'dataline',
-    'official',
-    'service',
-    'guild',
-    'persona',
-    'cloneGroup',
-    'assistant',
-  ]),
+const calendarKindInput = z.enum([
+  'c2c',
+  'group',
+  'dataline',
+  'official',
+  'service',
+  'guild',
+  'persona',
+  'cloneGroup',
+  'assistant',
+]);
+const targetRefInput = z.object({
+  kind: calendarKindInput,
   conv: z.string().min(1).max(256),
-  name: z.string().max(512),
-  avatar: z.string().max(2048).nullable(),
-  ancestors: z.array(z.string().max(128)).max(8),
+  name: z.string().max(512).default(''),
   hiddenIds: z.record(z.string().max(256), z.array(z.string().max(256)).max(1000)).optional(),
-  searchText: z.string().max(4096).optional(),
-  listingSearchText: z.string().max(4096).optional(),
 });
+const cloneHiddenIdsInput = z
+  .record(
+    z.string().max(256),
+    z.record(z.string().max(256), z.array(z.string().max(256)).max(1000)),
+  )
+  .optional();
 const requestInput = exportAccountBindingInput.extend({ id: z.string().uuid() });
 const dayInput = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/)
   .optional();
-const kindsInput = z.array(targetInput.shape.kind).max(CALENDAR_SOURCE_ORDER.length).optional();
+const kindsInput = z.array(calendarKindInput).max(CALENDAR_SOURCE_ORDER.length).optional();
 const senderFilterInput = z.object({
   uid: z.string().max(128).optional(),
   uin: z
@@ -92,25 +96,48 @@ const senderFilterInput = z.object({
     .regex(/^[1-9]\d{0,19}$/)
     .optional(),
 });
-const calendarStartInput = exportAccountBindingInput.extend({
-  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
-  targets: z.array(targetInput).max(12000),
+const calendarMonthInput = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
+const calendarOverviewStartInput = exportAccountBindingInput.extend({
+  mode: z.literal('overview'),
+  month: calendarMonthInput,
   day: dayInput,
   kinds: kindsInput,
-  scopeLabel: z.string().max(128).optional(),
-  senderFilter: senderFilterInput.optional(),
+  includeHidden: z.boolean().default(false),
+  includeDeleted: z.boolean().default(false),
+  cloneHiddenIds: cloneHiddenIdsInput,
   refresh: z.boolean().default(false),
 });
+const calendarPersonStartInput = exportAccountBindingInput.extend({
+  mode: z.literal('person'),
+  month: calendarMonthInput,
+  day: dayInput,
+  kinds: kindsInput,
+  senderFilter: senderFilterInput,
+  personName: z.string().max(256).optional(),
+  knownGroupCodes: z.array(z.string().max(32)).max(256).optional(),
+  allowOnlineCommon: z.boolean().default(false),
+  refresh: z.boolean().default(false),
+});
+const calendarStartRequestInput = z.discriminatedUnion('mode', [
+  calendarOverviewStartInput,
+  calendarPersonStartInput,
+]);
+const calendarTaskStartInput = exportAccountBindingInput.extend({
+  mode: z.literal('task'),
+  taskId: z.string().uuid(),
+});
 const calendarReceipt = z.object({
+  version: z.literal(2),
   id: z.string().uuid(),
   key: z.string(),
-  request: calendarStartInput,
+  request: calendarStartRequestInput,
   startedAt: z.number(),
   updatedAt: z.number(),
   status: z.enum(['running', 'paused', 'completed', 'cancelled']),
   progress: z.number().optional(),
   note: z.string().optional(),
 });
+type CalendarStartRequest = z.infer<typeof calendarStartRequestInput>;
 type CalendarReceipt = z.infer<typeof calendarReceipt>;
 type CalendarReceipts = JsonStore<CalendarReceipt[]>;
 const receipts = new WeakMap<AccountSession, CalendarReceipts>();
@@ -121,6 +148,7 @@ interface Entry {
   ready?: Promise<void>;
   store?: CalendarCheckpointStore;
   key: string;
+  request: CalendarStartRequest;
   taskId?: string;
   day?: string;
   scopeLabel?: string;
@@ -383,7 +411,7 @@ function calendarReceipts(session: AccountSession, scope: BackgroundTaskScope) {
     .update(JSON.stringify([scope.uin, scope.configId, resolve(session.msgDbPath)]))
     .digest('hex');
   const store = new JsonStore<CalendarReceipt[]>(
-    join(root, 'conversation-calendar', `tasks-${key}.json`),
+    join(root, 'conversation-calendar', `tasks-v2-${key}.json`),
     () => [],
     {
       normalize: (raw) => z.array(calendarReceipt).max(RECEIPT_LIMIT).parse(raw),
@@ -478,7 +506,7 @@ async function openCalendarTask(
   }
   const record = calendarReceipts(session, scope)?.data.find((item) => item.id === taskId);
   if (!record) throw new Error('日历任务已结束');
-  const { id } = await startCalendar(record.request, true);
+  const { id } = await startCalendar(record.request, true, record);
   const value = entry({ ...input, id });
   if (!value.taskId) value.taskId = taskId;
   return [id, value];
@@ -502,7 +530,358 @@ function entry(input: z.infer<typeof requestInput>): Entry {
   return value;
 }
 
-async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectOnly = false) {
+async function safeDirectoryList<T>(loader: (() => Promise<T[]> | T[]) | undefined): Promise<T[]> {
+  if (!loader) return [];
+  try {
+    return (await loader()) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+async function resolvePersonGroups(
+  session: AccountSession,
+  services: AccountServices,
+  input: {
+    expectedAccountUin?: string;
+    expectedAccountConfigId?: string;
+    uid?: string;
+    uin?: string;
+    allowOnlineCommon?: boolean;
+    knownGroupCodes?: string[];
+  },
+): Promise<{
+  uid: string;
+  uin: string;
+  groups: Array<{ groupCode: string; name?: string }>;
+}> {
+  let uid = input.uid?.trim() || '';
+  let uin = input.uin?.trim() || '';
+  if (!uid && uin === session.context.uin) uid = session.selfUid || '';
+  if (!uid && uin && /^[1-9]\d{0,19}$/.test(uin)) uid = session.uidMap.uidByUin(BigInt(uin)) ?? '';
+  if (uid && !uin) {
+    if (uid === session.selfUid) uin = session.context.uin;
+    else {
+      const mapped = session.uidMap.uinByUid(uid);
+      if (mapped && mapped > 0n) uin = String(mapped);
+    }
+  }
+  if (!uid && !uin) return { uid: '', uin: '', groups: [] };
+  const groupNames = new Map<string, string>();
+  const [memberCodes, roamingCodes] = await Promise.all([
+    services.groupInfo?.listUserGroupCodes
+      ? services.groupInfo.listUserGroupCodes(uid, uin, true)
+      : Promise.resolve([] as string[]),
+    services.gapHistory?.calendarSenderGroups
+      ? services.gapHistory.calendarSenderGroups(uid, uin).catch(() => [] as string[])
+      : Promise.resolve([] as string[]),
+  ]);
+  if (current(input).session !== session) throw new Error('账号或数据源已切换');
+  const codes = new Set<string>([
+    ...memberCodes,
+    ...roamingCodes,
+    ...(input.knownGroupCodes ?? []).filter((code) => /^[1-9]\d{0,19}$/.test(code)),
+  ]);
+  if (input.allowOnlineCommon && uin && uin !== session.context.uin && services.accountWrite) {
+    try {
+      const online = await Promise.race([
+        services.accountWrite.commonRelationships(uin, 0, 'attributes'),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+      ]);
+      if (current(input).session !== session) throw new Error('账号或数据源已切换');
+      for (const group of online?.groups ?? []) {
+        if (!group.groupCode) continue;
+        codes.add(group.groupCode);
+        if (group.name) groupNames.set(group.groupCode, group.name);
+      }
+    } catch (error) {
+      if (String(error).includes('账号或数据源已切换')) throw error;
+    }
+  }
+  const codeList = [...codes].filter((code) => /^[1-9]\d{0,19}$/.test(code));
+  if (services.groupInfo?.listAllGroups) {
+    for (let offset = 0; offset < codeList.length; offset += 500) {
+      const chunk = codeList.slice(offset, offset + 500).map((code) => BigInt(code));
+      const details = await services.groupInfo.listAllGroups(chunk.length, 0, chunk);
+      for (const detail of details) {
+        const code = detail.groupCode.toString();
+        const label = detail.remark?.trim() || detail.groupName?.trim();
+        if (label) groupNames.set(code, label);
+      }
+    }
+  }
+  if (current(input).session !== session) throw new Error('账号或数据源已切换');
+  return {
+    uid,
+    uin,
+    groups: codeList
+      .sort((a, b) => a.localeCompare(b, 'en'))
+      .map((groupCode) => ({ groupCode, name: groupNames.get(groupCode) })),
+  };
+}
+
+function overviewScopeLabel(includeHidden: boolean, includeDeleted: boolean): string {
+  if (includeHidden && includeDeleted) return '全会话（含隐藏与已删除）';
+  if (includeHidden) return '全会话（含隐藏）';
+  if (includeDeleted) return '全会话（含已删除）';
+  return '全会话';
+}
+
+async function resolveCalendarTargets(
+  session: AccountSession,
+  services: AccountServices,
+  input: CalendarStartRequest,
+): Promise<{
+  targets: CalendarTarget[];
+  senderFilter?: CalendarSenderFilter;
+  scopeLabel: string;
+}> {
+  if (input.mode === 'person') {
+    const resolved = await resolvePersonGroups(session, services, {
+      expectedAccountUin: input.expectedAccountUin,
+      expectedAccountConfigId: input.expectedAccountConfigId,
+      uid: input.senderFilter.uid,
+      uin: input.senderFilter.uin,
+      allowOnlineCommon: input.allowOnlineCommon,
+      knownGroupCodes: input.knownGroupCodes,
+    });
+    const targets: CalendarTarget[] = [];
+    const personLabel = input.personName?.trim() || resolved.uin || resolved.uid || '指定联系人';
+    if (resolved.uid) {
+      targets.push({
+        kind: isDatalineUid(resolved.uid) ? 'dataline' : 'c2c',
+        conv: resolved.uid,
+        name: personLabel,
+        avatar: null,
+        ancestors: [],
+      });
+    }
+    for (const group of resolved.groups) {
+      targets.push({
+        kind: 'group',
+        conv: group.groupCode,
+        name: group.name?.trim() || group.groupCode,
+        avatar: null,
+        ancestors: [],
+      });
+    }
+    const senderFilter = normalizeCalendarSender({
+      uid: resolved.uid || input.senderFilter.uid,
+      uin: resolved.uin || input.senderFilter.uin,
+    });
+    return {
+      targets,
+      senderFilter,
+      scopeLabel: `${personLabel}，私聊与共同群`,
+    };
+  }
+
+  const [
+    recentRows,
+    hiddenRows,
+    deletedRows,
+    officialRows,
+    serviceRows,
+    guildRows,
+    personas,
+    cloneGroups,
+    assistantSessions,
+  ] = await Promise.all([
+    safeDirectoryList(
+      services.recentContacts?.getRecentContact
+        ? () =>
+            services.recentContacts.getRecentContact(-1, 0, {
+              summaryOnly: true,
+              excludeChatTypes: [103, 118],
+            })
+        : undefined,
+    ),
+    safeDirectoryList(
+      services.hiddenSessions?.listHiddenSessions
+        ? () => services.hiddenSessions.listHiddenSessions()
+        : undefined,
+    ),
+    safeDirectoryList(
+      services.deletedSessions?.listDeletedSessions
+        ? () => services.deletedSessions.listDeletedSessions()
+        : undefined,
+    ),
+    safeDirectoryList(
+      services.officialAccount?.listAccounts
+        ? () => services.officialAccount.listAccounts()
+        : undefined,
+    ),
+    safeDirectoryList(
+      services.serviceAccount?.listAccounts
+        ? () => services.serviceAccount.listAccounts()
+        : undefined,
+    ),
+    safeDirectoryList(
+      services.guildDirect?.listSessions ? () => services.guildDirect.listSessions() : undefined,
+    ),
+    safeDirectoryList(
+      services.agentLab?.listPersonas ? () => services.agentLab.listPersonas() : undefined,
+    ),
+    safeDirectoryList(
+      services.agentLab?.listGroups ? () => services.agentLab.listGroups() : undefined,
+    ),
+    safeDirectoryList(
+      services.assistant?.listSessions ? () => services.assistant.listSessions() : undefined,
+    ),
+  ]);
+  if (current(input).session !== session) throw new Error('账号或数据源已切换');
+
+  const hiddenKeys = new Set<string>();
+  for (const row of hiddenRows) {
+    if (!row.targetUid || !row.resolvable) continue;
+    const kind = classifyChatType(row.chatType) === 'group' ? 'group' : 'c2c';
+    hiddenKeys.add(`${kind}:${row.targetUid}`);
+  }
+  const deletedKeys = new Set<string>();
+  for (const row of deletedRows) {
+    if (!row.targetUid || !row.resolvable) continue;
+    const kind = classifyChatType(row.chatType) === 'group' ? 'group' : 'c2c';
+    deletedKeys.add(`${kind}:${row.targetUid}`);
+  }
+
+  const byKey = new Map<string, CalendarTarget>();
+  const addTarget = (target: CalendarTarget) => {
+    const key = calendarTargetKey(target);
+    if (!byKey.has(key)) byKey.set(key, target);
+  };
+
+  for (const row of recentRows) {
+    if (!row.targetUid) continue;
+    const classified = classifyChatType(row.chatType);
+    const kind: CalendarKind | null =
+      classified === 'direct'
+        ? 'c2c'
+        : classified === 'group'
+          ? 'group'
+          : classified === 'dataline'
+            ? 'dataline'
+            : null;
+    if (!kind) continue;
+    const key = `${kind}:${row.targetUid}`;
+    if (!input.includeHidden && hiddenKeys.has(key)) continue;
+    if (!input.includeDeleted && deletedKeys.has(key)) continue;
+    addTarget({
+      kind,
+      conv: row.targetUid,
+      name:
+        row.targetRemark?.trim() ||
+        row.targetDisplayName?.trim() ||
+        row.targetGroupNick?.trim() ||
+        row.targetUid,
+      avatar: null,
+      ancestors: [],
+    });
+  }
+
+  if (input.includeHidden) {
+    for (const row of hiddenRows) {
+      if (!row.targetUid || !row.resolvable) continue;
+      const kind: CalendarKind = classifyChatType(row.chatType) === 'group' ? 'group' : 'c2c';
+      addTarget({
+        kind,
+        conv: row.targetUid,
+        name: row.targetUin || row.targetUid,
+        avatar: null,
+        ancestors: [],
+      });
+    }
+  }
+
+  if (input.includeDeleted) {
+    for (const row of deletedRows) {
+      if (!row.targetUid || !row.resolvable) continue;
+      const kind: CalendarKind = classifyChatType(row.chatType) === 'group' ? 'group' : 'c2c';
+      addTarget({
+        kind,
+        conv: row.targetUid,
+        name: row.targetUid,
+        avatar: null,
+        ancestors: [],
+      });
+    }
+  }
+
+  for (const row of officialRows) {
+    if (!row.peerUid) continue;
+    addTarget({
+      kind: 'official',
+      conv: row.peerUid,
+      name: row.displayName?.trim() || row.peerUid,
+      avatar: null,
+      ancestors: [],
+    });
+  }
+  for (const row of serviceRows) {
+    if (!row.appId) continue;
+    addTarget({
+      kind: 'service',
+      conv: row.appId,
+      name: row.displayName?.trim() || row.appId,
+      avatar: null,
+      ancestors: [],
+    });
+  }
+  for (const row of guildRows) {
+    if (!row.nodeId) continue;
+    addTarget({
+      kind: 'guild',
+      conv: row.nodeId,
+      name: row.peerNick?.trim() || row.guildName?.trim() || row.nodeId,
+      avatar: null,
+      ancestors: [],
+    });
+  }
+  for (const persona of personas) {
+    if (!persona.id) continue;
+    const hiddenIds = input.cloneHiddenIds?.[`persona:${persona.id}`];
+    addTarget({
+      kind: 'persona',
+      conv: persona.id,
+      name: persona.name?.trim() || persona.id,
+      avatar: null,
+      ancestors: [],
+      ...(hiddenIds ? { hiddenIds } : {}),
+    });
+  }
+  for (const group of cloneGroups) {
+    if (!group.id) continue;
+    const hiddenIds = input.cloneHiddenIds?.[`group:${group.id}`];
+    addTarget({
+      kind: 'cloneGroup',
+      conv: group.id,
+      name: group.name?.trim() || group.id,
+      avatar: null,
+      ancestors: [],
+      ...(hiddenIds ? { hiddenIds } : {}),
+    });
+  }
+  for (const item of assistantSessions) {
+    if (!item.id) continue;
+    addTarget({
+      kind: 'assistant',
+      conv: item.id,
+      name: item.title?.trim() || 'WeQ 助手',
+      avatar: null,
+      ancestors: [],
+    });
+  }
+
+  return {
+    targets: [...byKey.values()],
+    scopeLabel: overviewScopeLabel(input.includeHidden, input.includeDeleted),
+  };
+}
+
+async function startCalendar(
+  input: CalendarStartRequest,
+  inspectOnly = false,
+  restoredReceipt?: CalendarReceipt,
+) {
   const { session, services, native } = current(input);
   const scope = {
     uin: session.context.uin,
@@ -517,24 +896,25 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
     cache = new Map();
     sessions.set(session, cache);
   }
-  const unique = [
-    ...new Map(input.targets.map((target) => [calendarTargetKey(target), target])).values(),
-  ];
+  const resolved = await resolveCalendarTargets(session, services, input);
+  const unique = resolved.targets;
   const visibility = (target: CalendarTarget) =>
     Object.entries(target.hiddenIds ?? {})
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([key, ids]) => [key, [...ids].sort()]);
-  const senderFilter = normalizeCalendarSender(input.senderFilter);
+  const senderFilter = resolved.senderFilter;
   const senderKey = calendarSenderFilterKey(senderFilter);
   const key = JSON.stringify([
+    input.mode,
     input.month,
+    ...(input.mode === 'overview' ? [input.includeHidden, input.includeDeleted] : []),
     unique
       .map((target) => [calendarTargetKey(target), visibility(target)])
       .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
     ...(senderKey ? [senderKey] : []),
   ]);
   const receiptKey = createHash('sha256').update(key).digest('hex');
-  const receipt = receiptStore?.data.find((item) => item.key === receiptKey);
+  const receipt = restoredReceipt ?? receiptStore?.data.find((item) => item.key === receiptKey);
   const receiptTask = receipt
     ? backgroundTasks.snapshot().find((task) => task.id === receipt.id)
     : undefined;
@@ -557,7 +937,10 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
     const activeTask =
       !inspectOnly && Boolean(value.taskId) && !archived && isActiveBackgroundTask(task);
     const status = value.taskId ? task?.status : undefined;
-    if (!value.taskId) value.scopeLabel = input.scopeLabel;
+    if (!value.taskId) {
+      value.scopeLabel = resolved.scopeLabel;
+      value.request = input;
+    }
     if (inspectOnly || (!input.refresh && status === 'paused')) {
       if (!inspectOnly && input.kinds) value.job.setKinds(input.kinds);
       return { id, day: value.day, background: value.job.inBackground || activeTask };
@@ -661,9 +1044,10 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
   tracked = {
     ...value,
     key,
+    request: input,
     job,
     day: input.day,
-    scopeLabel: (attachReceipt ? receipt?.request.scopeLabel : undefined) ?? input.scopeLabel,
+    scopeLabel: resolved.scopeLabel,
     taskKinds: attachReceipt ? receipt?.request.kinds : undefined,
     senderFilter,
     senderKey,
@@ -692,7 +1076,13 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
       if (saved !== undefined) {
         if (!job.restore(saved)) store.block('统计结果格式无效，原文件已保留');
       }
-      if (!input.refresh && !inspectOnly && !job.persistenceError && job.canReuseCompleted) {
+      const restoredWithDrift = Boolean(restoredReceipt && restoredReceipt.key !== receiptKey);
+      if (
+        !input.refresh &&
+        (!inspectOnly || restoredWithDrift) &&
+        !job.persistenceError &&
+        job.canReuseCompleted
+      ) {
         for (const other of [...pool.values()].reverse()) {
           if (!job.canReuseCompleted) break;
           if (
@@ -905,9 +1295,15 @@ async function readDayRoamingOnly(
 
 export const conversationCalendarRouter = router({
   start: procedure
-    .input(z.union([calendarTaskInput, calendarStartInput]))
+    .input(
+      z.discriminatedUnion('mode', [
+        calendarTaskStartInput,
+        calendarOverviewStartInput,
+        calendarPersonStartInput,
+      ]),
+    )
     .mutation(async ({ input }) => {
-      if (!('taskId' in input)) return startCalendar(input);
+      if (input.mode !== 'task') return startCalendar(input);
       const [id, value] = await openCalendarTask(input.taskId, input);
       value.job.setKinds(value.taskKinds ?? [...CALENDAR_SOURCE_ORDER]);
       return { id, day: value.day, background: true };
@@ -915,12 +1311,17 @@ export const conversationCalendarRouter = router({
   openTask: procedure.input(calendarTaskInput).query(async ({ input }) => {
     const [, value] = await openCalendarTask(input.taskId, input);
     return {
+      mode: value.request.mode,
       month: value.job.month,
       day: value.day,
-      targets: value.targets,
       scopeLabel: value.scopeLabel,
       kinds: value.taskKinds ?? [...CALENDAR_SOURCE_ORDER],
+      includeHidden: value.request.mode === 'overview' ? value.request.includeHidden : false,
+      includeDeleted: value.request.mode === 'overview' ? value.request.includeDeleted : false,
       ...(value.senderFilter ? { senderFilter: value.senderFilter } : {}),
+      ...(value.request.mode === 'person' && value.request.personName
+        ? { personName: value.request.personName }
+        : {}),
     };
   }),
   personTargets: procedure
@@ -937,64 +1338,7 @@ export const conversationCalendarRouter = router({
     )
     .query(async ({ input }) => {
       const { session, services } = current(input);
-      let uid = input.uid?.trim() || '';
-      let uin = input.uin?.trim() || '';
-      if (!uid && uin === session.context.uin) uid = session.selfUid || '';
-      if (!uid && uin && /^[1-9]\d{0,19}$/.test(uin))
-        uid = session.uidMap.uidByUin(BigInt(uin)) ?? '';
-      if (uid && !uin) {
-        if (uid === session.selfUid) uin = session.context.uin;
-        else {
-          const mapped = session.uidMap.uinByUid(uid);
-          if (mapped && mapped > 0n) uin = String(mapped);
-        }
-      }
-      if (!uid && !uin) return { uid: '', uin: '', groups: [] };
-      const groupNames = new Map<string, string>();
-      const [memberCodes, roamingCodes] = await Promise.all([
-        services.groupInfo.listUserGroupCodes(uid, uin, true),
-        services.gapHistory.calendarSenderGroups(uid, uin).catch(() => [] as string[]),
-      ]);
-      if (current(input).session !== session) throw new Error('账号或数据源已切换');
-      const codes = new Set<string>([
-        ...memberCodes,
-        ...roamingCodes,
-        ...(input.knownGroupCodes ?? []).filter((code) => /^[1-9]\d{0,19}$/.test(code)),
-      ]);
-      if (input.allowOnlineCommon && uin && uin !== session.context.uin && services.accountWrite) {
-        try {
-          const online = await Promise.race([
-            services.accountWrite.commonRelationships(uin, 0, 'attributes'),
-            new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
-          ]);
-          if (current(input).session !== session) throw new Error('账号或数据源已切换');
-          for (const group of online?.groups ?? []) {
-            if (!group.groupCode) continue;
-            codes.add(group.groupCode);
-            if (group.name) groupNames.set(group.groupCode, group.name);
-          }
-        } catch (error) {
-          if (String(error).includes('账号或数据源已切换')) throw error;
-        }
-      }
-      const codeList = [...codes].filter((code) => /^[1-9]\d{0,19}$/.test(code));
-      for (let offset = 0; offset < codeList.length; offset += 500) {
-        const chunk = codeList.slice(offset, offset + 500).map((code) => BigInt(code));
-        const details = await services.groupInfo.listAllGroups(chunk.length, 0, chunk);
-        for (const detail of details) {
-          const code = detail.groupCode.toString();
-          const label = detail.remark?.trim() || detail.groupName?.trim();
-          if (label) groupNames.set(code, label);
-        }
-      }
-      if (current(input).session !== session) throw new Error('账号或数据源已切换');
-      return {
-        uid,
-        uin,
-        groups: codeList
-          .sort((a, b) => a.localeCompare(b, 'en'))
-          .map((groupCode) => ({ groupCode, name: groupNames.get(groupCode) })),
-      };
+      return resolvePersonGroups(session, services, input);
     }),
   background: procedure.input(requestInput).mutation(({ input }) => {
     const value = entry(input);
@@ -1035,20 +1379,18 @@ export const conversationCalendarRouter = router({
             : -1;
         const now = Date.now();
         const record: CalendarReceipt = {
+          version: 2,
           id,
           key,
           status: 'running',
           startedAt: now,
           updatedAt: now,
           request: {
+            ...value.request,
             expectedAccountUin: value.session.context.uin,
             expectedAccountConfigId: configId,
-            month: value.job.month,
-            targets: value.targets,
             day: value.day,
-            scopeLabel: value.scopeLabel,
             kinds: value.taskKinds,
-            ...(value.senderFilter ? { senderFilter: value.senderFilter } : {}),
             refresh: false,
           },
         };
@@ -1182,7 +1524,7 @@ export const conversationCalendarRouter = router({
   locate: procedure
     .input(
       requestInput.extend({
-        target: targetInput,
+        target: targetRefInput,
         anchor: z.object({
           id: z.string().min(1).max(256),
           seq: z.string().max(64),
@@ -1259,7 +1601,7 @@ export const conversationCalendarRouter = router({
   dayPreview: procedure
     .input(
       exportAccountBindingInput.extend({
-        target: targetInput,
+        target: targetRefInput,
         day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
         senderFilter: senderFilterInput.optional(),
         cursor: dayPreviewCursorInput.optional(),
@@ -1268,7 +1610,8 @@ export const conversationCalendarRouter = router({
     )
     .query(async ({ input }) => {
       const { session, services } = current(input);
-      const { target, day, cursor, limit } = input;
+      const target: CalendarTarget = { ...input.target, avatar: null, ancestors: [] };
+      const { day, cursor, limit } = input;
       const bounds = beijingDayBounds(day);
       const startMs = bounds.start * 1000;
       const endMs = bounds.exclusiveEnd * 1000;

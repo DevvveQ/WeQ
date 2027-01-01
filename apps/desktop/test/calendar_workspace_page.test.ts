@@ -38,6 +38,26 @@ const f = vi.hoisted(() => ({
   }>,
 }));
 
+vi.mock('../src/renderer/src/views/on-this-day/OnThisDayView', () => ({
+  OnThisDayView: ({
+    initialDate,
+    onOpenInCalendar,
+  }: {
+    initialDate?: { month: number; day: number } | null;
+    onOpenInCalendar?: (dateKey: string) => void;
+  }) =>
+    createElement(
+      'div',
+      { 'data-testid': 'on-this-day-fixture' },
+      initialDate ? `那年今日 ${initialDate.month}月${initialDate.day}日` : '那年今日 默认今天',
+      createElement(
+        'button',
+        { type: 'button', onClick: () => onOpenInCalendar?.('2025-05-20') },
+        '当日日历',
+      ),
+    ),
+}));
+
 vi.mock('../src/renderer/src/trpc/client', () => ({
   client: {
     account: {
@@ -165,21 +185,25 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('ConversationOverviewCalendar 支持 presentation="page" 独立渲染且不包裹 Modal', async () => {
+it('ConversationOverviewCalendar 独立全宽渲染，支持隐藏/已删开关、失败态退出加载与离页自动转后台', async () => {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
-  const onBackgrounded = vi.fn();
+  f.poll.mockResolvedValueOnce({
+    ...makeSnapshot(),
+    complete: false,
+    hasPending: true,
+    controls: {
+      month: { state: 'running', disabled: false },
+      day: { state: 'running', disabled: false },
+    },
+  });
   try {
     await act(async () =>
       root.render(
         createElement(ConversationOverviewCalendar, {
-          presentation: 'page',
-          targets: overviewTargets,
-          scope: 'regular',
-          ready: true,
+          knownTargets: overviewTargets,
           binding,
-          onBackgrounded,
           onLocate: () => {},
         }),
       ),
@@ -189,13 +213,22 @@ it('ConversationOverviewCalendar 支持 presentation="page" 独立渲染且不�
     expect(document.querySelector('[aria-modal="true"]')).toBeNull();
     expect(host.querySelector('.weq-overview-calendar.is-page')).not.toBeNull();
     expect(host.querySelector('[aria-label="关闭"]')).toBeNull();
-    expect(host.textContent).toContain('统计范围：常规视图');
+    expect(host.textContent).toContain('包含隐藏会话');
+    expect(host.textContent).toContain('包含已删除会话');
+    expect(host.textContent).not.toContain('任务日志');
+    expect(host.textContent).not.toContain('后台进行');
+    expect(f.start).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        mode: 'overview',
+        includeHidden: false,
+        includeDeleted: false,
+      }),
+    );
 
-    await act(async () => findButton(host, '后台进行').click());
-    expect(f.background).toHaveBeenCalledOnce();
-    expect(onBackgrounded).toHaveBeenCalledWith('job-1');
-  } finally {
+    // 卸载时仍在扫描则自动转入后台任务中心续跑
     await act(async () => root.unmount());
+    expect(f.background).toHaveBeenCalledWith({ ...binding, id: 'job-1' });
+  } finally {
     host.remove();
   }
 });
@@ -224,6 +257,7 @@ it('CalendarWorkspacePage 支持「全会话 / 指定联系人」切换、搜索
     expect([...switcher.querySelectorAll('[role="radio"]')].map((n) => n.textContent)).toEqual([
       '全会话',
       '指定联系人',
+      '那年今日',
     ]);
     expect(switcher.querySelector('[aria-checked="true"]')?.textContent).toBe('全会话');
     expect(host.querySelector('.weq-overview-calendar.is-page')).not.toBeNull();
@@ -315,12 +349,14 @@ it('任务中心带入日历统计结果时在同页展示回执并支持返回�
   const onReturn = vi.fn();
   const onTaskDismiss = vi.fn();
   const task: CalendarTaskOpening = {
+    mode: 'overview',
     taskId: 'bg-task-9',
     month: '2026-09',
     day: '2026-09-18',
-    targets: [{ kind: 'c2c', conv: 'u_lin', name: '林同学', avatar: null, ancestors: [] }],
     kinds: ['c2c'],
-    scopeLabel: '仅已隐藏会话',
+    includeHidden: true,
+    includeDeleted: false,
+    scopeLabel: '全会话（含隐藏）',
   };
   f.start.mockResolvedValueOnce({ id: 'bg-job-9', background: true, day: task.day });
   f.poll.mockResolvedValue(makeSnapshot(task.month));
@@ -342,8 +378,12 @@ it('任务中心带入日历统计结果时在同页展示回执并支持返回�
     );
     await flush();
 
-    expect(host.querySelector('.weq-calendar-task-banner')?.textContent).toContain('仅已隐藏会话');
-    expect(f.start).toHaveBeenLastCalledWith(expect.objectContaining({ taskId: 'bg-task-9' }));
+    expect(host.querySelector('.weq-calendar-task-banner')?.textContent).toContain(
+      '全会话（含隐藏）',
+    );
+    expect(f.start).toHaveBeenLastCalledWith(
+      expect.objectContaining({ mode: 'task', taskId: 'bg-task-9' }),
+    );
 
     await act(async () => findButton(host, '返回原处').click());
     expect(onReturn).toHaveBeenCalledOnce();
@@ -392,4 +432,82 @@ it('辅助函数正确合并去重联系人并复用已知会话构建单人日�
     'group:777:测试群',
     'group:888:新共同群',
   ]);
+});
+
+it('CalendarWorkspacePage 合并「那年今日」并支持「历年这一天 ↔ 当日日历」双向联动', async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(CalendarWorkspacePage, {
+          targets: overviewTargets,
+          scope: 'regular',
+          ready: true,
+          binding,
+          initialMode: 'on-this-day',
+          onLocate: () => {},
+        }),
+      ),
+    );
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="on-this-day-fixture"]')).not.toBeNull();
+    });
+    expect(
+      host.querySelector('[role="radiogroup"][aria-label="日历模式"] [aria-checked="true"]')
+        ?.textContent,
+    ).toBe('那年今日');
+
+    // 从那年今日点击「当日日历」切回全会话日历并定位到 2025-05-20
+    await act(async () => findButton(host, '当日日历').click());
+    await flush();
+    expect(
+      host.querySelector('[role="radiogroup"][aria-label="日历模式"] [aria-checked="true"]')
+        ?.textContent,
+    ).toBe('全会话');
+    expect(f.start).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        month: '2025-05',
+        day: '2025-05-20',
+      }),
+    );
+
+    // 从全会话日历点击「历年这一天」跳回那年今日并带上 5月20日
+    await act(async () => {
+      findButton(host, '历年这一天').click();
+      await vi.dynamicImportSettled();
+    });
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="on-this-day-fixture"]')?.textContent).toContain(
+        '那年今日 5月20日',
+      );
+    });
+
+    // 外部再次导航进入那年今日（如主页胶囊），清空旧的跨页跳转日期，回到默认今天
+    await act(async () =>
+      root.render(
+        createElement(CalendarWorkspacePage, {
+          targets: overviewTargets,
+          scope: 'regular',
+          ready: true,
+          binding,
+          initialMode: 'on-this-day',
+          requestRevision: 2,
+          onLocate: () => {},
+        }),
+      ),
+    );
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="on-this-day-fixture"]')?.textContent).toContain(
+        '那年今日 默认今天',
+      );
+    });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
 });

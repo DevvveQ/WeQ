@@ -221,6 +221,13 @@ html[data-theme='dark'] .weq-export-tool .weq-exp-avatar {
   background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
 }
 
+.weq-export-message-layout:has(> .weq-export-layout-alert) {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.weq-export-layout-alert {
+  grid-column: 1 / -1;
+  margin: 8px 12px 0;
+}
 .weq-export-scope-panel {
   min-width: 0;
   min-height: 0;
@@ -399,7 +406,8 @@ html[data-theme='dark'] .weq-export-tool .weq-exp-sched-card {
   .weq-export-tool .weq-exp-contacts-switch {
     padding: 6px 12px;
   }
-  .weq-export-tool .weq-exp-pane-body:has(> .weq-exp-contacts) {
+  .weq-export-tool .weq-exp-pane-body:has(> .weq-exp-contacts),
+  .weq-export-tool.is-page .weq-exp-pane-body {
     overflow-y: auto;
   }
   .weq-export-tool .weq-exp-contacts {

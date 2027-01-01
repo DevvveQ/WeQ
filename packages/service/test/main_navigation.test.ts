@@ -25,13 +25,22 @@ import {
 } from '../src/common/home_settings';
 
 describe('主导航与菜单四档布局偏好', () => {
-  it('默认布局与实用平衡预设对齐，且 4 套预设各自覆盖全量 20 项无重复无越界', () => {
+  it('默认布局与实用平衡预设对齐，且 4 套预设各自覆盖全量 15 项无重复无越界', () => {
     expect(LOCKED_MAIN_NAVIGATION_IDS).toEqual(['tools']);
     expect(TOOL_NAVIGATION_IDS).toEqual(['announcements', 'assistant']);
     expect(PAGE_NAVIGATION_IDS).toEqual(
       expect.arrayContaining(['analysis', 'export', 'calendar', 'composition']),
     );
-    expect(MAIN_NAVIGATION_ITEM_IDS).not.toContain('backfill');
+    for (const removed of [
+      'backfill',
+      'group-intersection',
+      'annual',
+      'star-orbit',
+      'meme-museum',
+      'on-this-day',
+    ]) {
+      expect(MAIN_NAVIGATION_ITEM_IDS).not.toContain(removed);
+    }
     expect(DEFAULT_MAIN_NAVIGATION_LAYOUT).toEqual(MAIN_NAVIGATION_PRESET_LAYOUTS.balanced);
     expect(DEFAULT_MAIN_NAVIGATION_LAYOUT.menu).toEqual(
       expect.arrayContaining(['analysis', 'export', 'calendar', 'composition']),
@@ -45,7 +54,7 @@ describe('主导航与菜单四档布局偏好', () => {
       expect(isValidMainNavigationLayout(layout), name).toBe(true);
       const all = [...layout.top, ...layout.bottom, ...layout.menu, ...layout.hidden];
       expect(new Set(all).size, `${name} 无重复`).toBe(MAIN_NAVIGATION_ITEM_IDS.length);
-      expect(all.sort(), `${name} 全量 20 项`).toEqual([...MAIN_NAVIGATION_ITEM_IDS].sort());
+      expect(all.sort(), `${name} 全量 15 项`).toEqual([...MAIN_NAVIGATION_ITEM_IDS].sort());
       expect(layout.hidden, `${name} 不隐藏设置`).not.toContain('settings');
       for (const tool of TOOL_NAVIGATION_IDS) {
         expect(layout.top, `${name} 工具不进 top`).not.toContain(tool);
@@ -156,16 +165,80 @@ describe('主导航与菜单四档布局偏好', () => {
     const fromLegacyTwoZone = normalizeMainNavigationLayout(
       {
         rail: ['contacts', 'mail'],
-        workspace: ['analysis', 'star-orbit'],
+        workspace: ['analysis', 'star-orbit', 'on-this-day'],
       },
       { legacyShowHome: true },
     );
     expect(fromLegacyTwoZone.top.slice(0, 4)).toEqual(['home', 'messages', 'contacts', 'mail']);
     expect(fromLegacyTwoZone.bottom).toContain('settings');
     expect(fromLegacyTwoZone.menu).toContain('analysis');
-    expect(fromLegacyTwoZone.menu).toContain('star-orbit');
+    expect(fromLegacyTwoZone.menu).toContain('calendar');
+    expect(fromLegacyTwoZone.menu).not.toContain('star-orbit');
+    expect(fromLegacyTwoZone.menu).not.toContain('on-this-day');
     expect(fromLegacyTwoZone.menu).toContain('announcements');
     expect(fromLegacyTwoZone.menu).toContain('assistant');
+
+    // 旧四档配置平滑折叠：旧版一级项（群交集/年度报告/社交星轨/表情包博物馆 → analysis，那年今日 → calendar）去重落位
+    const legacyConsolidatedRaw = {
+      top: ['home', 'messages', 'contacts', 'annual'],
+      bottom: ['settings'],
+      menu: ['analysis', 'group-intersection', 'star-orbit', 'meme-museum', 'on-this-day'],
+      hidden: ['calendar', 'export'],
+      tasksPlacement: 'menu-entry',
+    };
+    // 老用户落盘的旧布局必须通过校验（避免 ClientStateStore.read / 备份恢复抛错），再由 normalize 折叠
+    expect(isValidMainNavigationLayout(legacyConsolidatedRaw)).toBe(true);
+    expect(() =>
+      validatePreferencePatch({ mainNavigationLayout: legacyConsolidatedRaw as never }),
+    ).not.toThrow();
+    const fromLegacyConsolidated = normalizeMainNavigationLayout(legacyConsolidatedRaw);
+    expect(fromLegacyConsolidated.top).toContain('analysis');
+    expect(fromLegacyConsolidated.menu).not.toContain('analysis');
+    expect(fromLegacyConsolidated.menu).toContain('calendar');
+    expect(fromLegacyConsolidated.hidden).not.toContain('calendar');
+    expect(fromLegacyConsolidated.hidden).toContain('export');
+
+    // 旧版尚未有 calendar 一级项但 hidden 含 on-this-day 时，不把新聚合页 calendar 误隐藏
+    const fromLegacyPreCalendar = normalizeMainNavigationLayout({
+      top: ['messages', 'contacts', 'qzone', 'channel'],
+      bottom: ['mail'],
+      menu: ['collections', 'settings', 'analysis', 'export', 'composition'],
+      hidden: [
+        'home',
+        'dressup',
+        'group-intersection',
+        'annual',
+        'star-orbit',
+        'meme-museum',
+        'on-this-day',
+      ],
+      tasksPlacement: 'menu-entry',
+    });
+    expect(fromLegacyPreCalendar.menu).toContain('calendar');
+    expect(fromLegacyPreCalendar.hidden).not.toContain('calendar');
+
+    // 旧 QQ 预设迁移：analysis/calendar 在 menu，旧娱乐项在 hidden，校验通过且不把 analysis/calendar 误降到 hidden
+    const legacyQqRaw = {
+      top: ['messages', 'contacts', 'qzone', 'channel'],
+      bottom: ['mail'],
+      menu: ['collections', 'settings', 'analysis', 'export', 'calendar', 'composition'],
+      hidden: [
+        'home',
+        'dressup',
+        'group-intersection',
+        'annual',
+        'star-orbit',
+        'meme-museum',
+        'on-this-day',
+      ],
+      tasksPlacement: 'menu-entry',
+    };
+    expect(isValidMainNavigationLayout(legacyQqRaw)).toBe(true);
+    const fromLegacyQq = normalizeMainNavigationLayout(legacyQqRaw);
+    expect(fromLegacyQq.menu).toContain('analysis');
+    expect(fromLegacyQq.menu).toContain('calendar');
+    expect(fromLegacyQq.hidden).not.toContain('analysis');
+    expect(fromLegacyQq.hidden).not.toContain('calendar');
 
     // 旧四档配置平滑迁移：静默忽略已移除的 backfill，既有 export/analysis/composition 保留原区，新增 calendar 自动补入默认 menu
     const fromLegacyWithBackfill = normalizeMainNavigationLayout({

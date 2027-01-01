@@ -10,11 +10,22 @@ import { Grid2X2, Hash, House, LayoutGrid, ListTodo, Settings } from 'lucide-rea
 import { FEATURE_ICONS } from './featureIcons.shared';
 import type { FeatureIcon } from './featureIcons';
 import type { MainView } from '../im-template/template/types';
+import type {
+  AnalysisSubSection,
+  AnalysisWorkspaceTab,
+} from '../views/analysis/AnalysisWorkspacePage.shared';
+import type { CalendarWorkspaceMode } from '../views/calendar/CalendarWorkspacePage.shared';
 
 export type NavigationTool = 'export' | 'analysis' | 'tasks' | 'assistant' | 'backfill';
 export type AppNavigationTarget =
   | { kind: 'view'; view: MainView }
-  | { kind: 'tool'; tool: NavigationTool }
+  | {
+      kind: 'tool';
+      tool: NavigationTool;
+      analysisSection?: AnalysisSubSection;
+      analysisTab?: AnalysisWorkspaceTab;
+    }
+  | { kind: 'conversation-calendar'; mode?: CalendarWorkspaceMode }
   | { kind: 'setting'; section: 'startup' }
   | { kind: 'dressup' }
   | { kind: 'composition' }
@@ -102,9 +113,9 @@ export const APP_NAVIGATION = {
   annual: {
     ...navigationMetadata('annual'),
     icon: FEATURE_ICONS.annual,
-    target: { kind: 'view', view: 'annual' },
-    workspace: 'annual',
-    placements: { 'mobile-more': 7, workspace: 4, search: 8 },
+    target: { kind: 'tool', tool: 'analysis', analysisSection: 'annual' },
+    workspace: 'analysis',
+    placements: { search: 12 },
   },
   dressup: {
     ...navigationMetadata('dressup'),
@@ -130,28 +141,28 @@ export const APP_NAVIGATION = {
     icon: FEATURE_ICONS.analysis,
     target: { kind: 'view', view: 'analysis' },
     workspace: 'analysis',
-    placements: { 'mobile-more': 12, workspace: 8, search: 12 },
+    placements: { 'mobile-more': 6, workspace: 3, search: 8 },
   },
   export: {
     ...navigationMetadata('export'),
     icon: FEATURE_ICONS.export,
     target: { kind: 'view', view: 'export' },
     workspace: 'export',
-    placements: { 'mobile-more': 13, workspace: 9, search: 13 },
+    placements: { 'mobile-more': 7, workspace: 4, search: 13 },
   },
   calendar: {
     ...navigationMetadata('calendar'),
     icon: FEATURE_ICONS.calendar,
     target: { kind: 'view', view: 'calendar' },
     workspace: 'calendar',
-    placements: { 'mobile-more': 14, workspace: 10, search: 14 },
+    placements: { 'mobile-more': 8, workspace: 5, search: 14 },
   },
   composition: {
     ...navigationMetadata('composition'),
     icon: FEATURE_ICONS.composition,
     target: { kind: 'view', view: 'composition' },
     workspace: 'composition',
-    placements: { 'mobile-more': 15, workspace: 11, search: 15 },
+    placements: { 'mobile-more': 9, workspace: 6, search: 15 },
   },
   backfill: {
     ...navigationMetadata('backfill'),
@@ -194,30 +205,30 @@ export const APP_NAVIGATION = {
   'group-intersection': {
     ...navigationMetadata('group-intersection'),
     icon: FEATURE_ICONS.groupIntersection,
-    target: { kind: 'view', view: 'group-intersection' },
-    workspace: 'group-intersection',
-    placements: { 'mobile-more': 6, workspace: 3, search: 21 },
+    target: { kind: 'contact-overview' },
+    workspace: 'analysis',
+    placements: { search: 21 },
   },
   'star-orbit': {
     ...navigationMetadata('star-orbit'),
     icon: FEATURE_ICONS.starOrbit,
-    target: { kind: 'view', view: 'star-orbit' },
-    workspace: 'star-orbit',
-    placements: { 'mobile-more': 8, workspace: 5, search: 22 },
+    target: { kind: 'tool', tool: 'analysis', analysisSection: 'star-orbit' },
+    workspace: 'analysis',
+    placements: { search: 22 },
   },
   'meme-museum': {
     ...navigationMetadata('meme-museum'),
     icon: FEATURE_ICONS.memeMuseum,
-    target: { kind: 'view', view: 'meme-museum' },
-    workspace: 'meme-museum',
-    placements: { 'mobile-more': 9, workspace: 6, search: 23 },
+    target: { kind: 'tool', tool: 'analysis', analysisSection: 'meme-museum' },
+    workspace: 'analysis',
+    placements: { search: 23 },
   },
   'on-this-day': {
     ...navigationMetadata('on-this-day'),
     icon: FEATURE_ICONS.onThisDay,
-    target: { kind: 'view', view: 'on-this-day' },
-    workspace: 'on-this-day',
-    placements: { 'mobile-more': 10, workspace: 7, search: 24 },
+    target: { kind: 'conversation-calendar', mode: 'on-this-day' },
+    workspace: 'calendar',
+    placements: { search: 24 },
   },
 } satisfies Record<string, Omit<AppNavigationEntry, 'id'>>;
 
@@ -338,8 +349,10 @@ export interface AppNavigationActions {
   onOpenDressUp: () => void;
   onOpenSettings: () => void;
   onOpenTool: (tool: NavigationTool | 'composition') => void;
+  onOpenAnalysisSection?: (section: AnalysisSubSection, tab?: AnalysisWorkspaceTab) => void;
   onOpenNotice: (notice: 'friend' | 'group') => void;
   onOpenContactOverview?: () => void;
+  onOpenCalendar?: (mode?: CalendarWorkspaceMode) => void;
   onOpenAnnouncements?: () => void;
 }
 
@@ -354,7 +367,14 @@ export function activateNavigation(target: AppNavigationTarget, actions: AppNavi
     case 'setting':
       return actions.onOpenSettings();
     case 'tool':
+      if (target.tool === 'analysis' && target.analysisSection && actions.onOpenAnalysisSection) {
+        return actions.onOpenAnalysisSection(target.analysisSection, target.analysisTab);
+      }
       return actions.onOpenTool(target.tool);
+    case 'conversation-calendar':
+      return actions.onOpenCalendar
+        ? actions.onOpenCalendar(target.mode)
+        : actions.onViewChange('calendar');
     case 'composition':
       return actions.onOpenTool('composition');
     case 'announcements':
@@ -364,6 +384,6 @@ export function activateNavigation(target: AppNavigationTarget, actions: AppNavi
     case 'contact-overview':
       return actions.onOpenContactOverview
         ? actions.onOpenContactOverview()
-        : actions.onViewChange('group-intersection');
+        : actions.onViewChange('analysis');
   }
 }

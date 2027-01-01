@@ -4,6 +4,9 @@ import { formatClock } from '@weq/time';
 import { LoadingIndicator } from './LoadingIndicator';
 import { AvatarPicture } from './AvatarPicture';
 import { TimeLabel } from './TimeLabel';
+import { avatarFromGroupCode } from '../lib/avatarResolver';
+import { deviceAvatarDataUri } from '../lib/deviceAvatar';
+import { aiAssistantAvatarDataUri } from '../lib/aiAssistantAvatar';
 import {
   CALENDAR_SOURCE_LABELS,
   calendarTargetKey,
@@ -61,7 +64,19 @@ export const CalendarConversationList = memo(function CalendarConversationList({
         {list.getVirtualItems().map((item) => {
           const stored = rows[item.index]!;
           const targetKey = calendarTargetKey(stored.target);
-          const target = targets.get(targetKey) ?? stored.target;
+          const known = targets.get(targetKey);
+          const target = known
+            ? { ...stored.target, name: known.name || stored.target.name, avatar: known.avatar }
+            : stored.target;
+          const resolvedAvatar =
+            target.avatar ??
+            (target.kind === 'dataline'
+              ? deviceAvatarDataUri(target.conv)
+              : target.kind === 'assistant'
+                ? aiAssistantAvatarDataUri()
+                : target.kind === 'group'
+                  ? (avatarFromGroupCode(target.conv) ?? null)
+                  : null);
           const active = activeKey === targetKey;
           const lastTime = stored.lastTime ?? stored.anchor.time;
           const timeMs = lastTime * 1000;
@@ -77,7 +92,7 @@ export const CalendarConversationList = memo(function CalendarConversationList({
             >
               <AvatarPicture
                 className="weq-overview-calendar-avatar"
-                src={target.avatar}
+                src={resolvedAvatar}
                 group={target.kind === 'group' || target.kind === 'cloneGroup'}
               />
               <span className="weq-overview-calendar-name">

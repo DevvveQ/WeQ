@@ -260,7 +260,7 @@ import { useDialog } from '../components/Dialog.shared';
 import { generatedConversationDeletion } from '../lib/generatedConversationDeletion';
 import { ForwardWindowHost } from '../components/ForwardWindow';
 import { closeForwardWindows } from '../state/forwardWindow';
-import { ArrowLeft, Undo2 } from 'lucide-react';
+import { Undo2 } from 'lucide-react';
 import { APP_NAVIGATION, resolveMainNavigationLayout } from '../lib/appNavigation';
 import { useReadStateUndo } from '../hooks/useReadStateUndo';
 import { useAccountNoticeUnread } from '../hooks/useAccountNoticeUnread';
@@ -442,14 +442,15 @@ import {
   CloneCreationDialog,
   AssistantConversationPane,
   GuildDirectDialog,
-  RelationGraphView,
-  AnnualReportView,
   ArchiveExportPage,
   AnalysisWorkspacePage,
   CalendarWorkspacePage,
 } from '../components/lazyWorkspaces';
 import type { ArchiveExportPageRequest } from './export/ArchiveExportPage.shared';
-import type { AnalysisWorkspaceTab } from './analysis/AnalysisWorkspacePage.shared';
+import type {
+  AnalysisWorkspaceSection,
+  AnalysisWorkspaceTab,
+} from './analysis/AnalysisWorkspacePage.shared';
 import type { CalendarWorkspaceMode } from './calendar/CalendarWorkspacePage.shared';
 import { EmptyState } from '../components/EmptyState';
 import { PageShell } from '../components/PageShell';
@@ -460,12 +461,11 @@ import {
   isPageNavigationId,
 } from '@weq/service/main-navigation';
 import {
-  FeatureExperiencesHost,
   MAIN_VIEW_NAVIGATE_EVENT,
-  isFeatureExperienceView,
   type FeatureGapPreviewTarget,
   type FeatureMessageLocateTarget,
-} from './FeatureExperiencesHost';
+  type MainViewNavigationTarget,
+} from './FeatureExperiencesHost.shared';
 import type { CloneCreationRequest } from './agentlab/CloneCreationDialog';
 import { RenameCloneDialog, type RenameCloneTarget } from './agentlab/RenameCloneDialog';
 import { useSettingsMaintenance } from '../hooks/useSettingsMaintenance';
@@ -645,10 +645,7 @@ import {
   type CalendarTaskOpening,
   type PersonCalendarOpening,
 } from '../lib/calendarNavigation';
-import {
-  conversationListSearchText,
-  createConversationListMatcher,
-} from '../lib/conversationListSearchText';
+import { conversationListSearchText } from '../lib/conversationListSearchText';
 import { createPinyinMatcher } from '@weq/codec/pinyin-search';
 import { calendarCloneRevision, calendarAssistantRevision } from '../lib/calendarSourceRevision';
 import { QzoneCardNavigationContext, QzoneShareForwardContext } from '../lib/qzoneNavigation';
@@ -3313,12 +3310,13 @@ function MainWorkspace(): ReactElement {
     null,
   );
   const [analysisPageState, setAnalysisPageState] = useState<{
+    section: AnalysisWorkspaceSection;
     tab: AnalysisWorkspaceTab;
     report: AnalysisReportRequest | null;
     returnView: TemplateMainView | null;
     returnLabel?: string;
     revision: number;
-  }>({ tab: 'create', report: null, returnView: null, revision: 0 });
+  }>({ section: 'hub', tab: 'create', report: null, returnView: null, revision: 0 });
   const [analysisRequest, setAnalysisRequest] = useState<AnalysisToolRequest | null>(null);
   const [roamingRequest, setRoamingRequest] = useState<{
     targets: RoamingTarget[];
@@ -12020,10 +12018,7 @@ function MainWorkspace(): ReactElement {
     shell.view === 'composition' ||
     shell.view === 'qzone' ||
     shell.view === 'mail' ||
-    shell.view === 'channel' ||
-    shell.view === 'group-intersection' ||
-    shell.view === 'annual' ||
-    isFeatureExperienceView(shell.view);
+    shell.view === 'channel';
   const generatedDirectoryOptions = IS_WEB ? regularDirectoryOptions : onlineOptions;
   const directoryPersonas = trpc.account.listAgentLabPersonas.useQuery(
     undefined,
@@ -12501,15 +12496,9 @@ function MainWorkspace(): ReactElement {
                     : conversationView === 'deleted'
                       ? [deletedSessions]
                       : [contacts, allGroups, hiddenSessions, deletedSessions];
-  const { error: currentViewError, waitingForRemote } =
-    summarizeConversationDirectoryReads(currentViewQueries);
+  const { error: currentViewError } = summarizeConversationDirectoryReads(currentViewQueries);
   const currentViewLoading =
     !currentViewRows.length && currentViewQueries.some((query) => query.isLoading);
-  const currentViewCalendarReady =
-    !remoteWorkspaceCheckPending() &&
-    !waitingForRemote &&
-    currentViewQueries.every((query) => !query.isLoading) &&
-    (!currentViewPaged || !contacts.hasNextPage || Boolean(contacts.error));
 
   async function createAssistantConversation(): Promise<void> {
     if (aiApiBlockedReason) return;
@@ -12698,21 +12687,38 @@ function MainWorkspace(): ReactElement {
     calendarPageState.task?.accountScope === messageScope ? calendarPageState.task : null;
   const calendarPerson =
     calendarPageState.person?.accountScope === messageScope ? calendarPageState.person : null;
-  const openOverviewCalendarPage = useStableCallback((query: string = '') => {
-    const originView =
-      shell.view !== 'calendar' ? shell.view : (calendarPageState.returnView ?? null);
-    if (shell.view === 'messages') flushAllDirtyDrafts();
-    setCalendarPageState((previous) => ({
-      query,
-      mode: 'overview',
-      person: null,
-      task: null,
-      returnView: originView,
-      returnLabel: originView === 'messages' ? '返回会话' : originView ? '返回原处' : undefined,
-      revision: previous.revision + 1,
-    }));
-    shell.switchView('calendar', 'open');
-  });
+  const openOverviewCalendarPage = useStableCallback(
+    (
+      query: string = '',
+      mode: CalendarWorkspaceMode = 'overview',
+      options?: { returnView?: TemplateMainView | null },
+    ) => {
+      const originView =
+        options?.returnView !== undefined
+          ? options.returnView
+          : shell.view !== 'calendar'
+            ? shell.view
+            : (calendarPageState.returnView ?? null);
+      if (shell.view === 'messages') flushAllDirtyDrafts();
+      setCalendarPageState((previous) => ({
+        query: mode === 'on-this-day' ? '' : query,
+        mode,
+        person: null,
+        task: null,
+        returnView: originView,
+        returnLabel:
+          originView === 'home'
+            ? '返回主页'
+            : originView === 'messages'
+              ? '返回会话'
+              : originView
+                ? '返回原处'
+                : undefined,
+        revision: previous.revision + 1,
+      }));
+      shell.switchView('calendar', 'open');
+    },
+  );
   const openPersonCalendar = useStableCallback((person: PersonCalendarOpening) => {
     if (!messageScope) return;
     const originView =
@@ -12759,15 +12765,6 @@ function MainWorkspace(): ReactElement {
     return true;
   };
   calendarOpenRef.current = shell.view === 'calendar';
-  const overviewCalendarTargets = useMemo(() => {
-    if (shell.view !== 'calendar') return [];
-    const matches = createConversationListMatcher(calendarPageState.query);
-    const targets: OverviewCalendarTarget[] = [];
-    for (const row of currentViewRows) {
-      if (row.type !== 'merged' && matches(row)) targets.push(calendarTargetForConversation(row));
-    }
-    return targets;
-  }, [shell.view, calendarPageState.query, currentViewRows]);
   const knownCalendarTargets = useMemo(() => {
     if (shell.view !== 'calendar') return [];
     const known = new Map<string, OverviewCalendarTarget>();
@@ -13628,11 +13625,14 @@ function MainWorkspace(): ReactElement {
         revision: previous.revision + 1,
       }));
     } else if (nextView === 'analysis') {
-      setAnalysisPageState((previous) =>
-        previous.returnView || previous.returnLabel
-          ? { ...previous, returnView: null, returnLabel: undefined }
-          : previous,
-      );
+      setAnalysisPageState((previous) => ({
+        section: 'hub',
+        tab: 'create',
+        report: null,
+        returnView: null,
+        returnLabel: undefined,
+        revision: previous.revision + 1,
+      }));
     }
   });
 
@@ -13661,6 +13661,7 @@ function MainWorkspace(): ReactElement {
 
   const openAnalysisWorkspacePage = useStableCallback(
     (options?: {
+      section?: AnalysisWorkspaceSection;
       tab?: AnalysisWorkspaceTab;
       report?: AnalysisReportRequest | null;
       returnView?: TemplateMainView | null;
@@ -13673,7 +13674,10 @@ function MainWorkspace(): ReactElement {
             ? shell.view
             : analysisPageState.returnView;
       if (shell.view === 'messages') flushAllDirtyDrafts();
+      const targetSection: AnalysisWorkspaceSection =
+        options?.section ?? (options?.report || options?.tab ? 'targeted' : 'hub');
       setAnalysisPageState((previous) => ({
+        section: targetSection,
         tab: options?.tab ?? (options?.report ? 'reports' : 'create'),
         report: options?.report ?? null,
         returnView: originView,
@@ -13731,12 +13735,26 @@ function MainWorkspace(): ReactElement {
 
   useEffect(() => {
     const onNavigate = (event: Event) => {
-      const nextView = (event as CustomEvent<{ view?: TemplateMainView }>).detail?.view;
-      if (nextView) navigateExperienceView(nextView);
+      const nextView = (event as CustomEvent<{ view?: MainViewNavigationTarget }>).detail?.view;
+      if (!nextView) return;
+      if (nextView === 'on-this-day') {
+        openOverviewCalendarPage('', 'on-this-day');
+        return;
+      }
+      if (
+        nextView === 'group-intersection' ||
+        nextView === 'annual' ||
+        nextView === 'star-orbit' ||
+        nextView === 'meme-museum'
+      ) {
+        openAnalysisWorkspacePage({ section: nextView });
+        return;
+      }
+      navigateExperienceView(nextView);
     };
     window.addEventListener(MAIN_VIEW_NAVIGATE_EVENT, onNavigate);
     return () => window.removeEventListener(MAIN_VIEW_NAVIGATE_EVENT, onNavigate);
-  }, [navigateExperienceView]);
+  }, [navigateExperienceView, openAnalysisWorkspacePage, openOverviewCalendarPage]);
 
   const handleFeatureLocateMessage = useStableCallback((target: FeatureMessageLocateTarget) => {
     jumpToConvSeq(target.kind, target.conv, target.msgSeq, false, undefined, target.msgId);
@@ -13817,7 +13835,6 @@ function MainWorkspace(): ReactElement {
         entry.target.kind === 'conversation-calendar' ||
         entry.target.kind === 'contact-notice' ||
         entry.target.kind === 'contact-overview' ||
-        (entry.target.kind === 'view' && entry.target.view === 'group-intersection') ||
         entry.target.kind === 'qzone-section' ||
         entry.target.kind === 'self-qzone-albums' ||
         entry.target.kind === 'task-tab') &&
@@ -13855,8 +13872,9 @@ function MainWorkspace(): ReactElement {
       restoreGlobalSearch();
       return;
     }
+    const isTransientPage = shell.view === 'settings' || shell.view === 'dressup';
     const leaveTransientPage = () => {
-      if (shell.view === 'settings' || shell.view === 'dressup') backShellPage();
+      if (isTransientPage) backShellPage();
     };
     setSearchDismissed(true);
     setSearchFocused(false);
@@ -13876,7 +13894,11 @@ function MainWorkspace(): ReactElement {
     } else if (target.kind === 'contact-notice') {
       shell.openContactNotice(target.notice);
     } else if (target.kind === 'contact-overview') {
-      shell.openContactOverview();
+      leaveTransientPage();
+      openAnalysisWorkspacePage({
+        section: 'group-intersection',
+        returnView: isTransientPage ? null : undefined,
+      });
     } else if (target.kind === 'qzone-section') {
       setArkFeedState(null);
       setQzoneSpaceRequest({
@@ -13899,17 +13921,11 @@ function MainWorkspace(): ReactElement {
       }));
     } else if (target.kind === 'conversation-calendar') {
       leaveTransientPage();
-      if (shell.view === 'messages') flushAllDirtyDrafts();
-      setCalendarPageState((previous) => ({
-        query: readConversationListQuery.current?.() ?? '',
-        mode: 'overview',
-        person: null,
-        task: null,
-        returnView: shell.view !== 'calendar' ? shell.view : previous.returnView,
-        returnLabel: shell.view === 'messages' ? '返回会话' : undefined,
-        revision: previous.revision + 1,
-      }));
-      shell.switchView('calendar', 'open');
+      openOverviewCalendarPage(
+        target.mode === 'on-this-day' ? '' : (readConversationListQuery.current?.() ?? ''),
+        target.mode ?? 'overview',
+        isTransientPage ? { returnView: null } : undefined,
+      );
     } else if (target.kind === 'conversation-view') {
       setSurfaceNavigation((value) => value + 1);
       setMobileConversationList(true);
@@ -13967,15 +13983,11 @@ function MainWorkspace(): ReactElement {
         return;
       }
       if (target.tool === 'analysis') {
-        if (shell.view === 'messages') flushAllDirtyDrafts();
-        setAnalysisPageState((previous) => ({
+        openAnalysisWorkspacePage({
+          section: target.analysisSection ?? 'targeted',
           tab: target.analysisTab ?? 'create',
-          report: null,
-          returnView: shell.view !== 'analysis' ? shell.view : previous.returnView,
-          returnLabel: shell.view === 'messages' ? '返回原会话' : undefined,
-          revision: previous.revision + 1,
-        }));
-        shell.switchView('analysis', 'open');
+          ...(isTransientPage ? { returnView: null } : {}),
+        });
         return;
       }
       setToolSearchRequest((previous) => ({
@@ -14023,16 +14035,22 @@ function MainWorkspace(): ReactElement {
         shell.switchView('messages', 'detail');
         return;
       }
+      if (target.view === 'analysis') {
+        openAnalysisWorkspacePage({
+          section: 'hub',
+          tab: 'create',
+          report: null,
+          ...(isTransientPage ? { returnView: null } : {}),
+        });
+        return;
+      }
       if (target.view === 'calendar') {
-        setCalendarPageState((previous) => ({
-          query: '',
-          mode: 'overview',
-          person: null,
-          task: null,
-          returnView: shell.view !== 'calendar' ? shell.view : previous.returnView,
-          returnLabel: shell.view === 'messages' ? '返回会话' : undefined,
-          revision: previous.revision + 1,
-        }));
+        openOverviewCalendarPage(
+          '',
+          'overview',
+          isTransientPage ? { returnView: null } : undefined,
+        );
+        return;
       }
       shell.switchView(target.view, 'open');
     }
@@ -15366,23 +15384,6 @@ function MainWorkspace(): ReactElement {
                             setMemberCard({ member, anchor, groupContext: null })
                           }
                         />
-                      ) : shell.view === 'group-intersection' ? (
-                        <div className="weq-contact-overview">
-                          <header className="weq-contact-overview-toolbar">
-                            <button
-                              type="button"
-                              aria-label="返回"
-                              title="返回"
-                              onClick={shell.backContactOverview}
-                            >
-                              <ArrowLeft size={20} aria-hidden />
-                            </button>
-                            <strong>{APP_NAVIGATION['group-intersection'].label}</strong>
-                          </header>
-                          <Suspense fallback={workspaceLoading}>
-                            <RelationGraphView onOpenMember={handleOpenGraphMember} />
-                          </Suspense>
-                        </div>
                       ) : shell.view === 'export' ? (
                         <Suspense fallback={workspaceLoading}>
                           <ArchiveExportPage
@@ -15399,7 +15400,14 @@ function MainWorkspace(): ReactElement {
                       ) : shell.view === 'analysis' ? (
                         <Suspense fallback={workspaceLoading}>
                           <AnalysisWorkspacePage
+                            initialSection={analysisPageState.section}
+                            onSectionChange={(section) =>
+                              setAnalysisPageState((previous) => ({ ...previous, section }))
+                            }
                             initialTab={analysisPageState.tab}
+                            onTabChange={(tab) =>
+                              setAnalysisPageState((previous) => ({ ...previous, tab }))
+                            }
                             requestRevision={analysisPageState.revision}
                             activeReport={analysisPageState.report}
                             onActiveReportChange={(report) =>
@@ -15420,20 +15428,17 @@ function MainWorkspace(): ReactElement {
                                   }
                                 : undefined
                             }
+                            onOpenGraphMember={handleOpenGraphMember}
+                            onLocateMessage={handleFeatureLocateMessage}
+                            onOpenGapPreview={handleFeatureOpenGapPreview}
+                            onOpenConversation={handleFeatureOpenConversation}
+                            onNavigateView={navigateExperienceView}
                           />
                         </Suspense>
                       ) : shell.view === 'calendar' ? (
                         <Suspense fallback={workspaceLoading}>
                           <CalendarWorkspacePage
-                            targets={overviewCalendarTargets}
                             knownTargets={knownCalendarTargets}
-                            scope={conversationView}
-                            ready={currentViewCalendarReady}
-                            directoryError={
-                              currentViewError
-                                ? `当前视图部分目录读取失败：${currentViewError}`
-                                : undefined
-                            }
                             sourceRevision={`${dbRevisionRef.current}:${calendarDataRevision}:${calendarCloneRevision(directoryPersonas.data ?? [], directoryGroups.data ?? [])}:${calendarAssistantRevision(directoryAssistant.data ?? [])}`}
                             binding={pinSession.binding}
                             preview={calendarPreviewContext}
@@ -15442,9 +15447,9 @@ function MainWorkspace(): ReactElement {
                             person={calendarPerson}
                             task={calendarTask}
                             onLocate={locateCalendarMessage}
-                            onBackgrounded={(taskId) =>
-                              useWorkspaceMenu.getState().focusTask(`background:host:${taskId}`)
-                            }
+                            onLocateMessage={handleFeatureLocateMessage}
+                            onOpenGapPreview={handleFeatureOpenGapPreview}
+                            onOpenConversation={handleFeatureOpenConversation}
                             onTaskDismiss={() =>
                               setCalendarPageState((previous) => ({ ...previous, task: null }))
                             }
@@ -15533,18 +15538,6 @@ function MainWorkspace(): ReactElement {
                             }}
                           />
                         )
-                      ) : shell.view === 'annual' ? (
-                        <Suspense fallback={workspaceLoading}>
-                          <AnnualReportView />
-                        </Suspense>
-                      ) : isFeatureExperienceView(shell.view) ? (
-                        <FeatureExperiencesHost
-                          view={shell.view}
-                          onLocateMessage={handleFeatureLocateMessage}
-                          onOpenGapPreview={handleFeatureOpenGapPreview}
-                          onOpenConversation={handleFeatureOpenConversation}
-                          onNavigateView={navigateExperienceView}
-                        />
                       ) : (
                         <div className="weq-template-main-wrap">
                           <div

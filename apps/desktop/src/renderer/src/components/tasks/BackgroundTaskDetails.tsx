@@ -11,6 +11,7 @@ import {
 import { useContext, useEffect, useRef, type ReactNode } from 'react';
 import type { ContactMetricsLaneKey } from '@weq/service';
 import { client, trpc } from '../../trpc/client';
+import { userErrorMessage } from '../../lib/formatUserError';
 import { localBackgroundTasks } from '../../state/backgroundTasks';
 import type { BackgroundTaskEntry } from '../../hooks/useBackgroundTasks';
 import type { BackgroundTaskScope } from '../../../../shared/background_task';
@@ -324,12 +325,12 @@ function TaskDetails({
       {(() => {
         const detailError = archiveError ?? (entry.source === 'host' ? hostDetails.error : null);
         return detailError && !isWebTransportError(detailError) ? (
-          <p role="alert">详情读取失败：{detailError.message}</p>
+          <p role="alert">详情读取失败：{userErrorMessage(detailError)}</p>
         ) : null;
       })()}
       {task.kind === 'contacts' ? (
         taskLogs.error && !isWebTransportError(taskLogs.error) ? (
-          <p role="alert">日志读取失败：{taskLogs.error.message}</p>
+          <p role="alert">日志读取失败：{userErrorMessage(taskLogs.error)}</p>
         ) : null
       ) : task.kind !== 'calendar' && details?.length ? (
         <div>

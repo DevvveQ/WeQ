@@ -489,11 +489,11 @@ describe('主聊天区域的频道私聊', () => {
               'mail',
               'collections',
               'dressup',
-              'group-intersection',
-              'annual',
+              'analysis',
+              'calendar',
             ],
             menu: DEFAULT_MAIN_NAVIGATION_LAYOUT.menu.filter(
-              (id) => !['channel', 'mail', 'dressup', 'group-intersection', 'annual'].includes(id),
+              (id) => !['channel', 'mail', 'dressup', 'analysis', 'calendar'].includes(id),
             ),
             hidden: ['home'],
           },
@@ -534,8 +534,8 @@ describe('主聊天区域的频道私聊', () => {
         'QQ 邮箱',
         '收藏',
         '个性装扮',
-        '群交集',
-        '年度报告',
+        '分析与洞察',
+        '会话日历',
         '应用',
       ]);
       const settingsButton = f.host.querySelector<HTMLButtonElement>(

@@ -148,14 +148,23 @@ describe('主导航与菜单四档自定义卡片', () => {
       // 设置可在 top/bottom/menu 切换，但无「隐藏」按钮
       expect(host.querySelector('[aria-label="将设置设为菜单"]')).not.toBeNull();
       expect(host.querySelector('[aria-label="将设置设为隐藏"]')).toBeNull();
-      // 四大独立页（归档与导出 / 分析 / 会话日历 / 合成）均解锁全部四档，且已移除漫游补录主导航项
-      for (const label of ['归档与导出', '分析', '会话日历', '合成']) {
+      // 四大独立页（分析与洞察 / 归档与导出 / 会话日历 / 合成）均解锁全部四档，且已移除旧分散入口
+      for (const label of ['分析与洞察', '归档与导出', '会话日历', '合成']) {
         expect(host.querySelector(`[aria-label="将${label}设为置顶"]`), label).not.toBeNull();
         expect(host.querySelector(`[aria-label="将${label}设为置底"]`), label).not.toBeNull();
         expect(host.querySelector(`[aria-label="将${label}设为菜单"]`), label).not.toBeNull();
         expect(host.querySelector(`[aria-label="将${label}设为隐藏"]`), label).not.toBeNull();
       }
-      expect(host.querySelector('[data-nav-id="backfill"]')).toBeNull();
+      for (const removed of [
+        'backfill',
+        'group-intersection',
+        'annual',
+        'star-orbit',
+        'meme-museum',
+        'on-this-day',
+      ]) {
+        expect(host.querySelector(`[data-nav-id="${removed}"]`), removed).toBeNull();
+      }
       // 无独立页工具仅提供「菜单 / 隐藏」，无「置顶 / 置底」按钮
       for (const label of ['官方公告', 'WeQ 助手']) {
         expect(host.querySelector(`[aria-label="将${label}设为置顶"]`), label).toBeNull();
@@ -173,18 +182,18 @@ describe('主导航与菜单四档自定义卡片', () => {
         );
       });
 
-      // 将社交星轨设为置顶并上移
+      // 将分析与洞察设为置顶并上移
       await act(async () => {
-        host.querySelector<HTMLButtonElement>('[aria-label="将社交星轨设为置顶"]')!.click();
+        host.querySelector<HTMLButtonElement>('[aria-label="将分析与洞察设为置顶"]')!.click();
         await vi.waitFor(() =>
-          expect(preferenceValue('mainNavigationLayout').top).toContain('star-orbit'),
+          expect(preferenceValue('mainNavigationLayout').top).toContain('analysis'),
         );
       });
-      const beforeIdx = preferenceValue('mainNavigationLayout').top.indexOf('star-orbit');
+      const beforeIdx = preferenceValue('mainNavigationLayout').top.indexOf('analysis');
       await act(async () => {
-        host.querySelector<HTMLButtonElement>('[aria-label="上移社交星轨"]')!.click();
+        host.querySelector<HTMLButtonElement>('[aria-label="上移分析与洞察"]')!.click();
         await vi.waitFor(() =>
-          expect(preferenceValue('mainNavigationLayout').top.indexOf('star-orbit')).toBe(
+          expect(preferenceValue('mainNavigationLayout').top.indexOf('analysis')).toBe(
             beforeIdx - 1,
           ),
         );

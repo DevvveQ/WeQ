@@ -1,4 +1,5 @@
 import { AnimatedDetails } from '../components/AnimatedDetails';
+import { InlineAlert } from '../components/InlineAlert';
 import { ConversationActionsMenu } from '../components/ConversationActionsMenu';
 import { downloadTaskFile } from '../lib/taskDownload';
 import { filterByName } from '../lib/nameSearch';
@@ -2701,6 +2702,16 @@ function ExportToolBody({
                 <div
                   className={`weq-export-message-layout${scopeConversation ? ' has-scope' : ''}`}
                 >
+                  {conversations.isError ? (
+                    <InlineAlert
+                      className="weq-export-layout-alert"
+                      error={conversations.error}
+                      fallback="读取会话列表失败"
+                      compact
+                      onRetry={() => void conversations.refetch()}
+                      retrying={conversations.isFetching}
+                    />
+                  ) : null}
                   <ConversationPicker
                     items={pickerItems}
                     loading={conversations.isLoading}
@@ -2783,6 +2794,16 @@ function ExportToolBody({
                 <div
                   className={`weq-export-message-layout${guildScopeId && guildSelection.has(guildScopeId) ? ' has-scope' : ''}`}
                 >
+                  {guildSessions.isError ? (
+                    <InlineAlert
+                      className="weq-export-layout-alert"
+                      error={guildSessions.error}
+                      fallback="读取频道私聊列表失败"
+                      compact
+                      onRetry={() => void guildSessions.refetch()}
+                      retrying={guildSessions.isFetching}
+                    />
+                  ) : null}
                   <ConversationPicker
                     items={guildItems}
                     loading={guildSessions.isLoading}
@@ -2861,6 +2882,15 @@ function ExportToolBody({
                             {catSelection.size ? `已选 ${catSelection.size} 个分组` : '全部好友'}
                           </NumericText>
                         </summary>
+                        {categories.isError ? (
+                          <InlineAlert
+                            error={categories.error}
+                            fallback="读取好友分组失败"
+                            compact
+                            onRetry={() => void categories.refetch()}
+                            retrying={categories.isFetching}
+                          />
+                        ) : null}
                         <CategoryChips
                           items={catItems}
                           total={friendTotal}
