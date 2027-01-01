@@ -1702,7 +1702,7 @@ export const accountRouter = router({
         expectedAccountUin: z.string().min(1),
         expectedAccountConfigId: z.string().min(1),
         savePolicy: exportSavePolicyInput.optional(),
-        kind: z.enum(['buddy', 'group', 'member']),
+        kind: z.enum(['buddy', 'group', 'member', 'newspaper']),
         title: z.string().min(1).max(512),
         label: z.string().min(1).max(512),
         periodLabel: z.string().optional(),

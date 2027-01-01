@@ -312,6 +312,7 @@ import {
   AntiRecallService,
   IntentSenseService,
   GroupEventsService,
+  GroupEventsMediaService,
   DbDecryptService,
   DbExplorerService,
   AvatarResourceService,
@@ -1873,6 +1874,8 @@ export interface AccountServices {
   intentSense: IntentSenseService;
   /** 群聊事件整理与群友出演漫画。 */
   groupEvents: GroupEventsService;
+  /** 群聊事件扩展：真实群图抽取、报纸排版与双人电台。 */
+  groupEventsMedia: GroupEventsMediaService;
   /** Browse the account's local avatar cache (nt_data/avatar/*). */
   avatarResource: AvatarResourceService;
   /** Browse the account's built-in system emoji resource dir. */
@@ -3845,6 +3848,19 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           getAiPrivacy: () => userConfig.getSettings().aiPrivacy,
         },
       ),
+      groupEventsMedia: new GroupEventsMediaService({
+        groupEvents: {
+          getGroupState: (groupId) => target.services!.groupEvents.getGroupState(groupId),
+          readRawGroupMessages: (groupId, fromSec, toSec) =>
+            target.services!.groupEvents.readRawGroupMessages(groupId, fromSec, toSec),
+          resolveTextEndpoint: () => target.services!.groupEvents.resolveTextEndpoint(),
+          getTextReasoningEffort: () => target.services!.groupEvents.getTextReasoningEffort(),
+          getAiPrivacySettings: () => target.services!.groupEvents.getAiPrivacySettings(),
+        },
+        tts: bootstrap.tts,
+        getTtsProviders: () => userConfig.getSetting('voiceTranscribe').ttsProviders,
+        listPersonas: () => target.services?.agentLab.listPersonas() ?? [],
+      }),
       avatarResource: new AvatarResourceService(session, resourcePlatform),
       sysEmoji: new SysEmojiResourceService(session, resourcePlatform, () =>
         sysEmojiDownload.root(),

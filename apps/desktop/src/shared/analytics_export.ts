@@ -9,8 +9,8 @@
  * 卡片渲染出来拍图 —— 用户窗口全程不参与，自然就没有「闪一下」。
  */
 
-/** 三类分析卡片。 */
-export type AnalyticsExportKind = 'group' | 'buddy' | 'member';
+/** 四类长图卡片：群聊 / 私聊 / 成员分析 + 群聊事件报纸特刊。 */
+export type AnalyticsExportKind = 'group' | 'buddy' | 'member' | 'newspaper';
 
 /** 成员分析需要的人在群里的身份。 */
 export interface AnalyticsExportMember {

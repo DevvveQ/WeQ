@@ -268,6 +268,146 @@ export const groupEventsFeatureProcedures = {
       requireServices().groupEvents.locateSource(input.groupId, input.messageId),
     ),
 
+  /** 抽取事件时间段内的真实群内配图（自动去重、跳过闪照与占位图）。 */
+  listEventPhotos: procedure
+    .input(
+      z.object({
+        groupId: groupIdSchema,
+        from: z.number().int().nonnegative().optional(),
+        to: z.number().int().nonnegative().optional(),
+        eventIds: z.array(z.string().min(1).max(128)).max(50).optional(),
+        maxPhotos: z.number().int().min(1).max(40).optional(),
+      }),
+    )
+    .query(({ input }) =>
+      requireServices().groupEventsMedia.listEventPhotos(input.groupId, {
+        from: input.from,
+        to: input.to,
+        eventIds: input.eventIds,
+        maxPhotos: input.maxPhotos,
+      }),
+    ),
+
+  /** 生成群聊报纸稿（纯本地 0 AI 秒出档 / 可选 AI 编辑润色档）。 */
+  generateNewspaper: procedure
+    .input(
+      z.object({
+        groupId: groupIdSchema,
+        groupName: z.string().max(128),
+        from: z.number().int().nonnegative().optional(),
+        to: z.number().int().nonnegative().optional(),
+        eventIds: z.array(z.string().min(1).max(128)).max(50).optional(),
+        mode: z.enum(['local', 'ai']).optional(),
+        editionStyle: z.enum(['vintage', 'magazine']).optional(),
+      }),
+    )
+    .mutation(({ input }) =>
+      requireServices().groupEventsMedia.generateNewspaper(input.groupId, {
+        groupName: input.groupName,
+        from: input.from,
+        to: input.to,
+        eventIds: input.eventIds,
+        mode: input.mode,
+        editionStyle: input.editionStyle,
+      }),
+    ),
+
+  /** 列出当前账号可用的云端 TTS 厂商、音色与 3 秒音色复刻角色。 */
+  listRadioTtsOptions: procedure.query(() =>
+    requireServices().groupEventsMedia.listRadioTtsOptions(),
+  ),
+
+  /** 生成双人电台脚本（纯本地 0 AI 串词档 / 可选 AI 双人互动脚本档）。 */
+  generateRadioScript: procedure
+    .input(
+      z.object({
+        groupId: groupIdSchema,
+        groupName: z.string().max(128),
+        from: z.number().int().nonnegative().optional(),
+        to: z.number().int().nonnegative().optional(),
+        eventIds: z.array(z.string().min(1).max(128)).max(50).optional(),
+        mode: z.enum(['local', 'ai']).optional(),
+        hostAName: z.string().max(24).optional(),
+        hostBName: z.string().max(24).optional(),
+      }),
+    )
+    .mutation(({ input }) =>
+      requireServices().groupEventsMedia.generateRadioScript(input.groupId, {
+        groupName: input.groupName,
+        from: input.from,
+        to: input.to,
+        eventIds: input.eventIds,
+        mode: input.mode,
+        hostAName: input.hostAName,
+        hostBName: input.hostBName,
+      }),
+    ),
+
+  /** 调用 @weq/agentlab TtsService 合成双人电台语音并输出精确 .lrc / .srt（无 TTS 时返回降级标记）。 */
+  synthesizeRadio: procedure
+    .input(
+      z.object({
+        groupId: groupIdSchema,
+        groupName: z.string().max(128),
+        title: z.string().max(128),
+        hostAName: z.string().max(24),
+        hostBName: z.string().max(24),
+        lines: z
+          .array(
+            z.object({
+              id: z.string().min(1).max(64),
+              index: z.number().int().nonnegative(),
+              speaker: z.enum(['A', 'B']),
+              speakerName: z.string().min(1).max(32),
+              text: z.string().min(1).max(400),
+              emotion: z.string().max(24).optional(),
+              startMs: z.number().nonnegative(),
+              endMs: z.number().nonnegative(),
+              durationMs: z.number().positive(),
+              source: z
+                .object({
+                  messageKey: z.string().min(1).max(256),
+                  msgId: z.string().max(256),
+                  seq: z.string().max(64),
+                  senderName: z.string().max(64),
+                  time: z.number(),
+                  eventId: z.string().max(128).optional(),
+                  excerpt: z.string().max(300).optional(),
+                })
+                .optional(),
+            }),
+          )
+          .min(1)
+          .max(60),
+        hostAVoice: z
+          .object({
+            providerId: z.string().max(128).optional(),
+            voice: z.string().max(128).optional(),
+            personaId: z.string().max(128).optional(),
+          })
+          .optional(),
+        hostBVoice: z
+          .object({
+            providerId: z.string().max(128).optional(),
+            voice: z.string().max(128).optional(),
+            personaId: z.string().max(128).optional(),
+          })
+          .optional(),
+      }),
+    )
+    .mutation(({ input, ctx }) =>
+      requireServices().groupEventsMedia.synthesizeRadio({
+        groupName: input.groupName,
+        title: input.title,
+        hostAName: input.hostAName,
+        hostBName: input.hostBName,
+        lines: input.lines,
+        hostAVoice: input.hostAVoice,
+        hostBVoice: input.hostBVoice,
+        signal: (ctx as { signal?: AbortSignal } | undefined)?.signal,
+      }),
+    ),
+
   onJob: procedure
     .input(z.object({ groupId: groupIdSchema.optional() }).optional())
     .subscription(({ input }) => {

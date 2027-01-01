@@ -425,7 +425,7 @@ export interface GroupEventsOptions {
 
 // ── 内部类型 ────────────────────────────────────────────────────────────────
 
-interface GroupEventMessage {
+export interface GroupEventMessage {
   key: string;
   seq: string;
   msgId: string;
@@ -433,6 +433,8 @@ interface GroupEventMessage {
   senderName: string;
   time: number;
   text: string;
+  /** 原始消息元素，供群聊事件媒体扩展（如真实群图抽取）只读复用。 */
+  elements?: readonly unknown[];
 }
 
 interface MemberIdentity {
@@ -985,6 +987,30 @@ export class GroupEventsService {
       imageConfigured: Boolean(this.imageEndpoint()),
       comicDefaultAnonymous: this.aiPrivacy().comicDefaultAnonymous,
     };
+  }
+
+  /** 供扩展模块复用已配置的文本模型（只读，不暴露写权限）。 */
+  resolveTextEndpoint(): AgentLabEndpoint | null {
+    return this.textEndpoint();
+  }
+
+  /** 供扩展模块复用文本推理强度配置。 */
+  getTextReasoningEffort(): string {
+    return this.config.textReasoningEffort;
+  }
+
+  /** 供扩展模块复用全局 AI 隐私配置。 */
+  getAiPrivacySettings(): AiPrivacySettings {
+    return this.aiPrivacy();
+  }
+
+  /** 供扩展模块读取事件时段内的群消息（保留原始 elements 以抽取真实群图与原话）。 */
+  async readRawGroupMessages(
+    groupId: string,
+    fromSec: number,
+    toSec: number,
+  ): Promise<GroupEventMessage[]> {
+    return this.readGroupMessages(groupId, fromSec, toSec);
   }
 
   private reconcileActiveJobs(
@@ -1983,6 +2009,7 @@ export class GroupEventsService {
           senderName: senderUid,
           time,
           text,
+          elements: (msg.elements as unknown as readonly unknown[]) ?? [],
         };
         localRows.push({
           msgId: key,
@@ -2078,6 +2105,7 @@ export class GroupEventsService {
       senderName: row.senderUid,
       time,
       text,
+      elements: row.elements as unknown as readonly unknown[],
     };
     return {
       msgId: row.msgId,

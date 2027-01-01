@@ -33,6 +33,7 @@ import {
   MessageSquare,
   MessageSquareQuote,
   Moon,
+  Newspaper,
   NotebookPen,
   Palette,
   PenLine,
@@ -111,10 +112,13 @@ import {
   type OrganizePreset,
   type ResolvedRange,
 } from './GroupEventsDialog.shared';
+import { GroupNewspaperTab } from './groupEvents/GroupNewspaperTab';
+import { GroupRadioTab } from './groupEvents/GroupRadioTab';
 import '../styles/group-events-frame.css';
 import '../styles/group-events.css';
+import '../styles/group-events-ext.css';
 
-type EventsTab = 'events' | 'quotes' | 'comics';
+type EventsTab = 'events' | 'quotes' | 'comics' | 'newspaper' | 'radio';
 
 function eventWeight(event: GroupEvent): number {
   return event.evidence.length * 10 + event.participants.length;
@@ -1164,6 +1168,32 @@ export function GroupEventsDialog({
                 />
               ) : null}
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'newspaper'}
+              className={cn('weq-ge-tab', tab === 'newspaper' && 'is-active')}
+              onClick={() => {
+                setTab('newspaper');
+                setSourceFeedback(null);
+              }}
+            >
+              <Newspaper size={15} aria-hidden />
+              报纸
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'radio'}
+              className={cn('weq-ge-tab', tab === 'radio' && 'is-active')}
+              onClick={() => {
+                setTab('radio');
+                setSourceFeedback(null);
+              }}
+            >
+              <Radio size={15} aria-hidden />
+              电台
+            </button>
           </div>
           <button
             className="icon-button"
@@ -1178,7 +1208,69 @@ export function GroupEventsDialog({
 
         <div className="weq-group-events-body">
           {statusBanner}
-          {tab === 'quotes' ? (
+          {tab === 'newspaper' ? (
+            <>
+              {events.length > 0 ? filterControls : null}
+              {sourceFeedback ? (
+                <div className="weq-group-events-banner" role="status">
+                  <MapPin size={15} aria-hidden />
+                  <span>{sourceFeedback}</span>
+                  <button
+                    type="button"
+                    className="icon-button weq-ge-banner-close"
+                    aria-label="收起提示"
+                    onClick={() => setSourceFeedback(null)}
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              ) : null}
+              <GroupNewspaperTab
+                groupId={groupId}
+                groupName={groupName}
+                events={rangeEvents}
+                filterRange={filterRange}
+                textConfigured={textConfigured}
+                onLocateSource={(messageKey) => void locateSource(messageKey)}
+                onGoTimeline={() => {
+                  setTab('events');
+                  setSourceFeedback(null);
+                }}
+                onCloseDialog={onClose}
+              />
+            </>
+          ) : tab === 'radio' ? (
+            <>
+              {events.length > 0 ? filterControls : null}
+              {sourceFeedback ? (
+                <div className="weq-group-events-banner" role="status">
+                  <MapPin size={15} aria-hidden />
+                  <span>{sourceFeedback}</span>
+                  <button
+                    type="button"
+                    className="icon-button weq-ge-banner-close"
+                    aria-label="收起提示"
+                    onClick={() => setSourceFeedback(null)}
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              ) : null}
+              <GroupRadioTab
+                groupId={groupId}
+                groupName={groupName}
+                events={rangeEvents}
+                filterRange={filterRange}
+                textConfigured={textConfigured}
+                onLocateSource={(messageKey) => void locateSource(messageKey)}
+                onGoTimeline={() => {
+                  setTab('events');
+                  setSourceFeedback(null);
+                }}
+                onCloseDialog={onClose}
+              />
+            </>
+          ) : tab === 'quotes' ? (
             <div
               className="weq-ge-page weq-ge-collection"
               role="tabpanel"
