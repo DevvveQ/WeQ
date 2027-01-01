@@ -204,24 +204,36 @@ export interface TimeMachineProfileSnapshot {
 
 export type TimeMachineQzoneStatus = 'loaded' | 'empty' | 'offline' | 'out_of_range';
 
+export interface TimeMachineQzoneVideo {
+  coverUrl?: string;
+  videoUrl?: string;
+  duration?: number;
+}
+
+export interface TimeMachineQzoneRepost {
+  tid?: string;
+  uin?: string;
+  nickname?: string;
+  authorName?: string;
+  authorUin?: string;
+  content?: string;
+  images?: string[];
+}
+
 export interface TimeMachineQzonePost {
   tid: string;
   time: number;
   timeText: string;
   content: string;
   images: string[];
-  videos: string[];
-  commentNum: number;
-  forwardNum?: number;
+  videos: TimeMachineQzoneVideo[];
+  commentNum: number | null;
+  forwardNum?: number | null;
   isPrivate?: boolean;
   authorUin: string;
   authorName: string;
   source: 'memories' | 'msglist' | 'cache';
-  repost?: {
-    authorName?: string;
-    authorUin?: string;
-    content?: string;
-  } | null;
+  repost?: TimeMachineQzoneRepost | null;
 }
 
 export interface TimeMachineQzoneResult {

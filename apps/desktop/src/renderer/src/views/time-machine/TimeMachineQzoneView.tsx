@@ -143,7 +143,9 @@ export function TimeMachineQzoneView({ binding }: TimeMachineQzoneViewProps) {
 
                   {post.repost?.content ? (
                     <blockquote className="weq-tm-qzone-repost">
-                      {post.repost.authorName ? <strong>@{post.repost.authorName}：</strong> : null}
+                      {post.repost.nickname || post.repost.authorName ? (
+                        <strong>@{post.repost.nickname || post.repost.authorName}：</strong>
+                      ) : null}
                       <span>{post.repost.content}</span>
                     </blockquote>
                   ) : null}
@@ -162,18 +164,39 @@ export function TimeMachineQzoneView({ binding }: TimeMachineQzoneViewProps) {
                     </div>
                   ) : null}
 
-                  <footer className="weq-tm-qzone-foot">
-                    <span>
-                      <MessageCircle size={13} aria-hidden />
-                      {post.commentNum} 评论
-                    </span>
-                    {typeof post.forwardNum === 'number' ? (
-                      <span>
-                        <Share2 size={13} aria-hidden />
-                        {post.forwardNum} 转发
-                      </span>
-                    ) : null}
-                  </footer>
+                  {post.videos.length > 0 ? (
+                    <div className="weq-tm-qzone-images">
+                      {post.videos
+                        .filter((v) => Boolean(v.coverUrl))
+                        .slice(0, 4)
+                        .map((video) => (
+                          <img
+                            key={`${post.tid}:video:${video.coverUrl}`}
+                            src={video.coverUrl}
+                            alt=""
+                            loading="lazy"
+                            className="weq-tm-qzone-img"
+                          />
+                        ))}
+                    </div>
+                  ) : null}
+
+                  {post.commentNum !== null || typeof post.forwardNum === 'number' ? (
+                    <footer className="weq-tm-qzone-foot">
+                      {post.commentNum !== null ? (
+                        <span>
+                          <MessageCircle size={13} aria-hidden />
+                          {post.commentNum} 评论
+                        </span>
+                      ) : null}
+                      {typeof post.forwardNum === 'number' ? (
+                        <span>
+                          <Share2 size={13} aria-hidden />
+                          {post.forwardNum} 转发
+                        </span>
+                      ) : null}
+                    </footer>
+                  ) : null}
                 </article>
               );
             })}

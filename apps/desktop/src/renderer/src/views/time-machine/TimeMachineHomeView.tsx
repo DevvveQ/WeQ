@@ -19,6 +19,7 @@ import {
 import { computeSolarRingGeometry, formatHomeMoment } from '../chatHome.helpers';
 import { fetchTimeMachineProfileSnapshotAsOf } from './timeMachineApi';
 import { deriveConversationsAsOf } from './timelineDerivation';
+import { useDebouncedAsOfSec } from './useDebouncedAsOfSec';
 import type {
   TimeMachineAccountBinding,
   TimeMachineDayTimeline,
@@ -70,18 +71,20 @@ export function TimeMachineHomeView({
 }: TimeMachineHomeViewProps) {
   const targetDateKey = useTimeMachineStore((s) => s.targetDateKey);
   const asOfSec = useTimeMachineStore((s) => s.asOfSec);
+  const playing = useTimeMachineStore((s) => s.playing);
+  const debouncedAsOfSec = useDebouncedAsOfSec(targetDateKey, asOfSec, playing);
 
   const [snapshot, setSnapshot] = useState<TimeMachineProfileSnapshot | null>(null);
   const [loadingProfile, setLoadingProfile] = useState(false);
   const expectedAccountUin = binding?.expectedAccountUin;
   const expectedAccountConfigId = binding?.expectedAccountConfigId;
 
-  // 拉取当日自身头像与历史签名快照（按日或节点时刻）
+  // 拉取当日自身头像与历史签名快照（按防抖节点时刻，避免拖动/60x 回放触发 IPC 风暴）
   useEffect(() => {
     let cancelled = false;
     setLoadingProfile(true);
     void fetchTimeMachineProfileSnapshotAsOf({
-      asOfSec,
+      asOfSec: debouncedAsOfSec,
       allowOnlineCache: true,
       expectedAccountUin,
       expectedAccountConfigId,
@@ -98,7 +101,7 @@ export function TimeMachineHomeView({
     return () => {
       cancelled = true;
     };
-  }, [asOfSec, expectedAccountUin, expectedAccountConfigId]);
+  }, [debouncedAsOfSec, expectedAccountUin, expectedAccountConfigId]);
 
   const clock = useMemo(() => asOfSecToClock(targetDateKey, asOfSec), [targetDateKey, asOfSec]);
   const moment = useMemo(() => formatHomeMoment(asOfSec * 1000), [asOfSec]);

@@ -720,4 +720,84 @@ describe('TimeMachineShell、只读聊天交接与诚实降级视图', () => {
       host.remove();
     }
   });
+
+  it('空间视图正确还原 repost.nickname、结构化 videos，并在 commentNum 为 null 时不误渲染 0 评论', async () => {
+    useTimeMachineStore.getState().enter('2025-03-14');
+    mockApi.getQzoneAsOf.mockResolvedValue({
+      dateKey: '2025-03-14',
+      status: 'loaded',
+      note: '',
+      fromCache: true,
+      posts: [
+        {
+          tid: 't_mem_1',
+          time: clockToAsOfSec('2025-03-14', 18 * 3600),
+          timeText: '2025-03-14 18:00',
+          content: '那年今天的晚霞',
+          images: [],
+          videos: [{ coverUrl: 'https://example.com/v-cover.jpg', duration: 12 }],
+          commentNum: null,
+          forwardNum: null,
+          isPrivate: false,
+          authorUin: '10001',
+          authorName: '我',
+          source: 'memories',
+          repost: {
+            tid: 'orig_1',
+            uin: '10002',
+            nickname: '原博主小王',
+            content: '转载的原说说正文',
+          },
+        },
+      ],
+    });
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(h(TimeMachineQzoneView));
+        await new Promise((r) => setTimeout(r, 50));
+      });
+      expect(host.textContent).toContain('那年今天的晚霞');
+      expect(host.textContent).toContain('@原博主小王：');
+      expect(host.textContent).toContain('转载的原说说正文');
+      expect(host.textContent).not.toContain('0 评论');
+      expect(host.innerHTML).not.toContain('[object Object]');
+      expect(host.querySelector('img[src="https://example.com/v-cover.jpg"]')).not.toBeNull();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('24h 快速拖动/回放时收藏与资料快照查询自动防抖，不触发 IPC 风暴', async () => {
+    const startSec = clockToAsOfSec('2025-03-14', 9 * 3600);
+    useTimeMachineStore.getState().enter('2025-03-14', startSec);
+    useTimeMachineStore.getState().setPlaying(true);
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(h(TimeMachineCollectionsView));
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      const initialCalls = mockApi.getCollectionsAsOf.mock.calls.length;
+      expect(initialCalls).toBe(1);
+
+      // 连续触发 5 次快速 tick（模拟 60x 回放），防抖期内不应额外发 IPC
+      await act(async () => {
+        for (let i = 1; i <= 5; i++) {
+          useTimeMachineStore.getState().setAsOfSec(startSec + i * 60);
+        }
+        await new Promise((r) => setTimeout(r, 120));
+      });
+      expect(mockApi.getCollectionsAsOf.mock.calls.length).toBe(1);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
 });

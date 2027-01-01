@@ -14,6 +14,7 @@ import { formatDateTime, unixDate } from '@weq/time';
 import { EmptyState } from '../../components/EmptyState';
 import { asOfSecToClock, useTimeMachineStore } from '../../state/timeMachine';
 import { fetchTimeMachineCollectionsAsOf } from './timeMachineApi';
+import { useDebouncedAsOfSec } from './useDebouncedAsOfSec';
 import type {
   TimeMachineAccountBinding,
   TimeMachineCollectionItem,
@@ -70,6 +71,8 @@ export interface TimeMachineCollectionsViewProps {
 export function TimeMachineCollectionsView({ binding }: TimeMachineCollectionsViewProps) {
   const targetDateKey = useTimeMachineStore((s) => s.targetDateKey);
   const asOfSec = useTimeMachineStore((s) => s.asOfSec);
+  const playing = useTimeMachineStore((s) => s.playing);
+  const debouncedAsOfSec = useDebouncedAsOfSec(targetDateKey, asOfSec, playing);
 
   const [result, setResult] = useState<TimeMachineCollectionsResult | null>(null);
   const [loading, setLoading] = useState(false);
@@ -86,7 +89,7 @@ export function TimeMachineCollectionsView({ binding }: TimeMachineCollectionsVi
     setLoading(true);
     setError(null);
     void fetchTimeMachineCollectionsAsOf({
-      asOfSec,
+      asOfSec: debouncedAsOfSec,
       limit: 120,
       expectedAccountUin,
       expectedAccountConfigId,
@@ -103,7 +106,7 @@ export function TimeMachineCollectionsView({ binding }: TimeMachineCollectionsVi
     return () => {
       cancelled = true;
     };
-  }, [asOfSec, expectedAccountUin, expectedAccountConfigId]);
+  }, [debouncedAsOfSec, expectedAccountUin, expectedAccountConfigId]);
 
   const filteredItems = useMemo(() => {
     const items = result?.items ?? [];

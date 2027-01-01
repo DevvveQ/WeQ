@@ -6,6 +6,7 @@ import { QqAvatar } from '../../components/QqAvatar';
 import type { Contact } from '../../im-template/template/types';
 import { asOfSecToClock, useTimeMachineStore } from '../../state/timeMachine';
 import { fetchTimeMachineProfileSnapshotAsOf } from './timeMachineApi';
+import { useDebouncedAsOfSec } from './useDebouncedAsOfSec';
 import type {
   TimeMachineAccountBinding,
   TimeMachineDayTimeline,
@@ -61,6 +62,8 @@ export function TimeMachineContactsView({
 }: TimeMachineContactsViewProps) {
   const targetDateKey = useTimeMachineStore((s) => s.targetDateKey);
   const asOfSec = useTimeMachineStore((s) => s.asOfSec);
+  const playing = useTimeMachineStore((s) => s.playing);
+  const debouncedAsOfSec = useDebouncedAsOfSec(targetDateKey, asOfSec, playing);
 
   const [query, setQuery] = useState('');
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -147,7 +150,7 @@ export function TimeMachineContactsView({
     let cancelled = false;
     setLoading(true);
     void fetchTimeMachineProfileSnapshotAsOf({
-      asOfSec,
+      asOfSec: debouncedAsOfSec,
       targetUin: activeContactUin || undefined,
       targetUid: activeContactUid || undefined,
       allowOnlineCache: false,
@@ -170,7 +173,7 @@ export function TimeMachineContactsView({
     activeContactKey,
     activeContactUin,
     activeContactUid,
-    asOfSec,
+    debouncedAsOfSec,
     expectedAccountUin,
     expectedAccountConfigId,
   ]);

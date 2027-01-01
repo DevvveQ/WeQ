@@ -32,6 +32,7 @@ import {
   parseTimeMachineConvKey,
   timeMachineConvKey,
 } from './timelineDerivation';
+import { useDebouncedAsOfSec } from './useDebouncedAsOfSec';
 import type {
   TimeMachineAccountBinding,
   TimeMachineConvKind,
@@ -220,17 +221,14 @@ export function TimeMachineChatView({
     : null;
 
   // 在拖动或播放时进行轻度防抖避免高频 SQLite 查询；同时下面会叠加当日事件流实时呈现新到达消息！
-  const [debouncedAsOfSec, setDebouncedAsOfSec] = useState(asOfSec);
+  const debouncedAsOfSec = useDebouncedAsOfSec(targetDateKey, asOfSec, playing, {
+    scrubDelayMs: 120,
+    playingDelayMs: 450,
+  });
   const expectedAccountUin = binding?.expectedAccountUin;
   const expectedAccountConfigId = binding?.expectedAccountConfigId;
   const activeConvKind = activeConvItem?.kind;
   const activeConvId = activeConvItem?.conv;
-
-  useEffect(() => {
-    const delay = playing ? 450 : 120;
-    const timer = window.setTimeout(() => setDebouncedAsOfSec(asOfSec), delay);
-    return () => window.clearTimeout(timer);
-  }, [asOfSec, playing]);
 
   useEffect(() => {
     if (!activeConvKind || !activeConvId) {

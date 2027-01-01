@@ -470,27 +470,72 @@ export async function fetchTimeMachineQzoneAsOf(
       ? raw.status
       : 'empty';
   const postsRaw = Array.isArray(raw?.posts) ? (raw.posts as AnyRecord[]) : [];
-  const posts: TimeMachineQzonePost[] = postsRaw.map((p) => ({
-    tid: String(p.tid ?? p.id ?? ''),
-    time: Number(p.time ?? p.createdAt ?? 0),
-    timeText: typeof p.timeText === 'string' ? p.timeText : '',
-    content: String(p.content ?? ''),
-    images: Array.isArray(p.images) ? p.images.map(String) : [],
-    videos: Array.isArray(p.videos) ? p.videos.map(String) : [],
-    commentNum: Number(p.commentNum ?? 0),
-    forwardNum: typeof p.forwardNum === 'number' ? p.forwardNum : undefined,
-    isPrivate: Boolean(p.isPrivate),
-    authorUin: String(p.authorUin ?? ''),
-    authorName: String(p.authorName ?? ''),
-    source:
-      p.source === 'memories' || p.source === 'msglist' || p.source === 'cache'
-        ? p.source
-        : 'cache',
-    repost:
-      p.repost && typeof p.repost === 'object'
-        ? (p.repost as TimeMachineQzonePost['repost'])
-        : null,
-  }));
+  const posts: TimeMachineQzonePost[] = postsRaw.map((p) => {
+    const rawVideos = Array.isArray(p.videos) ? p.videos : [];
+    const videos = rawVideos
+      .map((v) => {
+        if (typeof v === 'string') return { videoUrl: v };
+        if (v && typeof v === 'object') {
+          const obj = v as AnyRecord;
+          return {
+            coverUrl: typeof obj.coverUrl === 'string' ? obj.coverUrl : undefined,
+            videoUrl: typeof obj.videoUrl === 'string' ? obj.videoUrl : undefined,
+            duration: typeof obj.duration === 'number' ? obj.duration : undefined,
+          };
+        }
+        return null;
+      })
+      .filter((v): v is NonNullable<typeof v> => v !== null);
+
+    let repost: TimeMachineQzonePost['repost'] = null;
+    if (p.repost && typeof p.repost === 'object') {
+      const r = p.repost as AnyRecord;
+      const nickname =
+        typeof r.nickname === 'string'
+          ? r.nickname
+          : typeof r.authorName === 'string'
+            ? r.authorName
+            : undefined;
+      const uin =
+        typeof r.uin === 'string'
+          ? r.uin
+          : typeof r.authorUin === 'string'
+            ? r.authorUin
+            : undefined;
+      repost = {
+        tid: typeof r.tid === 'string' ? r.tid : undefined,
+        uin,
+        nickname,
+        authorName: nickname,
+        authorUin: uin,
+        content: typeof r.content === 'string' ? r.content : undefined,
+        images: Array.isArray(r.images)
+          ? r.images.filter((img): img is string => typeof img === 'string')
+          : undefined,
+      };
+    }
+
+    return {
+      tid: String(p.tid ?? p.id ?? ''),
+      time: Number(p.time ?? p.createdAt ?? 0),
+      timeText: typeof p.timeText === 'string' ? p.timeText : '',
+      content: String(p.content ?? ''),
+      images: Array.isArray(p.images)
+        ? p.images.filter((img): img is string => typeof img === 'string')
+        : [],
+      videos,
+      commentNum: typeof p.commentNum === 'number' ? p.commentNum : null,
+      forwardNum: typeof p.forwardNum === 'number' ? p.forwardNum : null,
+      isPrivate: Boolean(p.isPrivate),
+      authorUin: String(p.authorUin ?? ''),
+      authorName: String(p.authorName ?? ''),
+      source:
+        p.source === 'memories' || p.source === 'msglist' || p.source === 'cache'
+          ? p.source
+          : 'cache',
+      repost,
+    };
+  });
 
   return {
     dateKey: typeof raw?.dateKey === 'string' ? raw.dateKey : input.dateKey,
