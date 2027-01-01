@@ -152,7 +152,8 @@ html[data-theme='dark'] .weq-weather-trigger[aria-expanded='true'] {
     inset 0 1px 0 rgba(255, 255, 255, 0.22);
   font-size: 12px;
   line-height: 1.5;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   scrollbar-width: thin;
 }
 
