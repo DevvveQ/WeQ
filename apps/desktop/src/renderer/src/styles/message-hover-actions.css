@@ -1,0 +1,128 @@
+/* 桌面端消息气泡悬停快捷操作条（引用 / 贴表情 / 复制 / 更多）。 */
+
+.weq-msg-hover-bar {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .message-line[data-hover-actions] > .message-bubble {
+    position: relative;
+  }
+
+  .weq-virtual-timeline-row:has(
+    .message-line[data-hover-actions]:hover,
+    .message-line[data-hover-actions] .weq-msg-hover-bar:focus-within
+  ) {
+    z-index: 6;
+  }
+
+  .weq-msg-hover-bar {
+    position: absolute;
+    top: -15px;
+    left: max(0px, calc(100% - var(--weq-hover-bar-w, 108px)));
+    z-index: 5;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    height: 28px;
+    padding: 2px;
+    box-sizing: border-box;
+    border: 1px solid var(--weq-border-subtle);
+    border-radius: var(--weq-radius-control, 8px);
+    background: color-mix(in srgb, var(--popover, var(--weq-bg-surface, #ffffff)) 94%, transparent);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .message-bubble:has(> .weq-repeat-content > .weq-message-side > .weq-message-repeat)
+    > .weq-msg-hover-bar {
+    top: -28px;
+  }
+
+  .message-bubble:has(> .weq-repeat-content > .weq-message-side > .weq-message-repeat)
+    > .weq-msg-hover-bar::after {
+    content: '';
+    position: absolute;
+    inset: 0 0 -10px;
+  }
+
+  .message-line.mine .weq-msg-hover-bar {
+    left: auto;
+    right: max(0px, calc(100% - var(--weq-hover-bar-w, 108px)));
+  }
+
+  html[data-theme='dark'] .weq-msg-hover-bar {
+    background: color-mix(in srgb, var(--popover, var(--weq-bg-surface, #24262b)) 95%, transparent);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .weq-msg-hover-bar {
+      transform: translateY(2px);
+      transition:
+        opacity 120ms ease,
+        transform 120ms cubic-bezier(0.16, 1, 0.3, 1),
+        visibility 0s linear 120ms;
+    }
+  }
+
+  .message-line[data-hover-actions]:not(.selection-mode):not(.is-deleted):not(.is-recalled):is(
+      :hover,
+      :focus-visible
+    )
+    > .message-bubble:not(.context-active)
+    > .weq-msg-hover-bar,
+  .message-line[data-hover-actions]:not(.selection-mode):not(.is-deleted):not(.is-recalled)
+    > .message-bubble:not(.context-active)
+    > .weq-msg-hover-bar:focus-within {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: translateY(0);
+    transition-delay: 0s;
+  }
+
+  .weq-msg-hover-btn {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: max(0px, calc(var(--weq-radius-control, 8px) - 3px));
+    background: transparent;
+    color: var(--weq-fg-secondary);
+    cursor: pointer;
+    transition:
+      background-color 110ms ease,
+      color 110ms ease;
+  }
+
+  .weq-msg-hover-btn:hover {
+    background: var(--weq-hover-bg, color-mix(in srgb, var(--weq-fg-primary) 7%, transparent));
+    color: var(--weq-fg-primary);
+  }
+
+  .weq-msg-hover-btn:active {
+    background: var(
+      --weq-hover-bg-strong,
+      color-mix(in srgb, var(--weq-fg-primary) 12%, transparent)
+    );
+  }
+
+  .weq-msg-hover-btn:focus-visible {
+    outline: 2px solid var(--weq-accent-effective);
+    outline-offset: -1px;
+  }
+}
+
+/* 单栏/移动布局不显示桌面悬停快捷条。 */
+:where(html[data-weq-layout='single']) .weq-msg-hover-bar {
+  display: none;
+}

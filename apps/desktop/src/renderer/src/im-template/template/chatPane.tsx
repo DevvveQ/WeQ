@@ -143,6 +143,7 @@ import { selectionGapId, parseSelectionGap, type SelectionGap } from '../../lib/
 import { createSelectionGapIndex } from '../../lib/selectionGapIndex';
 import { hasActiveModal } from '../../lib/overlayStack';
 import { topSurface } from '../../lib/surfaceEscape';
+import { matchChatPaneShortcut } from '../../lib/chatShortcuts';
 import { OverlayLayer } from '../../components/OverlayLayer';
 import { useWorkspaceSidecarOpen } from '../../components/WorkspacePages.shared';
 import { useAtAllMention } from '../../hooks/useAtAllMention';
@@ -2954,6 +2955,23 @@ function ChatPaneContent({
   const rowRestore = useStableCallback(onRestoreMessage);
   const rowSwipeReply = useStableCallback(startQuote);
   const rowContext = useStableCallback(openMessageMenu);
+  const rowQuickCopy = useStableCallback(
+    (event: ReactMouseEvent<HTMLButtonElement>, message: Message) => {
+      const anchorEl = event.currentTarget.closest('[data-message-id]');
+      const image = pureImageUrl(message) || messageMediaTarget(message, anchorEl)?.copyImageUrl;
+      void copyMessage(message, image ? { imageUrl: image } : {});
+    },
+  );
+  const rowQuickReact = useStableCallback(
+    (event: ReactMouseEvent<HTMLButtonElement>, message: Message) => {
+      openMessageMenuFromButton(event, message, true);
+    },
+  );
+  const rowQuickMore = useStableCallback(
+    (event: ReactMouseEvent<HTMLButtonElement>, message: Message) => {
+      openMessageMenuFromButton(event, message, false);
+    },
+  );
   const rowOpenDeviceDetails = useStableCallback((message: Message) => {
     if (message.forwardSupplement) return;
     openMessageDetails(
@@ -2969,6 +2987,49 @@ function ChatPaneContent({
     if (tabActive && !restrictedSource && !readOnly && message.conversationId === conversation?.id)
       startQuote(message);
   });
+  // 聊天区快捷键：Cmd/Ctrl+F 搜索当前会话聊天记录；无浮层且非多选时按 Esc 取消引用。
+  const hasComposerQuoteCancelTarget = Boolean(
+    composerVisible &&
+      !composerCollapsed &&
+      pendingQuote &&
+      !selectionMode &&
+      !contextMenu &&
+      !toolsOpen &&
+      !emojiOpen &&
+      !fontOpen &&
+      !arkOpen &&
+      !tuwenOpen &&
+      !redPacketOpen &&
+      !locationCardOpen &&
+      !locationShareOpen &&
+      !mentionMenu &&
+      !slashMenu,
+  );
+  const handleChatPaneShortcut = useStableCallback((event: KeyboardEvent) => {
+    if (!tabActive || !conversation) return;
+    if (hasActiveModal()) return;
+    const action = matchChatPaneShortcut(event);
+    if (!action) return;
+    if (action === 'search') {
+      if (!onSearchChatRecords || topSurface(document)) return;
+      event.preventDefault();
+      onSearchChatRecords(
+        conversation,
+        !restrictedSource && !readOnly && composerVisible ? quoteSearchMessage : undefined,
+      );
+      return;
+    }
+    if (action === 'cancel-quote') {
+      if (!hasComposerQuoteCancelTarget || topSurface(document)) return;
+      event.preventDefault();
+      setPendingQuote(null);
+    }
+  });
+  useEffect(() => {
+    if (!tabActive) return undefined;
+    window.addEventListener('keydown', handleChatPaneShortcut);
+    return () => window.removeEventListener('keydown', handleChatPaneShortcut);
+  }, [tabActive, handleChatPaneShortcut]);
   useEffect(() => {
     if (!searchQuote || !tabActive || searchQuote.conversationId !== conversation?.id) return;
     let active = true;
@@ -7044,17 +7105,44 @@ function ChatPaneContent({
   }
 
   // ── 拖拽投递 ──────────────────────────────────────────────────────────────
+  const canAcceptPaneFileDrop =
+    composerVisible &&
+    !readOnly &&
+    !selectionMode &&
+    !messageHistoryActive &&
+    !(preference?.blocked ?? defaultConversationPreference.blocked);
 
-  function handleComposerDragOver(event: ReactDragEvent<HTMLDivElement>) {
+  useEffect(() => {
+    if (!dropActive) return;
+    const clear = () => setDropActive(false);
+    window.addEventListener('dragend', clear);
+    window.addEventListener('blur', clear);
+    return () => {
+      window.removeEventListener('dragend', clear);
+      window.removeEventListener('blur', clear);
+    };
+  }, [dropActive]);
+
+  useEffect(() => {
+    setDropActive(false);
+  }, [conversation?.id, flashOpen, elementModeOpen, canAcceptPaneFileDrop]);
+
+  function handlePaneDragOver(event: ReactDragEvent<HTMLElement>) {
+    // React 合成拖拽事件会跨 Portal 冒泡，排除消息详情/确认框等独立弹窗内的拖放。
+    if (hasActiveModal() || !event.currentTarget.contains(event.target as Node)) return;
+    if (!dataTransferHasFiles(event.dataTransfer)) {
+      return;
+    }
     if (restrictedSource) {
       event.preventDefault();
       return;
     }
-    if (!dataTransferHasFiles(event.dataTransfer)) {
-      return;
-    }
-    // 闪传预览接管追加文件，避免同时加入正常消息附件。
-    if (flashOpen) {
+    // 不可发送、闪传预览或元素编辑模式时仍阻止浏览器默认打开文件，但不展示聊区落点遮罩。
+    if (!canAcceptPaneFileDrop || flashOpen || elementModeOpenRef.current) {
+      if (!event.defaultPrevented) {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'none';
+      }
       setDropActive(false);
       return;
     }
@@ -7063,8 +7151,9 @@ function ChatPaneContent({
     if (!dropActive) setDropActive(true);
   }
 
-  function handleComposerDragLeave(event: ReactDragEvent<HTMLDivElement>) {
-    // 在输入区内部移动时 relatedTarget 仍在容器里，不算离开。
+  function handlePaneDragLeave(event: ReactDragEvent<HTMLElement>) {
+    if (!event.currentTarget.contains(event.target as Node)) return;
+    // 在聊天面板内部移动时 relatedTarget 仍在容器里，不算离开。
     const next = event.relatedTarget as Node | null;
     if (next && event.currentTarget.contains(next)) {
       return;
@@ -7072,24 +7161,28 @@ function ChatPaneContent({
     setDropActive(false);
   }
 
-  function handleComposerDrop(event: ReactDragEvent<HTMLDivElement>) {
+  function handlePaneDrop(event: ReactDragEvent<HTMLElement>) {
+    if (hasActiveModal() || !event.currentTarget.contains(event.target as Node)) return;
+    if (!dataTransferHasFiles(event.dataTransfer)) {
+      return;
+    }
     if (restrictedSource) {
       event.preventDefault();
       setAttachmentError(qqUnavailable ?? null);
       return;
     }
-    if (!dataTransferHasFiles(event.dataTransfer)) {
-      return;
-    }
-    // 闪传文件框开着时落点归它（同上）。这里只吃掉这次事件 —— 不 preventDefault
-    // 的话浏览器会直接打开这个文件，那是更糟的结果。
-    if (flashOpen || elementModeOpenRef.current) {
-      event.preventDefault();
+    // 不可发送、闪传文件框或元素编辑开着时，仅拦截浏览器默认打开行为。
+    if (!canAcceptPaneFileDrop || flashOpen || elementModeOpenRef.current) {
+      if (!event.defaultPrevented) event.preventDefault();
       setDropActive(false);
       return;
     }
     event.preventDefault();
     setDropActive(false);
+    if (composerCollapsed) {
+      setComposerCollapsed(false);
+      saveComposerCollapsed(false);
+    }
     void addFiles(clipboardFiles(event.dataTransfer));
   }
 
@@ -7320,6 +7413,38 @@ function ChatPaneContent({
       originElement: anchorEl ?? (event.currentTarget as HTMLElement),
       anchorOffsetX: anchorRect ? event.clientX - anchorRect.left : undefined,
       anchorOffsetY: anchorRect ? event.clientY - anchorRect.top : undefined,
+    });
+  }
+
+  function openMessageMenuFromButton(
+    event: ReactMouseEvent<HTMLButtonElement>,
+    message: Message,
+    initialPicker: boolean,
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    const button = event.currentTarget;
+    const buttonRect = button.getBoundingClientRect();
+    const anchorEl = button.closest('[data-message-id]') as HTMLElement | null;
+    const anchorRect = anchorEl?.getBoundingClientRect();
+    const mediaTarget = messageMediaTarget(message, anchorEl);
+    const imageUrl = pureImageUrl(message) || mediaTarget?.copyImageUrl;
+    const x = buttonRect.left;
+    const y = buttonRect.bottom + 4;
+    setContextMenu({
+      message,
+      forwardTarget: messageForwardTarget(message),
+      mediaTarget,
+      imageUrl,
+      favoriteEmojiUrl: messageFavoriteEmojiUrl(message) || mediaTarget?.favoriteUrl,
+      downloadUrl: getMessageDownloadUrl(message),
+      x,
+      y,
+      variant: 'desktop',
+      initialPicker: initialPicker || undefined,
+      originElement: anchorEl ?? button,
+      anchorOffsetX: anchorRect ? x - anchorRect.left : undefined,
+      anchorOffsetY: anchorRect ? y - anchorRect.top : undefined,
     });
   }
 
@@ -8012,9 +8137,9 @@ function ChatPaneContent({
     }
   }
 
-  async function copyMessage(message: Message) {
-    const selected = contextMenu?.clipboard;
-    const image = contextMenu?.imageUrl;
+  async function copyMessage(message: Message, override?: { imageUrl?: string }) {
+    const selected = override ? undefined : contextMenu?.clipboard;
+    const image = override ? override.imageUrl : contextMenu?.imageUrl;
     if (image && !selected) {
       setContextMenu(null);
       const result = await exportMedia({ url: image });
@@ -8607,6 +8732,30 @@ function ChatPaneContent({
                             ? rowSwipeReply
                             : undefined
                         }
+                        onQuickReply={
+                          composerVisible &&
+                          !readOnly &&
+                          !currentPreference.blocked &&
+                          !selectionMode &&
+                          !restrictedSource &&
+                          !outgoingActionBlockReason(message) &&
+                          !quoteBlockReason(message)
+                            ? rowSwipeReply
+                            : undefined
+                        }
+                        onQuickReact={
+                          !selectionMode &&
+                          !restrictedSource &&
+                          reactionChoices.length > 0 &&
+                          !timelineReactionBlockedReason(message) &&
+                          !message.forwardSupplement
+                            ? rowQuickReact
+                            : undefined
+                        }
+                        onQuickCopy={
+                          !selectionMode && !message.generatedPending ? rowQuickCopy : undefined
+                        }
+                        onQuickMore={!selectionMode ? rowQuickMore : undefined}
                         onAction={rowAction}
                         onReedit={!readOnly && composerVisible ? rowReedit : undefined}
                         onDismissUnsent={rowDismiss}
@@ -8809,6 +8958,7 @@ function ChatPaneContent({
     pinnedToLatest,
     previewGapIndex,
     reactionBlockedReason,
+    reactionChoices.length,
     reactionFeedback.pending,
     readOnly,
     renderStickyAvatar,
@@ -8822,6 +8972,9 @@ function ChatPaneContent({
     rowDismiss,
     rowLongPress,
     rowOpenDeviceDetails,
+    rowQuickCopy,
+    rowQuickMore,
+    rowQuickReact,
     rowReaction,
     rowReedit,
     rowRestore,
@@ -9574,8 +9727,12 @@ function ChatPaneContent({
         event.clipboardData.setData('text/html', rich.html);
         event.preventDefault();
       }}
+      onDragOver={handlePaneDragOver}
+      onDragLeave={handlePaneDragLeave}
+      onDrop={handlePaneDrop}
     >
       <ChatBackdrop {...backdrop} />
+      <ComposerDropVeil visible={dropActive} fullPane />
       <ChatHeader
         onBack={mobileGroupInfoVisible ? closeMobileGroupInfo : onBack}
         title={
@@ -10340,9 +10497,6 @@ function ChatPaneContent({
             !selectionMode && composerOverlayOpen && 'has-overlay',
             !selectionMode && toolsOpen && hasPlusActions && 'has-plus-panel',
           )}
-          onDragOver={handleComposerDragOver}
-          onDragLeave={handleComposerDragLeave}
-          onDrop={handleComposerDrop}
         >
           {selectionMode ? (
             <MessageSelectionBar
@@ -10613,11 +10767,11 @@ function ChatPaneContent({
           ) : null}
           <ComposerResizeHandle
             height={desktopComposerHeight}
+            defaultHeight={composerHeightDefault}
             minHeight={composerContentMinHeight}
             maxHeight={composerHeightMax}
             onHeightChange={updateComposerHeight}
           />
-          <ComposerDropVeil visible={dropActive} />
           <div className={cn('composer-tools')}>
             <button
               ref={emojiButtonRef}

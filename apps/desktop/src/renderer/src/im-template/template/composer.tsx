@@ -4,11 +4,13 @@ import { cn } from './classNames';
 
 export function ComposerResizeHandle({
   height,
+  defaultHeight,
   onHeightChange,
   minHeight = 150,
   maxHeight = 340,
 }: {
   height: number;
+  defaultHeight?: number;
   onHeightChange: (height: number) => void;
   /** 可拖拽的下限 / 上限（默认值跟 chatPane 的 loadLayoutNumber 夹取范围保持一致）。 */
   minHeight?: number;
@@ -39,6 +41,12 @@ export function ComposerResizeHandle({
     document.addEventListener('pointerup', handlePointerUp);
   }
 
+  function handleDoubleClick() {
+    if (defaultHeight === undefined) return;
+    const resetHeight = clamp(defaultHeight, minHeight, maxHeight);
+    if (resetHeight !== height) onHeightChange(resetHeight);
+  }
+
   return (
     <div
       className={cn('composer-resize')}
@@ -46,6 +54,7 @@ export function ComposerResizeHandle({
       aria-label="调整输入框高度"
       aria-orientation="horizontal"
       onPointerDown={handlePointerDown}
+      onDoubleClick={handleDoubleClick}
     />
   );
 }

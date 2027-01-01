@@ -25,6 +25,8 @@ import {
   firstUnreadMessage,
   findUnreadMessage,
 } from '../lib/unreadNavigation';
+import { adjacentSelectableConversation, matchMainViewShortcut } from '../lib/chatShortcuts';
+import { hasActiveModal } from '../lib/overlayStack';
 import {
   toMessageWire,
   optimisticToTemplate,
@@ -1989,6 +1991,7 @@ function MainWorkspace(): ReactElement {
   const [conversationLocate, setConversationLocate] = useState<ConversationLocateRequest | null>(
     null,
   );
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [unreadConversationCycle] = useState(createUnreadConversationCycle);
   const requestConversationExport = useRequestContentExport();
   const openAssistantConversation = useStableCallback(
@@ -14261,9 +14264,22 @@ function MainWorkspace(): ReactElement {
     ],
   );
   const canLocateUnreadInView = conversationView === 'regular' || conversationView === 'all';
-  const reselectMessages = useStableCallback(() =>
+  const openSettingsPage = useStableCallback(() => {
+    useWorkspaceMenu.getState().close();
+    if (shell.view === 'settings') return;
     settingsNavigation.navigate(() => {
+      if (shell.view === 'messages') flushAllDirtyDrafts();
+      setMaintenanceTool(null);
+      setSettingsSection(undefined);
+      setSettingsSearchTarget(null);
+      shell.openPage('settings');
+    });
+  });
+  const jumpToNextUnreadConversation = useStableCallback((openTarget: boolean) =>
+    settingsNavigation.navigate(() => {
+      if (!openTarget) setSidebarCollapsed(false);
       if (!canLocateUnreadInView) {
+        setSidebarCollapsed(false);
         setConversationLocate(null);
         switchConversationView('regular');
         return;
@@ -14279,9 +14295,17 @@ function MainWorkspace(): ReactElement {
       shell.switchView('messages');
       setArkFeedState(null);
       shell.setQuery('');
-      if (isMobileShell()) {
-        setMobileConversationList(true);
-        shell.backConversation();
+      if (openTarget && target.type !== 'merged') {
+        setSpecialChat(null);
+        setPhoneBackupChat(null);
+        setMobileConversationList(false);
+        handleSelectConversation(target.id);
+      } else {
+        setSidebarCollapsed(false);
+        if (isMobileShell()) {
+          setMobileConversationList(true);
+          shell.backConversation();
+        }
       }
       setConversationLocate((previous) => ({
         id: target.id,
@@ -14290,6 +14314,66 @@ function MainWorkspace(): ReactElement {
       }));
     }),
   );
+  const reselectMessages = useStableCallback(() => jumpToNextUnreadConversation(false));
+  const handleGlobalWorkspaceShortcut = useStableCallback((event: KeyboardEvent) => {
+    if (useAppLock.getState().locked || hasActiveModal() || topSurface(document)) return;
+    const action = matchMainViewShortcut(event);
+    if (!action) return;
+    if (action === 'open-settings') {
+      event.preventDefault();
+      openSettingsPage();
+      return;
+    }
+    const workspaceMainPageOpen = Boolean(
+      document.querySelector(
+        '.weq-workspace-page:not(.weq-workspace-sidecar-page):not([hidden]):not([inert])',
+      ),
+    );
+    const workspaceAnyPageOpen =
+      workspaceMainPageOpen ||
+      Boolean(document.querySelector('.weq-workspace-page:not([hidden]):not([inert])'));
+    if (action === 'toggle-sidebar') {
+      if (mobileLayout || fullBleedView || workspaceAnyPageOpen) return;
+      if (shell.view !== 'messages' && shell.view !== 'contacts') return;
+      event.preventDefault();
+      setSidebarCollapsed((collapsed) => !collapsed);
+      return;
+    }
+    if (action === 'next-unread') {
+      event.preventDefault();
+      jumpToNextUnreadConversation(true);
+      return;
+    }
+    if (action === 'prev-conversation' || action === 'next-conversation') {
+      if (
+        shell.view !== 'messages' ||
+        settingsOpen ||
+        workspaceMainPageOpen ||
+        maintenanceTool ||
+        arkFeedState ||
+        phoneBackupChat ||
+        specialChat
+      )
+        return;
+      const next = adjacentSelectableConversation(
+        currentViewRows,
+        currentViewPreferences,
+        shell.activeConversationId,
+        action === 'prev-conversation' ? -1 : 1,
+      );
+      if (!next) return;
+      event.preventDefault();
+      handleSelectConversation(next.id);
+      setConversationLocate((previous) => ({
+        id: next.id,
+        revision: Math.max(Date.now(), (previous?.revision ?? 0) + 1),
+      }));
+    }
+  });
+  useEffect(() => {
+    window.addEventListener('keydown', handleGlobalWorkspaceShortcut);
+    return () => window.removeEventListener('keydown', handleGlobalWorkspaceShortcut);
+  }, [handleGlobalWorkspaceShortcut]);
   const replyJump = useStableCallback(jumpToSeq);
   const forwardQzoneShare = useStableCallback(
     async (ark: string, target: MfTarget, binding: QQWriteBinding) => {
@@ -14330,7 +14414,7 @@ function MainWorkspace(): ReactElement {
             contactTab={shell.contactTab}
             activeNotice={shell.contactNotice}
             activeOnlineStatus={shell.contactOnlineStatus}
-            sidebarWidth={fullBleedView ? 0 : shell.sidebarWidth}
+            sidebarWidth={fullBleedView || sidebarCollapsed ? 0 : shell.sidebarWidth}
             mainOpen={
               (shell.view === 'contacts' || !mobileLayout || !mobileConversationList) &&
               (shell.mainOpen ||
@@ -14355,16 +14439,19 @@ function MainWorkspace(): ReactElement {
             onViewChange={(view, navigation) =>
               settingsNavigation.navigate(() => {
                 if (view === 'home' && !showHome) {
+                  setSidebarCollapsed(false);
                   shell.switchView('messages', navigation);
                   return;
                 }
                 if (view === 'guild-direct' || view === 'agentlab') {
+                  setSidebarCollapsed(false);
                   setMobileConversationList(true);
                   changeConversationView(view === 'guild-direct' ? 'guild' : 'clone');
                   shell.switchView('messages');
                   return;
                 }
                 setSurfaceNavigation((value) => value + 1);
+                if (view === 'messages' || view === 'contacts') setSidebarCollapsed(false);
                 // 离开消息页 —— 另一个草稿落库时机。
                 if (shell.view === 'messages' && view !== 'messages') {
                   flushAllDirtyDrafts();
@@ -14383,17 +14470,7 @@ function MainWorkspace(): ReactElement {
                 shell.switchView('home');
               })
             }
-            onOpenSettings={() => {
-              useWorkspaceMenu.getState().close();
-              if (shell.view === 'settings') return;
-              settingsNavigation.navigate(() => {
-                if (shell.view === 'messages') flushAllDirtyDrafts();
-                setMaintenanceTool(null);
-                setSettingsSection(undefined);
-                setSettingsSearchTarget(null);
-                shell.openPage('settings');
-              });
-            }}
+            onOpenSettings={openSettingsPage}
             onOpenCollection={() =>
               settingsNavigation.navigate(() => shell.switchView('collections', 'open'))
             }

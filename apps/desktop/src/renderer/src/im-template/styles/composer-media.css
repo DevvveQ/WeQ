@@ -249,6 +249,23 @@ button.composer-single-thumb {
   animation: composer-drop-in 140ms ease-out;
 }
 
+.composer-drop-veil.is-full-pane {
+  z-index: 40;
+  inset: 10px;
+  border-radius: var(--weq-radius-card, 14px);
+  background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 10%, var(--popover, #ffffff));
+}
+
+html[data-theme='dark'] .composer-drop-veil.is-full-pane {
+  background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 14%, var(--popover, #1e1e1e));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-drop-veil {
+    animation: none;
+  }
+}
+
 @keyframes composer-drop-in {
   from {
     opacity: 0;
