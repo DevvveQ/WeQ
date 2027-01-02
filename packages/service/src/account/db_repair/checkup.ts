@@ -8,7 +8,7 @@
  * 为什么不写在 router 里：这段是**纯函数 + 文案**，而它的错法与别的渲染逻辑不同 ——
  * 「页签名不可校验」一旦被写成「完好」，就是一句无声的谎（用户会以为没事）；「结构检查
  * 没跑成」被写成「损坏」又会白白吓人。两种边界都要能离线钉住，所以放在这一层（与
- * `report.ts` 同一个位置），由 `packages/service/test/db_repair_checkup.test.ts` 守住。
+ * `report.ts` 同一个位置），由 `packages/service/test/db_repair.test.ts` 守住。
  *
  * 检查本身（native 的 `checkDatabaseHealth` / `scanBadPages`）由主进程注入 —— 这里只认
  * "两格各自跑成没跑成"和页级报告的形状，不碰文件、不碰 native。
