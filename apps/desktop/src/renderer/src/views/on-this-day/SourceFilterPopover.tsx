@@ -75,11 +75,6 @@ export function SourceFilterPopover({
         onClose={() => setOpen(false)}
       >
         <div className="weq-otd-prefs-pop" role="dialog" aria-label="记忆来源与偏好设置">
-          <div className="weq-otd-prefs-head">
-            <strong>来源与筛选</strong>
-            <small>修改即时生效</small>
-          </div>
-
           {showChatScope ? (
             <div className="weq-otd-prefs-group">
               <span className="weq-otd-prefs-label">聊天范围</span>

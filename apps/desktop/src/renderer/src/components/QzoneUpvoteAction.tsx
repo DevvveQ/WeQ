@@ -56,6 +56,20 @@ export function QzoneUpvoteAction({
   if (!onClick && !hasUpvotePreview(value)) return null;
   const upvoted = value?.upvoted ?? false;
   const label = onClick && upvoted ? '取消推' : '推';
+  const statusText =
+    value?.count === 0 && !value.users.length
+      ? '还没有人推过'
+      : value?.users.length
+        ? value.count === null
+          ? `已显示 ${value.users.length} 人`
+          : value.users.length === Number(value.count)
+            ? null
+            : `已显示 ${value.users.length} 人，共 ${value.count} 人推过`
+        : value?.count != null
+          ? `共 ${value.count} 人推过，暂无用户预览`
+          : loading
+            ? '正在读取推预览'
+            : '暂无可读取的推数据';
   return (
     <QzoneLikesPopover
       label="推的人"
@@ -109,23 +123,11 @@ export function QzoneUpvoteAction({
             );
           })}
         </div>
-        <p className="weq-qzn-status">
-          <NumericText>
-            {value?.count === 0 && !value.users.length
-              ? '还没有人推过'
-              : value?.users.length
-                ? value.count === null
-                  ? `已显示 ${value.users.length} 人`
-                  : value.users.length === Number(value.count)
-                    ? `${value.count} 人推过`
-                    : `已显示 ${value.users.length} 人，共 ${value.count} 人推过`
-                : value?.count != null
-                  ? `共 ${value.count} 人推过，暂无用户预览`
-                  : loading
-                    ? '正在读取推预览'
-                    : '暂无可读取的推数据'}
-          </NumericText>
-        </p>
+        {statusText ? (
+          <p className="weq-qzn-status">
+            <NumericText>{statusText}</NumericText>
+          </p>
+        ) : null}
         {error ? (
           <p className="weq-qzn-error" role="status">
             {error}

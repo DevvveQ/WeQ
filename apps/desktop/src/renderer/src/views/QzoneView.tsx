@@ -3181,7 +3181,19 @@ function Interaction({
     return (
       <State loading={!error} error={error} empty="" retry={() => setRetry((value) => value + 1)} />
     );
-  if (likes)
+  if (likes) {
+    const statusText =
+      likes.coverage === 'complete'
+        ? likes.likes.length
+          ? null
+          : '还没有人赞过'
+        : likes.reportedTotal !== null && likes.likes.length > likes.reportedTotal
+          ? `已读取 ${likes.likes.length} 人，点赞数为 ${likes.reportedTotal}，数据暂不一致`
+          : likes.reportedTotal !== null && likes.likes.length === likes.reportedTotal
+            ? likes.likes.length
+              ? null
+              : '还没有人赞过'
+            : `已显示 ${likes.likes.length} 人${likes.reportedTotal === null ? '' : `，共 ${likes.reportedTotal} 人`}`;
     return (
       <div className="weq-qzn-interaction">
         {loading ? <LoadingStatus /> : null}
@@ -3210,23 +3222,14 @@ function Interaction({
             </span>
           ))}
         </div>
-        <p className="weq-qzn-status">
-          {likes.coverage === 'complete' ? (
-            likes.likes.length ? (
-              <NumericText>{`${likes.likes.length} 人赞过`}</NumericText>
-            ) : (
-              '还没有人赞过'
-            )
-          ) : likes.reportedTotal !== null && likes.likes.length > likes.reportedTotal ? (
-            <NumericText>{`已读取 ${likes.likes.length} 人，点赞数为 ${likes.reportedTotal}，数据暂不一致`}</NumericText>
-          ) : likes.reportedTotal !== null && likes.likes.length === likes.reportedTotal ? (
-            <NumericText>{`${likes.reportedTotal} 人赞过`}</NumericText>
-          ) : (
-            <NumericText>{`已显示 ${likes.likes.length} 人${likes.reportedTotal === null ? '' : `，共 ${likes.reportedTotal} 人`}`}</NumericText>
-          )}
-        </p>
+        {statusText ? (
+          <p className="weq-qzn-status">
+            <NumericText>{statusText}</NumericText>
+          </p>
+        ) : null}
       </div>
     );
+  }
   const roots = result!.comments.filter((comment) => !comment.isReply);
   const replies = result!.comments.filter((comment) => comment.isReply);
   const orphans = replies.filter(

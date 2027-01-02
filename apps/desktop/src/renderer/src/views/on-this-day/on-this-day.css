@@ -1099,24 +1099,6 @@
     var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)) backwards;
 }
 
-.weq-otd-prefs-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.weq-otd-prefs-head strong {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--weq-fg-primary);
-}
-
-.weq-otd-prefs-head small {
-  font-size: 11px;
-  color: var(--weq-fg-muted);
-}
-
 .weq-otd-prefs-group {
   display: flex;
   flex-direction: column;
