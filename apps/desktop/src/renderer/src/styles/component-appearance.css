@@ -466,6 +466,25 @@ html[data-component-style='retro']
   ) {
   color: var(--weq-skin-selection-fg);
 }
+html[data-component-style='retro']
+  body
+  .conversation-row.active:not(.is-multiselected)
+  :is(
+    .weq-conversation-virtual.is-persona,
+    .weq-conversation-virtual.is-group,
+    .weq-phone-backup-tag
+  ) {
+  border-color: color-mix(in srgb, var(--weq-skin-selection-fg) 32%, transparent);
+  background: color-mix(in srgb, var(--weq-skin-selection-fg) 18%, transparent);
+  color: var(--weq-skin-selection-fg);
+}
+html[data-component-style='retro']
+  body
+  :is(.conversation-row.active, .contact-row.active):not(.is-multiselected)
+  .bot-badge {
+  background: color-mix(in srgb, var(--weq-skin-selection-fg) 22%, transparent);
+  color: var(--weq-skin-selection-fg);
+}
 html[data-component-style='retro'] body :is(.conversation-row, .contact-row) .avatar {
   border-radius: 0;
 }

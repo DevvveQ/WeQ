@@ -407,9 +407,30 @@ html[data-theme][data-component-style='telegram']
     .row-specialcare-alert,
     .row-newfile-alert,
     .row-redpacket-alert,
-    .weq-reminder,
     .row-draft > svg
   ) {
+  color: var(--weq-tg-selection-fg);
+}
+
+/* 浅色实色选中行内的小徽标改用选中前景半透底 + 选中前景色，避免与实色强调底撞色或失对比。 */
+html[data-theme='light'][data-component-style='telegram']
+  body
+  .conversation-row.active:not(.is-multiselected)
+  :is(
+    .weq-conversation-virtual.is-persona,
+    .weq-conversation-virtual.is-group,
+    .weq-phone-backup-tag
+  ) {
+  border-color: color-mix(in srgb, var(--weq-tg-selection-fg) 30%, transparent);
+  background: color-mix(in srgb, var(--weq-tg-selection-fg) 18%, transparent);
+  color: var(--weq-tg-selection-fg);
+}
+
+html[data-theme='light'][data-component-style='telegram']
+  body
+  :is(.conversation-row, .contact-row).active:not(.is-multiselected)
+  .bot-badge {
+  background: color-mix(in srgb, var(--weq-tg-selection-fg) 22%, transparent);
   color: var(--weq-tg-selection-fg);
 }
 

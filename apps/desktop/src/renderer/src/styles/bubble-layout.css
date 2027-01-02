@@ -102,7 +102,6 @@ html[data-theme='dark'] {
 
 .weq-bubble-inside-sender .bot-badge {
   flex: 0 0 auto;
-  color: var(--weq-fg-muted);
 }
 
 .weq-bubble-inside-badge {
@@ -115,7 +114,7 @@ html[data-theme='dark'] {
 }
 
 /* 气泡内群头衔/等级弱化为 TG 风格靠右标签，不喧宾夺主 */
-.weq-bubble-inside-badge > .member-badge {
+.weq-bubble-inside-header .weq-bubble-inside-badge > .member-badge {
   max-inline-size: 100%;
   padding: 0;
   border-radius: 0;
@@ -349,12 +348,19 @@ html:is(
   pointer-events: auto;
 }
 
-.weq-bubble-time-media .weq-bubble-inside-time {
+.weq-bubble-time-media .weq-bubble-inside-time,
+html .message-line.mine .message-bubble .weq-bubble-time-media .weq-bubble-inside-time {
   color: #ffffff;
   opacity: 1;
 }
 
-.weq-bubble-time-media .weq-bubble-time-status.is-failed {
+.weq-bubble-time-media .weq-bubble-time-status.is-failed,
+html
+  .message-line.mine
+  .message-bubble
+  .weq-bubble-time-media
+  .weq-bubble-inside-time
+  .weq-bubble-time-status.is-failed {
   color: #ff9c9c;
 }
 

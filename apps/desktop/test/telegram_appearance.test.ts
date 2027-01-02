@@ -178,4 +178,49 @@ describe('电报组件风格与电报墙配色', () => {
     expect(formCss).toContain(":where(html[data-component-style='telegram'] *)");
     expect(formCss).toContain('--weq-tg-titlebar-search-bg');
   });
+
+  it('气泡内角标、媒体胶囊时间、实色选中行小徽标与琉璃折叠时间均保持正确配色与优先级', () => {
+    const bubbleCss = readFileSync(join(RENDERER_ROOT, 'styles/bubble-layout.css'), 'utf8');
+    const tgCss = readFileSync(join(RENDERER_ROOT, 'styles/telegram-appearance.css'), 'utf8');
+    const compCss = readFileSync(join(RENDERER_ROOT, 'styles/component-appearance.css'), 'utf8');
+    const liuliCss = readFileSync(join(RENDERER_ROOT, 'styles/liuli-appearance.css'), 'utf8');
+
+    // 1. 气泡内 .bot-badge 不再把实心蓝底上的白图标覆写为浅灰。
+    const botBadgeRule = bubbleCss.match(/\.weq-bubble-inside-sender\s+\.bot-badge\s*\{[^}]*\}/);
+    expect(botBadgeRule).not.toBeNull();
+    expect(botBadgeRule![0]).not.toMatch(/\bcolor\s*:/);
+
+    // 2. 气泡内群头衔选择器优先级高于 .member-badge.owner/.admin（0,3,0 > 0,2,0）。
+    expect(bubbleCss).toContain(
+      '.weq-bubble-inside-header .weq-bubble-inside-badge > .member-badge',
+    );
+
+    // 3. 媒体深色胶囊时间及失败状态在己方气泡与全皮肤下维持纯白 / 浅红高对比。
+    expect(bubbleCss).toContain(
+      'html .message-line.mine .message-bubble .weq-bubble-time-media .weq-bubble-inside-time',
+    );
+    expect(bubbleCss).toContain(
+      '.weq-bubble-time-media\n  .weq-bubble-inside-time\n  .weq-bubble-time-status.is-failed',
+    );
+
+    // 4. 电报选中行不再强改 .weq-reminder 前景色，并为浅色实色选中行内小徽标做反色/半透适配。
+    const tgSelectionColorRule = tgCss.match(
+      /html\[data-theme\]\[data-component-style='telegram'\][\s\S]*?color:\s*var\(--weq-tg-selection-fg\);/,
+    );
+    expect(tgSelectionColorRule).not.toBeNull();
+    expect(tgSelectionColorRule![0]).not.toContain('.weq-reminder');
+    expect(tgCss).toContain('.weq-conversation-virtual.is-persona');
+    expect(tgCss).toContain('.weq-phone-backup-tag');
+    expect(tgCss).toContain(
+      ':is(.conversation-row, .contact-row).active:not(.is-multiselected)\n  .bot-badge',
+    );
+
+    // 5. Retro 实色选中行同样适配列表小徽标，琉璃同步导出公共气泡底色与前景色变量。
+    expect(compCss).toContain(
+      "html[data-component-style='retro']\n  body\n  .conversation-row.active:not(.is-multiselected)",
+    );
+    expect(compCss).toContain('.weq-phone-backup-tag');
+    expect(liuliCss).toContain('--weq-chat-bubble-mine: var(--weq-liuli-bubble-self);');
+    expect(liuliCss).toContain('--weq-chat-mine-ink: var(--weq-liuli-on-glass);');
+  });
 });

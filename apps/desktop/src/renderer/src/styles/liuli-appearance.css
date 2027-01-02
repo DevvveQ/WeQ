@@ -68,6 +68,9 @@
     var(--weq-liuli-brand) 42%,
     var(--weq-liuli-acrylic)
   );
+  --weq-chat-bubble-other: var(--weq-liuli-bubble-other);
+  --weq-chat-bubble-mine: var(--weq-liuli-bubble-self);
+  --weq-chat-mine-ink: var(--weq-liuli-on-glass);
   --weq-liuli-composer-bg: color-mix(in srgb, var(--weq-liuli-acrylic) 78%, transparent);
 
   --weq-skin-border: var(--weq-liuli-hairline);
