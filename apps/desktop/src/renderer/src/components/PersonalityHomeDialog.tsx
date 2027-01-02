@@ -106,6 +106,8 @@ export function PersonalityHomeDialog({
   const cardVideoUrl = dressUrl(dress.data?.cardVideoUrl ?? '');
   const screenUrl = dressUrl(dress.data?.screenUrl ?? '');
   const hasBackdrop = Boolean(isBot || cardUrl || cardVideoUrl);
+  const [backdropVisible, setBackdropVisible] = useState(false);
+  const onPhoto = isBot || backdropVisible;
   const tags = embedded ? [] : profile.interests;
 
   if (
@@ -135,12 +137,20 @@ export function PersonalityHomeDialog({
 
   const content = (
     <section
-      className={`weq-perhome${embedded ? ' weq-contact-personality' : ''}${hasBackdrop ? ' is-onphoto' : ''}${isBot ? ' is-bot-backdrop' : ''}`}
+      className={`weq-perhome${embedded ? ' weq-contact-personality' : ''}${onPhoto ? ' is-onphoto' : ''}${isBot ? ' is-bot-backdrop' : ''}`}
       role={embedded ? 'region' : 'dialog'}
       aria-label={`${profile.name} 的个性主页`}
       onMouseDown={(event) => event.stopPropagation()}
     >
-      {isBot ? <BotCardBackdrop /> : <CardBackdrop imageUrl={cardUrl} videoUrl={cardVideoUrl} />}
+      {isBot ? (
+        <BotCardBackdrop />
+      ) : (
+        <CardBackdrop
+          imageUrl={cardUrl}
+          videoUrl={cardVideoUrl}
+          onVisibilityChange={setBackdropVisible}
+        />
+      )}
       {screenUrl && <ScreenRain src={screenUrl} count={5} />}
 
       {!embedded ? (

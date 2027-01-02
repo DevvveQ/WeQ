@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   joinRegion,
   LbsService,
+  locateByIp,
   stripRegionPrefix,
   toLbsPlace,
   toLbsResolvedAddress,
@@ -179,6 +180,44 @@ describe('LbsService 错误透传（打桩 fetch）', () => {
     expect(url.searchParams.get('location')).toBe('39.9,116.4');
     expect(url.searchParams.get('page_size')).toBe('5');
     expect(url.searchParams.get('key')).toBeTruthy();
+  });
+
+  it('IP 定位：请求 /ws/location/v1/ip 并返回腾讯的 GCJ-02 坐标', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        calls.push(String(url));
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: 0,
+            message: 'Success',
+            result: {
+              ip: '240e:399:f92:30c0::1001',
+              location: { lat: 30.79589, lng: 103.90256 },
+              ad_info: { province: '四川省', city: '成都市', district: '郫都区' },
+            },
+          }),
+        };
+      }),
+    );
+    expect(await locateByIp()).toEqual({ latitude: 30.79589, longitude: 103.90256 });
+    expect(calls).toHaveLength(1);
+    const url = new URL(calls[0]!);
+    expect(url.pathname).toBe('/ws/location/v1/ip');
+    expect(url.searchParams.get('key')).toBeTruthy();
+  });
+
+  it('IP 定位：未返回有效坐标时抛错', async () => {
+    stubJson({ status: 0, result: { location: {} } });
+    await expect(locateByIp()).rejects.toThrow(/未返回有效坐标/);
+  });
+
+  it('IP 定位：服务端拒绝时沿用错误透传', async () => {
+    stubJson({ status: 120, message: '该 key 每日调用量已达到上限' });
+    await expect(locateByIp()).rejects.toThrow(/120：该 key 每日调用量已达到上限/);
   });
 
   it('逆地址解析带 poi_options=policy=5（位置共享场景）', async () => {

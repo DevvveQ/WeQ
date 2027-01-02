@@ -150,6 +150,7 @@ import {
 import { createRendererRecovery } from './renderer_recovery';
 import { guardDevelopmentStdio } from './development_stdio';
 import { registerRendererRecoveryIpc } from './renderer_recovery_ipc';
+import { registerDeviceLocationIpc } from './device_location';
 import {
   finishPerformanceRecordingReset,
   installPerformanceMonitor,
@@ -1811,6 +1812,7 @@ async function startDesktop(): Promise<void> {
   );
   registerSystemAuthIpc();
   registerTotpIpc();
+  registerDeviceLocationIpc();
   registerCaptureIpc();
   registerMessageImageIpc(writePngToClipboard);
   registerAnalyticsExportIpc();

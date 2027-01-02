@@ -860,7 +860,12 @@ export {
 export { FileSearchService } from './account/file_search';
 export type { FileType, SearchResult } from './account/file_search';
 export { OnlineStatusService } from './account/online_status';
-export { fetchStatusWeather } from './account/status_weather';
+export {
+  fetchStatusWeather,
+  fetchStatusWeatherByLocation,
+  reverseStatusWeatherLocation,
+  type StatusWeatherPlace,
+} from './account/status_weather';
 export type { OnlineStatusOnlineDeps } from './account/online_status';
 export type {
   FormattedOnlineStatus,
@@ -1656,11 +1661,12 @@ export { FlashTransferService } from './account/flash_transfer';
 export {
   joinRegion,
   LbsService,
+  locateByIp,
   stripRegionPrefix,
   toLbsPlace,
   toLbsResolvedAddress,
 } from './account/lbs';
-export type { LbsPlace, LbsResolvedAddress } from './account/lbs';
+export type { LbsIpLocation, LbsPlace, LbsResolvedAddress } from './account/lbs';
 export {
   buildMediaElement,
   buildTextElements,

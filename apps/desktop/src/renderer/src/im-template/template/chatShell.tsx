@@ -4,6 +4,7 @@ import { PanelLeftOpen, Plug, ShieldAlert } from 'lucide-react';
 import { useMobileWebLayout, useMobileWebViewport } from '../../hooks/useMobileWebViewport';
 import type { ShellNavigation } from './shellController';
 import { TitleBarSearch } from '../../components/TitleBarSearch';
+import { WeatherMenu } from '../../components/WeatherMenu';
 import {
   useWorkspaceMainPageOpen,
   useWorkspacePageOpen,
@@ -333,6 +334,7 @@ export function ChatShell({
           ) : undefined
         }
         statusIndicators={!singleColumn ? statusIndicators : undefined}
+        weather={!singleColumn ? <WeatherMenu /> : undefined}
         search={
           <TitleBarSearch
             regexSearch={regexSearch}

@@ -26,7 +26,12 @@ vi.mock('../src/renderer/src/lib/responsiveLayout', async (original) => ({
   isSingleColumnLayout: () => state.inline,
   isMobileClient: () => false,
 }));
-vi.mock('../src/renderer/src/components/Toast', () => ({ ToastHost: () => null }));
+vi.mock('../src/renderer/src/components/Toast', () => ({
+  ToastHost: ({ ownerDocument }: { ownerDocument?: Document }) =>
+    createElement('div', {
+      'data-toast-host': ownerDocument === document ? 'main' : 'popup',
+    }),
+}));
 vi.mock('../src/renderer/src/components/HoverTooltip', () => ({ HoverTooltip: () => null }));
 vi.mock('../src/renderer/src/components/OverlayLayer', () => ({
   OverlayLayer: ({ children, presentation }: { children: unknown; presentation: string }) =>
@@ -190,6 +195,7 @@ it('同步创建窗口，同群复用不清空现场，不同群和功能并存�
     const first = popups[0]!;
     const focus = vi.spyOn(first, 'focus');
     expect(first.document.querySelector('[data-own-document="true"]')).not.toBeNull();
+    expect(first.document.querySelector('[data-toast-host="popup"]')).not.toBeNull();
     expect(document.querySelector('[data-group="123"]')).toBeNull();
     first.document.querySelector('input')!.value = '保留浏览状态';
     act(() => controls.open({ kind: 'albums', groupCode: '123', groupName: '合成甲群' }));

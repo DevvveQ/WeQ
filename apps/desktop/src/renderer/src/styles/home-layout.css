@@ -91,6 +91,15 @@ html .weq-chathome-verse-btn {
     color var(--weq-motion-enter, 150ms) ease,
     background-color var(--weq-motion-enter, 150ms) ease;
 }
+/* 一言只是可点击的句子，默认不画焦点外框；只有键盘 Tab 导航才显示焦点环。 */
+html body .weq-chathome-verse-btn:focus,
+html body .weq-chathome-verse-btn:focus-visible {
+  outline: none;
+}
+html[data-weq-input-modality='keyboard'] body .weq-chathome-verse-btn:focus-visible {
+  outline: 2px solid var(--weq-accent-ink, var(--weq-accent-effective));
+  outline-offset: 2px;
+}
 html .weq-chathome-verse-btn:hover {
   color: var(--weq-fg-primary);
   background: color-mix(in srgb, var(--weq-fg-primary) 4%, transparent);
@@ -118,7 +127,10 @@ html .weq-chathome-verse-refresh {
     transform 240ms var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 html .weq-chathome-verse-btn:hover .weq-chathome-verse-refresh,
-html .weq-chathome-verse-btn:focus-visible .weq-chathome-verse-refresh {
+html[data-weq-input-modality='keyboard']
+  body
+  .weq-chathome-verse-btn:focus-visible
+  .weq-chathome-verse-refresh {
   opacity: 0.72;
   transform: rotate(0deg);
 }
@@ -206,12 +218,35 @@ html[data-component-style='yunli'] .weq-chathome-moment-holiday {
   font-weight: 500;
   letter-spacing: 0.04em;
 }
+html[data-component-style='yunli'] .weq-chathome-moment-weather {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: color-mix(in srgb, var(--weq-fg-primary) 76%, var(--weq-fg-muted));
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+html[data-component-style='yunli'] .weq-chathome-moment-weather > svg {
+  flex: none;
+  color: var(--weq-home-ink);
+}
+html[data-component-style='yunli'] .weq-chathome-moment-temperature {
+  opacity: 0.82;
+  font-variant-numeric: tabular-nums;
+}
 html[data-component-style='yunli'] .weq-chathome.is-onphoto .weq-chathome-moment {
   color: rgba(255, 255, 255, 0.76);
   text-shadow: 0 1px 8px rgba(0, 0, 0, 0.36);
 }
 html[data-component-style='yunli'] .weq-chathome.is-onphoto .weq-chathome-moment-holiday {
   color: color-mix(in srgb, var(--weq-accent-effective) 35%, #ffffff);
+}
+html[data-component-style='yunli'] .weq-chathome.is-onphoto .weq-chathome-moment-weather {
+  color: rgba(255, 255, 255, 0.86);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.36);
+}
+html[data-component-style='yunli'] .weq-chathome.is-onphoto .weq-chathome-moment-weather > svg {
+  color: color-mix(in srgb, var(--weq-accent-effective) 42%, #ffffff);
 }
 
 /* ② 中央主角舞台（顶锚固定，异步元素到达不推动舞台与问候） */

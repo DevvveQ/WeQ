@@ -48,6 +48,15 @@ const state = vi.hoisted(() => ({
         observedAt: number;
       }>
     >(),
+  statusWeatherLocation:
+    vi.fn<
+      (input: unknown) => Promise<{
+        province: string;
+        city: string;
+        district: string;
+        adcode: string;
+      }>
+    >(),
   sportsData: { targetUin: '10001', steps: 6789, wording: '今日已超过 60% 好友' },
   reportSteps: vi.fn(async (_input: unknown) => ({
     targetUin: '10001',
@@ -82,6 +91,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
         onlineStatus: { mutate: (input: unknown) => state.mutate(input) },
         selfStatusReadback: { query: state.confirmStatus },
         statusWeather: { query: state.statusWeather },
+        statusWeatherLocation: { query: state.statusWeatherLocation },
       },
       profileExtras: {
         reportSteps: { mutate: (input: unknown) => state.reportSteps(input) },
@@ -258,6 +268,7 @@ beforeEach(() => {
   state.deviceMutate.mockClear();
   state.confirmStatus.mockReset().mockResolvedValue(true);
   state.statusWeather.mockReset();
+  state.statusWeatherLocation.mockReset();
   state.reportSteps.mockClear();
   state.pick.mockReset().mockResolvedValue(null);
   state.navigate.mockClear();
@@ -658,6 +669,100 @@ describe('个人资料编辑入口', () => {
         },
       }),
     );
+  });
+  it('使用 Geolocation 定位当前位置并自动填入地区与实况天气', async () => {
+    const { host } = fixture();
+    selectExtended(host, '1030');
+    const originalGeolocation = Object.getOwnPropertyDescriptor(navigator, 'geolocation');
+    const getCurrentPosition = vi.fn((success: PositionCallback) =>
+      success({
+        coords: { latitude: 30.715, longitude: 103.958 },
+      } as GeolocationPosition),
+    );
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: { getCurrentPosition },
+    });
+    cleanup.push(() => {
+      if (originalGeolocation) Object.defineProperty(navigator, 'geolocation', originalGeolocation);
+      else delete (navigator as { geolocation?: unknown }).geolocation;
+    });
+    state.statusWeatherLocation.mockResolvedValueOnce({
+      province: '四川省',
+      city: '成都市',
+      district: '郫都区',
+      adcode: '510117',
+    });
+    state.statusWeather.mockResolvedValueOnce({
+      condition: '雾',
+      conditionCode: '18',
+      temperature: 4,
+      tip: '注意保暖',
+      observedAt: 1797535763,
+    });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('.weq-status-weather-locate')!.click();
+      for (let index = 0; index < 5; index += 1) await Promise.resolve();
+    });
+    expect(getCurrentPosition).toHaveBeenCalledWith(
+      expect.any(Function),
+      expect.any(Function),
+      expect.objectContaining({ timeout: 10000, maximumAge: 300000 }),
+    );
+    expect(state.statusWeatherLocation).toHaveBeenCalledWith(
+      expect.objectContaining({ latitude: 30.715, longitude: 103.958 }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(state.statusWeather).toHaveBeenCalledWith(
+      expect.objectContaining({ province: '四川省', city: '成都市', district: '郫都区' }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(host.querySelector<HTMLInputElement>('[aria-label="天气名称"]')!.value).toBe('雾');
+    expect(host.querySelector<HTMLInputElement>('[aria-label="天气温度"]')!.value).toBe('4');
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="天气省份"]')!.dataset.value).toBe(
+      '51',
+    );
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="保存在线状态"]')!.click(),
+    );
+    expect(state.mutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        details: {
+          kind: 'weather',
+          value: expect.objectContaining({
+            city: '成都市',
+            district: '郫都区',
+            regionCode: 510117,
+            condition: '雾',
+            temperature: 4,
+          }),
+        },
+      }),
+    );
+  });
+  it('定位权限被拒绝时提示原因且可继续手填', async () => {
+    const { host } = fixture();
+    selectExtended(host, '1030');
+    const originalGeolocation = Object.getOwnPropertyDescriptor(navigator, 'geolocation');
+    const getCurrentPosition = vi.fn((_success: PositionCallback, error: PositionErrorCallback) =>
+      error({ code: 1 } as GeolocationPositionError),
+    );
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: { getCurrentPosition },
+    });
+    cleanup.push(() => {
+      if (originalGeolocation) Object.defineProperty(navigator, 'geolocation', originalGeolocation);
+      else delete (navigator as { geolocation?: unknown }).geolocation;
+    });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('.weq-status-weather-locate')!.click();
+      await Promise.resolve();
+    });
+    expect(host.querySelector('.weq-status-weather-error')?.textContent).toContain(
+      '未授予定位权限',
+    );
+    expect(state.statusWeather).not.toHaveBeenCalled();
   });
   it('实况查询失败后仍可用手填内容保存天气', async () => {
     const { host } = fixture();

@@ -9,6 +9,7 @@
  */
 
 import type { RelationGraphSummary } from '@weq/service';
+import { useState } from 'react';
 import { ArrowRight, RefreshCw, ScanLine, UsersRound } from 'lucide-react';
 import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { CardBackdrop } from '../dressPieces';
@@ -39,11 +40,15 @@ export function RelationHome({
   });
   const cardUrl = dressUrl(dress.data?.cardUrl ?? '');
   const cardVideoUrl = dressUrl(dress.data?.cardVideoUrl ?? '');
-  const hasBackdrop = Boolean(cardUrl || cardVideoUrl);
+  const [backdropVisible, setBackdropVisible] = useState(false);
 
   return (
-    <section className={`weq-relhome${hasBackdrop ? ' is-onphoto' : ''}`}>
-      <CardBackdrop imageUrl={cardUrl} videoUrl={cardVideoUrl} />
+    <section className={`weq-relhome${backdropVisible ? ' is-onphoto' : ''}`}>
+      <CardBackdrop
+        imageUrl={cardUrl}
+        videoUrl={cardVideoUrl}
+        onVisibilityChange={setBackdropVisible}
+      />
 
       <div className="weq-relhome-inner">
         <header className="weq-relhome-head">

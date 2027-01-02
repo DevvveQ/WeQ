@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Locate, MapPin, Search, X } from 'lucide-react';
 import { locationPoint } from '@weq/service/location-ark';
+import { geolocationErrorMessage, getDeviceLocation } from '../../lib/geolocation';
 import { cn } from './classNames';
 import { composeLocationAddress, type ArkLocationProvider } from './arkCards';
 import { DEFAULT_CENTER } from './locationPicker.shared';
@@ -49,6 +50,7 @@ export function ArkLocationTab({
   const [searchError, setSearchError] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [resolving, setResolving] = useState(false);
+  const [locating, setLocating] = useState(false);
   const [resolveError, setResolveError] = useState<string | null>(null);
 
   const valueRef = useRef(value);
@@ -166,7 +168,62 @@ export function ArkLocationTab({
   function cancelReverse(): void {
     reverseSeq.current++;
     setResolving(false);
+    setLocating(false);
     setResolveError(null);
+  }
+
+  /** 显式点击按钮后才请求设备定位，再把坐标和逆地址结果填入表单。 */
+  async function locateDeviceLocation(): Promise<void> {
+    if (disabled || locating || resolving) return;
+    const seq = ++reverseSeq.current;
+    const before = valueRef.current;
+    const autoBefore = { ...autoRef.current };
+    setLocating(true);
+    setResolveError(null);
+    try {
+      const located = await getDeviceLocation();
+      if (seq !== reverseSeq.current) return;
+      const latitude = located.gcj02.latitude.toFixed(6);
+      const longitude = located.gcj02.longitude.toFixed(6);
+      let resolved: Awaited<ReturnType<ArkLocationProvider['reverse']>> | undefined;
+      let reverseError: string | null = null;
+      if (provider) {
+        try {
+          resolved = await provider.reverse(located.gcj02.latitude, located.gcj02.longitude);
+        } catch (error) {
+          reverseError = messageOf(error);
+        }
+      }
+      if (seq !== reverseSeq.current) return;
+      const current = valueRef.current;
+      const patch: Partial<ArkLocationDraft> = { latitude, longitude };
+      const address = resolved ? composeLocationAddress(resolved.title, resolved.address) : '';
+      const region = resolved?.region ?? '';
+      if (
+        current.address === before.address ||
+        (autoBefore.address !== null && current.address.trim() === autoBefore.address.trim())
+      ) {
+        patch.address = address;
+        autoRef.current.address = address || null;
+      } else {
+        autoRef.current.address = null;
+      }
+      if (
+        current.region === before.region ||
+        (autoBefore.region !== null && current.region.trim() === autoBefore.region.trim())
+      ) {
+        patch.region = region;
+        autoRef.current.region = region || null;
+      } else {
+        autoRef.current.region = null;
+      }
+      onChange(patch);
+      if (reverseError) setResolveError(reverseError);
+    } catch (error) {
+      if (seq === reverseSeq.current) setResolveError(geolocationErrorMessage(error));
+    } finally {
+      if (seq === reverseSeq.current) setLocating(false);
+    }
   }
 
   /** 重新选点或手改坐标后，上一处的自动地址不能随新坐标一起发出。 */
@@ -309,6 +366,8 @@ export function ArkLocationTab({
         latitude={value.latitude}
         longitude={value.longitude}
         onPick={handleMapPick}
+        onLocate={() => void locateDeviceLocation()}
+        locating={locating}
         disabled={disabled}
       />
 
@@ -383,7 +442,7 @@ export function ArkLocationTab({
         <button
           type="button"
           className={cn('link-card-btn', 'ghost')}
-          disabled={!provider || !canResolve || resolving || disabled}
+          disabled={!provider || !canResolve || resolving || locating || disabled}
           title={canResolve ? '按坐标重新解析地址（会覆盖当前地址）' : '先在地图上点一下'}
           onClick={() => void resolve(value.latitude, value.longitude, true)}
         >

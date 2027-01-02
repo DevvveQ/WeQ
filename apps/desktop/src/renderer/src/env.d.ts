@@ -5,6 +5,7 @@ interface Window {
   weq: {
     accountInstances?: import('../../shared/account_instances').AccountInstanceBridge;
     windowChrome?: import('../../shared/window_chrome').WindowChromeBridge;
+    deviceLocation?: import('../../shared/device_location').DeviceLocationBridge;
     setWindowTheme?: (mode: 'light' | 'dark', componentStyle?: string) => void;
     onForceClick?: import('../../shared/force_click').ForceClickBridge;
     rendererRecovery?: import('../../shared/renderer_recovery').RendererRecoveryBridge;

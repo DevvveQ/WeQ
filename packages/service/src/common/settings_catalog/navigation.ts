@@ -829,6 +829,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['home-greeting', '问候语'],
       ['home-hitokoto', '一言'],
       ['home-on-this-day', '那年今日'],
+      ['home-weather', '主页天气'],
       ['home-blocked-words', '一言屏蔽词'],
     ] as const
   ).map(([id, label]): ItemRedirect => ({ id, label, section: 'home', from: ['home', 'startup'] })),
@@ -1769,6 +1770,20 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     from: ['maintenance', 'credentials'],
   },
   { id: 'privacy-mode', section: 'privacy', label: '隐私模式', from: ['applock', 'privacy'] },
+  {
+    id: 'weather-location',
+    section: 'privacy',
+    label: '天气定位',
+    aliases: [
+      '位置授权',
+      '取消授权',
+      '天气位置',
+      '定位天气',
+      '使用当前位置查询天气',
+      '读取位置查询天气',
+    ],
+    from: ['applock', 'privacy', 'home'],
+  },
   {
     id: 'privacy-menu-capture',
     section: 'privacy',

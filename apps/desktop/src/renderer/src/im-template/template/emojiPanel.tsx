@@ -333,7 +333,7 @@ export function EmojiPanel({
     bounceReturnScroll.current = bodyRef.current?.scrollTop ?? 0;
     setBounceFace(item);
   }, []);
-  const openBounce = !large && canBounce ? openBounceAction : undefined;
+  const openBounce = canBounce ? openBounceAction : undefined;
   useLayoutEffect(() => {
     if (bodyRef.current) bodyRef.current.scrollTop = bounceFace ? 0 : bounceReturnScroll.current;
   }, [tab, bounceFace]);
@@ -364,7 +364,7 @@ export function EmojiPanel({
               ? '收藏表情'
               : TABS.find((item) => item.id === tab)?.label}
         </h3>
-        {!bouncing && tab === 'face' && openBounce ? (
+        {!bouncing && (tab === 'face' || tab === 'super') && openBounce ? (
           <span className="emoji-heading-note">弹射：右键 / 长按</span>
         ) : null}
         {tab === 'fav' ? (

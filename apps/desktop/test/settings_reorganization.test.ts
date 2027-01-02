@@ -400,7 +400,13 @@ describe('设置归位后的实际页面', () => {
     const f = mount('applock');
     try {
       expect(f.host.querySelector('.weq-settings-nav-item.is-active')?.textContent).toBe('隐私');
-      for (const id of ['app-lock', 'unlock-method', 'auto-lock', 'privacy-mode']) {
+      for (const id of [
+        'app-lock',
+        'unlock-method',
+        'auto-lock',
+        'privacy-mode',
+        'weather-location',
+      ]) {
         expect(f.body().querySelector(`[data-setting-id="${id}"]`)).not.toBeNull();
       }
       const appLock = f.body().querySelector('[data-setting-id="app-lock"]')!;
@@ -412,7 +418,7 @@ describe('设置归位后的实际页面', () => {
       expect(appLock.textContent).toContain('WeQ 验证器');
       expect(appLock.querySelector('[aria-label="启用应用锁"]')).not.toBeNull();
       expect(appLock.querySelector('button')?.closest('.weq-set-card')).toBe(appLock);
-      expect(f.body().querySelectorAll('.weq-set-card')).toHaveLength(3);
+      expect(f.body().querySelectorAll('.weq-set-card')).toHaveLength(4);
       expect(f.body().textContent).toContain('AI 隐私');
       f.render('backup');
       expect(f.onOpenMaintenance).not.toHaveBeenCalled();

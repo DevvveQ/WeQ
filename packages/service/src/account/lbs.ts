@@ -213,6 +213,36 @@ export function toLbsResolvedAddress(result: unknown): LbsResolvedAddress {
   };
 }
 
+export interface LbsIpLocation {
+  /** GCJ-02 坐标（腾讯位置服务全部返回 GCJ-02）。 */
+  latitude: number;
+  longitude: number;
+}
+
+/**
+ * 按请求出口公网 IP 估算当前位置（`/ws/location/v1/ip`）。
+ *
+ * 只用于 Electron 桌面端兜底：Chromium 在 Linux 上没有系统定位提供方，Electron
+ * 又不再内置 Google 定位服务 key，`navigator.geolocation` 会直接返回不可用。
+ * 由主进程发起请求才能落在用户真实出口 IP 上；网页端不要调用（那会拿到服务端 IP）。
+ * 精度为城市 / 区县级，调用方仍需让用户可在地图上确认或手动选点。
+ */
+export async function locateByIp(): Promise<LbsIpLocation> {
+  const body = await lbsGet('/ws/location/v1/ip', {});
+  const result = (body.result ?? {}) as Record<string, unknown>;
+  const location = (result.location ?? {}) as Record<string, unknown>;
+  const latitude = num(location.lat);
+  const longitude = num(location.lng);
+  if (
+    !Number.isFinite(latitude) ||
+    !Number.isFinite(longitude) ||
+    (latitude === 0 && longitude === 0)
+  ) {
+    throw new Error('腾讯位置服务未返回有效坐标，请手动选择位置');
+  }
+  return { latitude, longitude };
+}
+
 export class LbsService {
   /**
    * 关键词输入提示（`/ws/place/v1/suggestion`）。

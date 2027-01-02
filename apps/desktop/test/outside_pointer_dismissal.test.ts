@@ -265,13 +265,19 @@ it('搜索下拉在外部按下被阻止默认行为和冒泡时仍收起，内�
       query: '合成搜索',
       onQueryChange: vi.fn(),
       onSearchDismiss: dismissed,
-      results: h('div', { className: 'weq-search-dropdown' }),
+      results: h(
+        'div',
+        { className: 'weq-search-dropdown' },
+        h('div', { role: 'listbox', 'aria-label': '搜索结果' }, '合成结果'),
+      ),
     }),
   );
   act(() => host.querySelector('input')!.focus());
   const result = document.querySelector('.weq-search-dropdown')!;
   expect(result).not.toBeNull();
   press(result);
+  expect(dismissed).not.toHaveBeenCalled();
+  press(document.querySelector('[role="listbox"]')!);
   expect(dismissed).not.toHaveBeenCalled();
   host.addEventListener('pointerdown', (event) => {
     event.preventDefault();

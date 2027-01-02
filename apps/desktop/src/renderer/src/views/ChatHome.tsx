@@ -35,6 +35,8 @@ import { PROFILE_QUERY_OPTIONS } from '../lib/profileQuery';
 import { useViewState } from '../state/view';
 import { useThemeStore } from '../state/theme';
 import { useTimeMachineStore } from '../state/timeMachine';
+import { useWeatherStore } from '../state/weather';
+import { weatherPlaceLabel, weatherVisual, type WeatherSnapshot } from '../lib/weather';
 import { trpc } from '../trpc/client';
 import {
   MOBILE_TAG_INITIAL_LIMIT,
@@ -92,7 +94,15 @@ function useNowMinute(): number {
 }
 
 /** 顶部极轻「此刻坐标」天头（无边框无胶囊）。 */
-function HomeMoment({ moment }: { moment: HomeMomentInfo }) {
+function HomeMoment({
+  moment,
+  weather,
+}: {
+  moment: HomeMomentInfo;
+  weather?: WeatherSnapshot | null;
+}) {
+  const visual = weather ? weatherVisual(weather.condition) : null;
+  const WeatherIcon = visual?.icon;
   return (
     <div className="weq-chathome-moment">
       <span>{moment.dateText}</span>
@@ -110,6 +120,21 @@ function HomeMoment({ moment }: { moment: HomeMomentInfo }) {
             ·
           </span>
           <span className="weq-chathome-moment-holiday">{moment.holiday}</span>
+        </>
+      )}
+      {weather && visual && WeatherIcon && (
+        <>
+          <span className="weq-chathome-moment-sep" aria-hidden>
+            ·
+          </span>
+          <span
+            className="weq-chathome-moment-weather"
+            title={`${weather.condition} ${weather.temperature}°C · ${weatherPlaceLabel(weather.place)}`}
+          >
+            <WeatherIcon size={12} strokeWidth={2} aria-hidden />
+            <span>{visual.label}</span>
+            <span className="weq-chathome-moment-temperature">{weather.temperature}°</span>
+          </span>
         </>
       )}
     </div>
@@ -376,6 +401,11 @@ export function ChatHome({
   const tmActive = useTimeMachineStore((s) => s.active);
   const nowMs = useNowMinute();
   const moment = useMemo(() => formatHomeMoment(nowMs), [nowMs]);
+  const weatherAuthorized = useWeatherStore((s) => s.authorized);
+  const weatherSnapshot = useWeatherStore((s) => s.weather);
+  const showWeatherOnHome = useWeatherStore((s) => s.showOnHome);
+  const homeWeather =
+    weatherAuthorized && showWeatherOnHome && weatherSnapshot ? weatherSnapshot : null;
   const settings = trpc.bootstrap.getSettings.useQuery(undefined, { refetchOnWindowFocus: false });
   const home = settings.data?.home ?? DEFAULT_HOME_SETTINGS;
   const uin = useViewState((s) => s.openedUin) ?? '';
@@ -453,18 +483,22 @@ export function ChatHome({
   const cardUrl = dressUrl(dress?.cardUrl ?? '');
   const cardVideoUrl = dressUrl(dress?.cardVideoUrl ?? '');
   const screenUrl = dressUrl(dress?.screenUrl ?? '');
-  const hasBackdrop = Boolean(cardUrl || cardVideoUrl);
+  const [backdropVisible, setBackdropVisible] = useState(false);
 
   return (
     <section
-      className={`weq-chathome${hasBackdrop ? ' is-onphoto' : ''}${!yunli && tags.length ? ' has-tag-ring' : ''}`}
+      className={`weq-chathome${backdropVisible ? ' is-onphoto' : ''}${!yunli && tags.length ? ' has-tag-ring' : ''}`}
     >
-      <CardBackdrop imageUrl={cardUrl} videoUrl={cardVideoUrl} />
+      <CardBackdrop
+        imageUrl={cardUrl}
+        videoUrl={cardVideoUrl}
+        onVisibilityChange={setBackdropVisible}
+      />
       {screenUrl && <ScreenRain src={screenUrl} />}
 
       <div className="weq-chathome-content">
         <div className="weq-chathome-inner">
-          {yunli && moment && <HomeMoment moment={moment} />}
+          {yunli && moment && <HomeMoment moment={moment} weather={homeWeather} />}
           <div className="weq-chathome-hero">
             <div className="weq-home-portrait">
               <div className="weq-chathome-stage">

@@ -404,6 +404,14 @@ export const client = withFallback({
           observedAt: 1797535763,
         }),
       },
+      statusWeatherLocation: {
+        query: async () => ({
+          province: '四川省',
+          city: '成都市',
+          district: '郫都区',
+          adcode: '510117',
+        }),
+      },
       selfStatusReadback: {
         query: async (input: Parameters<typeof mutate>[0]) =>
           onlineStatus.type === input.status && onlineStatus.subType === (input.extStatus ?? 0),

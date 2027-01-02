@@ -8,6 +8,7 @@ import {
   CloudFog,
   CloudRain,
   CloudSnow,
+  LocateFixed,
   MapPin,
   RefreshCw,
   Sun,
@@ -21,11 +22,13 @@ import {
   batteryPercent,
   weatherCities,
   weatherLocation,
+  weatherPlace,
   weatherProvinces,
   weatherTemperature,
   type WeatherDraft,
 } from '../lib/onlineStatusDetails';
 import type { QQWriteBinding } from '../hooks/useQQWriteSession';
+import { geolocationErrorMessage, getDeviceLocation } from '../lib/geolocation';
 import { client } from '../trpc/client';
 
 export function BatteryStatusFields({
@@ -112,19 +115,29 @@ export function WeatherStatusFields({
 }) {
   const { province, cities, city, districts, district } = weatherLocation(draft);
   const pending = useRef<AbortController | null>(null);
+  const locateSequence = useRef(0);
+  const [locating, setLocating] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => () => pending.current?.abort(), []);
+  useEffect(
+    () => () => {
+      locateSequence.current += 1;
+      pending.current?.abort();
+    },
+    [],
+  );
 
   function change(patch: Partial<WeatherDraft>) {
+    locateSequence.current += 1;
     pending.current?.abort();
     pending.current = null;
     onLoading(false);
+    setLocating(false);
     setError('');
     onChange(patch);
   }
 
   async function loadWeather() {
-    if (!province || !city || pending.current) return;
+    if (!province || !city || pending.current || locating) return;
     const controller = new AbortController();
     pending.current = controller;
     onLoading(true);
@@ -149,6 +162,55 @@ export function WeatherStatusFields({
       if (pending.current === controller && !controller.signal.aborted) {
         pending.current = null;
         onLoading(false);
+      }
+    }
+  }
+
+  async function locateWeather() {
+    if (pending.current || locating) return;
+    const sequence = ++locateSequence.current;
+    setLocating(true);
+    setError('');
+    let controller: AbortController | undefined;
+    try {
+      const position = await getDeviceLocation();
+      if (sequence !== locateSequence.current) return;
+      controller = new AbortController();
+      pending.current = controller;
+      onLoading(true);
+      const located = await client.account.qqWrite.statusWeatherLocation.query(
+        {
+          ...binding,
+          latitude: position.wgs84.latitude,
+          longitude: position.wgs84.longitude,
+        },
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted || sequence !== locateSequence.current) return;
+      const place = weatherPlace(located);
+      if (!place) throw new Error('当前位置暂不支持自动填写，请手动选择地区');
+      const result = await client.account.qqWrite.statusWeather.query(
+        { ...binding, province: place.province, city: place.city, district: place.district },
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted || sequence !== locateSequence.current) return;
+      onChange({
+        provinceCode: place.provinceCode,
+        cityCode: place.cityCode,
+        districtCode: place.districtCode,
+        condition: result.condition,
+        conditionCode: result.conditionCode,
+        temperature: String(result.temperature),
+        tip: result.tip,
+        observedAt: result.observedAt,
+      });
+    } catch (cause) {
+      if (sequence === locateSequence.current) setError(geolocationErrorMessage(cause));
+    } finally {
+      if (sequence === locateSequence.current) {
+        if (pending.current === controller) pending.current = null;
+        onLoading(false);
+        setLocating(false);
       }
     }
   }
@@ -249,12 +311,23 @@ export function WeatherStatusFields({
         <button
           type="button"
           className="weq-set-btn weq-set-btn-sm weq-status-weather-fetch"
-          disabled={!city || loading}
+          disabled={!city || loading || locating}
           aria-busy={loading}
           onClick={() => void loadWeather()}
         >
           <RefreshCw size={14} aria-hidden="true" />
           {loading ? '查询中…' : '填入实况'}
+        </button>
+        <button
+          type="button"
+          className="weq-set-btn weq-set-btn-sm weq-status-weather-fetch weq-status-weather-locate"
+          disabled={loading || locating}
+          aria-busy={locating}
+          aria-label="使用当前位置获取天气"
+          onClick={() => void locateWeather()}
+        >
+          <LocateFixed size={14} aria-hidden="true" />
+          {locating ? '定位中…' : '使用当前位置'}
         </button>
       </div>
       {error ? (
