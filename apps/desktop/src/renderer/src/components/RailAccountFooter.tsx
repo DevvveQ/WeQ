@@ -62,8 +62,14 @@ function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-function MenuCaptureButton({ onCapture }: { onCapture: () => Promise<void> }): ReactElement {
-  const menuCapture = useMenuCapture(onCapture);
+function MenuCaptureButton({
+  onCapture,
+  onAfterHiddenCapture,
+}: {
+  onCapture: () => Promise<void>;
+  onAfterHiddenCapture: () => void;
+}): ReactElement {
+  const menuCapture = useMenuCapture(onCapture, onAfterHiddenCapture);
   return (
     <button
       type="button"
@@ -100,6 +106,10 @@ export function RailAccountFooter({
 
   const [open, setOpen] = useState(false);
   const closePopover = useCallback(() => setOpen(false), []);
+  const closeWorkspaceMenu = useCallback(() => {
+    setOpen(false);
+    useWorkspaceMenu.getState().close();
+  }, []);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const capturePending = useRef(false);
   const {
@@ -189,8 +199,7 @@ export function RailAccountFooter({
       showError('无法上锁', reason instanceof Error ? reason.message : String(reason));
       return;
     }
-    setOpen(false);
-    useWorkspaceMenu.getState().close();
+    closeWorkspaceMenu();
     lock();
   }
 
@@ -212,10 +221,7 @@ export function RailAccountFooter({
                 .window()
                 .then((result) => ({ ...result, delivery: 'clipboard' as const }))
             : captureWebWindow(),
-        () => {
-          setOpen(false);
-          useWorkspaceMenu.getState().close();
-        },
+        closeWorkspaceMenu,
       );
       if (res.ok) {
         pushToast({
@@ -293,7 +299,7 @@ export function RailAccountFooter({
           <QqAvatar uin={currentUin} url={currentAvatarUrl ?? null} size={36} />
         </button>
       </div>
-      <MenuCaptureButton onCapture={captureNow} />
+      <MenuCaptureButton onCapture={captureNow} onAfterHiddenCapture={closeWorkspaceMenu} />
       <button
         type="button"
         className="weq-workspace-control"

@@ -6,10 +6,11 @@ import { MENU_CAPTURE_HOVER_MS, useMenuCapture } from '../src/renderer/src/hooks
 let host: HTMLDivElement;
 let root: Root;
 let capture: ReturnType<typeof vi.fn<() => Promise<void>>>;
+let afterHiddenCapture: ReturnType<typeof vi.fn<() => void>> | undefined;
 let runCapture: () => Promise<void>;
 
-function Fixture() {
-  const controls = useMenuCapture(capture);
+function Fixture({ onAfterHiddenCapture }: { onAfterHiddenCapture?: () => void }) {
+  const controls = useMenuCapture(capture, onAfterHiddenCapture);
   runCapture = controls.onClick;
   return createElement(
     'div',
@@ -21,6 +22,10 @@ function Fixture() {
       createElement('button', { className: 'weq-menu-capture-button', ...controls }, '截图'),
     ),
   );
+}
+
+function renderFixture(onAfterHiddenCapture?: () => void) {
+  act(() => root.render(createElement(Fixture, { onAfterHiddenCapture })));
 }
 
 function layer() {
@@ -43,10 +48,11 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   capture = vi.fn(async () => {});
+  afterHiddenCapture = undefined;
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
-  act(() => root.render(createElement(Fixture)));
+  renderFixture();
 });
 
 afterEach(() => {
@@ -93,6 +99,116 @@ describe('菜单截图', () => {
     expect(capture).toHaveBeenCalledOnce();
     expect(capturedMode).toBe(hover ? 'capturing' : undefined);
     expect(layer().dataset.menuCapture).toBe(hover ? 'preview' : undefined);
+  });
+
+  it('隐藏菜单截图完成后自动关闭菜单，不再重新显示，且再次打开时恢复可见', async () => {
+    afterHiddenCapture = vi.fn(() => {
+      // 模拟真实 Modal 关闭：在下一微任务将层标记为 hidden。
+      queueMicrotask(() => {
+        layer().hidden = true;
+      });
+    });
+    renderFixture(afterHiddenCapture);
+
+    pointer('pointerover');
+    act(() => vi.advanceTimersByTime(MENU_CAPTURE_HOVER_MS));
+    expect(layer().dataset.menuCapture).toBe('preview');
+
+    let capturedMode: string | undefined;
+    capture.mockImplementation(async () => {
+      capturedMode = layer().dataset.menuCapture;
+    });
+
+    await click();
+    expect(capture).toHaveBeenCalledOnce();
+    expect(capturedMode).toBe('capturing');
+    expect(afterHiddenCapture).toHaveBeenCalledOnce();
+    expect(layer().hidden).toBe(true);
+    expect(layer().dataset.menuCapture).toBeUndefined();
+
+    // 下次重新打开菜单时，菜单正常显示。
+    await act(async () => {
+      layer().hidden = false;
+    });
+    expect(layer().dataset.menuCapture).toBeUndefined();
+  });
+
+  it('隐藏菜单截图关闭回调未隐藏层时，在下一帧兜底清除隐藏属性且不闪回预览态', async () => {
+    afterHiddenCapture = vi.fn();
+    renderFixture(afterHiddenCapture);
+
+    pointer('pointerover');
+    act(() => vi.advanceTimersByTime(MENU_CAPTURE_HOVER_MS));
+
+    let resolveCapture!: () => void;
+    capture.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveCapture = resolve;
+        }),
+    );
+
+    const run = runCapture();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(capture).toHaveBeenCalledOnce();
+    await act(async () => {
+      resolveCapture();
+      await run;
+    });
+    expect(afterHiddenCapture).toHaveBeenCalledOnce();
+    // 关闭完成前保持 capturing，不闪回菜单或 preview。
+    expect(layer().dataset.menuCapture).toBe('capturing');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(layer().dataset.menuCapture).toBeUndefined();
+  });
+
+  it('隐藏菜单截图期间离开光标，结束后仍关闭菜单而不重新显示', async () => {
+    afterHiddenCapture = vi.fn(() => {
+      layer().hidden = true;
+    });
+    renderFixture(afterHiddenCapture);
+
+    let finish!: () => void;
+    capture.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+
+    pointer('pointerover');
+    act(() => vi.advanceTimersByTime(MENU_CAPTURE_HOVER_MS));
+    await click();
+    pointer('pointerout');
+    expect(layer().dataset.menuCapture).toBe('capturing');
+    await act(async () => finish());
+    expect(afterHiddenCapture).toHaveBeenCalledOnce();
+    expect(layer().hidden).toBe(true);
+    expect(layer().dataset.menuCapture).toBeUndefined();
+  });
+
+  it('仅悬停预览未点击或短悬停直接截图时，不触发隐藏截图后的关闭菜单回调', async () => {
+    afterHiddenCapture = vi.fn();
+    renderFixture(afterHiddenCapture);
+
+    // 悬停满 1 秒但未点击，移开光标恢复菜单且不关闭。
+    pointer('pointerover');
+    act(() => vi.advanceTimersByTime(MENU_CAPTURE_HOVER_MS));
+    expect(layer().dataset.menuCapture).toBe('preview');
+    pointer('pointerout');
+    expect(layer().dataset.menuCapture).toBeUndefined();
+    expect(afterHiddenCapture).not.toHaveBeenCalled();
+
+    // 短悬停直接点击，沿用原行为且不关闭菜单。
+    pointer('pointerover');
+    act(() => vi.advanceTimersByTime(300));
+    await click();
+    expect(capture).toHaveBeenCalledOnce();
+    expect(afterHiddenCapture).not.toHaveBeenCalled();
   });
 
   it.each([0, 500, MENU_CAPTURE_HOVER_MS - 1])(
