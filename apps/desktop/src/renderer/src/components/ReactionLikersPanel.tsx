@@ -1,8 +1,8 @@
 /**
  * 贴表情（表情回应）的「谁贴了这个表情」面板。
  *
- * 悬停在消息气泡下方的一个表情 chip 上时，在鼠标附近弹出：头部是这枚表情 + 回应人数，
- * 正文是**回应人名单**（头像 + 昵称 + QQ 号），滚到底自动续传下一页（0x9083_1 的 cookie）。
+ * 悬停在消息气泡下方的一个表情 chip 上时，在鼠标附近弹出**回应人名单**
+ * （头像 + 昵称 + QQ 号），滚到底自动续传下一页（0x9083_1 的 cookie）。
  * 自己那一行高亮（强调色底 + 左侧色条 + 「我」标）。
  *
  * 数据来源是**在线的 QQ**：本地 40062 列只有「被贴了几次」，没有名单。所以离线 / 风控
@@ -13,9 +13,9 @@
  */
 
 import { NumericText } from './NumericText';
-import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { RefreshCw, Users } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { formatDateTime } from '@weq/time';
 import { trpc } from '../trpc/client';
 import { cn } from '../lib/utils';
@@ -43,9 +43,7 @@ export function ReactionLikersPanel({
   sequence,
   emojiId,
   emojiType,
-  icon,
   emojiLabel,
-  setNum,
   onPointerEnter,
   onPointerLeave,
   onClose,
@@ -62,12 +60,8 @@ export function ReactionLikersPanel({
   emojiId: string;
   /** 贴表情类型（40062 列 tag 48302）：1 = 系统表情，2 = Unicode 码点。 */
   emojiType?: number;
-  /** 头部的表情本体（由 SetEmojiReactions 复用同一套 chip 渲染）。 */
-  icon: ReactNode;
-  /** 表情的无障碍名称 / title。 */
+  /** 表情的无障碍名称。 */
   emojiLabel: string;
-  /** 本地记录的贴表情次数（服务端名单拉回来之前的头部兜底数字）。 */
-  setNum: number;
   /** 指针移进面板：宿主据此取消「离开就关」的定时器。 */
   onPointerEnter: () => void;
   onPointerLeave: () => void;
@@ -137,7 +131,6 @@ export function ReactionLikersPanel({
   }, [query.data]);
 
   const hasMore = Boolean(query.hasNextPage);
-  const total = users.length > 0 ? (hasMore ? `${users.length}+` : String(users.length)) : null;
 
   // 跟着鼠标定位，并钳进视口；下方不够就翻到鼠标上方。
   useLayoutEffect(() => {
@@ -187,27 +180,6 @@ export function ReactionLikersPanel({
       onMouseDown={(event) => event.stopPropagation()}
     >
       <OverlayLayerContext.Provider value={scope}>
-        <div className={cn('reaction-likers-head')}>
-          <span className={cn('reaction-likers-emoji')} title={emojiLabel}>
-            {icon}
-          </span>
-          <span className={cn('reaction-likers-title')}>
-            {error ? (
-              '回应人'
-            ) : total ? (
-              <NumericText>{`${total} 人贴了`}</NumericText>
-            ) : (
-              <NumericText>{`${setNum} 人贴了`}</NumericText>
-            )}
-          </span>
-          <Users
-            size={13}
-            strokeWidth={2}
-            className={cn('reaction-likers-head-icon')}
-            aria-hidden
-          />
-        </div>
-
         {error ? (
           <div className={cn('reaction-likers-state', 'is-error')}>
             <span className={cn('reaction-likers-state-text')}>{error}</span>

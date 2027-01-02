@@ -62,8 +62,6 @@ function fixture() {
             sequence: 42,
             emojiId: '76',
             emojiLabel: '赞',
-            icon: h('span', null, '赞'),
-            setNum: 1,
             onPointerEnter: vi.fn(),
             onPointerLeave: vi.fn(),
             onClose: close,
@@ -158,9 +156,12 @@ describe('贴表情名单', () => {
     expect(rpc.next).toHaveBeenCalledOnce();
   });
 
-  it('非分页态不在底部重复人数，分页态保留滚动提示', () => {
+  it('不渲染重复标题栏，非分页态不在底部重复人数，分页态保留滚动提示', () => {
     const { panel } = fixture();
+    expect(panel.getAttribute('aria-label')).toBe('赞 的回应人');
+    expect(panel.querySelector('.reaction-likers-head')).toBeNull();
     expect(panel.querySelector('.reaction-likers-foot')).toBeNull();
+    expect(panel.textContent).not.toContain('人贴了');
     expect(panel.textContent).not.toContain('共 1 人');
 
     rpc.query.mockReturnValue({

@@ -32,7 +32,7 @@ const OPEN_DELAY_MS = 180;
 const CLOSE_DELAY_MS = 220;
 
 /** 弹出面板的状态。`x/y` 是鼠标位置（client 坐标）。 */
-type OpenState = { emojiId: string; emojiType?: number; setNum: number; x: number; y: number };
+type OpenState = { emojiId: string; emojiType?: number; x: number; y: number };
 export interface ReactionInteraction {
   onChange: (code: string, isSet: boolean) => void;
   blockedReason?: string | null;
@@ -114,7 +114,7 @@ export function SetEmojiReactions({
       const x = event.clientX;
       const y = event.clientY;
       openTimer.current = setTimeout(() => {
-        setOpen({ emojiId: item.emojiId, emojiType: item.emojiType, setNum: item.setNum, x, y });
+        setOpen({ emojiId: item.emojiId, emojiType: item.emojiType, x, y });
       }, OPEN_DELAY_MS);
     },
     [canQuery, cancelClose, clearTimers, groupId],
@@ -269,15 +269,7 @@ export function SetEmojiReactions({
           sequence={Number(sequence)}
           emojiId={activeOpenItem.emojiId}
           emojiType={activeOpenItem.emojiType ?? open.emojiType}
-          setNum={activeOpenItem.setNum}
           emojiLabel={activeOpenItem.emojiId}
-          icon={
-            <ReactionEmoji
-              emojiId={activeOpenItem.emojiId}
-              emojiType={activeOpenItem.emojiType ?? open.emojiType}
-              label={activeOpenItem.emojiId}
-            />
-          }
           onPointerEnter={cancelClose}
           onPointerLeave={scheduleClose}
           onClose={() => {
