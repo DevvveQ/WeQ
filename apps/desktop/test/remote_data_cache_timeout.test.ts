@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
 
 vi.mock('../src/renderer/src/lib/remoteClient', () => ({ isRemoteClient: () => true }));

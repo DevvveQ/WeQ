@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import { groupProfileRows, groupJoinedDate } from '../src/renderer/src/lib/groupProfileRows';
 import { withLocalGroupJoinTimes, sortGroups } from '../src/renderer/src/lib/contactListOrder';

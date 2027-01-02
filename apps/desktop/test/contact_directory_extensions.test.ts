@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import { GROUP_GROUPS } from '@weq/service/client-preferences';
 import {

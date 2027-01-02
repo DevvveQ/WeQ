@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import { isFileCardMessage } from '../src/renderer/src/lib/plainBubble';
 import { BUBBLE_CONTENT } from '../src/renderer/src/lib/dressSkin';

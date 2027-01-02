@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import { messageNotificationDedupe } from '../src/shared/notification_dedupe';
 it('同一数据源群消息只认领一次，其他账号或会话序号独立', () => {

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { observable } from '@trpc/server/observable';
 import { TRPCClientError, type TRPCLink } from '@trpc/client';
 import { beforeEach, expect, it, vi } from 'vitest';

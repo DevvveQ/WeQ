@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { GrayTipSubType } from '@weq/codec';
 import { toRenderElements, type RenderElement } from '@weq/service';

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { guildFeedCard } from '../src/main/ipc/routers/guild_feed_card';
 

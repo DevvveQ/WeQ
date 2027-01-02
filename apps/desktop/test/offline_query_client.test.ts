@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { onlineManager, QueryObserver } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createQueryClient } from '../src/renderer/src/trpc/queryClient';

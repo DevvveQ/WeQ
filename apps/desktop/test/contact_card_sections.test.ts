@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { CONTACT_CARD_FIELDS } from '@weq/service/contact-card';
 import {

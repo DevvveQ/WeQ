@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 频道 turing 协议层自检：XXTEA / murmur2 / LCG / EV 组装。
  *

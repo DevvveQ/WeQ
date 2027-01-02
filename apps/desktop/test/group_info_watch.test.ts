@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it, vi } from 'vitest';
 import type { DbWatchTask, DbChange } from '@weq/service';
 import { mountGroupInfoWatch } from '../src/main/group_info_watch';

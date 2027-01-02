@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
 import { contactAgeText, contactBirth } from '../src/renderer/src/lib/contactBirth';
 

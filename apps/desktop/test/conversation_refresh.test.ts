@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import { mergeRefreshedWindow } from '../src/renderer/src/lib/conversationRefresh';
 

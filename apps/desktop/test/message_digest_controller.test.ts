@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { normalizeNotificationEvents } from '@weq/service/notification-settings';
 import {

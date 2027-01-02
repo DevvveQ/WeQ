@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Contact, GroupConversation } from '../src/renderer/src/im-template/template/types';
 import type { ContactMetricRows } from '@weq/service';

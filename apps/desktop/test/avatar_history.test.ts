@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import type { HistoricalAvatar } from '@weqbot/protocol';
 import { sortHistoricalAvatars } from '../src/renderer/src/lib/avatarHistory';

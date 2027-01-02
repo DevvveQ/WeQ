@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { groupKeywordNotificationIncluded } from '../src/main/notification_content';
 import {

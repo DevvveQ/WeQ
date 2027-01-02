@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { authorizationFailure, unwrapIpcError } from '../src/renderer/src/lib/authorizationError';
 

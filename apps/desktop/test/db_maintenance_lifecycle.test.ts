@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { EventEmitter } from 'node:events';
 import { expect, it, vi } from 'vitest';
 import type { DatabaseMaintenanceSnapshot } from '@weq/service';

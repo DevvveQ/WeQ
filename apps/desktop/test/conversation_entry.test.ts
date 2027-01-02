@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { loadConversationEntry, type EntryWindow } from '../src/renderer/src/lib/conversationEntry';
 

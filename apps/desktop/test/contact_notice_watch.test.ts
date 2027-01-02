@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { DbWatchTask, DbChange } from '@weq/service';
 import { mountContactNoticeWatch } from '../src/main/contact_notice_watch';

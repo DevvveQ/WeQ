@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { GuildRpcError } from '@weqbot/protocol/guild';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { guildRouter, setLegacyGuildTicketStore } from '../src/main/ipc/routers/guild';

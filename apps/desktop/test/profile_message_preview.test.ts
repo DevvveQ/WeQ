@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, expect, it, vi } from 'vitest';
 import { readProfilePreviewPage } from '../src/renderer/src/lib/profileMessagePreview';
 import { readReadonlyOlderPage } from '../src/renderer/src/lib/readonlyConversation';

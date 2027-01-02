@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { resolveFileTransferTip } from '../src/main/ipc/file_transfer_tip';
 import type { ChatMsgWire } from '../src/main/ipc/serde';

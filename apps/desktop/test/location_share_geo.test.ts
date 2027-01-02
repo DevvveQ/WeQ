@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 位置共享的地理换算单测。
  *

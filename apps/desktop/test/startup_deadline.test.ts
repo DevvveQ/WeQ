@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it, vi } from 'vitest';
 import { startupDeadline } from '../src/renderer/src/lib/startupDeadline';
 import { serializeBackupClient } from '../src/renderer/src/lib/backupClientRestore';

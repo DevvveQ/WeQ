@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
 import { stageAccountFile } from '../src/renderer/src/lib/accountFilePicker';
 import { BROWSER_FILE_CHUNK_BYTES } from '../src/shared/browser_file_upload';

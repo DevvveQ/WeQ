@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * SVG 不是 QQ 收的图片格式（真机实测 2026-11-03）。
  *

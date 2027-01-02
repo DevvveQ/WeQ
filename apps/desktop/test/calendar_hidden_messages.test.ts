@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import { calendarTargetsWithHiddenMessages } from '../src/renderer/src/lib/calendarHiddenMessages';
 import type { CalendarTarget } from '@weq/service/conversation-calendar';

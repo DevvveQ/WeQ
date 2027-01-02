@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it, vi } from 'vitest';
 import { createQQWriteRouter, type QQWriteServices } from '../src/main/ipc/routers/qq_write';
 

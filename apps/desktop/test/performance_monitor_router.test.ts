@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

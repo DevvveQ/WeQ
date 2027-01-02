@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { GroupVideoDeliveryQueue } from '../src/main/group_video_delivery';
 

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it, vi } from 'vitest';
 import { albumCapabilities } from '@weq/service/qq-permissions';
 import { createQQActionsRouter, type QQActionServices } from '../src/main/ipc/routers/qq_actions';

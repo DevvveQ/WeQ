@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import { profileLikeSummary } from '../src/renderer/src/lib/profileInteractionPresentation';
 it('列表底部与空间一致只显示人数，未知总数不补数', () => {

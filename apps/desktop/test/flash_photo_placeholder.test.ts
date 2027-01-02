@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import {
   FLASH_PHOTO_PLACEHOLDER_TEXT,

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import { qzoneTextParts } from '../src/renderer/src/lib/qzone';
 

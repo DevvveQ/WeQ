@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import { groupFriends, sortFriends } from '../src/renderer/src/lib/contactListOrder';
 import { friendSortDetail } from '../src/renderer/src/lib/contactDirectoryPresentation';

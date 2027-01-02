@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { findFeature } from '@weq/service/feature-catalog';
 import { describeFeatureAccess, settingFeatureAllowed } from '../src/shared/feature_access';
 import { resolveWorkspaceFeature } from '../src/renderer/src/lib/workspaceFeature';

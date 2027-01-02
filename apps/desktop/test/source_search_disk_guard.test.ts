@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import { sourceSearchCommand } from '../src/main/source_search_disk_guard';
 it('resolves external symlinks to live mount roots without exposing credentials in argv', () => {

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it, vi } from 'vitest';
 import { createContactMetricsRouter } from '../src/main/ipc/routers/contact_metrics';
 import type { ContactDirectoryRuntime } from '../src/main/context/contact_metrics';

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import { isReadOnlyTool, isSandboxTool } from '../src/main/mcp/tool_permissions';
 

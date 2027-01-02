@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GuildRpcError } from '@weqbot/protocol/guild';
 import { guildRouter } from '../src/main/ipc/routers/guild';

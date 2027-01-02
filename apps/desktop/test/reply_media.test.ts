@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import { applyReplyMedia, needsReplyMedia } from '../src/renderer/src/lib/replyMedia';
 

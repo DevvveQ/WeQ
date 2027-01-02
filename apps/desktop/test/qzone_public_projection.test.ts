@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 空友爱看（推荐域 3）投影器单测。
  *

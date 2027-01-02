@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { procedure, router } from '../src/main/ipc/trpc';
 import { currentSendOrigin, withSendOrigin } from '../src/main/send_origin';

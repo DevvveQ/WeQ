@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
 import { remoteDirectMinVersion, tryRemoteDirect } from '../src/renderer/src/lib/remoteDirect';
 vi.mock('../src/renderer/src/lib/remoteClient', () => ({ isRemoteClient: () => true }));

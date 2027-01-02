@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import { prioritizeCurrentMessageTokens } from '../src/main/intent_sense/token_budget';
 

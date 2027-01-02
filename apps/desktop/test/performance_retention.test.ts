@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { MonitorPrunePreview } from '@weq/service/performance';
 import { preciseTimeFormatter } from '@weq/time';

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { InfiniteQueryObserver, QueryClient } from '@tanstack/react-query';
 import { expect, it, vi } from 'vitest';
 import {

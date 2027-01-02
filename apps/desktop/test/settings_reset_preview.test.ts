@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_APP_SETTINGS, DEFAULT_INTENT_SENSE_CONFIG } from '@weq/service';
 import { DEFAULT_AI_PRIVACY_SETTINGS } from '@weq/service/ai-privacy';

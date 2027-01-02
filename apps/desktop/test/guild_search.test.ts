@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { guildRouter } from '../src/main/ipc/routers/guild';
 import { guildSearchCard } from '../src/main/ipc/routers/guild_feed_card';
