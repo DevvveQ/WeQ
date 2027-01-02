@@ -517,6 +517,62 @@ html:root[data-theme][data-component-style]
       }
     }
   }
+
+  /* 电报风格搜索框走无硬框圆角胶囊，仅聚焦时显现主题色细边。 */
+  &:is(
+      .search-box,
+      .weq-channel-search,
+      .weq-mail-search,
+      .weq-settings-search,
+      .group-album-search,
+      .weq-group-call-search,
+      .weq-clone-add-search,
+      .weq-cache-search,
+      .weq-filebrowser-search,
+      .weq-db-cards-search,
+      .weq-analysis-search,
+      .weq-roaming-search,
+      .weq-dress-search,
+      .weq-collection-search,
+      .weq-os-search,
+      .weq-exp-search,
+      .group-keyword-search,
+      .weq-msglist-search,
+      .weq-face-search,
+      .weq-mf-search,
+      .weq-mf-mall-search,
+      .weq-gift-search,
+      .weq-grouppick-search,
+      .ark-search,
+      .weq-calendar-picker-search,
+      .lbs-search,
+      .redpacket-cover-search,
+      .weq-udp-picker-search,
+      .weq-ge-collection-search,
+      .weq-titlebar-search,
+      .weq-analysis-reports-search,
+      .weq-group-sections .group-info-member-search
+    ):where(html[data-component-style='telegram'] *) {
+    border-color: transparent;
+    border-radius: 999px;
+    background: var(--weq-tg-elevated);
+
+    &.weq-titlebar-search {
+      background: var(--weq-tg-titlebar-search-bg, var(--weq-tg-surface));
+    }
+
+    &:has(input:enabled:focus) {
+      border-color: var(--weq-accent-ink, var(--weq-accent-effective));
+      background: var(--weq-tg-surface);
+    }
+
+    @media (forced-colors: active) {
+      outline: 1px solid CanvasText;
+      &:focus-within {
+        outline: 2px solid Highlight;
+      }
+    }
+  }
 }
 
 /* 内层字段重置不依赖外层 :has()，避免旧版 WebView（如 108）遗漏匹配而出现内外双框。 */

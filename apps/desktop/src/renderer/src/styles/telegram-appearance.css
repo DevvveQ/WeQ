@@ -26,6 +26,7 @@
   --weq-tg-rail: #f4f7fa;
   --weq-tg-surface: #ffffff;
   --weq-tg-elevated: #f1f4f7;
+  --weq-tg-titlebar-search-bg: #ffffff;
   --weq-tg-fg-primary: #14191f;
   --weq-tg-fg-secondary: #5c6975;
   --weq-tg-fg-muted: #667380;
@@ -36,9 +37,7 @@
   --weq-tg-selection: var(--weq-accent-solid);
   --weq-tg-selection-fg: var(--weq-accent-solid-foreground);
   --weq-tg-selection-secondary: var(--weq-accent-solid-foreground);
-  --weq-tg-selection-shadow:
-    inset 0 0 0 3px var(--weq-tg-surface),
-    inset 0 0 0 4px color-mix(in srgb, var(--weq-accent-ink) 20%, transparent);
+  --weq-tg-selection-shadow: none;
   --weq-tg-bubble-other: #ffffff;
   --weq-tg-bubble-mine: color-mix(in srgb, var(--weq-accent-effective) 17%, #f4f8fb);
   --weq-tg-bubble-mine-active: color-mix(in srgb, var(--weq-accent-effective) 24%, #ecf3f8);
@@ -109,9 +108,9 @@
 
   --weq-list-selected-background: var(--weq-tg-selection);
   --weq-list-row-hover-background: var(--weq-tg-hover);
-  --weq-list-row-hover-shadow: inset 0 0 0 3px var(--weq-tg-surface);
+  --weq-list-row-hover-shadow: none;
   --weq-list-row-selected-background: var(--weq-tg-selection);
-  --weq-list-row-selected-shadow: var(--weq-tg-selection-shadow);
+  --weq-list-row-selected-shadow: none;
 }
 
 html[data-theme='dark'][data-component-style='telegram'],
@@ -120,6 +119,7 @@ html[data-theme='dark'] .weq-style-preview[data-component-preview='telegram'] {
   --weq-tg-rail: #0e1621;
   --weq-tg-surface: #17212b;
   --weq-tg-elevated: #242f3d;
+  --weq-tg-titlebar-search-bg: #242f3d;
   --weq-tg-fg-primary: #eef4fa;
   --weq-tg-fg-secondary: #8ea1b5;
   --weq-tg-fg-muted: #7f93a8;
@@ -130,9 +130,7 @@ html[data-theme='dark'] .weq-style-preview[data-component-preview='telegram'] {
   --weq-tg-selection: color-mix(in srgb, var(--weq-accent-effective) 21%, #1e3145);
   --weq-tg-selection-fg: #eef4fa;
   --weq-tg-selection-secondary: #c9d8e6;
-  --weq-tg-selection-shadow:
-    inset 0 0 0 3px var(--weq-tg-surface),
-    inset 0 0 0 4px color-mix(in srgb, var(--weq-accent-ink) 28%, transparent);
+  --weq-tg-selection-shadow: none;
   --weq-tg-bubble-other: #182533;
   --weq-tg-bubble-mine: color-mix(in srgb, var(--weq-accent-effective) 21%, #213244);
   --weq-tg-bubble-mine-active: color-mix(in srgb, var(--weq-accent-effective) 28%, #263a4f);
@@ -296,16 +294,14 @@ html[data-theme][data-component-style='telegram']
 }
 
 html[data-theme][data-component-style='telegram'] body .icon-button {
-  --weq-control-bg: transparent;
-  --weq-control-border-width: 0px;
-  --weq-control-shadow: none;
+  background: transparent;
 }
 
 html[data-theme][data-component-style='telegram']
   body
   .icon-button:is(.active, .is-active, [aria-pressed='true'], [aria-expanded='true']) {
-  --weq-control-bg: var(--weq-tg-accent-soft);
-  --weq-control-fg: var(--weq-tg-link);
+  background: var(--weq-tg-accent-soft);
+  color: var(--weq-tg-link);
 }
 
 @media (hover: hover) {
@@ -317,36 +313,8 @@ html[data-theme][data-component-style='telegram']
       [aria-pressed='true'],
       [aria-expanded='true']
     ) {
-    --weq-control-bg: var(--weq-tg-hover);
+    background: var(--weq-tg-hover);
   }
-}
-
-html[data-theme][data-component-style='telegram']
-  body
-  :is(.message-avatar-button, .weq-profile-avatar-button) {
-  --weq-control-bg: transparent;
-  --weq-control-border-width: 0px;
-  --weq-control-shadow: none;
-}
-
-html[data-theme][data-component-style='telegram'] body .weq-profile-avatar-button {
-  --weq-control-radius: var(--weq-radius-inset);
-}
-
-html[data-theme][data-component-style='telegram'] body .message-avatar-button {
-  --weq-control-radius: 50%;
-}
-
-html[data-theme][data-component-style='telegram'] body .search-box {
-  border: 1px solid transparent;
-  border-radius: 999px;
-  background: var(--weq-tg-elevated);
-  box-shadow: none;
-}
-
-html[data-theme][data-component-style='telegram'] body .search-box:focus-within {
-  border-color: var(--weq-accent-ink);
-  background: var(--weq-tg-surface);
 }
 
 html[data-theme][data-component-style='telegram'] body .sidebar-add {
@@ -390,21 +358,36 @@ html[data-theme][data-component-style='telegram']
 
 /* ── 会话与联系人列表 ─────────────────────────────────────────── */
 
+/* 用透明外边框 + padding-box 裁剪替代 inset box-shadow 抠白边，
+ * 避免选中/悬停行出现内描边与圆角抗锯齿渗边，同时保持行元素自身底色可读。 */
 html[data-theme][data-component-style='telegram']
   body
   :is(.conversation-row, .contact-row):not(.is-multiselected) {
-  border-radius: var(--weq-radius-row);
+  border: 3px solid transparent;
+  border-radius: calc(var(--weq-radius-row) + 3px);
+  background-clip: padding-box;
 }
 
 html[data-theme][data-component-style='telegram']
-  .conversation-row:not(.pinned, .is-multiselected)
+  body
+  .app-shell
+  :is(.conversation-row, .contact-row):not(.is-multiselected) {
+  padding: 4px 10px;
+}
+
+html[data-theme][data-component-style='telegram'][data-density='compact']
+  body
+  :is(.weq-conversation-window .conversation-row, .contact-row):not(.is-multiselected) {
+  padding: 2px 9px;
+}
+
+html[data-theme][data-component-style='telegram']
+  .conversation-row.pinned:not(.is-multiselected)::before,
+html[data-theme][data-component-style='telegram']
+  .conversation-row:not(.is-multiselected)
   > .weq-conversation-locate-highlight {
-  inset: 3px;
-  border-radius: calc(var(--weq-radius-row) - 3px);
-}
-
-html[data-theme][data-component-style='telegram']
-  .conversation-row.pinned:not(.is-multiselected)::before {
+  inset: 0;
+  border-radius: var(--weq-radius-row);
   box-shadow: none;
 }
 
@@ -942,14 +925,42 @@ html[data-theme][data-component-style='telegram']
 
 html[data-theme][data-component-style='telegram']
   body
-  :is(
-    .weq-action-primary,
-    .primary-button,
-    .composer-send,
-    .weq-clean-go:not(.is-danger),
-    button:is([class*='-primary']:not([data-danger]), .is-primary)
-  ):disabled:not(.weq-set-btn-primary) {
-  border-color: transparent;
+  .weq-workspace-menu.is-compact
+  .weq-workspace-action-btn {
+  border: 0;
+  border-radius: var(--weq-radius-control);
+  background: var(--weq-tg-elevated);
+}
+
+html[data-theme][data-component-style='telegram']
+  body
+  .weq-workspace-menu.is-compact
+  .weq-workspace-action-btn.is-active {
+  background: var(--weq-tg-accent-soft);
+  color: var(--weq-tg-link);
+}
+
+html[data-theme][data-component-style='telegram']
+  body
+  .weq-workspace-menu.is-compact
+  :is(.weq-workspace-control, .weq-workspace-customize-btn) {
+  border-radius: var(--weq-radius-control);
+}
+
+@media (hover: hover) {
+  html[data-theme][data-component-style='telegram']
+    body
+    .weq-workspace-menu.is-compact
+    .weq-workspace-action-btn:hover:not(:disabled):not(.is-active) {
+    background: color-mix(in srgb, var(--weq-tg-fg-primary) 8%, var(--weq-tg-elevated));
+  }
+
+  html[data-theme][data-component-style='telegram']
+    body
+    .weq-workspace-menu.is-compact
+    :is(.weq-workspace-control, .weq-workspace-customize-btn):hover:not(:disabled) {
+    background: var(--weq-tg-hover);
+  }
 }
 
 html[data-theme][data-component-style='telegram'] body ::-webkit-scrollbar {

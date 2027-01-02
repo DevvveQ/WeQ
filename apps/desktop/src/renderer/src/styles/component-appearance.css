@@ -73,7 +73,7 @@ html[data-theme='dark'] [data-component-preview='retro'] {
     2px 2px 0 var(--weq-bg-app);
 }
 
-/* QQ NT 按钮复用经典基础样式；资料里的文字动作保留行内外观。 */
+/* QQ NT、云离与电报按钮复用基础样式；媒体触发器、菜单工具图标与资料文字动作保留各自无框外观。 */
 html[data-component-style][data-theme]:not([data-component-style='classic'])
   body
   :is(
@@ -116,8 +116,20 @@ html[data-component-style][data-theme]:not([data-component-style='classic'])
     .selection-action
   ):not(
     :where(
-      html:is([data-component-style='qqnt'], [data-component-style='yunli']) button,
+      html:is(
+          [data-component-style='qqnt'],
+          [data-component-style='yunli'],
+          [data-component-style='telegram']
+        )
+        button,
+      .qq-media-action,
       .weq-chathome-verse-btn,
+      .weq-workspace-customize-btn,
+      .weq-workspace-pin-btn,
+      .weq-msg-hover-btn,
+      .lucky-char-badge-button,
+      .weq-group-profile-member-button,
+      .weq-link-button,
       .weq-profile-data-action,
       .weq-profile-section-action,
       .weq-group-text-action,
@@ -159,8 +171,21 @@ html[data-component-style][data-theme]:not([data-component-style='classic'])
     )
   ):not(
     :where(
-      html:is([data-component-style='qqnt'], [data-component-style='yunli']) button,
+      html:is(
+          [data-component-style='qqnt'],
+          [data-component-style='yunli'],
+          [data-component-style='telegram']
+        )
+        button,
+      .qq-media-action,
       .weq-chathome-verse-btn,
+      .weq-workspace-control,
+      .weq-workspace-customize-btn,
+      .weq-workspace-pin-btn,
+      .weq-msg-hover-btn,
+      .lucky-char-badge-button,
+      .weq-group-profile-member-button,
+      .weq-link-button,
       .weq-profile-data-action,
       .weq-profile-section-action,
       .weq-group-text-action,
@@ -193,8 +218,21 @@ html[data-component-style][data-theme]:not([data-component-style='classic'])
     )
   ):not(:disabled, [aria-disabled='true'], [data-danger]):not(
     :where(
-      html:is([data-component-style='qqnt'], [data-component-style='yunli']) button,
+      html:is(
+          [data-component-style='qqnt'],
+          [data-component-style='yunli'],
+          [data-component-style='telegram']
+        )
+        button,
+      .qq-media-action,
       .weq-chathome-verse-btn,
+      .weq-workspace-control,
+      .weq-workspace-customize-btn,
+      .weq-workspace-pin-btn,
+      .weq-msg-hover-btn,
+      .lucky-char-badge-button,
+      .weq-group-profile-member-button,
+      .weq-link-button,
       .weq-rail-button,
       .primary,
       .danger,
@@ -373,7 +411,11 @@ html[data-component-style='retro'][data-theme]
 
 html[data-component-style][data-theme]:not(
     [data-component-style='classic'],
-    :is([data-component-style='qqnt'], [data-component-style='yunli'])
+    :is(
+      [data-component-style='qqnt'],
+      [data-component-style='yunli'],
+      [data-component-style='telegram']
+    )
   )
   body
   :is(
@@ -390,7 +432,11 @@ html[data-component-style][data-theme]:not(
 
 html[data-component-style][data-theme]:not(
     [data-component-style='classic'],
-    :is([data-component-style='qqnt'], [data-component-style='yunli'])
+    :is(
+      [data-component-style='qqnt'],
+      [data-component-style='yunli'],
+      [data-component-style='telegram']
+    )
   )
   body
   :is(
@@ -525,7 +571,14 @@ html[data-component-style='retro']
 html[data-component-style][data-theme]:not([data-component-style='classic'])
   body
   :is(.weq-action-soft, .secondary-button, .weq-set-btn):focus-visible:not(
-    :where(html:is([data-component-style='qqnt'], [data-component-style='yunli']) button)
+    :where(
+      html:is(
+          [data-component-style='qqnt'],
+          [data-component-style='yunli'],
+          [data-component-style='telegram']
+        )
+        button
+    )
   ) {
   outline: 2px solid var(--weq-accent-ink);
   outline-offset: 2px;
@@ -1063,7 +1116,11 @@ html[data-theme='dark'] .weq-background-preview[data-background-preview='telegra
   }
   html[data-component-style][data-theme]:not(
       [data-component-style='classic'],
-      :is([data-component-style='qqnt'], [data-component-style='yunli'])
+      :is(
+        [data-component-style='qqnt'],
+        [data-component-style='yunli'],
+        [data-component-style='telegram']
+      )
     )
     body
     :is(
@@ -1076,7 +1133,11 @@ html[data-theme='dark'] .weq-background-preview[data-background-preview='telegra
     ):hover,
   html[data-component-style][data-theme]:not(
       [data-component-style='classic'],
-      :is([data-component-style='qqnt'], [data-component-style='yunli'])
+      :is(
+        [data-component-style='qqnt'],
+        [data-component-style='yunli'],
+        [data-component-style='telegram']
+      )
     )
     body
     :is(

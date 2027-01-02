@@ -145,4 +145,36 @@ describe('电报组件风格与电报墙配色', () => {
     const dateOnWhite = mix('#ffffff', '#14202c', 0.62);
     expect(contrastRatio('#ffffff', dateOnWhite)).toBeGreaterThanOrEqual(4.5);
   });
+
+  it('通用组件样式不再误给贴纸媒体与无框菜单/悬浮按钮套边框，电报搜索与会话选中行保持无多余外框', () => {
+    const compCss = readFileSync(join(RENDERER_ROOT, 'styles/component-appearance.css'), 'utf8');
+    const tgCss = readFileSync(join(RENDERER_ROOT, 'styles/telegram-appearance.css'), 'utf8');
+    const formCss = readFileSync(join(RENDERER_ROOT, 'styles/form-controls.css'), 'utf8');
+
+    // component-appearance 的通用按钮加框规则应排除 telegram 风格以及媒体/无框工具按钮。
+    const borderRuleMatch = compCss.match(
+      /html\[data-component-style\]\[data-theme\]:not\(\[data-component-style='classic'\]\)[\s\S]*?border-style:\s*solid;/,
+    );
+    expect(borderRuleMatch).not.toBeNull();
+    const borderRule = borderRuleMatch![0];
+    expect(borderRule).toContain("[data-component-style='telegram']");
+    for (const excluded of [
+      '.qq-media-action',
+      '.weq-workspace-control',
+      '.weq-workspace-customize-btn',
+      '.weq-workspace-pin-btn',
+      '.weq-msg-hover-btn',
+    ]) {
+      expect(borderRule, `通用按钮边框规则应排除 ${excluded}`).toContain(excluded);
+    }
+
+    // 电报风格会话选中行用透明边框 + padding-box 留缝，不再叠 inset 描边阴影；菜单操作项去硬框。
+    expect(tgCss).toContain('--weq-tg-selection-shadow: none;');
+    expect(tgCss).toContain('background-clip: padding-box;');
+    expect(tgCss).toContain('.weq-workspace-menu.is-compact');
+
+    // form-controls 为电报风格搜索框（含顶栏搜索）提供无硬框胶囊覆写。
+    expect(formCss).toContain(":where(html[data-component-style='telegram'] *)");
+    expect(formCss).toContain('--weq-tg-titlebar-search-bg');
+  });
 });
