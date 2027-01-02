@@ -15,7 +15,7 @@ import { client } from '../../trpc/client';
 import { accountBinding } from '../../lib/clientPreferences';
 import { aiAssistantAvatarDataUri } from '../../lib/aiAssistantAvatar';
 import { ChatPane } from '../../im-template/template/chatPane';
-import { composeMessageRenderers } from '../../im-template/template/messageRenderers';
+import { composeMessageRenderers } from '../../im-template/template/messageRenderers.shared';
 import type { DirectConversation, User } from '../../im-template/template/types';
 import { ForwardKindContext } from '../../state/messageContext';
 import { EmptyState } from '../EmptyState';

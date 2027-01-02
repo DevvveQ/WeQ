@@ -794,7 +794,9 @@ html[data-theme][data-component-style='telegram'][data-weq-layout='single'] body
   box-shadow: inset 0 0 0 1px var(--weq-tg-line);
 }
 
-html[data-theme][data-component-style='telegram'][data-weq-layout='single']
+html:where(
+    :root:not([data-weq-input-modality='pointer'])
+  )[data-theme][data-component-style='telegram'][data-weq-layout='single']
   body
   .composer-editor:focus {
   background: var(--weq-tg-surface);
@@ -822,7 +824,9 @@ html[data-theme][data-component-style='telegram'][data-weq-layout='single']
   padding-inline-end: 44px;
 }
 
-html[data-theme][data-component-style='telegram']
+html:where(
+    :root:not([data-weq-input-modality='pointer'])
+  )[data-theme][data-component-style='telegram']
   body
   .chat-pane[data-composer-layout='compact']
   > .composer:not(.selection-mode)

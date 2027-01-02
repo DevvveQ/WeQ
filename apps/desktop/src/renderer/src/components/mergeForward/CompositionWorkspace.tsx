@@ -90,27 +90,24 @@ import {
   compositionRecords,
   insertCompositionEntry,
   compositionInsertionError,
-  prepareCompositionMaterialDraft,
+  ingestCompositionMaterial,
   readCompositionEntries,
   sameDraftContent,
   type CompositionBinding,
   type CompositionRequest,
+  type CompositionSilentMaterialResult,
 } from './workspaceModel';
 import '../../styles/composition-workspace.css';
 
-export { prepareCompositionMaterialDraft } from './workspaceModel';
-export type { CompositionBinding, CompositionRequest } from './workspaceModel';
+export type {
+  CompositionBinding,
+  CompositionRequest,
+  CompositionSilentMaterialResult,
+} from './workspaceModel';
 
 export type CompositionPresentation = 'popup' | 'page' | 'fallback';
 export type CompositionArchiveTab = 'material' | 'history';
 type ArchiveKind = CompositionArchiveTab;
-
-export interface CompositionSilentMaterialResult {
-  requestId?: string;
-  draft: MfDraft;
-  saved: MfDraft;
-  nodeCount: number;
-}
 
 export interface CompositionSilentMaterialError {
   requestId: string;
@@ -156,36 +153,6 @@ export interface CompositionWorkspaceProps {
 
 const CompositionFeatureIcon = FEATURE_ICONS.composition;
 const noopOpenTarget = (_target: MfTarget) => {};
-
-/**
- * 聊天内静默加入素材箱的独立辅助函数：
- * 即使合成页当前未挂载，外层也可直接调用本函数把消息稳妥写入素材库，
- * 不覆盖或清理任何已有的合成工作区草稿与本机恢复备份。
- */
-export async function ingestCompositionMaterial(options: {
-  binding: CompositionBinding;
-  draft: MfDraft;
-  requestId?: string;
-  appendMaterial?: (
-    input: CompositionBinding & { kind: 'material'; draft: MfDraft },
-  ) => Promise<unknown>;
-}): Promise<CompositionSilentMaterialResult> {
-  const prepared = prepareCompositionMaterialDraft(options.draft);
-  const append =
-    options.appendMaterial ?? ((input) => client.mergeForward.archiveAppend.mutate(input));
-  const rawSaved = await append({
-    ...options.binding,
-    kind: 'material',
-    draft: prepared,
-  });
-  const saved = coerceDraft(rawSaved as Parameters<typeof coerceDraft>[0]);
-  return {
-    ...(options.requestId !== undefined ? { requestId: options.requestId } : {}),
-    draft: prepared,
-    saved,
-    nodeCount: prepared.nodes.length,
-  };
-}
 
 interface SendRequest {
   draft: MfDraft;

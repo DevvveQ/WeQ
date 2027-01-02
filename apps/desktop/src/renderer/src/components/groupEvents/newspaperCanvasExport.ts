@@ -4,7 +4,7 @@
  * 将当前报纸稿与已加载真实群图绘制成可下载 PNG。
  */
 import type { GroupNewspaperDraft, NewspaperEditionStyle } from '@weq/service';
-import { buildGroupEventPhotoCandidates } from './photoUrl';
+import { buildGroupEventPhotoCandidates } from './photoUrl.shared';
 
 function wrapLines(
   ctx: CanvasRenderingContext2D,

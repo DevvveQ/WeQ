@@ -19,7 +19,7 @@ import type { Message, Conversation, User } from '../im-template/template/types'
 import type { MessageDetailsSelection } from '../im-template/template/messageContextMenu';
 import { messageCardElements } from '../im-template/template/messageContextMenu.shared';
 import { copyTextToClipboard } from '../im-template/template/clipboard';
-import { renderDefaultMessageContent } from '../im-template/template/messageRenderers';
+import { renderDefaultMessageContent } from '../im-template/template/messageRenderers.shared';
 import { resolveMessageSender } from '../im-template/template/conversationDisplay';
 import { Avatar } from '../im-template/template/primitives';
 import { messageContentText } from '../lib/messageClipboard';

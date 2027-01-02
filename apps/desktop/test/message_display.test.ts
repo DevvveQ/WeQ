@@ -601,7 +601,9 @@ describe('消息元信息', () => {
     const sharedTrigger = '> :is(.message-content, .weq-collapsible-wrap, .weq-message-side):hover';
     expect(hoverCss).toContain(sharedTrigger);
     expect(metaCss).toContain(sharedTrigger);
-    expect(metaCss).toContain('> .weq-message-side > .weq-msg-hover-bar:is(:hover, :focus-within)');
+    expect(metaCss).toContain('> .weq-message-side > .weq-msg-hover-bar:hover');
+    expect(metaCss).toContain(":where(:root:not([data-weq-input-modality='pointer']))");
+    expect(metaCss).toContain('> .weq-message-side > .weq-msg-hover-bar:focus-within');
     expect(metaCss).toContain('opacity var(--weq-motion-enter');
     expect(metaCss).not.toContain('.message-line:hover .weq-message-provenance.is-side');
 

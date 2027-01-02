@@ -13,11 +13,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TheaterPacket } from '@weq/service';
 import { createTemplateDemoData } from './support/templateDemoData';
 import { ChatTheaterEntry } from '../src/renderer/src/components/chatTheater/ChatTheaterEntry';
-import {
-  ChatTheaterStage,
-  formatTheaterClock,
-} from '../src/renderer/src/components/chatTheater/ChatTheaterStage';
-import { formatClipTimeRange } from '../src/renderer/src/components/chatTheater/ChatTheaterHighlightsView';
+import { ChatTheaterStage } from '../src/renderer/src/components/chatTheater/ChatTheaterStage';
+import { formatTheaterClock } from '../src/renderer/src/components/chatTheater/ChatTheaterStage.shared';
+import { formatClipTimeRange } from '../src/renderer/src/components/chatTheater/ChatTheaterHighlightsView.shared';
 import { readStagePalette } from '../src/renderer/src/components/chatTheater/exportWebm';
 import { buildOfflineTheaterHtml } from '../src/renderer/src/components/chatTheater/exportOfflineHtml';
 import type { ChatTheaterController } from '../src/renderer/src/components/chatTheater/useChatTheater';

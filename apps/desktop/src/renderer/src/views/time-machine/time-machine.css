@@ -38,7 +38,7 @@
   align-items: center;
   gap: 2px;
   height: 34px;
-  padding: 3px 5px 3px 6px;
+  padding: 3px 6px;
   border-radius: 999px;
   transition:
     box-shadow 160ms ease,
@@ -257,7 +257,7 @@
   outline: none;
 }
 
-.weq-tm-scrubber-track:focus-visible {
+:where(:root:not([data-weq-input-modality='pointer'])) .weq-tm-scrubber-track:focus-visible {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--weq-accent, #3b82f6) 45%, transparent);
   border-radius: 6px;
 }

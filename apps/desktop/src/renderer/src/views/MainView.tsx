@@ -702,7 +702,7 @@ import { ChatSidebarContent } from '../im-template/template/chatSidebarContent';
 import {
   composeMessageRenderers,
   type MessageRenderer,
-} from '../im-template/template/messageRenderers';
+} from '../im-template/template/messageRenderers.shared';
 import type {
   Contact,
   Conversation,

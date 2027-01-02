@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openLink, soleLink, splitLinks } from '../src/renderer/src/lib/linkify';
 import { useDialog } from '../src/renderer/src/components/Dialog.shared';
-import { renderDefaultMessageContent } from '../src/renderer/src/im-template/template/messageRenderers';
+import { renderDefaultMessageContent } from '../src/renderer/src/im-template/template/messageRenderers.shared';
 
 const target = vi.hoisted(() => ({ web: true, external: vi.fn() }));
 vi.mock('../src/renderer/src/lib/target.shared', () => ({

@@ -5,7 +5,8 @@ import {
   type MediaUnavailableState,
 } from '../../../../shared/media_placeholder';
 import { LoadingSpinner } from '../../components/LoadingIndicator';
-import { describeMediaPlaceholder, MediaPlaceholderBody } from '../../components/MediaPlaceholder';
+import { MediaPlaceholderBody } from '../../components/MediaPlaceholder';
+import { describeMediaPlaceholder } from '../../components/MediaPlaceholder.shared';
 import { OverlayLayer } from '../../components/OverlayLayer';
 import { fetchChatThumbnailWithMeta, isMediaUnavailableReply } from '../../lib/chatThumbnail';
 import { topSurface } from '../../lib/surfaceEscape';

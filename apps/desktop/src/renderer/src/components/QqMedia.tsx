@@ -99,7 +99,8 @@ import {
   type MediaPlaceholderState,
   type MediaUnavailableState,
 } from '../../../shared/media_placeholder';
-import { describeMediaPlaceholder, MediaPlaceholderBody } from './MediaPlaceholder';
+import { MediaPlaceholderBody } from './MediaPlaceholder';
+import { describeMediaPlaceholder } from './MediaPlaceholder.shared';
 import '../styles/media-preview.css';
 
 type Data = Record<string, unknown>;

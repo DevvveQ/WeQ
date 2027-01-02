@@ -45,10 +45,8 @@ import {
   formatHomeMoment,
   type HomeMomentInfo,
 } from './chatHome.helpers';
-import {
-  ChatHomeOnThisDayCapsule,
-  isOnThisDayHomeEnabled,
-} from './on-this-day/ChatHomeOnThisDayCapsule';
+import { ChatHomeOnThisDayCapsule } from './on-this-day/ChatHomeOnThisDayCapsule';
+import { isOnThisDayHomeEnabled } from './on-this-day/ChatHomeOnThisDayCapsule.shared';
 import '../styles/home-layout.css';
 
 interface Verse {
