@@ -567,18 +567,25 @@ export interface RenderQqDynamicElement {
   data: BaseRenderData & {
     dynamicType: number;
     dynamicId: string;
-    dynamicDesc: {
+    /** 卡片展示模板 id（QQ `TofuRecordElement.beancurstyle`，tag 48174）。 */
+    dynamicFlag48174?: number;
+    dynamicDesc?: {
       mainDesc?: string;
       subDesc?: string;
     };
-    dynamicDesc2: {
+    dynamicDesc2?: {
       mainDesc?: string;
       subDesc?: string;
     };
+    /** 48176 repeated `TofuContent` 正文段落列表。 */
+    dynamicContents?: Array<{
+      mainDesc?: string;
+      subDesc?: string;
+    }>;
     dynamicCoverUrl: string;
     dynamicZoneLogoUrl: string;
-    /** 实测可重复出现两次（如密友绑定场景，双方各自的 uin）。 */
-    dynamicPublisherUin: number[];
+    /** 48182 `uinlist`（uint64 转十进制字符串数组，按模板语义不同并非恒为发布者）。 */
+    dynamicPublisherUin: string[];
     dynamicPublisherUid?: string;
     dynamicMeta: string;
     dynamicTags?: Array<{
@@ -1324,16 +1331,26 @@ function mapEmojiBounce(el: EmojiBounceElement): RenderEmojiBounceElement {
 }
 
 function mapQqDynamic(el: QqDynamicElement): RenderQqDynamicElement {
+  const dynamicContents =
+    el.dynamicContents && el.dynamicContents.length > 0
+      ? el.dynamicContents
+      : el.dynamicDesc2
+        ? [el.dynamicDesc2]
+        : undefined;
   return {
     type: 'qqDynamic',
     data: {
       dynamicType: el.dynamicType,
       dynamicId: el.dynamicId,
-      dynamicDesc: el.dynamicDesc,
-      dynamicDesc2: el.dynamicDesc2,
+      ...(el.dynamicFlag48174 !== undefined ? { dynamicFlag48174: el.dynamicFlag48174 } : {}),
+      ...(el.dynamicDesc ? { dynamicDesc: el.dynamicDesc } : {}),
+      ...(el.dynamicDesc2 ? { dynamicDesc2: el.dynamicDesc2 } : {}),
+      ...(dynamicContents ? { dynamicContents } : {}),
       dynamicCoverUrl: el.dynamicCoverUrl,
       dynamicZoneLogoUrl: el.dynamicZoneLogoUrl,
-      dynamicPublisherUin: el.dynamicPublisherUin,
+      dynamicPublisherUin: (el.dynamicPublisherUin ?? [])
+        .map((u) => toIdString(u))
+        .filter((u): u is string => Boolean(u && u !== '0')),
       dynamicPublisherUid: el.dynamicPublisherUid,
       dynamicMeta: el.dynamicMeta,
       dynamicTags: el.dynamicTags,

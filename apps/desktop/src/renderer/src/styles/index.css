@@ -8714,9 +8714,21 @@ html[data-theme='dark'] .weq-share-location-card.is-live .weq-ark-map-name {
 
 .weq-dynamic-publisher {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
   margin-bottom: 8px;
+}
+.weq-dynamic-subject-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.weq-dynamic-subject-sep {
+  font-size: 12px;
+  color: #a6a6a6;
 }
 .weq-dynamic-publisher-name {
   font-size: 13px;
@@ -8750,20 +8762,84 @@ html[data-theme='dark'] .weq-share-location-card.is-live .weq-ark-map-name {
   margin-bottom: 8px;
 }
 
-/* dynamicMeta 里 schema-free 解出来的可读片段（目前只见于互动认证卡），虚线边框
-   区别于 dynamicTags 的实心徽章，提示这是"尽力而为"解析出来的内容。 */
+/* 新好友迷你资料卡（dynamicType=11 / oidb_0xe9b）结构化区块 */
+.weq-dynamic-minicard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.weq-dynamic-mini-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 12px;
+  color: #666666;
+}
+.weq-dynamic-mini-source {
+  color: #8c8c8c;
+}
 .weq-dynamic-highlights {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-bottom: 8px;
 }
 .weq-dynamic-highlight-item {
   font-size: 12px;
   padding: 2px 8px;
   border-radius: 999px;
-  border: 1px dashed #d8d8db;
-  color: #737373;
+  background: #f4f4f6;
+  color: #595959;
+}
+.weq-dynamic-mini-signature {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #595959;
+  padding-left: 8px;
+  border-left: 2px solid #e1e2e6;
+  word-break: break-word;
+}
+.weq-dynamic-mini-photos {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.weq-dynamic-mini-photo {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  display: block;
+  border-radius: 6px;
+  background: #f0f0f0;
+}
+.weq-dynamic-mini-quests {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.weq-dynamic-mini-quest {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #f7f7f9;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.weq-dynamic-mini-quest-q {
+  color: #8c8c8c;
+  margin-bottom: 2px;
+}
+.weq-dynamic-mini-quest-a {
+  color: #262626;
+  white-space: pre-wrap;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.weq-dynamic-minicard + .weq-dynamic-tags {
+  margin-top: 8px;
 }
 
 .weq-dynamic-tags {
@@ -8822,8 +8898,29 @@ html[data-theme='dark'] .weq-dynamic-cover {
   background: rgba(255, 255, 255, 0.06);
 }
 html[data-theme='dark'] .weq-dynamic-highlight-item {
-  border-color: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--weq-fg-secondary);
+}
+html[data-theme='dark'] .weq-dynamic-mini-meta {
+  color: var(--weq-fg-secondary);
+}
+html[data-theme='dark'] .weq-dynamic-mini-source,
+html[data-theme='dark'] .weq-dynamic-subject-sep,
+html[data-theme='dark'] .weq-dynamic-mini-quest-q {
   color: var(--weq-fg-muted);
+}
+html[data-theme='dark'] .weq-dynamic-mini-signature {
+  color: var(--weq-fg-secondary);
+  border-left-color: rgba(255, 255, 255, 0.18);
+}
+html[data-theme='dark'] .weq-dynamic-mini-photo {
+  background: rgba(255, 255, 255, 0.06);
+}
+html[data-theme='dark'] .weq-dynamic-mini-quest {
+  background: rgba(255, 255, 255, 0.06);
+}
+html[data-theme='dark'] .weq-dynamic-mini-quest-a {
+  color: var(--weq-fg-primary);
 }
 html[data-theme='dark'] .weq-dynamic-tag {
   background: rgba(255, 255, 255, 0.08);

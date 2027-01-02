@@ -31,7 +31,10 @@ import {
 } from '../../components/InputStatusEventTip';
 import type { EmptyMessageKind } from '@weq/service';
 import { QqDynamic } from '../../components/QqDynamic';
-import { qqDynamicElementProps } from '../../components/QqDynamic.shared';
+import {
+  qqDynamicContextFromConversation,
+  qqDynamicElementProps,
+} from '../../components/QqDynamic.shared';
 import { SystemMessageContent } from '../../components/MessageProvenance';
 import type { ReactionInteraction } from '../../components/SetEmojiReactions';
 import { isSelfIdentity, selfIdentityValues } from '../../lib/selfIdentity';
@@ -137,7 +140,9 @@ export function GrayTipLine({
       const d = (gt.el.data ?? {}) as Record<string, unknown>;
       return (
         <div className="flex justify-center py-1">
-          <QqDynamic {...qqDynamicElementProps(d)} />
+          <QqDynamic
+            {...qqDynamicElementProps(d, qqDynamicContextFromConversation(conversation, user))}
+          />
         </div>
       );
     }

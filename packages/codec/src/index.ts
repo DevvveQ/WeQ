@@ -27,6 +27,27 @@ export {
   type RecallablePokeTarget,
 } from './domain/msg/poke_event';
 export {
+  QQ_DYNAMIC_TYPE_LABELS,
+  extractQqDynamicContentBlocks,
+  isQqDynamicMiniCard,
+  parseQqDynamicMiniCard,
+  parseQqRichStatusText,
+  qqDynamicContentText,
+  qqDynamicPlainParts,
+  qqDynamicSummaryText,
+  qqDynamicTypeLabel,
+  resolveQqDynamicSubjects,
+  type QqDynamicDescBlock,
+  type QqDynamicLikeData,
+  type QqDynamicMiniCard,
+  type QqDynamicMiniCardBasic,
+  type QqDynamicMiniCardQuest,
+  type QqDynamicMiniCardQzone,
+  type QqDynamicSubject,
+  type QqDynamicSubjectInput,
+  type QqDynamicTagItem,
+} from './domain/msg/qq_dynamic';
+export {
   ANTI_RECALL_INTERCEPT_TIP_TEXTS,
   isAntiRecallInterceptTipData,
   isAntiRecallInterceptTipPreview,

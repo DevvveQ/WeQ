@@ -152,4 +152,22 @@ describe('统一消息纯文本', () => {
       ]),
     ).toBe('> 引用甲\n> 引用乙\nA. 第一项\nB. 第二项\nC. 第三项');
   });
+  it('QQ 动态卡片不泄露 subDesc 颜色码，且支持多段正文与新好友资料卡摘要', () => {
+    const text = plainContentText([
+      {
+        type: 'qqDynamic',
+        data: {
+          dynamicType: 2,
+          dynamicDesc: { mainDesc: '发布了动态', subDesc: '#8C8C8C' },
+          dynamicContents: [
+            { mainDesc: '第一段', subDesc: '#1A1C1E' },
+            { mainDesc: '第二段', subDesc: '#2F71DF' },
+          ],
+        },
+      },
+    ]);
+    expect(text).toBe('[说说动态]\n发布了动态\n第一段第二段');
+    expect(text).not.toContain('#8C8C8C');
+    expect(text).not.toContain('#1A1C1E');
+  });
 });

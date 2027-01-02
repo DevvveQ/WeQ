@@ -786,22 +786,24 @@ export const EmojiBounceElementSchema = BaseElementFieldsSchema.extend({
   emojiBouncePcText: z.string(),
 });
 
+export const QqDynamicDescSchema = z.object({
+  mainDesc: z.string().optional(),
+  subDesc: z.string().optional(),
+});
+
 export const QqDynamicElementSchema = BaseElementFieldsSchema.extend({
   kind: z.literal('qqDynamic'),
   dynamicType: z.number(),
   dynamicId: z.string(),
   dynamicFlag48174: z.number(),
-  dynamicDesc: z.object({
-    mainDesc: z.string().optional(),
-    subDesc: z.string().optional(),
-  }),
-  dynamicDesc2: z.object({
-    mainDesc: z.string().optional(),
-    subDesc: z.string().optional(),
-  }),
+  dynamicDesc: QqDynamicDescSchema.optional(),
+  /** 兼容旧单块视图（指向 `dynamicContents[0]`）；完整多段正文请读 `dynamicContents`。 */
+  dynamicDesc2: QqDynamicDescSchema.optional(),
+  /** `48176` repeated `TofuContent` 正文段落列表。 */
+  dynamicContents: z.array(QqDynamicDescSchema).optional(),
   dynamicCoverUrl: z.string(),
   dynamicZoneLogoUrl: z.string(),
-  dynamicPublisherUin: z.array(z.number()),
+  dynamicPublisherUin: z.array(z.union([z.bigint(), z.number(), z.string()])),
   dynamicPublisherUid: z.string().optional(),
   dynamicMeta: z.string(),
   dynamicTags: QqDynamicTagListSchema,

@@ -1,5 +1,5 @@
 import type { AiImageOutcome } from '@weq/agentlab';
-import { FaceSubType } from '@weq/codec';
+import { FaceSubType, qqDynamicSummaryText, type QqDynamicLikeData } from '@weq/codec';
 import { formatUnixTime } from '@weq/time';
 import { parseArkData, resolveArkCard } from '../common/arkCards';
 import { bundledSystemFaceText, suppliedSystemFaceText } from '../common/system_face_text';
@@ -32,8 +32,12 @@ export interface SuggestionElement {
   pttDuration?: unknown;
   pttTranscript?: unknown;
   shareLocationText?: unknown;
+  dynamicType?: unknown;
+  dynamicFlag48174?: unknown;
   dynamicDesc?: unknown;
   dynamicDesc2?: unknown;
+  dynamicContents?: unknown;
+  dynamicMeta?: unknown;
   walletDetail?: unknown;
   callSummary?: unknown;
   duration?: unknown;
@@ -351,16 +355,7 @@ function suggestionAttachments(
       return [{ kind, title: title ? truncate(title, MAX_ATTACHMENT_TITLE_CHARS) : undefined }];
     }
     if (element.kind === 'qqDynamic') {
-      const d1 = record(element.dynamicDesc);
-      const d2 = record(element.dynamicDesc2);
-      const title = [
-        nonempty(d1.mainDesc),
-        nonempty(d1.subDesc),
-        nonempty(d2.mainDesc),
-        nonempty(d2.subDesc),
-      ]
-        .filter(Boolean)
-        .join(' / ');
+      const title = qqDynamicSummaryText(element as QqDynamicLikeData);
       return [{ kind, title: title ? truncate(title, MAX_ATTACHMENT_TITLE_CHARS) : undefined }];
     }
     if (element.kind === 'wallet') {

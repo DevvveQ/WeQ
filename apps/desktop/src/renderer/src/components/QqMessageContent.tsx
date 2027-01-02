@@ -71,7 +71,7 @@ import { QqCall } from './QqCall';
 import { QqShareLocation } from './QqShareLocation';
 import { isLegacyShareLocationText } from './QqShareLocation.shared';
 import { QqDynamic } from './QqDynamic';
-import { qqDynamicElementProps } from './QqDynamic.shared';
+import { qqDynamicContextFromConversation, qqDynamicElementProps } from './QqDynamic.shared';
 import { QqEmojiBounce } from './QqEmojiBounce';
 import { QqLinkCard } from './QqLinkCard';
 import { QqInlineKeyboard, type KeyboardButton } from './QqInlineKeyboard';
@@ -559,7 +559,16 @@ type CardRenderEnv = {
   conversation?: {
     type?: string;
     id?: string;
-    otherUser?: { id?: string | null } | null;
+    otherUser?: {
+      id?: string | null;
+      uid?: string | null;
+      uin?: string | null;
+      identityLabel?: string;
+      identityValue?: string;
+      displayName?: string;
+      username?: string;
+      avatarUrl?: string | null;
+    } | null;
   };
   forwardSource?: Pick<
     NonNullable<import('../state/forwardWindow').ForwardWindowState['exportSource']>,
@@ -809,7 +818,11 @@ function renderCardNode(
         />
       );
     case 'qqDynamic':
-      return <QqDynamic {...qqDynamicElementProps(data)} />;
+      return (
+        <QqDynamic
+          {...qqDynamicElementProps(data, qqDynamicContextFromConversation(env.conversation))}
+        />
+      );
     case 'multiMsg':
       return (
         <ForwardMultiMsgPreview
@@ -1496,7 +1509,16 @@ function QqMessageContentBody({
     type?: string;
     id?: string;
     /** 私聊里 `otherUser.id` 就是对方 uid。 */
-    otherUser?: { id?: string | null } | null;
+    otherUser?: {
+      id?: string | null;
+      uid?: string | null;
+      uin?: string | null;
+      identityLabel?: string;
+      identityValue?: string;
+      displayName?: string;
+      username?: string;
+      avatarUrl?: string | null;
+    } | null;
   };
 }) {
   const forwardKind = useContext(ForwardKindContext);

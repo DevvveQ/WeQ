@@ -3,7 +3,7 @@
  */
 
 import { stat } from 'node:fs/promises';
-import { isPlaceholderForwardSender } from '@weq/codec';
+import { isPlaceholderForwardSender, qqDynamicSummaryText } from '@weq/codec';
 import { normalizeBotMarkdownElements } from '../../common/bot_markdown';
 import { systemFaceLabel } from '../../common/system_face_text';
 import type { RenderElement } from '../msg_view';
@@ -62,9 +62,11 @@ function renderContent(elements: RenderElement[]): string {
       case 'ark':
         out += '[卡片消息]';
         break;
-      case 'qqDynamic':
-        out += '[动态]';
+      case 'qqDynamic': {
+        const summary = qqDynamicSummaryText(el.data);
+        out += summary ? `[QQ动态: ${summary}]` : '[动态]';
         break;
+      }
       case 'multiMsg':
         out += forwardToText(el.data.forwardMessages, 1);
         break;

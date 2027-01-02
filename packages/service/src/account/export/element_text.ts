@@ -1,5 +1,5 @@
 import { systemFaceLabel } from '../../common/system_face_text';
-import { isPlaceholderForwardSender } from '@weq/codec';
+import { isPlaceholderForwardSender, qqDynamicSummaryText } from '@weq/codec';
 import * as timeFormat from '@weq/time';
 /**
  * 表格与 ChatLab 使用的紧凑正文摘要、媒体路径和表情收集工具。
@@ -111,8 +111,8 @@ export function elementToText(el: RenderElement, depth = 0): string {
     case 'emojiBounce':
       return el.data.emojiBounceTextSummary || el.data.emojiBouncePcText || '[表情]';
     case 'qqDynamic': {
-      const main = el.data.dynamicDesc?.mainDesc || el.data.dynamicDesc2?.mainDesc || '';
-      return main ? `[QQ动态: ${main}]` : '[动态]';
+      const summary = qqDynamicSummaryText(el.data);
+      return summary ? `[QQ动态: ${summary}]` : '[动态]';
     }
     case 'multiMsg':
       return forwardToText(el.data.forwardMessages, depth + 1);

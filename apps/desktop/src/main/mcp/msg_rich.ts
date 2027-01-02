@@ -11,11 +11,15 @@
  */
 
 import {
+  isQqDynamicMiniCard,
   isRecalledPokeTip,
+  parseQqDynamicMiniCard,
   POKE_DETAILED_ID,
   POKE_RECALL_FALLBACK_TEXT,
   parsePokeParties,
+  qqDynamicSummaryText,
   type PokeRecallInspectInput,
+  type QqDynamicLikeData,
 } from '@weq/codec';
 import {
   chatImageFileLocalPath,
@@ -382,10 +386,28 @@ export function elementAiPayload(el: RenderElement): Record<string, unknown> {
       if (Array.isArray(d.callSummary)) out.callSummary = d.callSummary;
       break;
     case 'qqDynamic': {
-      const desc = d.dynamicDesc as Record<string, unknown> | undefined;
-      const desc2 = d.dynamicDesc2 as Record<string, unknown> | undefined;
-      const main = str(desc?.mainDesc) || str(desc2?.mainDesc);
-      if (main) out.title = main;
+      const dynamicData = d as QqDynamicLikeData;
+      const summary = qqDynamicSummaryText(dynamicData);
+      if (summary) out.title = summary;
+      if (isQqDynamicMiniCard(dynamicData)) {
+        const mini = parseQqDynamicMiniCard(dynamicData.dynamicMeta);
+        if (mini) {
+          if (mini.basic) out.basicProfile = mini.basic;
+          if (mini.labels.length > 0) out.labels = mini.labels;
+          if (mini.signatures.length > 0) out.signatures = mini.signatures;
+          if (mini.quests.length > 0) {
+            out.quests = mini.quests.map(({ question, answer }) => ({ question, answer }));
+          }
+          const photos = [
+            ...new Set([
+              ...(mini.qzone?.imageUrls ?? []),
+              ...mini.selectedPics,
+              ...mini.circleImages,
+            ]),
+          ];
+          if (photos.length > 0) out.photoUrls = photos;
+        }
+      }
       if (str(d.dynamicCoverUrl)) out.coverUrl = str(d.dynamicCoverUrl);
       break;
     }

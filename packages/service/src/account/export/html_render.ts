@@ -3,7 +3,7 @@
  */
 
 import { stat } from 'node:fs/promises';
-import { isPlaceholderForwardSender, type MsgDecoration } from '@weq/codec';
+import { isPlaceholderForwardSender, qqDynamicSummaryText, type MsgDecoration } from '@weq/codec';
 import { marked } from 'marked';
 import { systemFaceLabel } from '../../common/system_face_text';
 import { normalizeBotMarkdownElements } from '../../common/bot_markdown';
@@ -258,8 +258,8 @@ function renderElement(
       return `<span class="graytip-text">${escapeHtml(summary || '[表情]')}</span>`;
     }
     case 'qqDynamic': {
-      const main = el.data.dynamicDesc?.mainDesc || el.data.dynamicDesc2?.mainDesc || '';
-      return `<span class="graytip-text">${main ? escapeHtml(main) : '[动态]'}</span>`;
+      const summary = qqDynamicSummaryText(el.data);
+      return `<span class="graytip-text">${summary ? escapeHtml(summary) : '[动态]'}</span>`;
     }
     case 'call': {
       const summary = Array.isArray(el.data.callSummary)

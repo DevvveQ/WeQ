@@ -175,6 +175,15 @@ export function decodeElement(wire: ProtoDecodeStructType<typeof ElementWire>): 
     } as Element;
   }
 
+  if (type === ElementType.QQ_DYNAMIC) {
+    const dynamicContents = wire.dynamicContents ?? [];
+    return {
+      ...wire,
+      kind: 'qqDynamic',
+      ...(dynamicContents.length > 0 ? { dynamicContents, dynamicDesc2: dynamicContents[0] } : {}),
+    } as Element;
+  }
+
   const kind = TYPE_TO_KIND[type];
   if (!kind) return makeUnknown(wire, wire.elementType ?? 0);
   return { kind, ...wire } as Element;
@@ -255,6 +264,39 @@ export function encodeElement(el: Element): ProtoEncodeStructType<typeof Element
         : {}),
       ...(actionUsers ? { actionUsers } : {}),
       ...(!actionInitiator && actionTarget ? { actionTarget } : {}),
+      elementType: KIND_TO_TYPE[kind as KnownKind],
+    } as ProtoEncodeStructType<typeof ElementWire>;
+  }
+  if (kind === 'qqDynamic') {
+    const { dynamicDesc2, dynamicContents, dynamicPublisherUin, ...restWithoutDynamic } = rest as {
+      dynamicDesc2?: { mainDesc?: string; subDesc?: string };
+      dynamicContents?: Array<{ mainDesc?: string; subDesc?: string }>;
+      dynamicPublisherUin?: Array<bigint | number | string>;
+    } & Record<string, unknown>;
+    const contents =
+      Array.isArray(dynamicContents) && dynamicContents.length > 0
+        ? dynamicContents
+        : dynamicDesc2 &&
+            (dynamicDesc2.mainDesc !== undefined || dynamicDesc2.subDesc !== undefined)
+          ? [dynamicDesc2]
+          : undefined;
+    const uins = Array.isArray(dynamicPublisherUin)
+      ? dynamicPublisherUin.flatMap((u) => {
+          if (typeof u === 'bigint') return u >= 0n ? [u] : [];
+          if (typeof u === 'number') {
+            return Number.isInteger(u) && u >= 0 ? [BigInt(u)] : [];
+          }
+          if (typeof u === 'string') {
+            const s = u.trim();
+            return /^\d+$/.test(s) ? [BigInt(s)] : [];
+          }
+          return [];
+        })
+      : undefined;
+    return {
+      ...restWithoutDynamic,
+      ...(contents ? { dynamicContents: contents } : {}),
+      ...(uins ? { dynamicPublisherUin: uins } : {}),
       elementType: KIND_TO_TYPE[kind as KnownKind],
     } as ProtoEncodeStructType<typeof ElementWire>;
   }

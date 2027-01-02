@@ -1,4 +1,4 @@
-import { FaceSubType } from '@weq/codec';
+import { FaceSubType, qqDynamicPlainParts, type QqDynamicLikeData } from '@weq/codec';
 import { eventTimeFormatter } from '@weq/time';
 import { arkClipboardText, cardClipboardText } from './cardClipboard';
 import { normalizeBotMarkdownElements } from './bot_markdown';
@@ -120,13 +120,14 @@ export function plainElementText(
     }
     case 'shareLocation':
       return cardClipboardText('位置卡片', [data.shareLocationText]);
-    case 'qqDynamic':
-      return cardClipboardText('QQ 动态卡片', [
-        record(data.dynamicDesc).mainDesc,
-        record(data.dynamicDesc).subDesc,
-        record(data.dynamicDesc2).mainDesc,
-        record(data.dynamicDesc2).subDesc,
+    case 'qqDynamic': {
+      const parts = qqDynamicPlainParts(data as QqDynamicLikeData);
+      return cardClipboardText(parts.label === 'QQ动态' ? 'QQ 动态卡片' : parts.label, [
+        parts.headline,
+        parts.body,
+        ...parts.details,
       ]);
+    }
     case 'multiMsg':
     case 'forward': {
       if (depth >= 8 || !Array.isArray(data.forwardMessages) || !data.forwardMessages.length)

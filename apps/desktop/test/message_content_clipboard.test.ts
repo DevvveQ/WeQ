@@ -131,9 +131,16 @@ describe('消息内容复制', () => {
     ).toContain('[位置卡片]\n合成地点');
     expect(
       messageContentText([
-        { type: 'qqDynamic', data: { dynamicDesc: { mainDesc: '合成动态', subDesc: '基础信息' } } },
+        {
+          type: 'qqDynamic',
+          data: {
+            dynamicType: 2,
+            dynamicDesc: { mainDesc: '合成动态', subDesc: '#8C8C8C' },
+            dynamicContents: [{ mainDesc: '基础信息', subDesc: '#1A1C1E' }],
+          },
+        },
       ]),
-    ).toContain('[QQ 动态卡片]\n合成动态\n基础信息');
+    ).toBe('[说说动态]\n合成动态\n基础信息');
     const markdown = [
       { type: 'markdown', data: { markdownContent: '合成正文' } },
       { type: 'text', data: { textContent: '合成正文' } },

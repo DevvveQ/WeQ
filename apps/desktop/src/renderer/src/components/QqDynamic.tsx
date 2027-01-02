@@ -1,24 +1,24 @@
 /**
- * QQ 动态提示卡 (elementType=26 / QQ_DYNAMIC, QQ 内部名 TOFU)。
+ * QQ 豆腐块 / 动态提示卡 (elementType=26 / QQ_DYNAMIC, QQ 内部名 TOFU)。
  *
- * 好友说说、生日礼物提醒、装扮变更、匿名问答回复、密友绑定……一整类"资料/空间动态"
- * 通知共用这一个 element，靠 `dynamicType` 区分场景（真实枚举含义见
- * docs/database/nt_msg/elements/qq-dynamic.md，是全表扫描实测出来的，不是猜的）。
- *
- * 之前这里直接复用 ark 卡片的 `weq-ark-*` 视觉语言、只画了 mainDesc/封面/空间
- * logo 四个字段，是当前渲染里信息损耗最大的一块：
- *   - mainDesc/subDesc 各带一个十六进制颜色（QQ 原生拿来给文案上色），完全没用到；
- *   - 发布者只有 uin/uid，没有昵称头像，之前干脆不显示是谁；
- *   - dynamicMeta 里的跳转链接 (jumpUrl/jump_h5) 没接，卡片点了没反应；
- *   - dynamicType=11（互动认证/认识多久）正文其实压根不在 mainDesc 里，而是塞在
- *     dynamicMeta 一段 base64 编码的嵌套 protobuf 里，之前完全是空的。
- *
- * subDesc 颜色只做成强调色圆点/顶栏，不直接套在文字上——那是 QQ 给浅色气泡背景
- * 设计的颜色（样本里出现过 #000000/#03081A 这种深色文案色），直接当文字色在 WeQ
- * 深色主题下会读不清，正文统一走主题色。
+ * 好友说说、个性签名、生日礼物提醒、装扮变更、匿名问答、密友绑定、新好友迷你资料卡……
+ * 共用这一个 element，按 `busiid`（`dynamicType`）与 `beancurstyle`（`dynamicFlag48174`）
+ * 区分场景与主体身份（协议核验见 docs/database/nt_msg/elements/qq-dynamic.md）：
+ *   - `busiid=11` / `beancurstyle=6` 为新好友迷你资料卡：`48182`（`uinlist`）是自己，
+ *     卡片主体应取会话对方（`peer`），正文是 `48183` 中 base64 编码的 `oidb_0xe9b$RspBody`；
+ *   - 双人卡（如 `busiid=22` 密友绑定、`15` 节日提醒）`48182` 包含双方 uin，并排展示双人；
+ *   - `48176`（`contentlist`）为 repeated 正文段落列表，`48179`（`subDesc`）是十六进制强调色，
+ *     仅用于顶栏装饰，不直接套文字以免在深色主题下读不清。
  */
 
-import { useContext, useEffect, useState, type ComponentType, type ReactElement } from 'react';
+import {
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentType,
+  type ReactElement,
+} from 'react';
 import { QzoneCardNavigationContext, qzoneDynamicTarget } from '../lib/qzoneNavigation';
 import {
   Bell,
@@ -31,9 +31,16 @@ import {
   Rss,
   Sparkles,
   ThumbsUp,
-  Users,
+  UserRound,
 } from 'lucide-react';
-import { decode as decodeRawProto, type RawField } from '@weq/codec/raw';
+import {
+  isQqDynamicMiniCard,
+  parseQqDynamicMiniCard,
+  qqDynamicContentText,
+  qqDynamicTypeLabel,
+  resolveQqDynamicSubjects,
+  type QqDynamicSubject,
+} from '@weq/codec';
 import { cachedAvatarUrl } from '../lib/avatarCache';
 import { CardPreviewImage } from './CardPreviewImage';
 import { QqAvatar } from './QqAvatar';
@@ -41,24 +48,27 @@ import { ProfileAvatar } from './ProfileAvatar';
 import { client } from '../trpc/client';
 import type { DynamicDesc, DynamicTag } from './QqDynamic.shared';
 
-/** dynamicType 真实枚举（扫描实测），未覆盖到的取值走 Rss 通用兜底。 */
-const DYNAMIC_TYPE_META: Record<
-  number,
-  { label: string; icon: ComponentType<{ size?: number; strokeWidth?: number }> }
-> = {
-  1: { label: '个性签名', icon: Quote },
-  2: { label: '说说动态', icon: Newspaper },
-  6: { label: '生日提醒', icon: Gift },
-  11: { label: '互动认证', icon: Users },
-  13: { label: '匿名问答', icon: HelpCircle },
-  15: { label: '节日提醒', icon: Bell },
-  16: { label: '点赞提醒', icon: ThumbsUp },
-  17: { label: '装扮变更', icon: Sparkles },
-  18: { label: '互动提醒', icon: Heart },
-  22: { label: '密友绑定', icon: Link2 },
+/** `dynamicType`（`busiid`）图标映射，未覆盖取值走 Rss 通用兜底。 */
+const DYNAMIC_TYPE_ICON: Record<number, ComponentType<{ size?: number; strokeWidth?: number }>> = {
+  1: Quote,
+  2: Newspaper,
+  6: Gift,
+  11: UserRound,
+  13: HelpCircle,
+  15: Bell,
+  16: ThumbsUp,
+  17: Sparkles,
+  18: Heart,
+  22: Link2,
 };
 
-/** dynamicMeta 的 JSON 形态里挑一个可点开的 https 链接（内部协议 jump_schema 打不开，忽略）。 */
+interface ResolvedProfile {
+  nick?: string;
+  remark?: string;
+  avatarUrl?: string;
+}
+
+/** dynamicMeta 的 JSON 形态里挑一个可点开的 https 链接（内部协议 jump_schema 另走 qzoneDynamicTarget）。 */
 function extractDynamicLink(meta: string | undefined): string | undefined {
   if (!meta) return undefined;
   try {
@@ -68,99 +78,105 @@ function extractDynamicLink(meta: string | undefined): string | undefined {
       if (typeof v === 'string' && /^https?:\/\//i.test(v)) return v;
     }
   } catch {
-    /* 不是 JSON —— 走 base64 protobuf 分支，见 extractMetaHighlights */
+    /* 非 JSON（如 MiniCard 的 base64 protobuf） */
   }
   return undefined;
 }
 
-/**
- * dynamicMeta 还可能是 base64 编码的嵌套 protobuf（目前只在 dynamicType=11 见过），
- * 没有专门建模（字段含义需要更多样本交叉验证）。这里用 codec 里 schema-free 的通用
- * 解码器把所有 UTF-8 叶子字符串捞出来做"尽力而为"展示——解不出来就什么都不显示，
- * 不影响卡片其余部分渲染，也绝不抛错。
- */
-function extractMetaHighlights(meta: string | undefined): string[] {
-  if (!meta || /^[{[]/.test(meta.trim())) return [];
-  try {
-    const bytes = Uint8Array.from(atob(meta), (c) => c.charCodeAt(0));
-    const out: string[] = [];
-    const walk = (fields: RawField[]): void => {
-      for (const f of fields) {
-        const g = f.guesses[0];
-        if (!g) continue;
-        if (g.kind === 'len-nested') walk(g.value);
-        else if (g.kind === 'len-utf8') {
-          const text = g.value.trim();
-          if (text && text.length <= 40 && !/^https?:\/\//i.test(text)) out.push(text);
-        }
-      }
-    };
-    walk(decodeRawProto(bytes));
-    return [...new Set(out)].slice(0, 6);
-  } catch {
-    return [];
-  }
-}
-
 export function QqDynamic({
   dynamicType,
+  dynamicFlag48174,
+  dynamicId,
   desc,
   desc2,
+  contents,
   coverUrl,
   zoneLogoUrl,
   publisherUin,
   meta,
   tags,
+  peer,
+  selfUin,
 }: {
   dynamicType?: number;
+  dynamicFlag48174?: number;
+  dynamicId?: string;
   desc?: DynamicDesc;
   desc2?: DynamicDesc;
+  contents?: ReadonlyArray<DynamicDesc>;
   coverUrl?: string;
   zoneLogoUrl?: string;
-  /** 实测可重复出现两次（如密友绑定场景，双方各自的 uin）；取第一个做展示身份。 */
-  publisherUin?: number[];
+  /** `48182` `uinlist`（相关方 uin 列表，并非恒为发布者）。 */
+  publisherUin?: ReadonlyArray<string | number | bigint>;
   meta?: string;
-  tags?: DynamicTag[];
+  /** `48189` `actionButtons` 快捷互动项。 */
+  tags?: ReadonlyArray<DynamicTag>;
+  peer?: QqDynamicSubject;
+  selfUin?: string;
 }): ReactElement {
   const navigate = useContext(QzoneCardNavigationContext);
-  const [publisher, setPublisher] = useState<{
-    nick?: string;
-    remark?: string;
-    avatarUrl?: string;
-  } | null>(null);
+  const [profiles, setProfiles] = useState<Record<string, ResolvedProfile>>({});
 
-  const primaryUin = publisherUin?.[0];
+  const subjects = useMemo(
+    () =>
+      resolveQqDynamicSubjects({
+        dynamicType,
+        dynamicFlag48174,
+        dynamicId,
+        publisherUin,
+        peer,
+        selfUin,
+      }),
+    [dynamicType, dynamicFlag48174, dynamicId, publisherUin, peer, selfUin],
+  );
 
-  // 元素本身不带昵称/头像，只有 uin —— 按 uin 查一次已缓存的 profile 补全身份。
-  // 查不到（陌生人/未缓存）就用「QQ号 xxx」兜底，绝不为了这一张卡片额外抓取。
+  const uinsToLookupKey = subjects
+    .filter((s) => s.uin && !s.name)
+    .map((s) => s.uin!)
+    .join(',');
+
+  // 元素本身不带昵称/头像，仅对尚未由会话上下文补全的 uin 查一次已缓存资料；
+  // 查不到就用「QQ号 xxx」兜底，绝不为了单张卡片额外抓取网络。
   useEffect(() => {
-    setPublisher(null);
-    if (!primaryUin) return undefined;
+    setProfiles({});
+    if (!uinsToLookupKey) return undefined;
+    const uins = uinsToLookupKey.split(',').filter(Boolean);
     let alive = true;
-    client.account.getProfileByUin
-      .query({ uin: String(primaryUin) })
-      .then((p) => {
-        if (alive && p) setPublisher(p);
-      })
-      .catch(() => {});
+    void Promise.all(
+      uins.map(async (uin) => {
+        const p = await client.account.getProfileByUin.query({ uin }).catch(() => null);
+        return [uin, p] as const;
+      }),
+    ).then((entries) => {
+      if (!alive) return;
+      const next: Record<string, ResolvedProfile> = {};
+      for (const [uin, p] of entries) {
+        if (p) next[uin] = p;
+      }
+      if (Object.keys(next).length > 0) setProfiles(next);
+    });
     return () => {
       alive = false;
     };
-  }, [primaryUin]);
+  }, [uinsToLookupKey]);
 
-  const typeMeta = dynamicType !== undefined ? DYNAMIC_TYPE_META[dynamicType] : undefined;
-  const HeaderIcon = typeMeta?.icon ?? Rss;
-  const headerLabel = typeMeta?.label ?? 'QQ动态';
+  const isMiniCard = isQqDynamicMiniCard({ dynamicType, dynamicFlag48174 });
+  const HeaderIcon = isMiniCard
+    ? UserRound
+    : ((dynamicType !== undefined ? DYNAMIC_TYPE_ICON[dynamicType] : undefined) ?? Rss);
+  const headerLabel = qqDynamicTypeLabel(dynamicType, dynamicFlag48174);
   const accentColor = desc?.subDesc || '#8c8c8c';
 
   const headline = desc?.mainDesc?.trim() || headerLabel;
   const isSignature = dynamicType === 1;
-  const content = desc2?.mainDesc?.trim() || (isSignature ? '原消息未保存个签内容' : '');
-  const publisherName =
-    publisher?.remark || publisher?.nick || (primaryUin ? `QQ号 ${primaryUin}` : '');
+  const rawContent = qqDynamicContentText({ dynamicContents: contents, dynamicDesc2: desc2 });
+  const content = rawContent || (isSignature ? '原消息未保存个签内容' : '');
 
   const jump = extractDynamicLink(meta);
-  const highlights = extractMetaHighlights(meta);
+  const miniCard = useMemo(
+    () => (isMiniCard ? parseQqDynamicMiniCard(meta) : null),
+    [isMiniCard, meta],
+  );
   const target = qzoneDynamicTarget(meta, dynamicType);
   const onOpen =
     target && navigate
@@ -168,6 +184,30 @@ export function QqDynamic({
       : jump
         ? () => window.open(jump, '_blank')
         : undefined;
+
+  const miniMetaParts = useMemo(() => {
+    if (!miniCard?.basic) return [];
+    const parts: string[] = [];
+    if (miniCard.basic.gender === 'male') parts.push('男');
+    else if (miniCard.basic.gender === 'female') parts.push('女');
+    if (miniCard.basic.age) parts.push(`${miniCard.basic.age}岁`);
+    if (miniCard.basic.place) parts.push(miniCard.basic.place);
+    return parts;
+  }, [miniCard]);
+
+  const miniPhotos = useMemo(() => {
+    if (!miniCard) return [];
+    return [
+      ...new Set([
+        ...(miniCard.qzone?.imageUrls ?? []),
+        ...miniCard.selectedPics,
+        ...miniCard.circleImages,
+      ]),
+    ].slice(0, 3);
+  }, [miniCard]);
+
+  const isQzoneFooter =
+    dynamicType === 2 || Boolean(target) || Boolean(jump && /qzone\.qq\.com/i.test(jump));
 
   return (
     <div
@@ -190,19 +230,35 @@ export function QqDynamic({
           <span>{headline}</span>
         </div>
 
-        {primaryUin ? (
+        {subjects.length > 0 ? (
           <div className="weq-dynamic-publisher">
-            <ProfileAvatar
-              className="weq-identity-link"
-              target={{
-                identity: String(primaryUin),
-                name: publisherName,
-                avatarUrl: publisher?.avatarUrl,
-              }}
-            >
-              <QqAvatar uin={String(primaryUin)} url={publisher?.avatarUrl} size={28} />
-              <span className="weq-dynamic-publisher-name">{publisherName}</span>
-            </ProfileAvatar>
+            {subjects.map((subject, idx) => {
+              const profile = subject.uin ? profiles[subject.uin] : undefined;
+              const displayName =
+                subject.name ||
+                profile?.remark ||
+                profile?.nick ||
+                (subject.uin ? `QQ号 ${subject.uin}` : subject.uid || '');
+              const avatarUrl = subject.avatarUrl ?? profile?.avatarUrl ?? undefined;
+              const identity = subject.uid || subject.uin || '';
+              return (
+                <span key={identity || idx} className="weq-dynamic-subject-entry">
+                  {idx > 0 ? <span className="weq-dynamic-subject-sep">·</span> : null}
+                  <ProfileAvatar
+                    className="weq-identity-link"
+                    target={{
+                      identity,
+                      ...(subject.uin ? { uin: subject.uin } : {}),
+                      name: displayName,
+                      avatarUrl,
+                    }}
+                  >
+                    <QqAvatar uin={subject.uin} url={avatarUrl} size={28} />
+                    <span className="weq-dynamic-publisher-name">{displayName}</span>
+                  </ProfileAvatar>
+                </span>
+              );
+            })}
           </div>
         ) : null}
 
@@ -217,13 +273,59 @@ export function QqDynamic({
           />
         ) : null}
 
-        {highlights.length > 0 ? (
-          <div className="weq-dynamic-highlights">
-            {highlights.map((h) => (
-              <span key={h} className="weq-dynamic-highlight-item">
-                {h}
-              </span>
-            ))}
+        {miniCard ? (
+          <div className="weq-dynamic-minicard">
+            {miniMetaParts.length > 0 || miniCard.basic?.addFriendSource ? (
+              <div className="weq-dynamic-mini-meta">
+                {miniMetaParts.length > 0 ? <span>{miniMetaParts.join(' · ')}</span> : null}
+                {miniCard.basic?.addFriendSource ? (
+                  <span className="weq-dynamic-mini-source">
+                    来自 {miniCard.basic.addFriendSource}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+
+            {miniCard.labels.length > 0 ? (
+              <div className="weq-dynamic-highlights">
+                {miniCard.labels.map((label) => (
+                  <span key={label} className="weq-dynamic-highlight-item">
+                    {label}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+
+            {miniCard.signatures.length > 0 ? (
+              <div className="weq-dynamic-mini-signature">{miniCard.signatures[0]}</div>
+            ) : null}
+
+            {miniPhotos.length > 0 ? (
+              <div className="weq-dynamic-mini-photos">
+                {miniPhotos.map((url) => (
+                  <CardPreviewImage
+                    key={url}
+                    className="weq-dynamic-mini-photo"
+                    src={url}
+                    hideUnavailable
+                    previewable={!onOpen}
+                  />
+                ))}
+              </div>
+            ) : null}
+
+            {miniCard.quests.length > 0 ? (
+              <div className="weq-dynamic-mini-quests">
+                {miniCard.quests.slice(0, 2).map((q, idx) => (
+                  <div key={q.id || idx} className="weq-dynamic-mini-quest">
+                    {q.question ? (
+                      <div className="weq-dynamic-mini-quest-q">{q.question}</div>
+                    ) : null}
+                    {q.answer ? <div className="weq-dynamic-mini-quest-a">{q.answer}</div> : null}
+                  </div>
+                ))}
+              </div>
+            ) : null}
           </div>
         ) : null}
 
@@ -254,7 +356,7 @@ export function QqDynamic({
               e.currentTarget.style.display = 'none';
             }}
           />
-          <span>QQ 空间</span>
+          <span>{isQzoneFooter ? 'QQ 空间' : headerLabel}</span>
         </div>
       ) : null}
     </div>

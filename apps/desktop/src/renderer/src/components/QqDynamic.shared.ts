@@ -1,49 +1,100 @@
 /**
- * QQ 动态提示卡 (elementType=26 / QQ_DYNAMIC, QQ 内部名 TOFU)。
+ * QQ 豆腐块 / 动态提示卡 (elementType=26 / QQ_DYNAMIC, QQ 内部名 TOFU) 载荷适配。
  *
- * 好友说说、生日礼物提醒、装扮变更、匿名问答回复、密友绑定……一整类"资料/空间动态"
- * 通知共用这一个 element，靠 `dynamicType` 区分场景（真实枚举含义见
- * docs/database/nt_msg/elements/qq-dynamic.md，是全表扫描实测出来的，不是猜的）。
- *
- * 之前这里直接复用 ark 卡片的 `weq-ark-*` 视觉语言、只画了 mainDesc/封面/空间
- * logo 四个字段，是当前渲染里信息损耗最大的一块：
- *   - mainDesc/subDesc 各带一个十六进制颜色（QQ 原生拿来给文案上色），完全没用到；
- *   - 发布者只有 uin/uid，没有昵称头像，之前干脆不显示是谁；
- *   - dynamicMeta 里的跳转链接 (jumpUrl/jump_h5) 没接，卡片点了没反应；
- *   - dynamicTags（如生日祝福语、装扮好评语）整个没画；
- *   - dynamicType=11（互动认证/认识多久）正文其实压根不在 mainDesc 里，而是塞在
- *     dynamicMeta 一段 base64 编码的嵌套 protobuf 里，之前完全是空的。
- *
- * subDesc 颜色只做成强调色圆点/顶栏，不直接套在文字上——那是 QQ 给浅色气泡背景
- * 设计的颜色（样本里出现过 #000000/#03081A 这种深色文案色），直接当文字色在 WeQ
- * 深色主题下会读不清，正文统一走主题色。
+ * 将消息元素字段与外层会话上下文（对端身份、本人 QQ 号）统一折成 `QqDynamic` 入参，
+ * 避免系统消息行与普通气泡行两路传参分叉，或缺少会话上下文导致 `busiid=11`
+ * 迷你资料卡把 `48182`（`uinlist=[自己]`）误渲染成本人。
  */
 
+import type { QqDynamicDescBlock, QqDynamicSubject, QqDynamicTagItem } from '@weq/codec';
 import type { QqDynamic } from './QqDynamic';
 
-export interface DynamicDesc {
-  mainDesc?: string;
-  subDesc?: string;
+export type DynamicDesc = QqDynamicDescBlock;
+export type DynamicTag = QqDynamicTagItem;
+
+export interface QqDynamicPeerContext {
+  peer?: QqDynamicSubject;
+  selfUin?: string;
 }
 
-export interface DynamicTag {
-  flag48191?: boolean;
-  tagId?: number;
-  tagContent?: string;
+interface PeerLike {
+  id?: string | null;
+  uid?: string | null;
+  uin?: string | null;
+  identityLabel?: string;
+  identityValue?: string;
+  displayName?: string;
+  username?: string;
+  avatarUrl?: string | null;
 }
 
-/** 普通气泡与系统消息共用完整载荷，避免外层分流丢失跳转或发布者字段。 */
+interface ConversationLike {
+  type?: string;
+  otherUser?: PeerLike | null;
+}
+
+function extractUin(person: PeerLike | null | undefined): string | undefined {
+  if (!person) return undefined;
+  const raw =
+    person.uin?.trim() ||
+    (person.identityLabel === 'QQ' || person.identityLabel === 'UIN'
+      ? person.identityValue?.trim()
+      : undefined);
+  return raw && /^[1-9]\d*$/.test(raw) ? raw : undefined;
+}
+
+function extractUid(person: PeerLike | null | undefined): string | undefined {
+  if (!person) return undefined;
+  const raw = person.uid?.trim() || person.id?.trim();
+  return raw && /^u_[A-Za-z0-9_-]+$/.test(raw) ? raw : undefined;
+}
+
+/** 从私聊会话与当前登录账号提取对端身份及本人 QQ 号。 */
+export function qqDynamicContextFromConversation(
+  conversation?: ConversationLike | null,
+  user?: PeerLike | null,
+): QqDynamicPeerContext {
+  const selfUin = extractUin(user);
+  if (conversation?.type !== 'direct' || !conversation.otherUser) {
+    return selfUin ? { selfUin } : {};
+  }
+  const other = conversation.otherUser;
+  const peerUin = extractUin(other);
+  const peerUid = extractUid(other);
+  const peerName = other.displayName?.trim() || other.username?.trim() || undefined;
+  const peer: QqDynamicSubject | undefined =
+    peerUin || peerUid
+      ? {
+          ...(peerUin ? { uin: peerUin } : {}),
+          ...(peerUid ? { uid: peerUid } : {}),
+          ...(peerName ? { name: peerName } : {}),
+          ...(other.avatarUrl !== undefined ? { avatarUrl: other.avatarUrl } : {}),
+        }
+      : undefined;
+  return {
+    ...(peer ? { peer } : {}),
+    ...(selfUin ? { selfUin } : {}),
+  };
+}
+
+/** 普通气泡与系统消息共用完整载荷，避免外层分流丢失模板号、多段正文或会话身份。 */
 export function qqDynamicElementProps(
   data: Record<string, unknown>,
+  context?: QqDynamicPeerContext,
 ): Parameters<typeof QqDynamic>[0] {
   return {
     dynamicType: data.dynamicType as number | undefined,
+    dynamicFlag48174: data.dynamicFlag48174 as number | undefined,
+    dynamicId: data.dynamicId as string | undefined,
     desc: data.dynamicDesc as DynamicDesc | undefined,
     desc2: data.dynamicDesc2 as DynamicDesc | undefined,
+    contents: data.dynamicContents as DynamicDesc[] | undefined,
     coverUrl: data.dynamicCoverUrl as string | undefined,
     zoneLogoUrl: data.dynamicZoneLogoUrl as string | undefined,
-    publisherUin: data.dynamicPublisherUin as number[] | undefined,
+    publisherUin: data.dynamicPublisherUin as ReadonlyArray<string | number | bigint> | undefined,
     meta: data.dynamicMeta as string | undefined,
     tags: data.dynamicTags as DynamicTag[] | undefined,
+    peer: context?.peer,
+    selfUin: context?.selfUin,
   };
 }

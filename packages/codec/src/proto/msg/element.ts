@@ -1346,53 +1346,48 @@ export const ElementWire = {
   // Share card for a QQ-zone dynamic (说说/动态) — QQ 内部名 TOFU. 除标了
   // "较老客户端" 的字段外，其余在 QQ_DYNAMIC element 上都是必有的。
 
-  /** 动态类型（真实枚举，非任意数字）：1=更新个签 2=发布说说 6=生日礼物提醒
-   *  11=互动认证/认识多久 13=匿名问答回答 15=节日提醒 16/18=点赞/戳一戳类
-   *  17=装扮变更 22=密友绑定提醒。未知取值走兜底展示。Required for QQ_DYNAMIC elements. */
+  /** 动态类型（真实枚举，对应 QQ `TofuRecordElement.busiid`）：1=更新个签
+   *  2=发布说说 6=生日礼物提醒 11=新好友迷你资料卡 13=匿名问答回答 15=节日提醒
+   *  16/18=点赞/互动提醒 17=装扮变更 22=密友绑定提醒。未知取值走兜底展示。
+   *  Required for QQ_DYNAMIC elements. */
   dynamicType: ProtoField(48172, ScalarType.UINT32, { optional: true }),
 
-  /** 动态 id. Required for QQ_DYNAMIC elements. */
+  /** 动态 id（对应 `busiuuid`；`busiid=11` 下形如 `<peerUin>_<selfUin>`）. Required for QQ_DYNAMIC elements. */
   dynamicId: ProtoField(48173, ScalarType.STRING, { optional: true }),
 
-  /** 卡片子样式 id：与 dynamicType 近似一一对应（同一 dynamicType 观测到的取值
-   *  稳定），推测用于选择客户端的展示模板；具体枚举未知，先按未知整数保留。
+  /** 卡片展示模板 id（对应 QQ `TofuRecordElement.beancurstyle`）：Android 9.5.0
+   *  按此枚举分派不同卡片视图（1=单图动态卡 2=文字动态/个签 3=双头像/亲密/生日
+   *  6=新好友迷你资料卡 7=装扮变更 8=超级QQ秀 9=在线状态/互动等）。
    *  Required for QQ_DYNAMIC elements. */
   dynamicFlag48174: ProtoField(48174, ScalarType.UINT32, { optional: true }),
 
-  /** Primary description block (main + sub desc). Required for QQ_DYNAMIC elements. */
+  /** 主描述块（对应 `descriptionContent`：`mainDesc` 为标题文案，`subDesc` 为十六进制色值）。 */
   dynamicDesc: ProtoField(48175, () => QqDynamicDescWire, { optional: true }),
 
-  /** Secondary description block (same shape as 48175). Required for QQ_DYNAMIC elements. */
-  dynamicDesc2: ProtoField(48176, () => QqDynamicDescWire, { optional: true }),
+  /** 正文内容段列表（对应 `contentlist`，repeated `TofuContent`）。
+   *  多数卡片只出现 1 段，部分模板（如双行/多色富文本）可重复出现多段。 */
+  dynamicContents: ProtoField(48176, () => QqDynamicDescWire, { optional: true, repeat: true }),
 
-  /** 封面图 url. Required for QQ_DYNAMIC elements. */
+  /** 封面图 / 背景图 url（对应 `background`）. Required for QQ_DYNAMIC elements. */
   dynamicCoverUrl: ProtoField(48180, ScalarType.STRING, { optional: true }),
 
-  /** QQ 空间 logo url. Required for QQ_DYNAMIC elements. */
+  /** 业务图标 url（对应 `icon`，并非固定为 QQ 空间 logo）. Required for QQ_DYNAMIC elements. */
   dynamicZoneLogoUrl: ProtoField(48181, ScalarType.STRING, { optional: true }),
 
-  /** 动态相关方 QQ uin 列表。实测**可重复出现两次**（如密友绑定/节日提醒场景，
-   *  分别是双方各自的 uin）——之前按单值 UINT32 建模会在这类消息上被 wire 上后
-   *  一次出现的值覆盖，静默丢掉前一个 uin。Required for QQ_DYNAMIC elements.
-   *  注意：scalar 字段不能同时给 `optional: true` —— ProtoMsgCore 会把它转成
-   *  protobuf-ts 的 `opt: true`，而 reflectionCreate() 对 `opt` 字段直接
-   *  `continue`、根本不会给 repeat 字段初始化 `[]`，实机解码会在
-   *  ReflectionBinaryReader 里 `target[localName].push(...)` 崩成
-   *  "Cannot read properties of undefined (reading 'push')"。仓库里其余 scalar
-   *  repeat 字段（`summary`/`callSummary`）也都没给 optional，保持一致。 */
-  dynamicPublisherUin: ProtoField(48182, ScalarType.UINT32, { repeat: true }),
+  /** 豆腐块相关方 QQ uin 列表（对应 `TofuRecordElement.uinlist`，`repeated uint64`）。
+   *  并非恒为“发布者”：说说/个签/装扮为对方，密友绑定/纪念日为双方 `[对方, 自己]`，
+   *  `busiid=11` 新好友迷你资料卡则恒为 `[自己]`（渲染主体应取会话对方而非此字段）。
+   *  注意：scalar repeat 字段不加 `optional: true`（避免 protobuf-ts 跳过数组初始化）。 */
+  dynamicPublisherUin: ProtoField(48182, ScalarType.UINT64, { repeat: true }),
 
-  /** 动态 meta 数据：实测三种形态——空字符串 / JSON（常见 key 有 jumpUrl、
-   *  jump_schema、jump_h5，用于卡片点击跳转）/ base64 编码的嵌套 protobuf
-   *  （dynamicType=11 互动认证卡，内含"认识 N 天"之类的可读文案）。
-   *  Required for QQ_DYNAMIC elements. */
+  /** 动态扩展数据（对应 `busiExtra`）：空串 / JSON（jumpUrl、jump_schema、jump_h5）
+   *  / base64 编码的 `oidb_0xe9b$RspBody`（`busiid=11` 新好友迷你资料卡）。 */
   dynamicMeta: ProtoField(48183, ScalarType.STRING, { optional: true }),
 
-  /** 动态发布者 uid（编码形式，配合 dynamicPublisherUin 使用可走 profile 解析拿
-   *  昵称/头像）。仅较老客户端（2024 前后）观测到，新版本未必再下发。 */
+  /** 动态相关方 uid（仅较老客户端观测到，语义同 `48182`，`busiid=11` 下同样为自己 uid）。 */
   dynamicPublisherUid: ProtoField(48188, ScalarType.STRING, { optional: true }),
 
-  /** 标签列表. Repeated nested {flag, tagId, tagContent}. Optional for QQ_DYNAMIC elements. */
+  /** 快捷互动按钮列表（对应 `actionButtons`，repeated `{flag, tagId, tagContent}`）。 */
   dynamicTags: ProtoField(48189, () => QqDynamicTagWire, { optional: true, repeat: true }),
 
   // ---- Roaming / sync flags — category 2 envelope tags ----

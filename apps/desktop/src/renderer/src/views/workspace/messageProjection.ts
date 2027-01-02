@@ -11,7 +11,7 @@ import {
 } from '../../lib/messageSender';
 import { flashPreviewLabel } from '../../lib/flashShare';
 import { isFlashPhotoPlaceholderText } from '../../lib/flashPhoto';
-import { TipGroupElementType } from '@weq/codec';
+import { qqDynamicSummaryText, TipGroupElementType, type QqDynamicLikeData } from '@weq/codec';
 import { giftArkSummary, parseArkData, resolveGiftArk } from '@weq/service/ark-cards';
 import { grayTipText } from '@weq/service/gray-tip-text';
 import { normalizeBotMarkdownElements } from '@weq/service/bot-markdown';
@@ -751,9 +751,8 @@ export function elementText(element: unknown): string {
         '[Emoji interaction]'
       );
     case 'qqDynamic': {
-      const desc = (data.dynamicDesc ?? {}) as Record<string, unknown>;
-      const main = typeof desc.mainDesc === 'string' ? desc.mainDesc : '';
-      return main ? `[QQ动态] ${main}` : '[QQ动态]';
+      const summary = qqDynamicSummaryText(data as QqDynamicLikeData);
+      return summary ? `[QQ动态] ${summary}` : '[QQ动态]';
     }
     case 'shareLocation':
       return stringField(data, 'shareLocationText') || '[位置共享]';
