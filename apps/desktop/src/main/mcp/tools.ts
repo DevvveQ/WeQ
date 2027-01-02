@@ -2873,14 +2873,14 @@ export const AI_TOOLS: AiTool[] = [
         const wire = recentContactToWire(c);
         if (!wire.targetUid) continue;
         recentLastTime.set(wire.targetUid, convDisplayTime(wire.sendTime));
-        if (!hit(c.targetRemark, c.targetDisplayName, c.senderNick, wire.targetUin, wire.targetUid))
-          continue;
+        if (!hit(c.targetRemark, c.targetDisplayName, wire.targetUin, wire.targetUid)) continue;
         if (peopleMap.has(wire.targetUid)) continue;
         peopleMap.set(wire.targetUid, {
           uid: wire.targetUid,
           uin: wire.targetUin,
-          name: wire.targetRemark || wire.targetDisplayName || wire.senderNick || wire.targetUid,
-          nick: wire.senderNick || wire.targetDisplayName || '',
+          name: wire.targetRemark || wire.targetDisplayName || wire.targetUid,
+          // `senderNick` 是最近一条消息发送者的昵称（最后一条为本人发送时会是自己），不能冒充对方昵称。
+          nick: wire.targetDisplayName || '',
           remark: wire.targetRemark,
           isFriend: buddyUidSet.has(wire.targetUid),
           lastTime: convDisplayTime(wire.sendTime),
@@ -2905,7 +2905,7 @@ export const AI_TOOLS: AiTool[] = [
         if (existing) {
           existing.isFriend = true;
           if (!existing.remark && remark) existing.remark = remark;
-          if (!existing.nick && nick) existing.nick = nick;
+          if (nick) existing.nick = nick;
           if (!existing.uin && uinStr) existing.uin = uinStr;
           if (remark || nick) existing.name = remark || nick || existing.name;
           continue;

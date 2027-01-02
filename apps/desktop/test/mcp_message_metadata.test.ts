@@ -1280,3 +1280,50 @@ it('search_messages / search_in_conversation 支持 regex 参数并拦截无效�
     hits: [{ msgId: '3002', text: '工单 TK-42' }],
   });
 });
+
+it('find_contact 不把最近会话最后一条消息的 senderNick 当成好友自己的 nick', async () => {
+  const findContact = AI_TOOLS.find((item) => item.name === 'find_contact')!;
+  const entry = {
+    chatType: 1,
+    targetUid: 'u_peer_sender_nick',
+    targetUin: 998877n,
+    targetRemark: '',
+    targetDisplayName: '好友原名',
+    senderNick: '本人最后发言昵称',
+    sendTime: 1796912200n,
+    topTime: 0n,
+    pinned: false,
+    preview: null,
+    tempSourceGroupCode: 0n,
+    msgId: 1n,
+    msgSeq: 1n,
+    unreadCount: 0,
+    isPinned: false,
+    isMuted: false,
+  };
+  recentContacts.push(entry as never);
+  try {
+    const res = (await findContact.run(findContact.input.parse({ query: '好友原名' }))) as {
+      people: Array<Record<string, unknown>>;
+    };
+    expect(res.people).toEqual([
+      expect.objectContaining({
+        uid: 'u_peer_sender_nick',
+        name: '好友原名',
+        nick: '好友原名',
+      }),
+    ]);
+    expect(res.people[0]?.nick).not.toBe('本人最后发言昵称');
+
+    // 搜自己最后发言昵称时不应把好友会话误匹配进来
+    const selfHit = (await findContact.run(
+      findContact.input.parse({ query: '本人最后发言昵称' }),
+    )) as {
+      people: Array<Record<string, unknown>>;
+    };
+    expect(selfHit.people).toEqual([]);
+  } finally {
+    const idx = recentContacts.indexOf(entry as never);
+    if (idx >= 0) recentContacts.splice(idx, 1);
+  }
+});
