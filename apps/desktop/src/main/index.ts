@@ -123,7 +123,13 @@ import { registerQzoneIpc } from './qzone';
 import { getMainWindow, setMainWindow } from './main_window';
 import { windowControlsStyle, type WindowControlsStyle } from '../shared/window_controls';
 import { resolveStartupBackground, resolveStartupThemeMode } from '../shared/startup_surface';
-import { installWindowChrome, publishWindowChrome, registerWindowChromeIpc } from './window_chrome';
+import {
+  applyMacTrafficLightPosition,
+  installWindowChrome,
+  publishWindowChrome,
+  registerWindowChromeIpc,
+} from './window_chrome';
+import { MACOS_TRAFFIC_LIGHT_POSITION } from '../shared/window_chrome';
 import { installMacForceClick } from './force_click';
 import {
   registerWindowControlsRefresh,
@@ -424,6 +430,8 @@ function updateMainWindowControls(win: BrowserWindow, layout: WindowLayout): voi
   if (process.platform !== 'darwin') return;
   const style = requestedControls(layout);
   win.setWindowButtonVisibility(style === 'native');
+  // 隐藏再显示标准窗口按钮后 AppKit 会把位置重置回系统默认，必须在显示后重新定位。
+  applyMacTrafficLightPosition(win, style);
   windowStyles.set(win, style);
   win.webContents.send('window:controls-changed', style);
   publishWindowChrome(win, style);
@@ -1134,6 +1142,9 @@ function createWindow(
     autoHideMenuBar: true,
     backgroundColor: initialBackground,
     titleBarStyle: process.platform === 'linux' && controls === 'native' ? 'default' : 'hidden',
+    ...(process.platform === 'darwin'
+      ? { trafficLightPosition: { ...MACOS_TRAFFIC_LIGHT_POSITION } }
+      : {}),
     ...floatingWindowTypeOption(),
     ...(icon ? { icon } : {}),
     webPreferences: {

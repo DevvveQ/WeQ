@@ -1,14 +1,22 @@
 // @vitest-environment node
 import { EventEmitter } from 'node:events';
 import { afterEach, expect, it, vi } from 'vitest';
-import { nativeWindowChrome, MACOS_WINDOW_CORNER } from '../src/shared/window_chrome';
+import {
+  MACOS_TRAFFIC_LIGHT_POSITION,
+  MACOS_WINDOW_CORNER,
+  nativeWindowChrome,
+} from '../src/shared/window_chrome';
 
 vi.mock('electron', () => ({
   BrowserWindow: class {},
   ipcMain: { on: vi.fn() },
 }));
 
-import { installWindowChrome, sameWindowChrome } from '../src/main/window_chrome';
+import {
+  applyMacTrafficLightPosition,
+  installWindowChrome,
+  sameWindowChrome,
+} from '../src/main/window_chrome';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -124,6 +132,48 @@ it('连续缩放期间防抖并去重，离散全屏事件立即推送并取消�
     expect(send.mock.calls[2]?.[1].fullscreen).toBe(true);
     vi.advanceTimersByTime(200);
     expect(send).toHaveBeenCalledTimes(3);
+  } finally {
+    if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform);
+  }
+});
+
+it('macOS 原生红绿灯居中定位且退出全屏时重新应用', () => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+  try {
+    expect(MACOS_TRAFFIC_LIGHT_POSITION).toEqual({ x: 13, y: 13 });
+    expect(MACOS_TRAFFIC_LIGHT_POSITION.y * 2 + 14).toBe(MACOS_WINDOW_CORNER.height);
+
+    let controls: 'native' | 'windows' = 'windows';
+    const setWindowButtonPosition = vi.fn();
+    const webContents = Object.assign(new EventEmitter(), {
+      isDestroyed: () => false,
+      send: vi.fn(),
+    });
+    const win = Object.assign(new EventEmitter(), {
+      isDestroyed: () => false,
+      getContentSize: () => [1180, 760],
+      isMaximized: () => false,
+      isFullScreen: () => false,
+      setWindowButtonPosition,
+      webContents,
+    });
+
+    applyMacTrafficLightPosition(win as never, 'windows');
+    expect(setWindowButtonPosition).not.toHaveBeenCalled();
+
+    applyMacTrafficLightPosition(win as never, 'native');
+    expect(setWindowButtonPosition).toHaveBeenCalledTimes(1);
+    expect(setWindowButtonPosition).toHaveBeenLastCalledWith(MACOS_TRAFFIC_LIGHT_POSITION);
+
+    installWindowChrome(win as never, () => controls);
+    win.emit('leave-full-screen');
+    expect(setWindowButtonPosition).toHaveBeenCalledTimes(1);
+
+    controls = 'native';
+    win.emit('leave-full-screen');
+    expect(setWindowButtonPosition).toHaveBeenCalledTimes(2);
+    expect(setWindowButtonPosition).toHaveBeenLastCalledWith(MACOS_TRAFFIC_LIGHT_POSITION);
   } finally {
     if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform);
   }

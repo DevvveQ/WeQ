@@ -22,6 +22,10 @@ export type WindowChromeBridge = {
 // Electron 不提供默认红绿灯的完整包围盒；这里是应用布局约定，不冒充实时测量。
 export const MACOS_WINDOW_CORNER = { width: 76, height: 40 } as const;
 
+// 主窗口标题栏固定 40px；macOS 红绿灯按钮高 12–14pt，设 (13, 13) 使左、上、下间距对称并垂直居中，
+// 且三个按钮最右侧（约 65–73pt）保持在 MACOS_WINDOW_CORNER.width (76px) 安全区内。
+export const MACOS_TRAFFIC_LIGHT_POSITION = { x: 13, y: 13 } as const;
+
 export function nativeWindowChrome({
   platform,
   controls,

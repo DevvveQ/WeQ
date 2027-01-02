@@ -1,5 +1,9 @@
 import { BrowserWindow, ipcMain } from 'electron';
-import { nativeWindowChrome, type NativeWindowChrome } from '../shared/window_chrome';
+import {
+  MACOS_TRAFFIC_LIGHT_POSITION,
+  nativeWindowChrome,
+  type NativeWindowChrome,
+} from '../shared/window_chrome';
 import type { WindowControlsStyle } from '../shared/window_controls';
 
 const RESIZE_DEBOUNCE_MS = 80;
@@ -69,9 +73,22 @@ export function publishWindowChrome(
   win.webContents.send('window:chrome-changed', next);
 }
 
+export function applyMacTrafficLightPosition(
+  win: Pick<BrowserWindow, 'setWindowButtonPosition'>,
+  controls: WindowControlsStyle,
+): void {
+  if (process.platform !== 'darwin' || controls !== 'native') return;
+  win.setWindowButtonPosition?.({ ...MACOS_TRAFFIC_LIGHT_POSITION });
+}
+
 export function installWindowChrome(win: BrowserWindow, controls: () => WindowControlsStyle) {
   const update = () => publishWindowChrome(win, controls());
   const forceUpdate = () => publishWindowChrome(win, controls(), true);
+  const onLeaveFullScreen = () => {
+    // AppKit 退出全屏重新挂载标题栏时可能重置标准窗口按钮坐标，须重新对齐。
+    applyMacTrafficLightPosition(win, controls());
+    update();
+  };
   // 全屏与缩放动画期间高频触发 resize：仅 macOS 内联红绿灯需要同步内容区尺寸，
   // 并且用尾抖合帧避免每帧跨进程 IPC 与渲染层同步回流；Windows 按钮模式只响应离散窗口态事件。
   const onResize = () => {
@@ -90,7 +107,7 @@ export function installWindowChrome(win: BrowserWindow, controls: () => WindowCo
   win.on('maximize', update);
   win.on('unmaximize', update);
   win.on('enter-full-screen', update);
-  win.on('leave-full-screen', update);
+  win.on('leave-full-screen', onLeaveFullScreen);
   win.webContents.on('did-finish-load', forceUpdate);
   win.once('closed', () => {
     clearResizeTimer(win);
