@@ -72,9 +72,11 @@ describe('BuddyDb 容错与降级读取', () => {
       'CREATE TABLE buddy_list ("1000" TEXT PRIMARY KEY, "1002" INTEGER, "25007" INTEGER) WITHOUT ROWID',
     );
     const insert = sql.prepare('INSERT INTO buddy_list VALUES (?, ?, ?)');
+    sql.exec('BEGIN');
     for (let i = 0; i < 310; i++) {
       insert.run(`u_${String(i).padStart(4, '0')}`, 20000 + i, i % 4);
     }
+    sql.exec('COMMIT');
 
     const all = await db.listBuddies();
     expect(all).toHaveLength(310);
@@ -91,7 +93,9 @@ describe('BuddyDb 容错与降级读取', () => {
         'CREATE TABLE buddy_list ("1000" TEXT, "1001" TEXT, "1002" INTEGER, "25007" INTEGER)',
       );
       const insert = sql.prepare('INSERT INTO buddy_list VALUES (?, ?, ?, ?)');
+      sql.exec('BEGIN');
       for (let i = 0; i < 300; i++) insert.run(`u_${i}`, `q_${i}`, 30000 + i, i % 3);
+      sql.exec('COMMIT');
 
       let budgetedCalls = 0;
       const stub = Object.assign(Object.create(nt), {

@@ -31,11 +31,13 @@ it('Esc 和 Enter 不把鼠标操作切成键盘导航，Tab 才点亮焦点提�
 });
 
 it('Shift+Tab 同样启用键盘提示，下次指针操作恢复无外圈状态', () => {
-  setInputModality('pointer');
-  key('Tab', true);
-  expect(modality()).toBe('keyboard');
-  document.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
-  expect(modality()).toBe('pointer');
+  for (const eventName of ['pointerdown', 'mousedown', 'contextmenu']) {
+    setInputModality('pointer');
+    key('Tab', true);
+    expect(modality(), eventName).toBe('keyboard');
+    document.dispatchEvent(new MouseEvent(eventName, { bubbles: true }));
+    expect(modality(), eventName).toBe('pointer');
+  }
 });
 
 it('独立工具窗口继承当前输入模态，独立响应 Tab 与指针且再次聚焦同步主窗口模态', () => {

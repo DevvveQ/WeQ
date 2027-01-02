@@ -19,12 +19,9 @@ function sourceFiles(directory: string): string[] {
 test('渲染层只能从 AgentLab 根入口导入类型，运行时工具使用浏览器安全子入口', () => {
   const invalid: string[] = [];
   for (const path of sourceFiles(join(desktop, 'src/renderer/src'))) {
-    const source = ts.createSourceFile(
-      path,
-      readFileSync(path, 'utf8'),
-      ts.ScriptTarget.Latest,
-      true,
-    );
+    const text = readFileSync(path, 'utf8');
+    if (!text.includes('@weq/agentlab')) continue;
+    const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false);
     for (const statement of source.statements) {
       if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier))
         continue;
